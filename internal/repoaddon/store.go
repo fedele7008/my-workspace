@@ -30,9 +30,10 @@ var profileKeys = []string{"alias", "parent", "dir", "project", "version", "remo
 // fsutil.UpdateFile that edits the YAML node tree and never re-marshals a Go
 // struct, so a hand-edited file keeps what the tool did not touch (CONF-04):
 // comments, the spelling of untouched scalars (an unquoted 7.10 stays 7.10) and
-// unknown keys. Blank lines and the spacing before an inline comment are not
-// modelled by the YAML encoder and do not survive an edit that changes the file;
-// an edit that changes nothing leaves the bytes untouched. A file that does not
+// unknown keys. The YAML encoder does not model blank lines or the spacing
+// before an inline comment, so they do not survive an edit that changes the
+// file (accepted: CONF-04 names comments and scalar spelling only); an edit that
+// changes nothing leaves the bytes untouched. A file that does not
 // parse, or whose schema is newer than 1, is never rewritten: the command fails
 // with the line and the file stays byte-identical.
 type Store struct {
