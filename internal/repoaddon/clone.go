@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/pflag"
 )
@@ -22,6 +24,8 @@ func init() {
 // cloneTmpPattern names the hidden temporary directory a clone is made in, next
 // to its final place so the closing rename never crosses a filesystem.
 const cloneTmpPattern = ".mw-clone-*"
+
+var errCloneInterrupted = errors.New("clone interrupted")
 
 // clone is REPO-02: a single-branch clone of ref into the work folder,
 // registered with its ref type, then a cd into it (D-15..D-20). The clone is
@@ -138,6 +142,23 @@ func (a *App) clone(args []string) int {
 	}
 	profile.RefType = refType
 
+	// Ctrl-C reaches the whole foreground process group, so git has already got
+	// its own SIGINT. Catching it here (never ignoring it: an ignored disposition
+	// survives exec and git would inherit it) lets this process wait for git, clean
+	// up and exit 128+signal, instead of dying with the temporary directory still
+	// on disk. The catch stays on until the clone is committed or abandoned.
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	pending := func() os.Signal {
+		select {
+		case s := <-sigs:
+			return s
+		default:
+			return nil
+		}
+	}
+
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
 		return 1
@@ -149,9 +170,36 @@ func (a *App) clone(args []string) int {
 	}
 	// From here on tmp is this run's own directory; it is the only thing, with
 	// the target after its own rename, that this function ever removes.
-	clone, err := Clone(url, ref, filepath.Join(tmp, "repo"))
+	interrupted := func(s os.Signal) int {
+		_ = os.RemoveAll(tmp)
+		fmt.Fprintln(a.Stderr, "repo: clone interrupted; nothing was kept")
+		if sig, ok := s.(syscall.Signal); ok {
+			return 128 + int(sig)
+		}
+		return 130
+	}
+	gitCmd, err := Clone(url, ref, filepath.Join(tmp, "repo"))
+	var got os.Signal
 	if err == nil {
-		err = clone.Wait()
+		done := make(chan error, 1)
+		go func() { done <- gitCmd.Wait() }()
+		for waiting := true; waiting; {
+			select {
+			case err = <-done:
+				waiting = false
+			case s := <-sigs:
+				// Forward it (a SIGTERM sent to this process alone never reached
+				// git) and keep waiting for git to finish dying.
+				got = s
+				_ = gitCmd.Process.Signal(s)
+			}
+		}
+	}
+	if got == nil {
+		got = pending()
+	}
+	if got != nil {
+		return interrupted(got)
 	}
 	if err != nil {
 		_ = os.RemoveAll(tmp)
@@ -160,7 +208,13 @@ func (a *App) clone(args []string) int {
 	}
 
 	renamed := false
+	var late os.Signal
 	_, err = a.Store.Add([]Profile{profile}, AddOptions{InLock: func([]Profile) error {
+		// A signal that arrived after git finished abandons the clone here, before
+		// anything is moved into place.
+		if late = pending(); late != nil {
+			return errCloneInterrupted
+		}
 		if _, err := os.Lstat(final); err == nil {
 			return fmt.Errorf("target %s already exists; nothing was kept", shown)
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -175,6 +229,9 @@ func (a *App) clone(args []string) int {
 	if err != nil {
 		if renamed {
 			_ = os.RemoveAll(final)
+		}
+		if errors.Is(err, errCloneInterrupted) {
+			return interrupted(late)
 		}
 		_ = os.RemoveAll(tmp)
 		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
