@@ -28,7 +28,7 @@ RUN go test -c -trimpath -o /out/bin/shelltest ./test/shelltest
 FROM debian:trixie AS latest
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      bash zsh xz-utils curl ca-certificates \
+      bash zsh git xz-utils curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 # fish release tarball, verified against the sha256 recorded in the research audit.
 RUN ARCH="$(uname -m)" \
@@ -55,7 +55,7 @@ USER tester
 # supported distro. Binaries still come only from the build stage (Pitfall 12).
 FROM rockylinux:8 AS min
 RUN dnf -y -q install epel-release \
- && dnf -y -q install zsh fish util-linux procps-ng diffutils \
+ && dnf -y -q install zsh fish git util-linux procps-ng diffutils \
  && dnf clean all
 RUN useradd -m -u 1000 tester
 COPY --from=build /out /opt/mw
@@ -71,7 +71,7 @@ USER tester
 # does not exercise the exact 3.1 floor.
 FROM ubuntu:20.04 AS fish31
 RUN apt-get update -qq \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fish zsh bash \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fish zsh bash git \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -u 1000 tester
 COPY --from=build /out /opt/mw

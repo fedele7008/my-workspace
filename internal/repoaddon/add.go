@@ -3,7 +3,6 @@ package repoaddon
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,20 +100,9 @@ func (a *App) add(args []string) int {
 		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
 		return 1
 	}
-	if remoteHasPassword(p.Remote) {
+	if HasPassword(p.Remote) {
 		fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", p.Name())
 	}
 	fmt.Fprintf(a.Stderr, "registered %s (%s)\n", p.Name(), CollapseHome(dir, a.Home))
 	return 0
-}
-
-// remoteHasPassword reports whether a URL remote carries a password. It never
-// returns or logs the password itself.
-func remoteHasPassword(remote string) bool {
-	u, err := url.Parse(remote)
-	if err != nil || u.User == nil {
-		return false
-	}
-	_, ok := u.User.Password()
-	return ok
 }
