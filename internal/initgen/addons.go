@@ -89,12 +89,7 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 	return loaded, warns
 }
 
-func timeoutOf(cfg config.Config) time.Duration {
-	if cfg.Core.AddonTimeout > 0 {
-		return cfg.Core.AddonTimeout
-	}
-	return config.Default().Core.AddonTimeout
-}
+func timeoutOf(cfg config.Config) time.Duration { return cfg.Core.Timeout() }
 
 // handshakePassthrough are the ordinary (non MW_) variables the handshake and
 // __init calls hand to an add-on when they are set: enough to find its way

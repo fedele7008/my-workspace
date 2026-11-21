@@ -107,6 +107,7 @@ func TestBrokenTypes(t *testing.T) {
 	}{
 		{"bad bool", "schema: 1\naddons:\n  example:\n    enabled: maybe\n", 4},
 		{"bad duration", "schema: 1\ncore:\n  addon_timeout: soon\n", 3},
+		{"negative duration", "schema: 1\ncore:\n  addon_timeout: -1s\n", 3},
 		{"duplicate key", "schema: 1\ncore:\n  entry_name: a\ncore:\n  entry_name: b\n", 4},
 		{"top level not a mapping", "- a\n- b\n", 1},
 		{"syntax", "schema: 1\naddons: [\n", 0},
@@ -245,5 +246,19 @@ func TestStarterYAML(t *testing.T) {
 	}
 	if cfg.Core.EntryName != "mw" || cfg.Core.AddonTimeout != 2*time.Second || cfg.Schema != 1 || len(cfg.Addons) != 0 {
 		t.Fatalf("cfg = %+v", cfg)
+	}
+}
+
+func TestCoreTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		in, want time.Duration
+	}{
+		{5 * time.Second, 5 * time.Second},
+		{0, 2 * time.Second},
+		{-time.Second, 2 * time.Second},
+	} {
+		if got := (Core{AddonTimeout: tc.in}).Timeout(); got != tc.want {
+			t.Errorf("Core{%s}.Timeout() = %s, want %s", tc.in, got, tc.want)
+		}
 	}
 }

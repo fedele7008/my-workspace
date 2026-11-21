@@ -34,6 +34,17 @@ type Core struct {
 	AddonTimeout time.Duration `yaml:"addon_timeout" json:"addon_timeout"`
 }
 
+// Timeout is the effective timeout of an add-on protocol call: AddonTimeout when
+// positive, else the built-in default. It is the one rule shared by init, run
+// and `my-workspace addons`, so a value that slipped past Load (for example in a
+// hand-built Config) can never produce an already-expired deadline.
+func (c Core) Timeout() time.Duration {
+	if c.AddonTimeout > 0 {
+		return c.AddonTimeout
+	}
+	return Default().Core.AddonTimeout
+}
+
 // Addon holds one add-on's settings: whether it is enabled and the user's
 // names for its commands (command id -> function name).
 type Addon struct {
@@ -183,6 +194,16 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	def := Default()
 	if cfg.Core.EntryName == "" {
 		cfg.Core.EntryName = def.Core.EntryName
+	}
+	if cfg.Core.AddonTimeout < 0 {
+		line := 0
+		for l, p := range w.valueLine {
+			if p == "core.addon_timeout" {
+				line = l
+			}
+		}
+		return Default(), nil, &BrokenError{File: FileName, Line: line,
+			Msg: "core.addon_timeout must be positive (for example 2s)"}
 	}
 	if cfg.Core.AddonTimeout == 0 {
 		cfg.Core.AddonTimeout = def.Core.AddonTimeout
