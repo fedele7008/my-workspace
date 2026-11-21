@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -170,10 +171,19 @@ func (o Options) recovered(ws *warnSet, r any) (out []byte) {
 }
 
 // tempGCAge is how old a directive temp file must be before init removes it
-// (assumption A8).
-const tempGCAge = 24 * time.Hour
+// (assumption A8). It is far above any plausible interactive add-on command: a
+// live channel (a command still running) must never be swept by another
+// terminal's shell start.
+const tempGCAge = 7 * 24 * time.Hour
 
-// gcDirectiveTemp removes the user's own stale mw.* files from the directory the
+// directiveTempName is the exact shape of the files this tool creates in the
+// shared temp dir: mw.XXXXXXXX (8 random alphanumerics, from the function
+// templates' mktemp) and mw.addon.<digits> (os.CreateTemp in run.go). The GC
+// matches only this shape, never a bare "mw." prefix, so an unrelated user
+// file such as mw.log or mw.sock is never deleted.
+var directiveTempName = regexp.MustCompile(`^mw\.([A-Za-z0-9]{8}|addon\.[0-9]+)$`)
+
+// gcDirectiveTemp removes the user's own stale directive temp files from the directory the
 // generated functions put their directive files in: XDG_RUNTIME_DIR when
 // non-empty, else TMPDIR, else /tmp (the rule of all three function templates).
 // Best effort and silent: a failure here must never reach the shell.
@@ -186,7 +196,7 @@ func gcDirectiveTemp(getenv func(string) string) {
 	if dir == "" {
 		dir = "/tmp"
 	}
-	_, _ = fsutil.GCStale(dir, "mw.", tempGCAge)
+	_, _ = fsutil.GCStaleMatching(dir, directiveTempName, 0o600, tempGCAge)
 }
 
 func (o Options) generate(ws *warnSet) []byte {

@@ -476,8 +476,9 @@ func TestGenerateNoConfigWrites(t *testing.T) {
 	})
 }
 
-// TestGenerateGCsStaleDirectiveFiles: init removes the user's own mw.* files
-// older than 24h from the directive temp dir and leaves the rest alone.
+// TestGenerateGCsStaleDirectiveFiles: init removes the user's own directive temp
+// files (mw.XXXXXXXX, mw.addon.<n>) older than the GC age from the directive temp
+// dir and leaves everything else alone, including unrelated mw.* files (CR-01).
 func TestGenerateGCsStaleDirectiveFiles(t *testing.T) {
 	withLoader(t, func(config.Config, paths.Dirs, Options) ([]loadedAddon, []diag.Warning) { return nil, nil })
 	f := newFixture(t)
@@ -492,23 +493,35 @@ func TestGenerateGCsStaleDirectiveFiles(t *testing.T) {
 		}
 		return p
 	}
-	stale, fresh, foreign := touch("mw.stale", 25*time.Hour), touch("mw.fresh", time.Hour), touch("other.stale", 25*time.Hour)
+	veryOld := tempGCAge + time.Hour
+	stale, staleAddon := touch("mw.Ab3dE9xZ", veryOld), touch("mw.addon.123456", veryOld)
+	fresh, foreign := touch("mw.Fr3shAbc", time.Hour), touch("other.stale", veryOld)
+	// Unrelated files that merely share the mw. prefix must survive (CR-01).
+	unrelated := []string{touch("mw.log", veryOld), touch("mw.sock", veryOld), touch("mw.conf", veryOld), touch("mw.addon.notdigits", veryOld)}
+	// A file in the right shape but not 0600 is not one of ours.
+	wrongMode := touch("mw.Mode0644", veryOld)
+	if err := os.Chmod(wrongMode, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unrelated = append(unrelated, wrongMode)
 	// XDG_RUNTIME_DIR wins over TMPDIR: a stale file in TMPDIR is then left alone.
 	run := filepath.Join(f.home, "run")
 	if err := os.MkdirAll(run, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	f.generate(map[string]string{"XDG_RUNTIME_DIR": run})
-	for _, p := range []string{stale, fresh, foreign} {
+	for _, p := range append([]string{stale, staleAddon, fresh, foreign}, unrelated...) {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatalf("XDG_RUNTIME_DIR was set, yet TMPDIR file %s was touched: %v", p, err)
 		}
 	}
 	f.generate(nil)
-	if _, err := os.Stat(stale); err == nil {
-		t.Error("stale mw.* file survived init")
+	for _, p := range []string{stale, staleAddon} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("stale directive temp file %s survived init", p)
+		}
 	}
-	for _, p := range []string{fresh, foreign} {
+	for _, p := range append([]string{fresh, foreign}, unrelated...) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("init removed %s: %v", p, err)
 		}

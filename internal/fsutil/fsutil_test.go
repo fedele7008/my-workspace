@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -206,5 +207,52 @@ func TestGCStale(t *testing.T) {
 func TestGCStaleMissingDir(t *testing.T) {
 	if n, err := GCStale(filepath.Join(t.TempDir(), "nope"), "mw.", time.Hour); err == nil || n != 0 {
 		t.Fatalf("n=%d err=%v, want 0 and an error", n, err)
+	}
+}
+
+// TestGCStaleMatching: only files whose whole name matches the pattern, with the
+// exact permission bits, owned by us and old enough are removed.
+func TestGCStaleMatching(t *testing.T) {
+	dir := t.TempDir()
+	re := regexp.MustCompile(`^mw\.[A-Za-z0-9]{8}$`)
+	touch := func(name string, mode os.FileMode, age time.Duration) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		ts := time.Now().Add(-age)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := touch("mw.Ab3dE9xZ", 0o600, 48*time.Hour)
+	keep := []string{
+		touch("mw.Fr3shAbc", 0o600, time.Hour),
+		touch("mw.log", 0o600, 48*time.Hour),
+		touch("mw.Ab3dE9xZZ", 0o600, 48*time.Hour),
+		touch("xmw.Ab3dE9xZ", 0o600, 48*time.Hour),
+		touch("mw.Mode0644", 0o644, 48*time.Hour),
+	}
+	n, err := GCStaleMatching(dir, re, 0o600, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("removed %d files, want 1", n)
+	}
+	if _, err := os.Lstat(stale); err == nil {
+		t.Error("stale matching file survived")
+	}
+	for _, p := range keep {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
+	}
+	if _, err := GCStaleMatching(dir, nil, 0o600, time.Hour); err == nil {
+		t.Error("nil pattern accepted")
 	}
 }

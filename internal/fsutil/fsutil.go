@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -106,10 +107,33 @@ func ReadOwnedRegular(path string, max int64) ([]byte, error) {
 // empty prefix is refused: it would match every file. Individual files that
 // cannot be inspected or removed are skipped; only an unreadable dir is an
 // error.
+//
+// A bare prefix is too broad for an unattended delete in a shared directory;
+// callers that own a well-known file shape should use GCStaleMatching.
 func GCStale(dir, prefix string, olderThan time.Duration) (int, error) {
 	if prefix == "" {
 		return 0, errors.New("GCStale: empty prefix")
 	}
+	return gcStale(dir, func(name string, _ os.FileMode) bool {
+		return strings.HasPrefix(name, prefix)
+	}, olderThan)
+}
+
+// GCStaleMatching is GCStale for a precise name shape: it removes only regular
+// files owned by the effective uid, older than olderThan, with permission bits
+// exactly perm, whose whole name matches re. It exists so a sweep of a shared
+// directory (/tmp, $XDG_RUNTIME_DIR) deletes only files in the exact shape the
+// caller creates, never an unrelated file that happens to share a prefix.
+func GCStaleMatching(dir string, re *regexp.Regexp, perm os.FileMode, olderThan time.Duration) (int, error) {
+	if re == nil {
+		return 0, errors.New("GCStaleMatching: nil pattern")
+	}
+	return gcStale(dir, func(name string, mode os.FileMode) bool {
+		return re.MatchString(name) && mode.Perm() == perm
+	}, olderThan)
+}
+
+func gcStale(dir string, match func(name string, mode os.FileMode) bool, olderThan time.Duration) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0, err
@@ -118,12 +142,12 @@ func GCStale(dir, prefix string, olderThan time.Duration) (int, error) {
 	euid := int64(os.Geteuid())
 	removed := 0
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), prefix) {
-			continue
-		}
 		path := filepath.Join(dir, e.Name())
 		fi, err := os.Lstat(path)
 		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if !match(e.Name(), fi.Mode()) {
 			continue
 		}
 		st, ok := fi.Sys().(*syscall.Stat_t)
