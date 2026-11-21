@@ -1,0 +1,18 @@
+#!/bin/sh
+# Test-only stand-in for kubectl, rbt and git. It is installed once as
+# /opt/mw/fixtures/bin/mw-fake-argv and symlinked under those three names, so
+# ${0##*/} is the name it was called by.
+#
+# It appends one record to $MW_FAKE_LOG: the called name and every argument, each
+# followed by a NUL byte, then one newline. Arguments are written with printf
+# '%s', so spaces, quotes and newlines inside an argument survive byte for byte.
+# It then exits with $MW_FAKE_RC (default 0).
+log=${MW_FAKE_LOG:?MW_FAKE_LOG is not set}
+{
+	printf '%s\0' "${0##*/}"
+	for a in "$@"; do
+		printf '%s\0' "$a"
+	done
+	printf '\n'
+} >> "$log"
+exit "${MW_FAKE_RC:-0}"

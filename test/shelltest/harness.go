@@ -244,7 +244,10 @@ func rcText(sh Shell, o StartOpts) string {
 	case Zsh:
 		init = "eval \"$(my-workspace init zsh)\""
 	default:
-		init = "set -g fish_greeting\nmy-workspace init fish | source"
+		// fish runs its prompt after every command, and the default prompt spawns
+		// `git rev-parse` whenever a git is on PATH. With the fake git opted in that
+		// would write into $MW_FAKE_LOG, so the harness uses a prompt that runs nothing.
+		init = "set -g fish_greeting\nfunction fish_prompt; printf '> '; end\nfunction fish_right_prompt; end\nmy-workspace init fish | source"
 	}
 	return o.RCPrelude + "\n" + init + "\n" + o.RCPostlude + "\n"
 }
