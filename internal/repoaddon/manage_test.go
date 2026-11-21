@@ -1,0 +1,426 @@
+package repoaddon
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"my-workspace/pkg/addonsdk"
+)
+
+const manageYAML = `# head
+schema: 1
+profiles:
+  - alias: q72 # line comment
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: 7.10
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+    notes: keep me
+  - alias: other
+    parent: ~/work
+    dir: other
+    project: other
+    remote: git@example.com:team/other.git
+    ref: main
+`
+
+// manageApp builds an App over a temp home with the given repo.yaml (none when
+// yaml is empty). dirs are paths under the home that are created as git clones.
+func manageApp(t *testing.T, yaml string, dirs ...string) (a *App, out, errb *bytes.Buffer, file string) {
+	t.Helper()
+	home := t.TempDir()
+	file = filepath.Join(home, ".config", "my-workspace", "repo.yaml")
+	if yaml != "" {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range dirs {
+		if err := os.MkdirAll(filepath.Join(home, d, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, errb = &bytes.Buffer{}, &bytes.Buffer{}
+	a = &App{
+		Ctx:    addonsdk.Context{StateDir: filepath.Join(home, ".state")},
+		Stdout: out,
+		Stderr: errb,
+		Home:   home,
+		Store:  &Store{Path: file, Home: home},
+	}
+	return a, out, errb, file
+}
+
+func addProfiles(t *testing.T, a *App, ps ...Profile) {
+	t.Helper()
+	if _, err := a.Store.Add(ps, AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLsColumns(t *testing.T) {
+	a, out, errb, _ := manageApp(t, "", "work/b1", "work/a9") // work/a10 is missing
+	addProfiles(t, a,
+		Profile{Alias: "p1", Parent: "~/work", Dir: "b1", Project: "beta", Version: "1", Remote: "https://u:hunter2@h/b.git", Ref: "main"},
+		Profile{Alias: "p2", Parent: "~/work", Dir: "a9", Project: "alpha", Version: "9", Remote: "git@h:t/a.git", Ref: "release/9"},
+		Profile{Alias: "p3", Parent: "~/work", Dir: "a10", Project: "alpha", Version: "10", Remote: "git@h:t/a.git", Ref: "release/10"},
+	)
+
+	if code := runLs(a, nil); code != 0 {
+		t.Fatalf("ls rc = %d, stderr %q", code, errb.String())
+	}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("got %d lines, want header plus 3 rows:\n%s", len(lines), out.String())
+	}
+	if got := strings.Join(strings.Fields(lines[0]), " "); got != "alias project version ref path remote" {
+		t.Errorf("header = %q", got)
+	}
+	// D-12 without history: project ascending, version natural-descending.
+	for i, want := range []string{"p3", "p2", "p1"} {
+		if f := strings.Fields(strings.TrimPrefix(lines[i+1], "✗")); len(f) == 0 || f[0] != want {
+			t.Errorf("row %d = %q, want alias %s first", i, lines[i+1], want)
+		}
+	}
+	// Only the missing directory carries the mark.
+	if !strings.HasPrefix(lines[1], "✗") || strings.HasPrefix(lines[2], "✗") || strings.HasPrefix(lines[3], "✗") {
+		t.Errorf("marks wrong:\n%s", out.String())
+	}
+	// Aligned: every row has its project cell at the header's project column.
+	col := len([]rune(lines[0][:strings.Index(lines[0], "project")]))
+	for i, ln := range lines[1:] {
+		r := []rune(ln)
+		if len(r) <= col || r[col-1] != ' ' || r[col] == ' ' {
+			t.Errorf("row %d does not start its project cell at column %d: %q", i, col, ln)
+		}
+	}
+	if !strings.Contains(out.String(), "git@h:t/a.git") {
+		t.Errorf("the remote column is missing:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "hunter2") || !strings.Contains(out.String(), "u:***@h") {
+		t.Errorf("a remote password must be masked:\n%s", out.String())
+	}
+	if errb.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", errb.String())
+	}
+
+	// A recent jump moves the profile to the top (the same order as the picker).
+	if err := Touch(a.Ctx.StateDir, a.Home+"/work/b1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	runLs(a, nil)
+	lines = strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if f := strings.Fields(lines[1]); f[0] != "p1" {
+		t.Errorf("recently used profile is not first:\n%s", out.String())
+	}
+}
+
+func TestLsEmpty(t *testing.T) {
+	a, out, errb, _ := manageApp(t, "")
+	if code := runLs(a, nil); code != 0 {
+		t.Fatalf("rc = %d, want 0", code)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", out.String())
+	}
+	if want := "repo: no repo profiles yet; add one with: repo add, repo clone or repo scan\n"; errb.String() != want {
+		t.Errorf("stderr = %q, want %q", errb.String(), want)
+	}
+}
+
+func TestRmUnregistersOnly(t *testing.T) {
+	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+	dir := filepath.Join(a.Home, "work", "prod-7.2")
+	inner := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(inner, []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	for _, p := range []string{inner, dir} { // dir last: writing inner already happened
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Touch(a.Ctx.StateDir, dir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Touch(a.Ctx.StateDir, filepath.Join(a.Home, "work", "other"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := runRm(a, []string{"q72"}); code != 0 {
+		t.Fatalf("rm rc = %d, stderr %q", code, errb.String())
+	}
+	if want := "removed q72 (~/work/prod-7.2); the directory was not touched"; !strings.Contains(errb.String(), want) {
+		t.Errorf("stderr = %q, want %q", errb.String(), want)
+	}
+	yaml := fileText(t, file)
+	if strings.Contains(yaml, "q72") || strings.Contains(yaml, "prod-7.2") {
+		t.Errorf("profile still in repo.yaml:\n%s", yaml)
+	}
+	if !strings.Contains(yaml, "alias: other") || !strings.Contains(yaml, "# head") {
+		t.Errorf("rm changed more than the one entry:\n%s", yaml)
+	}
+	rec, err := LoadRecent(a.Ctx.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rec.LastUsed[dir]; ok {
+		t.Error("the removed profile's recent entry is still there")
+	}
+	if _, ok := rec.LastUsed[filepath.Join(a.Home, "work", "other")]; !ok {
+		t.Error("another profile's recent entry was dropped")
+	}
+	// D-04: the checkout is untouched.
+	if b, err := os.ReadFile(inner); err != nil || string(b) != "precious" {
+		t.Errorf("file inside the clone = %q, %v", b, err)
+	}
+	for _, p := range []string{inner, dir} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.ModTime().Equal(old) {
+			t.Errorf("%s mtime changed to %v", p, fi.ModTime())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Errorf(".git is gone: %v", err)
+	}
+}
+
+func TestRmTwice(t *testing.T) {
+	a, _, errb, _ := manageApp(t, manageYAML, "work/prod-7.2")
+	if code := runRm(a, []string{"q72"}); code != 0 {
+		t.Fatalf("first rm rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := runRm(a, []string{"q72"}); code != 1 {
+		t.Errorf("second rm rc = %d, want 1", code)
+	}
+	if !strings.Contains(errb.String(), `no profile matches "q72"`) {
+		t.Errorf("stderr = %q, want a no-match message", errb.String())
+	}
+	// With nothing registered at all the answer is the same.
+	a, _, errb, _ = manageApp(t, "")
+	if code := runRm(a, []string{"q72"}); code != 1 || !strings.Contains(errb.String(), "no profile matches") {
+		t.Errorf("rm on an empty store: rc %d, stderr %q", code, errb.String())
+	}
+}
+
+const adjacentYAML = `schema: 1
+profiles:
+  - parent: ~/work
+    dir: prod
+    project: prod
+    version: "1"
+    remote: r
+    ref: main
+  - parent: ~/work2
+    dir: prod
+    project: prod
+    version: "2"
+    remote: r
+    ref: main
+`
+
+func TestEditAmbiguous(t *testing.T) {
+	a, out, errb, file := manageApp(t, adjacentYAML, "work/prod", "work2/prod")
+	before := fileText(t, file)
+
+	// Both are listed by ls.
+	if code := runLs(a, nil); code != 0 || !strings.Contains(out.String(), "~/work/prod") || !strings.Contains(out.String(), "~/work2/prod") {
+		t.Fatalf("ls rc %d, want both profiles:\n%s", code, out.String())
+	}
+
+	for _, tc := range []struct {
+		verb string
+		run  func(*App, []string) int
+		args []string
+	}{
+		{"edit", runEdit, []string{"prod", "--alias", "x"}},
+		{"rm", runRm, []string{"prod"}},
+	} {
+		errb.Reset()
+		if code := tc.run(a, tc.args); code != 2 {
+			t.Errorf("%s rc = %d, want 2", tc.verb, code)
+		}
+		for _, want := range []string{"~/work/prod", "~/work2/prod", "matches several profiles"} {
+			if !strings.Contains(errb.String(), want) {
+				t.Errorf("%s stderr lacks %q:\n%s", tc.verb, want, errb.String())
+			}
+		}
+		if after := fileText(t, file); after != before {
+			t.Errorf("%s changed repo.yaml:\n%s", tc.verb, after)
+		}
+	}
+}
+
+func TestEditIdentical(t *testing.T) {
+	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+	before := fileText(t, file)
+	code := runEdit(a, []string{"q72", "--alias", "q72", "--project", "prod", "--version", "7.10",
+		"--remote", "git@example.com:team/prod.git", "--ref", "release/7.10", "--path", filepath.Join(a.Home, "work", "prod-7.2")})
+	if code != 0 {
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	if after := fileText(t, file); after != before {
+		t.Errorf("an edit to identical values changed repo.yaml:\n%s", after)
+	}
+}
+
+func TestEditFields(t *testing.T) {
+	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+	if code := runEdit(a, []string{"--version", "7.11", "q72", "--ref-type", "tag"}); code != 0 { // flags may come first
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	ps, _, err := a.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ps[0]
+	if p.Version != "7.11" || p.RefType != "tag" || p.Alias != "q72" || p.Ref != "release/7.10" || p.Project != "prod" {
+		t.Errorf("after edit: %+v; only version and ref_type may change", p)
+	}
+	yaml := fileText(t, file)
+	for _, want := range []string{"alias: q72 # line comment", "notes: keep me", "# head"} {
+		if !strings.Contains(yaml, want) {
+			t.Errorf("repo.yaml lacks %q:\n%s", want, yaml)
+		}
+	}
+
+	// An empty --alias and --version remove the keys and nothing else.
+	errb.Reset()
+	if code := runEdit(a, []string{"q72", "--alias", "", "--version", ""}); code != 0 {
+		t.Fatalf("clearing rc = %d, stderr %q", code, errb.String())
+	}
+	yaml = fileText(t, file)
+	if strings.Contains(yaml, "q72") || strings.Contains(yaml, "version:") {
+		t.Errorf("alias and version were not removed:\n%s", yaml)
+	}
+	ps, _, _ = a.Store.Load()
+	if ps[0].Alias != "" || ps[0].Version != "" || ps[0].Dir != "prod-7.2" || ps[0].RefType != "tag" {
+		t.Errorf("after clearing: %+v", ps[0])
+	}
+	if !strings.Contains(yaml, "notes: keep me") {
+		t.Errorf("clearing removed an unknown key:\n%s", yaml)
+	}
+}
+
+func TestEditNoFlags(t *testing.T) {
+	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2")
+	before := fileText(t, file)
+	for _, term := range []bool{false, true} {
+		old := hasTerminal
+		hasTerminal = func() bool { return term }
+		errb.Reset()
+		code := runEdit(a, []string{"q72"})
+		hasTerminal = old
+		if code != 2 {
+			t.Errorf("terminal=%v: rc = %d, want 2", term, code)
+		}
+		if !strings.Contains(errb.String(), "--alias, --project, --version, --remote, --ref, --ref-type or --path") {
+			t.Errorf("terminal=%v: stderr = %q", term, errb.String())
+		}
+	}
+	if fileText(t, file) != before {
+		t.Error("edit with no flags changed repo.yaml")
+	}
+	// No target: usage error.
+	errb.Reset()
+	if code := runEdit(a, []string{"--alias", "x"}); code != 2 {
+		t.Errorf("edit without a target rc = %d, want 2; stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := runRm(a, nil); code != 2 {
+		t.Errorf("rm without a target rc = %d, want 2; stderr %q", code, errb.String())
+	}
+}
+
+func TestEditRules(t *testing.T) {
+	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other", "work/moved")
+	if err := os.MkdirAll(filepath.Join(a.Home, "work", "plain"), 0o755); err != nil { // not a clone
+		t.Fatal(err)
+	}
+	before := fileText(t, file)
+	reject := func(name string, want string, args ...string) {
+		t.Helper()
+		errb.Reset()
+		if code := runEdit(a, append([]string{"q72"}, args...)); code == 0 {
+			t.Errorf("%s: accepted", name)
+		}
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("%s: stderr = %q, want %q", name, errb.String(), want)
+		}
+		if fileText(t, file) != before {
+			t.Errorf("%s: repo.yaml changed", name)
+		}
+	}
+	reject("reserved alias", "reserved", "--alias", "ls")
+	reject("taken alias", `alias "other" is already used`, "--alias", "other")
+	reject("alias with slash", "invalid alias", "--alias", "a/b")
+	reject("bad ref type", "invalid ref_type", "--ref-type", "nope")
+	reject("empty project", "--project must not be empty", "--project", "")
+	reject("not a clone", "not a git clone", "--path", filepath.Join(a.Home, "work", "plain"))
+	reject("not a directory", "not a directory", "--path", filepath.Join(a.Home, "work", "nothere"))
+	reject("another profile's path", "already registered", "--path", filepath.Join(a.Home, "work", "other"))
+
+	// A valid --path re-points the profile and moves its recent-use entry.
+	oldPath := filepath.Join(a.Home, "work", "prod-7.2")
+	newPath := filepath.Join(a.Home, "work", "moved")
+	when := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	if err := Touch(a.Ctx.StateDir, oldPath, when); err != nil {
+		t.Fatal(err)
+	}
+	errb.Reset()
+	if code := runEdit(a, []string{"q72", "--path", newPath}); code != 0 {
+		t.Fatalf("valid --path rc = %d, stderr %q", code, errb.String())
+	}
+	yaml := fileText(t, file)
+	if !strings.Contains(yaml, "dir: moved") || strings.Contains(yaml, "dir: prod-7.2") || !strings.Contains(yaml, "parent: ~/work") {
+		t.Errorf("--path did not re-point the profile:\n%s", yaml)
+	}
+	rec, err := LoadRecent(a.Ctx.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rec.LastUsed[oldPath]; ok {
+		t.Error("the old recent entry is still there")
+	}
+	if got, ok := rec.LastUsed[newPath]; !ok || !got.Equal(when) {
+		t.Errorf("recent[%s] = %v, %v; want %v", newPath, got, ok, when)
+	}
+}
+
+func TestEditRefusesGuesses(t *testing.T) {
+	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+	before := fileText(t, file)
+	for _, args := range [][]string{
+		{"edit", "pr72", "--alias", "x"}, // fuzzy only
+		{"rm", "pr72"},
+		{"edit", "q72/src", "--alias", "x"}, // a subpath is not a profile
+		{"rm", "q72/src"},
+	} {
+		errb.Reset()
+		run := runEdit
+		if args[0] == "rm" {
+			run = runRm
+		}
+		if code := run(a, args[1:]); code != 2 {
+			t.Errorf("%v: rc = %d, want 2; stderr %q", args, code, errb.String())
+		}
+		if fileText(t, file) != before {
+			t.Errorf("%v: repo.yaml changed", args)
+		}
+	}
+}
