@@ -1,0 +1,181 @@
+# REPO-02 through the shipped binary and a real git: `repo clone` types the ref
+# exactly (D-19), infers project, version and directory (D-15..D-18), cds through
+# the directive channel (D-20), and every failure leaves no directory and no
+# profile behind.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+env MW_SHELL=bash
+mkremote remotes/prod.git
+chmod 755 bin/git
+
+# A lightweight tag: ref_type tag, dir from the version in the tag name, and
+# --no-cd leaves the directive file empty.
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git v7.2.1 --no-cd
+stderr 'cloned v7\.2\.1 \(tag\) into ~/work/prod-7\.2\.1; registered as prod-7\.2\.1'
+grep '^release/7\.2$' home/work/prod-7.2.1/BRANCH
+grep 'dir: prod-7\.2\.1\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
+grep 'version: 7\.2\.1' xdg/config/my-workspace/repo.yaml
+! grep . df1
+
+# An annotated tag (its ^{} line is folded in) is a tag too.
+env MW_DIRECTIVE_FILE=$WORK/df2
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git rel-7.3
+stderr 'cloned rel-7\.3 \(tag\)'
+grep '^release/7\.10$' home/work/prod-7.3/BRANCH
+grep 'dir: prod-7\.3\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
+grep 'cd -- ''.*/home/work/prod-7\.3''$' df2
+
+# A name that is both a branch and a tag is the branch.
+env MW_DIRECTIVE_FILE=$WORK/df3
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git dup
+stderr 'cloned dup \(branch\)'
+grep '^dup$' home/work/prod-dup/BRANCH
+grep 'dir: prod-dup\n(    [^\n]+\n)*    ref_type: branch' xdg/config/my-workspace/repo.yaml
+
+# No version in the ref: the ref's slug fills the template; the cd goes to the clone.
+env MW_DIRECTIVE_FILE=$WORK/df4
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main
+grep '^main$' home/work/prod-main/BRANCH
+grep 'cd -- ''.*/home/work/prod-main''$' df4
+
+# release/7.2 is the branch of that name, not feature/release/7.2.
+env MW_DIRECTIVE_FILE=$WORK/df5
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2
+grep '^release/7\.2$' home/work/prod-7.2/BRANCH
+grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+
+# An unknown ref, and a mere prefix of real refs, are refused before anything is created.
+env MW_DIRECTIVE_FILE=$WORK/df6
+! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git nope
+stderr 'neither a branch nor a tag'
+stderr 'a commit SHA cannot be cloned with --single-branch'
+! exists home/work/prod-nope
+! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release
+stderr 'neither a branch nor a tag'
+! exists home/work/prod-release
+exec ls -A home/work
+! stdout 'mw-clone'
+! grep 'prod-nope' xdg/config/my-workspace/repo.yaml
+! grep . df6
+
+# An existing target is refused before any network call: the remote does not exist,
+# yet the error is the target's, and the directory is left untouched.
+mkdir home/work/missing-7.2
+! exec my-workspace run repo repo -- clone $WORK/remotes/missing.git release/7.2
+stderr 'repo: target ~/work/missing-7\.2 already exists; nothing was cloned'
+! stderr 'does not appear'
+exec ls -A home/work/missing-7.2
+! stdout .
+
+# A transport failure shows git's own message and creates nothing.
+! exec my-workspace run repo repo -- clone $WORK/remotes/missing.git main
+stderr 'does not appear to be a git repository'
+! exists home/work/missing-main
+exec ls -A home/work
+! stdout 'mw-clone'
+
+# Overrides win over inference.
+env MW_DIRECTIVE_FILE=$WORK/df7
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --dir custom --alias c72 --parent $WORK/elsewhere --project prodx --version 9
+exists elsewhere/custom/BRANCH
+grep 'alias: c72' xdg/config/my-workspace/repo.yaml
+grep 'dir: custom' xdg/config/my-workspace/repo.yaml
+grep 'project: prodx' xdg/config/my-workspace/repo.yaml
+grep 'version: "9"' xdg/config/my-workspace/repo.yaml
+grep 'parent: .*/elsewhere$' xdg/config/my-workspace/repo.yaml
+grep 'cd -- ''.*/elsewhere/custom''$' df7
+
+# The core wants an empty directive file per call; the cases below never cd.
+env MW_DIRECTIVE_FILE=$WORK/df8
+
+# An alias that is taken is refused before the network is touched.
+! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main --dir other-main --alias c72
+stderr 'alias "c72" is already used'
+! exists home/work/other-main
+
+# A url or ref that looks like an option exits 2 and git is never run; every git
+# call passes -- before the url.
+env GITLOG=$WORK/git.log
+env PATH=$WORK/bin:/opt/mw/bin:/usr/bin:/bin
+! exec my-workspace run repo repo -- clone -- -x main
+stderr 'the url must not start with ''-'''
+! exec my-workspace run repo repo -- clone -- $WORK/remotes/prod.git -x
+stderr 'the ref must not start with ''-'''
+! exists git.log
+
+# A clone that fails after creating files leaves no temp directory, no target, no profile.
+! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir failed
+stderr 'clone failed'
+! exists home/work/failed
+exec ls -A home/work
+! stdout 'mw-clone'
+! grep 'dir: failed' xdg/config/my-workspace/repo.yaml
+grep 'ls-remote --heads --tags -- .*prod\.git refs/heads/release/7\.10 refs/tags/release/7\.10' git.log
+grep 'clone --single-branch --branch=release/7\.10 -- .*prod\.git repo$' git.log
+env GITLOG=
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+
+# A remote with a password: warned about, the password never printed.
+! exec my-workspace run repo repo -- clone https://u:hunter2@127.0.0.1:9/x.git main
+stderr 'contains a password'
+! stderr hunter2
+
+# addons.repo.settings: work_root, dir_template ({ref} is the slug) and version_regex apply.
+cp settings-ok.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --no-cd
+stderr 'addons\.repo\.settings\.bogus: unknown key, ignored'
+exists home/w2/prod__release-7.2/BRANCH
+
+# Invalid settings each warn and fall back to their default.
+cp settings-bad.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --no-cd --alias fb
+stderr 'addons\.repo\.settings\.work_root: must be an absolute path or start with ~, using ~/work'
+stderr 'addons\.repo\.settings\.dir_template: unknown placeholder \{bogus\}'
+stderr 'addons\.repo\.settings\.version_regex: invalid regular expression, using the default'
+exists home/work/prod-7.10/BRANCH
+
+-- df1 --
+-- df2 --
+-- df3 --
+-- df4 --
+-- df5 --
+-- df6 --
+-- df7 --
+-- df8 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- settings-ok.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      work_root: ~/w2
+      dir_template: "{project}__{ref}"
+      bogus: 1
+-- settings-bad.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      work_root: relative/dir
+      dir_template: "{project}-{bogus}"
+      version_regex: "("
+-- bin/git --
+#!/bin/sh
+# Test shim: logs its argv when GITLOG is set, makes a partial directory and fails
+# for `clone`, and runs the real git for everything else.
+[ -n "$GITLOG" ] && echo "$*" >> "$GITLOG"
+for a in "$@"; do
+	if [ "$a" = clone ]; then
+		for last; do :; done
+		mkdir -p "$last" && echo partial > "$last/partial.txt"
+		exit 1
+	fi
+done
+exec /usr/bin/git "$@"

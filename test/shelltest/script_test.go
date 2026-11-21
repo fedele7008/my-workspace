@@ -47,7 +47,29 @@ func TestScript(t *testing.T) {
 	testscript.Run(t, testscript.Params{
 		Dir:   dir,
 		Setup: pinScriptEnv,
+		Cmds:  map[string]func(ts *testscript.TestScript, neg bool, args []string){"mkremote": cmdMkremote},
 	})
+}
+
+// cmdMkremote implements `mkremote <dir>`: it builds the fixture bare remote
+// (gitfixture.go) at <dir>, relative to the script's $WORK. The git calls get the
+// script's HOME and PATH, with the system bin dirs appended so git is found even
+// when a script has narrowed PATH.
+func cmdMkremote(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("unsupported: ! mkremote")
+	}
+	if len(args) != 1 {
+		ts.Fatalf("usage: mkremote <dir>")
+	}
+	env := []string{
+		"HOME=" + ts.Getenv("HOME"),
+		"PATH=" + ts.Getenv("PATH") + ":/usr/bin:/bin",
+		"LANG=C.UTF-8",
+	}
+	if err := buildRemote(ts.MkAbs(args[0]), env); err != nil {
+		ts.Fatalf("mkremote: %v", err)
+	}
 }
 
 // pinScriptEnv gives every script a closed world: PATH is the shipped core plus
