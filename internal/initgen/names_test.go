@@ -1,6 +1,7 @@
 package initgen
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -103,5 +104,204 @@ func TestResolveNamesSortedByName(t *testing.T) {
 	specs, _, _ := resolveNames(cfgWith(nil), []loadedAddon{a}, dialect.Bash)
 	if len(specs) != 2 || specs[0].Name != "alpha" || specs[1].Name != "zed" {
 		t.Errorf("specs = %+v, want alpha then zed", specs)
+	}
+}
+
+// addonNamed returns an enabled-style loaded add-on with the given name and one
+// command per (id, default name) pair.
+func addonNamed(name string, cmds ...protocol.Command) loadedAddon {
+	return loadedAddon{
+		Name:     name,
+		Manifest: protocol.Manifest{Protocol: 1, Name: name, Commands: cmds},
+	}
+}
+
+// cfgAddons returns the default config with every named add-on enabled and the
+// given command overrides (add-on name -> command id -> function name).
+func cfgAddons(overrides map[string]map[string]string) config.Config {
+	cfg := config.Default()
+	cfg.Addons = map[string]config.Addon{}
+	for name, cmds := range overrides {
+		cfg.Addons[name] = config.Addon{Enabled: true, Commands: cmds}
+	}
+	return cfg
+}
+
+// resolveOverride resolves the example add-on with commands.go set to name.
+func resolveOverride(sh dialect.Shell, name string) ([]dialect.FunctionSpec, []diag.Warning) {
+	specs, _, warns := resolveNames(cfgWith(map[string]string{"go": name}), []loadedAddon{exampleAddon()}, sh)
+	return specs, warns
+}
+
+func TestTiersPerShell(t *testing.T) {
+	for _, tc := range []struct {
+		sh       dialect.Shell
+		name     string
+		rejected bool
+		wantMsg  string
+	}{
+		{dialect.Zsh, "r", true, `"r" is a zsh builtin`},
+		{dialect.Bash, "r", false, ""},
+		{dialect.Fish, "r", false, ""},
+		{dialect.Fish, "string", true, `"string" is a fish reserved word`},
+		{dialect.Bash, "string", false, ""},
+		{dialect.Bash, "if", true, `"if" is a bash reserved word`},
+		{dialect.Zsh, "if", true, `"if" is a zsh reserved word`},
+		{dialect.Fish, "if", true, "reserved word"},
+	} {
+		t.Run(string(tc.sh)+"/"+tc.name, func(t *testing.T) {
+			specs, warns := resolveOverride(tc.sh, tc.name)
+			if tc.rejected {
+				if len(specs) != 0 {
+					t.Fatalf("specs = %+v, want none", specs)
+				}
+				if len(warns) != 1 || warns[0].Path != "addons.example.commands.go" || !strings.Contains(warns[0].Msg, tc.wantMsg) {
+					t.Fatalf("warnings = %+v, want one at addons.example.commands.go containing %q", warns, tc.wantMsg)
+				}
+				return
+			}
+			if len(specs) != 1 || specs[0].Name != tc.name || len(warns) != 0 {
+				t.Fatalf("specs %+v warnings %+v, want %q accepted without warning", specs, warns, tc.name)
+			}
+		})
+	}
+}
+
+// TestTiersPerShellDefault: a manifest default that is a builtin is skipped with a
+// warning under the add-on, marked as the manifest default.
+func TestTiersPerShellDefault(t *testing.T) {
+	a := exampleAddon()
+	a.Manifest.Commands = []protocol.Command{{ID: "go", DefaultName: "r"}}
+	specs, _, warns := resolveNames(cfgWith(nil), []loadedAddon{a}, dialect.Zsh)
+	if len(specs) != 0 {
+		t.Fatalf("specs = %+v, want none", specs)
+	}
+	if len(warns) != 1 || warns[0].Source != "addons.example" || warns[0].Path != "commands.go (manifest default)" {
+		t.Fatalf("warnings = %+v, want one at addons.example commands.go (manifest default)", warns)
+	}
+}
+
+func TestCharset(t *testing.T) {
+	for _, bad := range []string{"[", "9lives", "a.b", strings.Repeat("a", 33), "répo", "a b", "-x"} {
+		t.Run(bad, func(t *testing.T) {
+			specs, warns := resolveOverride(dialect.Bash, bad)
+			if len(specs) != 0 || len(warns) != 1 || warns[0].Path != "addons.example.commands.go" {
+				t.Fatalf("specs %+v warnings %+v, want rejected with one warning at addons.example.commands.go", specs, warns)
+			}
+		})
+	}
+	ok32 := strings.Repeat("a", 32)
+	specs, warns := resolveOverride(dialect.Bash, ok32)
+	if len(specs) != 1 || specs[0].Name != ok32 || len(warns) != 0 {
+		t.Fatalf("32-character name: specs %+v warnings %+v, want accepted", specs, warns)
+	}
+}
+
+func TestEmptyOverride(t *testing.T) {
+	specs, warns := resolveOverride(dialect.Bash, "")
+	if len(specs) != 0 {
+		t.Fatalf("specs = %+v: the manifest default bm must NOT replace an empty override", specs)
+	}
+	if len(warns) != 1 || warns[0].Path != "addons.example.commands.go" {
+		t.Fatalf("warnings = %+v, want one at addons.example.commands.go", warns)
+	}
+}
+
+func TestInternalNames(t *testing.T) {
+	for _, name := range []string{"my-workspace", "my-workspace-x", "__mw_x"} {
+		t.Run(name, func(t *testing.T) {
+			specs, warns := resolveOverride(dialect.Bash, name)
+			if len(specs) != 0 || len(warns) != 1 || warns[0].Path != "addons.example.commands.go" {
+				t.Fatalf("specs %+v warnings %+v, want rejected with one warning at addons.example.commands.go", specs, warns)
+			}
+		})
+	}
+	if _, warns := resolveOverride(dialect.Bash, "my-workspace-x"); len(warns) == 1 && !strings.Contains(warns[0].Msg, "internal") {
+		t.Errorf("warning %q should say the name is reserved for internals", warns[0].Msg)
+	}
+	// A name that merely contains the prefix is fine.
+	if specs, warns := resolveOverride(dialect.Bash, "x-my-workspace"); len(specs) != 1 || len(warns) != 0 {
+		t.Errorf("x-my-workspace: specs %+v warnings %+v, want accepted", specs, warns)
+	}
+}
+
+func TestDuplicates(t *testing.T) {
+	cfg := cfgAddons(map[string]map[string]string{
+		"a": {"go": "bm"}, "b": {"go": "bm"}, "c": {"go": "solo"},
+	})
+	cmd := protocol.Command{ID: "go", DefaultName: "zz"}
+	specs, entry, warns := resolveNames(cfg, []loadedAddon{addonNamed("a", cmd), addonNamed("b", cmd), addonNamed("c", cmd)}, dialect.Bash)
+	if entry != "mw" {
+		t.Errorf("entry = %q, want mw: a duplicate between add-ons must not touch the entry", entry)
+	}
+	if len(specs) != 1 || specs[0].Name != "solo" {
+		t.Fatalf("specs = %+v, want only solo (neither claimant of bm)", specs)
+	}
+	if len(warns) != 2 {
+		t.Fatalf("warnings = %+v, want exactly two (one per claimant)", warns)
+	}
+	for i, wantPath := range []string{"addons.a.commands.go", "addons.b.commands.go"} {
+		w := warns[i]
+		if w.Path != wantPath {
+			t.Errorf("warning %d Path = %q, want %q", i, w.Path, wantPath)
+		}
+		for _, p := range []string{"addons.a.commands.go", "addons.b.commands.go"} {
+			if !strings.Contains(w.Msg, p) {
+				t.Errorf("warning %d %q does not name %s", i, w.Msg, p)
+			}
+		}
+	}
+}
+
+func TestEntryCollision(t *testing.T) {
+	cfg := cfgWith(nil)
+	cfg.Core.EntryName = "bm"
+	specs, entry, warns := resolveNames(cfg, []loadedAddon{exampleAddon()}, dialect.Bash)
+	if entry != "" || len(specs) != 0 {
+		t.Fatalf("entry %q specs %+v, want neither registered", entry, specs)
+	}
+	if len(warns) != 2 {
+		t.Fatalf("warnings = %+v, want two", warns)
+	}
+	for i, w := range warns {
+		for _, p := range []string{"core.entry_name", "addons.example.commands.go"} {
+			if !strings.Contains(w.Msg, p) {
+				t.Errorf("warning %d %q does not name %s", i, w.Msg, p)
+			}
+		}
+	}
+}
+
+// TestOrderIndependence: results never depend on add-on order or map order.
+func TestOrderIndependence(t *testing.T) {
+	cmd := protocol.Command{ID: "go", DefaultName: "zz"}
+	cfg := cfgAddons(map[string]map[string]string{
+		"a": {"go": "bm"}, "b": {"go": "bm"}, "c": {"go": "solo"}, "d": {"go": "r"}, "e": {"go": "my-workspace-x"},
+	})
+	base := []loadedAddon{addonNamed("a", cmd), addonNamed("b", cmd), addonNamed("c", cmd), addonNamed("d", cmd), addonNamed("e", cmd)}
+	wantSpecs, wantEntry, wantWarns := resolveNames(cfg, base, dialect.Zsh)
+	if len(wantSpecs) != 1 || wantSpecs[0].Name != "solo" {
+		t.Fatalf("specs = %+v, want only solo", wantSpecs)
+	}
+	for _, perm := range [][]int{{4, 3, 2, 1, 0}, {1, 0, 3, 2, 4}, {2, 4, 0, 3, 1}, {3, 1, 4, 0, 2}, {0, 2, 4, 1, 3}} {
+		shuffled := make([]loadedAddon, len(base))
+		for i, j := range perm {
+			shuffled[i] = base[j]
+		}
+		specs, entry, warns := resolveNames(cfg, shuffled, dialect.Zsh)
+		if !reflect.DeepEqual(specs, wantSpecs) || entry != wantEntry || !reflect.DeepEqual(warns, wantWarns) {
+			t.Errorf("permutation %v changed the result:\nspecs  %+v vs %+v\nwarns  %+v vs %+v", perm, specs, wantSpecs, warns, wantWarns)
+		}
+	}
+}
+
+// TestResolveNamesPathBinary (D-07): a name equal to a PATH binary registers with
+// no warning; resolveNames does no PATH scanning.
+func TestResolveNamesPathBinary(t *testing.T) {
+	for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+		specs, warns := resolveOverride(sh, "kubectl")
+		if len(specs) != 1 || specs[0].Name != "kubectl" || len(warns) != 0 {
+			t.Errorf("%s: specs %+v warnings %+v, want kubectl accepted without warning", sh, specs, warns)
+		}
 	}
 }
