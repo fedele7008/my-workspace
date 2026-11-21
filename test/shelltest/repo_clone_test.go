@@ -1,12 +1,15 @@
 package shelltest
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestLaneGit: every lane has a real git of at least 2.25 at /usr/bin/git. The
@@ -65,5 +68,89 @@ func TestRepoClone(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRepoCloneInterrupted (REPO-02): Ctrl-C during the clone, delivered the way
+// a terminal does it (SIGINT to the whole foreground process group), makes the
+// add-on wait for git, remove its hidden temporary directory and exit 130. No
+// directory, no temp directory, no stray git and no profile is left behind.
+func TestRepoCloneInterrupted(t *testing.T) {
+	RequireContainer(t)
+	h := NewHome(t)
+	remote := makeRemote(t, h)
+	enableRepo(h)
+	ready := h.Path("clone.ready")
+	// A git that, for `clone`, leaves a partial directory (its last argument),
+	// says it is ready and then sleeps; anything else runs the real git.
+	h.WriteFile("fakebin/git", "#!/bin/sh\n"+
+		"for a in \"$@\"; do\n"+
+		"\tif [ \"$a\" = clone ]; then\n"+
+		"\t\tfor last; do :; done\n"+
+		"\t\tmkdir -p \"$last\" && echo partial > \"$last/partial.txt\"\n"+
+		"\t\t: > '"+ready+"'\n"+
+		"\t\texec sleep 31\n"+
+		"\tfi\n"+
+		"done\n"+
+		"exec /usr/bin/git \"$@\"\n")
+	if err := os.Chmod(h.Path("fakebin/git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(coreBin, "run", "repo", "repo", "--", "clone", remote, "release/7.10")
+	cmd.Dir = h.Dir
+	env := h.Env()
+	for i, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			env[i] = "PATH=" + h.Path("fakebin") + ":/opt/mw/bin:/usr/local/bin:/usr/bin:/bin"
+		}
+	}
+	cmd.Env = append(env, "MW_SHELL=bash")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(stepTimeout)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			t.Fatalf("the clone never started")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 130 {
+			t.Fatalf("core exit = %v, want exit status 130", err)
+		}
+	case <-time.After(stepTimeout):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		t.Fatalf("core did not exit after SIGINT")
+	}
+
+	if _, err := os.Stat(h.Path("work/prod-7.10")); err == nil {
+		t.Errorf("work/prod-7.10 exists after an interrupted clone")
+	}
+	ents, err := os.ReadDir(h.Path("work"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		t.Errorf("left behind under work/: %s", e.Name())
+	}
+	if data, err := os.ReadFile(h.Path(".config/my-workspace/repo.yaml")); err == nil && strings.Contains(string(data), "prod-7.10") {
+		t.Errorf("repo.yaml registers the interrupted clone:\n%s", data)
+	}
+	if pids := sleepersOwnedByUs(t, "31"); len(pids) != 0 {
+		t.Errorf("stray sleepers left behind: %v", pids)
 	}
 }
