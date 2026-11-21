@@ -114,15 +114,68 @@ func (s Shell) RenderEntry(corePath, name string) (string, error) {
 // that runs command CommandID of add-on Addon through the core.
 type FunctionSpec struct{ Name, Addon, CommandID string }
 
-// RenderFunction is not implemented yet (TDD RED stub).
+// RenderFunction renders the add-on function Name: it creates a private
+// directive temp file, runs `corePath run <addon> <cmd-id> -- args` with
+// MW_DIRECTIVE_FILE and MW_SHELL set, captures the core's status first, sources
+// the file when it is non-empty, removes it and returns the core's status. The
+// name is checked against the anchored charset before it is spliced bare; the
+// core path, add-on name and command id always go through the shell's quoter.
 func (s Shell) RenderFunction(corePath string, f FunctionSpec) (string, error) {
-	return "", errors.New("not implemented")
+	if err := validName(f.Name); err != nil {
+		return "", err
+	}
+	core, err := s.Quote(corePath)
+	if err != nil {
+		return "", fmt.Errorf("core path: %w", err)
+	}
+	addon, err := s.Quote(f.Addon)
+	if err != nil {
+		return "", fmt.Errorf("add-on name: %w", err)
+	}
+	cmdID, err := s.Quote(f.CommandID)
+	if err != nil {
+		return "", fmt.Errorf("command id: %w", err)
+	}
+	desc, err := s.Quote("my-workspace: " + f.Addon + " " + f.CommandID)
+	if err != nil {
+		return "", fmt.Errorf("description: %w", err)
+	}
+	return s.render("function", struct{ Name, CorePath, Addon, CommandID, Description string }{
+		f.Name, core, addon, cmdID, desc,
+	})
 }
 
-// RenderCd is not implemented yet (TDD RED stub).
-func (s Shell) RenderCd(path string) (string, error) { return "", errors.New("not implemented") }
+// RenderCd renders a directive line that changes the live shell's directory.
+// The path is quoted for the shell and cd is the builtin with -- so neither an
+// alias nor a leading dash can interfere. Callers pass absolute paths (CDPATH
+// is ignored for those, Pitfall 6); the line ends with a newline.
+func (s Shell) RenderCd(path string) (string, error) {
+	q, err := s.Quote(path)
+	if err != nil {
+		return "", fmt.Errorf("cd path: %w", err)
+	}
+	switch s {
+	case Bash, Zsh:
+		return `\builtin cd -- ` + q + "\n", nil
+	case Fish:
+		return "builtin cd -- " + q + "\n", nil
+	}
+	return "", fmt.Errorf("unsupported shell %q", string(s))
+}
 
-// RenderExport is not implemented yet (TDD RED stub).
+// RenderExport renders a directive line that exports NAME=value in the live
+// shell. Only the value is quoted: validating NAME is the directive package's
+// job (Plan 01-04). The line ends with a newline.
 func (s Shell) RenderExport(name, value string) (string, error) {
-	return "", errors.New("not implemented")
+	q, err := s.Quote(value)
+	if err != nil {
+		return "", fmt.Errorf("export value: %w", err)
+	}
+	switch s {
+	case Bash, Zsh:
+		return "export " + name + "=" + q + "\n", nil
+	case Fish:
+		return "set -gx " + name + " " + q + "\n", nil
+	}
+	return "", fmt.Errorf("unsupported shell %q", string(s))
 }

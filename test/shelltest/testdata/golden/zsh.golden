@@ -1,0 +1,18 @@
+\builtin unalias -- mw 2>/dev/null || :
+function mw { \command '/opt/mw/bin/my-workspace' "$@"; }
+\builtin unalias -- bm 2>/dev/null || :
+function bm {
+  emulate -L zsh
+  local __mw_f __mw_rc
+  __mw_f="$(\command mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/mw.XXXXXXXX" 2>/dev/null)" || {
+    \builtin printf '%s\n' 'my-workspace: bm: mktemp failed; command not run' >&2
+    return 1
+  }
+  MW_DIRECTIVE_FILE="$__mw_f" MW_SHELL=zsh '/opt/mw/bin/my-workspace' run 'example' 'go' -- "$@" && __mw_rc=0 || __mw_rc=$?
+  if [ -s "$__mw_f" ]; then \builtin . "$__mw_f"; fi
+  \command rm -f -- "$__mw_f"
+  return "$__mw_rc"
+}
+\builtin cd -- '/tmp/mw h/it'\''s "q" back\slash $(touch PWNED)'
+export MW_EXAMPLE_LAST='it'\''s a back\slash
+second line $(touch PWNED)'

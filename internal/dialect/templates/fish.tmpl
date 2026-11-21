@@ -3,3 +3,20 @@ function {{.Name}} --description 'my-workspace entry'
     command {{.CorePath}} $argv
 end
 {{end -}}
+{{- define "function" -}}
+function {{.Name}} --description {{.Description}}
+    set -l __mw_d /tmp
+    test -n "$TMPDIR"; and set __mw_d $TMPDIR
+    test -n "$XDG_RUNTIME_DIR"; and set __mw_d $XDG_RUNTIME_DIR
+    set -l __mw_f (command mktemp $__mw_d/mw.XXXXXXXX 2>/dev/null)
+    or begin
+        builtin printf '%s\n' 'my-workspace: {{.Name}}: mktemp failed; command not run' >&2
+        return 1
+    end
+    MW_DIRECTIVE_FILE=$__mw_f MW_SHELL=fish {{.CorePath}} run {{.Addon}} {{.CommandID}} -- $argv
+    set -l __mw_rc $status
+    test -s $__mw_f; and source $__mw_f
+    command rm -f -- $__mw_f
+    return $__mw_rc
+end
+{{end -}}

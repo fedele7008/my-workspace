@@ -1,0 +1,21 @@
+function mw --description 'my-workspace entry'
+    command '/opt/mw/bin/my-workspace' $argv
+end
+function bm --description 'my-workspace: example go'
+    set -l __mw_d /tmp
+    test -n "$TMPDIR"; and set __mw_d $TMPDIR
+    test -n "$XDG_RUNTIME_DIR"; and set __mw_d $XDG_RUNTIME_DIR
+    set -l __mw_f (command mktemp $__mw_d/mw.XXXXXXXX 2>/dev/null)
+    or begin
+        builtin printf '%s\n' 'my-workspace: bm: mktemp failed; command not run' >&2
+        return 1
+    end
+    MW_DIRECTIVE_FILE=$__mw_f MW_SHELL=fish '/opt/mw/bin/my-workspace' run 'example' 'go' -- $argv
+    set -l __mw_rc $status
+    test -s $__mw_f; and source $__mw_f
+    command rm -f -- $__mw_f
+    return $__mw_rc
+end
+builtin cd -- '/tmp/mw h/it\'s "q" back\\slash $(touch PWNED)'
+set -gx MW_EXAMPLE_LAST 'it\'s a back\\slash
+second line $(touch PWNED)'
