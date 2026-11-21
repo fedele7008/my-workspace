@@ -1,0 +1,490 @@
+package repoaddon
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"my-workspace/internal/fsutil"
+	"my-workspace/internal/yamlio"
+)
+
+// StoreMax caps the repo.yaml bytes read before parsing (T-02-03).
+const StoreMax = 4 << 20
+
+// schemaVersion is the repo.yaml schema this add-on reads and writes.
+const schemaVersion = 1
+
+// profileKeys are the keys of a profile entry, in the order the tool writes
+// them. Anything else in an entry is kept and warned about.
+var profileKeys = []string{"alias", "parent", "dir", "project", "version", "remote", "ref", "ref_type"}
+
+// Store is repo.yaml: the registered profiles. Path is MW_ADDON_CONFIG
+// (<config>/repo.yaml) and Home the user's home directory for "~/" expansion.
+//
+// Every write (Add, Update, Remove) is a locked read-modify-write through
+// fsutil.UpdateFile that edits the YAML node tree and never re-marshals a Go
+// struct, so a hand-edited file keeps what the tool did not touch (CONF-04):
+// comments, the spelling of untouched scalars (an unquoted 7.10 stays 7.10) and
+// unknown keys. Blank lines and the spacing before an inline comment are not
+// modelled by the YAML encoder and do not survive an edit that changes the file;
+// an edit that changes nothing leaves the bytes untouched. A file that does not
+// parse, or whose schema is newer than 1, is never rewritten: the command fails
+// with the line and the file stays byte-identical.
+type Store struct {
+	Path, Home string
+}
+
+// AddOptions tunes Store.Add.
+type AddOptions struct {
+	// SkipRegistered silently drops profiles whose path is already registered
+	// instead of failing.
+	SkipRegistered bool
+	// InLock, when set, runs after validation and before the file is encoded,
+	// with the profiles currently in the file. Its error aborts the write.
+	InLock func(current []Profile) error
+}
+
+// entry is one element of the profiles sequence.
+type entry struct {
+	node *yamlio.Node
+	p    Profile
+	ok   bool // false: skipped by Load (kept in the file untouched)
+}
+
+// state is a parsed repo.yaml.
+type state struct {
+	doc           *yamlio.Node // nil for an empty or comment-only file
+	root          *yamlio.Node // the top-level mapping; nil with doc
+	seq           *yamlio.Node // the profiles sequence; nil when absent
+	schemaMissing bool
+	comment       string // text of a comment-only file, to carry into the bootstrap
+}
+
+var yamlLineRE = regexp.MustCompile(`line (\d+): (.*)`)
+
+// parseError turns a YAML library error into `repo.yaml line N: msg`.
+func parseError(err error) error {
+	msg := strings.TrimPrefix(err.Error(), "yaml: ")
+	if m := yamlLineRE.FindStringSubmatch(msg); m != nil {
+		return fmt.Errorf("repo.yaml line %s: %s", m[1], strings.SplitN(m[2], "\n", 2)[0])
+	}
+	return fmt.Errorf("repo.yaml: %s", strings.SplitN(msg, "\n", 2)[0])
+}
+
+func lineErr(n *yamlio.Node, format string, args ...any) error {
+	return fmt.Errorf("repo.yaml line %d: %s", n.Line, fmt.Sprintf(format, args...))
+}
+
+// parse reads the bytes of repo.yaml into a state.
+func parse(data []byte) (*state, error) {
+	n, err := yamlio.UnmarshalNode(data)
+	if err != nil {
+		return nil, parseError(err)
+	}
+	st := &state{}
+	if n.Kind == 0 || len(n.Content) == 0 {
+		var comments []string
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimRight(line, " \t\r")
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				comments = append(comments, strings.TrimSpace(line))
+			}
+		}
+		st.comment = strings.Join(comments, "\n")
+		return st, nil
+	}
+	st.doc = n
+	st.root = n.Content[0]
+	if st.root.Kind != yamlio.MappingNode {
+		return nil, lineErr(st.root, "the top level must be a mapping with schema and profiles")
+	}
+	if _, v, idx := yamlio.MapLookup(st.root, "schema"); idx < 0 {
+		st.schemaMissing = true
+	} else {
+		ver, err := strconv.Atoi(v.Value)
+		if v.Kind != yamlio.ScalarNode || err != nil {
+			return nil, lineErr(v, "schema must be an integer")
+		}
+		if ver > schemaVersion {
+			return nil, lineErr(v, "schema %d is newer than this add-on supports (%d); upgrade my-workspace-repo", ver, schemaVersion)
+		}
+	}
+	if _, v, idx := yamlio.MapLookup(st.root, "profiles"); idx >= 0 {
+		switch {
+		case v.Kind == yamlio.SequenceNode:
+			st.seq = v
+		case v.Kind == yamlio.ScalarNode && v.Tag == "!!null":
+			// "profiles:" with nothing after it: an empty list, replaced on write.
+		default:
+			return nil, lineErr(v, "profiles must be a list")
+		}
+	}
+	return st, nil
+}
+
+// scalarOf returns a node's text, "" for null, and ok=false for a non-scalar.
+func scalarOf(n *yamlio.Node) (string, bool) {
+	if n.Kind != yamlio.ScalarNode {
+		return "", false
+	}
+	if n.Tag == "!!null" {
+		return "", true
+	}
+	return n.Value, true
+}
+
+// entries reads the profiles sequence. warns carries one line per problem.
+func (st *state) entries() (es []entry, warns []string) {
+	if st.seq == nil {
+		return nil, nil
+	}
+	for i, item := range st.seq.Content {
+		e := entry{node: item}
+		if item.Kind != yamlio.MappingNode {
+			warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d]: not a mapping, ignored", item.Line, i))
+			es = append(es, e)
+			continue
+		}
+		e.p.Line = item.Line
+		bad := false
+		for j := 0; j+1 < len(item.Content); j += 2 {
+			k, v := item.Content[j], item.Content[j+1]
+			known := false
+			for _, name := range profileKeys {
+				if k.Value == name {
+					known = true
+				}
+			}
+			if !known {
+				warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d].%s: unknown key, kept", k.Line, i, k.Value))
+				continue
+			}
+			text, ok := scalarOf(v)
+			if !ok {
+				warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d].%s: not a plain value, entry ignored", k.Line, i, k.Value))
+				bad = true
+				continue
+			}
+			switch k.Value {
+			case "alias":
+				e.p.Alias = text
+			case "parent":
+				e.p.Parent = text
+			case "dir":
+				e.p.Dir = text
+			case "project":
+				e.p.Project = text
+			case "version":
+				e.p.Version = text
+			case "remote":
+				e.p.Remote = text
+			case "ref":
+				e.p.Ref = text
+			case "ref_type":
+				e.p.RefType = text
+			}
+		}
+		if !bad && (e.p.Parent == "" || e.p.Dir == "") {
+			warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d]: needs parent and dir, entry ignored", item.Line, i))
+			bad = true
+		}
+		e.ok = !bad
+		es = append(es, e)
+	}
+	return es, warns
+}
+
+// profiles returns the usable profiles of the entries.
+func profilesOf(es []entry) []Profile {
+	var out []Profile
+	for _, e := range es {
+		if e.ok {
+			out = append(out, e.p)
+		}
+	}
+	return out
+}
+
+// Load reads the profiles, in file order. A missing file is no profiles and no
+// error. warnings describe recoverable problems (missing schema, unknown keys,
+// entries left out); an error means the file cannot be used.
+func (s *Store) Load() ([]Profile, []string, error) {
+	data, err := fsutil.ReadResolved(s.Path, StoreMax)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := parse(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	var warns []string
+	if st.doc != nil && st.schemaMissing {
+		warns = append(warns, "repo.yaml: schema is missing, reading it as 1")
+	}
+	es, ew := st.entries()
+	return profilesOf(es), append(warns, ew...), nil
+}
+
+// identity is the absolute path a profile points at, symlinks resolved when the
+// directory exists.
+func (s *Store) identity(p Profile) string {
+	path := p.Path(s.Home)
+	if !filepath.IsAbs(path) {
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
+}
+
+// validate checks one profile's own fields.
+func validateProfile(p Profile) error {
+	if p.Parent == "" {
+		return errors.New("parent directory is empty")
+	}
+	if err := ValidateDir(p.Dir); err != nil {
+		return err
+	}
+	if p.Alias != "" {
+		if err := ValidateAlias(p.Alias); err != nil {
+			return err
+		}
+	}
+	if p.RefType != "" {
+		if err := ValidateRefType(p.RefType); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkUnique reports whether p collides with an existing entry other than the
+// one at skip (-1 for none): the same path, or the same alias.
+func (s *Store) checkUnique(p Profile, es []entry, skip int) error {
+	id := s.identity(p)
+	for i, e := range es {
+		if !e.ok || i == skip {
+			continue
+		}
+		if s.identity(e.p) == id {
+			return &registeredError{path: id, name: e.p.Name()}
+		}
+		if p.Alias != "" && e.p.Alias == p.Alias {
+			return fmt.Errorf("alias %q is already used by %s", p.Alias, CollapseHome(s.identity(e.p), s.Home))
+		}
+	}
+	return nil
+}
+
+type registeredError struct{ path, name string }
+
+func (e *registeredError) Error() string {
+	return fmt.Sprintf("%s is already registered as %s", e.path, e.name)
+}
+
+// profileNode builds a new entry node, keys in the documented order.
+func profileNode(p Profile) *yamlio.Node {
+	m := yamlio.NewMapping()
+	set := func(key, value string, always bool) {
+		if value != "" || always {
+			yamlio.MapSetScalar(m, key, value)
+		}
+	}
+	set("alias", p.Alias, false)
+	set("parent", p.Parent, true)
+	set("dir", p.Dir, true)
+	set("project", p.Project, true)
+	set("version", p.Version, false)
+	set("remote", p.Remote, false)
+	set("ref", p.Ref, false)
+	set("ref_type", p.RefType, false)
+	return m
+}
+
+// bootstrap turns an empty or comment-only file into `schema: 1` and an empty
+// block list; a comment-only file's text becomes the head comment.
+func (st *state) bootstrap() {
+	root := yamlio.NewMapping("schema", "1")
+	root.Content[1] = &yamlio.Node{Kind: yamlio.ScalarNode, Tag: "!!int", Value: "1"}
+	st.root = root
+	st.doc = yamlio.NewDocument(root)
+	if st.comment != "" {
+		st.doc.HeadComment = st.comment
+	}
+	st.ensureSeq()
+}
+
+// ensureSeq makes st.seq a block sequence under the profiles key.
+func (st *state) ensureSeq() {
+	if st.seq != nil {
+		st.seq.Style &^= yamlio.FlowStyle
+		return
+	}
+	seq := &yamlio.Node{Kind: yamlio.SequenceNode, Tag: "!!seq"}
+	if _, v, idx := yamlio.MapLookup(st.root, "profiles"); idx >= 0 {
+		*v = *seq
+		st.seq = v
+		return
+	}
+	st.root.Content = append(st.root.Content, yamlio.NewScalar("profiles"), seq)
+	st.seq = seq
+}
+
+// edit runs fn on the parsed file inside the lock and writes the result.
+func (s *Store) edit(fn func(st *state, es []entry) (changed bool, err error)) error {
+	return fsutil.UpdateFile(s.Path, 0o600, StoreMax, func(old []byte) ([]byte, error) {
+		st, err := parse(old)
+		if err != nil {
+			return nil, err
+		}
+		fresh := st.doc == nil
+		if fresh {
+			st.bootstrap()
+		}
+		es, _ := st.entries()
+		changed, err := fn(st, es)
+		if err != nil {
+			return nil, err
+		}
+		if !changed {
+			return old, nil
+		}
+		return yamlio.Encode(st.doc)
+	})
+}
+
+// Add appends the profiles to repo.yaml and returns the ones actually added. A
+// profile whose path (or alias) is already registered is an error, unless
+// o.SkipRegistered, which drops a registered path silently.
+func (s *Store) Add(ps []Profile, o AddOptions) ([]Profile, error) {
+	var added []Profile
+	err := s.edit(func(st *state, es []entry) (bool, error) {
+		if o.InLock == nil && len(ps) == 0 {
+			return false, nil
+		}
+		var fresh []entry
+		for _, p := range ps {
+			if err := validateProfile(p); err != nil {
+				return false, err
+			}
+			all := append(append([]entry(nil), es...), fresh...)
+			if err := s.checkUnique(p, all, -1); err != nil {
+				var re *registeredError
+				if o.SkipRegistered && errors.As(err, &re) {
+					continue
+				}
+				return false, err
+			}
+			added = append(added, p)
+			fresh = append(fresh, entry{p: p, ok: true})
+		}
+		if o.InLock != nil {
+			if err := o.InLock(profilesOf(es)); err != nil {
+				return false, err
+			}
+		}
+		if len(added) == 0 {
+			return false, nil
+		}
+		st.ensureSeq()
+		for _, p := range added {
+			yamlio.SeqAppend(st.seq, profileNode(p))
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// findOne returns the index of the single usable entry match selects.
+func findOne(es []entry, match func(Profile) bool) (int, error) {
+	idx := -1
+	for i, e := range es {
+		if !e.ok || !match(e.p) {
+			continue
+		}
+		if idx >= 0 {
+			return -1, errors.New("more than one profile matches")
+		}
+		idx = i
+	}
+	if idx < 0 {
+		return -1, errors.New("no profile matches")
+	}
+	return idx, nil
+}
+
+// Update applies mutate to the single profile match selects and writes back only
+// the fields that changed. It returns the updated profile.
+func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (Profile, error) {
+	var out Profile
+	err := s.edit(func(st *state, es []entry) (bool, error) {
+		i, err := findOne(es, match)
+		if err != nil {
+			return false, err
+		}
+		orig := es[i].p
+		p := orig
+		if err := mutate(&p); err != nil {
+			return false, err
+		}
+		if err := validateProfile(p); err != nil {
+			return false, err
+		}
+		if err := s.checkUnique(p, es, i); err != nil {
+			return false, err
+		}
+		out = p
+		node := es[i].node
+		changed := false
+		for _, f := range []struct{ key, before, after string }{
+			{"alias", orig.Alias, p.Alias},
+			{"parent", orig.Parent, p.Parent},
+			{"dir", orig.Dir, p.Dir},
+			{"project", orig.Project, p.Project},
+			{"version", orig.Version, p.Version},
+			{"remote", orig.Remote, p.Remote},
+			{"ref", orig.Ref, p.Ref},
+			{"ref_type", orig.RefType, p.RefType},
+		} {
+			if f.before == f.after {
+				continue
+			}
+			if f.after == "" {
+				changed = yamlio.MapDelete(node, f.key) || changed
+			} else {
+				changed = yamlio.MapSetScalar(node, f.key, f.after) || changed
+			}
+		}
+		return changed, nil
+	})
+	return out, err
+}
+
+// Remove deletes the single profile match selects and returns it.
+func (s *Store) Remove(match func(Profile) bool) (Profile, error) {
+	var out Profile
+	err := s.edit(func(st *state, es []entry) (bool, error) {
+		i, err := findOne(es, match)
+		if err != nil {
+			return false, err
+		}
+		out = es[i].p
+		yamlio.SeqRemove(st.seq, i)
+		return true, nil
+	})
+	return out, err
+}
