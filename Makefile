@@ -11,7 +11,15 @@ SHELLTEST_RUN ?=
 DOCKER ?= docker
 IMAGE ?= mw-test
 
-.PHONY: test test-docker
+# The hardened container flags shared by test-docker and gen-shell-names: no
+# network, read-only root filesystem, no capabilities, tmpfs HOME, uid 1000.
+RUN_FLAGS := --rm --network none --read-only --cap-drop ALL \
+	--security-opt no-new-privileges \
+	--tmpfs /tmp:exec,mode=1777 \
+	--tmpfs /home/tester:exec,uid=1000,gid=1000 \
+	-e HOME=/home/tester -e MW_REQUIRE_CONTAINER=1
+
+.PHONY: test test-docker gen-shell-names
 
 # Host-safe unit tests only: shell tests skip outside a lane.
 test:
@@ -37,11 +45,7 @@ test-docker:
 	for lane in $(KNOWN_LANES); do \
 		case " $(LANES) " in *" $$lane "*) ;; *) continue ;; esac; \
 		if $(DOCKER) build -f test/docker/Dockerfile --target $$lane -t $(IMAGE)-$$lane . \
-		&& $(DOCKER) run --rm --network none --read-only --cap-drop ALL \
-			--security-opt no-new-privileges \
-			--tmpfs /tmp:exec,mode=1777 \
-			--tmpfs /home/tester:exec,uid=1000,gid=1000 \
-			-e HOME=/home/tester -e MW_REQUIRE_CONTAINER=1 \
+		&& $(DOCKER) run $(RUN_FLAGS) \
 			$(IMAGE)-$$lane /opt/mw/bin/shelltest -test.v -test.run "$(SHELLTEST_RUN)"; then \
 			summary="$${summary}lane $$lane: PASS;"; \
 		else \
@@ -51,3 +55,19 @@ test-docker:
 	echo; echo "== test-docker summary =="; \
 	echo "$$summary" | tr ';' '\n' | sed '/^$$/d'; \
 	exit $$failed
+
+# Regenerate the committed builtin and reserved-word lists of every shell in every
+# lane (D-19). Each lane image runs TestDumpShellNames with MW_DUMP_NAMES=1; the
+# combined output goes to tools/shellnames-gen, which refuses to write anything
+# unless all 18 lists were seen. All parsing happens in Go, never with sed or awk
+# on the macOS host (Pitfall 13). This is a deliberate developer step: commit the
+# result. TestShellNamesDrift is the read-only gate that the lists still match.
+gen-shell-names:
+	@set -eu; \
+	{ \
+		for lane in $(KNOWN_LANES); do \
+			$(DOCKER) build -f test/docker/Dockerfile --target $$lane -t $(IMAGE)-$$lane . >&2; \
+			$(DOCKER) run $(RUN_FLAGS) -e MW_DUMP_NAMES=1 \
+				$(IMAGE)-$$lane /opt/mw/bin/shelltest -test.v -test.run '^TestDumpShellNames$$'; \
+		done; \
+	} | go run ./tools/shellnames-gen -out internal/dialect/shellnames

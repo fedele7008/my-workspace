@@ -21,9 +21,12 @@ var nameCharset = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 // default name otherwise (D-03). A name that fails the charset tier is left out
 // with a warning that names its config path. The specs come back sorted by
 // name; the entry name is "" when it is unusable. Plan 01-10 adds the
-// reserved/builtin, template-word, internal-prefix and duplicate tiers here.
+// template-word, internal-prefix and duplicate tiers here.
+//
+// The per-shell tier (D-05, D-19): a name that is a builtin or reserved word of
+// sh, per the committed enumeration of every lane, is skipped for sh only. It
+// gets no unalias line, so the user's own alias of that name stays untouched.
 func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]dialect.FunctionSpec, string, []diag.Warning) {
-	_ = sh // used by the per-shell tiers of Plan 01-10
 	var (
 		specs []dialect.FunctionSpec
 		warns []diag.Warning
@@ -35,6 +38,9 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 			Path:   "core.entry_name",
 			Msg:    fmt.Sprintf("invalid name %q; entry function not defined", entry),
 		})
+		entry = ""
+	} else if msg := shellTier(sh, entry); msg != "" {
+		warns = append(warns, diag.Warning{Source: "config.yaml", Path: "core.entry_name", Msg: msg})
 		entry = ""
 	}
 	for _, a := range addons {
@@ -49,6 +55,14 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 					})
 					continue
 				}
+				if msg := shellTier(sh, name); msg != "" {
+					warns = append(warns, diag.Warning{
+						Source: "config.yaml",
+						Path:   fmt.Sprintf("addons.%s.commands.%s", a.Name, c.ID),
+						Msg:    msg,
+					})
+					continue
+				}
 			} else {
 				name = c.DefaultName
 				if !nameCharset.MatchString(name) {
@@ -60,10 +74,32 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 					})
 					continue
 				}
+				if msg := shellTier(sh, name); msg != "" {
+					warns = append(warns, diag.Warning{
+						Source: "addons." + a.Name,
+						Path:   fmt.Sprintf("commands.%s (manifest default)", c.ID),
+						Msg:    msg,
+					})
+					continue
+				}
 			}
 			specs = append(specs, dialect.FunctionSpec{Name: name, Addon: a.Name, CommandID: c.ID})
 		}
 	}
 	sort.SliceStable(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
 	return specs, entry, warns
+}
+
+// shellTier returns the warning text when name is a builtin or reserved word of
+// sh, and "" when it is not.
+func shellTier(sh dialect.Shell, name string) string {
+	kind, ok := dialect.ReservedOrBuiltin(sh, name)
+	if !ok {
+		return ""
+	}
+	what := "builtin"
+	if kind == dialect.KindReserved {
+		what = "reserved word"
+	}
+	return fmt.Sprintf("%q is a %s %s; function not defined in %s", name, sh, what, sh)
 }
