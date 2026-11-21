@@ -101,7 +101,7 @@ var coreNames = map[string]bool{
 	protocol.EnvAddon: true, protocol.EnvCommandID: true, protocol.EnvShell: true,
 	protocol.EnvConfigDir: true, protocol.EnvStateDir: true, protocol.EnvCacheDir: true,
 	protocol.EnvAddonDir: true, protocol.EnvAddonConfig: true, protocol.EnvDirectives: true,
-	protocol.EnvDirectiveFile: true, protocol.EnvDisable: true,
+	protocol.EnvDirectiveFile: true, protocol.EnvDisable: true, protocol.EnvAddonSettings: true,
 }
 
 var deniedPrefixes = []string{"BASH_", "fish_", "__mw_"}

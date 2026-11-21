@@ -4,6 +4,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -226,7 +227,9 @@ func Load(dir string) (Config, []diag.Warning, error) {
 // an unconverted map. The YAML decoder yields map[any]any for a nested mapping
 // with a non-string key, which json.Marshal cannot encode; such a mapping becomes
 // map[string]any with fmt.Sprint keys. One warning per add-on names the settings
-// key's path and line, never a key or a value.
+// key's path and line, never a key or a value. A map whose compact JSON exceeds
+// SettingsLimit, or that JSON cannot encode, is dropped with a warning: the add-on
+// then receives {} (T-02-08).
 func normaliseSettings(cfg *Config, w *walker) {
 	names := make([]string, 0, len(cfg.Addons))
 	for name := range cfg.Addons {
@@ -246,8 +249,21 @@ func normaliseSettings(cfg *Config, w *walker) {
 				converted = true
 			}
 		}
+		path := "addons." + name + ".settings"
 		if converted {
-			w.warn(w.settingsLine[name], "addons."+name+".settings", "non-string key converted to a string")
+			w.warn(w.settingsLine[name], path, "non-string key converted to a string")
+		}
+		// The size is measured on exactly what ContractEnv will send: compact JSON.
+		// A map JSON cannot encode (YAML .inf or .nan) would also break the
+		// last-good snapshot, so it is dropped too. Neither message names a value.
+		b, err := json.Marshal(a.Settings)
+		switch {
+		case err != nil:
+			w.warn(w.settingsLine[name], path, "contains a value that cannot be represented as JSON, not passed")
+			a.Settings = nil
+		case len(b) > SettingsLimit:
+			w.warn(w.settingsLine[name], path, "larger than 64 KiB, not passed")
+			a.Settings = nil
 		}
 		cfg.Addons[name] = a
 	}
