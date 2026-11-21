@@ -68,33 +68,49 @@ func Handshake(exe string, env []string, timeout time.Duration) (protocol.Manife
 	cmd := exec.CommandContext(ctx, exe, protocol.VerbManifest)
 	cmd.Env = env
 	cmd.Stdin = nil
-	// A grandchild that inherited the pipe must not keep Wait blocked past the
-	// deadline.
-	cmd.WaitDelay = 200 * time.Millisecond
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return m, fmt.Errorf("stdout pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return m, fmt.Errorf("start: %w", err)
+		return m, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(out, ManifestLimit+1))
-	over := len(data) > ManifestLimit
-	if over {
-		cancel() // stop a flooding add-on instead of draining it
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		// One byte past the cap tells "exactly at the cap" from "flooding".
+		data, rerr := io.ReadAll(io.LimitReader(out, ManifestLimit+1))
+		done <- readResult{data, rerr}
+	}()
+	var res readResult
+	select {
+	case res = <-done:
+		if len(res.data) > ManifestLimit {
+			cancel() // stop a flooding add-on instead of draining it
+		}
+	case <-ctx.Done():
+		// A grandchild that inherited the pipe can hold it open after the add-on
+		// itself was killed: closing our end unblocks the reader.
+		_ = out.Close()
+		res = <-done
 	}
 	waitErr := cmd.Wait()
+
 	switch {
+	case len(res.data) > ManifestLimit:
+		return m, fmt.Errorf("manifest larger than %d KiB", ManifestLimit>>10)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return m, fmt.Errorf("timed out after %s", timeout)
-	case over:
-		return m, fmt.Errorf("manifest larger than %d KiB", ManifestLimit>>10)
-	case readErr != nil:
-		return m, fmt.Errorf("read manifest: %w", readErr)
+	case res.err != nil:
+		return m, fmt.Errorf("read manifest: %w", res.err)
 	case waitErr != nil:
-		return m, fmt.Errorf("%v", waitErr)
+		return m, waitErr
 	}
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := json.Unmarshal(res.data, &m); err != nil {
 		return protocol.Manifest{}, fmt.Errorf("manifest is not valid JSON: %w", err)
 	}
 	if !slices.Contains(protocol.Supported, m.Protocol) {
