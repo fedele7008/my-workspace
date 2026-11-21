@@ -7,7 +7,9 @@ package addonsdk
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 	"strconv"
 
 	"my-workspace/pkg/protocol"
@@ -123,12 +125,25 @@ func (c Context) AppendRaw(line string) error {
 	return werr
 }
 
+// Handlers are the verbs an add-on answers beyond __manifest. Run is required.
+// Init serves `__init --shell <sh>` and Query serves `__query <capability>`;
+// each verb is refused (exit 2) when its handler is nil.
+type Handlers struct {
+	Run func(ctx Context, cmdID string, args []string) int
+	// Init returns the directives for the shell start (D-21); see MainWithInit.
+	Init func(ctx Context, shell string) ([]protocol.Directive, error)
+	// Query answers one capability the manifest lists in Provides: req is the
+	// JSON request exactly as the consumer sent it, and the returned value is
+	// marshalled as the JSON answer.
+	Query func(ctx Context, capability string, req json.RawMessage) (any, error)
+}
+
 // Main dispatches the verbs an add-on must answer and returns the process exit
 // code: __manifest prints m as JSON, and `run <cmd-id> [--] args...` calls run.
 // An unknown verb, including __init, exits 2: an add-on that contributes init
 // directives dynamically uses MainWithInit.
 func Main(m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int) int {
-	return mainArgs(os.Args[1:], m, run, nil)
+	return MainFull(m, Handlers{Run: run})
 }
 
 // MainWithInit is Main plus the `__init --shell <sh>` verb (D-21): initFn is
@@ -139,10 +154,17 @@ func Main(m protocol.Manifest, run func(ctx Context, cmdID string, args []string
 // __init without breaking the shell. The manifest should set init.emit: true,
 // or the core never calls the verb.
 func MainWithInit(m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int, initFn func(ctx Context, shell string) ([]protocol.Directive, error)) int {
-	return mainArgs(os.Args[1:], m, run, initFn)
+	return MainFull(m, Handlers{Run: run, Init: initFn})
 }
 
-func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int, initFn func(ctx Context, shell string) ([]protocol.Directive, error)) int {
+// MainFull dispatches __manifest, __init (when h.Init is set), run and
+// `__query <capability>` (when h.Query is set and the manifest lists the
+// capability in Provides), and returns the process exit code.
+func MainFull(m protocol.Manifest, h Handlers) int {
+	return mainArgs(os.Args[1:], m, h, os.Stdin)
+}
+
+func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) int {
 	if len(args) == 0 {
 		fmt.Fprintf(os.Stderr, "usage: %s (__manifest | run <cmd-id> -- args...)\n", m.Name)
 		return 2
@@ -157,10 +179,12 @@ func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID st
 		fmt.Fprintf(os.Stdout, "%s\n", out)
 		return 0
 	case protocol.VerbInit:
-		if initFn == nil {
+		if h.Init == nil {
 			break
 		}
-		return runInit(args[1:], m, initFn)
+		return runInit(args[1:], m, h.Init)
+	case protocol.VerbQuery:
+		return runQuery(args[1:], m, h.Query, stdin)
 	case protocol.VerbRun:
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
@@ -170,10 +194,46 @@ func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID st
 		if len(rest) > 0 && rest[0] == "--" {
 			rest = rest[1:]
 		}
-		return run(FromEnv(), args[1], rest)
+		return h.Run(FromEnv(), args[1], rest)
 	}
 	fmt.Fprintf(os.Stderr, "%s: unknown verb %q\n", m.Name, args[0])
 	return 2
+}
+
+// runQuery serves `__query <capability>`: the capability must be listed in the
+// manifest and a Query handler set, the request is read from stdin capped at
+// protocol.QueryLimit, and the handler's answer is printed as one JSON value.
+func runQuery(args []string, m protocol.Manifest, query func(ctx Context, capability string, req json.RawMessage) (any, error), stdin io.Reader) int {
+	if len(args) != 1 {
+		fmt.Fprintf(os.Stderr, "%s: __query needs one capability\n", m.Name)
+		return 2
+	}
+	capability := args[0]
+	if query == nil || !slices.Contains(m.Provides, capability) {
+		fmt.Fprintf(os.Stderr, "%s: __query: no such capability %q\n", m.Name, capability)
+		return 2
+	}
+	raw, err := io.ReadAll(io.LimitReader(stdin, protocol.QueryLimit+1))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __query %s: read request: %v\n", m.Name, capability, err)
+		return 1
+	}
+	if len(raw) > protocol.QueryLimit {
+		fmt.Fprintf(os.Stderr, "%s: __query %s: request larger than 64 KiB\n", m.Name, capability)
+		return 2
+	}
+	answer, err := query(FromEnv(), capability, json.RawMessage(raw))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __query %s: %v\n", m.Name, capability, err)
+		return 1
+	}
+	out, err := json.Marshal(answer)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __query %s: %v\n", m.Name, capability, err)
+		return 1
+	}
+	fmt.Fprintf(os.Stdout, "%s\n", out)
+	return 0
 }
 
 // runInit parses `--shell <sh>` and prints initFn's directives as the __init

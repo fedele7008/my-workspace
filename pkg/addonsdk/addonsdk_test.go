@@ -39,7 +39,7 @@ func TestMainWithInit(t *testing.T) {
 		return ds, nil
 	}
 	rc, out, _ := capture(t, func() int {
-		return mainArgs([]string{"__init", "--shell", "fish"}, testManifest, noRun, initFn)
+		return mainArgs([]string{"__init", "--shell", "fish"}, testManifest, Handlers{Run: noRun, Init: initFn}, nil)
 	})
 	if rc != 0 || out != `{"directives":[{"op":"path_prepend","path":"/x"}]}`+"\n" {
 		t.Errorf("rc %d out %q", rc, out)
@@ -47,8 +47,8 @@ func TestMainWithInit(t *testing.T) {
 
 	// No directives is an empty list, not null.
 	rc, out, _ = capture(t, func() int {
-		return mainArgs([]string{"__init", "--shell", "bash"}, testManifest, noRun,
-			func(Context, string) ([]protocol.Directive, error) { return nil, nil })
+		return mainArgs([]string{"__init", "--shell", "bash"}, testManifest, Handlers{Run: noRun,
+			Init: func(Context, string) ([]protocol.Directive, error) { return nil, nil }}, nil)
 	})
 	if rc != 0 || out != `{"directives":[]}`+"\n" {
 		t.Errorf("rc %d out %q", rc, out)
@@ -56,8 +56,8 @@ func TestMainWithInit(t *testing.T) {
 
 	// An error exits 1 with a message on stderr and nothing on stdout.
 	rc, out, errOut := capture(t, func() int {
-		return mainArgs([]string{"__init", "--shell", "bash"}, testManifest, noRun,
-			func(Context, string) ([]protocol.Directive, error) { return nil, errors.New("boom") })
+		return mainArgs([]string{"__init", "--shell", "bash"}, testManifest, Handlers{Run: noRun,
+			Init: func(Context, string) ([]protocol.Directive, error) { return nil, errors.New("boom") }}, nil)
 	})
 	if rc != 1 || out != "" || !strings.Contains(errOut, "boom") {
 		t.Errorf("rc %d out %q err %q", rc, out, errOut)
@@ -65,7 +65,7 @@ func TestMainWithInit(t *testing.T) {
 
 	// --shell without a value and stray arguments exit 2.
 	for _, args := range [][]string{{"__init", "--shell"}, {"__init", "--bogus"}} {
-		if rc, _, _ := capture(t, func() int { return mainArgs(args, testManifest, noRun, initFn) }); rc != 2 {
+		if rc, _, _ := capture(t, func() int { return mainArgs(args, testManifest, Handlers{Run: noRun, Init: initFn}, nil) }); rc != 2 {
 			t.Errorf("%v rc = %d, want 2", args, rc)
 		}
 	}
@@ -74,7 +74,7 @@ func TestMainWithInit(t *testing.T) {
 // TestMainWithoutInit: plain Main does not answer __init.
 func TestMainWithoutInit(t *testing.T) {
 	rc, out, errOut := capture(t, func() int {
-		return mainArgs([]string{"__init", "--shell", "bash"}, testManifest, noRun, nil)
+		return mainArgs([]string{"__init", "--shell", "bash"}, testManifest, Handlers{Run: noRun}, nil)
 	})
 	if rc != 2 || out != "" || !strings.Contains(errOut, "unknown verb") {
 		t.Errorf("rc %d out %q err %q", rc, out, errOut)

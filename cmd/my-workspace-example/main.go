@@ -126,12 +126,17 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 			break
 		}
 		return verbSettings(ctx)
+	case "where":
+		if len(rest) != 0 {
+			break
+		}
+		return verbWhere(ctx)
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	return 1
 }
 
-const usage = "example: usage: go <bookmark> | forget | path <bookmark> | unpath <bookmark> | emit [--exit N] <line>... | list | settings"
+const usage = "example: usage: go <bookmark> | forget | path <bookmark> | unpath <bookmark> | emit [--exit N] <line>... | list | settings | where"
 
 func report(err error) int {
 	if err != nil {
@@ -200,6 +205,30 @@ func verbEmit(ctx addonsdk.Context, args []string) int {
 		}
 	}
 	return code
+}
+
+// verbWhere asks the core which registered repo contains the working directory
+// (repo.resolve) and prints `<alias or dir><TAB><subpath>`. It is the
+// conformance consumer of ADDON-05: it never reads repo.yaml, it asks the core.
+func verbWhere(ctx addonsdk.Context) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return report(err)
+	}
+	var resp protocol.RepoResolveResponse
+	if err := ctx.Query(protocol.CapRepoResolve, protocol.RepoResolveRequest{Path: cwd}, &resp); err != nil {
+		return report(err)
+	}
+	if !resp.Found || resp.Profile == nil {
+		fmt.Fprintln(os.Stderr, "example: not inside a registered repo")
+		return 1
+	}
+	name := resp.Profile.Alias
+	if name == "" {
+		name = resp.Profile.Dir
+	}
+	fmt.Printf("%s\t%s\n", name, resp.Subpath)
+	return 0
 }
 
 // exampleSettings is the one setting the example add-on knows (D-22).

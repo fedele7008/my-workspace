@@ -67,6 +67,13 @@ func (w *capWriter) Write(p []byte) (int, error) {
 // The output returned with an overflow error is the first max bytes only. A
 // non-zero exit status is returned as the exec error, with the output so far.
 func runHardened(path string, args, env []string, timeout time.Duration, max int) ([]byte, error) {
+	return runHardenedIn(path, args, env, nil, timeout, max)
+}
+
+// runHardenedIn is runHardened with a request on the add-on's stdin: a non-nil
+// stdin is fed to it, nil leaves stdin as /dev/null. The kill, size and timeout
+// bounds are the same single implementation.
+func runHardenedIn(path string, args, env []string, stdin []byte, timeout time.Duration, max int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
@@ -81,7 +88,10 @@ func runHardened(path string, args, env []string, timeout time.Duration, max int
 	}
 	cmd.WaitDelay = waitDelay
 	w := &capWriter{max: max, cancel: cancel}
-	cmd.Stdout, cmd.Stderr = w, io.Discard // stdin stays nil: /dev/null
+	cmd.Stdout, cmd.Stderr = w, io.Discard
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 
 	err := cmd.Run()
 	if cmd.Process != nil && errors.Is(err, exec.ErrWaitDelay) {

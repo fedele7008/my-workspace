@@ -1,0 +1,29 @@
+# ADDON-05 / REPO-08 through the shipped binaries: the example add-on asks the
+# core (`my-workspace query repo.resolve`), the core asks the repo add-on
+# (`__query repo.resolve`), and the example never reads repo.yaml.
+env MW_ADDON_DIR=/opt/mw/addons
+mkdir $WORK/home/work/prod-7.2/src
+cd $WORK/home/work/prod-7.2/src
+
+# SC5: from a subdirectory of a registered repo the profile's alias and the
+# subpath come back.
+exec my-workspace run example go -- where
+stdout '^p72\tsrc$'
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  example:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2

@@ -31,6 +31,10 @@ const (
 	// inside it. A manifest must not depend on it: the manifest cache is keyed by
 	// the executable's stat, not by settings.
 	EnvAddonSettings = "MW_ADDON_SETTINGS"
+	// EnvQueryDepth is set to "1" by the core on every provider call it makes for
+	// a capability query. A query issued while it is set is refused, so a chained
+	// query (A asks B, B asks C) cannot loop.
+	EnvQueryDepth = "MW_QUERY_DEPTH"
 )
 
 // Verbs the core sends to an add-on as its first argument.
@@ -38,6 +42,9 @@ const (
 	VerbManifest = "__manifest"
 	VerbInit     = "__init"
 	VerbRun      = "run"
+	// VerbQuery takes a capability argument: the provider reads one JSON request
+	// on stdin and prints one JSON answer on stdout.
+	VerbQuery = "__query"
 )
 
 // Directive ops.
@@ -90,6 +97,9 @@ type Manifest struct {
 	Commands []Command `json:"commands"`
 	Init     InitSpec  `json:"init,omitempty"`
 	Wraps    []Wrap    `json:"wraps,omitempty"`
+	// Provides lists the capabilities this add-on answers to a query, each
+	// spelled <name>.<capability> with the add-on's own name as the prefix.
+	Provides []string `json:"provides,omitempty"`
 }
 
 // InitResponse is the add-on's answer to the __init verb.
