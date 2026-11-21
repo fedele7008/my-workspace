@@ -87,7 +87,7 @@ func (a *App) target(p Profile, sub string) (string, int) {
 	name := matcher.Sanitize(p.Name())
 	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
 		fmt.Fprintf(a.Stderr, "profile %s: %s missing — re-clone with: repo clone %s %s --parent %s --dir %s, or remove it with: repo rm %s\n",
-			name, matcher.Sanitize(CollapseHome(path, a.Home)), matcher.Sanitize(p.Remote), matcher.Sanitize(p.Ref),
+			name, matcher.Sanitize(CollapseHome(path, a.Home)), matcher.Sanitize(RedactURL(p.Remote)), matcher.Sanitize(p.Ref),
 			matcher.Sanitize(p.Parent), matcher.Sanitize(p.Dir), name)
 		return "", 1
 	}

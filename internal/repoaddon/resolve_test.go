@@ -215,6 +215,22 @@ func TestSubpath(t *testing.T) {
 				t.Errorf("code=%d stderr=%q", code, stderr.String())
 			}
 		})
+
+		t.Run("missing checkout never prints a remote's password", func(t *testing.T) {
+			stderr.Reset()
+			gone := prof("gone", "x", "1", "gone-dir")
+			gone.Remote = "https://alice:hunter2@example.com/team/gone.git"
+			if _, code := a.target(gone, ""); code != 1 {
+				t.Fatalf("code = %d, want 1", code)
+			}
+			out := stderr.String()
+			if strings.Contains(out, "hunter2") {
+				t.Errorf("the password reached stderr:\n%s", out)
+			}
+			if !strings.Contains(out, "https://alice:***@example.com/team/gone.git") {
+				t.Errorf("the redacted remote is missing:\n%s", out)
+			}
+		})
 	})
 }
 
