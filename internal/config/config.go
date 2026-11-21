@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"my-workspace/internal/diag"
@@ -19,22 +22,22 @@ const FileName = "config.yaml"
 
 // Config is the whole config.yaml.
 type Config struct {
-	Schema int              `yaml:"schema"`
-	Core   Core             `yaml:"core"`
-	Addons map[string]Addon `yaml:"addons"`
+	Schema int              `yaml:"schema" json:"schema"`
+	Core   Core             `yaml:"core" json:"core"`
+	Addons map[string]Addon `yaml:"addons" json:"addons"`
 }
 
 // Core holds the core's own settings.
 type Core struct {
-	EntryName    string        `yaml:"entry_name"`
-	AddonTimeout time.Duration `yaml:"addon_timeout"`
+	EntryName    string        `yaml:"entry_name" json:"entry_name"`
+	AddonTimeout time.Duration `yaml:"addon_timeout" json:"addon_timeout"`
 }
 
 // Addon holds one add-on's settings: whether it is enabled and the user's
 // names for its commands (command id -> function name).
 type Addon struct {
-	Enabled  bool              `yaml:"enabled"`
-	Commands map[string]string `yaml:"commands"`
+	Enabled  bool              `yaml:"enabled" json:"enabled"`
+	Commands map[string]string `yaml:"commands" json:"commands"`
 }
 
 // Default is the built-in configuration used when config.yaml is missing or
@@ -44,6 +47,40 @@ func Default() Config {
 		Schema: 1,
 		Core:   Core{EntryName: "mw", AddonTimeout: 2 * time.Second},
 	}
+}
+
+// BrokenError means config.yaml exists but is unusable: it does not parse (and
+// after Plan 01-07 Task 2, has a type error, a duplicate key or a newer schema).
+// Init replays the last good snapshot for it and run takes its config from the
+// same snapshot (D-13, CONF-05). Other failures, such as an unreadable file,
+// are plain errors.
+type BrokenError struct {
+	File string
+	Line int
+	Msg  string
+}
+
+// Error formats as "config.yaml line N: msg", or "config.yaml: msg" when the
+// line is unknown.
+func (e *BrokenError) Error() string {
+	if e.Line > 0 {
+		return fmt.Sprintf("%s line %d: %s", e.File, e.Line, e.Msg)
+	}
+	return fmt.Sprintf("%s: %s", e.File, e.Msg)
+}
+
+var yamlLine = regexp.MustCompile(`line (\d+)`)
+
+// newBroken classifies a YAML library error. The line number comes from the
+// "yaml: line N: ..." text and the "yaml: " prefix is dropped.
+func newBroken(err error) *BrokenError {
+	msg := strings.TrimPrefix(err.Error(), "yaml: ")
+	b := &BrokenError{File: FileName, Msg: msg}
+	if m := yamlLine.FindStringSubmatch(msg); m != nil {
+		b.Line, _ = strconv.Atoi(m[1])
+		b.Msg = strings.TrimSpace(strings.Replace(msg, m[0]+":", "", 1))
+	}
+	return b
 }
 
 // Load reads config.yaml from dir. A missing or 0-byte file yields Default()
@@ -62,7 +99,7 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	}
 	var cfg Config
 	if err := yamlio.Unmarshal(data, &cfg); err != nil {
-		return Default(), nil, err
+		return Default(), nil, newBroken(err)
 	}
 	def := Default()
 	if cfg.Core.EntryName == "" {

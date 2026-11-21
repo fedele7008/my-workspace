@@ -15,8 +15,10 @@ import (
 
 	"my-workspace/internal/addon"
 	"my-workspace/internal/config"
+	"my-workspace/internal/diag"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/directive"
+	"my-workspace/internal/initgen"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
@@ -38,11 +40,30 @@ type exitError struct {
 
 func (e *exitError) Error() string { return e.msg }
 
-// runConfig loads the config for `run`. Plan 01-07 extends this one function
-// with the D-13 last-good fallback in front of the exit-78 failure.
-func runConfig(dirs paths.Dirs) (config.Config, error) {
+// runConfig loads the config for `run`, with the D-13 last-good fallback. When
+// config.yaml is broken (*config.BrokenError, never a missing file) and
+// MW_SHELL names a shell whose last-good snapshot is usable, run takes the
+// config from that same snapshot init replayed, so the replayed functions keep
+// working and run enables exactly the add-ons that snapshot enabled. In every
+// other case the error is returned and the caller exits 78 without resolving or
+// executing anything.
+func runConfig(stderr io.Writer, dirs paths.Dirs) (config.Config, error) {
 	cfg, _, err := config.Load(dirs.Config)
-	return cfg, err
+	var broken *config.BrokenError
+	if err == nil || !errors.As(err, &broken) {
+		return cfg, err
+	}
+	sh, perr := dialect.Parse(os.Getenv(protocol.EnvShell))
+	if perr != nil {
+		return cfg, err
+	}
+	lg, path, rerr := initgen.ReadLastGood(dirs.Cache, sh)
+	if rerr != nil {
+		return cfg, err
+	}
+	w := diag.Warning{Source: broken.File, Line: broken.Line, Msg: broken.Msg + "; using last good config from " + path}
+	diag.Write(stderr, []diag.Warning{w})
+	return lg.Config, nil
 }
 
 // newRunCmd is the hidden dispatcher the generated shell functions call.
@@ -80,7 +101,7 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	if err != nil {
 		return fail(exitBadConfig, "%v", err)
 	}
-	cfg, err := runConfig(dirs)
+	cfg, err := runConfig(stderr, dirs)
 	if err != nil {
 		return fail(exitBadConfig, "%v", err)
 	}
