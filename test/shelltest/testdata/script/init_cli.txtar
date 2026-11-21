@@ -1,0 +1,5 @@
+# The MW_DISABLE kill switch (D-11): init emits nothing at all, on either stream.
+env MW_DISABLE=1
+exec my-workspace init bash
+! stdout .
+! stderr .

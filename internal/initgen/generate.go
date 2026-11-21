@@ -17,6 +17,7 @@ import (
 	"my-workspace/internal/directive"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
 )
 
 // lastGoodMax caps the snapshot a shell start (or run) is willing to read.
@@ -70,6 +71,11 @@ type Options struct {
 // o.Stderr, one line each; they never reach the returned bytes (stdout carries
 // only the script).
 func Generate(o Options) []byte {
+	// D-11 kill switch: any non-empty value other than "0" turns init into a
+	// no-op. Nothing is read, nothing is printed, on either stream.
+	if v := o.Getenv(protocol.EnvDisable); v != "" && v != "0" {
+		return nil
+	}
 	var (
 		warns  []diag.Warning
 		script strings.Builder
