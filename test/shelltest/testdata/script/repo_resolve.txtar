@@ -3,6 +3,8 @@
 # (`__query repo.resolve`), and the example never reads repo.yaml.
 env MW_ADDON_DIR=/opt/mw/addons
 mkdir $WORK/home/work/prod-7.2/src
+mkdir $WORK/home/work/prod-7.2/vendor/lib/deep
+mkdir $WORK/home/work/prod-7.20/src
 cd $WORK/home/work/prod-7.2/src
 
 # SC5: from a subdirectory of a registered repo the profile's alias and the
@@ -10,6 +12,34 @@ cd $WORK/home/work/prod-7.2/src
 exec my-workspace run example go -- where
 stdout '^p72\tsrc$'
 
+# ADDON-05 ordering: inside the nested profile the inner one wins, with the
+# subpath below it; at its root the subpath is empty.
+cd $WORK/home/work/prod-7.2/vendor/lib/deep
+exec my-workspace run example go -- where
+stdout '^lib\tdeep$'
+cd $WORK/home/work/prod-7.2/vendor/lib
+exec my-workspace run example go -- where
+stdout '^lib\t$'
+
+# ...while the directory between the two still belongs to the outer profile.
+cd $WORK/home/work/prod-7.2/vendor
+exec my-workspace run example go -- where
+stdout '^p72\tvendor$'
+
+# REPO-08 adjacency: prod-7.20 only shares a name prefix with prod-7.2.
+cd $WORK/home/work/prod-7.20/src
+! exec my-workspace run example go -- where
+stderr 'not inside a registered repo'
+! stdout .
+
+# Provides round trip: every capability the repo manifest lists answers through
+# the core. A path inside no profile is an answer, not a failure.
+stdin $WORK/req.json
+exec my-workspace query repo.resolve
+stdout '"found":false'
+
+-- req.json --
+{"path":"/"}
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
@@ -27,3 +57,10 @@ profiles:
     version: "7.2"
     remote: git@example.com:team/prod.git
     ref: release/7.2
+  - alias: lib
+    parent: ~/work/prod-7.2/vendor
+    dir: lib
+    project: lib
+    version: "1.0"
+    remote: git@example.com:team/lib.git
+    ref: main
