@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
@@ -12,94 +13,173 @@ import (
 
 // nameCharset is the D-05 charset tier. dialect re-checks the same pattern
 // right before a name is spliced bare into generated code, so this tier is
-// about reporting the offending config path, not about safety.
+// about reporting the offending config path, not about safety. Go's $ matches
+// only at the very end of the text, and the classes are ASCII only, so a trailing
+// newline or a name such as "répo" fails.
 var nameCharset = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+
+// claimant is one claim on a function name: the entry function (core.entry_name)
+// or one manifest command of an enabled add-on.
+type claimant struct {
+	name string
+	// cfgPath is the config.yaml key that decides the name. It is the same for an
+	// override and a manifest default (the key the user would set), and it is what
+	// duplicate warnings list.
+	cfgPath string
+	// source and path locate the warning when this claimant alone is at fault: an
+	// override is at fault in config.yaml, a manifest default in the add-on.
+	source, path string
+	entry        bool
+	isDefault    bool
+	spec         dialect.FunctionSpec
+}
+
+// claimants lists every claim on a function name. The entry claim comes first and
+// the add-on claims follow in the order given; nothing below depends on that order.
+func claimants(cfg config.Config, addons []loadedAddon) []claimant {
+	out := []claimant{{
+		name: cfg.Core.EntryName, cfgPath: "core.entry_name",
+		source: "config.yaml", path: "core.entry_name", entry: true,
+	}}
+	for _, a := range addons {
+		for _, c := range a.Manifest.Commands {
+			cfgPath := fmt.Sprintf("addons.%s.commands.%s", a.Name, c.ID)
+			cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{Addon: a.Name, CommandID: c.ID}}
+			// D-03: the key being present is an override, even with an empty value.
+			// An empty override is invalid; it is not read as "use the default".
+			if name, ok := cfg.Addons[a.Name].Commands[c.ID]; ok {
+				cl.name, cl.source, cl.path = name, "config.yaml", cfgPath
+			} else {
+				cl.name, cl.isDefault = c.DefaultName, true
+				cl.source, cl.path = "addons."+a.Name, fmt.Sprintf("commands.%s (manifest default)", c.ID)
+			}
+			cl.spec.Name = cl.name
+			out = append(out, cl)
+		}
+	}
+	return out
+}
+
+// isInternalName reports a name reserved for my-workspace itself: the binary's
+// name, its add-on prefix and the generated functions' private prefix.
+func isInternalName(name string) bool {
+	return name == "my-workspace" || strings.HasPrefix(name, "my-workspace-") || strings.HasPrefix(name, "__mw_")
+}
+
+// check applies the per-claimant tiers in their fixed order and returns the
+// warning text of the first one the name fails, or "" when it passes.
+func (c claimant) check(sh dialect.Shell) string {
+	skipped := "function skipped"
+	if c.entry {
+		skipped = "entry function not defined"
+	}
+	switch {
+	case c.name == "" && !c.isDefault && !c.entry:
+		return "empty name; " + skipped + " (an empty override does not select the manifest default)"
+	case !nameCharset.MatchString(c.name):
+		if c.isDefault {
+			return fmt.Sprintf("invalid default name %q; %s (set %s in config.yaml)", c.name, skipped, c.cfgPath)
+		}
+		return fmt.Sprintf("invalid name %q; %s", c.name, skipped)
+	case isInternalName(c.name):
+		return fmt.Sprintf("%q is reserved for my-workspace internals; %s", c.name, skipped)
+	}
+	if kind, ok := dialect.ReservedOrBuiltin(sh, c.name); ok {
+		what := "builtin"
+		if kind == dialect.KindReserved {
+			what = "reserved word"
+		}
+		return fmt.Sprintf("%q is a %s %s; function not defined in %s", c.name, sh, what, sh)
+	}
+	for _, w := range dialect.TemplateWords(sh) {
+		if c.name == w {
+			return fmt.Sprintf("%q is used by the generated %s code; function not defined in %s", c.name, sh, sh)
+		}
+	}
+	return ""
+}
 
 // resolveNames decides the names of the shell functions: the entry name from
 // core.entry_name, and one function per manifest command, named by
 // addons.<name>.commands.<id> when that key is present and by the manifest's
-// default name otherwise (D-03). A name that fails the charset tier is left out
-// with a warning that names its config path. The specs come back sorted by
-// name; the entry name is "" when it is unusable. Plan 01-10 adds the
-// template-word, internal-prefix and duplicate tiers here.
+// default name otherwise (D-03). The steps run in a fixed order and the result
+// is a function of the inputs' content, never of add-on or map order.
 //
-// The per-shell tier (D-05, D-19): a name that is a builtin or reserved word of
-// sh, per the committed enumeration of every lane, is skipped for sh only. It
-// gets no unalias line, so the user's own alias of that name stays untouched.
+//  1. Every claim is collected (the entry and each add-on command).
+//  2. A name with two or more claimants is dropped for every claimant, in every
+//     shell, with one warning per claimant that lists all claimants (D-06, A11).
+//  3. Each remaining claim passes the tiers in order, and the first one it fails
+//     skips that one function with a warning naming its config path: charset,
+//     internal names, the shell's builtins and reserved words (D-05, D-19; no
+//     unalias is emitted for a skipped name, so the user's own alias stays), and
+//     the words the generated code invokes bare.
+//  4. There is no PATH lookup and no filesystem access: a name that shadows a PATH
+//     binary is allowed (D-07).
+//
+// The specs come back sorted by name, the entry name is "" when it is dropped, and
+// the warnings are sorted by path.
 func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]dialect.FunctionSpec, string, []diag.Warning) {
 	var (
-		specs []dialect.FunctionSpec
-		warns []diag.Warning
-		entry = cfg.Core.EntryName
+		claims = claimants(cfg, addons)
+		warns  []diag.Warning
+		specs  []dialect.FunctionSpec
+		entry  string
 	)
-	if !nameCharset.MatchString(entry) {
-		warns = append(warns, diag.Warning{
-			Source: "config.yaml",
-			Path:   "core.entry_name",
-			Msg:    fmt.Sprintf("invalid name %q; entry function not defined", entry),
-		})
-		entry = ""
-	} else if msg := shellTier(sh, entry); msg != "" {
-		warns = append(warns, diag.Warning{Source: "config.yaml", Path: "core.entry_name", Msg: msg})
-		entry = ""
+
+	byName := map[string][]int{}
+	for i, c := range claims {
+		byName[c.name] = append(byName[c.name], i)
 	}
-	for _, a := range addons {
-		for _, c := range a.Manifest.Commands {
-			name, ok := cfg.Addons[a.Name].Commands[c.ID]
-			if ok {
-				if !nameCharset.MatchString(name) {
-					warns = append(warns, diag.Warning{
-						Source: "config.yaml",
-						Path:   fmt.Sprintf("addons.%s.commands.%s", a.Name, c.ID),
-						Msg:    fmt.Sprintf("invalid name %q; function skipped", name),
-					})
-					continue
-				}
-				if msg := shellTier(sh, name); msg != "" {
-					warns = append(warns, diag.Warning{
-						Source: "config.yaml",
-						Path:   fmt.Sprintf("addons.%s.commands.%s", a.Name, c.ID),
-						Msg:    msg,
-					})
-					continue
-				}
-			} else {
-				name = c.DefaultName
-				if !nameCharset.MatchString(name) {
-					warns = append(warns, diag.Warning{
-						Source: "addons." + a.Name,
-						Path:   "commands." + c.ID,
-						Msg: fmt.Sprintf("invalid default name %q; function skipped (set addons.%s.commands.%s in config.yaml)",
-							name, a.Name, c.ID),
-					})
-					continue
-				}
-				if msg := shellTier(sh, name); msg != "" {
-					warns = append(warns, diag.Warning{
-						Source: "addons." + a.Name,
-						Path:   fmt.Sprintf("commands.%s (manifest default)", c.ID),
-						Msg:    msg,
-					})
-					continue
-				}
+	dropped := make([]bool, len(claims))
+	for name, idxs := range byName {
+		if len(idxs) < 2 {
+			continue
+		}
+		paths := make([]string, 0, len(idxs))
+		for _, i := range idxs {
+			paths = append(paths, claims[i].cfgPath)
+		}
+		sort.Strings(paths)
+		for _, i := range idxs {
+			dropped[i] = true
+			c := claims[i]
+			skipped := "function skipped"
+			if c.entry {
+				skipped = "entry function not defined"
 			}
-			specs = append(specs, dialect.FunctionSpec{Name: name, Addon: a.Name, CommandID: c.ID})
+			warns = append(warns, diag.Warning{
+				Source: c.source,
+				Path:   c.path,
+				Msg:    fmt.Sprintf("%q is claimed by %s; %s", name, strings.Join(paths, ", "), skipped),
+			})
 		}
 	}
-	sort.SliceStable(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
-	return specs, entry, warns
-}
 
-// shellTier returns the warning text when name is a builtin or reserved word of
-// sh, and "" when it is not.
-func shellTier(sh dialect.Shell, name string) string {
-	kind, ok := dialect.ReservedOrBuiltin(sh, name)
-	if !ok {
-		return ""
+	for i, c := range claims {
+		if dropped[i] {
+			continue
+		}
+		if msg := c.check(sh); msg != "" {
+			warns = append(warns, diag.Warning{Source: c.source, Path: c.path, Msg: msg})
+			continue
+		}
+		if c.entry {
+			entry = c.name
+		} else {
+			specs = append(specs, c.spec)
+		}
 	}
-	what := "builtin"
-	if kind == dialect.KindReserved {
-		what = "reserved word"
-	}
-	return fmt.Sprintf("%q is a %s %s; function not defined in %s", name, sh, what, sh)
+
+	sort.SliceStable(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
+	sort.SliceStable(warns, func(i, j int) bool {
+		a, b := warns[i], warns[j]
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		return a.Msg < b.Msg
+	})
+	return specs, entry, warns
 }

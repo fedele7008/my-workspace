@@ -83,7 +83,24 @@ func ReservedOrBuiltin(sh Shell, name string) (kind string, ok bool) {
 	return "", false
 }
 
-// TemplateWords returns the words the generated code of sh invokes in a way a
-// user function of the same name could hijack. This stub is replaced when the
-// name tiers are completed (Plan 01-10 Task 2).
-func TemplateWords(sh Shell) []string { return nil }
+// templateWords are the words the generated code of each shell invokes in a way
+// a user function of the same name could hijack (T-01-21). A backslash prefix
+// defeats an alias but not a function, so the bash and zsh `\builtin` and
+// `\command` prefixes count: the words are builtin and command themselves. Words
+// that only appear behind a prefix (printf, cd, rm, mktemp) are not listed; local
+// and unalias are, as the research's conservative set, although \builtin protects
+// them. Each word must occur in the generated code of that shell, which
+// TestTemplateWords asserts, so the list cannot drift from the templates.
+var templateWords = map[Shell][]string{
+	Bash: {"[", "builtin", "case", "command", "esac", "export", "fi", "function", "if", "local", "return", "then", "unalias"},
+	Zsh:  {"[", "builtin", "case", "command", "emulate", "esac", "export", "fi", "function", "if", "local", "return", "then", "unalias"},
+	Fish: {"and", "begin", "builtin", "command", "contains", "end", "function", "or", "return", "set", "source", "test"},
+}
+
+// TemplateWords returns the sorted template-internal words of sh (see
+// templateWords). The caller owns the returned slice.
+func TemplateWords(sh Shell) []string {
+	w := append([]string(nil), templateWords[sh]...)
+	sort.Strings(w)
+	return w
+}
