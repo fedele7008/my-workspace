@@ -29,8 +29,67 @@ env MW_DIRECTIVE_FILE=$WORK/df2
 exec my-workspace run repo jump -- p72
 stderr '→ q72'
 
+# REPO-07 ls: the D-11 columns plus remote, plain aligned text on stdout, and a
+# mark in front of the profile whose directory is missing (D-09). The core wants an
+# empty directive file per run, and none of these commands writes a directive.
+env MW_DIRECTIVE_FILE=$WORK/df3
+exec my-workspace run repo repo -- ls
+stdout 'alias +project +version +ref +path +remote'
+stdout 'q72 +prod +7\.10 +release/7\.10 +~/work/prod-7\.2 +git@example\.com:team/prod\.git'
+stdout 'solo +1\.0 +main +~/work/solo-x +git@example\.com:team/solo\.git'
+stdout '^✗ .*gone.*~/work/gone-dir'
+! stdout '^✗ .*q72'
+
+# CONF-04: removing another entry keeps the comments, the unquoted 7.10 and the
+# unknown key of the untouched one.
+exec my-workspace run repo repo -- rm solo-x
+stderr 'removed solo-x \(~/work/solo-x\); the directory was not touched'
+exists home/work/solo-x/.git
+! grep 'dir: solo-x' xdg/config/my-workspace/repo.yaml
+grep '^# head comment$' xdg/config/my-workspace/repo.yaml
+grep 'q72 # line comment' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
+
+# D-03 (edit): no flags and no terminal exits 2 and names the flags.
+! exec my-workspace run repo repo -- edit q72
+stderr '--alias, --project, --version, --remote, --ref, --ref-type or --path'
+
+# D-02: a reserved alias is refused and repo.yaml is untouched.
+cp xdg/config/my-workspace/repo.yaml repo.before
+! exec my-workspace run repo repo -- edit q72 --alias ls
+stderr 'reserved'
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
+# Identical values: repo.yaml stays byte-identical.
+exec my-workspace run repo repo -- edit q72 --alias q72 --version 7.10
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
+# D-04: rm only unregisters. The directory, its .git and a file inside are unchanged.
+exec my-workspace run repo repo -- rm q72
+stderr 'removed q72 \(~/work/prod-7\.2\); the directory was not touched'
+exists home/work/prod-7.2/.git
+cmp home/work/prod-7.2/keep.txt keep.expected
+! grep 'prod-7.2' xdg/config/my-workspace/repo.yaml
+
+# Idempotency: a second rm finds nothing.
+! exec my-workspace run repo repo -- rm q72
+stderr 'no profile matches "q72"'
+
+# REPO-07 empty input: a store without profiles says how to add one, on stderr,
+# with nothing on stdout and exit 0.
+exec my-workspace run repo repo -- rm gone-dir
+exec my-workspace run repo repo -- ls
+stderr 'repo: no repo profiles yet; add one with: repo add, repo clone or repo scan'
+! stdout .
+
+-- home/work/prod-7.2/keep.txt --
+precious
+-- keep.expected --
+precious
 -- df1 --
 -- df2 --
+-- df3 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
@@ -54,4 +113,9 @@ profiles:
     project: solo
     version: "1.0"
     remote: git@example.com:team/solo.git
+    ref: main
+  - parent: ~/work
+    dir: gone-dir
+    project: gone
+    remote: git@example.com:team/gone.git
     ref: main
