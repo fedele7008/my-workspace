@@ -47,10 +47,18 @@ func (e *exitError) Error() string { return e.msg }
 // working and run enables exactly the add-ons that snapshot enabled. In every
 // other case the error is returned and the caller exits 78 without resolving or
 // executing anything.
+//
+// Of the load warnings only those about an add-on's settings are printed (key
+// path and line, never a value): the settings are what the add-on is about to
+// receive, so a converted key or a dropped map must be visible on the call that
+// uses it. Every other warning is init's to show.
 func runConfig(stderr io.Writer, dirs paths.Dirs) (config.Config, error) {
-	cfg, _, err := config.Load(dirs.Config)
+	cfg, warns, err := config.Load(dirs.Config)
 	var broken *config.BrokenError
 	if err == nil || !errors.As(err, &broken) {
+		if err == nil {
+			diag.Write(stderr, settingsWarnings(warns))
+		}
 		return cfg, err
 	}
 	sh, perr := dialect.Parse(os.Getenv(protocol.EnvShell))
@@ -64,6 +72,17 @@ func runConfig(stderr io.Writer, dirs paths.Dirs) (config.Config, error) {
 	w := diag.Warning{Source: broken.File, Line: broken.Line, Msg: broken.Msg + "; using last good config from " + path}
 	diag.Write(stderr, []diag.Warning{w})
 	return lg.Config, nil
+}
+
+// settingsWarnings keeps the warnings whose path is an add-on's settings key.
+func settingsWarnings(ws []diag.Warning) []diag.Warning {
+	var out []diag.Warning
+	for _, w := range ws {
+		if strings.HasPrefix(w.Path, "addons.") && strings.HasSuffix(w.Path, ".settings") {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // newRunCmd is the hidden dispatcher the generated shell functions call.

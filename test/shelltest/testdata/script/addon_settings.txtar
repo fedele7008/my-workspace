@@ -21,6 +21,43 @@ exec my-workspace run example go -- settings
 stdout '^\{\}$'
 ! stderr 'unknown key'
 
+# A broken config.yaml: init wrote a last-good snapshot from the good config, and
+# run takes its config (settings included) from that snapshot, so the add-on and the
+# core agree on one config (D-13, CONF-05).
+cp config-good.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+cp config-broken.yaml xdg/config/my-workspace/config.yaml
+env MW_SHELL=bash
+exec my-workspace run example go -- settings
+stdout '"label":"hi"'
+stderr 'using last good config'
+cp config-good.yaml xdg/config/my-workspace/config.yaml
+env MW_SHELL=
+
+# A settings map with a non-string key reaches the add-on with string keys. The core
+# warns with the key path and line, and never echoes a value.
+cp config-nonstring.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run example go -- settings
+stdout '"nested":\{"7":"s3cr3t-value"\}'
+stderr 'addons\.example\.settings: non-string key converted to a string'
+stderr 'config\.yaml line 5'
+! stderr 's3cr3t-value'
+
+-- config-good.yaml --
+schema: 1
+addons:
+  example:
+    enabled: true
+    settings: {label: hi, extra: 1}
+-- config-broken.yaml --
+schema: 1
+addons: [
+-- config-nonstring.yaml --
+schema: 1
+addons:
+  example:
+    enabled: true
+    settings: {label: hi, nested: {7: s3cr3t-value}}
 -- config-none.yaml --
 schema: 1
 addons:

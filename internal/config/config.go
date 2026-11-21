@@ -161,7 +161,7 @@ func Load(dir string) (Config, []diag.Warning, error) {
 		return Default(), nil, &BrokenError{File: FileName, Line: doc.Line, Msg: "the top level must be a mapping"}
 	}
 
-	w := &walker{valueLine: map[int]string{}, nameLine: map[string]int{}}
+	w := &walker{valueLine: map[int]string{}, nameLine: map[string]int{}, settingsLine: map[string]int{}}
 	if berr := w.top(doc); berr != nil {
 		return Default(), nil, berr
 	}
@@ -194,6 +194,8 @@ func Load(dir string) (Config, []diag.Warning, error) {
 		}
 	}
 
+	normaliseSettings(&cfg, w)
+
 	def := Default()
 	if cfg.Core.EntryName == "" {
 		cfg.Core.EntryName = def.Core.EntryName
@@ -215,6 +217,84 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	return cfg, w.warns, nil
 }
 
+// normaliseSettings makes every add-on's settings a value the core can hand on
+// as a JSON object (D-22), enabled or not so a later `enabled: true` never meets
+// an unconverted map. The YAML decoder yields map[any]any for a nested mapping
+// with a non-string key, which json.Marshal cannot encode; such a mapping becomes
+// map[string]any with fmt.Sprint keys. One warning per add-on names the settings
+// key's path and line, never a key or a value.
+func normaliseSettings(cfg *Config, w *walker) {
+	names := make([]string, 0, len(cfg.Addons))
+	for name := range cfg.Addons {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		a := cfg.Addons[name]
+		if len(a.Settings) == 0 {
+			continue
+		}
+		converted := false
+		for k, v := range a.Settings {
+			nv, changed := normaliseValue(v)
+			if changed {
+				a.Settings[k] = nv
+				converted = true
+			}
+		}
+		if converted {
+			w.warn(w.settingsLine[name], "addons."+name+".settings", "non-string key converted to a string")
+		}
+		cfg.Addons[name] = a
+	}
+}
+
+// normaliseValue returns v with every map[any]any below it turned into
+// map[string]any, and whether anything was converted. Maps and slices that need no
+// change are returned as they are.
+func normaliseValue(v any) (any, bool) {
+	switch t := v.(type) {
+	case map[string]any:
+		changed := false
+		for k, e := range t {
+			if ne, c := normaliseValue(e); c {
+				t[k] = ne
+				changed = true
+			}
+		}
+		return t, changed
+	case map[any]any:
+		keys := make([]any, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		// Sorted, so two keys that print alike (1 and "1") always resolve the same way.
+		sort.Slice(keys, func(i, j int) bool {
+			si, sj := fmt.Sprint(keys[i]), fmt.Sprint(keys[j])
+			if si != sj {
+				return si < sj
+			}
+			return fmt.Sprintf("%T", keys[i]) < fmt.Sprintf("%T", keys[j])
+		})
+		out := make(map[string]any, len(t))
+		for _, k := range keys {
+			nv, _ := normaliseValue(t[k])
+			out[fmt.Sprint(k)] = nv
+		}
+		return out, true
+	case []any:
+		changed := false
+		for i, e := range t {
+			if ne, c := normaliseValue(e); c {
+				t[i] = ne
+				changed = true
+			}
+		}
+		return t, changed
+	}
+	return v, false
+}
+
 // walker checks the node tree against the declared key sets. It records, for
 // each key, the line its value starts on, so a decode error (which names only a
 // line) can be reported by key path instead of by the offending value.
@@ -223,6 +303,9 @@ type walker struct {
 	valueLine  map[int]string
 	nameLine   map[string]int // add-on name -> line of its key
 	schemaLine int
+	// settingsLine is the line of each add-on's `settings` key, so a warning about
+	// the map can name where it is without ever echoing what is in it.
+	settingsLine map[string]int
 }
 
 func (w *walker) warn(line int, path, msg string) {
@@ -305,11 +388,15 @@ func (w *walker) addons(n *yamlio.Node) *BrokenError {
 	return w.section(n, "addons", nil, func(name string, k, v *yamlio.Node) *BrokenError {
 		w.nameLine[name] = k.Line
 		path := "addons." + name
-		return w.section(v, path, addonKeys, func(key string, _, cv *yamlio.Node) *BrokenError {
-			if key != "commands" {
-				return nil
+		return w.section(v, path, addonKeys, func(key string, sk, cv *yamlio.Node) *BrokenError {
+			switch key {
+			case "settings":
+				// Recorded for warnings only: nothing inside settings is walked (D-22).
+				w.settingsLine[name] = sk.Line
+			case "commands":
+				return w.section(cv, path+".commands", nil, nil)
 			}
-			return w.section(cv, path+".commands", nil, nil)
+			return nil
 		})
 	})
 }
