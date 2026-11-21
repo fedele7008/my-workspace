@@ -110,3 +110,7 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	}
 	return cfg, nil, nil
 }
+
+// StarterYAML is the commented starter config.yaml written by `config init`.
+// RED stub: the real text arrives with the implementation.
+const StarterYAML = ""
