@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -121,15 +123,29 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 		protocol.EnvDirectives:  df.Name(),
 	})
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// While the add-on owns the terminal, Ctrl-C (SIGINT) and Ctrl-\ (SIGQUIT)
+	// go to the whole foreground process group, so the add-on gets them itself.
+	// The core catches and discards its own copy so it survives to finalize.
+	// Setting the ignored disposition would be wrong: it survives exec and
+	// would make the add-on deaf to Ctrl-C.
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT)
 	childCode := 0
-	if err := child.Run(); err != nil {
-		childCode = exitCodeOf(err)
+	runErr := child.Run()
+	signal.Stop(sigs)
+	if runErr != nil {
+		childCode = exitCodeOf(runErr)
 		if childCode == 0 {
-			return fail(1, "run add-on %s: %v", name, err)
+			return fail(1, "run add-on %s: %v", name, runErr)
 		}
 	}
 
 	if shellFile == "" {
+		// Outside the shell function there is nowhere to apply directives:
+		// say so instead of dropping them silently.
+		if n := countDirectives(df.Name()); n > 0 {
+			fmt.Fprintf(stderr, "my-workspace: %d directive(s) not applied (run through the shell function)\n", n)
+		}
 		return childCode
 	}
 	sh, err := dialect.Parse(os.Getenv(protocol.EnvShell))
@@ -155,6 +171,22 @@ func orCode(child, fallback int) int {
 		return child
 	}
 	return fallback
+}
+
+// countDirectives counts the non-blank lines the add-on wrote. It does not
+// validate: the directives are not applied either way.
+func countDirectives(file string) int {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // childEnv is the parent environment minus the shell-facing directive file
