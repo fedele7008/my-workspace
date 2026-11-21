@@ -109,3 +109,20 @@ func (s Shell) RenderEntry(corePath, name string) (string, error) {
 	}
 	return s.render("entry", struct{ Name, CorePath string }{name, q})
 }
+
+// FunctionSpec names one generated add-on function: the shell function Name
+// that runs command CommandID of add-on Addon through the core.
+type FunctionSpec struct{ Name, Addon, CommandID string }
+
+// RenderFunction is not implemented yet (TDD RED stub).
+func (s Shell) RenderFunction(corePath string, f FunctionSpec) (string, error) {
+	return "", errors.New("not implemented")
+}
+
+// RenderCd is not implemented yet (TDD RED stub).
+func (s Shell) RenderCd(path string) (string, error) { return "", errors.New("not implemented") }
+
+// RenderExport is not implemented yet (TDD RED stub).
+func (s Shell) RenderExport(name, value string) (string, error) {
+	return "", errors.New("not implemented")
+}

@@ -30,8 +30,10 @@ func TestQuotePOSIX(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	if s, err := Parse("bash"); err != nil || s != Bash {
-		t.Errorf("Parse(bash) = %q, %v", s, err)
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		if s, err := Parse(string(sh)); err != nil || s != sh {
+			t.Errorf("Parse(%s) = %q, %v", sh, s, err)
+		}
 	}
 	for _, bad := range []string{"", "bogus", "BASH", "bash ", "sh"} {
 		if _, err := Parse(bad); err == nil {
@@ -93,5 +95,160 @@ func TestRenderEntryRejectsNULPath(t *testing.T) {
 func TestQuoteUnsupportedShell(t *testing.T) {
 	if _, err := Shell("bogus").Quote("x"); err == nil {
 		t.Error("unknown shell must not quote")
+	}
+}
+
+func TestQuoteFish(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", `''`},
+		{"plain", `'plain'`},
+		{"it's", `'it\'s'`},
+		{`a\b`, `'a\\b'`},
+		{`a\b'c`, `'a\\b\'c'`},
+		{`\'`, `'\\\''`},
+		{"$(touch PWNED)", `'$(touch PWNED)'`},
+		{"line1\nline2", "'line1\nline2'"},
+	}
+	for _, c := range cases {
+		got, err := QuoteFish(c.in)
+		if err != nil {
+			t.Fatalf("QuoteFish(%q): %v", c.in, err)
+		}
+		if got != c.want {
+			t.Errorf("QuoteFish(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if _, err := QuoteFish("a\x00b"); err == nil {
+		t.Error("QuoteFish accepted a NUL byte")
+	}
+	// Shell.Quote dispatches: POSIX for bash and zsh, fish rules for fish.
+	for sh, want := range map[Shell]string{Bash: `'a'\''b\c'`, Zsh: `'a'\''b\c'`, Fish: `'a\'b\\c'`} {
+		if got, err := sh.Quote(`a'b\c`); err != nil || got != want {
+			t.Errorf("%s.Quote = %q, %v; want %q", sh, got, err, want)
+		}
+	}
+}
+
+var testSpec = FunctionSpec{Name: "bm", Addon: "example", CommandID: "go"}
+
+func renderFn(t *testing.T, sh Shell) string {
+	t.Helper()
+	out, err := sh.RenderFunction("/opt/mw/bin/my-workspace", testSpec)
+	if err != nil {
+		t.Fatalf("%s.RenderFunction: %v", sh, err)
+	}
+	return out
+}
+
+func TestRenderFunctionShape(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		out := renderFn(t, sh)
+		if !strings.HasSuffix(out, "\n") {
+			t.Errorf("%s: output does not end with a newline", sh)
+		}
+		if !strings.Contains(out, "my-workspace: bm: mktemp failed; command not run") {
+			t.Errorf("%s: missing the mktemp failure message:\n%s", sh, out)
+		}
+		if !strings.Contains(out, `'/opt/mw/bin/my-workspace' run`) && sh != Fish {
+			t.Errorf("%s: core path not quoted before run:\n%s", sh, out)
+		}
+		if !strings.Contains(out, " -- ") {
+			t.Errorf("%s: core call lacks the -- separator", sh)
+		}
+		if strings.Contains(out, "XDG_RUNTIME_DIR") == false || strings.Contains(out, "TMPDIR") == false {
+			t.Errorf("%s: temp dir rule must name XDG_RUNTIME_DIR and TMPDIR", sh)
+		}
+	}
+	for _, sh := range []Shell{Bash, Zsh} {
+		lines := strings.Split(renderFn(t, sh), "\n")
+		if lines[0] != `\builtin unalias -- bm 2>/dev/null || :` {
+			t.Errorf("%s: first line = %q, want the unalias line alone", sh, lines[0])
+		}
+		if lines[1] != "function bm {" {
+			t.Errorf("%s: second line = %q, want the function line alone", sh, lines[1])
+		}
+	}
+	zsh := strings.Split(renderFn(t, Zsh), "\n")
+	if strings.TrimSpace(zsh[2]) != "emulate -L zsh" {
+		t.Errorf("zsh: first body line = %q, want emulate -L zsh", zsh[2])
+	}
+	if !strings.Contains(renderFn(t, Zsh), "MW_SHELL=zsh") || !strings.Contains(renderFn(t, Bash), "MW_SHELL=bash") {
+		t.Error("MW_SHELL not set per shell")
+	}
+	fish := strings.Split(renderFn(t, Fish), "\n")
+	found := false
+	for i, l := range fish {
+		if strings.Contains(l, "MW_DIRECTIVE_FILE=$__mw_f MW_SHELL=fish ") {
+			found = true
+			if i+1 >= len(fish) || strings.TrimSpace(fish[i+1]) != "set -l __mw_rc $status" {
+				t.Errorf("fish: line after the core call must capture $status, got %q", fish[i+1])
+			}
+		}
+	}
+	if !found {
+		t.Error("fish: core call line not found")
+	}
+	if strings.Contains(renderFn(t, Fish), "^") {
+		t.Error("fish output contains a caret (stderr redirect in fish 3.1, Pitfall 8)")
+	}
+}
+
+func TestRenderNameGuard(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		for _, n := range []string{"", "1x", "a b", "a;b"} {
+			if out, err := sh.RenderFunction("/x", FunctionSpec{Name: n, Addon: "example", CommandID: "go"}); err == nil || out != "" {
+				t.Errorf("%s.RenderFunction accepted name %q", sh, n)
+			}
+			if out, err := sh.RenderEntry("/x", n); err == nil || out != "" {
+				t.Errorf("%s.RenderEntry accepted name %q", sh, n)
+			}
+		}
+	}
+}
+
+func TestRenderFunctionQuotesAddonAndCommand(t *testing.T) {
+	hostile := FunctionSpec{Name: "bm", Addon: "a'b$(x)", CommandID: "c d"}
+	for sh, want := range map[Shell]string{
+		Bash: `run 'a'\''b$(x)' 'c d' -- `,
+		Zsh:  `run 'a'\''b$(x)' 'c d' -- `,
+		Fish: `run 'a\'b$(x)' 'c d' -- `,
+	} {
+		out, err := sh.RenderFunction("/x", hostile)
+		if err != nil {
+			t.Fatalf("%s: %v", sh, err)
+		}
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: add-on and command id not quoted by the dialect quoter; want %q in\n%s", sh, want, out)
+		}
+	}
+	if _, err := Bash.RenderFunction("/x\x00y", testSpec); err == nil {
+		t.Error("accepted NUL in core path")
+	}
+}
+
+func TestRenderCdExport(t *testing.T) {
+	cases := []struct {
+		sh               Shell
+		wantCd, wantExpo string
+	}{
+		{Bash, "\\builtin cd -- '/a b/it'\\''s'\n", "export NAME='it'\\''s \\ x'\n"},
+		{Zsh, "\\builtin cd -- '/a b/it'\\''s'\n", "export NAME='it'\\''s \\ x'\n"},
+		{Fish, "builtin cd -- '/a b/it\\'s'\n", "set -gx NAME 'it\\'s \\\\ x'\n"},
+	}
+	for _, c := range cases {
+		cd, err := c.sh.RenderCd("/a b/it's")
+		if err != nil || cd != c.wantCd {
+			t.Errorf("%s.RenderCd = %q, %v; want %q", c.sh, cd, err, c.wantCd)
+		}
+		ex, err := c.sh.RenderExport("NAME", `it's \ x`)
+		if err != nil || ex != c.wantExpo {
+			t.Errorf("%s.RenderExport = %q, %v; want %q", c.sh, ex, err, c.wantExpo)
+		}
+		if _, err := c.sh.RenderCd("/a\x00b"); err == nil {
+			t.Errorf("%s.RenderCd accepted NUL", c.sh)
+		}
+		if _, err := c.sh.RenderExport("NAME", "a\x00b"); err == nil {
+			t.Errorf("%s.RenderExport accepted NUL", c.sh)
+		}
 	}
 }
