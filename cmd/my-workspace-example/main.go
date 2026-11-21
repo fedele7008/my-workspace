@@ -38,8 +38,37 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 		fmt.Fprintf(os.Stderr, "example: unknown command id %q\n", cmdID)
 		return 2
 	}
-	if len(args) != 2 || args[0] != "go" {
-		fmt.Fprintln(os.Stderr, "example: usage: go <bookmark>")
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, usage)
+		return 1
+	}
+	switch args[0] {
+	case "go":
+		return verbGo(ctx, args[1:])
+	case "forget":
+		if len(args) != 1 {
+			fmt.Fprintln(os.Stderr, usage)
+			return 1
+		}
+		return report(ctx.Unset("MW_EXAMPLE_LAST"))
+	}
+	fmt.Fprintln(os.Stderr, usage)
+	return 1
+}
+
+const usage = "example: usage: go <bookmark> | forget"
+
+func report(err error) int {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "example: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func verbGo(ctx addonsdk.Context, args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, usage)
 		return 1
 	}
 	cfg, err := load(ctx.AddonConfig)
@@ -47,9 +76,9 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 		fmt.Fprintf(os.Stderr, "example: %v\n", err)
 		return 1
 	}
-	target, ok := cfg.Bookmarks[args[1]]
+	target, ok := cfg.Bookmarks[args[0]]
 	if !ok {
-		fmt.Fprintf(os.Stderr, "example: no bookmark %q\n", args[1])
+		fmt.Fprintf(os.Stderr, "example: no bookmark %q\n", args[0])
 		return 1
 	}
 	if target == "~" || strings.HasPrefix(target, "~/") {
@@ -59,11 +88,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 		fmt.Fprintf(os.Stderr, "example: %v\n", err)
 		return 1
 	}
-	if err := ctx.Export("MW_EXAMPLE_LAST", args[1]); err != nil {
-		fmt.Fprintf(os.Stderr, "example: %v\n", err)
-		return 1
-	}
-	return 0
+	return report(ctx.Export("MW_EXAMPLE_LAST", args[0]))
 }
 
 func load(path string) (exampleConfig, error) {

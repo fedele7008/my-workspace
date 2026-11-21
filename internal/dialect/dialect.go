@@ -163,6 +163,19 @@ func (s Shell) RenderCd(path string) (string, error) {
 	return "", fmt.Errorf("unsupported shell %q", string(s))
 }
 
+// RenderUnset renders a directive line that removes NAME from the live shell's
+// environment. NAME is spliced bare: validating it is the directive package's
+// job. The line ends with a newline.
+func (s Shell) RenderUnset(name string) (string, error) {
+	switch s {
+	case Bash, Zsh:
+		return `\builtin unset ` + name + "\n", nil
+	case Fish:
+		return "set -e " + name + "\n", nil
+	}
+	return "", fmt.Errorf("unsupported shell %q", string(s))
+}
+
 // RenderExport renders a directive line that exports NAME=value in the live
 // shell. Only the value is quoted: validating NAME is the directive package's
 // job (Plan 01-04). The line ends with a newline.

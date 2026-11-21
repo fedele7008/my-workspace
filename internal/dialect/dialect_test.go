@@ -252,3 +252,19 @@ func TestRenderCdExport(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderUnset(t *testing.T) {
+	for sh, want := range map[Shell]string{
+		Bash: "\\builtin unset MW_EXAMPLE_LAST\n",
+		Zsh:  "\\builtin unset MW_EXAMPLE_LAST\n",
+		Fish: "set -e MW_EXAMPLE_LAST\n",
+	} {
+		got, err := sh.RenderUnset("MW_EXAMPLE_LAST")
+		if err != nil || got != want {
+			t.Errorf("%s RenderUnset = %q, %v; want %q", sh, got, err, want)
+		}
+	}
+	if _, err := Shell("csh").RenderUnset("X"); err == nil {
+		t.Error("RenderUnset accepted an unsupported shell")
+	}
+}

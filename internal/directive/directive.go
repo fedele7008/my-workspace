@@ -96,6 +96,13 @@ func Validate(ds []protocol.Directive, ctx Context, addon string) error {
 			if d.Value == nil {
 				return rejectf("%s: export %s has no value", at, d.Name)
 			}
+		case protocol.OpUnset:
+			if !envName.MatchString(d.Name) {
+				return rejectf("%s: invalid environment variable name %q", at, d.Name)
+			}
+			if d.Path != "" || d.Value != nil {
+				return rejectf("%s: unset %s takes no path or value", at, d.Name)
+			}
 		default:
 			return rejectf("%s: unknown op %q", at, d.Op)
 		}
@@ -121,6 +128,8 @@ func RenderAll(sh dialect.Shell, ds []protocol.Directive, ctx Context, getenv fu
 			s, err = sh.RenderCd(d.Path)
 		case protocol.OpExport:
 			s, err = sh.RenderExport(d.Name, *d.Value)
+		case protocol.OpUnset:
+			s, err = sh.RenderUnset(d.Name)
 		}
 		if err != nil {
 			return "", rejectf("render %s: %v", d.Op, err)

@@ -77,6 +77,44 @@ func (c Context) Export(name, value string) error {
 	return c.emit(protocol.Directive{Op: protocol.OpExport, Name: name, Value: &value})
 }
 
+// Unset asks the core to remove name from the live shell's environment.
+func (c Context) Unset(name string) error {
+	return c.emit(protocol.Directive{Op: protocol.OpUnset, Name: name})
+}
+
+// PathPrepend asks the core to make the absolute directory path present on the
+// live shell's PATH. An entry that is already present is not duplicated.
+func (c Context) PathPrepend(path string) error {
+	return c.emit(protocol.Directive{Op: protocol.OpPathPrepend, Path: path})
+}
+
+// PathRemove asks the core to take every occurrence of the absolute directory
+// path off the live shell's PATH. An absent entry is a no-op.
+func (c Context) PathRemove(path string) error {
+	return c.emit(protocol.Directive{Op: protocol.OpPathRemove, Path: path})
+}
+
+// AppendRaw appends line verbatim to the directive channel, without building or
+// checking a directive. It exists for conformance tests that must push
+// malformed or hostile batches through the real channel; add-ons use the typed
+// methods above.
+func (c Context) AppendRaw(line string) error {
+	if c.Directives == "" {
+		fmt.Fprintf(os.Stderr, "%s: no directive channel (%s is unset); run it through my-workspace to change the shell\n",
+			c.addonLabel(), protocol.EnvDirectives)
+		return nil
+	}
+	f, err := os.OpenFile(c.Directives, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("open directive channel: %w", err)
+	}
+	_, werr := f.WriteString(line + "\n")
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
+}
+
 // Main dispatches the verbs an add-on must answer and returns the process exit
 // code: __manifest prints m as JSON, and `run <cmd-id> [--] args...` calls run.
 // An unknown verb exits 2.
