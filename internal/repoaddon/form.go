@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
 )
 
@@ -165,7 +166,10 @@ func (e *eofReader) Read(b []byte) (int, error) {
 // Ctrl-C or Ctrl-D in line mode) returns ErrFormCancelled.
 func runForm(tty *os.File, f *huh.Form) error {
 	if !isAccessible() {
-		err := f.WithInput(tty).WithOutput(tty).Run()
+		// huh quits on Ctrl-C only; Esc cancels too (D-03).
+		km := huh.NewDefaultKeyMap()
+		km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("esc", "cancel"))
+		err := f.WithKeyMap(km).WithInput(tty).WithOutput(tty).Run()
 		if errors.Is(err, huh.ErrUserAborted) {
 			return ErrFormCancelled
 		}

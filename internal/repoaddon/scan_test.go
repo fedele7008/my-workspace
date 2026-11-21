@@ -212,6 +212,7 @@ func TestScanSkipRegisteredInLock(t *testing.T) {
 
 func TestScanWithoutYesRegistersNothing(t *testing.T) {
 	a, _, errs, file := scanApp(t, branchFacts("git@h:t/p.git"), "p-1", "p-2")
+	noTTY(t)
 	if code := runScan(a, []string{filepath.Join(a.Home, "work")}); code != 0 {
 		t.Fatalf("rc = %d", code)
 	}

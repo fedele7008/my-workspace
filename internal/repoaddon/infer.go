@@ -8,7 +8,7 @@ import (
 
 // ProjectFromRemote is the last path segment of a remote URL without ".git":
 // `scheme://host/a/b.git`, scp-like `host:a/b.git` and plain paths all give
-// "b". A URL with no path gives "".
+// "b". A URL with no path, or one whose last segment is `.git`, gives "".
 func ProjectFromRemote(remote string) string {
 	s := strings.TrimSpace(remote)
 	if i := strings.Index(s, "://"); i >= 0 {
@@ -20,6 +20,11 @@ func ProjectFromRemote(remote string) string {
 		s = rest[j:]
 	}
 	s = strings.TrimRight(s, "/")
+	// A path that ends in `/.git` names a repository's git directory, not a
+	// project: the segment before it is only where the checkout happens to live.
+	if last := s[strings.LastIndexAny(s, "/:")+1:]; last == ".git" {
+		return ""
+	}
 	s = strings.TrimSuffix(s, ".git")
 	s = strings.TrimRight(s, "/")
 	if i := strings.LastIndexAny(s, "/:"); i >= 0 {

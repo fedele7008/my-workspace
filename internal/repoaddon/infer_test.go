@@ -16,6 +16,10 @@ func TestProjectFromRemote(t *testing.T) {
 		"host:prod.git":                   "prod",
 		"https://user:pw@h/team/prod.git": "prod",
 		"https://example.com":             "",
+		"/srv/x/.git":                     "", // a git directory, not a project
+		"/srv/x/.git/":                    "",
+		"host:.git":                       "",
+		"/srv/x/.gitx":                    ".gitx",
 		"":                                "",
 		"..":                              "",
 	} {

@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"charm.land/huh/v2"
 	"github.com/spf13/pflag"
+
+	"my-workspace/internal/matcher"
 )
 
 func init() {
@@ -136,10 +139,28 @@ func scanRows(clones []string, st Settings, registered map[string]bool, home str
 	return rows
 }
 
+// selectClones asks on tty which of the new clones to register (D-21): a
+// multi-select with every clone pre-selected. Already-registered clones are not
+// options (huh has no disabled option); they are only in the table. It returns the
+// chosen absolute paths.
+func selectClones(tty *os.File, rows []scanRow, home string) ([]string, error) {
+	opts := make([]huh.Option[string], len(rows))
+	for i, r := range rows {
+		key := strings.TrimSpace(r.Project + " " + r.Version + " " + CollapseHome(r.Path, home))
+		opts[i] = huh.NewOption(matcher.Sanitize(key), r.Path).Selected(true)
+	}
+	var chosen []string
+	field := huh.NewMultiSelect[string]().Title("Register these clones?").Options(opts...).Value(&chosen)
+	if err := runForm(tty, huh.NewForm(huh.NewGroup(field))); err != nil {
+		return nil, err
+	}
+	return chosen, nil
+}
+
 // runScan is `repo scan [dir]` (REPO-04, D-21): it finds clones under dir,
-// shows what it inferred for each, and with --yes registers the new ones in one
-// locked write. Without --yes it registers nothing (Plan 02-09 adds the terminal
-// selection).
+// shows what it inferred for each, and registers the new ones in one locked
+// write: all of them with --yes, the ones picked in a pre-checked multi-select on
+// a terminal, none without either.
 func runScan(a *App, args []string) int {
 	fs := pflag.NewFlagSet("repo scan", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
@@ -204,12 +225,14 @@ func runScan(a *App, args []string) int {
 
 	cells := make([][]string, len(rows))
 	var fresh []Profile
+	var freshRows []scanRow
 	for i, r := range rows {
 		cells[i] = []string{r.Status, r.Project, r.Version, r.Ref, r.RefType, CollapseHome(r.Path, a.Home), RedactURL(r.Remote)}
 		if r.Status != "new" {
 			continue
 		}
 		fresh = append(fresh, r.profileOf(a.Home))
+		freshRows = append(freshRows, r)
 		if HasPassword(r.Remote) {
 			fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", filepath.Base(r.Path))
 		}
@@ -221,8 +244,36 @@ func runScan(a *App, args []string) int {
 			fmt.Fprintln(a.Stderr, "0 new clone(s)")
 			return 0
 		}
-		fmt.Fprintf(a.Stderr, "%d new clone(s); run again with --yes to register them\n", len(fresh))
-		return 0
+		tty, terr := openTTY()
+		if terr != nil {
+			fmt.Fprintf(a.Stderr, "%d new clone(s); run again with --yes to register them\n", len(fresh))
+			return 0
+		}
+		chosen, err := selectClones(tty, freshRows, a.Home)
+		_ = tty.Close()
+		if errors.Is(err, ErrFormCancelled) {
+			fmt.Fprintln(a.Stderr, "repo scan: cancelled; nothing registered")
+			return exitCancelled
+		}
+		if err != nil {
+			fmt.Fprintf(a.Stderr, "repo scan: %v\n", err)
+			return 1
+		}
+		picked := make(map[string]bool, len(chosen))
+		for _, c := range chosen {
+			picked[c] = true
+		}
+		var keep []Profile
+		for i, r := range freshRows {
+			if picked[r.Path] {
+				keep = append(keep, fresh[i])
+			}
+		}
+		if len(keep) == 0 {
+			fmt.Fprintln(a.Stderr, "nothing selected; nothing registered")
+			return 0
+		}
+		fresh = keep
 	}
 
 	// One locked write for every chosen clone: a path another terminal registered

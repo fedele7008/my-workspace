@@ -68,13 +68,30 @@ func (a *App) clone(args []string) int {
 	if proj == "" {
 		proj = ProjectFromRemote(url)
 	}
-	if proj == "" {
-		fmt.Fprintf(a.Stderr, "repo clone: cannot infer the project name from %q; pass --project\n", RedactURL(url))
-		return 2
-	}
 	ver := *version
 	if ver == "" {
 		ver = VersionFromRef(st.VersionRegex, ref)
+	}
+	if proj == "" {
+		// D-15: what cannot be inferred is asked on a terminal, before anything is
+		// created; without one the flag is required.
+		tty, terr := openTTY()
+		if terr != nil {
+			fmt.Fprintf(a.Stderr, "repo clone: cannot infer the project name from %q; pass --project\n", RedactURL(url))
+			return 2
+		}
+		ans := Profile{Alias: *alias, Version: ver}
+		err := profileForm(tty, "Clone "+RedactURL(url)+" "+ref, &ans, []string{fieldAlias, fieldProject, fieldVersion})
+		_ = tty.Close()
+		if errors.Is(err, ErrFormCancelled) {
+			fmt.Fprintln(a.Stderr, "repo clone: cancelled; nothing was cloned")
+			return exitCancelled
+		}
+		if err != nil {
+			fmt.Fprintf(a.Stderr, "repo clone: %v\n", err)
+			return 1
+		}
+		*alias, proj, ver = ans.Alias, ans.Project, ans.Version
 	}
 	parent := st.WorkRoot
 	if *parentFlag != "" {

@@ -191,3 +191,93 @@ func TestRepoAddFormCancel(t *testing.T) {
 		})
 	}
 }
+
+// TestRepoCloneForm (D-15, REPO-02): a remote whose project cannot be inferred
+// (its path ends in `/.git`) makes `repo clone` ask for Alias, Project and
+// Version on the terminal, then clone into the directory built from the answers.
+func TestRepoCloneForm(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			enableRepo(h)
+			if err := buildRemote(h.Path("remotes/x/.git"), h.Env()); err != nil {
+				t.Fatalf("build git fixture: %v", err)
+			}
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.RunKeys("repo clone ~/remotes/x/.git release/7.2",
+				Key{"Alias", "\r"},
+				Key{"Project", "prodx\r"},
+				Key{"Version", "\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if want := h.Path("work/prodx-7.2"); r.PWD != want {
+				t.Fatalf("PWD after repo clone = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+			}
+			wantYAML(t, h, "project: prodx", `version: "7.2"`, "dir: prodx-7.2", "ref: release/7.2")
+		})
+	}
+}
+
+// TestRepoScanSelect (D-21, REPO-04): on a terminal and without --yes, `repo scan`
+// prints the table and a multi-select of the new clones, all pre-selected.
+// Toggling the first option (detached, first in walk order) off and confirming
+// registers every other new clone and leaves that one out.
+func TestRepoScanSelect(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			enableRepo(h)
+			remote := makeRemote(t, h)
+			if err := buildScanTree(remote, h.Path("work"), h.Env()); err != nil {
+				t.Fatalf("build scan tree: %v", err)
+			}
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.RunKeys("repo scan ~/work",
+				Key{"Register these clones?", ""},
+				Key{"Enter a number", "1\r"},
+				Key{"Enter a number", "0\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo scan rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			yaml := readFile(t, h.Path(".config/my-workspace/repo.yaml"))
+			if strings.Contains(yaml, "dir: detached") {
+				t.Errorf("the deselected clone was registered:\n%s", yaml)
+			}
+			for _, w := range []string{"dir: prod-7.2", "dir: tagged"} {
+				if !strings.Contains(yaml, w) {
+					t.Errorf("repo.yaml lacks %q:\n%s", w, yaml)
+				}
+			}
+		})
+	}
+}
+
+// TestRepoScanSelectCancel (T-02-38): Ctrl-C in the selection registers nothing
+// and exits 130.
+func TestRepoScanSelectCancel(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			enableRepo(h)
+			remote := makeRemote(t, h)
+			if err := buildScanTree(remote, h.Path("work"), h.Env()); err != nil {
+				t.Fatalf("build scan tree: %v", err)
+			}
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.RunKeys("repo scan ~/work", Key{"Enter a number", "\x03"})
+			if r.RC != 130 {
+				t.Fatalf("repo scan after Ctrl-C rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if _, err := os.Stat(h.Path(".config/my-workspace/repo.yaml")); err == nil {
+				t.Errorf("a cancelled selection created repo.yaml:\n%s", readFile(t, h.Path(".config/my-workspace/repo.yaml")))
+			}
+		})
+	}
+}
