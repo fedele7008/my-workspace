@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -83,9 +84,32 @@ func newBroken(err error) *BrokenError {
 	return b
 }
 
-// Load reads config.yaml from dir. A missing or 0-byte file yields Default()
-// with no warning, and Load never creates or writes anything (D-09). Any other
-// read or decode failure is returned as an error.
+// addonNameRule is the add-on name charset (CONF-02): lower-case, digits and
+// hyphens, a letter first. The names Example and example are distinct YAML keys,
+// so a capitalised key is rejected rather than folded.
+var addonNameRule = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// reservedAddon is an add-on name the core refuses: its per-add-on YAML would be
+// <name>.yaml, which for "config" is the core's own config.yaml.
+const reservedAddon = "config"
+
+// Declared key sets (D-04). wraps is reserved for Phase 4 and ignored here.
+var (
+	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true}
+	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true}
+	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true}
+)
+
+// Load reads config.yaml from dir. A missing, 0-byte or comment-only file yields
+// Default() with no warning, and Load never creates or writes anything (D-09).
+//
+// A file that does not parse, has a duplicate key, a type mismatch or bad
+// duration, or a schema that is not 1..1 comes back as *BrokenError. Every
+// other problem is a warning that skips only the offending piece: an unknown
+// key (D-08), a missing schema key (read as 1, assumption A7), an add-on name
+// outside the naming rule. Warnings and errors carry key paths and line
+// numbers, never config values (T-01-15). Any other read failure is a plain
+// error.
 func Load(dir string) (Config, []diag.Warning, error) {
 	data, err := os.ReadFile(filepath.Join(dir, FileName))
 	if err != nil {
@@ -97,10 +121,57 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	if len(data) == 0 {
 		return Default(), nil, nil
 	}
-	var cfg Config
-	if err := yamlio.Unmarshal(data, &cfg); err != nil {
+	root, err := yamlio.UnmarshalNode(data)
+	if err != nil {
 		return Default(), nil, newBroken(err)
 	}
+	doc := root
+	if doc.Kind == yamlio.DocumentNode {
+		if len(doc.Content) == 0 {
+			return Default(), nil, nil
+		}
+		doc = doc.Content[0]
+	}
+	if doc.Kind == 0 || (doc.Kind == yamlio.ScalarNode && doc.Tag == "!!null") {
+		return Default(), nil, nil
+	}
+	if doc.Kind != yamlio.MappingNode {
+		return Default(), nil, &BrokenError{File: FileName, Line: doc.Line, Msg: "the top level must be a mapping"}
+	}
+
+	w := &walker{valueLine: map[int]string{}, nameLine: map[string]int{}}
+	if berr := w.top(doc); berr != nil {
+		return Default(), nil, berr
+	}
+
+	var cfg Config
+	if err := yamlio.Unmarshal(data, &cfg); err != nil {
+		return Default(), nil, w.typeBroken(err)
+	}
+
+	hasSchema := w.schemaLine > 0
+	switch {
+	case !hasSchema:
+		cfg.Schema = 1
+		w.warn(0, "schema", "missing; assuming schema 1")
+	case cfg.Schema > 1:
+		return Default(), nil, &BrokenError{File: FileName, Line: w.schemaLine,
+			Msg: fmt.Sprintf("config schema %d is newer than this my-workspace supports (max 1)", cfg.Schema)}
+	case cfg.Schema < 1:
+		return Default(), nil, &BrokenError{File: FileName, Line: w.schemaLine,
+			Msg: "config schema must be 1 or greater (this my-workspace supports max 1)"}
+	}
+
+	for name := range cfg.Addons {
+		if name == reservedAddon {
+			w.warn(w.nameLine[name], "addons."+name, "reserved add-on name (its config would be config.yaml); add-on skipped")
+			delete(cfg.Addons, name)
+		} else if !addonNameRule.MatchString(name) {
+			w.warn(w.nameLine[name], "addons."+name, "invalid add-on name (must match "+addonNameRule.String()+"); add-on skipped")
+			delete(cfg.Addons, name)
+		}
+	}
+
 	def := Default()
 	if cfg.Core.EntryName == "" {
 		cfg.Core.EntryName = def.Core.EntryName
@@ -108,9 +179,149 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	if cfg.Core.AddonTimeout == 0 {
 		cfg.Core.AddonTimeout = def.Core.AddonTimeout
 	}
-	return cfg, nil, nil
+	sort.SliceStable(w.warns, func(i, j int) bool { return w.warns[i].Line < w.warns[j].Line })
+	return cfg, w.warns, nil
 }
 
-// StarterYAML is the commented starter config.yaml written by `config init`.
-// RED stub: the real text arrives with the implementation.
-const StarterYAML = ""
+// walker checks the node tree against the declared key sets. It records, for
+// each key, the line its value starts on, so a decode error (which names only a
+// line) can be reported by key path instead of by the offending value.
+type walker struct {
+	warns      []diag.Warning
+	valueLine  map[int]string
+	nameLine   map[string]int // add-on name -> line of its key
+	schemaLine int
+}
+
+func (w *walker) warn(line int, path, msg string) {
+	w.warns = append(w.warns, diag.Warning{Source: FileName, Path: path, Line: line, Msg: msg})
+}
+
+// pairs returns the key/value pairs of a mapping and reports the first
+// duplicate key as a *BrokenError.
+func (w *walker) pairs(m *yamlio.Node, path string) ([][2]*yamlio.Node, *BrokenError) {
+	seen := map[string]int{}
+	out := make([][2]*yamlio.Node, 0, len(m.Content)/2)
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k, v := m.Content[i], m.Content[i+1]
+		if k.Kind == yamlio.ScalarNode {
+			if first, dup := seen[k.Value]; dup {
+				return nil, &BrokenError{File: FileName, Line: k.Line,
+					Msg: fmt.Sprintf("duplicate key %s (first at line %d)", join(path, k.Value), first)}
+			}
+			seen[k.Value] = k.Line
+		}
+		out = append(out, [2]*yamlio.Node{k, v})
+	}
+	return out, nil
+}
+
+func join(path, key string) string {
+	if path == "" {
+		return key
+	}
+	return path + "." + key
+}
+
+// section walks one mapping whose keys are declared by known. A nil known set
+// means every key is a free-form id (add-on commands). It calls child for each
+// known key with a mapping value.
+func (w *walker) section(n *yamlio.Node, path string, known map[string]bool, child func(key string, k, v *yamlio.Node) *BrokenError) *BrokenError {
+	if n.Kind != yamlio.MappingNode {
+		return nil // a wrong type is reported by the decode step
+	}
+	ps, berr := w.pairs(n, path)
+	if berr != nil {
+		return berr
+	}
+	for _, kv := range ps {
+		k, v := kv[0], kv[1]
+		p := join(path, k.Value)
+		w.valueLine[v.Line] = p
+		if known != nil && !known[k.Value] {
+			w.warn(k.Line, p, "unknown key, ignored")
+			continue
+		}
+		if k.Value == "wraps" { // only addonKeys declares it
+			w.warn(k.Line, p, "reserved for wrap modes (Phase 4), ignored")
+			continue
+		}
+		if child != nil {
+			if berr := child(k.Value, k, v); berr != nil {
+				return berr
+			}
+		}
+	}
+	return nil
+}
+
+func (w *walker) top(doc *yamlio.Node) *BrokenError {
+	return w.section(doc, "", topKeys, func(key string, k, v *yamlio.Node) *BrokenError {
+		switch key {
+		case "schema":
+			w.schemaLine = k.Line
+		case "core":
+			return w.section(v, "core", coreKeys, nil)
+		case "addons":
+			return w.addons(v)
+		}
+		return nil
+	})
+}
+
+func (w *walker) addons(n *yamlio.Node) *BrokenError {
+	return w.section(n, "addons", nil, func(name string, k, v *yamlio.Node) *BrokenError {
+		w.nameLine[name] = k.Line
+		path := "addons." + name
+		return w.section(v, path, addonKeys, func(key string, _, cv *yamlio.Node) *BrokenError {
+			if key != "commands" {
+				return nil
+			}
+			return w.section(cv, path+".commands", nil, nil)
+		})
+	})
+}
+
+// typeBroken turns a decode failure into a *BrokenError. The first error line
+// is mapped back to a key path; the YAML library's own text is never relayed
+// because it quotes the offending value.
+func (w *walker) typeBroken(err error) *BrokenError {
+	var te *yamlio.TypeError
+	if !errors.As(err, &te) || len(te.Errors) == 0 {
+		return newBroken(err)
+	}
+	line := 0
+	if m := yamlLine.FindStringSubmatch(te.Errors[0]); m != nil {
+		line, _ = strconv.Atoi(m[1])
+	}
+	msg := "a value has the wrong type"
+	if p, ok := w.valueLine[line]; ok {
+		msg = "invalid value for " + p + " (wrong type)"
+		if p == "core.addon_timeout" {
+			msg = "invalid value for " + p + " (expected a duration such as 2s)"
+		}
+	}
+	return &BrokenError{File: FileName, Line: line, Msg: msg}
+}
+
+// StarterYAML is the commented starter config.yaml written by `config init`
+// (D-09). It loads with zero warnings.
+const StarterYAML = `# my-workspace configuration (schema 1).
+# Written by "my-workspace config init". Edit freely: unknown keys only warn.
+
+# Config schema version. Do not change it unless a release note says so.
+schema: 1
+
+core:
+  # Name of the entry function the init line registers: mw <command>.
+  entry_name: mw
+  # How long add-on protocol calls (manifest, init) may take at shell start.
+  addon_timeout: 2s
+
+# Add-ons are opt-in: nothing runs unless it is enabled here.
+addons: {}
+#  example:
+#    enabled: true
+#    # Rename the add-on's commands: <command id>: <function name>.
+#    commands: {go: bm}
+`

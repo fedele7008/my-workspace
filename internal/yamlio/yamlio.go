@@ -11,6 +11,13 @@ import (
 // Node is a parsed YAML node; keys carry Line and Column.
 type Node = yaml.Node
 
+// Node kinds, re-exported so callers never import the YAML module themselves.
+const (
+	DocumentNode = yaml.DocumentNode
+	MappingNode  = yaml.MappingNode
+	ScalarNode   = yaml.ScalarNode
+)
+
 // TypeError reports decode problems (type mismatch, duplicate key) together
 // with the partial result that was still decoded.
 type TypeError = yaml.TypeError

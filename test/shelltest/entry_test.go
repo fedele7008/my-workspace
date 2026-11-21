@@ -32,7 +32,7 @@ func TestEntryName(t *testing.T) {
 	t.Run("bash", func(t *testing.T) {
 		RequireContainer(t)
 		h := NewHome(t)
-		h.WriteConfig("core:\n  entry_name: ws\n")
+		h.WriteConfig("schema: 1\ncore:\n  entry_name: ws\n")
 		s := Start(t, h, Bash, Interactive, StartOpts{})
 
 		if got := s.TypeOf("ws"); got != "function" {
@@ -91,7 +91,7 @@ func TestEntryInvalid(t *testing.T) {
 	t.Run("bash", func(t *testing.T) {
 		RequireContainer(t)
 		h := NewHome(t)
-		h.WriteConfig("core:\n  entry_name: 1ws\n")
+		h.WriteConfig("schema: 1\ncore:\n  entry_name: 1ws\n")
 		s := Start(t, h, Bash, Interactive, StartOpts{})
 
 		if !strings.Contains(s.Transcript(), "core.entry_name") {

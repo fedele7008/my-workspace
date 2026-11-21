@@ -44,7 +44,7 @@ func TestGenerateDefaultEntry(t *testing.T) {
 }
 
 func TestGenerateRenamedEntry(t *testing.T) {
-	cfg := "core:\n  entry_name: ws\n"
+	cfg := "schema: 1\ncore:\n  entry_name: ws\n"
 	script, stderr := gen(t, &cfg)
 	if !strings.Contains(script, "function ws {") || strings.Contains(script, "function mw {") || stderr != "" {
 		t.Fatalf("script %q stderr %q", script, stderr)
@@ -59,8 +59,24 @@ func TestGenerateEmptyConfigIsDefaults(t *testing.T) {
 	}
 }
 
+// TestGenerateWarnsOnUnknownKeysAndMissingSchema: config problems that are not
+// breakage reach stderr, one line each, and init still emits the script.
+func TestGenerateWarnsOnUnknownKeysAndMissingSchema(t *testing.T) {
+	cfg := "core:\n  colour: red\n"
+	script, stderr := gen(t, &cfg)
+	if !strings.Contains(script, "function mw {") {
+		t.Fatalf("script %q", script)
+	}
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	if len(lines) != 2 ||
+		lines[0] != "my-workspace: config.yaml: schema: missing; assuming schema 1" ||
+		lines[1] != "my-workspace: config.yaml line 2: core.colour: unknown key, ignored" {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
 func TestGenerateInvalidEntrySkipsFunctionAndWarnsOnce(t *testing.T) {
-	cfg := "core:\n  entry_name: 1ws\n"
+	cfg := "schema: 1\ncore:\n  entry_name: 1ws\n"
 	script, stderr := gen(t, &cfg)
 	if script != "" {
 		t.Fatalf("script not empty: %q", script)
@@ -105,7 +121,7 @@ func TestGenerateReplaysLastGood(t *testing.T) {
 		})
 		return string(out), errb.String()
 	}
-	good, stderr := run("core:\n  entry_name: ws\n")
+	good, stderr := run("schema: 1\ncore:\n  entry_name: ws\n")
 	if stderr != "" || !strings.Contains(good, "function ws {") {
 		t.Fatalf("good run: script %q stderr %q", good, stderr)
 	}
