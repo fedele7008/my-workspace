@@ -287,6 +287,7 @@ func TestValidateCoreNamesDeniedForOverlappingAddon(t *testing.T) {
 		{"command", "MW_COMMAND_ID"}, {"core", "MW_CORE_VERSION"},
 		{"directive", "MW_DIRECTIVE_FILE"}, {"directives", "MW_DIRECTIVES"},
 		{"config", "MW_CONFIG_DIR"}, {"disable", "MW_DISABLE"},
+		{"addon", "MW_ADDON_SETTINGS"}, {"addon-settings", "MW_ADDON_SETTINGS"},
 	}
 	for _, c := range cases {
 		if err := Validate([]protocol.Directive{exportMW(c.name, "v")}, ContextRun, c.addon); !errors.Is(err, ErrRejected) {

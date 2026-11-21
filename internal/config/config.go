@@ -21,6 +21,10 @@ import (
 // FileName is the core's config file inside the config dir.
 const FileName = "config.yaml"
 
+// SettingsLimit is the largest add-on settings map, as compact JSON, that the core
+// passes on (T-02-08).
+const SettingsLimit = 64 << 10
+
 // Config is the whole config.yaml.
 type Config struct {
 	Schema int              `yaml:"schema" json:"schema"`

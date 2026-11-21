@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"my-workspace/internal/config"
+	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
 )
 
 func script(t *testing.T, body string) string {
@@ -58,4 +62,44 @@ func TestHandshakeStdinIsEmpty(t *testing.T) {
 	if _, err := Handshake(exe, baseEnv, 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestContractEnvSettings: MW_ADDON_SETTINGS is "{}" when there are no settings,
+// compact JSON otherwise, and "{}" for settings the core dropped as too large.
+func TestContractEnvSettings(t *testing.T) {
+	dirs := paths.Dirs{Config: "/c", State: "/s", Cache: "/ca", Addon: "/a"}
+	for _, tc := range []struct {
+		name     string
+		settings map[string]any
+		want     string
+	}{
+		{"nil", nil, `{}`},
+		{"empty", map[string]any{}, `{}`},
+		{"one key", map[string]any{"label": "hi"}, `{"label":"hi"}`},
+		{"nested", map[string]any{"a": map[string]any{"b": []any{1, "x"}}}, `{"a":{"b":[1,"x"]}}`},
+		{"dropped as too large", droppedSettings(t), `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := ContractEnv("example", "bash", "/opt/mw", "v1", dirs, tc.settings)
+			if got := env[protocol.EnvAddonSettings]; got != tc.want {
+				t.Errorf("%s = %q, want %q", protocol.EnvAddonSettings, got, tc.want)
+			}
+		})
+	}
+}
+
+// droppedSettings loads a config whose settings exceed config.SettingsLimit and
+// returns what Load left in Settings.
+func droppedSettings(t *testing.T) map[string]any {
+	t.Helper()
+	dir := t.TempDir()
+	yaml := "schema: 1\naddons:\n  example:\n    enabled: true\n    settings: {blob: " + strings.Repeat("x", config.SettingsLimit) + "}\n"
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Addons["example"].Settings
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -260,5 +261,204 @@ func TestCoreTimeout(t *testing.T) {
 		if got := (Core{AddonTimeout: tc.in}).Timeout(); got != tc.want {
 			t.Errorf("Core{%s}.Timeout() = %s, want %s", tc.in, got, tc.want)
 		}
+	}
+}
+
+// TestSettingsKnownKey: settings is a known add-on key whose contents are never
+// walked (D-22), so nested unknown keys produce no core warning and the values
+// arrive as written.
+func TestSettingsKnownKey(t *testing.T) {
+	yaml := "schema: 1\n" +
+		"addons:\n" +
+		"  example:\n" +
+		"    enabled: true\n" +
+		"    settings:\n" +
+		"      label: hi\n" +
+		"      colour: red\n" +
+		"      nested: {deep: {deeper: 1}}\n"
+	_, cfg, warns, err := load(t, &yaml)
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("err = %v, warnings = %v", err, warns)
+	}
+	got := cfg.Addons["example"].Settings
+	want := map[string]any{
+		"label":  "hi",
+		"colour": "red",
+		"nested": map[string]any{"deep": map[string]any{"deeper": 1}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Settings = %#v, want %#v", got, want)
+	}
+}
+
+// TestSettingsNormalised: a nested mapping with a non-string key (the YAML decoder
+// yields map[any]any for it) reaches the add-on as map[string]any, with one
+// warning that carries the settings key's path and line and no value.
+func TestSettingsNormalised(t *testing.T) {
+	t.Run("nested integer key", func(t *testing.T) {
+		yaml := "schema: 1\n" + // 1
+			"addons:\n" + // 2
+			"  example:\n" + // 3
+			"    enabled: true\n" + // 4
+			"    settings:\n" + // 5
+			"      nested: {1: a}\n"
+		_, cfg, warns, err := load(t, &yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"nested": map[string]any{"1": "a"}}
+		if got := cfg.Addons["example"].Settings; !reflect.DeepEqual(got, want) {
+			t.Fatalf("Settings = %#v, want %#v", got, want)
+		}
+		if len(warns) != 1 {
+			t.Fatalf("warnings = %+v, want exactly one", warns)
+		}
+		w := warns[0]
+		if w.Path != "addons.example.settings" || w.Line != 5 || w.Source != FileName {
+			t.Errorf("warning = %+v, want path addons.example.settings line 5", w)
+		}
+		// The whole text is fixed: no key and no value can be in it.
+		if w.Msg != "non-string key converted to a string" {
+			t.Errorf("Msg = %q", w.Msg)
+		}
+		if _, err := json.Marshal(cfg.Addons["example"].Settings); err != nil {
+			t.Errorf("normalised settings do not marshal: %v", err)
+		}
+	})
+	t.Run("inside a list and for a disabled add-on", func(t *testing.T) {
+		yaml := "schema: 1\n" +
+			"addons:\n" +
+			"  example:\n" +
+			"    settings:\n" +
+			"      items: [{2: x}, {y: z}]\n"
+		_, cfg, warns, err := load(t, &yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"items": []any{map[string]any{"2": "x"}, map[string]any{"y": "z"}}}
+		if got := cfg.Addons["example"].Settings; !reflect.DeepEqual(got, want) {
+			t.Fatalf("Settings = %#v, want %#v", got, want)
+		}
+		if len(warns) != 1 || warns[0].Line != 4 {
+			t.Fatalf("warnings = %+v, want one at line 4", warns)
+		}
+	})
+	t.Run("values never appear in the warning", func(t *testing.T) {
+		const secret = "s3cr3t-value"
+		yaml := "schema: 1\naddons:\n  example:\n    settings: {nested: {7: " + secret + "}}\n"
+		_, _, warns, err := load(t, &yaml)
+		if err != nil || len(warns) != 1 {
+			t.Fatalf("err = %v, warnings = %+v", err, warns)
+		}
+		if strings.Contains(warns[0].String(), secret) {
+			t.Fatalf("warning leaks a settings value: %q", warns[0].String())
+		}
+	})
+	t.Run("string keys need no conversion and no warning", func(t *testing.T) {
+		yaml := "schema: 1\naddons:\n  example:\n    settings: {top: 1, nested: {a: [1, 2]}}\n"
+		_, cfg, warns, err := load(t, &yaml)
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("err = %v, warnings = %v", err, warns)
+		}
+		if len(cfg.Addons["example"].Settings) != 2 {
+			t.Fatalf("Settings = %#v", cfg.Addons["example"].Settings)
+		}
+	})
+}
+
+// TestSettingsTooLarge: settings whose JSON exceeds SettingsLimit are dropped with
+// a warning (the add-on then receives {}); settings at the limit pass.
+func TestSettingsTooLarge(t *testing.T) {
+	yamlWith := func(n int) string {
+		return "schema: 1\naddons:\n  example:\n    enabled: true\n    settings: {blob: " + strings.Repeat("x", n) + "}\n"
+	}
+	// {"blob":"<n x>"} is n+11 bytes of JSON.
+	const overhead = len(`{"blob":""}`)
+	t.Run("over the limit", func(t *testing.T) {
+		yaml := yamlWith(SettingsLimit - overhead + 1)
+		_, cfg, warns, err := load(t, &yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Addons["example"].Settings != nil {
+			t.Errorf("Settings kept: %d keys", len(cfg.Addons["example"].Settings))
+		}
+		if !cfg.Addons["example"].Enabled {
+			t.Error("dropping the settings must not disable the add-on")
+		}
+		if len(warns) != 1 {
+			t.Fatalf("warnings = %+v, want exactly one", warns)
+		}
+		w := warns[0]
+		if w.Path != "addons.example.settings" || w.Line != 5 || !strings.Contains(w.Msg, "larger than 64 KiB, not passed") {
+			t.Errorf("warning = %+v", w)
+		}
+		if strings.Contains(w.String(), "xxxx") {
+			t.Errorf("warning leaks the value")
+		}
+	})
+	t.Run("exactly at the limit", func(t *testing.T) {
+		yaml := yamlWith(SettingsLimit - overhead)
+		_, cfg, warns, err := load(t, &yaml)
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("err = %v, warnings = %v", err, warns)
+		}
+		if cfg.Addons["example"].Settings == nil {
+			t.Error("settings at the limit were dropped")
+		}
+	})
+}
+
+// TestSettingsNotRepresentable: a value JSON cannot encode (YAML .inf) is dropped
+// with a warning instead of reaching the snapshot or the add-on environment.
+func TestSettingsNotRepresentable(t *testing.T) {
+	yaml := "schema: 1\naddons:\n  example:\n    settings: {ratio: .inf}\n"
+	_, cfg, warns, err := load(t, &yaml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addons["example"].Settings != nil {
+		t.Errorf("Settings = %#v, want nil", cfg.Addons["example"].Settings)
+	}
+	if len(warns) != 1 || warns[0].Path != "addons.example.settings" || warns[0].Line != 4 ||
+		!strings.Contains(warns[0].Msg, "cannot be represented as JSON, not passed") {
+		t.Fatalf("warnings = %+v", warns)
+	}
+}
+
+// TestSettingsSnapshotRoundTrip: the last-good snapshot is JSON, so loaded
+// settings must come back from json.Marshal then json.Unmarshal equal, and must
+// encode to the same bytes the add-on would have received from the live config.
+func TestSettingsSnapshotRoundTrip(t *testing.T) {
+	yaml := "schema: 1\naddons:\n  example:\n    enabled: true\n    settings:\n" +
+		"      label: hi\n      on: true\n      ratio: 1.5\n      count: 3\n" +
+		"      list: [a, b]\n      nested: {k: v, odd: {7: s}}\n"
+	_, cfg, _, err := load(t, &yaml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := json.Marshal(cfg.Addons["example"].Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Config
+	if err := json.Unmarshal(snap, &back); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := json.Marshal(back.Addons["example"].Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(live) != string(replayed) {
+		t.Fatalf("settings changed across the snapshot:\n live     %s\n replayed %s", live, replayed)
+	}
+	var a, b any
+	_ = json.Unmarshal(live, &a)
+	if err := json.Unmarshal(replayed, &b); err != nil || !reflect.DeepEqual(a, b) {
+		t.Fatalf("decoded settings differ: %#v vs %#v", a, b)
 	}
 }

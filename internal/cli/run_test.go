@@ -46,7 +46,7 @@ func TestRunAndHandshakeShareProtocolEnv(t *testing.T) {
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("schema: 1\naddons:\n  probe:\n    enabled: true\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("schema: 1\naddons:\n  probe:\n    enabled: true\n    settings: {label: hi, n: 2}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MW_SHELL", "bash")
@@ -65,7 +65,7 @@ func TestRunAndHandshakeShareProtocolEnv(t *testing.T) {
 	hs := mwVars(t, filepath.Join(logDir, "__manifest.env"))
 	run := mwVars(t, filepath.Join(logDir, "run.env"))
 
-	for _, k := range []string{"MW_ADDON_DIR", "MW_CORE_VERSION", "MW_PROTOCOL", "MW_CORE", "MW_ADDON", "MW_SHELL", "MW_CONFIG_DIR", "MW_STATE_DIR", "MW_CACHE_DIR", "MW_ADDON_CONFIG"} {
+	for _, k := range []string{"MW_ADDON_DIR", "MW_CORE_VERSION", "MW_PROTOCOL", "MW_CORE", "MW_ADDON", "MW_SHELL", "MW_CONFIG_DIR", "MW_STATE_DIR", "MW_CACHE_DIR", "MW_ADDON_CONFIG", "MW_ADDON_SETTINGS"} {
 		if hs[k] == "" {
 			t.Errorf("handshake lacks %s", k)
 		}
@@ -78,6 +78,9 @@ func TestRunAndHandshakeShareProtocolEnv(t *testing.T) {
 	}
 	if run["MW_CORE_VERSION"] != "v9.9.9-test" {
 		t.Errorf("MW_CORE_VERSION = %q, want v9.9.9-test", run["MW_CORE_VERSION"])
+	}
+	if want := `{"label":"hi","n":2}`; run["MW_ADDON_SETTINGS"] != want {
+		t.Errorf("MW_ADDON_SETTINGS = %q, want %q", run["MW_ADDON_SETTINGS"], want)
 	}
 	if run["MW_ADDON_DIR"] != addons {
 		t.Errorf("MW_ADDON_DIR = %q, want %q", run["MW_ADDON_DIR"], addons)
