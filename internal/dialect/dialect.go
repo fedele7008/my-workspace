@@ -193,12 +193,49 @@ func (s Shell) RenderExport(name, value string) (string, error) {
 	return "", fmt.Errorf("unsupported shell %q", string(s))
 }
 
-// RenderPathPrepend is a RED-phase stub.
+// RenderPathPrepend renders the init-context PATH directive: a shell-side
+// idempotent line, so replaying init text (a re-sourced rc, the last-good
+// cache) never grows PATH and never depends on a PATH snapshot taken earlier.
+// It ensures presence only: an entry already anywhere on PATH is left where it
+// is, not moved to the front. Callers pass absolute paths without a colon.
 func (s Shell) RenderPathPrepend(path string) (string, error) {
-	return "", errors.New("not implemented")
+	q, err := s.Quote(path)
+	if err != nil {
+		return "", fmt.Errorf("path_prepend path: %w", err)
+	}
+	switch s {
+	case Bash, Zsh:
+		return `case ":${PATH-}:" in *":"` + q + `":"*) ;; *) PATH=` + q + `"${PATH:+:$PATH}"; export PATH;; esac` + "\n", nil
+	case Fish:
+		return "contains -- " + q + " $PATH; or set -gx PATH " + q + " $PATH\n", nil
+	}
+	return "", fmt.Errorf("unsupported shell %q", string(s))
 }
 
-// RenderPathSet is a RED-phase stub.
+// RenderPathSet renders the run-context PATH directive: one assignment of the
+// whole, already folded PATH (see the directive package). bash and zsh get one
+// colon-joined quoted string, fish one quoted list element per entry; an empty
+// entries slice empties PATH.
 func (s Shell) RenderPathSet(entries []string) (string, error) {
-	return "", errors.New("not implemented")
+	switch s {
+	case Bash, Zsh:
+		q, err := QuotePOSIX(strings.Join(entries, ":"))
+		if err != nil {
+			return "", fmt.Errorf("PATH: %w", err)
+		}
+		return "PATH=" + q + "; export PATH\n", nil
+	case Fish:
+		var b strings.Builder
+		b.WriteString("set -gx PATH")
+		for _, e := range entries {
+			q, err := QuoteFish(e)
+			if err != nil {
+				return "", fmt.Errorf("PATH: %w", err)
+			}
+			b.WriteString(" " + q)
+		}
+		b.WriteString("\n")
+		return b.String(), nil
+	}
+	return "", fmt.Errorf("unsupported shell %q", string(s))
 }

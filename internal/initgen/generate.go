@@ -86,7 +86,7 @@ func Generate(o Options) []byte {
 		script.WriteString(fn)
 	}
 	for _, a := range addons {
-		text, derr := directive.RenderAll(o.Shell, a.InitDirectives, directive.ContextInit, o.Getenv)
+		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)
 		if derr != nil {
 			warns = append(warns, diag.Warning{
 				Source: "addons." + a.Name,
