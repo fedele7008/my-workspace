@@ -1,0 +1,146 @@
+# REPO-05 through the shipped binary: every D-06 target form resolves through the
+# D-07 tiers and cds through the directive channel, a unique fuzzy hit says where
+# it went (D-08), the subpath form stays inside the repository (D-10), ambiguity
+# lists candidates without a directive, and a jump records recent use under
+# MW_STATE_DIR without ever writing repo.yaml.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+mkdir home/work/prod-7.2/src/server home/work/p710 home/work/solo-x
+cp xdg/config/my-workspace/repo.yaml repo.before
+
+# D-06: two arguments are project and version.
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo jump -- prod 7.10
+grep 'cd -- ''.*/home/work/p710''$' df1
+! stderr '→'
+
+# D-06: one token project-version, project_version or projectversion (tier 3),
+# even though the dir and alias are named otherwise.
+env MW_DIRECTIVE_FILE=$WORK/df2
+exec my-workspace run repo jump -- prod-7.10
+grep 'cd -- ''.*/home/work/p710''$' df2
+env MW_DIRECTIVE_FILE=$WORK/df3
+exec my-workspace run repo jump -- PROD_7.10
+grep 'cd -- ''.*/home/work/p710''$' df3
+env MW_DIRECTIVE_FILE=$WORK/df4
+exec my-workspace run repo jump -- prod7.10
+grep 'cd -- ''.*/home/work/p710''$' df4
+
+# D-08: a unique fuzzy hit jumps and prints where it went.
+env MW_DIRECTIVE_FILE=$WORK/df5
+exec my-workspace run repo jump -- pr710
+grep 'cd -- ''.*/home/work/p710''$' df5
+stderr '→ p710 \(~/work/p710\)'
+
+# D-07 item 4: a project with exactly one version jumps by its name.
+env MW_DIRECTIVE_FILE=$WORK/df6
+exec my-workspace run repo jump -- solo
+grep 'cd -- ''.*/home/work/solo-x''$' df6
+! stderr '→'
+
+# D-10: a subpath inside the repository.
+env MW_DIRECTIVE_FILE=$WORK/df7
+exec my-workspace run repo jump -- p72/src/server
+grep 'cd -- ''.*/home/work/prod-7.2/src/server''$' df7
+
+# D-10: a subpath that does not exist, or escapes the repository, is refused
+# before any directive.
+env MW_DIRECTIVE_FILE=$WORK/df8
+! exec my-workspace run repo jump -- p72/nothere
+stderr 'repo: no directory "nothere" in p72 \(~/work/prod-7.2\)'
+! grep . df8
+! exec my-workspace run repo jump -- p72/../..
+stderr 'repo: subpath "\.\./\.\." escapes p72'
+! grep . df8
+
+# An ambiguous tier lists the candidates (project prod has two versions, so tier
+# 4 does not apply and tier 5 matches both) and emits no directive.
+env MW_DIRECTIVE_FILE=$WORK/df9
+! exec my-workspace run repo jump -- prod
+stderr 'alias +project +version +ref +path'
+stderr 'p72 '
+stderr 'p710 '
+! grep . df9
+
+# No profile matches: exit 1, no directive.
+env MW_DIRECTIVE_FILE=$WORK/df10
+! exec my-workspace run repo jump -- nosuch
+stderr 'repo: no profile matches "nosuch"; see: repo ls'
+! grep . df10
+
+# D-12: every successful jump recorded its profile in recent.json; repo.yaml is
+# never written by a jump.
+exists xdg/state/my-workspace/repo/recent.json
+grep '"version": 1' xdg/state/my-workspace/repo/recent.json
+grep '/home/work/p710"' xdg/state/my-workspace/repo/recent.json
+grep '/home/work/solo-x"' xdg/state/my-workspace/repo/recent.json
+grep '/home/work/prod-7.2"' xdg/state/my-workspace/repo/recent.json
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
+# A corrupt recent.json warns and the jump still succeeds; the file is rewritten.
+cp garbage.json xdg/state/my-workspace/repo/recent.json
+env MW_DIRECTIVE_FILE=$WORK/df11
+exec my-workspace run repo jump -- p72
+stderr 'repo: warning: recent.json unreadable, ignoring it'
+grep 'cd -- ''.*/home/work/prod-7.2''$' df11
+grep '"version": 1' xdg/state/my-workspace/repo/recent.json
+
+# REPO-05 empty input: an empty argument behaves as no argument (the listing).
+env MW_DIRECTIVE_FILE=$WORK/df12
+! exec my-workspace run repo jump -- ''
+stderr 'alias +project +version'
+! grep . df12
+
+# With zero profiles any jump says how to add one.
+cp empty.yaml xdg/config/my-workspace/repo.yaml
+env MW_DIRECTIVE_FILE=$WORK/df13
+! exec my-workspace run repo jump -- p72
+stderr 'repo: no repo profiles yet; add one with: repo add, repo clone or repo scan'
+! grep . df13
+
+-- garbage.json --
+{not json
+-- empty.yaml --
+schema: 1
+profiles: []
+-- df1 --
+-- df2 --
+-- df3 --
+-- df4 --
+-- df5 --
+-- df6 --
+-- df7 --
+-- df8 --
+-- df9 --
+-- df10 --
+-- df11 --
+-- df12 --
+-- df13 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+  - alias: p710
+    parent: ~/work
+    dir: p710
+    project: prod
+    version: "7.10"
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+  - parent: ~/work
+    dir: solo-x
+    project: solo
+    version: "1.0"
+    remote: git@example.com:team/solo.git
+    ref: main
