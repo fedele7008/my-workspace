@@ -20,8 +20,8 @@ const noProfilesMsg = "repo: no repo profiles yet; add one with: repo add, repo 
 // jump resolves a target by the D-07 tiers and changes the live shell's
 // directory to it. Exactly one hit jumps (a unique fuzzy hit says where it
 // went, D-08); no argument opens the core picker over every profile (REPO-06);
-// several hits list the candidates in D-12 order and exit 2 until Plan 02-13
-// routes them to the picker too.
+// several hits open it over the candidates, pre-filtered with the query (D-07).
+// Without a terminal the core prints the candidates and the exit code is 2.
 func (a *App) jump(args []string) int {
 	ps, err := a.load()
 	if err != nil {
@@ -48,11 +48,7 @@ func (a *App) jump(args []string) int {
 	if res.Kind == KindOne {
 		return a.jumpTo(res)
 	}
-	if res.Kind == KindAll {
-		return a.pickAndJump(res, rec)
-	}
-	a.listCandidates(res, rec)
-	return 2
+	return a.pickAndJump(res, rec)
 }
 
 // jumpTo emits the cd directive for the one resolved profile (and its subpath),
@@ -108,32 +104,15 @@ func (a *App) target(p Profile, sub string) (string, int) {
 	return target, 0
 }
 
-// listCandidates writes the D-13 candidate table to stderr: the candidates of
-// the resolution in D-12 order, a ✗ in front of each whose directory is missing.
-func (a *App) listCandidates(res Resolution, rec Recent) {
-	if res.Kind == KindMany {
-		fmt.Fprintf(a.Stderr, "repo: %q matches several profiles:\n", matcher.Sanitize(res.Query))
-	}
-	ordered := Order(res.Candidates, rec, a.Home)
-	rows := make([][]string, len(ordered))
-	marks := make([]string, len(ordered))
-	for i, p := range ordered {
-		rows[i] = Cells(p, a.Home)
-		if Missing(p, a.Home) {
-			marks[i] = "✗"
-		}
-	}
-	WriteTable(a.Stderr, Header, rows, marks)
-}
-
 // pickAndJump asks the core to draw the picker over res.Candidates (D-12 order,
-// ids are absolute paths) and jumps to the chosen profile through the same path
-// as a typed target, so the D-09 missing check, the cd directive and the recent
-// record all apply. A cancelled picker exits 130 and no terminal exits 2, both
-// without a directive.
+// ids are absolute paths) with res.Query as the initial filter, and jumps to the
+// chosen profile through the same path as a typed target: the D-09 missing check,
+// then res.Subpath with the D-10 containment rules, the cd directive and the
+// recent record. A cancelled picker exits 130 and no terminal exits 2 (the core
+// has already printed the list), both without a directive.
 func (a *App) pickAndJump(res Resolution, rec Recent) int {
 	ordered := Order(res.Candidates, rec, a.Home)
-	req := protocol.PickRequest{Header: Header, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
+	req := protocol.PickRequest{Header: Header, Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
 	byID := make(map[string]Profile, len(ordered))
 	for i, p := range ordered {
 		id := p.Path(a.Home)
@@ -162,5 +141,5 @@ func (a *App) pickAndJump(res Resolution, rec Recent) int {
 		fmt.Fprintln(a.Stderr, "repo: the picker returned an unknown choice")
 		return 1
 	}
-	return a.jumpTo(Resolution{Kind: KindOne, Profile: p})
+	return a.jumpTo(Resolution{Kind: KindOne, Profile: p, Subpath: res.Subpath})
 }

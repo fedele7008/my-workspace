@@ -2,12 +2,14 @@ package repoaddon
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func prof(alias, project, version, dir string) Profile {
@@ -326,26 +328,134 @@ func TestJumpRecordsAndWarns(t *testing.T) {
 	}
 }
 
-func TestJumpListsCandidates(t *testing.T) {
-	ctx, home, dfile := jumpEnv(t, "aa", "ab")
-	if err := os.RemoveAll(filepath.Join(home, "work", "ab")); err != nil {
+// fakeCore writes a stand-in for `my-workspace pick` that saves the request it
+// reads on stdin to the returned file and answers by FAKE_MODE: "cancel" exits
+// 130, "notty" exits 2, anything else prints {"id": $FAKE_ID}.
+func fakeCore(t *testing.T) (core, reqFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	core = filepath.Join(dir, "core")
+	reqFile = filepath.Join(dir, "request.json")
+	script := "#!/bin/sh\ncat > '" + reqFile + "'\ncase \"$FAKE_MODE\" in\n cancel) exit 130;;\n notty) exit 2;;\nesac\nprintf '{\"id\":\"%s\"}' \"$FAKE_ID\"\n"
+	if err := os.WriteFile(core, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	var out, errb bytes.Buffer
-	if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != 2 {
-		t.Fatalf("ambiguous jump rc = %d, want 2", code)
-	}
-	for _, want := range []string{"alias", "project", "version", "ref", "path", "aa", "ab", "✗", "~/work/ab"} {
-		if !strings.Contains(errb.String(), want) {
-			t.Errorf("listing lacks %q:\n%s", want, errb.String())
+	return core, reqFile
+}
+
+// TestJumpAsksCoreToPick (D-07, D-13, D-14): an ambiguous target is never listed
+// by the add-on; it goes to the core picker pre-filtered with the query. A
+// cancelled pick exits 130 and a terminal-less one exits 2, both without a
+// directive; a chosen profile is jumped to, with the subpath given alongside the
+// target applied after the choice and refused when it escapes.
+func TestJumpAsksCoreToPick(t *testing.T) {
+	setup := func(t *testing.T) (ctx addonsdk.Context, home, dfile, reqFile string) {
+		ctx, home, dfile = jumpEnv(t, "aa", "ab")
+		if err := os.MkdirAll(filepath.Join(home, "work", "aa", "src"), 0o755); err != nil {
+			t.Fatal(err)
 		}
+		if err := os.RemoveAll(filepath.Join(home, "work", "ab")); err != nil {
+			t.Fatal(err)
+		}
+		ctx.Core, reqFile = fakeCore(t)
+		return ctx, home, dfile, reqFile
 	}
-	if data, _ := os.ReadFile(dfile); len(data) != 0 {
-		t.Errorf("ambiguous jump wrote a directive: %q", data)
+	directive := func(dfile string) string {
+		data, _ := os.ReadFile(dfile)
+		return string(data)
 	}
-	if out.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", out.String())
-	}
+
+	t.Run("the request carries the query, the candidates and the missing mark", func(t *testing.T) {
+		ctx, home, dfile, reqFile := setup(t)
+		t.Setenv("FAKE_MODE", "notty")
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != 2 {
+			t.Fatalf("no terminal rc = %d, want 2", code)
+		}
+		var req protocol.PickRequest
+		data, err := os.ReadFile(reqFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &req); err != nil {
+			t.Fatalf("request %q: %v", data, err)
+		}
+		if req.Query != "a" {
+			t.Errorf("Query = %q, want the user's query %q", req.Query, "a")
+		}
+		if len(req.Items) != 2 {
+			t.Fatalf("items = %+v, want both candidates", req.Items)
+		}
+		missing := 0
+		for _, it := range req.Items {
+			if it.Mark == "✗" && it.Dim && it.ID == filepath.Join(home, "work", "ab") {
+				missing++
+			}
+		}
+		if missing != 1 {
+			t.Errorf("want exactly the missing checkout marked and dimmed: %+v", req.Items)
+		}
+		if errb.Len() != 0 {
+			t.Errorf("the add-on printed its own listing:\n%s", errb.String())
+		}
+		if got := directive(dfile); got != "" {
+			t.Errorf("a pick without a terminal wrote a directive: %q", got)
+		}
+		if out.Len() != 0 {
+			t.Errorf("stdout = %q, want empty", out.String())
+		}
+	})
+
+	t.Run("cancel exits 130 without a directive", func(t *testing.T) {
+		ctx, _, dfile, _ := setup(t)
+		t.Setenv("FAKE_MODE", "cancel")
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != 130 {
+			t.Fatalf("cancel rc = %d, want 130", code)
+		}
+		if got := directive(dfile); got != "" {
+			t.Errorf("cancel wrote a directive: %q", got)
+		}
+	})
+
+	t.Run("a chosen profile is jumped to, subpath after the choice", func(t *testing.T) {
+		ctx, home, dfile, _ := setup(t)
+		t.Setenv("FAKE_ID", filepath.Join(home, "work", "aa"))
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", []string{"a/src"}, &out, &errb); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		if got := directive(dfile); !strings.Contains(got, filepath.Join(home, "work", "aa", "src")) {
+			t.Errorf("directive %q, want a cd into aa/src", got)
+		}
+	})
+
+	t.Run("a subpath that escapes after the choice is refused", func(t *testing.T) {
+		ctx, home, dfile, _ := setup(t)
+		t.Setenv("FAKE_ID", filepath.Join(home, "work", "aa"))
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", []string{"a/../.."}, &out, &errb); code != 1 {
+			t.Fatalf("rc = %d, want 1", code)
+		}
+		if !strings.Contains(errb.String(), "escapes") {
+			t.Errorf("stderr %q, want the escape refusal", errb.String())
+		}
+		if got := directive(dfile); got != "" {
+			t.Errorf("an escaping subpath wrote a directive: %q", got)
+		}
+	})
+
+	t.Run("a chosen missing checkout is refused", func(t *testing.T) {
+		ctx, home, dfile, _ := setup(t)
+		t.Setenv("FAKE_ID", filepath.Join(home, "work", "ab"))
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != 1 {
+			t.Fatalf("rc = %d, want 1", code)
+		}
+		if got := directive(dfile); got != "" {
+			t.Errorf("a missing checkout wrote a directive: %q", got)
+		}
+	})
 }
 
 func TestJumpNoProfiles(t *testing.T) {
