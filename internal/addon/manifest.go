@@ -1,24 +1,254 @@
 package addon
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
+	"my-workspace/internal/config"
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
 
-// ErrIncompatible marks a manifest that speaks a protocol the core does not support.
+// ErrIncompatible marks a manifest whose protocol the core does not support, or
+// does not declare at all. The core's reaction is the same as to any other bad
+// manifest (skip the add-on with one warning), but callers can tell it apart.
 var ErrIncompatible = errors.New("incompatible add-on protocol")
 
-var errNotImplemented = errors.New("not implemented")
+// incompatibleError is an ErrIncompatible failure with its own message, so the
+// text reads "protocol 2 not supported (core supports 1)" and errors.Is still
+// matches the sentinel.
+type incompatibleError string
 
-// ParseManifest is a RED-phase stub.
-func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
-	return protocol.Manifest{}, errNotImplemented
+func (e incompatibleError) Error() string        { return string(e) }
+func (e incompatibleError) Is(target error) bool { return target == ErrIncompatible }
+
+var (
+	// commandIDRule is the command id charset (ADDON-03).
+	commandIDRule = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	// wrapCommandRule is what a wrapped command name may look like. Wraps are
+	// reserved for Phase 4 and never acted on here, but a malformed one is
+	// rejected now so a later release cannot be surprised by old manifests.
+	wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+func supportedList() string {
+	parts := make([]string, len(protocol.Supported))
+	for i, v := range protocol.Supported {
+		parts[i] = strconv.Itoa(v)
+	}
+	return strings.Join(parts, ", ")
 }
 
-// LoadManifest is a RED-phase stub.
+// ParseManifest decodes and validates an add-on's answer to __manifest. It is
+// strict where a mistake would be dangerous and lenient where it would only
+// block progress: the protocol must be an integer the core supports
+// (ErrIncompatible otherwise), the name must be wantName (the config key; an
+// empty wantName skips that check), commands must be non-empty with unique ids
+// of the form ^[a-z][a-z0-9_-]{0,31}$ and a non-empty default_name, and each
+// wraps entry must be a well-formed, unique command name. Fields the core does
+// not know are ignored: that is the forward-compatibility rule (ADDON-03).
+func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
+	var m protocol.Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		var ute *json.UnmarshalTypeError
+		var se *json.SyntaxError
+		switch {
+		case errors.As(err, &ute) && ute.Field == "protocol":
+			return protocol.Manifest{}, incompatibleError(fmt.Sprintf("protocol must be an integer (core supports %s)", supportedList()))
+		case errors.As(err, &se):
+			return protocol.Manifest{}, fmt.Errorf("manifest is not valid JSON: %w", err)
+		default:
+			return protocol.Manifest{}, fmt.Errorf("manifest has the wrong shape: %w", err)
+		}
+	}
+	switch {
+	case m.Protocol == 0:
+		return protocol.Manifest{}, incompatibleError(fmt.Sprintf("protocol is missing (core supports %s)", supportedList()))
+	case !slices.Contains(protocol.Supported, m.Protocol):
+		return protocol.Manifest{}, incompatibleError(fmt.Sprintf("protocol %d not supported (core supports %s)", m.Protocol, supportedList()))
+	}
+	if wantName != "" && m.Name != wantName {
+		return protocol.Manifest{}, fmt.Errorf("manifest names %q, expected %q", m.Name, wantName)
+	}
+	if len(m.Commands) == 0 {
+		return protocol.Manifest{}, errors.New("manifest declares no commands (commands must not be empty)")
+	}
+	ids := map[string]int{}
+	for i, c := range m.Commands {
+		if !commandIDRule.MatchString(c.ID) {
+			return protocol.Manifest{}, fmt.Errorf("commands[%d].id %q is invalid (must match %s)", i, c.ID, commandIDRule)
+		}
+		if j, dup := ids[c.ID]; dup {
+			return protocol.Manifest{}, fmt.Errorf("commands[%d].id %q is a duplicate of commands[%d].id", i, c.ID, j)
+		}
+		ids[c.ID] = i
+		if c.DefaultName == "" {
+			return protocol.Manifest{}, fmt.Errorf("commands[%d].default_name is empty", i)
+		}
+	}
+	wraps := map[string]int{}
+	for i, w := range m.Wraps {
+		if !wrapCommandRule.MatchString(w.Command) {
+			return protocol.Manifest{}, fmt.Errorf("wraps[%d].command %q is invalid (must match %s)", i, w.Command, wrapCommandRule)
+		}
+		if j, dup := wraps[w.Command]; dup {
+			return protocol.Manifest{}, fmt.Errorf("wraps[%d].command %q is a duplicate of wraps[%d].command", i, w.Command, j)
+		}
+		wraps[w.Command] = i
+	}
+	return m, nil
+}
+
+// manifestArgs is the argv of the manifest call.
+var manifestArgs = []string{protocol.VerbManifest}
+
+// judgeHandshake turns the result of the hardened `__manifest` call into a
+// manifest or an error, validating the answer with ParseManifest. The bool
+// reports whether a failure is deterministic, meaning the same executable will
+// fail the same way next time and the failure may be cached: an oversize or
+// invalid manifest is, a timeout or an exec failure (the add-on may only be slow
+// or busy right now) is not.
+func judgeHandshake(out []byte, runErr error, name string) (protocol.Manifest, bool, error) {
+	if runErr != nil {
+		var oe *overflowError
+		if errors.As(runErr, &oe) {
+			return protocol.Manifest{}, true, fmt.Errorf("manifest larger than %d KiB", ManifestLimit>>10)
+		}
+		return protocol.Manifest{}, false, runErr
+	}
+	m, err := ParseManifest(out, name)
+	if err != nil {
+		return protocol.Manifest{}, true, err
+	}
+	return m, true, nil
+}
+
+// cacheKey identifies one build of one add-on executable. Replacing the file
+// changes at least one of size, mtime and inode; the protocol keeps an entry
+// from an older core from being trusted by a newer one (D-12, T-01-27).
+type cacheKey struct {
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	MtimeNs  int64  `json:"mtime_ns"`
+	Inode    uint64 `json:"inode"`
+	Protocol int    `json:"protocol"`
+}
+
+// cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
+// manifest as compact JSON; a hit parses it again, so an entry written under
+// older rules is re-checked by the running core. Incompatible records that a
+// cached failure was an ErrIncompatible one.
+type cacheEntry struct {
+	Key          cacheKey        `json:"key"`
+	OK           bool            `json:"ok"`
+	Manifest     json.RawMessage `json:"manifest,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	Incompatible bool            `json:"incompatible,omitempty"`
+}
+
+// cacheMax caps the cache file the core is willing to read: a 64 KiB manifest
+// plus the entry's own fields.
+const cacheMax = 128 << 10
+
+func keyOf(exe string, fi os.FileInfo) (cacheKey, bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return cacheKey{}, false
+	}
+	return cacheKey{
+		Path:     exe,
+		Size:     fi.Size(),
+		MtimeNs:  fi.ModTime().UnixNano(),
+		Inode:    uint64(st.Ino),
+		Protocol: protocol.Version,
+	}, true
+}
+
+// LoadManifest returns name's manifest, from the cache when the executable is
+// unchanged and by handshake (exe __manifest under the hardened runner) when it
+// is not. A hit executes nothing. Successes and deterministic failures (an
+// invalid, oversize, misnamed or incompatible manifest) are cached; timeouts and
+// exec failures never are, so a slow or broken add-on is retried at every shell
+// start. A cached failure is returned again, marked "(cached)". The cache is an
+// optimisation only: an unreadable, foreign or corrupt entry is a miss, and a
+// failure to write it is ignored.
 func LoadManifest(name, exe string, dirs paths.Dirs, env []string, timeout time.Duration) (protocol.Manifest, error) {
-	return protocol.Manifest{}, errNotImplemented
+	fi, err := os.Stat(exe)
+	if err != nil {
+		return protocol.Manifest{}, err
+	}
+	key, keyed := keyOf(exe, fi)
+	cachePath := ""
+	if keyed && dirs.Cache != "" && config.ValidAddonName(name) {
+		cachePath = filepath.Join(dirs.Cache, "manifests", name+".json")
+		if m, hit, err := readCache(cachePath, key, name); hit {
+			return m, err
+		}
+	}
+	out, runErr := runHardened(exe, manifestArgs, env, timeout, ManifestLimit)
+	m, deterministic, err := judgeHandshake(out, runErr, name)
+	if cachePath != "" && deterministic {
+		writeCache(cachePath, key, m, err)
+	}
+	return m, err
+}
+
+func readCache(path string, key cacheKey, name string) (m protocol.Manifest, hit bool, err error) {
+	data, rerr := fsutil.ReadOwnedRegular(path, cacheMax)
+	if rerr != nil {
+		return m, false, nil
+	}
+	var e cacheEntry
+	if json.Unmarshal(data, &e) != nil || e.Key != key {
+		return m, false, nil
+	}
+	if !e.OK {
+		if e.Error == "" {
+			return m, false, nil
+		}
+		msg := e.Error + " (cached)"
+		if e.Incompatible {
+			return m, true, incompatibleError(msg)
+		}
+		return m, true, errors.New(msg)
+	}
+	pm, perr := ParseManifest(e.Manifest, name)
+	if perr != nil {
+		return m, false, nil // stale under this core's rules: ask again
+	}
+	return pm, true, nil
+}
+
+func writeCache(path string, key cacheKey, m protocol.Manifest, herr error) {
+	e := cacheEntry{Key: key, OK: herr == nil}
+	if herr != nil {
+		e.Error = herr.Error()
+		e.Incompatible = errors.Is(herr, ErrIncompatible)
+	} else {
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return
+		}
+		var buf bytes.Buffer
+		if json.Compact(&buf, raw) != nil {
+			return
+		}
+		e.Manifest = buf.Bytes()
+	}
+	data, err := json.Marshal(e)
+	if err != nil {
+		return
+	}
+	_ = fsutil.WriteFileAtomic(path, data, 0o600)
 }

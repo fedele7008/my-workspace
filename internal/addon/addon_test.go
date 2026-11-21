@@ -34,7 +34,7 @@ func TestHandshakeFailures(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"exit-code", `exit 3`, "exit status 3"},
 		{"not-json", `echo hello`, "not valid JSON"},
-		{"bad-protocol", `echo '{"protocol":2,"name":"x"}'`, "unsupported protocol 2"},
+		{"bad-protocol", `echo '{"protocol":2,"name":"x"}'`, "protocol 2 not supported"},
 		{"oversize", `yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, "larger than 64 KiB"},
 		{"timeout", `sleep 5`, "timed out"},
 	} {
@@ -54,7 +54,7 @@ func TestHandshakeFailures(t *testing.T) {
 func TestHandshakeStdinIsEmpty(t *testing.T) {
 	// An add-on that reads stdin must see EOF at once, never block on the
 	// core's terminal.
-	exe := script(t, `cat >/dev/null; printf '%s\n' '{"protocol":1,"name":"x","version":"1","commands":[]}'`)
+	exe := script(t, `cat >/dev/null; printf '%s\n' '{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}]}'`)
 	if _, err := Handshake(exe, baseEnv, 2*time.Second); err != nil {
 		t.Fatal(err)
 	}

@@ -194,8 +194,10 @@ func TestLoadManifest(t *testing.T) {
 		dirs := paths.Dirs{Cache: t.TempDir()}
 		log := filepath.Join(t.TempDir(), "log")
 		exe := loggedAddon(t, t.TempDir(), log, "sleep 5", "slow")
+		// A generous deadline: the first exec of a fresh file can be slow (macOS
+		// scans new executables), and the log line must land before the kill.
 		for i := 0; i < 2; i++ {
-			if _, err := LoadManifest("x", exe, dirs, baseEnv, 200*time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
+			if _, err := LoadManifest("x", exe, dirs, baseEnv, time.Second); err == nil || !strings.Contains(err.Error(), "timed out") {
 				t.Fatalf("load %d: err = %v", i, err)
 			}
 		}

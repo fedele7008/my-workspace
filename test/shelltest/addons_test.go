@@ -105,3 +105,264 @@ func TestAddonHang(t *testing.T) {
 		}
 	})
 }
+
+// manifestFor is a protocol-1 manifest for add-on name with one command whose
+// default function name is <name>-cmd.
+func manifestFor(name string) string {
+	return `{"protocol":1,"name":"` + name + `","version":"1.0","commands":[{"id":"main","default_name":"` + name + `-cmd"}]}`
+}
+
+// writeLoggedAddon writes a POSIX sh add-on my-workspace-<name> into dir (a
+// path relative to the home) that appends its argv to $HOME/invocations-<name>
+// on every invocation and answers __manifest with manifest. comment makes two
+// versions of the same add-on differ in size. It returns the invocation log's
+// path and the executable's path.
+func writeLoggedAddon(t *testing.T, h *Home, dir, name, manifest, comment string) (logPath, exe string) {
+	t.Helper()
+	logPath = h.Path("invocations-" + name)
+	rel := dir + "/my-workspace-" + name
+	writeAddonExe(t, h, rel, "#!/bin/sh\n# "+comment+"\necho \"$@\" >> '"+logPath+"'\n"+
+		"if [ \"$1\" = __manifest ]; then\n  printf '%s\\n' '"+manifest+"'\nfi\n")
+	return logPath, h.Path(rel)
+}
+
+// invocations is the number of times the logged add-on ran (lines in its log).
+func invocations(t *testing.T, log string) int {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "\n")
+}
+
+// listAddonsOutput runs `mw addons` in the live shell and returns what it printed.
+func listAddonsOutput(t *testing.T, h *Home, s *Session) string {
+	t.Helper()
+	_ = os.Remove(h.Path("out/addons.txt"))
+	if r := s.Run(`mw addons > "$MW_OUT/addons.txt" 2>&1`); r.RC != 0 {
+		t.Fatalf("mw addons rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+	}
+	return readFile(t, h.Path("out/addons.txt"))
+}
+
+func writeExampleBookmarks(h *Home) {
+	h.WriteFile(".config/my-workspace/example.yaml", "schema: 1\nbookmarks:\n  work: "+h.Path("work")+"\n")
+}
+
+// TestAddonGating (ADDON-01, ADDON-02, T-01-24): only add-ons config.yaml
+// enables ever run. Every add-on logs its invocations, so an absent log proves
+// it never executed.
+func TestAddonGating(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
+		basePath := "/opt/mw/bin:/usr/local/bin:/usr/bin:/bin"
+
+		t.Run("planted and disabled add-ons never run", func(t *testing.T) {
+			h := NewHome(t)
+			copyExampleAddon(t, h)
+			writeExampleBookmarks(h)
+			strayLog, _ := writeLoggedAddon(t, h, "addons", "stray", manifestFor("stray"), "a: in the add-on dir, not in config")
+			pathyLog, _ := writeLoggedAddon(t, h, "pathbin", "pathy", manifestFor("pathy"), "b: on PATH, not in config")
+			offLog, _ := writeLoggedAddon(t, h, "addons", "off", manifestFor("off"), "c: in config with enabled false")
+			dottyLog, _ := writeLoggedAddon(t, h, "cwd", "dotty", manifestFor("dotty"), "d: only in the cwd, PATH has a . element")
+			h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: true\n  off:\n    enabled: false\n")
+
+			s := Start(t, h, sh, mode, StartOpts{
+				RCPrelude: `cd "$HOME/cwd"`,
+				ExtraEnv: []string{
+					"MW_ADDON_DIR=" + h.Path("addons"),
+					"PATH=.:" + h.Path("pathbin") + ":" + basePath,
+				},
+			})
+			out := listAddonsOutput(t, h, s)
+
+			for name, log := range map[string]string{"stray": strayLog, "pathy": pathyLog, "off": offLog, "dotty": dottyLog} {
+				if _, err := os.Stat(log); err == nil {
+					t.Errorf("add-on %s was executed:\n%s", name, readFile(t, log))
+				}
+				if got := s.TypeOf(name + "-cmd"); got == "function" {
+					t.Errorf("%s-cmd is a function though %s is not enabled", name, name)
+				}
+			}
+			assertJump(t, h, s, "bm")
+
+			for _, want := range []string{
+				"stray", "not configured", "pathy", "off", "disabled",
+				"enable with: addons.off.enabled: true in " + h.Path(".config/my-workspace/config.yaml"),
+				"enable with: addons.stray.enabled: true in ",
+				"enable with: addons.pathy.enabled: true in ",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("mw addons output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "dotty") {
+				t.Errorf("mw addons lists an add-on found only through a relative PATH element:\n%s", out)
+			}
+			// Listing must not have executed anything either.
+			for name, log := range map[string]string{"stray": strayLog, "pathy": pathyLog, "off": offLog, "dotty": dottyLog} {
+				if _, err := os.Stat(log); err == nil {
+					t.Errorf("mw addons executed %s:\n%s", name, readFile(t, log))
+				}
+			}
+		})
+
+		t.Run("an enabled add-on reachable only through a relative PATH element is not run", func(t *testing.T) {
+			h := NewHome(t)
+			writeExampleBookmarks(h)
+			copyExampleAddon(t, h)
+			dottyLog, _ := writeLoggedAddon(t, h, "cwd", "dotty", manifestFor("dotty"), "enabled but only reachable through .")
+			h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: true\n  dotty:\n    enabled: true\n")
+			s := Start(t, h, sh, mode, StartOpts{
+				RCPrelude: `cd "$HOME/cwd"`,
+				ExtraEnv:  []string{"MW_ADDON_DIR=" + h.Path("addons"), "PATH=.::" + basePath},
+			})
+			if _, err := os.Stat(dottyLog); err == nil {
+				t.Fatalf("dotty was executed through a relative PATH element:\n%s", readFile(t, dottyLog))
+			}
+			if tr := s.Transcript(); !strings.Contains(tr, "addons.dotty") || !strings.Contains(tr, "not found") {
+				t.Errorf("no warning that dotty was not found\ntranscript:\n%s", tr)
+			}
+			if got := s.TypeOf("dotty-cmd"); got == "function" {
+				t.Errorf("dotty-cmd is a function")
+			}
+			assertJump(t, h, s, "bm")
+		})
+
+		t.Run("disabling takes effect in new shells and refuses stale functions", func(t *testing.T) {
+			h := NewHome(t)
+			writeExampleBookmarks(h)
+			copyExampleAddon(t, h)
+			extra := []string{"MW_ADDON_DIR=" + h.Path("addons")}
+			h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: true\n")
+			s := Start(t, h, sh, mode, StartOpts{ExtraEnv: extra})
+			if got := s.TypeOf("bm"); got != "function" {
+				t.Fatalf("type of bm = %q, want function", got)
+			}
+
+			h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: false\n")
+			r := s.Run("bm go work")
+			if r.RC != 127 {
+				t.Fatalf("stale bm rc = %d, want 127\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if !strings.Contains(s.Transcript(), "is not enabled") {
+				t.Errorf("no 'is not enabled' message\ntranscript:\n%s", s.Transcript())
+			}
+			if r.PWD != h.Dir {
+				t.Errorf("PWD = %q after a refused call, want %q", r.PWD, h.Dir)
+			}
+			s.Close()
+
+			s2 := Start(t, h, sh, mode, StartOpts{ExtraEnv: extra})
+			if got := s2.TypeOf("bm"); got == "function" {
+				t.Errorf("bm is still a function in a new shell after the add-on was disabled")
+			}
+			if got := s2.TypeOf("mw"); got != "function" {
+				t.Errorf("type of mw = %q, want function", got)
+			}
+		})
+
+		t.Run("empty addons map registers only the entry function", func(t *testing.T) {
+			h := NewHome(t)
+			writeExampleBookmarks(h)
+			copyExampleAddon(t, h)
+			strayLog, _ := writeLoggedAddon(t, h, "addons", "stray", manifestFor("stray"), "empty map")
+			h.WriteConfig("schema: 1\naddons: {}\n")
+			s := Start(t, h, sh, mode, StartOpts{ExtraEnv: []string{"MW_ADDON_DIR=" + h.Path("addons")}})
+			if got := s.TypeOf("mw"); got != "function" {
+				t.Errorf("type of mw = %q, want function", got)
+			}
+			for _, name := range []string{"bm", "stray-cmd"} {
+				if got := s.TypeOf(name); got == "function" {
+					t.Errorf("%s is a function with an empty addons map", name)
+				}
+			}
+			if _, err := os.Stat(strayLog); err == nil {
+				t.Errorf("an add-on ran with an empty addons map")
+			}
+		})
+
+		t.Run("a missing add-on dir registers only the entry function", func(t *testing.T) {
+			h := NewHome(t)
+			writeExampleBookmarks(h)
+			h.WriteConfig("schema: 1\n")
+			s := Start(t, h, sh, mode, StartOpts{ExtraEnv: []string{"MW_ADDON_DIR=/nonexistent/addons"}})
+			if got := s.TypeOf("mw"); got != "function" {
+				t.Errorf("type of mw = %q, want function", got)
+			}
+			if got := s.TypeOf("bm"); got == "function" {
+				t.Errorf("bm is a function with no add-ons")
+			}
+			if out := listAddonsOutput(t, h, s); !strings.Contains(out, "no add-ons configured or discovered") {
+				t.Errorf("mw addons output = %q", out)
+			}
+		})
+	})
+}
+
+// TestManifestCache (D-12, T-01-27): a manifest is read from the add-on once and
+// then from the cache; replacing the executable invalidates the entry.
+func TestManifestCache(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
+		h := NewHome(t)
+		log, _ := writeLoggedAddon(t, h, "addons", "logged", manifestFor("logged"), "v1")
+		h.WriteConfig("schema: 1\naddons:\n  logged:\n    enabled: true\n")
+		extra := []string{"MW_ADDON_DIR=" + h.Path("addons")}
+
+		s1 := Start(t, h, sh, mode, StartOpts{ExtraEnv: extra})
+		if got := s1.TypeOf("logged-cmd"); got != "function" {
+			t.Fatalf("type of logged-cmd = %q, want function\ntranscript:\n%s", got, s1.Transcript())
+		}
+		if n := invocations(t, log); n != 1 {
+			t.Fatalf("after shell 1 the add-on ran %d times, want 1", n)
+		}
+		if _, err := os.Stat(h.Path(".cache/my-workspace/manifests/logged.json")); err != nil {
+			t.Fatalf("no cache entry after shell 1: %v", err)
+		}
+		s1.Close()
+
+		s2 := Start(t, h, sh, mode, StartOpts{ExtraEnv: extra})
+		if got := s2.TypeOf("logged-cmd"); got != "function" {
+			t.Fatalf("shell 2: type of logged-cmd = %q, want function", got)
+		}
+		if n := invocations(t, log); n != 1 {
+			t.Fatalf("after shell 2 the add-on ran %d times, want 1 (a cache hit)", n)
+		}
+		s2.Close()
+
+		writeLoggedAddon(t, h, "addons", "logged", manifestFor("logged"), "v2, a different build of the same add-on")
+		s3 := Start(t, h, sh, mode, StartOpts{ExtraEnv: extra})
+		if got := s3.TypeOf("logged-cmd"); got != "function" {
+			t.Fatalf("shell 3: type of logged-cmd = %q, want function", got)
+		}
+		if n := invocations(t, log); n != 2 {
+			t.Fatalf("after replacing the executable the add-on ran %d times, want 2", n)
+		}
+	})
+}
+
+// TestAddonProtocolMismatch (ADDON-03, SC4): an add-on that speaks protocol 2 is
+// skipped with a warning, registers nothing and does not disturb the rest.
+func TestAddonProtocolMismatch(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
+		h := NewHome(t)
+		writeExampleBookmarks(h)
+		copyExampleAddon(t, h)
+		v2 := `{"protocol":2,"name":"future","version":"9","commands":[{"id":"main","default_name":"future-cmd"}]}`
+		writeLoggedAddon(t, h, "addons", "future", v2, "speaks protocol 2")
+		h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: true\n  future:\n    enabled: true\n")
+		s := Start(t, h, sh, mode, StartOpts{ExtraEnv: []string{"MW_ADDON_DIR=" + h.Path("addons")}})
+
+		tr := s.Transcript()
+		if !strings.Contains(tr, "addons.future") || !strings.Contains(tr, "protocol 2 not supported") {
+			t.Fatalf("no warning naming addons.future and protocol 2\ntranscript:\n%s", tr)
+		}
+		if got := s.TypeOf("future-cmd"); got == "function" {
+			t.Errorf("future-cmd is a function though the add-on speaks protocol 2")
+		}
+		assertJump(t, h, s, "bm")
+	})
+}

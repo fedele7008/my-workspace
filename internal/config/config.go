@@ -89,6 +89,14 @@ func newBroken(err error) *BrokenError {
 // so a capitalised key is rejected rather than folded.
 var addonNameRule = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
+// ValidAddonName reports whether name can be an add-on: it satisfies the naming
+// rule and is not the reserved name. Everything that turns a name into a file
+// name (the executable my-workspace-<name>, the manifest cache entry, <name>.yaml)
+// checks it first, so the rule lives in one place.
+func ValidAddonName(name string) bool {
+	return name != reservedAddon && addonNameRule.MatchString(name)
+}
+
 // reservedAddon is an add-on name the core refuses: its per-add-on YAML would be
 // <name>.yaml, which for "config" is the core's own config.yaml.
 const reservedAddon = "config"
