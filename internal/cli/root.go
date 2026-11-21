@@ -1,0 +1,141 @@
+// Package cli holds the cobra command tree of the my-workspace core.
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/spf13/cobra"
+
+	"my-workspace/internal/dialect"
+)
+
+// Version is the core version. cmd/my-workspace sets it from a variable that
+// -ldflags -X can override at release time.
+var Version = "dev"
+
+// entryName is the D-02 default name of the entry function. Plan 01-03 routes
+// init through initgen and reads core.entry_name from config instead.
+const entryName = "mw"
+
+// usageError marks a command-line usage problem: Run prints usage to stderr
+// and exits 2 with nothing on stdout.
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func usageErrorf(format string, a ...any) error {
+	return &usageError{msg: fmt.Sprintf(format, a...)}
+}
+
+// exactArgs is cobra.ExactArgs with the failure classified as a usage error.
+func exactArgs(n int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) != n {
+			return usageErrorf("%s: accepts %d arg(s), received %d", cmd.CommandPath(), n, len(args))
+		}
+		return nil
+	}
+}
+
+// NewRoot builds the root command with the init and version subcommands.
+func NewRoot() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "my-workspace",
+		Short:         "Personal workspace helper: shell integration core",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		// Bare invocation and unknown subcommands are usage errors, not success.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageErrorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return usageErrorf("a subcommand is required")
+		},
+	}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return &usageError{msg: err.Error()}
+	})
+	root.AddCommand(newVersionCmd(), newInitCmd())
+	return root
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the core version",
+		Args:  exactArgs(0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "my-workspace %s\n", Version)
+			return err
+		},
+	}
+}
+
+func newInitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "init <bash|zsh|fish>",
+		Short: "Print the shell integration script for the given shell",
+		Long: "Print the shell integration script for the given shell.\n\n" +
+			"Add one line to your rc file:\n" +
+			"  bash, zsh:  eval \"$(my-workspace init <shell>)\"\n" +
+			"  fish:       my-workspace init fish | source",
+		Args: exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sh, err := dialect.Parse(args[0])
+			if err != nil {
+				return &usageError{msg: err.Error()}
+			}
+			corePath, err := os.Executable()
+			if err != nil {
+				return fmt.Errorf("locate core binary: %w", err)
+			}
+			if corePath, err = filepath.EvalSymlinks(corePath); err != nil {
+				return fmt.Errorf("resolve core binary path: %w", err)
+			}
+			script, err := sh.RenderEntry(corePath, entryName)
+			if err != nil {
+				return fmt.Errorf("render init script: %w", err)
+			}
+			// Everything on stdout is eval'd by the shell: buffer the whole script
+			// and write it exactly once (Pitfall 14).
+			var buf bytes.Buffer
+			buf.WriteString(script)
+			_, err = cmd.OutOrStdout().Write(buf.Bytes())
+			return err
+		},
+	}
+}
+
+// Run executes the CLI with explicit streams and returns the process exit code:
+// 0 on success, 2 for usage errors (usage on stderr, nothing on stdout) and 1
+// for any other failure.
+func Run(args []string, stdout, stderr io.Writer) int {
+	root := NewRoot()
+	root.SetArgs(args)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	cmd, err := root.ExecuteC()
+	if err == nil {
+		return 0
+	}
+	var ue *usageError
+	if errors.As(err, &ue) {
+		fmt.Fprintf(stderr, "my-workspace: %s\n\n%s", ue.msg, cmd.UsageString())
+		return 2
+	}
+	fmt.Fprintf(stderr, "my-workspace: %v\n", err)
+	return 1
+}
+
+// Main runs the CLI against the process streams and returns the exit code.
+func Main() int {
+	return Run(os.Args[1:], os.Stdout, os.Stderr)
+}

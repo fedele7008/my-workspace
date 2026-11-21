@@ -1,0 +1,46 @@
+# Hermetic test lanes for my-workspace (D-18). Build from the repo root:
+#   docker build -f test/docker/Dockerfile --target latest -t mw-test-latest .
+#
+# Only go.mod, go.sum and the cmd, internal and test source trees are copied
+# into the build stage, so .git, .planning and .claude never enter any image.
+
+# ---- build: static binaries, vet and host-safe unit tests ----------------------
+FROM golang:1.26 AS build
+# Static binaries for every go vet, go test, go build and go test -c below: the
+# older-glibc lanes (rockylinux:8, ubuntu:20.04) must run the same binaries.
+ENV CGO_ENABLED=0
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+COPY test ./test
+# This stage runs as root, so no test may depend on permission bits. Shell tests
+# skip here because the container sentinel exists only in the lane images.
+RUN go vet ./... && go test ./...
+RUN mkdir -p /out/bin /out/addons \
+ && go build -trimpath -o /out/bin/ ./cmd/... \
+ && for f in /out/bin/my-workspace-*; do [ -e "$f" ] || continue; mv "$f" /out/addons/; done
+RUN go test -c -trimpath -o /out/bin/shelltest ./test/shelltest
+
+# ---- latest: bash 5.2, zsh 5.9, fish 4.9.3 (static release) ----------------------
+FROM debian:trixie AS latest
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+      bash zsh xz-utils curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+# fish release tarball, verified against the sha256 recorded in the research audit.
+RUN ARCH="$(uname -m)" \
+ && case "$ARCH" in \
+      aarch64) SHA=57349f0111728c64b703a84e611aa97ff4d1fa8466385d64e67bd5bc3ffa49fc ;; \
+      x86_64)  SHA=8f643d10ad1abb0ef7072764c01ceb5cf61b2d373fda400cf60f0bad69b7e095 ;; \
+      *) echo "unsupported architecture: $ARCH" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/fish.tar.xz "https://github.com/fish-shell/fish-shell/releases/download/4.9.3/fish-4.9.3-linux-${ARCH}.tar.xz" \
+ && echo "${SHA}  /tmp/fish.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/fish.tar.xz -C /usr/local/bin \
+ && rm /tmp/fish.tar.xz
+RUN useradd -m -u 1000 tester
+COPY --from=build /out /opt/mw
+RUN touch /opt/mw/CONTAINER && echo latest > /opt/mw/LANE
+USER tester

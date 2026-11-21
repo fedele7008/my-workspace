@@ -1,0 +1,4 @@
+{{- define "entry" -}}
+\builtin unalias -- {{.Name}} 2>/dev/null || :
+function {{.Name}} { \command {{.CorePath}} "$@"; }
+{{end -}}
