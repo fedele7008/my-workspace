@@ -60,7 +60,7 @@ func NewRoot() *cobra.Command {
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return &usageError{msg: err.Error()}
 	})
-	root.AddCommand(newVersionCmd(), newInitCmd(), newRunCmd(), newConfigCmd(), newAddonsCmd(), newQueryCmd())
+	root.AddCommand(newVersionCmd(), newInitCmd(), newRunCmd(), newConfigCmd(), newAddonsCmd(), newQueryCmd(), newPickCmd())
 	return root
 }
 

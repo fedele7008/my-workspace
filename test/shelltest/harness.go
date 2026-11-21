@@ -370,6 +370,40 @@ func (s *Session) RunEnv(cmdline string, names ...string) Result {
 
 func (s *Session) run(cmdline string, names ...string) Result {
 	s.t.Helper()
+	return s.runWith(cmdline, nil, names...)
+}
+
+// Key is one step of RunKeys: wait until WaitFor appears in the transcript, then
+// write Send to the pty.
+type Key struct{ WaitFor, Send string }
+
+// RunKeys is Run for a command that reads the terminal (a picker, a form). It
+// writes the command line, then for each key waits (up to the step timeout) until
+// the transcript written since the previous match contains WaitFor and writes
+// Send to the pty, and finally waits for the command to finish exactly as Run
+// does. The search for each WaitFor starts where the previous one matched, so a
+// prompt that repeats is matched once per key, and it starts after the command
+// line's own echo, so the pty's echo of cmdline can never satisfy a wait: a
+// WaitFor that occurs inside cmdline is a test bug and fails the test.
+// Interactive and Login sessions only.
+func (s *Session) RunKeys(cmdline string, keys ...Key) Result {
+	s.t.Helper()
+	if s.mode == NonInteractive {
+		s.t.Fatalf("RunKeys needs a live shell: use an Interactive or Login session")
+	}
+	for _, k := range keys {
+		if k.WaitFor == "" {
+			s.t.Fatalf("RunKeys: empty WaitFor in %+v", k)
+		}
+		if strings.Contains(cmdline, k.WaitFor) {
+			s.t.Fatalf("RunKeys: WaitFor %q occurs in the command line %q, so the pty echo would satisfy it", k.WaitFor, cmdline)
+		}
+	}
+	return s.runWith(cmdline, keys)
+}
+
+func (s *Session) runWith(cmdline string, keys []Key, names ...string) Result {
+	s.t.Helper()
 	s.step++
 	n := s.step
 	marker := fmt.Sprintf("MWDONE%d.", n)
@@ -398,8 +432,16 @@ func (s *Session) run(cmdline string, names ...string) Result {
 	if s.mode == NonInteractive {
 		s.runOneShot(line, cmdline)
 	} else {
+		searchFrom := len(s.Transcript())
 		if _, err := io.WriteString(s.f, line+"\n"); err != nil {
 			s.t.Fatalf("write to pty: %v", err)
+		}
+		for _, k := range keys {
+			end := s.waitFor(k.WaitFor, searchFrom, cmdline)
+			searchFrom = end
+			if _, err := io.WriteString(s.f, k.Send); err != nil {
+				s.t.Fatalf("write key to pty: %v", err)
+			}
 		}
 		deadline := time.Now().Add(stepTimeout)
 		for {
@@ -440,6 +482,25 @@ func (s *Session) run(cmdline string, names ...string) Result {
 		}
 	}
 	return res
+}
+
+// waitFor polls the transcript from offset from until it contains text and
+// returns the offset just past the first match.
+func (s *Session) waitFor(text string, from int, cmdline string) int {
+	s.t.Helper()
+	deadline := time.Now().Add(stepTimeout)
+	for {
+		tr := s.Transcript()
+		if from <= len(tr) {
+			if i := strings.Index(tr[from:], text); i >= 0 {
+				return from + i + len(text)
+			}
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("timeout waiting for %q after %q\ntranscript:\n%s", text, cmdline, tr)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // runOneShot runs line in a fresh `<shell> -c` process in a pty and waits for it

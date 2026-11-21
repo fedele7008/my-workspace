@@ -1,13 +1,17 @@
 package repoaddon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 // noProfilesMsg is printed when a jump finds no profile registered at all.
@@ -15,8 +19,9 @@ const noProfilesMsg = "repo: no repo profiles yet; add one with: repo add, repo 
 
 // jump resolves a target by the D-07 tiers and changes the live shell's
 // directory to it. Exactly one hit jumps (a unique fuzzy hit says where it
-// went, D-08); several hits, and no argument, list the candidates in D-12 order
-// and exit 2 until the core picker takes over (Plans 02-06 and 02-13).
+// went, D-08); no argument opens the core picker over every profile (REPO-06);
+// several hits list the candidates in D-12 order and exit 2 until Plan 02-13
+// routes them to the picker too.
 func (a *App) jump(args []string) int {
 	ps, err := a.load()
 	if err != nil {
@@ -42,6 +47,9 @@ func (a *App) jump(args []string) int {
 	}
 	if res.Kind == KindOne {
 		return a.jumpTo(res)
+	}
+	if res.Kind == KindAll {
+		return a.pickAndJump(res, rec)
 	}
 	a.listCandidates(res, rec)
 	return 2
@@ -116,4 +124,43 @@ func (a *App) listCandidates(res Resolution, rec Recent) {
 		}
 	}
 	WriteTable(a.Stderr, Header, rows, marks)
+}
+
+// pickAndJump asks the core to draw the picker over res.Candidates (D-12 order,
+// ids are absolute paths) and jumps to the chosen profile through the same path
+// as a typed target, so the D-09 missing check, the cd directive and the recent
+// record all apply. A cancelled picker exits 130 and no terminal exits 2, both
+// without a directive.
+func (a *App) pickAndJump(res Resolution, rec Recent) int {
+	ordered := Order(res.Candidates, rec, a.Home)
+	req := protocol.PickRequest{Header: Header, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
+	byID := make(map[string]Profile, len(ordered))
+	for i, p := range ordered {
+		id := p.Path(a.Home)
+		if _, dup := byID[id]; dup {
+			id += "#" + strconv.Itoa(i) // two profiles on one path still get distinct ids
+		}
+		byID[id] = p
+		it := protocol.PickItem{ID: id, Cells: Cells(p, a.Home), Search: Haystack(p)}
+		if Missing(p, a.Home) {
+			it.Dim, it.Mark = true, "✗"
+		}
+		req.Items[i] = it
+	}
+	id, err := a.Ctx.Pick(req)
+	switch {
+	case errors.Is(err, addonsdk.ErrCancelled):
+		return protocol.PickExitCancelled
+	case errors.Is(err, addonsdk.ErrNoTTY):
+		return protocol.PickExitNoTTY
+	case err != nil:
+		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		return 1
+	}
+	p, ok := byID[id]
+	if !ok {
+		fmt.Fprintln(a.Stderr, "repo: the picker returned an unknown choice")
+		return 1
+	}
+	return a.jumpTo(Resolution{Kind: KindOne, Profile: p})
 }

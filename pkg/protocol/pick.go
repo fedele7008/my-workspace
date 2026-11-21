@@ -1,0 +1,62 @@
+package protocol
+
+// The pick contract: an add-on asks the core to draw a fuzzy picker and return
+// the id of the chosen item. The core runs it as the hidden subcommand
+// `my-workspace pick`: the request is JSON on stdin, the answer is a PickResult
+// JSON line on stdout, and every pixel of UI is drawn on an explicitly opened
+// /dev/tty, never on stdout or stderr-as-UI, so a shell function that captures
+// stdout (x="$(rj)") never sees the picker.
+//
+// Exit codes of `pick`: 0 chosen (PickResult on stdout), PickExitCancelled the
+// user pressed Esc or Ctrl-C (nothing on stdout), PickExitNoTTY there is no
+// controlling terminal (the items matching Query are listed as plain aligned
+// columns on stderr, nothing on stdout), 1 any other failure (invalid request,
+// nothing to pick). Fields may be added compatibly; unknown fields are ignored.
+
+// PickRequest is what an add-on asks the core to let the user choose from.
+type PickRequest struct {
+	// Header names the columns, 1..PickMaxColumns of them.
+	Header []string `json:"header"`
+	// Items are the candidates, in the order shown while the query is empty.
+	Items []PickItem `json:"items"`
+	// Query pre-fills the filter.
+	Query string `json:"query,omitempty"`
+	// Prompt precedes the query on the first line; "> " when empty.
+	Prompt string `json:"prompt,omitempty"`
+}
+
+// PickItem is one candidate row.
+type PickItem struct {
+	// ID is returned verbatim when the item is chosen; it must be non-empty and
+	// unique within the request.
+	ID string `json:"id"`
+	// Cells are the display cells, one per Header column.
+	Cells []string `json:"cells"`
+	// Search are the haystack parts the filter matches against, joined by a space.
+	Search []string `json:"search"`
+	// Dim draws the row faint (a missing directory, for example).
+	Dim bool `json:"dim,omitempty"`
+	// Mark is at most one rune shown in the gutter in front of the row.
+	Mark string `json:"mark,omitempty"`
+}
+
+// PickResult is the single JSON line `pick` writes on stdout when an item is chosen.
+type PickResult struct {
+	ID string `json:"id"`
+}
+
+// Pick exit codes and limits.
+const (
+	// PickExitNoTTY: no controlling terminal; the candidates were listed on stderr.
+	PickExitNoTTY = 2
+	// PickExitCancelled: the user cancelled (Esc or Ctrl-C), the 128+SIGINT convention.
+	PickExitCancelled = 130
+	// PickMaxItems caps the number of items in a request.
+	PickMaxItems = 10000
+	// PickMaxBytes caps the request body read from stdin.
+	PickMaxBytes = 4 << 20
+	// PickMaxColumns caps the header width.
+	PickMaxColumns = 8
+	// PickVisibleRows is the most rows drawn in one frame.
+	PickVisibleRows = 10
+)
