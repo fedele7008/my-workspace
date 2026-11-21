@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -160,5 +161,303 @@ func TestFinalizeEmptyAddonFile(t *testing.T) {
 	n, err := Finalize(addonFile, shellFile, dialect.Fish, "example")
 	if err != nil || n != 0 {
 		t.Fatalf("Finalize = %d, %v; want 0, nil", n, err)
+	}
+}
+
+func exportMW(name, value string) protocol.Directive {
+	return protocol.Directive{Op: protocol.OpExport, Name: name, Value: sp(value)}
+}
+
+func TestValidateRejects(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		ds   []protocol.Directive
+	}{
+		{"unknown op", []protocol.Directive{{Op: "bogus"}}},
+		{"NUL in a value", []protocol.Directive{exportMW("MW_EXAMPLE_A", "a\x00b")}},
+		{"export IFS", []protocol.Directive{exportMW("IFS", "x")}},
+		{"export PATH", []protocol.Directive{exportMW("PATH", "/x")}},
+		{"export PROMPT_COMMAND", []protocol.Directive{exportMW("PROMPT_COMMAND", "x")}},
+		{"export BASH_ENV", []protocol.Directive{exportMW("BASH_ENV", "/x")}},
+		{"export fish_function_path", []protocol.Directive{exportMW("fish_function_path", "/x")}},
+		{"export zsh tied path", []protocol.Directive{exportMW("path", "/x")}},
+		{"export __mw_x", []protocol.Directive{exportMW("__mw_x", "x")}},
+		{"unset PATH", []protocol.Directive{{Op: protocol.OpUnset, Name: "PATH"}}},
+		{"export MW_CORE from add-on example", []protocol.Directive{exportMW("MW_CORE", "x")}},
+		{"cd relative", []protocol.Directive{{Op: protocol.OpCd, Path: "rel/dir"}}},
+		{"cd nonexistent", []protocol.Directive{{Op: protocol.OpCd, Path: filepath.Join(dir, "nope")}}},
+		{"path_prepend empty", []protocol.Directive{{Op: protocol.OpPathPrepend, Path: ""}}},
+		{"path_prepend relative", []protocol.Directive{{Op: protocol.OpPathPrepend, Path: "rel"}}},
+		{"path_prepend with a colon", []protocol.Directive{{Op: protocol.OpPathPrepend, Path: "/a:b"}}},
+		{"path_remove with a colon", []protocol.Directive{{Op: protocol.OpPathRemove, Path: "/a:b"}}},
+		{"path_prepend carrying a name", []protocol.Directive{{Op: protocol.OpPathPrepend, Path: "/a", Name: "X"}}},
+		{"path_remove carrying a value", []protocol.Directive{{Op: protocol.OpPathRemove, Path: "/a", Value: sp("v")}}},
+		{"unset carrying a value", []protocol.Directive{{Op: protocol.OpUnset, Name: "MW_EXAMPLE_A", Value: sp("v")}}},
+		{"1001 directives", func() []protocol.Directive {
+			ds := make([]protocol.Directive, 1001)
+			for i := range ds {
+				ds[i] = exportMW("MW_EXAMPLE_A", "v")
+			}
+			return ds
+		}()},
+		{"over 1 MiB of directive data", []protocol.Directive{exportMW("MW_EXAMPLE_A", strings.Repeat("x", 1<<20+1))}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate(tc.ds, ContextRun, "example")
+			if !errors.Is(err, ErrRejected) {
+				t.Fatalf("Validate err = %v, want ErrRejected", err)
+			}
+			if !strings.Contains(err.Error(), "no directives applied") {
+				t.Fatalf("error %q does not say that nothing was applied", err)
+			}
+		})
+	}
+	t.Run("a 1000-directive batch is accepted", func(t *testing.T) {
+		ds := make([]protocol.Directive, 1000)
+		for i := range ds {
+			ds[i] = exportMW("MW_EXAMPLE_A", "v")
+		}
+		if err := Validate(ds, ContextRun, "example"); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+	})
+
+	parseCases := []struct {
+		name, in, wantLine string
+	}{
+		{"extra field", `{"op":"export","name":"MW_EXAMPLE_A","vaule":"1"}`, "directive line 1"},
+		{"malformed JSON at line 3", "{\"op\":\"cd\",\"path\":\"/\"}\n{\"op\":\"cd\",\"path\":\"/\"}\n{not json\n", "directive line 3"},
+		{"1001 lines", strings.Repeat(`{"op":"unset","name":"MW_EXAMPLE_A"}`+"\n", 1001), "no directives applied"},
+		{"over 1 MiB", strings.Repeat(" ", 1<<20+1), "no directives applied"},
+	}
+	for _, tc := range parseCases {
+		t.Run("Parse: "+tc.name, func(t *testing.T) {
+			_, err := Parse(strings.NewReader(tc.in))
+			if !errors.Is(err, ErrRejected) {
+				t.Fatalf("Parse err = %v, want ErrRejected", err)
+			}
+			if !strings.Contains(err.Error(), tc.wantLine) {
+				t.Fatalf("error %q lacks %q", err, tc.wantLine)
+			}
+		})
+	}
+	t.Run("Parse: 1000 lines are accepted", func(t *testing.T) {
+		ds, err := Parse(strings.NewReader(strings.Repeat(`{"op":"unset","name":"MW_EXAMPLE_A"}`+"\n", 1000)))
+		if err != nil || len(ds) != 1000 {
+			t.Fatalf("Parse = %d directives, %v", len(ds), err)
+		}
+	})
+}
+
+func TestValidateNamespace(t *testing.T) {
+	ok := func(addon, name string) bool {
+		return Validate([]protocol.Directive{exportMW(name, "v")}, ContextRun, addon) == nil
+	}
+	if !ok("example", "MW_EXAMPLE_LAST") {
+		t.Error("example may not export MW_EXAMPLE_LAST")
+	}
+	if ok("other", "MW_EXAMPLE_LAST") {
+		t.Error("add-on other exported MW_EXAMPLE_LAST")
+	}
+	if !ok("my-tool", "MW_MY_TOOL_X") {
+		t.Error("add-on my-tool may not export MW_MY_TOOL_X")
+	}
+	for _, name := range []string{"MW_MY_TOOL", "MW_MY_TOOLX", "MW_DIRECTIVE_FILE", "MW_DISABLE", "MW_CONFIG_DIR"} {
+		if ok("my-tool", name) {
+			t.Errorf("add-on my-tool exported %s", name)
+		}
+	}
+	if err := Validate([]protocol.Directive{{Op: protocol.OpUnset, Name: "MW_CORE"}}, ContextRun, "example"); !errors.Is(err, ErrRejected) {
+		t.Errorf("unset MW_CORE err = %v, want ErrRejected", err)
+	}
+	if !ok("example", "HOME_EXTRA") {
+		t.Error("an ordinary name outside MW_ was rejected")
+	}
+}
+
+func TestContextInit(t *testing.T) {
+	dir := t.TempDir()
+	for name, d := range map[string]protocol.Directive{
+		"cd":          {Op: protocol.OpCd, Path: dir},
+		"path_remove": {Op: protocol.OpPathRemove, Path: "/a"},
+	} {
+		if err := Validate([]protocol.Directive{d}, ContextInit, "example"); !errors.Is(err, ErrRejected) {
+			t.Errorf("ContextInit accepted %s: %v", name, err)
+		}
+	}
+	for name, d := range map[string]protocol.Directive{
+		"path_prepend": {Op: protocol.OpPathPrepend, Path: "/a"},
+		"export":       exportMW("MW_EXAMPLE_A", "v"),
+		"unset":        {Op: protocol.OpUnset, Name: "MW_EXAMPLE_A"},
+	} {
+		if err := Validate([]protocol.Directive{d}, ContextInit, "example"); err != nil {
+			t.Errorf("ContextInit rejected %s: %v", name, err)
+		}
+	}
+	// Init text is replayable, so path_prepend renders the shell-side idempotent
+	// form and never a Go-computed PATH snapshot.
+	got, err := RenderAllFor(dialect.Bash, "example", []protocol.Directive{{Op: protocol.OpPathPrepend, Path: "/opt/x"}}, ContextInit, func(string) string { return "/stale" })
+	want, _ := dialect.Bash.RenderPathPrepend("/opt/x")
+	if err != nil || got != want || strings.Contains(got, "/stale") {
+		t.Errorf("init render = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestPathFold(t *testing.T) {
+	pre := func(p string) protocol.Directive { return protocol.Directive{Op: protocol.OpPathPrepend, Path: p} }
+	rem := func(p string) protocol.Directive { return protocol.Directive{Op: protocol.OpPathRemove, Path: p} }
+	cases := []struct {
+		name    string
+		entries []string
+		ops     []protocol.Directive
+		want    []string
+	}{
+		{"prepend a new entry", []string{"/a", "/b"}, []protocol.Directive{pre("/c")}, []string{"/c", "/a", "/b"}},
+		{"prepend a present entry is a no-op", []string{"/a", "/b"}, []protocol.Directive{pre("/b")}, []string{"/a", "/b"}},
+		{"remove an entry", []string{"/a", "/b"}, []protocol.Directive{rem("/a")}, []string{"/b"}},
+		{"remove drops every occurrence", []string{"/x", "/a", "/x"}, []protocol.Directive{rem("/x")}, []string{"/a"}},
+		{"remove an absent entry", []string{"/a", "/b"}, []protocol.Directive{rem("/zz")}, []string{"/a", "/b"}},
+		{"prepend twice leaves one entry", []string{"/a"}, []protocol.Directive{pre("/c"), pre("/c")}, []string{"/c", "/a"}},
+		{"prepend then remove", []string{"/a"}, []protocol.Directive{pre("/c"), rem("/c")}, []string{"/a"}},
+		{"empty entries are kept verbatim", []string{"", "/a", ""}, []protocol.Directive{rem("/a")}, []string{"", ""}},
+		{"empty starting PATH", nil, []protocol.Directive{pre("/c")}, []string{"/c"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := foldPath(tc.entries, tc.ops)
+			if !reflect.DeepEqual(append([]string(nil), got...), append([]string(nil), tc.want...)) {
+				t.Fatalf("foldPath = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("RenderAll folds into one PATH assignment at the first PATH op", func(t *testing.T) {
+		ds := []protocol.Directive{
+			exportMW("MW_EXAMPLE_X", "1"),
+			pre("/c"),
+			exportMW("MW_EXAMPLE_Y", "2"),
+			rem("/a"),
+			{Op: protocol.OpUnset, Name: "MW_EXAMPLE_X"},
+		}
+		got, err := RenderAllFor(dialect.Bash, "example", ds, ContextRun, func(k string) string {
+			if k == "PATH" {
+				return "/a:/b"
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, _ := dialect.Bash.RenderExport("MW_EXAMPLE_X", "1")
+		y, _ := dialect.Bash.RenderExport("MW_EXAMPLE_Y", "2")
+		set, _ := dialect.Bash.RenderPathSet([]string{"/c", "/b"})
+		un, _ := dialect.Bash.RenderUnset("MW_EXAMPLE_X")
+		if want := x + set + y + un; got != want {
+			t.Fatalf("RenderAll =\n%q\nwant\n%q", got, want)
+		}
+		if strings.Count(got, "PATH=") != 1 {
+			t.Fatalf("expected exactly one PATH assignment in %q", got)
+		}
+	})
+}
+
+func TestRenderOrder(t *testing.T) {
+	ds := []protocol.Directive{exportMW("MW_EXAMPLE_X", "1"), {Op: protocol.OpUnset, Name: "MW_EXAMPLE_X"}}
+	for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+		got, err := RenderAllFor(sh, "example", ds, ContextRun, os.Getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex, _ := sh.RenderExport("MW_EXAMPLE_X", "1")
+		un, _ := sh.RenderUnset("MW_EXAMPLE_X")
+		if got != ex+un {
+			t.Errorf("%s: RenderAll = %q, want export then unset %q", sh, got, ex+un)
+		}
+	}
+}
+
+func TestFinalizeSafety(t *testing.T) {
+	work := t.TempDir()
+	line := `{"op":"cd","path":"` + work + `"}` + "\n"
+	t.Run("a fresh empty regular file is written", func(t *testing.T) {
+		addonFile, shellFile := finalizeFixture(t, line)
+		if n, err := Finalize(addonFile, shellFile, dialect.Bash, "example"); err != nil || n != 1 {
+			t.Fatalf("Finalize = %d, %v", n, err)
+		}
+		if b, _ := os.ReadFile(shellFile); len(b) == 0 {
+			t.Fatal("nothing was written")
+		}
+	})
+	notRejected := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("Finalize succeeded on an unsafe shell file")
+		}
+		if errors.Is(err, ErrRejected) {
+			t.Fatalf("Finalize err = %v wraps ErrRejected; an unsafe file is a write failure (exit 70), not a rejected batch (65)", err)
+		}
+	}
+	t.Run("symlink", func(t *testing.T) {
+		addonFile, shellFile := finalizeFixture(t, line)
+		link := filepath.Join(filepath.Dir(shellFile), "link")
+		if err := os.Symlink(shellFile, link); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Finalize(addonFile, link, dialect.Bash, "example")
+		notRejected(t, err)
+		if b, _ := os.ReadFile(shellFile); len(b) != 0 {
+			t.Fatalf("symlink target was written: %q", b)
+		}
+	})
+	t.Run("directory", func(t *testing.T) {
+		addonFile, _ := finalizeFixture(t, line)
+		_, err := Finalize(addonFile, t.TempDir(), dialect.Bash, "example")
+		notRejected(t, err)
+	})
+	t.Run("owned by another uid", func(t *testing.T) {
+		addonFile, shellFile := finalizeFixture(t, line)
+		orig := euid
+		euid = func() int { return orig() + 1 }
+		defer func() { euid = orig }()
+		_, err := Finalize(addonFile, shellFile, dialect.Bash, "example")
+		notRejected(t, err)
+		if b, _ := os.ReadFile(shellFile); len(b) != 0 {
+			t.Fatalf("a foreign-owned file was written: %q", b)
+		}
+	})
+	t.Run("non-empty", func(t *testing.T) {
+		addonFile, shellFile := finalizeFixture(t, line)
+		if err := os.WriteFile(shellFile, []byte("keep\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Finalize(addonFile, shellFile, dialect.Bash, "example")
+		notRejected(t, err)
+		if b, _ := os.ReadFile(shellFile); string(b) != "keep\n" {
+			t.Fatalf("non-empty file was modified: %q", b)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		addonFile, shellFile := finalizeFixture(t, line)
+		_, err := Finalize(addonFile, shellFile+".nope", dialect.Bash, "example")
+		notRejected(t, err)
+	})
+}
+
+func TestFinalizeLineNumbers(t *testing.T) {
+	work := t.TempDir()
+	// A blank line between the directives: the bad op sits on line 3.
+	in := `{"op":"cd","path":"` + work + `"}` + "\n\n" + `{"op":"teleport"}` + "\n"
+	addonFile, shellFile := finalizeFixture(t, in)
+	_, err := Finalize(addonFile, shellFile, dialect.Bash, "example")
+	if !errors.Is(err, ErrRejected) {
+		t.Fatalf("Finalize err = %v, want ErrRejected", err)
+	}
+	if want := "directive line 3: "; !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), "; no directives applied") {
+		t.Fatalf("error %q, want prefix %q and suffix %q", err, want, "; no directives applied")
+	}
+	if b, _ := os.ReadFile(shellFile); len(b) != 0 {
+		t.Fatalf("shell file written on rejection: %q", b)
 	}
 }

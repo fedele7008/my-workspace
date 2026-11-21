@@ -114,7 +114,13 @@ func Validate(ds []protocol.Directive, ctx Context, addon string) error {
 // validates first, so a batch that fails validation renders nothing. getenv is
 // reserved for the ops that need the live environment (path_remove).
 func RenderAll(sh dialect.Shell, ds []protocol.Directive, ctx Context, getenv func(string) string) (string, error) {
-	if err := Validate(ds, ctx, ""); err != nil {
+	return RenderAllFor(sh, "", ds, ctx, getenv)
+}
+
+// RenderAllFor is RenderAll for the directives of the named add-on: validation
+// applies that add-on's MW_<ADDON>_ namespace.
+func RenderAllFor(sh dialect.Shell, addon string, ds []protocol.Directive, ctx Context, getenv func(string) string) (string, error) {
+	if err := Validate(ds, ctx, addon); err != nil {
 		return "", err
 	}
 	var b strings.Builder
@@ -138,6 +144,13 @@ func RenderAll(sh dialect.Shell, ds []protocol.Directive, ctx Context, getenv fu
 	}
 	return b.String(), nil
 }
+
+// euid is the effective uid the shell directive file must belong to; a variable
+// so tests can simulate a file owned by someone else.
+var euid = os.Geteuid
+
+// foldPath is a RED-phase stub.
+func foldPath(entries []string, ops []protocol.Directive) []string { return entries }
 
 // Finalize reads the add-on's directive file, parses, validates and renders it,
 // then writes the text into shellFile (the function's mktemp file). It returns

@@ -192,3 +192,13 @@ func (s Shell) RenderExport(name, value string) (string, error) {
 	}
 	return "", fmt.Errorf("unsupported shell %q", string(s))
 }
+
+// RenderPathPrepend is a RED-phase stub.
+func (s Shell) RenderPathPrepend(path string) (string, error) {
+	return "", errors.New("not implemented")
+}
+
+// RenderPathSet is a RED-phase stub.
+func (s Shell) RenderPathSet(entries []string) (string, error) {
+	return "", errors.New("not implemented")
+}

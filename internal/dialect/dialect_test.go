@@ -268,3 +268,52 @@ func TestRenderUnset(t *testing.T) {
 		t.Error("RenderUnset accepted an unsupported shell")
 	}
 }
+
+func TestRenderPathPrepend(t *testing.T) {
+	bashWant := `case ":${PATH-}:" in *":"'/opt/x y'":"*) ;; *) PATH='/opt/x y'"${PATH:+:$PATH}"; export PATH;; esac` + "\n"
+	fishWant := "contains -- '/opt/x y' $PATH; or set -gx PATH '/opt/x y' $PATH\n"
+	for sh, want := range map[Shell]string{Bash: bashWant, Zsh: bashWant, Fish: fishWant} {
+		got, err := sh.RenderPathPrepend("/opt/x y")
+		if err != nil || got != want {
+			t.Errorf("%s RenderPathPrepend = %q, %v; want %q", sh, got, err, want)
+		}
+	}
+	if got, err := Fish.RenderPathPrepend("/it's"); err != nil || got != `contains -- '/it\'s' $PATH; or set -gx PATH '/it\'s' $PATH`+"\n" {
+		t.Errorf("fish quoting of a quote: %q, %v", got, err)
+	}
+	if got, err := Bash.RenderPathPrepend("/it's"); err != nil || !strings.Contains(got, `'/it'\''s'`) {
+		t.Errorf("posix quoting of a quote: %q, %v", got, err)
+	}
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		if _, err := sh.RenderPathPrepend("/a\x00b"); err == nil {
+			t.Errorf("%s RenderPathPrepend accepted NUL", sh)
+		}
+	}
+}
+
+func TestRenderPathSet(t *testing.T) {
+	cases := []struct {
+		sh      Shell
+		entries []string
+		want    string
+	}{
+		{Bash, []string{"/c", "/a"}, "PATH='/c:/a'; export PATH\n"},
+		{Zsh, []string{"/c", "/a"}, "PATH='/c:/a'; export PATH\n"},
+		{Fish, []string{"/c", "/a"}, "set -gx PATH '/c' '/a'\n"},
+		{Bash, nil, "PATH=''; export PATH\n"},
+		{Fish, nil, "set -gx PATH\n"},
+		{Bash, []string{"/it's"}, `PATH='/it'\''s'; export PATH` + "\n"},
+		{Fish, []string{"/it's"}, `set -gx PATH '/it\'s'` + "\n"},
+	}
+	for _, c := range cases {
+		got, err := c.sh.RenderPathSet(c.entries)
+		if err != nil || got != c.want {
+			t.Errorf("%s RenderPathSet(%q) = %q, %v; want %q", c.sh, c.entries, got, err, c.want)
+		}
+	}
+	for _, sh := range []Shell{Bash, Fish} {
+		if _, err := sh.RenderPathSet([]string{"/a\x00"}); err == nil {
+			t.Errorf("%s RenderPathSet accepted NUL", sh)
+		}
+	}
+}
