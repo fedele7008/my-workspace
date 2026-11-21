@@ -64,6 +64,19 @@ func RequireContainer(t *testing.T) {
 	}
 }
 
+// laneFile names the lane the image was built for (min, fish31 or latest).
+const laneFile = "/opt/mw/LANE"
+
+// Lane returns the name of the lane this process runs in, read from the image's
+// lane file, or "" when there is none (a host run).
+func Lane() string {
+	b, err := os.ReadFile(laneFile)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
 // under reports whether p is dir itself or a path below it (boundary-safe).
 func under(p, dir string) bool {
 	if p == "" || !filepath.IsAbs(p) {

@@ -45,3 +45,15 @@ RUN useradd -m -u 1000 tester
 COPY --from=build /out /opt/mw
 RUN touch /opt/mw/CONTAINER && echo latest > /opt/mw/LANE
 USER tester
+
+# ---- min: Rocky/RHEL 8 era (bash 4.4.20, zsh 5.5.1, fish 3.3.1 from EPEL) --------
+# The glibc 2.28 base proves the static build-stage binaries run on the oldest
+# supported distro. Binaries still come only from the build stage (Pitfall 12).
+FROM rockylinux:8 AS min
+RUN dnf -y -q install epel-release \
+ && dnf -y -q install zsh fish util-linux procps-ng diffutils \
+ && dnf clean all
+RUN useradd -m -u 1000 tester
+COPY --from=build /out /opt/mw
+RUN touch /opt/mw/CONTAINER && echo min > /opt/mw/LANE
+USER tester
