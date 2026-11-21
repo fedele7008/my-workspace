@@ -117,12 +117,24 @@ func (c Context) AppendRaw(line string) error {
 
 // Main dispatches the verbs an add-on must answer and returns the process exit
 // code: __manifest prints m as JSON, and `run <cmd-id> [--] args...` calls run.
-// An unknown verb exits 2.
+// An unknown verb, including __init, exits 2: an add-on that contributes init
+// directives dynamically uses MainWithInit.
 func Main(m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int) int {
-	return mainArgs(os.Args[1:], m, run)
+	return mainArgs(os.Args[1:], m, run, nil)
 }
 
-func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int) int {
+// MainWithInit is Main plus the `__init --shell <sh>` verb (D-21): initFn is
+// called with the protocol context and the shell name, and the directives it
+// returns are printed as {"directives":[...]} on stdout. The core validates them
+// for the init context, so cd and path_remove are refused there. An error from
+// initFn goes to stderr and exits 1, which the core reports as a skipped
+// __init without breaking the shell. The manifest should set init.emit: true,
+// or the core never calls the verb.
+func MainWithInit(m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int, initFn func(ctx Context, shell string) ([]protocol.Directive, error)) int {
+	return mainArgs(os.Args[1:], m, run, initFn)
+}
+
+func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int, initFn func(ctx Context, shell string) ([]protocol.Directive, error)) int {
 	if len(args) == 0 {
 		fmt.Fprintf(os.Stderr, "usage: %s (__manifest | run <cmd-id> -- args...)\n", m.Name)
 		return 2
@@ -136,6 +148,11 @@ func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID st
 		}
 		fmt.Fprintf(os.Stdout, "%s\n", out)
 		return 0
+	case protocol.VerbInit:
+		if initFn == nil {
+			break
+		}
+		return runInit(args[1:], m, initFn)
 	case protocol.VerbRun:
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
@@ -149,4 +166,40 @@ func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID st
 	}
 	fmt.Fprintf(os.Stderr, "%s: unknown verb %q\n", m.Name, args[0])
 	return 2
+}
+
+// runInit parses `--shell <sh>` and prints initFn's directives as the __init
+// answer. A missing --shell falls back to MW_SHELL.
+func runInit(args []string, m protocol.Manifest, initFn func(ctx Context, shell string) ([]protocol.Directive, error)) int {
+	ctx := FromEnv()
+	shell := ctx.Shell
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--shell":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "%s: __init: --shell needs a value\n", m.Name)
+				return 2
+			}
+			shell = args[i+1]
+			i++
+		default:
+			fmt.Fprintf(os.Stderr, "%s: __init: unexpected argument %q\n", m.Name, args[i])
+			return 2
+		}
+	}
+	ds, err := initFn(ctx, shell)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __init: %v\n", m.Name, err)
+		return 1
+	}
+	if ds == nil {
+		ds = []protocol.Directive{}
+	}
+	out, err := json.Marshal(protocol.InitResponse{Directives: ds})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __init: %v\n", m.Name, err)
+		return 1
+	}
+	fmt.Fprintf(os.Stdout, "%s\n", out)
+	return 0
 }

@@ -367,19 +367,94 @@ func TestAddonProtocolMismatch(t *testing.T) {
 	})
 }
 
-// TestInitDirectives (D-21, ADDON-03): an enabled add-on shapes every new
-// shell's environment at init. The example add-on's manifest exports
-// MW_EXAMPLE_READY=1, and its functions register alongside.
+// initLine is the documented init line of sh, as a user would re-source it.
+func initLine(sh Shell) string {
+	switch sh {
+	case Fish:
+		return "my-workspace init fish | source"
+	case Zsh:
+		return `eval "$(my-workspace init zsh)"`
+	}
+	return `eval "$(my-workspace init bash)"`
+}
+
+// writeInitExample enables the example add-on with a bookmark work, bin_dirs
+// [$HOME/bm-bin] (the directory is created), an optional init_mode and an
+// optional core block for config.yaml.
+func writeInitExample(h *Home, initMode, core string) {
+	if err := os.MkdirAll(h.Path("bm-bin"), 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	h.WriteConfig("schema: 1\n" + core + "addons:\n  example:\n    enabled: true\n")
+	yaml := "schema: 1\nbookmarks:\n  work: " + h.Path("work") + "\nbin_dirs:\n  - " + h.Path("bm-bin") + "\n"
+	if initMode != "" {
+		yaml += "init_mode: " + initMode + "\n"
+	}
+	h.WriteFile(".config/my-workspace/example.yaml", yaml)
+}
+
+// TestInitDirectives (D-21, ADDON-03, SC2, SHELL-07): an enabled add-on shapes
+// every new shell's environment at init. The example add-on's manifest exports
+// MW_EXAMPLE_READY=1 and its __init puts each bin_dirs entry on PATH. Sourcing
+// the init line again leaves exactly one PATH entry and working functions.
 func TestInitDirectives(t *testing.T) {
 	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
 		h := NewHome(t)
-		enableExample(h)
+		writeInitExample(h, "", "")
+		bin := h.Path("bm-bin")
 		s := Start(t, h, sh, mode, StartOpts{})
 		if v, ok := s.Getenv("MW_EXAMPLE_READY"); !ok || v != "1" {
 			t.Fatalf("MW_EXAMPLE_READY = %q (set %v), want 1\ntranscript:\n%s", v, ok, s.Transcript())
 		}
-		if got := s.TypeOf("bm"); got != "function" {
-			t.Fatalf("type of bm = %q, want function\ntranscript:\n%s", got, s.Transcript())
+		if n := countOnPath(t, s, h, sh, bin); n != 1 {
+			t.Fatalf("PATH holds %s %d times in a new shell, want 1\ntranscript:\n%s", bin, n, s.Transcript())
+		}
+		assertJump(t, h, s, "bm")
+
+		for i := 1; i <= 2; i++ {
+			if r := s.Run(initLine(sh)); r.RC != 0 {
+				t.Fatalf("re-sourcing init (#%d) rc = %d\ntranscript:\n%s", i, r.RC, s.Transcript())
+			}
+		}
+		if n := countOnPath(t, s, h, sh, bin); n != 1 {
+			t.Fatalf("PATH holds %s %d times after re-sourcing init twice, want 1\ntranscript:\n%s", bin, n, s.Transcript())
+		}
+		if v, ok := s.Getenv("MW_EXAMPLE_READY"); !ok || v != "1" {
+			t.Errorf("MW_EXAMPLE_READY = %q (set %v) after re-sourcing, want 1", v, ok)
+		}
+		assertJump(t, h, s, "bm")
+	})
+}
+
+// TestInitFailures (D-21, SC4, T-01-28, T-01-42): an __init that hangs, fails,
+// prints garbage or returns a forbidden directive is skipped with a warning
+// that names __init. The shell still starts, the add-on's functions register
+// and its manifest directives still apply; only the dynamic PATH entry is
+// missing. A hang costs at most core.addon_timeout.
+func TestInitFailures(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
+		for _, initMode := range []string{"hang", "garbage", "fail", "cd"} {
+			t.Run(initMode, func(t *testing.T) {
+				h := NewHome(t)
+				writeInitExample(h, initMode, "core:\n  addon_timeout: 500ms\n")
+				begin := time.Now()
+				s := Start(t, h, sh, mode, StartOpts{})
+				if took := time.Since(begin); took > 2500*time.Millisecond {
+					t.Fatalf("shell took %s to start with init_mode %s, want under 2.5 s\ntranscript:\n%s", took, initMode, s.Transcript())
+				}
+				if tr := s.Transcript(); !strings.Contains(tr, "__init") || !strings.Contains(tr, "addons.example") {
+					t.Fatalf("no warning naming addons.example and __init\ntranscript:\n%s", tr)
+				}
+				if got := s.TypeOf("bm"); got != "function" {
+					t.Fatalf("type of bm = %q, want function\ntranscript:\n%s", got, s.Transcript())
+				}
+				if v, ok := s.Getenv("MW_EXAMPLE_READY"); !ok || v != "1" {
+					t.Errorf("MW_EXAMPLE_READY = %q (set %v), want 1 (manifest directives still apply)", v, ok)
+				}
+				if n := countOnPath(t, s, h, sh, h.Path("bm-bin")); n != 0 {
+					t.Errorf("PATH holds bm-bin %d times though __init %s was skipped", n, initMode)
+				}
+			})
 		}
 	})
 }

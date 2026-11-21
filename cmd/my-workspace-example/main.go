@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"my-workspace/internal/yamlio"
 	"my-workspace/pkg/addonsdk"
@@ -23,11 +24,18 @@ var version = "0.1.0"
 type exampleConfig struct {
 	Schema    int               `yaml:"schema"`
 	Bookmarks map[string]string `yaml:"bookmarks"`
+	// BinDirs are absolute or ~/ directories __init puts on every new shell's
+	// PATH (D-21).
+	BinDirs []string `yaml:"bin_dirs"`
+	// InitMode is a conformance knob that makes __init misbehave on purpose, so
+	// the real add-on exercises every D-21 failure path: hang, garbage, fail or
+	// cd. Empty is normal behaviour.
+	InitMode string `yaml:"init_mode"`
 }
 
 func main() {
 	ready := "1"
-	os.Exit(addonsdk.Main(protocol.Manifest{
+	os.Exit(addonsdk.MainWithInit(protocol.Manifest{
 		Protocol: protocol.Version,
 		Name:     "example",
 		Version:  version,
@@ -36,8 +44,46 @@ func main() {
 		// D-21: a static init directive, applied in every new shell.
 		Init: protocol.InitSpec{Directives: []protocol.Directive{
 			{Op: protocol.OpExport, Name: "MW_EXAMPLE_READY", Value: &ready},
-		}},
-	}, run))
+		}, Emit: true},
+	}, run, initDirectives))
+}
+
+// initDirectives answers __init: one path_prepend per bin_dirs entry, plus the
+// misbehaviour init_mode asks for. An absent example.yaml means no directives,
+// not an error: the add-on works with no configuration.
+func initDirectives(ctx addonsdk.Context, _ string) ([]protocol.Directive, error) {
+	if ctx.AddonConfig == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(ctx.AddonConfig); os.IsNotExist(err) {
+		return nil, nil
+	}
+	cfg, err := load(ctx.AddonConfig)
+	if err != nil {
+		return nil, err
+	}
+	switch cfg.InitMode {
+	case "":
+	case "hang":
+		time.Sleep(30 * time.Second)
+	case "garbage":
+		fmt.Println("this is not json")
+		os.Exit(0)
+	case "fail":
+		os.Exit(3)
+	case "cd":
+		return []protocol.Directive{{Op: protocol.OpCd, Path: "/"}}, nil
+	default:
+		return nil, fmt.Errorf("unknown init_mode %q", cfg.InitMode)
+	}
+	var ds []protocol.Directive
+	for _, d := range cfg.BinDirs {
+		if d == "~" || strings.HasPrefix(d, "~/") {
+			d = filepath.Join(os.Getenv("HOME"), strings.TrimPrefix(d, "~"))
+		}
+		ds = append(ds, protocol.Directive{Op: protocol.OpPathPrepend, Path: d})
+	}
+	return ds, nil
 }
 
 func run(ctx addonsdk.Context, cmdID string, args []string) int {

@@ -5,6 +5,9 @@
 package addon
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"my-workspace/internal/config"
+	"my-workspace/internal/dialect"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
@@ -111,4 +115,53 @@ func Handshake(exe string, env []string, timeout time.Duration) (protocol.Manife
 	out, runErr := runHardened(exe, manifestArgs, env, timeout, ManifestLimit)
 	m, _, err := judgeHandshake(out, runErr, name)
 	return m, err
+}
+
+// InitLimit caps how many bytes of an __init answer the core reads (D-21,
+// T-01-42). It is the same bound as a manifest.
+const InitLimit = 64 << 10
+
+// InitDirectives runs `<exe> __init --shell <sh>` through the hardened runner
+// (own process group, group kill at timeout, stdin /dev/null, stdout capped at
+// InitLimit, stderr discarded) and decodes the add-on's
+// {"directives":[...]} answer. env is the handshake environment, so the add-on
+// sees the same MW_* contract in both calls.
+//
+// Unknown fields are rejected inside each directive object, so a typo such as
+// "paht" cannot silently become an empty path; the response object itself stays
+// lenient for forward compatibility. A non-zero exit, a timeout, an oversize or
+// garbage answer is an error. The result is NOT validated against an init
+// context here: that is the caller's all-or-nothing check (directive.Validate),
+// kept in one place for manifest and __init directives alike.
+func InitDirectives(exe string, env []string, sh dialect.Shell, timeout time.Duration) ([]protocol.Directive, error) {
+	args := []string{protocol.VerbInit, "--shell", string(sh)}
+	out, err := runHardened(exe, args, env, timeout, InitLimit)
+	if err != nil {
+		var oe *overflowError
+		if errors.As(err, &oe) {
+			return nil, fmt.Errorf("answer larger than %d KiB", InitLimit>>10)
+		}
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	var resp struct {
+		Directives []json.RawMessage `json:"directives"`
+	}
+	if err := dec.Decode(&resp); err != nil {
+		return nil, fmt.Errorf("answer is not a JSON object: %w", err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("trailing data after the JSON answer")
+	}
+	ds := make([]protocol.Directive, 0, len(resp.Directives))
+	for i, raw := range resp.Directives {
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		var one protocol.Directive
+		if err := d.Decode(&one); err != nil {
+			return nil, fmt.Errorf("directive %d: %w", i+1, err)
+		}
+		ds = append(ds, one)
+	}
+	return ds, nil
 }

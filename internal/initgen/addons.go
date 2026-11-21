@@ -50,7 +50,8 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 		}
 		// LoadManifest answers from the stat-keyed cache and runs the handshake
 		// only on a miss (D-12).
-		m, err := addon.LoadManifest(name, exe, dirs, HandshakeEnv(name, dirs, o), timeoutOf(cfg))
+		env := HandshakeEnv(name, dirs, o)
+		m, err := addon.LoadManifest(name, exe, dirs, env, timeoutOf(cfg))
 		if err != nil {
 			skip(name, "manifest handshake failed: "+err.Error())
 			continue
@@ -58,12 +59,30 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 		la := loadedAddon{Name: name, Exe: exe, Manifest: m}
 		// A failure of either init source skips only that source's directives:
 		// the add-on's functions still register and the shell still starts (D-21).
+		// Both sources are validated all or nothing in ContextInit (T-01-28).
 		if len(m.Init.Directives) > 0 {
 			if verr := directive.Validate(m.Init.Directives, directive.ContextInit, name); verr != nil {
 				warns = append(warns, diag.Warning{Source: "addons." + name,
 					Msg: "manifest init directives rejected: " + verr.Error() + "; skipped"})
 			} else {
 				la.InitDirectives = append(la.InitDirectives, m.Init.Directives...)
+			}
+		}
+		// __init runs on every init (Phase 1 has no whole-init cache, Phase 6), and
+		// only for an enabled add-on whose manifest asks for it. It is bounded by
+		// core.addon_timeout and a 64 KiB cap (T-01-42). A failure is reported as an
+		// add-on warning, so the last-good snapshot guard sees it like any other
+		// skipped add-on piece.
+		if m.Init.Emit {
+			ds, ierr := addon.InitDirectives(exe, env, o.Shell, timeoutOf(cfg))
+			if ierr == nil {
+				ierr = directive.Validate(ds, directive.ContextInit, name)
+			}
+			if ierr != nil {
+				warns = append(warns, diag.Warning{Source: "addons." + name,
+					Msg: "__init " + ierr.Error() + "; init directives skipped"})
+			} else {
+				la.InitDirectives = append(la.InitDirectives, ds...)
 			}
 		}
 		loaded = append(loaded, la)
