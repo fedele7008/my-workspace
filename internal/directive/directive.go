@@ -75,20 +75,37 @@ var deniedNames = map[string]bool{
 	"module_path": true, "mailpath": true, "psvar": true,
 }
 
+// coreNames are the protocol environment variables the core owns (the
+// pkg/protocol contract). They are denied before the namespace check: an add-on
+// whose name makes MW_<ADDON>_ a prefix of one of them (state -> MW_STATE_DIR,
+// cache -> MW_CACHE_DIR, addon -> MW_ADDON_DIR, command -> MW_COMMAND_ID, core ->
+// MW_CORE_VERSION, ...) must still not be able to export or unset it (T-01-09).
+var coreNames = map[string]bool{
+	protocol.EnvProtocol: true, protocol.EnvCore: true, protocol.EnvCoreVersion: true,
+	protocol.EnvAddon: true, protocol.EnvCommandID: true, protocol.EnvShell: true,
+	protocol.EnvConfigDir: true, protocol.EnvStateDir: true, protocol.EnvCacheDir: true,
+	protocol.EnvAddonDir: true, protocol.EnvAddonConfig: true, protocol.EnvDirectives: true,
+	protocol.EnvDirectiveFile: true, protocol.EnvDisable: true,
+}
+
 var deniedPrefixes = []string{"BASH_", "fish_", "__mw_"}
 
 // checkEnvName applies the env-name policy for export and unset. Every name that
 // starts with MW_ belongs to the core or to an add-on's own namespace: it is
 // denied unless it starts with MW_<ADDON>_ for the add-on that emitted it, so
-// per-terminal add-on state (D-01) stays legal and every core name
-// (MW_DIRECTIVE_FILE, MW_DISABLE, MW_CONFIG_DIR, MW_CORE, ...) is not. With no
-// add-on name, every MW_ name is denied.
+// per-terminal add-on state (D-01) stays legal. The explicit coreNames list is
+// checked first, so a core name (MW_DIRECTIVE_FILE, MW_DISABLE, MW_CONFIG_DIR,
+// MW_STATE_DIR, ...) is denied even for an add-on whose namespace is a prefix of
+// it. With no add-on name, every MW_ name is denied.
 func checkEnvName(name, addon string) error {
 	if !envName.MatchString(name) {
 		return fmt.Errorf("invalid environment variable name %q", name)
 	}
 	if deniedNames[name] {
 		return fmt.Errorf("environment variable %s is reserved for the shell", name)
+	}
+	if coreNames[name] {
+		return fmt.Errorf("environment variable %s is reserved for my-workspace", name)
 	}
 	for _, p := range deniedPrefixes {
 		if strings.HasPrefix(name, p) {

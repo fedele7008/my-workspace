@@ -277,6 +277,30 @@ func TestValidateNamespace(t *testing.T) {
 	}
 }
 
+// TestValidateCoreNamesDeniedForOverlappingAddon: an add-on whose name makes
+// MW_<ADDON>_ a prefix of a core variable must still not export or unset it
+// (WR-02), while its genuine namespace stays usable.
+func TestValidateCoreNamesDeniedForOverlappingAddon(t *testing.T) {
+	cases := []struct{ addon, name string }{
+		{"state", "MW_STATE_DIR"}, {"cache", "MW_CACHE_DIR"},
+		{"addon", "MW_ADDON_DIR"}, {"addon", "MW_ADDON_CONFIG"},
+		{"command", "MW_COMMAND_ID"}, {"core", "MW_CORE_VERSION"},
+		{"directive", "MW_DIRECTIVE_FILE"}, {"directives", "MW_DIRECTIVES"},
+		{"config", "MW_CONFIG_DIR"}, {"disable", "MW_DISABLE"},
+	}
+	for _, c := range cases {
+		if err := Validate([]protocol.Directive{exportMW(c.name, "v")}, ContextRun, c.addon); !errors.Is(err, ErrRejected) {
+			t.Errorf("add-on %s export %s err = %v, want ErrRejected", c.addon, c.name, err)
+		}
+		if err := Validate([]protocol.Directive{{Op: protocol.OpUnset, Name: c.name}}, ContextRun, c.addon); !errors.Is(err, ErrRejected) {
+			t.Errorf("add-on %s unset %s err = %v, want ErrRejected", c.addon, c.name, err)
+		}
+	}
+	if err := Validate([]protocol.Directive{exportMW("MW_STATE_LAST", "v")}, ContextRun, "state"); err != nil {
+		t.Errorf("add-on state own namespace MW_STATE_LAST rejected: %v", err)
+	}
+}
+
 func TestContextInit(t *testing.T) {
 	dir := t.TempDir()
 	for name, d := range map[string]protocol.Directive{
