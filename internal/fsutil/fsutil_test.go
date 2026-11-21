@@ -148,3 +148,63 @@ func TestReadOwnedRegular(t *testing.T) {
 		t.Fatal("missing file accepted")
 	}
 }
+
+// TestGCStale: only regular, own, prefixed files older than the threshold go.
+// Mtimes are set with Chtimes; nothing relies on permission bits (the build
+// stage runs as root).
+func TestGCStale(t *testing.T) {
+	dir := t.TempDir()
+	touch := func(name string, age time.Duration) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := time.Now().Add(-age)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	oldX := touch("mw.x", 25*time.Hour)
+	freshY := touch("mw.y", time.Hour)
+	oldForeign := touch("other.z", 25*time.Hour)
+
+	// A symlink named mw.link pointing at an old file outside the prefix: the
+	// link is not a regular file, so neither it nor its target may be removed.
+	target := touch("target", 30*time.Hour)
+	link := filepath.Join(dir, "mw.link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	// An old directory with the prefix is left alone.
+	subdir := filepath.Join(dir, "mw.dir")
+	if err := os.Mkdir(subdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(subdir, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := GCStale(dir, "mw.", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("removed %d files, want 1", n)
+	}
+	if _, err := os.Lstat(oldX); err == nil {
+		t.Error("stale mw.x survived")
+	}
+	for _, p := range []string{freshY, oldForeign, target, link, subdir} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
+	}
+}
+
+func TestGCStaleMissingDir(t *testing.T) {
+	if n, err := GCStale(filepath.Join(t.TempDir(), "nope"), "mw.", time.Hour); err == nil || n != 0 {
+		t.Fatalf("n=%d err=%v, want 0 and an error", n, err)
+	}
+}

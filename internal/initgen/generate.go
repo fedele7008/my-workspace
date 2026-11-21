@@ -58,6 +58,10 @@ func ReadLastGood(cacheDir string, sh dialect.Shell) (LastGood, string, error) {
 	return lg, path, nil
 }
 
+// loadAddonsFn is the add-on loading seam: tests inject add-on sets and panics
+// without exec.
+var loadAddonsFn = loadAddons
+
 // Options configure Generate. Getenv and Stderr are injected so tests never
 // touch the process environment.
 type Options struct {

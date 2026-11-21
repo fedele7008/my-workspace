@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // WriteFileAtomic replaces path with data so that a concurrent reader sees
@@ -94,4 +95,10 @@ func ReadOwnedRegular(path string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
 	}
 	return data, nil
+}
+
+// GCStale is a stub until the GREEN commit.
+func GCStale(dir, prefix string, olderThan time.Duration) (int, error) {
+	_, err := os.ReadDir(dir)
+	return 0, err
 }
