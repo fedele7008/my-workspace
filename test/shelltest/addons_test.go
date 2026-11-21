@@ -366,3 +366,20 @@ func TestAddonProtocolMismatch(t *testing.T) {
 		assertJump(t, h, s, "bm")
 	})
 }
+
+// TestInitDirectives (D-21, ADDON-03): an enabled add-on shapes every new
+// shell's environment at init. The example add-on's manifest exports
+// MW_EXAMPLE_READY=1, and its functions register alongside.
+func TestInitDirectives(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
+		h := NewHome(t)
+		enableExample(h)
+		s := Start(t, h, sh, mode, StartOpts{})
+		if v, ok := s.Getenv("MW_EXAMPLE_READY"); !ok || v != "1" {
+			t.Fatalf("MW_EXAMPLE_READY = %q (set %v), want 1\ntranscript:\n%s", v, ok, s.Transcript())
+		}
+		if got := s.TypeOf("bm"); got != "function" {
+			t.Fatalf("type of bm = %q, want function\ntranscript:\n%s", got, s.Transcript())
+		}
+	})
+}

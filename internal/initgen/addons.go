@@ -8,13 +8,14 @@ import (
 	"my-workspace/internal/addon"
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
+	"my-workspace/internal/directive"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
 
 // loadedAddon is an enabled add-on that answered the manifest handshake.
-// InitDirectives is filled by the __init exchange (Plan 01-12); until then it
-// stays empty.
+// InitDirectives holds the validated init directives it contributes: the
+// manifest's own first, then the ones its __init verb returned (D-21).
 type loadedAddon struct {
 	Name, Exe      string
 	Manifest       protocol.Manifest
@@ -54,7 +55,18 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 			skip(name, "manifest handshake failed: "+err.Error())
 			continue
 		}
-		loaded = append(loaded, loadedAddon{Name: name, Exe: exe, Manifest: m})
+		la := loadedAddon{Name: name, Exe: exe, Manifest: m}
+		// A failure of either init source skips only that source's directives:
+		// the add-on's functions still register and the shell still starts (D-21).
+		if len(m.Init.Directives) > 0 {
+			if verr := directive.Validate(m.Init.Directives, directive.ContextInit, name); verr != nil {
+				warns = append(warns, diag.Warning{Source: "addons." + name,
+					Msg: "manifest init directives rejected: " + verr.Error() + "; skipped"})
+			} else {
+				la.InitDirectives = append(la.InitDirectives, m.Init.Directives...)
+			}
+		}
+		loaded = append(loaded, la)
 	}
 	return loaded, warns
 }

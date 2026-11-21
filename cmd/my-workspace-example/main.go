@@ -26,12 +26,17 @@ type exampleConfig struct {
 }
 
 func main() {
+	ready := "1"
 	os.Exit(addonsdk.Main(protocol.Manifest{
 		Protocol: protocol.Version,
 		Name:     "example",
 		Version:  version,
 		Summary:  "bookmark jumper (conformance add-on)",
 		Commands: []protocol.Command{{ID: "go", DefaultName: "bm", Summary: "jump to a bookmark"}},
+		// D-21: a static init directive, applied in every new shell.
+		Init: protocol.InitSpec{Directives: []protocol.Directive{
+			{Op: protocol.OpExport, Name: "MW_EXAMPLE_READY", Value: &ready},
+		}},
 	}, run))
 }
 
