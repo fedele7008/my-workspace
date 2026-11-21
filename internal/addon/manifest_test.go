@@ -68,6 +68,67 @@ func TestParseManifest(t *testing.T) {
 	})
 }
 
+// TestParseManifestProvides: provides entries are capability names whose part
+// before the first dot is the manifest's own name (name-prefix routing, so a
+// manifest cannot claim another add-on's capabilities); a manifest without
+// provides stays valid, with no protocol version bump.
+func TestParseManifestProvides(t *testing.T) {
+	cmds := `"commands":[{"id":"go","default_name":"bm"}]`
+	manifest := func(provides string) string {
+		return `{"protocol":1,"name":"repo","version":"1",` + cmds + `,"provides":` + provides + `}`
+	}
+	for _, tc := range []struct {
+		name, in, want string // want: substring of the error, "" for success
+	}{
+		{name: "one capability", in: manifest(`["repo.resolve"]`)},
+		{name: "several capabilities", in: manifest(`["repo.resolve","repo.list-all","repo.a.b_c"]`)},
+		{name: "empty list", in: manifest(`[]`)},
+		{name: "absent", in: `{"protocol":1,"name":"repo","version":"1",` + cmds + `}`},
+		{name: "another add-on's prefix", in: manifest(`["other.resolve"]`), want: "provides[0]"},
+		{name: "second entry has another prefix", in: manifest(`["repo.resolve","other.resolve"]`), want: "provides[1]"},
+		{name: "no dot", in: manifest(`["repo"]`), want: "provides[0]"},
+		{name: "uppercase", in: manifest(`["Repo.x"]`), want: "provides[0]"},
+		{name: "uppercase capability", in: manifest(`["repo.Resolve"]`), want: "provides[0]"},
+		{name: "empty capability", in: manifest(`["repo."]`), want: "provides[0]"},
+		{name: "empty string", in: manifest(`[""]`), want: "provides[0]"},
+		{name: "space", in: manifest(`["repo.re solve"]`), want: "provides[0]"},
+		{name: "prefix that only starts with the name", in: manifest(`["repository.resolve"]`), want: "provides[0]"},
+		{name: "duplicate", in: manifest(`["repo.resolve","repo.resolve"]`), want: "provides[1]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseManifest([]byte(tc.in), "repo")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if errors.Is(err, ErrIncompatible) {
+				t.Fatalf("a bad provides entry is not a protocol incompatibility: %v", err)
+			}
+		})
+	}
+
+	t.Run("provides are decoded", func(t *testing.T) {
+		m, err := ParseManifest([]byte(manifest(`["repo.resolve"]`)), "repo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Provides) != 1 || m.Provides[0] != "repo.resolve" {
+			t.Fatalf("Provides = %v", m.Provides)
+		}
+	})
+
+	t.Run("an empty wantName skips the name check but not the prefix rule", func(t *testing.T) {
+		if _, err := ParseManifest([]byte(manifest(`["other.resolve"]`)), ""); err == nil || !strings.Contains(err.Error(), "provides[0]") {
+			t.Fatalf("err = %v, want provides[0]", err)
+		}
+	})
+}
+
 // loggedAddon writes an add-on named x whose every invocation appends a line to
 // log, then prints out. extra is a distinguishing comment so a rewrite changes
 // the file's size.

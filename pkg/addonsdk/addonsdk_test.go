@@ -1,6 +1,7 @@
 package addonsdk
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -78,5 +79,77 @@ func TestMainWithoutInit(t *testing.T) {
 	})
 	if rc != 2 || out != "" || !strings.Contains(errOut, "unknown verb") {
 		t.Errorf("rc %d out %q err %q", rc, out, errOut)
+	}
+}
+
+// TestMainFullQuery: `__query <capability>` hands the stdin request to
+// Handlers.Query and prints its answer as one JSON value; a capability the
+// manifest does not list or a missing handler exits 2, a handler error exits 1,
+// and nothing but the answer reaches stdout.
+func TestMainFullQuery(t *testing.T) {
+	m := testManifest
+	m.Provides = []string{"t.resolve"}
+	var gotCap string
+	var gotReq json.RawMessage
+	h := Handlers{Run: noRun, Query: func(_ Context, capability string, req json.RawMessage) (any, error) {
+		gotCap, gotReq = capability, req
+		return map[string]any{"found": true, "n": 2}, nil
+	}}
+
+	rc, out, errOut := capture(t, func() int {
+		return mainArgs([]string{"__query", "t.resolve"}, m, h, strings.NewReader(`{"path":"/x"}`))
+	})
+	if rc != 0 || out != `{"found":true,"n":2}`+"\n" || errOut != "" {
+		t.Fatalf("rc %d out %q err %q", rc, out, errOut)
+	}
+	if gotCap != "t.resolve" || string(gotReq) != `{"path":"/x"}` {
+		t.Errorf("handler saw capability %q request %q", gotCap, gotReq)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		m    protocol.Manifest
+		h    Handlers
+	}{
+		{"capability not in Provides", []string{"__query", "t.other"}, m, h},
+		{"manifest without Provides", []string{"__query", "t.resolve"}, testManifest, h},
+		{"no Query handler", []string{"__query", "t.resolve"}, m, Handlers{Run: noRun}},
+		{"no capability", []string{"__query"}, m, h},
+		{"two capabilities", []string{"__query", "t.resolve", "t.resolve"}, m, h},
+	} {
+		gotCap = ""
+		rc, out, _ := capture(t, func() int { return mainArgs(tc.args, tc.m, tc.h, strings.NewReader(`{}`)) })
+		if rc != 2 || out != "" {
+			t.Errorf("%s: rc %d out %q, want rc 2 and no stdout", tc.name, rc, out)
+		}
+		if gotCap != "" {
+			t.Errorf("%s: the handler ran for %q", tc.name, gotCap)
+		}
+	}
+
+	failing := Handlers{Run: noRun, Query: func(Context, string, json.RawMessage) (any, error) { return nil, errors.New("boom") }}
+	rc, out, errOut = capture(t, func() int {
+		return mainArgs([]string{"__query", "t.resolve"}, m, failing, strings.NewReader(`{}`))
+	})
+	if rc != 1 || out != "" || !strings.Contains(errOut, "boom") {
+		t.Errorf("handler error: rc %d out %q err %q", rc, out, errOut)
+	}
+
+	unmarshalable := Handlers{Run: noRun, Query: func(Context, string, json.RawMessage) (any, error) { return make(chan int), nil }}
+	rc, out, _ = capture(t, func() int {
+		return mainArgs([]string{"__query", "t.resolve"}, m, unmarshalable, strings.NewReader(`{}`))
+	})
+	if rc != 1 || out != "" {
+		t.Errorf("unmarshalable answer: rc %d out %q, want rc 1 and no stdout", rc, out)
+	}
+
+	big := `{"p":"` + strings.Repeat("a", protocol.QueryLimit) + `"}`
+	gotCap = ""
+	rc, out, _ = capture(t, func() int {
+		return mainArgs([]string{"__query", "t.resolve"}, m, h, strings.NewReader(big))
+	})
+	if rc != 2 || out != "" || gotCap != "" {
+		t.Errorf("oversize request: rc %d out %q handler ran %q, want rc 2, no stdout, no handler call", rc, out, gotCap)
 	}
 }

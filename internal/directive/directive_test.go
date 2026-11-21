@@ -288,6 +288,9 @@ func TestValidateCoreNamesDeniedForOverlappingAddon(t *testing.T) {
 		{"directive", "MW_DIRECTIVE_FILE"}, {"directives", "MW_DIRECTIVES"},
 		{"config", "MW_CONFIG_DIR"}, {"disable", "MW_DISABLE"},
 		{"addon", "MW_ADDON_SETTINGS"},
+		// MW_QUERY_ is the add-on `query`'s own namespace and a prefix of the
+		// query depth guard: only coreNames keeps it from being cleared.
+		{"query", "MW_QUERY_DEPTH"},
 	}
 	for _, c := range cases {
 		if err := Validate([]protocol.Directive{exportMW(c.name, "v")}, ContextRun, c.addon); !errors.Is(err, ErrRejected) {
