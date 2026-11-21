@@ -504,19 +504,23 @@ func TestGenerateGCsStaleDirectiveFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	unrelated = append(unrelated, wrongMode)
-	// XDG_RUNTIME_DIR wins over TMPDIR: a stale file in TMPDIR is then left alone.
+	// The functions fall back from XDG_RUNTIME_DIR to TMPDIR, so init sweeps both:
+	// a stale directive file in either is removed, and non-matching files in
+	// either are left alone (WR-01).
 	run := filepath.Join(f.home, "run")
 	if err := os.MkdirAll(run, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f.generate(map[string]string{"XDG_RUNTIME_DIR": run})
-	for _, p := range append([]string{stale, staleAddon, fresh, foreign}, unrelated...) {
-		if _, err := os.Stat(p); err != nil {
-			t.Fatalf("XDG_RUNTIME_DIR was set, yet TMPDIR file %s was touched: %v", p, err)
-		}
+	staleRun := filepath.Join(run, "mw.Run3Stl9")
+	if err := os.WriteFile(staleRun, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	f.generate(nil)
-	for _, p := range []string{stale, staleAddon} {
+	old := time.Now().Add(-veryOld)
+	if err := os.Chtimes(staleRun, old, old); err != nil {
+		t.Fatal(err)
+	}
+	f.generate(map[string]string{"XDG_RUNTIME_DIR": run})
+	for _, p := range []string{stale, staleAddon, staleRun} {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("stale directive temp file %s survived init", p)
 		}

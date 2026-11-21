@@ -2,11 +2,14 @@ function mw --description 'my-workspace entry'
     command '/opt/mw/bin/my-workspace' $argv
 end
 function bm --description 'my-workspace: example go'
-    set -l __mw_d /tmp
-    test -n "$TMPDIR"; and set __mw_d $TMPDIR
-    test -n "$XDG_RUNTIME_DIR"; and set __mw_d $XDG_RUNTIME_DIR
-    set -l __mw_f (command mktemp $__mw_d/mw.XXXXXXXX 2>/dev/null)
-    or begin
+    set -l __mw_f
+    for __mw_d in "$XDG_RUNTIME_DIR" "$TMPDIR" /tmp
+        test -n "$__mw_d"; and test -d "$__mw_d"; and test -w "$__mw_d"; or continue
+        set __mw_f (command mktemp $__mw_d/mw.XXXXXXXX 2>/dev/null)
+        test -n "$__mw_f"; and break
+        set __mw_f
+    end
+    if test -z "$__mw_f"
         builtin printf '%s\n' 'my-workspace: bm: mktemp failed; command not run' >&2
         return 1
     end

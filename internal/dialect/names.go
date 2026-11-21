@@ -92,9 +92,9 @@ func ReservedOrBuiltin(sh Shell, name string) (kind string, ok bool) {
 // them. Each word must occur in the generated code of that shell, which
 // TestTemplateWords asserts, so the list cannot drift from the templates.
 var templateWords = map[Shell][]string{
-	Bash: {"[", "builtin", "case", "command", "esac", "export", "fi", "function", "if", "local", "return", "then", "unalias"},
-	Zsh:  {"[", "builtin", "case", "command", "emulate", "esac", "export", "fi", "function", "if", "local", "return", "then", "unalias"},
-	Fish: {"and", "begin", "builtin", "command", "contains", "end", "function", "or", "return", "set", "source", "test"},
+	Bash: {"[", "break", "builtin", "case", "command", "continue", "do", "done", "esac", "export", "fi", "for", "function", "if", "local", "return", "then", "unalias"},
+	Zsh:  {"[", "break", "builtin", "case", "command", "continue", "do", "done", "emulate", "esac", "export", "fi", "for", "function", "if", "local", "return", "then", "unalias"},
+	Fish: {"and", "break", "builtin", "command", "contains", "continue", "end", "for", "function", "if", "or", "return", "set", "source", "test"},
 }
 
 // TemplateWords returns the sorted template-internal words of sh (see

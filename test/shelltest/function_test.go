@@ -149,8 +149,41 @@ func TestFunctionTemplate(t *testing.T) {
 				assertEmptyDir(t, h.Path("tmp"))
 			})
 
-			t.Run("mktempfail", func(t *testing.T) {
+			// A stale XDG_RUNTIME_DIR (the variable survives su/sudo/ssh but the
+			// directory does not) must fall back to TMPDIR, not refuse to run (WR-01).
+			t.Run("staleXDG", func(t *testing.T) {
 				h, s := setup(t, true, "", "XDG_RUNTIME_DIR=/nonexistent-mw")
+				r := s.Run("bm go work")
+				if r.RC != 0 {
+					t.Fatalf("rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if r.PWD != h.Path("work") {
+					t.Errorf("PWD = %q, want %q", r.PWD, h.Path("work"))
+				}
+				assertEmptyDir(t, h.Path("tmp"))
+			})
+
+			// Both XDG_RUNTIME_DIR and TMPDIR unusable: the function falls back to /tmp.
+			t.Run("staleXDGAndTMPDIR", func(t *testing.T) {
+				h, s := setup(t, true, "", "XDG_RUNTIME_DIR=/nonexistent-mw", "TMPDIR=/nonexistent-mw2")
+				r := s.Run("bm go work")
+				if r.RC != 0 {
+					t.Fatalf("rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if r.PWD != h.Path("work") {
+					t.Errorf("PWD = %q, want %q", r.PWD, h.Path("work"))
+				}
+			})
+
+			// Only when every candidate fails (mktemp itself broken) is the command
+			// refused, with a message naming the function.
+			t.Run("mktempfail", func(t *testing.T) {
+				h := NewHome(t)
+				h.WriteFile("failbin/mktemp", "#!/bin/sh\nexit 1\n")
+				if err := os.Chmod(h.Path("failbin/mktemp"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				h, s := setup(t, true, "", "PATH="+h.Path("failbin")+":/opt/mw/bin:/usr/local/bin:/usr/bin:/bin")
 				r := s.Run("bm go work")
 				if r.RC != 1 {
 					t.Fatalf("rc = %d, want 1\ntranscript:\n%s", r.RC, s.Transcript())

@@ -6,11 +6,17 @@ function {{.Name}} { \command {{.CorePath}} "$@"; }
 \builtin unalias -- {{.Name}} 2>/dev/null || :
 function {{.Name}} {
   emulate -L zsh
-  local __mw_f __mw_rc
-  __mw_f="$(\command mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/mw.XXXXXXXX" 2>/dev/null)" || {
+  local __mw_f __mw_rc __mw_d
+  __mw_f=
+  for __mw_d in "${XDG_RUNTIME_DIR-}" "${TMPDIR-}" /tmp; do
+    [ -n "$__mw_d" ] && [ -d "$__mw_d" ] && [ -w "$__mw_d" ] || continue
+    __mw_f="$(\command mktemp "$__mw_d/mw.XXXXXXXX" 2>/dev/null)" && [ -n "$__mw_f" ] && break
+    __mw_f=
+  done
+  if [ -z "$__mw_f" ]; then
     \builtin printf '%s\n' 'my-workspace: {{.Name}}: mktemp failed; command not run' >&2
     return 1
-  }
+  fi
   MW_DIRECTIVE_FILE="$__mw_f" MW_SHELL=zsh {{.CorePath}} run {{.Addon}} {{.CommandID}} -- "$@" && __mw_rc=0 || __mw_rc=$?
   if [ -s "$__mw_f" ]; then \builtin . "$__mw_f"; fi
   \command rm -f -- "$__mw_f"

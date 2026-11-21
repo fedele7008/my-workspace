@@ -183,20 +183,32 @@ const tempGCAge = 7 * 24 * time.Hour
 // file such as mw.log or mw.sock is never deleted.
 var directiveTempName = regexp.MustCompile(`^mw\.([A-Za-z0-9]{8}|addon\.[0-9]+)$`)
 
-// gcDirectiveTemp removes the user's own stale directive temp files from the directory the
-// generated functions put their directive files in: XDG_RUNTIME_DIR when
-// non-empty, else TMPDIR, else /tmp (the rule of all three function templates).
-// Best effort and silent: a failure here must never reach the shell.
+// directiveTempDirs lists the directories the generated functions try, in
+// order, for their directive temp file: XDG_RUNTIME_DIR, TMPDIR, then /tmp (the
+// rule of all three function templates). Empty and duplicate entries are
+// dropped.
+func directiveTempDirs(getenv func(string) string) []string {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, d := range []string{getenv("XDG_RUNTIME_DIR"), getenv("TMPDIR"), "/tmp"} {
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		dirs = append(dirs, d)
+	}
+	return dirs
+}
+
+// gcDirectiveTemp removes the user's own stale directive temp files from every
+// directory the generated functions may have put them in (see
+// directiveTempDirs). Best effort and silent: a failure here must never reach
+// the shell.
 func gcDirectiveTemp(getenv func(string) string) {
 	defer func() { _ = recover() }()
-	dir := getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = getenv("TMPDIR")
+	for _, dir := range directiveTempDirs(getenv) {
+		_, _ = fsutil.GCStaleMatching(dir, directiveTempName, 0o600, tempGCAge)
 	}
-	if dir == "" {
-		dir = "/tmp"
-	}
-	_, _ = fsutil.GCStaleMatching(dir, directiveTempName, 0o600, tempGCAge)
 }
 
 func (o Options) generate(ws *warnSet) []byte {

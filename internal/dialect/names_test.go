@@ -43,9 +43,9 @@ func generatedText(t *testing.T, sh Shell) string {
 // without are all in it.
 func TestTemplateWords(t *testing.T) {
 	required := map[Shell][]string{
-		Bash: {"[", "builtin", "command", "export", "function", "if", "return"},
-		Zsh:  {"[", "builtin", "command", "emulate", "export", "function", "local", "return"},
-		Fish: {"begin", "builtin", "command", "contains", "end", "function", "return", "set", "source", "test"},
+		Bash: {"[", "break", "builtin", "command", "continue", "export", "for", "function", "if", "return"},
+		Zsh:  {"[", "break", "builtin", "command", "continue", "emulate", "export", "for", "function", "local", "return"},
+		Fish: {"break", "builtin", "command", "contains", "continue", "end", "for", "function", "if", "return", "set", "source", "test"},
 	}
 	for _, sh := range allShells {
 		t.Run(string(sh), func(t *testing.T) {
