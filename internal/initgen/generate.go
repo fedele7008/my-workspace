@@ -11,6 +11,7 @@ import (
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
 	"my-workspace/internal/dialect"
+	"my-workspace/internal/directive"
 	"my-workspace/internal/paths"
 )
 
@@ -50,15 +51,50 @@ func Generate(o Options) []byte {
 		}
 	}
 
-	entry, rerr := o.Shell.RenderEntry(o.CorePath, cfg.Core.EntryName)
-	if rerr != nil {
-		warns = append(warns, diag.Warning{
-			Source: "config.yaml",
-			Path:   "core.entry_name",
-			Msg:    fmt.Sprintf("invalid name %q; entry function not defined", cfg.Core.EntryName),
-		})
-	} else {
-		script.WriteString(entry)
+	// Without a usable HOME there are no dirs and so no add-ons to load.
+	var addons []loadedAddon
+	if err == nil {
+		var aw []diag.Warning
+		addons, aw = loadAddons(cfg, dirs, o)
+		warns = append(warns, aw...)
+	}
+	specs, entryName, nw := resolveNames(cfg, addons, o.Shell)
+	warns = append(warns, nw...)
+
+	if entryName != "" {
+		entry, rerr := o.Shell.RenderEntry(o.CorePath, entryName)
+		if rerr != nil {
+			warns = append(warns, diag.Warning{
+				Source: "config.yaml",
+				Path:   "core.entry_name",
+				Msg:    fmt.Sprintf("cannot render entry function %q: %v", entryName, rerr),
+			})
+		} else {
+			script.WriteString(entry)
+		}
+	}
+	for _, spec := range specs {
+		fn, ferr := o.Shell.RenderFunction(o.CorePath, spec)
+		if ferr != nil {
+			warns = append(warns, diag.Warning{
+				Source: "addons." + spec.Addon,
+				Path:   "commands." + spec.CommandID,
+				Msg:    fmt.Sprintf("cannot render function %q: %v; function skipped", spec.Name, ferr),
+			})
+			continue
+		}
+		script.WriteString(fn)
+	}
+	for _, a := range addons {
+		text, derr := directive.RenderAll(o.Shell, a.InitDirectives, directive.ContextInit, o.Getenv)
+		if derr != nil {
+			warns = append(warns, diag.Warning{
+				Source: "addons." + a.Name,
+				Msg:    fmt.Sprintf("init directives rejected: %v; init directives skipped", derr),
+			})
+			continue
+		}
+		script.WriteString(text)
 	}
 
 	if o.Stderr != nil {

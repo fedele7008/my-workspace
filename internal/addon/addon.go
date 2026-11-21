@@ -1,13 +1,25 @@
-// Package addon locates add-on executables. It never executes anything.
+// Package addon locates add-on executables (Resolve) and performs the manifest
+// handshake (Handshake). Resolve never executes anything.
 package addon
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
 )
+
+// ManifestLimit caps how many bytes of a manifest the core reads (T-01-04).
+const ManifestLimit = 64 << 10
 
 // Prefix is the file name prefix of every add-on executable.
 const Prefix = "my-workspace-"
@@ -41,4 +53,52 @@ func Resolve(name string, dirs paths.Dirs, pathEnv string) (string, error) {
 		return p, nil
 	}
 	return "", fmt.Errorf("add-on executable %s not found", file)
+}
+
+// Handshake runs `<exe> __manifest` directly (no shell) with the given
+// environment, no stdin, stdout capped at ManifestLimit and a deadline of
+// timeout (T-01-04, D-12). It decodes the manifest and rejects a protocol
+// version the core does not support. The add-on's stderr is discarded: init
+// output belongs to the user's shell, and a human-facing add-on message there
+// would be noise on every shell start.
+func Handshake(exe string, env []string, timeout time.Duration) (protocol.Manifest, error) {
+	var m protocol.Manifest
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, protocol.VerbManifest)
+	cmd.Env = env
+	cmd.Stdin = nil
+	// A grandchild that inherited the pipe must not keep Wait blocked past the
+	// deadline.
+	cmd.WaitDelay = 200 * time.Millisecond
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return m, fmt.Errorf("stdout pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return m, fmt.Errorf("start: %w", err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(out, ManifestLimit+1))
+	over := len(data) > ManifestLimit
+	if over {
+		cancel() // stop a flooding add-on instead of draining it
+	}
+	waitErr := cmd.Wait()
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return m, fmt.Errorf("timed out after %s", timeout)
+	case over:
+		return m, fmt.Errorf("manifest larger than %d KiB", ManifestLimit>>10)
+	case readErr != nil:
+		return m, fmt.Errorf("read manifest: %w", readErr)
+	case waitErr != nil:
+		return m, fmt.Errorf("%v", waitErr)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return protocol.Manifest{}, fmt.Errorf("manifest is not valid JSON: %w", err)
+	}
+	if !slices.Contains(protocol.Supported, m.Protocol) {
+		return protocol.Manifest{}, fmt.Errorf("unsupported protocol %d (supported: %v)", m.Protocol, protocol.Supported)
+	}
+	return m, nil
 }

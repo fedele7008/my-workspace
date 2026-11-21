@@ -10,13 +10,16 @@ import (
 )
 
 // TestSkeleton starts the walking skeleton in every shell: a live shell whose rc
-// holds only the documented init line has the entry function, and the core
-// answers through it. There is no config.yaml, so the built-in defaults apply.
+// holds only the documented init line has the entry function and, with the
+// example add-on enabled in config.yaml, the add-on function bm, and `bm go work`
+// changes the live shell's directory and environment through the real core and
+// add-on.
 func TestSkeleton(t *testing.T) {
 	for _, sh := range []Shell{Bash, Zsh, Fish} {
 		t.Run(string(sh), func(t *testing.T) {
 			RequireContainer(t)
 			h := NewHome(t)
+			enableExample(h)
 			s := Start(t, h, sh, Interactive, StartOpts{})
 
 			if got := s.TypeOf("mw"); got != "function" {
@@ -29,7 +32,27 @@ func TestSkeleton(t *testing.T) {
 			if !strings.Contains(s.Transcript(), "my-workspace ") {
 				t.Fatalf("transcript lacks the version line:\n%s", s.Transcript())
 			}
+			assertJump(t, h, s, "bm")
 		})
+	}
+}
+
+// assertJump checks that `<fn> go work` returns 0, lands the live shell in the
+// bookmark directory and exports MW_EXAMPLE_LAST=work.
+func assertJump(t *testing.T, h *Home, s *Session, fn string) {
+	t.Helper()
+	if got := s.TypeOf(fn); got != "function" {
+		t.Fatalf("type of %s = %q, want function\ntranscript:\n%s", fn, got, s.Transcript())
+	}
+	r := s.Run(fn + " go work")
+	if r.RC != 0 {
+		t.Fatalf("%s go work rc = %d\ntranscript:\n%s", fn, r.RC, s.Transcript())
+	}
+	if want := h.Path("work"); r.PWD != want {
+		t.Fatalf("PWD after %s go work = %q, want %q\ntranscript:\n%s", fn, r.PWD, want, s.Transcript())
+	}
+	if v, ok := s.Getenv("MW_EXAMPLE_LAST"); !ok || v != "work" {
+		t.Fatalf("MW_EXAMPLE_LAST = %q (set %v), want work\ntranscript:\n%s", v, ok, s.Transcript())
 	}
 }
 
