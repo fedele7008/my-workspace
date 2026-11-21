@@ -1,0 +1,329 @@
+package addon
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"my-workspace/internal/paths"
+)
+
+const okManifest = `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}]}`
+
+func TestParseManifest(t *testing.T) {
+	cmds := `"commands":[{"id":"go","default_name":"bm"}]`
+	for _, tc := range []struct {
+		name, in, want string // want: substring of the error, "" for success
+		incompatible   bool
+	}{
+		{name: "valid", in: okManifest},
+		{name: "unknown top-level field is ignored", in: `{"protocol":1,"name":"example","version":"1",` + cmds + `,"future_thing":{"a":[1,2]}}`},
+		{name: "unknown command field is ignored", in: `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm","tty":true}]}`},
+		{name: "wraps parse", in: `{"protocol":1,"name":"example","version":"1",` + cmds + `,"wraps":[{"command":"kubectl"}]}`},
+		{name: "wraps command with a space", in: `{"protocol":1,"name":"example","version":"1",` + cmds + `,"wraps":[{"command":"a b"}]}`, want: "wraps[0].command"},
+		{name: "wraps command with a slash", in: `{"protocol":1,"name":"example","version":"1",` + cmds + `,"wraps":[{"command":"../x"}]}`, want: "wraps[0].command"},
+		{name: "wraps duplicate", in: `{"protocol":1,"name":"example","version":"1",` + cmds + `,"wraps":[{"command":"rbt"},{"command":"rbt"}]}`, want: "duplicate"},
+		{name: "not json", in: `not json`, want: "not valid JSON"},
+		{name: "trailing garbage", in: okManifest + ` trailing`, want: "not valid JSON"},
+		{name: "protocol 2", in: `{"protocol":2,"name":"example","version":"1",` + cmds + `}`, want: "protocol 2 not supported (core supports 1)", incompatible: true},
+		{name: "protocol missing", in: `{"name":"example","version":"1",` + cmds + `}`, want: "protocol", incompatible: true},
+		{name: "protocol is a string", in: `{"protocol":"1","name":"example","version":"1",` + cmds + `}`, want: "protocol", incompatible: true},
+		{name: "name mismatch", in: `{"protocol":1,"name":"other","version":"1",` + cmds + `}`, want: `"other"`},
+		{name: "no commands", in: `{"protocol":1,"name":"example","version":"1","commands":[]}`, want: "commands"},
+		{name: "duplicate command ids", in: `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"a"},{"id":"go","default_name":"b"}]}`, want: "duplicate"},
+		{name: "invalid command id", in: `{"protocol":1,"name":"example","version":"1","commands":[{"id":"Bad Id","default_name":"a"}]}`, want: "commands[0].id"},
+		{name: "empty default name", in: `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":""}]}`, want: "commands[0].default_name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := ParseManifest([]byte(tc.in), "example")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if m.Name != "example" || len(m.Commands) != 1 {
+					t.Fatalf("manifest = %+v", m)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if got := errors.Is(err, ErrIncompatible); got != tc.incompatible {
+				t.Fatalf("errors.Is(err, ErrIncompatible) = %v, want %v (err: %v)", got, tc.incompatible, err)
+			}
+		})
+	}
+
+	t.Run("wraps are decoded and registered nowhere", func(t *testing.T) {
+		m, err := ParseManifest([]byte(`{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}],"wraps":[{"command":"kubectl"}]}`), "example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Wraps) != 1 || m.Wraps[0].Command != "kubectl" || len(m.Commands) != 1 {
+			t.Fatalf("manifest = %+v", m)
+		}
+	})
+}
+
+// loggedAddon writes an add-on named x whose every invocation appends a line to
+// log, then prints out. extra is a distinguishing comment so a rewrite changes
+// the file's size.
+func loggedAddon(t *testing.T, dir, log, out, extra string) string {
+	t.Helper()
+	p := filepath.Join(dir, "my-workspace-x")
+	body := "#!/bin/sh\n# " + extra + "\necho called >> '" + log + "'\n" + out + "\n"
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func logLines(t *testing.T, log string) int {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "\n")
+}
+
+func printfManifest(json string) string { return "printf '%s\\n' '" + json + "'" }
+
+const xManifest = `{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}]}`
+
+func TestLoadManifest(t *testing.T) {
+	const to = 2 * time.Second
+
+	t.Run("cache hit executes nothing, a replaced executable invalidates it", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		bin, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+		exe := loggedAddon(t, bin, log, printfManifest(xManifest), "v1")
+
+		m, err := LoadManifest("x", exe, dirs, baseEnv, to)
+		if err != nil || m.Name != "x" {
+			t.Fatalf("first load: %+v, %v", m, err)
+		}
+		if n := logLines(t, log); n != 1 {
+			t.Fatalf("after the first call the add-on ran %d times, want 1", n)
+		}
+		cache := filepath.Join(dirs.Cache, "manifests", "x.json")
+		fi, err := os.Stat(cache)
+		if err != nil {
+			t.Fatalf("no cache file: %v", err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("cache file mode = %o, want 600", fi.Mode().Perm())
+		}
+		if di, err := os.Stat(filepath.Dir(cache)); err != nil || di.Mode().Perm() != 0o700 {
+			t.Errorf("cache dir mode = %v (err %v), want 700", di, err)
+		}
+
+		m2, err := LoadManifest("x", exe, dirs, baseEnv, to)
+		if err != nil || m2.Name != "x" || len(m2.Commands) != 1 || m2.Commands[0].DefaultName != "xa" {
+			t.Fatalf("second load: %+v, %v", m2, err)
+		}
+		if n := logLines(t, log); n != 1 {
+			t.Fatalf("a cache hit ran the add-on: %d invocations, want 1", n)
+		}
+
+		loggedAddon(t, bin, log, printfManifest(xManifest), "v2 with different content")
+		if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err != nil {
+			t.Fatalf("load after rewrite: %v", err)
+		}
+		if n := logLines(t, log); n != 2 {
+			t.Fatalf("after replacing the executable the add-on ran %d times, want 2", n)
+		}
+	})
+
+	t.Run("same add-on name at another path is a miss", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		a := loggedAddon(t, t.TempDir(), log, printfManifest(xManifest), "same")
+		b := loggedAddon(t, t.TempDir(), log, printfManifest(xManifest), "same")
+		for _, exe := range []string{a, b} {
+			if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := logLines(t, log); n != 2 {
+			t.Fatalf("ran %d times, want 2 (the key includes the absolute path)", n)
+		}
+	})
+
+	t.Run("a deterministic failure is cached", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		v2 := `{"protocol":2,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}]}`
+		exe := loggedAddon(t, t.TempDir(), log, printfManifest(v2), "p2")
+
+		_, err1 := LoadManifest("x", exe, dirs, baseEnv, to)
+		if err1 == nil || !errors.Is(err1, ErrIncompatible) || !strings.Contains(err1.Error(), "protocol 2 not supported") {
+			t.Fatalf("first err = %v", err1)
+		}
+		_, err2 := LoadManifest("x", exe, dirs, baseEnv, to)
+		if err2 == nil || !errors.Is(err2, ErrIncompatible) || !strings.Contains(err2.Error(), "protocol 2 not supported") || !strings.Contains(err2.Error(), "(cached)") {
+			t.Fatalf("second err = %v, want the same error marked (cached)", err2)
+		}
+		if n := logLines(t, log); n != 1 {
+			t.Fatalf("the add-on ran %d times, want 1", n)
+		}
+	})
+
+	t.Run("a name mismatch is cached", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		other := `{"protocol":1,"name":"y","version":"1","commands":[{"id":"a","default_name":"xa"}]}`
+		exe := loggedAddon(t, t.TempDir(), log, printfManifest(other), "name")
+		for i := 0; i < 2; i++ {
+			if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err == nil || !strings.Contains(err.Error(), `"y"`) {
+				t.Fatalf("load %d: err = %v", i, err)
+			}
+		}
+		if n := logLines(t, log); n != 1 {
+			t.Fatalf("the add-on ran %d times, want 1", n)
+		}
+	})
+
+	t.Run("a timeout is not cached", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		exe := loggedAddon(t, t.TempDir(), log, "sleep 5", "slow")
+		for i := 0; i < 2; i++ {
+			if _, err := LoadManifest("x", exe, dirs, baseEnv, 200*time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
+				t.Fatalf("load %d: err = %v", i, err)
+			}
+		}
+		if n := logLines(t, log); n != 2 {
+			t.Fatalf("the add-on ran %d times, want 2 (timeouts are retried)", n)
+		}
+		if _, err := os.Stat(filepath.Join(dirs.Cache, "manifests", "x.json")); err == nil {
+			t.Fatalf("a timeout left a cache entry")
+		}
+	})
+
+	t.Run("an exec failure is not cached", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		exe := loggedAddon(t, t.TempDir(), log, "exit 3", "bad exit")
+		for i := 0; i < 2; i++ {
+			if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err == nil || !strings.Contains(err.Error(), "exit status 3") {
+				t.Fatalf("load %d: err = %v", i, err)
+			}
+		}
+		if n := logLines(t, log); n != 2 {
+			t.Fatalf("the add-on ran %d times, want 2", n)
+		}
+	})
+
+	t.Run("an oversize manifest is a cached deterministic failure", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		exe := loggedAddon(t, t.TempDir(), log, "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "big")
+		for i := 0; i < 2; i++ {
+			if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err == nil || !strings.Contains(err.Error(), "larger than 64 KiB") {
+				t.Fatalf("load %d: err = %v", i, err)
+			}
+		}
+		if n := logLines(t, log); n != 1 {
+			t.Fatalf("the add-on ran %d times, want 1", n)
+		}
+	})
+
+	t.Run("a corrupt cache file is a miss and is replaced", func(t *testing.T) {
+		dirs := paths.Dirs{Cache: t.TempDir()}
+		log := filepath.Join(t.TempDir(), "log")
+		exe := loggedAddon(t, t.TempDir(), log, printfManifest(xManifest), "corrupt")
+		if err := os.MkdirAll(filepath.Join(dirs.Cache, "manifests"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dirs.Cache, "manifests", "x.json"), []byte("{garbage"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest("x", exe, dirs, baseEnv, to); err != nil {
+			t.Fatal(err)
+		}
+		if n := logLines(t, log); n != 1 {
+			t.Fatalf("the add-on ran %d times, want 1 (the corrupt entry should have been replaced)", n)
+		}
+	})
+
+	t.Run("a cache directory that cannot be written does not fail the load", func(t *testing.T) {
+		blocker := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dirs := paths.Dirs{Cache: filepath.Join(blocker, "cache")} // a path below a regular file
+		log := filepath.Join(t.TempDir(), "log")
+		exe := loggedAddon(t, t.TempDir(), log, printfManifest(xManifest), "nocache")
+		if m, err := LoadManifest("x", exe, dirs, baseEnv, to); err != nil || m.Name != "x" {
+			t.Fatalf("load: %+v, %v", m, err)
+		}
+	})
+}
+
+func TestDiscover(t *testing.T) {
+	root := t.TempDir()
+	log := filepath.Join(root, "executed")
+	mk := func(dir, name string, mode os.FileMode) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho ran >> '"+log+"'\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	addonDir, pathDir, cwd := filepath.Join(root, "addons"), filepath.Join(root, "path"), filepath.Join(root, "cwd")
+	aAddon := mk(addonDir, "my-workspace-a", 0o755)
+	mk(addonDir, "my-workspace-b", 0o644)   // not executable
+	mk(addonDir, "my-workspace-Bad", 0o755) // not a valid add-on name
+	mk(addonDir, "my-workspace-", 0o755)    // empty name
+	mk(addonDir, "other", 0o755)            // no prefix
+	mk(addonDir, "xmy-workspace-z", 0o755)  // prefix not at the start
+	mk(pathDir, "my-workspace-a", 0o755)    // loses to the add-on dir
+	cPath := mk(pathDir, "my-workspace-c", 0o755)
+	mk(cwd, "my-workspace-dotty", 0o755) // reachable only through a relative PATH element
+	if err := os.MkdirAll(filepath.Join(addonDir, "my-workspace-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+
+	pathEnv := strings.Join([]string{".", "", "relative/dir", pathDir}, string(os.PathListSeparator))
+	got := Discover(paths.Dirs{Addon: addonDir}, pathEnv)
+	want := []Found{{Name: "a", Path: aAddon}, {Name: "c", Path: cPath}}
+	if len(got) != len(want) {
+		t.Fatalf("Discover = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Discover[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Fatalf("Discover executed something:\n%s", readAll(t, log))
+	}
+
+	if got := Discover(paths.Dirs{Addon: filepath.Join(root, "missing")}, ""); len(got) != 0 {
+		t.Fatalf("Discover over missing dirs = %+v, want none", got)
+	}
+}
+
+func readAll(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

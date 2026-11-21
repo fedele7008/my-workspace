@@ -77,3 +77,9 @@ func Handshake(exe string, env []string, timeout time.Duration) (protocol.Manife
 	}
 	return m, nil
 }
+
+// Found is an add-on executable seen on disk, whether or not config enables it.
+type Found struct{ Name, Path string }
+
+// Discover is a RED-phase stub.
+func Discover(dirs paths.Dirs, pathEnv string) []Found { return nil }
