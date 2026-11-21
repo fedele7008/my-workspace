@@ -18,9 +18,110 @@ stderr 'registered [0-9]+ new clone\(s\)'
 grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2' xdg/config/my-workspace/repo.yaml
 grep 'parent: ~/work/prod\n    dir: "7\.10"\n(    [^\n]+\n)*    ref: release/7\.10' xdg/config/my-workspace/repo.yaml
 
+# D-19 refs per clone, read with git plumbing only. A detached HEAD at a tag is a
+# tag; a detached HEAD at a commit no tag points to is the first 12 hex digits; a
+# branch that shares its name with a tag is stored as `dup`, never `heads/dup`.
+grep 'dir: tagged\n(    [^\n]+\n)*    ref: v7\.2\.1\n    ref_type: tag' xdg/config/my-workspace/repo.yaml
+grep 'version: 7\.2\.1' xdg/config/my-workspace/repo.yaml
+grep 'dir: detached\n(    [^\n]+\n)*    ref: [0-9a-f]{12}\n    ref_type: commit' xdg/config/my-workspace/repo.yaml
+grep 'dir: dupclone\n(    [^\n]+\n)*    ref: dup\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+! grep 'heads/dup' xdg/config/my-workspace/repo.yaml
+! stderr 'heads/dup'
+
+# D-17: the project is the remote's last path segment; without an origin it is the
+# directory name, and the remote stays empty.
+grep 'dir: prod-7\.2\n(    [^\n]+\n)*    project: prod\n' xdg/config/my-workspace/repo.yaml
+grep 'project: noremote' xdg/config/my-workspace/repo.yaml
+
+# What the walk must not report: a repository inside a clone, a hidden directory,
+# and a clone deeper than the default depth 2 (deep/a/b is at depth 3).
+! grep inner xdg/config/my-workspace/repo.yaml
+! stderr inner
+! grep hidden xdg/config/my-workspace/repo.yaml
+! grep 'dir: x$' xdg/config/my-workspace/repo.yaml
+! grep 'dir: b$' xdg/config/my-workspace/repo.yaml
+! stderr 'deep'
+
+# T-02-31: no command that can run repository-controlled code ran. fsmon carries a
+# core.fsmonitor script that creates FSMON_RAN; it is registered, never executed.
+grep 'dir: fsmon' xdg/config/my-workspace/repo.yaml
+! exists home/work/FSMON_RAN
+
+# REPO-04 idempotency: every clone is now `registered`, nothing is added, and
+# repo.yaml stays byte-identical.
+cp xdg/config/my-workspace/repo.yaml repo.before
+exec my-workspace run repo repo -- scan $WORK/home/work --yes
+stderr '^ +registered +prod +7\.2 +release/7\.2 '
+! stderr '^ +new '
+stderr 'registered 0 new clone\(s\)'
+cmp xdg/config/my-workspace/repo.yaml repo.before
+! exists home/work/FSMON_RAN
+
+# --depth 3 reaches deep/a/b, and only then.
+exec my-workspace run repo repo -- scan $WORK/home/work --depth 3 --yes
+stderr 'registered 1 new clone\(s\)'
+grep 'parent: ~/work/deep/a\n    dir: b\n' xdg/config/my-workspace/repo.yaml
+! exists home/work/FSMON_RAN
+! exec my-workspace run repo repo -- scan $WORK/home/work --depth 0
+stderr '--depth must be at least 1'
+
+# D-21 without --yes (and without a terminal): the table and the hint, nothing is
+# registered, exit 0. `repo scan` without a directory scans settings.work_root.
+env XDG_CONFIG_HOME=$WORK/xdg2/config
+exec my-workspace run repo repo -- scan
+stderr '7 new clone\(s\); run again with --yes to register them'
+stderr '^ +new +prod +7\.10 +release/7\.10 +branch +~/work/prod/7\.10 '
+! exists xdg2/config/my-workspace/repo.yaml
+! exists home/work/FSMON_RAN
+
+# A custom work_root is the default directory (here only ~/work/prod, depth 1).
+env XDG_CONFIG_HOME=$WORK/xdg3/config
+exec my-workspace run repo repo -- scan --yes
+stderr 'registered 1 new clone\(s\)'
+grep 'dir: "7\.10"' xdg3/config/my-workspace/repo.yaml
+! grep 'prod-7' xdg3/config/my-workspace/repo.yaml
+env XDG_CONFIG_HOME=$WORK/xdg/config
+
+# A clone git refuses to read is listed as skipped with git's first line, and the
+# scan goes on with the others.
+mkdir home/skiproot/bad/.git
+exec git init -q home/skiproot/good
+exec my-workspace run repo repo -- scan $WORK/home/skiproot --yes
+stderr '^ +skipped: fatal: not a git repository'
+stderr 'registered 1 new clone\(s\)'
+grep 'dir: good' xdg/config/my-workspace/repo.yaml
+! grep 'dir: bad' xdg/config/my-workspace/repo.yaml
+
+# T-02-32: a remote with a password is warned about and masked, never echoed.
+exec git init -q home/pwroot/pw
+exec git -C home/pwroot/pw remote add origin https://dev:hunter2@example.invalid/team/pw.git
+exec my-workspace run repo repo -- scan $WORK/home/pwroot --yes
+stderr 'warning: the remote of pw contains a password'
+stderr 'dev:\*\*\*@example\.invalid'
+! stderr hunter2
+! stdout hunter2
+grep 'project: pw' xdg/config/my-workspace/repo.yaml
+
+# The trap is armed: the hook really runs when git reads the worktree, so the
+# absence of FSMON_RAN above is meaningful.
+exec git -C home/work/fsmon status
+exists home/work/FSMON_RAN
+
 -- df1 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
   repo:
     enabled: true
+-- xdg2/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg3/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      work_root: ~/work/prod
