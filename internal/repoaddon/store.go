@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"my-workspace/internal/fsutil"
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/yamlio"
 )
 
@@ -282,7 +283,7 @@ func (s *Store) checkUnique(p Profile, es []entry, skip int) error {
 			return &registeredError{path: id, name: e.p.Name()}
 		}
 		if p.Alias != "" && e.p.Alias == p.Alias {
-			return fmt.Errorf("alias %q is already used by %s", p.Alias, CollapseHome(s.identity(e.p), s.Home))
+			return fmt.Errorf("alias %q is already used by %s", p.Alias, matcher.Sanitize(CollapseHome(s.identity(e.p), s.Home)))
 		}
 	}
 	return nil
@@ -291,7 +292,7 @@ func (s *Store) checkUnique(p Profile, es []entry, skip int) error {
 type registeredError struct{ path, name string }
 
 func (e *registeredError) Error() string {
-	return fmt.Sprintf("%s is already registered as %s", e.path, e.name)
+	return fmt.Sprintf("%s is already registered as %s", matcher.Sanitize(e.path), matcher.Sanitize(e.name))
 }
 
 // profileNode builds a new entry node, keys in the documented order.

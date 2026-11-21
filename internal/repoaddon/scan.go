@@ -62,7 +62,7 @@ func walkClones(root string, depth int) ([]string, []string) {
 	walk = func(dir string, level int) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			warns = append(warns, fmt.Sprintf("cannot read %s: %v", dir, err))
+			warns = append(warns, matcher.Sanitize(fmt.Sprintf("cannot read %s: %v", dir, err)))
 			return
 		}
 		for _, e := range entries {
@@ -234,7 +234,7 @@ func runScan(a *App, args []string) int {
 		fresh = append(fresh, r.profileOf(a.Home))
 		freshRows = append(freshRows, r)
 		if HasPassword(r.Remote) {
-			fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", filepath.Base(r.Path))
+			fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(filepath.Base(r.Path)))
 		}
 	}
 	WriteTable(a.Stderr, scanHeader, cells, nil)

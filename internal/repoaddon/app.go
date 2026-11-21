@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 )
 
@@ -106,7 +107,7 @@ func printUsage(w io.Writer) {
 func (a *App) load() ([]Profile, error) {
 	ps, warns, err := a.Store.Load()
 	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "repo: %s\n", w)
+		fmt.Fprintf(a.Stderr, "repo: %s\n", matcher.Sanitize(w))
 	}
 	return ps, err
 }

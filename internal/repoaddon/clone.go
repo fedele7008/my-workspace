@@ -10,6 +10,8 @@ import (
 	"syscall"
 
 	"github.com/spf13/pflag"
+
+	"my-workspace/internal/matcher"
 )
 
 func init() {
@@ -139,7 +141,7 @@ func (a *App) clone(args []string) int {
 		}
 		for _, p := range ps {
 			if p.Alias == *alias {
-				fmt.Fprintf(a.Stderr, "repo: alias %q is already used by %s; nothing was cloned\n", *alias, CollapseHome(p.Path(a.Home), a.Home))
+				fmt.Fprintf(a.Stderr, "repo: alias %q is already used by %s; nothing was cloned\n", *alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
 				return 1
 			}
 		}

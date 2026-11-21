@@ -127,10 +127,10 @@ func TestWalkWarningHasNoControlBytes(t *testing.T) {
 }
 
 func TestSettingsWarningsHaveNoControlBytes(t *testing.T) {
-	ctx := addonsdk.Context{Settings: []byte(`{"dir_template": "{\u001b]0;PWNED\u0007\u001b[31m}"}`)}
+	ctx := addonsdk.Context{Settings: []byte(`{"dir_template": "{\u001b]0;PWNED\u0007\u001b[31m}", "\u001b]0;PWNED\u0007evil": 1}`)}
 	_, warns := LoadSettings(ctx, t.TempDir())
-	if len(warns) == 0 {
-		t.Fatal("want a warning for the unknown placeholder")
+	if len(warns) < 2 {
+		t.Fatal("want warnings for the unknown placeholder and the unknown key")
 	}
 	for _, w := range warns {
 		assertClean(t, "settings warning", w)

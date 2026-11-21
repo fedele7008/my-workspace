@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 )
 
@@ -82,6 +83,11 @@ func LoadSettings(ctx addonsdk.Context, home string) (Settings, []string) {
 		} else {
 			s.VersionRegex = re
 		}
+	}
+	// Warnings quote config.yaml text (unknown keys, placeholders); they are
+	// printed to a terminal, so no control character may survive (T-02-13).
+	for i, w := range warns {
+		warns[i] = matcher.Sanitize(w)
 	}
 	return s, warns
 }
