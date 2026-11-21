@@ -1,6 +1,10 @@
 package shelltest
 
 import (
+	"debug/elf"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -25,4 +29,60 @@ func TestSkeleton(t *testing.T) {
 			t.Fatalf("transcript lacks the version line:\n%s", s.Transcript())
 		}
 	})
+}
+
+// TestStaticBinaries proves every binary the build stage ships is statically
+// linked: no PT_INTERP program header and no DT_NEEDED entry. That is the
+// lane-side proof that CGO_ENABLED=0 reached every go build and go test -c, so
+// the same binaries also run on the older-glibc lanes.
+func TestStaticBinaries(t *testing.T) {
+	RequireContainer(t)
+	var found []string
+	for _, dir := range []string{"/opt/mw/bin", "/opt/mw/addons"} {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if os.IsNotExist(err) && path == dir {
+					return filepath.SkipDir
+				}
+				return err
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			found = append(found, path)
+			f, err := elf.Open(path)
+			if err != nil {
+				t.Errorf("%s: not an ELF binary: %v", path, err)
+				return nil
+			}
+			defer f.Close()
+			for _, p := range f.Progs {
+				if p.Type == elf.PT_INTERP {
+					t.Errorf("%s: dynamically linked (PT_INTERP program header present)", path)
+				}
+			}
+			libs, err := f.ImportedLibraries()
+			if err != nil {
+				t.Errorf("%s: read DT_NEEDED: %v", path, err)
+			}
+			if len(libs) > 0 {
+				t.Errorf("%s: links shared libraries %v (DT_NEEDED)", path, libs)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+	for _, must := range []string{"/opt/mw/bin/my-workspace", "/opt/mw/bin/shelltest"} {
+		ok := false
+		for _, f := range found {
+			if f == must {
+				ok = true
+			}
+		}
+		if !ok {
+			t.Errorf("%s not found among shipped binaries %v", must, found)
+		}
+	}
 }
