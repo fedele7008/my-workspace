@@ -21,7 +21,9 @@ func init() {
 
 const addNoFlags = "repo add: no flags given and no terminal for the form; use --path, --project, --remote and --ref (optionally --alias, --version, --ref-type)"
 
-// add registers an existing clone from flags (REPO-03).
+// add registers an existing clone (REPO-03). With flags it takes them and fills
+// every one it was not given from the checkout; with no flags on a terminal it
+// opens a form prefilled the same way (D-03).
 func (a *App) add(args []string) int {
 	fs := pflag.NewFlagSet("repo add", pflag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
@@ -33,7 +35,7 @@ func (a *App) add(args []string) int {
 	version := fs.String("version", "", "project version")
 	remote := fs.String("remote", "", "remote URL")
 	ref := fs.String("ref", "", "branch, tag or commit the clone tracks")
-	refType := fs.String("ref-type", "branch", "branch, tag or commit")
+	refType := fs.String("ref-type", "", "branch, tag or commit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printUsage(a.Stdout)
@@ -46,21 +48,15 @@ func (a *App) add(args []string) int {
 		fmt.Fprintf(a.Stderr, "repo add: unexpected argument %q (profile fields are flags)\n", fs.Arg(0))
 		return 2
 	}
-	if fs.NFlag() == 0 {
-		// D-03: Plan 02-09 adds the form for a terminal. Until then a terminal gets
-		// the same message as a pipe.
-		fmt.Fprintln(a.Stderr, addNoFlags)
-		return 2
-	}
-	var missing []string
-	for _, m := range []struct{ flag, value string }{{"--project", *project}, {"--remote", *remote}, {"--ref", *ref}} {
-		if m.value == "" {
-			missing = append(missing, m.flag)
+	useForm := fs.NFlag() == 0
+	var tty *os.File
+	if useForm {
+		var err error
+		if tty, err = openTTY(); err != nil {
+			fmt.Fprintln(a.Stderr, addNoFlags)
+			return 2
 		}
-	}
-	if len(missing) > 0 {
-		fmt.Fprintf(a.Stderr, "repo add: missing required flag(s): %s\n", strings.Join(missing, ", "))
-		return 2
+		defer tty.Close()
 	}
 
 	dir := *path
@@ -96,6 +92,47 @@ func (a *App) add(args []string) int {
 		Ref:     *ref,
 		RefType: *refType,
 	}
+
+	// Whatever was not given comes from the checkout. A clone git cannot read
+	// leaves the fields empty: the flags still decide, and a form asks.
+	st, warns := LoadSettings(a.Ctx, a.Home)
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "repo: %s\n", w)
+	}
+	var inferErr error
+	if p.Project == "" || p.Version == "" || p.Remote == "" || p.Ref == "" || p.RefType == "" {
+		inferErr = inferInto(&p, dir, st)
+	}
+	if p.RefType == "" {
+		p.RefType = "branch"
+	}
+
+	if useForm {
+		err := profileForm(tty, "Register "+CollapseHome(dir, a.Home), &p, allFields)
+		if errors.Is(err, ErrFormCancelled) {
+			fmt.Fprintln(a.Stderr, "repo add: cancelled; nothing written")
+			return exitCancelled
+		}
+		if err != nil {
+			fmt.Fprintf(a.Stderr, "repo add: %v\n", err)
+			return 1
+		}
+	}
+
+	var missing []string
+	for _, m := range []struct{ flag, value string }{{"--project", p.Project}, {"--remote", p.Remote}, {"--ref", p.Ref}} {
+		if m.value == "" {
+			missing = append(missing, m.flag)
+		}
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(a.Stderr, "repo add: missing required flag(s): %s\n", strings.Join(missing, ", "))
+		if inferErr != nil {
+			fmt.Fprintf(a.Stderr, "repo add: could not read the checkout: %v\n", inferErr)
+		}
+		return 2
+	}
+
 	if _, err := a.Store.Add([]Profile{p}, AddOptions{}); err != nil {
 		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
 		return 1
