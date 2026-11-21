@@ -1,0 +1,52 @@
+# CONF-04 through the shipped binary: a machine edit of a hand-written repo.yaml
+# keeps its comments, the spelling of untouched scalars and unknown keys, and a
+# repo.yaml the add-on cannot parse is never rewritten (store prohibition).
+env MW_ADDON_DIR=/opt/mw/addons
+mkdir home/work/prod-7.2/.git
+mkdir home/work/other/.git
+
+# REPO-01 empty input: no --alias means no alias key and no --version means no version key.
+exec my-workspace run repo repo -- add --path $WORK/home/work/other --project other --remote r --ref main
+stderr 'registered other \(~/work/other\)'
+grep '^# head comment$' xdg/config/my-workspace/repo.yaml
+grep 'alias: p72 # line comment' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
+grep 'dir: other' xdg/config/my-workspace/repo.yaml
+! grep 'alias: other' xdg/config/my-workspace/repo.yaml
+
+# A missing --remote or --ref exits 2 and names every missing flag, before any path
+# or store check (the path is already registered).
+! exec my-workspace run repo repo -- add --path $WORK/home/work/other --project other
+stderr 'missing required flag\(s\): --remote, --ref'
+
+# A repo.yaml that does not parse is reported with its line and stays byte-identical.
+cp bad.yaml xdg/config/my-workspace/repo.yaml
+! exec my-workspace run repo repo -- add --path $WORK/home/work/other --project other --remote r --ref main
+stderr 'repo\.yaml line [0-9]+'
+cmp xdg/config/my-workspace/repo.yaml bad.yaml
+
+# D-03: no flags and no terminal exits 2 and names the flags to use.
+! exec my-workspace run repo repo -- add
+stderr '--path, --project, --remote and --ref'
+
+-- bad.yaml --
+schema: 1
+profiles: [unclosed
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+# head comment
+schema: 1
+profiles:
+  - alias: p72   # line comment
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: 7.10
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+    notes: keep me
