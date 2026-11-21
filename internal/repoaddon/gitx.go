@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -68,13 +69,16 @@ func typeFromLsRemote(out, ref string) (string, error) {
 }
 
 // Clone starts a single-branch clone of ref into dest and returns the running
-// command; the caller Waits (it needs to react to signals meanwhile). git's
+// command; the caller Waits (it needs to react to signals meanwhile). git runs
+// in dest's parent with the base name as its target, so its "Cloning into"
+// line names `repo`, not the hidden temporary path. git's
 // stdout goes to stderr too: stdout is not the add-on's to write progress on
 // (D-20). The command is not placed in its own process group, so the terminal's
 // Ctrl-C reaches it directly.
 func Clone(url, ref, dest string) (*exec.Cmd, error) {
 	cmd := exec.Command("git", "-c", "advice.detachedHead=false", "clone",
-		"--single-branch", "--branch="+ref, "--", url, dest)
+		"--single-branch", "--branch="+ref, "--", url, filepath.Base(dest))
+	cmd.Dir = filepath.Dir(dest)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
