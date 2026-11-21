@@ -1,0 +1,114 @@
+// Package addonsdk is the add-on side of protocol 1: it reads the protocol
+// environment, appends directives as JSON lines for the core to validate and
+// render, and dispatches the __manifest and run verbs. Add-ons never write
+// shell code.
+package addonsdk
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+
+	"my-workspace/pkg/protocol"
+)
+
+// Context is what the core tells the add-on through the environment.
+type Context struct {
+	Addon, CommandID, Shell, ConfigDir, StateDir, CacheDir, AddonConfig, Directives, Core string
+	Protocol                                                                              int
+}
+
+// FromEnv reads the protocol environment.
+func FromEnv() Context {
+	p, _ := strconv.Atoi(os.Getenv(protocol.EnvProtocol))
+	return Context{
+		Addon:       os.Getenv(protocol.EnvAddon),
+		CommandID:   os.Getenv(protocol.EnvCommandID),
+		Shell:       os.Getenv(protocol.EnvShell),
+		ConfigDir:   os.Getenv(protocol.EnvConfigDir),
+		StateDir:    os.Getenv(protocol.EnvStateDir),
+		CacheDir:    os.Getenv(protocol.EnvCacheDir),
+		AddonConfig: os.Getenv(protocol.EnvAddonConfig),
+		Directives:  os.Getenv(protocol.EnvDirectives),
+		Core:        os.Getenv(protocol.EnvCore),
+		Protocol:    p,
+	}
+}
+
+// emit appends one directive as a JSON line to the core-owned directive file.
+// Without one (the add-on was started by hand, not through the core) it prints
+// a human hint to stderr instead of failing.
+func (c Context) emit(d protocol.Directive) error {
+	if c.Directives == "" {
+		fmt.Fprintf(os.Stderr, "%s: no directive channel (%s is unset); run it through my-workspace to change the shell\n",
+			c.addonLabel(), protocol.EnvDirectives)
+		return nil
+	}
+	line, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(c.Directives, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("open directive channel: %w", err)
+	}
+	_, werr := f.Write(append(line, '\n'))
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
+}
+
+func (c Context) addonLabel() string {
+	if c.Addon != "" {
+		return c.Addon
+	}
+	return "add-on"
+}
+
+// Cd asks the core to change the live shell's directory to path (absolute).
+func (c Context) Cd(path string) error {
+	return c.emit(protocol.Directive{Op: protocol.OpCd, Path: path})
+}
+
+// Export asks the core to export name=value in the live shell.
+func (c Context) Export(name, value string) error {
+	return c.emit(protocol.Directive{Op: protocol.OpExport, Name: name, Value: &value})
+}
+
+// Main dispatches the verbs an add-on must answer and returns the process exit
+// code: __manifest prints m as JSON, and `run <cmd-id> [--] args...` calls run.
+// An unknown verb exits 2.
+func Main(m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int) int {
+	return mainArgs(os.Args[1:], m, run)
+}
+
+func mainArgs(args []string, m protocol.Manifest, run func(ctx Context, cmdID string, args []string) int) int {
+	if len(args) == 0 {
+		fmt.Fprintf(os.Stderr, "usage: %s (__manifest | run <cmd-id> -- args...)\n", m.Name)
+		return 2
+	}
+	switch args[0] {
+	case protocol.VerbManifest:
+		out, err := json.Marshal(m)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", m.Name, err)
+			return 1
+		}
+		fmt.Fprintf(os.Stdout, "%s\n", out)
+		return 0
+	case protocol.VerbRun:
+		if len(args) < 2 {
+			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
+			return 2
+		}
+		rest := args[2:]
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		return run(FromEnv(), args[1], rest)
+	}
+	fmt.Fprintf(os.Stderr, "%s: unknown verb %q\n", m.Name, args[0])
+	return 2
+}

@@ -83,7 +83,7 @@ func TestVersion(t *testing.T) {
 	if rc := Run([]string{"version"}, &out, &errb); rc != 0 {
 		t.Fatalf("rc = %d: %s", rc, errb.String())
 	}
-	if got, want := out.String(), "my-workspace 1.2.3\n"; got != want {
+	if got, want := out.String(), "my-workspace 1.2.3 (protocol 1)\n"; got != want {
 		t.Errorf("version output = %q, want %q", got, want)
 	}
 }

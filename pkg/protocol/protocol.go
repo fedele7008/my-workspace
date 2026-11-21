@@ -1,0 +1,93 @@
+// Package protocol is the public contract between the my-workspace core and its
+// add-ons (protocol 1). Add-ons never emit shell code: they return typed
+// directives and the core validates and renders them for the user's shell.
+package protocol
+
+// Version is the protocol version this core and SDK speak.
+const Version = 1
+
+// Supported lists the protocol versions the core accepts from an add-on.
+var Supported = []int{1}
+
+// Environment variable names (D-01, D-20). They are part of the add-on contract
+// and appear in users' scripts, so they never change within protocol 1.
+const (
+	EnvProtocol      = "MW_PROTOCOL"
+	EnvCore          = "MW_CORE"
+	EnvCoreVersion   = "MW_CORE_VERSION"
+	EnvAddon         = "MW_ADDON"
+	EnvCommandID     = "MW_COMMAND_ID"
+	EnvShell         = "MW_SHELL"
+	EnvConfigDir     = "MW_CONFIG_DIR"
+	EnvStateDir      = "MW_STATE_DIR"
+	EnvCacheDir      = "MW_CACHE_DIR"
+	EnvAddonDir      = "MW_ADDON_DIR"
+	EnvAddonConfig   = "MW_ADDON_CONFIG"
+	EnvDirectives    = "MW_DIRECTIVES"
+	EnvDirectiveFile = "MW_DIRECTIVE_FILE"
+	EnvDisable       = "MW_DISABLE"
+)
+
+// Verbs the core sends to an add-on as its first argument.
+const (
+	VerbManifest = "__manifest"
+	VerbInit     = "__init"
+	VerbRun      = "run"
+)
+
+// Directive ops.
+const (
+	OpCd          = "cd"
+	OpExport      = "export"
+	OpUnset       = "unset"
+	OpPathPrepend = "path_prepend"
+	OpPathRemove  = "path_remove"
+)
+
+// Directive is one neutral shell-state change. Value is a pointer so that an
+// export of the empty string is distinguishable from a missing value.
+type Directive struct {
+	Op    string  `json:"op"`
+	Path  string  `json:"path,omitempty"`
+	Name  string  `json:"name,omitempty"`
+	Value *string `json:"value,omitempty"`
+}
+
+// Command declares one command an add-on offers: its id and the default name of
+// the shell function the user may rename in config.yaml.
+type Command struct {
+	ID          string `json:"id"`
+	DefaultName string `json:"default_name"`
+	Summary     string `json:"summary,omitempty"`
+}
+
+// InitSpec declares what the add-on contributes at shell start.
+type InitSpec struct {
+	Directives []Directive `json:"directives,omitempty"`
+	Emit       bool        `json:"emit,omitempty"`
+	Inputs     []string    `json:"inputs,omitempty"`
+}
+
+// Wrap declares a command the add-on wraps (ADDON-03). RESERVED: decoded and
+// validated in Phase 1, acted on only by the Phase 4 wrap modes, so adding wrap
+// behaviour later needs no protocol version bump.
+type Wrap struct {
+	Command string `json:"command"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// Manifest is the add-on's answer to the __manifest verb.
+type Manifest struct {
+	Protocol int       `json:"protocol"`
+	Name     string    `json:"name"`
+	Version  string    `json:"version"`
+	Summary  string    `json:"summary,omitempty"`
+	Commands []Command `json:"commands"`
+	Init     InitSpec  `json:"init,omitempty"`
+	Wraps    []Wrap    `json:"wraps,omitempty"`
+}
+
+// InitResponse is the add-on's answer to the __init verb.
+type InitResponse struct {
+	Directives []Directive `json:"directives"`
+}

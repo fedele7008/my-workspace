@@ -1,7 +1,7 @@
 # Hermetic test lanes for my-workspace (D-18). Build from the repo root:
 #   docker build -f test/docker/Dockerfile --target latest -t mw-test-latest .
 #
-# Only go.mod, go.sum and the cmd, internal and test source trees are copied
+# Only go.mod, go.sum and the cmd, pkg, internal and test source trees are copied
 # into the build stage, so .git, .planning and .claude never enter any image.
 
 # ---- build: static binaries, vet and host-safe unit tests ----------------------
@@ -13,6 +13,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
+COPY pkg ./pkg
 COPY internal ./internal
 COPY test ./test
 # This stage runs as root, so no test may depend on permission bits. Shell tests

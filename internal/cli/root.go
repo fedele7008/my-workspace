@@ -12,6 +12,7 @@ import (
 
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/initgen"
+	"my-workspace/pkg/protocol"
 )
 
 // Version is the core version. cmd/my-workspace sets it from a variable that
@@ -59,7 +60,7 @@ func NewRoot() *cobra.Command {
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return &usageError{msg: err.Error()}
 	})
-	root.AddCommand(newVersionCmd(), newInitCmd())
+	root.AddCommand(newVersionCmd(), newInitCmd(), newRunCmd())
 	return root
 }
 
@@ -69,7 +70,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the core version",
 		Args:  exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "my-workspace %s\n", Version)
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "my-workspace %s (protocol %d)\n", Version, protocol.Version)
 			return err
 		},
 	}
@@ -123,6 +124,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	cmd, err := root.ExecuteC()
 	if err == nil {
 		return 0
+	}
+	var xe *exitError
+	if errors.As(err, &xe) {
+		return xe.code
 	}
 	var ue *usageError
 	if errors.As(err, &ue) {

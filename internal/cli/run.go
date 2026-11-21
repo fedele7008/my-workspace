@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"my-workspace/internal/addon"
+	"my-workspace/internal/config"
+	"my-workspace/internal/dialect"
+	"my-workspace/internal/directive"
+	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
+)
+
+// Exit codes of `run` (assumption A13). The add-on's own non-zero code always
+// wins over these.
+const (
+	exitRejected   = 65  // directives rejected (add-on exited 0)
+	exitWriteFail  = 70  // the directive file could not be written
+	exitBadConfig  = 78  // config.yaml unusable
+	exitNotEnabled = 127 // add-on not enabled in config.yaml, or not found
+)
+
+// exitError carries a specific process exit code through cobra to Run.
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string { return e.msg }
+
+// runConfig loads the config for `run`. Plan 01-07 extends this one function
+// with the D-13 last-good fallback in front of the exit-78 failure.
+func runConfig(dirs paths.Dirs) (config.Config, error) {
+	cfg, _, err := config.Load(dirs.Config)
+	return cfg, err
+}
+
+// newRunCmd is the hidden dispatcher the generated shell functions call.
+//
+// `run` is the interactive pass-through, a recorded ADDON-04 exemption: the
+// user's terminal is attached and the user is present, so the add-on gets the
+// terminal's stdin, stdout and stderr and deliberately NO timeout, and Ctrl-C
+// reaches it. The only data path from the add-on into the core is the
+// MW_DIRECTIVES file, which is parsed as data and size- and line-capped (Plan
+// 01-06); the add-on's terminal output is never read by the core. Protocol
+// calls (__manifest, __init) are the ones that carry a timeout and an output cap.
+func newRunCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "run <addon> <cmd-id> -- [args...]",
+		Short:              "Run an enabled add-on command (called by the generated shell functions)",
+		Hidden:             true,
+		DisableFlagParsing: false,
+		Args:               cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			code := runAddon(cmd.ErrOrStderr(), args[0], args[1], args[2:])
+			if code != 0 {
+				return &exitError{code: code}
+			}
+			return nil
+		},
+	}
+}
+
+func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(stderr, "my-workspace: "+format+"\n", a...)
+		return code
+	}
+	dirs, _, err := paths.Resolve(os.Getenv)
+	if err != nil {
+		return fail(exitBadConfig, "%v", err)
+	}
+	cfg, err := runConfig(dirs)
+	if err != nil {
+		return fail(exitBadConfig, "%v", err)
+	}
+	if !cfg.Addons[name].Enabled {
+		return fail(exitNotEnabled, "add-on %s is not enabled in config.yaml", name)
+	}
+	exe, err := addon.Resolve(name, dirs, os.Getenv("PATH"))
+	if err != nil {
+		return fail(exitNotEnabled, "add-on %s: %v", name, err)
+	}
+	core, err := os.Executable()
+	if err != nil {
+		return fail(1, "locate core binary: %v", err)
+	}
+
+	shellFile := os.Getenv(protocol.EnvDirectiveFile)
+	tmpDir := os.TempDir()
+	if shellFile != "" {
+		tmpDir = filepath.Dir(shellFile)
+	}
+	df, err := os.CreateTemp(tmpDir, "mw.addon.*")
+	if err != nil {
+		return fail(exitWriteFail, "create directive channel: %v", err)
+	}
+	defer os.Remove(df.Name())
+	_ = df.Close()
+
+	child := exec.Command(exe, append([]string{protocol.VerbRun, cmdID, "--"}, rest...)...)
+	child.Env = childEnv(os.Environ(), map[string]string{
+		protocol.EnvProtocol:    fmt.Sprint(protocol.Version),
+		protocol.EnvCore:        core,
+		protocol.EnvCoreVersion: Version,
+		protocol.EnvAddon:       name,
+		protocol.EnvCommandID:   cmdID,
+		protocol.EnvShell:       os.Getenv(protocol.EnvShell),
+		protocol.EnvConfigDir:   dirs.Config,
+		protocol.EnvStateDir:    dirs.State,
+		protocol.EnvCacheDir:    dirs.Cache,
+		protocol.EnvAddonConfig: filepath.Join(dirs.Config, name+".yaml"),
+		protocol.EnvDirectives:  df.Name(),
+	})
+	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	childCode := 0
+	if err := child.Run(); err != nil {
+		childCode = exitCodeOf(err)
+		if childCode == 0 {
+			return fail(1, "run add-on %s: %v", name, err)
+		}
+	}
+
+	if shellFile == "" {
+		return childCode
+	}
+	sh, err := dialect.Parse(os.Getenv(protocol.EnvShell))
+	if err != nil {
+		return fail(orCode(childCode, exitRejected), "%v", err)
+	}
+	if _, err := directive.Finalize(df.Name(), shellFile, sh, name); err != nil {
+		fmt.Fprintf(stderr, "my-workspace: %v\n", err)
+		switch {
+		case childCode != 0:
+			return childCode
+		case errors.Is(err, directive.ErrRejected):
+			return exitRejected
+		default:
+			return exitWriteFail
+		}
+	}
+	return childCode
+}
+
+func orCode(child, fallback int) int {
+	if child != 0 {
+		return child
+	}
+	return fallback
+}
+
+// childEnv is the parent environment minus the shell-facing directive file
+// (the add-on must never see it) and minus every key set explicitly, plus set.
+func childEnv(parent []string, set map[string]string) []string {
+	out := make([]string, 0, len(parent)+len(set))
+	for _, kv := range parent {
+		k := kv
+		for i := 0; i < len(kv); i++ {
+			if kv[i] == '=' {
+				k = kv[:i]
+				break
+			}
+		}
+		if _, ok := set[k]; ok || k == protocol.EnvDirectiveFile {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for k, v := range set {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+// exitCodeOf maps a child failure to its exit status, or 128+signal when the
+// child was killed by a signal. It returns 0 when err is not an exit status.
+func exitCodeOf(err error) int {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return 0
+	}
+	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ee.ExitCode()
+}
