@@ -3,13 +3,10 @@
 package addon
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
@@ -55,62 +52,24 @@ func Resolve(name string, dirs paths.Dirs, pathEnv string) (string, error) {
 	return "", fmt.Errorf("add-on executable %s not found", file)
 }
 
-// Handshake runs `<exe> __manifest` directly (no shell) with the given
-// environment, no stdin, stdout capped at ManifestLimit and a deadline of
-// timeout (T-01-04, D-12). It decodes the manifest and rejects a protocol
-// version the core does not support. The add-on's stderr is discarded: init
-// output belongs to the user's shell, and a human-facing add-on message there
-// would be noise on every shell start.
+// Handshake runs `<exe> __manifest` through the hardened runner (runHardened:
+// own process group, group kill at the deadline, stdin /dev/null, stdout capped
+// at ManifestLimit, stderr discarded) and decodes the manifest. A manifest that
+// is too large, not JSON, or speaks a protocol the core does not support is an
+// error, as is a call that outlives timeout (T-01-04, D-12, ADDON-04). The
+// add-on's stderr is discarded: init output belongs to the user's shell, and a
+// human-facing add-on message there would be noise on every shell start.
 func Handshake(exe string, env []string, timeout time.Duration) (protocol.Manifest, error) {
 	var m protocol.Manifest
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, protocol.VerbManifest)
-	cmd.Env = env
-	cmd.Stdin = nil
-	out, err := cmd.StdoutPipe()
+	out, err := runHardened(exe, []string{protocol.VerbManifest}, env, timeout, ManifestLimit)
 	if err != nil {
-		return m, fmt.Errorf("stdout pipe: %w", err)
-	}
-	if err := cmd.Start(); err != nil {
+		var oe *overflowError
+		if errors.As(err, &oe) {
+			return m, fmt.Errorf("manifest larger than %d KiB", ManifestLimit>>10)
+		}
 		return m, err
 	}
-
-	type readResult struct {
-		data []byte
-		err  error
-	}
-	done := make(chan readResult, 1)
-	go func() {
-		// One byte past the cap tells "exactly at the cap" from "flooding".
-		data, rerr := io.ReadAll(io.LimitReader(out, ManifestLimit+1))
-		done <- readResult{data, rerr}
-	}()
-	var res readResult
-	select {
-	case res = <-done:
-		if len(res.data) > ManifestLimit {
-			cancel() // stop a flooding add-on instead of draining it
-		}
-	case <-ctx.Done():
-		// A grandchild that inherited the pipe can hold it open after the add-on
-		// itself was killed: closing our end unblocks the reader.
-		_ = out.Close()
-		res = <-done
-	}
-	waitErr := cmd.Wait()
-
-	switch {
-	case len(res.data) > ManifestLimit:
-		return m, fmt.Errorf("manifest larger than %d KiB", ManifestLimit>>10)
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return m, fmt.Errorf("timed out after %s", timeout)
-	case res.err != nil:
-		return m, fmt.Errorf("read manifest: %w", res.err)
-	case waitErr != nil:
-		return m, waitErr
-	}
-	if err := json.Unmarshal(res.data, &m); err != nil {
+	if err := json.Unmarshal(out, &m); err != nil {
 		return protocol.Manifest{}, fmt.Errorf("manifest is not valid JSON: %w", err)
 	}
 	if !slices.Contains(protocol.Supported, m.Protocol) {
