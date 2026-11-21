@@ -1,0 +1,57 @@
+# REPO-07 and CONF-04 through the shipped binary: repo edit changes only the given
+# fields of a hand-written repo.yaml (comments, the spelling of untouched scalars
+# and unknown keys stay), and the profile is then reachable under its new name.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+mkdir home/work/prod-7.2/.git
+mkdir home/work/solo-x/.git
+
+# Tracer: rename the alias; only that field changes.
+exec my-workspace run repo repo -- edit p72 --alias q72
+stderr 'updated q72'
+grep 'alias: q72' xdg/config/my-workspace/repo.yaml
+! grep 'alias: p72' xdg/config/my-workspace/repo.yaml
+grep '^# head comment$' xdg/config/my-workspace/repo.yaml
+grep 'q72 # line comment' xdg/config/my-workspace/repo.yaml
+grep '# the solo checkout' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
+grep 'dir: solo-x' xdg/config/my-workspace/repo.yaml
+
+# The new alias jumps to the same directory.
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo jump -- q72
+grep 'cd -- ''.*/home/work/prod-7.2''$' df1
+! stderr '→'
+
+# The old alias is no longer an exact hit: it only matches approximately now.
+env MW_DIRECTIVE_FILE=$WORK/df2
+exec my-workspace run repo jump -- p72
+stderr '→ q72'
+
+-- df1 --
+-- df2 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+# head comment
+schema: 1
+profiles:
+  - alias: p72   # line comment
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: 7.10
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+    notes: keep me
+  # the solo checkout
+  - parent: ~/work
+    dir: solo-x
+    project: solo
+    version: "1.0"
+    remote: git@example.com:team/solo.git
+    ref: main
