@@ -4,7 +4,7 @@
 # Lanes, always run in this fixed order. Lane images are tagged $(IMAGE)-<lane>.
 # Plans that run in the same wave pass distinct IMAGE values so parallel runs never
 # share an image. LANES selects a subset (for example LANES=latest).
-KNOWN_LANES := min latest
+KNOWN_LANES := min fish31 latest
 LANES ?= $(KNOWN_LANES)
 # Go test -run pattern for the shell tests inside each lane; empty runs them all.
 SHELLTEST_RUN ?=

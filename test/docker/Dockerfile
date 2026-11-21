@@ -57,3 +57,15 @@ RUN useradd -m -u 1000 tester
 COPY --from=build /out /opt/mw
 RUN touch /opt/mw/CONTAINER && echo min > /opt/mw/LANE
 USER tester
+
+# ---- fish31: exact fish floor 3.1.0 (bash 5.0.17 and zsh 5.8 ride along) ---------
+# Only fish is pinned for this lane (lanes_test.go); EPEL's 3.3.1 in the min lane
+# does not exercise the exact 3.1 floor.
+FROM ubuntu:20.04 AS fish31
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fish zsh bash \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -u 1000 tester
+COPY --from=build /out /opt/mw
+RUN touch /opt/mw/CONTAINER && echo fish31 > /opt/mw/LANE
+USER tester

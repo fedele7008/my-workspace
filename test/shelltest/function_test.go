@@ -173,11 +173,16 @@ func assertEmptyDir(t *testing.T, dir string) {
 	if err != nil {
 		t.Fatalf("read %s: %v", dir, err)
 	}
-	if len(ents) != 0 {
-		var names []string
-		for _, e := range ents {
-			names = append(names, e.Name())
+	var names []string
+	for _, e := range ents {
+		// fish before 4.0 keeps its own runtime directory fish.<user> under $TMPDIR
+		// when XDG_RUNTIME_DIR is unset; it is fish's, not a leaked directive file.
+		if e.IsDir() && strings.HasPrefix(e.Name(), "fish.") {
+			continue
 		}
+		names = append(names, e.Name())
+	}
+	if len(names) != 0 {
 		t.Errorf("%s is not empty after the call: %v", dir, names)
 	}
 }

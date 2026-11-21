@@ -38,10 +38,31 @@ const (
 type Mode int
 
 const (
+	// Interactive is a long-lived interactive shell that reads the interactive rc.
 	Interactive Mode = iota
+	// Login is a long-lived interactive login shell (-l -i): bash reads
+	// .bash_profile (which sources .bashrc), zsh reads .zprofile then .zshrc, and
+	// fish reads config.fish.
 	Login
+	// NonInteractive runs every Run call in a fresh `<shell> -c` process that reads
+	// the rc through the shell's non-interactive hook (BASH_ENV for bash, .zshenv
+	// for zsh, config.fish for fish). Nothing persists between Run calls: use
+	// RunEnv to observe the environment a command leaves behind.
 	NonInteractive
 )
+
+// String is the subtest and report name of the mode.
+func (m Mode) String() string {
+	switch m {
+	case Interactive:
+		return "interactive"
+	case Login:
+		return "login"
+	case NonInteractive:
+		return "noninteractive"
+	}
+	return "mode" + strconv.Itoa(int(m))
+}
 
 // RequireContainer guards every shell test. Outside a lane (no sentinel) it
 // skips, or fails when MW_REQUIRE_CONTAINER=1. Inside a lane it fails when the
@@ -147,30 +168,85 @@ func (h *Home) Env() []string {
 }
 
 // StartOpts customises a session. RCPrelude runs before the documented init
-// line, RCPostlude after it.
+// line, RCPostlude after it. ExtraEnv entries replace base entries of the same
+// name (and are appended when the name is new).
 type StartOpts struct {
 	RCPrelude, RCPostlude string
 	ExtraEnv              []string
 }
 
-// Result is the outcome of one Run step.
+// Result is the outcome of one Run step. Env is filled by RunEnv: one entry per
+// requested name, nil when the variable was unset after the command.
 type Result struct {
 	RC  int
 	PWD string
+	Env map[string]*string
 }
 
-// Session is a live shell in a pty.
+// Session is a live shell in a pty (Interactive, Login) or a recipe for fresh
+// one-shot shells (NonInteractive).
 type Session struct {
 	t    *testing.T
 	h    *Home
 	sh   Shell
+	mode Mode
+	env  []string
+	// oneShot is the argv prefix of a NonInteractive Run, to which the command
+	// line is appended.
+	oneShot []string
+
 	f    *os.File
 	cmd  *exec.Cmd
+	done chan struct{}
+	once sync.Once
+
 	mu   sync.Mutex
 	buf  bytes.Buffer
 	step int
-	done chan struct{}
-	once sync.Once
+}
+
+// mergeEnv returns base with every entry of extra replacing a same-named base
+// entry, or appended when the name is new.
+func mergeEnv(base, extra []string) []string {
+	out := append([]string(nil), base...)
+	for _, e := range extra {
+		name, _, _ := strings.Cut(e, "=")
+		replaced := false
+		for i, b := range out {
+			if bn, _, _ := strings.Cut(b, "="); bn == name {
+				out[i] = e
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func envValue(env []string, name string) string {
+	for _, e := range env {
+		if n, v, _ := strings.Cut(e, "="); n == name {
+			return v
+		}
+	}
+	return ""
+}
+
+// rcText is the rc body for a shell: prelude, the documented init line, postlude.
+func rcText(sh Shell, o StartOpts) string {
+	var init string
+	switch sh {
+	case Bash:
+		init = "eval \"$(my-workspace init bash)\""
+	case Zsh:
+		init = "eval \"$(my-workspace init zsh)\""
+	default:
+		init = "set -g fish_greeting\nmy-workspace init fish | source"
+	}
+	return o.RCPrelude + "\n" + init + "\n" + o.RCPostlude + "\n"
 }
 
 // Start launches the shell with an rc file that holds only the documented init
@@ -178,39 +254,65 @@ type Session struct {
 func Start(t *testing.T, h *Home, sh Shell, mode Mode, o StartOpts) *Session {
 	t.Helper()
 	RequireContainer(t)
-	if mode != Interactive {
-		t.Fatalf("mode %d is not supported by the harness yet (Plan 01-08 adds login and non-interactive)", mode)
+	if mode != Interactive && mode != Login && mode != NonInteractive {
+		t.Fatalf("unknown mode %d", mode)
 	}
 
-	var cmd *exec.Cmd
+	env := mergeEnv(h.Env(), o.ExtraEnv)
+	rc := rcText(sh, o)
+	var argv []string // the shell command for a long-lived session
+	var oneShot []string
 	switch sh {
 	case Bash:
-		rc := o.RCPrelude + "\neval \"$(my-workspace init bash)\"\n" + o.RCPostlude + "\n"
 		h.WriteFile(".bashrc", rc)
-		cmd = exec.Command("bash", "--noprofile", "--rcfile", h.Path(".bashrc"), "-i")
+		switch mode {
+		case Interactive:
+			argv = []string{"bash", "--noprofile", "--rcfile", h.Path(".bashrc"), "-i"}
+		case Login:
+			// The system profile may reset PATH (Debian does); a user's own profile puts
+			// the binary back, so the harness profile restores the session PATH.
+			h.WriteFile(".bash_profile", "PATH='"+envValue(env, "PATH")+"'; export PATH\n. \"$HOME/.bashrc\"\n")
+			argv = []string{"bash", "-l", "-i"}
+		case NonInteractive:
+			env = mergeEnv(env, []string{"BASH_ENV=" + h.Path(".bashrc")})
+			oneShot = []string{"bash", "-c"}
+		}
 	case Zsh:
-		// ZDOTDIR (set in Env) points zsh at this rc instead of the real one.
-		rc := o.RCPrelude + "\neval \"$(my-workspace init zsh)\"\n" + o.RCPostlude + "\n"
-		h.WriteFile("z/.zshrc", rc)
-		cmd = exec.Command("zsh", "-i")
+		// ZDOTDIR (set in Env) points zsh at these rc files instead of the real ones.
+		switch mode {
+		case Interactive:
+			h.WriteFile("z/.zshrc", rc)
+			argv = []string{"zsh", "-i"}
+		case Login:
+			h.WriteFile("z/.zprofile", "")
+			h.WriteFile("z/.zshrc", rc)
+			argv = []string{"zsh", "-l", "-i"}
+		case NonInteractive:
+			h.WriteFile("z/.zshenv", rc)
+			oneShot = []string{"zsh", "-c"}
+		}
 	case Fish:
 		// fish 3.1 has no --no-config (Pitfall 8): isolation comes from the temp
 		// XDG_CONFIG_HOME and XDG_DATA_HOME in Env.
-		rc := o.RCPrelude + "\nset -g fish_greeting\nmy-workspace init fish | source\n" + o.RCPostlude + "\n"
 		h.WriteFile(".config/fish/config.fish", rc)
-		cmd = exec.Command("fish", "-i")
+		switch mode {
+		case Interactive:
+			argv = []string{"fish", "-i"}
+		case Login:
+			argv = []string{"fish", "-l", "-i"}
+		case NonInteractive:
+			oneShot = []string{"fish", "-c"}
+		}
 	default:
 		t.Fatalf("unknown shell %q", sh)
 	}
-	cmd.Dir = h.Dir
-	cmd.Env = append(h.Env(), o.ExtraEnv...)
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 40, Cols: 200})
-	if err != nil {
-		t.Fatalf("start %s in a pty: %v", sh, err)
-	}
-	s := &Session{t: t, h: h, sh: sh, f: f, cmd: cmd, done: make(chan struct{})}
+	s := &Session{t: t, h: h, sh: sh, mode: mode, env: env, oneShot: oneShot}
 	t.Cleanup(s.Close)
-	go s.pump()
+	if mode != NonInteractive {
+		s.f, s.cmd = s.spawn(argv...)
+		s.done = make(chan struct{})
+		go s.pump(s.f, s.done)
+	}
 
 	if r := s.Run(":"); r.RC != 0 {
 		t.Fatalf("shell not ready: rc=%d\ntranscript:\n%s", r.RC, s.Transcript())
@@ -218,12 +320,25 @@ func Start(t *testing.T, h *Home, sh Shell, mode Mode, o StartOpts) *Session {
 	return s
 }
 
+// spawn starts argv in a pty with the session's explicit environment.
+func (s *Session) spawn(argv ...string) (*os.File, *exec.Cmd) {
+	s.t.Helper()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = s.h.Dir
+	cmd.Env = s.env
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 40, Cols: 200})
+	if err != nil {
+		s.t.Fatalf("start %s in a pty: %v", argv[0], err)
+	}
+	return f, cmd
+}
+
 // pump copies pty output into the transcript buffer until the pty closes.
-func (s *Session) pump() {
-	defer close(s.done)
+func (s *Session) pump(f *os.File, done chan struct{}) {
+	defer close(done)
 	b := make([]byte, 4096)
 	for {
-		n, err := s.f.Read(b)
+		n, err := f.Read(b)
 		if n > 0 {
 			s.mu.Lock()
 			s.buf.Write(b[:n])
@@ -239,7 +354,18 @@ func (s *Session) pump() {
 // records its status and $PWD into files under $MW_OUT, and the completion
 // marker is assembled by the shell from two halves so the pty's echo of the
 // input can never satisfy the wait (Pitfall 10).
-func (s *Session) Run(cmdline string) Result {
+func (s *Session) Run(cmdline string) Result { s.t.Helper(); return s.run(cmdline) }
+
+// RunEnv is Run plus the state of the named variables after the command, read
+// by the same shell process (Result.Env, nil for an unset variable). It is the
+// way to assert exported state in NonInteractive mode, where no process survives
+// between Run calls.
+func (s *Session) RunEnv(cmdline string, names ...string) Result {
+	s.t.Helper()
+	return s.run(cmdline, names...)
+}
+
+func (s *Session) run(cmdline string, names ...string) Result {
 	s.t.Helper()
 	s.step++
 	n := s.step
@@ -249,27 +375,46 @@ func (s *Session) Run(cmdline string) Result {
 	if s.sh == Fish {
 		status = "$status"
 	}
-	line := cmdline + "; echo " + status + " > \"$MW_OUT/rc\"; printf %s \"$PWD\" > \"$MW_OUT/pwd\"; " +
-		fmt.Sprintf("printf '%%s%%s\\n' %s %s\n", marker[:half], marker[half:])
-	if _, err := io.WriteString(s.f, line); err != nil {
-		s.t.Fatalf("write to pty: %v", err)
+	for _, rel := range []string{"out/rc", "out/pwd"} {
+		_ = os.Remove(s.h.Path(rel))
 	}
-	deadline := time.Now().Add(stepTimeout)
-	for {
-		s.mu.Lock()
-		got := strings.Contains(s.buf.String(), marker+"\r\n") || strings.Contains(s.buf.String(), marker+"\n")
-		s.mu.Unlock()
-		if got {
-			break
+	line := cmdline + "; echo " + status + " > \"$MW_OUT/rc\"; printf %s \"$PWD\" > \"$MW_OUT/pwd\""
+	for _, name := range names {
+		if !envName.MatchString(name) {
+			s.t.Fatalf("invalid variable name %q", name)
 		}
-		if time.Now().After(deadline) {
-			s.t.Fatalf("timeout waiting for %q after %q\ntranscript:\n%s", marker, cmdline, s.Transcript())
+		_ = os.Remove(s.h.Path("out/env." + name))
+		if s.sh == Fish {
+			line += fmt.Sprintf(`; set -q %[1]s; and printf %%s "$%[1]s" > "$MW_OUT/env.%[1]s"`, name)
+		} else {
+			line += fmt.Sprintf(`; if [ -n "${%[1]s+x}" ]; then printf %%s "$%[1]s" > "$MW_OUT/env.%[1]s"; fi`, name)
 		}
-		time.Sleep(5 * time.Millisecond)
+	}
+	line += fmt.Sprintf("; printf '%%s%%s\\n' %s %s", marker[:half], marker[half:])
+
+	if s.mode == NonInteractive {
+		s.runOneShot(line, cmdline)
+	} else {
+		if _, err := io.WriteString(s.f, line+"\n"); err != nil {
+			s.t.Fatalf("write to pty: %v", err)
+		}
+		deadline := time.Now().Add(stepTimeout)
+		for {
+			s.mu.Lock()
+			got := strings.Contains(s.buf.String(), marker+"\r\n") || strings.Contains(s.buf.String(), marker+"\n")
+			s.mu.Unlock()
+			if got {
+				break
+			}
+			if time.Now().After(deadline) {
+				s.t.Fatalf("timeout waiting for %q after %q\ntranscript:\n%s", marker, cmdline, s.Transcript())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 	rcb, err := os.ReadFile(s.h.Path("out/rc"))
 	if err != nil {
-		s.t.Fatalf("read rc file: %v", err)
+		s.t.Fatalf("read rc file: %v\ntranscript:\n%s", err, s.Transcript())
 	}
 	rc, err := strconv.Atoi(strings.TrimSpace(string(rcb)))
 	if err != nil {
@@ -279,7 +424,46 @@ func (s *Session) Run(cmdline string) Result {
 	if err != nil {
 		s.t.Fatalf("read pwd file: %v", err)
 	}
-	return Result{RC: rc, PWD: string(pwd)}
+	res := Result{RC: rc, PWD: string(pwd)}
+	if len(names) > 0 {
+		res.Env = map[string]*string{}
+		for _, name := range names {
+			if b, err := os.ReadFile(s.h.Path("out/env." + name)); err == nil {
+				v := string(b)
+				res.Env[name] = &v
+			} else {
+				res.Env[name] = nil
+			}
+		}
+	}
+	return res
+}
+
+// runOneShot runs line in a fresh `<shell> -c` process in a pty and waits for it
+// to exit. Its output joins the session transcript.
+func (s *Session) runOneShot(line, cmdline string) {
+	s.t.Helper()
+	f, cmd := s.spawn(append(append([]string(nil), s.oneShot...), line)...)
+	done := make(chan struct{})
+	go s.pump(f, done)
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	select {
+	case <-exited:
+	case <-time.After(stepTimeout):
+		_ = cmd.Process.Kill()
+		<-exited
+		_ = f.Close()
+		<-done
+		s.t.Fatalf("timeout running %q in a fresh %s -c\ntranscript:\n%s", cmdline, s.sh, s.Transcript())
+	}
+	// Drain what the process wrote; a grandchild holding the pty open must not hang us.
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+	_ = f.Close()
+	<-done
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -290,6 +474,9 @@ func (s *Session) Getenv(name string) (string, bool) {
 	s.t.Helper()
 	if !envName.MatchString(name) {
 		s.t.Fatalf("invalid variable name %q", name)
+	}
+	if s.mode == NonInteractive {
+		s.t.Fatalf("Getenv has no shell to ask in NonInteractive mode: use RunEnv")
 	}
 	_ = os.Remove(s.h.Path("out/gv"))
 	if s.sh == Fish {
@@ -357,11 +544,39 @@ func (s *Session) Transcript() string {
 // Close ends the shell. It is safe to call more than once.
 func (s *Session) Close() {
 	s.once.Do(func() {
+		if s.f == nil {
+			return // NonInteractive: no long-lived process
+		}
 		_ = s.f.Close()
 		if s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}
 		_ = s.cmd.Wait()
 		<-s.done
+	})
+}
+
+var allModes = []Mode{Interactive, Login, NonInteractive}
+
+// ForEachShellMode runs fn as the subtest <lane>/<shell>/<mode> for every shell
+// in every mode, so a result always names the lane it came from.
+func ForEachShellMode(t *testing.T, fn func(t *testing.T, sh Shell, mode Mode)) {
+	t.Helper()
+	ForEachShellModeIn(t, allModes, fn)
+}
+
+// ForEachShellModeIn is ForEachShellMode restricted to the given modes (alias
+// tests need an interactive shell: aliases do not expand in a `-c` shell).
+func ForEachShellModeIn(t *testing.T, modes []Mode, fn func(t *testing.T, sh Shell, mode Mode)) {
+	t.Helper()
+	RequireContainer(t)
+	t.Run(Lane(), func(t *testing.T) {
+		for _, sh := range []Shell{Bash, Zsh, Fish} {
+			t.Run(string(sh), func(t *testing.T) {
+				for _, mode := range modes {
+					t.Run(mode.String(), func(t *testing.T) { fn(t, sh, mode) })
+				}
+			})
+		}
 	})
 }
