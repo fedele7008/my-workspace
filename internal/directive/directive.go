@@ -65,14 +65,30 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // deniedNames are shell-control variables an add-on must never export or unset
 // (T-01-09, assumption A9): they change how the shell parses, finds commands or
-// reports state, or are read-only or tied to another variable in some shell.
+// reports state, or are read-only or tied to another variable in some shell. An
+// export of a read-only name prints a shell error but lets the rest of the
+// batch run, which would break the all-or-nothing guarantee (D-14), so the
+// read-only names are denied up front. The zsh arrays are tied to an uppercase
+// twin (path/PATH, fpath/FPATH, ...): both spellings are listed, because
+// denying one would be trivially bypassed with the other. The read-only set
+// was probed in the bash, zsh and fish of every test lane.
 var deniedNames = map[string]bool{
 	"PATH": true, "IFS": true, "PWD": true, "OLDPWD": true,
 	"SHELLOPTS": true, "BASHOPTS": true, "BASH_ENV": true, "ENV": true,
 	"PS4": true, "PROMPT_COMMAND": true,
-	"status": true, "pipestatus": true,
+	// zsh arrays and their tied scalars.
 	"path": true, "fpath": true, "cdpath": true, "manpath": true,
 	"module_path": true, "mailpath": true, "psvar": true,
+	"FPATH": true, "CDPATH": true, "MANPATH": true,
+	"MODULE_PATH": true, "MAILPATH": true, "PSVAR": true,
+	// Read-only (or id-changing) in bash and zsh.
+	"UID": true, "EUID": true, "PPID": true, "ARGC": true, "HISTCMD": true,
+	"LINENO": true, "RANDOM": true, "SECONDS": true, "BASHPID": true,
+	// fish.
+	"status": true, "pipestatus": true, "status_generation": true,
+	"version": true, "hostname": true, "history": true, "umask": true,
+	"last_pid": true, "fish_pid": true, "FISH_VERSION": true,
+	"SHLVL": true, "_": true,
 }
 
 // coreNames are the protocol environment variables the core owns (the

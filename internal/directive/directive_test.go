@@ -301,6 +301,23 @@ func TestValidateCoreNamesDeniedForOverlappingAddon(t *testing.T) {
 	}
 }
 
+// TestValidateDeniesShellControlNames: the tied zsh uppercase twins and the
+// read-only names of every shell are refused for export and unset (WR-03).
+func TestValidateDeniesShellControlNames(t *testing.T) {
+	for _, name := range []string{
+		"path", "PATH", "fpath", "FPATH", "cdpath", "CDPATH", "manpath", "MANPATH",
+		"module_path", "MODULE_PATH", "mailpath", "MAILPATH", "psvar", "PSVAR",
+		"UID", "EUID", "PPID", "ARGC", "HISTCMD", "LINENO", "RANDOM", "SECONDS", "BASHPID",
+		"version", "hostname", "history", "umask", "last_pid", "fish_pid", "status", "pipestatus", "SHLVL", "_",
+	} {
+		for _, d := range []protocol.Directive{exportMW(name, "v"), {Op: protocol.OpUnset, Name: name}} {
+			if err := Validate([]protocol.Directive{d}, ContextRun, "example"); !errors.Is(err, ErrRejected) {
+				t.Errorf("%s %s err = %v, want ErrRejected", d.Op, name, err)
+			}
+		}
+	}
+}
+
 func TestContextInit(t *testing.T) {
 	dir := t.TempDir()
 	for name, d := range map[string]protocol.Directive{
