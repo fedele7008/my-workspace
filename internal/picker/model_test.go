@@ -1,0 +1,529 @@
+package picker
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"my-workspace/pkg/protocol"
+)
+
+var (
+	keyEnter = tea.KeyPressMsg{Code: tea.KeyEnter}
+	keyEsc   = tea.KeyPressMsg{Code: tea.KeyEscape}
+	keyBksp  = tea.KeyPressMsg{Code: tea.KeyBackspace}
+	keyUp    = tea.KeyPressMsg{Code: tea.KeyUp}
+	keyDown  = tea.KeyPressMsg{Code: tea.KeyDown}
+	keyCtrlC = tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	keyCtrlN = tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl}
+	keyCtrlP = tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
+	keyCtrlJ = tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl}
+	keyCtrlK = tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
+)
+
+var header = []string{"alias", "project", "version", "ref", "path"}
+
+// item builds a row the way the repo add-on does: alias, project, version, ref
+// and a path that ends with the directory name; the haystack is alias, project,
+// version and directory.
+func item(id, alias, project, version, dir string) protocol.PickItem {
+	return protocol.PickItem{
+		ID:     id,
+		Cells:  []string{alias, project, version, "release/" + version, "~/work/" + dir},
+		Search: []string{alias, project, version, dir},
+	}
+}
+
+// threeProfiles is the approved mock's data: p710 and p72 exist, old does not.
+func threeProfiles() protocol.PickRequest {
+	old := item("old", "old", "prod", "6.9", "prod-6.9")
+	old.Dim, old.Mark = true, "✗"
+	return protocol.PickRequest{Header: header, Items: []protocol.PickItem{
+		item("p710", "p710", "prod", "7.10", "p710"),
+		item("p72", "p72", "prod", "7.2", "prod-7.2"),
+		old,
+	}}
+}
+
+func send(t *testing.T, m Model, msgs ...tea.Msg) Model {
+	t.Helper()
+	for _, msg := range msgs {
+		next, _ := m.Update(msg)
+		var ok bool
+		if m, ok = next.(Model); !ok {
+			t.Fatalf("Update returned %T, want picker.Model", next)
+		}
+	}
+	return m
+}
+
+func typed(s string) []tea.Msg {
+	var out []tea.Msg
+	for _, r := range s {
+		out = append(out, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	return out
+}
+
+func resize(w, h int) tea.Msg { return tea.WindowSizeMsg{Width: w, Height: h} }
+
+// lines is the view with escape sequences removed, one entry per screen line.
+func lines(m Model) []string { return strings.Split(ansi.Strip(m.View().Content), "\n") }
+
+// rows are the item lines: everything between the header and the footer.
+func rows(m Model) []string {
+	l := lines(m)
+	return l[2 : len(l)-1]
+}
+
+func footer(m Model) string {
+	l := lines(m)
+	return strings.TrimSpace(l[len(l)-1])
+}
+
+func prompt(m Model) string { return lines(m)[0] }
+
+func cursorRow(t *testing.T, m Model) string {
+	t.Helper()
+	var found []string
+	for _, r := range rows(m) {
+		if strings.HasPrefix(r, "▸") {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want exactly one cursor row, got %d in:\n%s", len(found), strings.Join(lines(m), "\n"))
+	}
+	return found[0]
+}
+
+func chosen(t *testing.T, m Model) string {
+	t.Helper()
+	m = send(t, m, keyEnter)
+	id, cancelled := m.Result()
+	if cancelled {
+		t.Fatal("Enter cancelled")
+	}
+	return id
+}
+
+// highlighted returns the characters of a rendered line that are drawn bold,
+// which is how matches are marked.
+func highlighted(raw string) string {
+	var out strings.Builder
+	bold := false
+	for i := 0; i < len(raw); {
+		if raw[i] == 0x1b && i+1 < len(raw) && raw[i+1] == '[' {
+			j := i + 2
+			for j < len(raw) && (raw[j] < 0x40 || raw[j] > 0x7e) {
+				j++
+			}
+			if j < len(raw) && raw[j] == 'm' {
+				params := strings.Split(raw[i+2:j], ";")
+				if raw[i+2:j] == "" {
+					bold = false
+				}
+				for _, p := range params {
+					switch p {
+					case "0", "22":
+						bold = false
+					case "1":
+						bold = true
+					}
+				}
+			}
+			i = j + 1
+			continue
+		}
+		if bold {
+			out.WriteByte(raw[i])
+		}
+		i++
+	}
+	return out.String()
+}
+
+func TestFilter(t *testing.T) {
+	m := New(threeProfiles())
+	if got := footer(m); got != "3/3" {
+		t.Fatalf("footer before typing = %q, want 3/3", got)
+	}
+	m = send(t, m, typed("7.1")...)
+	if got := footer(m); got != "1/3" {
+		t.Fatalf("footer after 7.1 = %q, want 1/3\n%s", got, strings.Join(lines(m), "\n"))
+	}
+	if r := rows(m); len(r) != 1 || !strings.Contains(r[0], "p710") {
+		t.Fatalf("rows after 7.1 = %q, want the prod 7.10 row only", r)
+	}
+	if got := prompt(m); got != "> 7.1" {
+		t.Fatalf("prompt = %q, want %q", got, "> 7.1")
+	}
+	m = send(t, m, keyBksp, keyBksp, keyBksp)
+	if got := footer(m); got != "3/3" {
+		t.Fatalf("footer after Backspace = %q, want 3/3", got)
+	}
+	// Backspace on an empty query is a no-op.
+	m = send(t, m, keyBksp)
+	if got := footer(m); got != "3/3" {
+		t.Fatalf("footer after Backspace on empty = %q, want 3/3", got)
+	}
+	m = send(t, m, typed("zzz")...)
+	if got := footer(m); got != "0/3" {
+		t.Fatalf("footer after a miss = %q, want 0/3", got)
+	}
+	m = send(t, m, keyEnter)
+	if id, cancelled := m.Result(); id != "" || cancelled {
+		t.Fatalf("Enter on zero matches: Result = (%q, %v), want (\"\", false)", id, cancelled)
+	}
+	if strings.TrimSpace(m.View().Content) == "" {
+		t.Fatal("Enter on zero matches ended the picker")
+	}
+}
+
+func TestKeys(t *testing.T) {
+	m := New(threeProfiles())
+	if !strings.Contains(cursorRow(t, m), "p710") {
+		t.Fatalf("cursor starts on %q, want the first row", cursorRow(t, m))
+	}
+	for _, down := range []tea.KeyPressMsg{keyDown, keyCtrlN, keyCtrlJ} {
+		if got := chosen(t, send(t, m, down)); got != "p72" {
+			t.Errorf("%s then Enter chose %q, want p72", down.String(), got)
+		}
+	}
+	for _, up := range []tea.KeyPressMsg{keyUp, keyCtrlP, keyCtrlK} {
+		if got := chosen(t, send(t, m, keyDown, keyDown, up)); got != "p72" {
+			t.Errorf("down down %s then Enter chose %q, want p72", up.String(), got)
+		}
+	}
+	// Moves clamp at both ends.
+	if got := chosen(t, send(t, m, keyUp, keyCtrlP)); got != "p710" {
+		t.Errorf("up past the top chose %q, want p710", got)
+	}
+	if got := chosen(t, send(t, m, keyDown, keyDown, keyDown, keyCtrlN, keyCtrlJ)); got != "old" {
+		t.Errorf("down past the bottom chose %q, want old", got)
+	}
+	// Ctrl-K moves; it never edits the query.
+	m2 := send(t, m, typed("p")...)
+	m2 = send(t, m2, keyCtrlK, keyCtrlJ)
+	if got := prompt(m2); got != "> p" {
+		t.Errorf("prompt after ctrl+k, ctrl+j = %q, want %q", got, "> p")
+	}
+	for _, cancel := range []tea.KeyPressMsg{keyEsc, keyCtrlC} {
+		c := send(t, m, cancel)
+		if id, cancelled := c.Result(); !cancelled || id != "" {
+			t.Errorf("%s: Result = (%q, %v), want cancelled", cancel.String(), id, cancelled)
+		}
+	}
+}
+
+func TestInitialQuery(t *testing.T) {
+	req := threeProfiles()
+	req.Query = "p72"
+	m := New(req)
+	if got := prompt(m); got != "> p72" {
+		t.Fatalf("prompt = %q, want %q", got, "> p72")
+	}
+	if r := rows(m); len(r) != 1 || !strings.Contains(r[0], "prod-7.2") {
+		t.Fatalf("rows = %q, want the p72 row only", r)
+	}
+	if got := footer(m); got != "1/3" {
+		t.Fatalf("footer = %q, want 1/3", got)
+	}
+	if got := chosen(t, m); got != "p72" {
+		t.Fatalf("Enter chose %q, want p72", got)
+	}
+	req.Query, req.Prompt = "", "pick: "
+	if got := prompt(New(req)); got != "pick: " {
+		t.Fatalf("custom prompt = %q, want %q", got, "pick: ")
+	}
+}
+
+func TestLayout(t *testing.T) {
+	m := New(threeProfiles())
+	// Column starts: gutter of two cells, then each column padded to the widest
+	// cell of the header and all items, two spaces apart, last column unpadded.
+	widths := make([]int, len(header))
+	for i, h := range header {
+		widths[i] = len(h)
+	}
+	for _, it := range m.req.Items {
+		for i, c := range it.Cells {
+			widths[i] = max(widths[i], len(c))
+		}
+	}
+	offsets := make([]int, len(header))
+	off := 2
+	for i := range header {
+		offsets[i] = off
+		off += widths[i] + 2
+	}
+	check := func(label, line string, cells []string) {
+		t.Helper()
+		r := []rune(line)
+		for i, c := range cells {
+			if offsets[i] > len(r) || !strings.HasPrefix(string(r[offsets[i]:]), c) {
+				t.Errorf("%s: column %d does not start at cell offset %d: %q", label, i, offsets[i], line)
+			}
+		}
+	}
+	l := lines(m)
+	check("header", l[1], header)
+	for i, it := range m.req.Items {
+		check(it.ID, l[2+i], it.Cells)
+	}
+	if !strings.HasPrefix(l[2], "▸ ") {
+		t.Errorf("cursor row = %q, want it to start with ▸", l[2])
+	}
+	if !strings.HasPrefix(l[3], "  ") {
+		t.Errorf("plain row = %q, want a blank gutter", l[3])
+	}
+	if !strings.HasPrefix(l[4], "✗ ") {
+		t.Errorf("missing-directory row = %q, want it to start with ✗", l[4])
+	}
+	if got := footer(m); got != "3/3" {
+		t.Errorf("footer = %q, want 3/3", got)
+	}
+	// The cursor mark replaces a row's own mark.
+	onOld := send(t, m, keyDown, keyDown)
+	if !strings.HasPrefix(cursorRow(t, onOld), "▸ ") {
+		t.Errorf("cursor row on the missing entry = %q", cursorRow(t, onOld))
+	}
+	// A missing row is drawn faint, and only that row.
+	raw := strings.Split(m.View().Content, "\n")
+	if !strings.Contains(raw[4], "\x1b[2m") && !strings.Contains(raw[4], ";2m") && !strings.Contains(raw[4], "\x1b[2;") {
+		t.Errorf("missing-directory row is not faint: %q", raw[4])
+	}
+	if strings.Contains(raw[3], "\x1b[2m") {
+		t.Errorf("plain row is faint: %q", raw[3])
+	}
+}
+
+func TestLayoutWindow(t *testing.T) {
+	var items []protocol.PickItem
+	for i := range 15 {
+		items = append(items, item(fmt.Sprintf("i%02d", i), fmt.Sprintf("i%02d", i), "prod", "1."+fmt.Sprint(i), "d"+fmt.Sprint(i)))
+	}
+	m := New(protocol.PickRequest{Header: header, Items: items})
+	m = send(t, m, resize(120, 40))
+	if got := len(rows(m)); got != 10 {
+		t.Fatalf("rows with 15 items and height 40 = %d, want 10", got)
+	}
+	if got := footer(m); got != "15/15" {
+		t.Fatalf("footer = %q, want 15/15", got)
+	}
+	scrolled := m
+	for range 12 {
+		scrolled = send(t, scrolled, keyDown)
+	}
+	r := rows(scrolled)
+	if len(r) != 10 {
+		t.Fatalf("rows after scrolling = %d, want 10", len(r))
+	}
+	if !strings.Contains(cursorRow(t, scrolled), "i12") {
+		t.Errorf("cursor row after 12 downs = %q, want i12", cursorRow(t, scrolled))
+	}
+	if strings.Contains(strings.Join(r, "\n"), "i00 ") {
+		t.Errorf("row i00 still visible after scrolling past the window:\n%s", strings.Join(r, "\n"))
+	}
+	// Scrolling back up brings the first rows back.
+	back := scrolled
+	for range 12 {
+		back = send(t, back, keyUp)
+	}
+	if !strings.Contains(cursorRow(t, back), "i00") {
+		t.Errorf("cursor row after scrolling back = %q, want i00", cursorRow(t, back))
+	}
+	// A short terminal draws fewer rows: height minus prompt, header and footer.
+	short := send(t, m, resize(120, 8))
+	if got := len(rows(short)); got != 5 {
+		t.Errorf("rows at height 8 = %d, want 5", got)
+	}
+	// A very short terminal still draws one row.
+	if got := len(rows(send(t, m, resize(120, 3)))); got != 1 {
+		t.Errorf("rows at height 3 = %d, want 1", got)
+	}
+}
+
+func TestLayoutWidth(t *testing.T) {
+	req := threeProfiles()
+	req.Items[0].Cells[4] = "~/a/very/long/path/that/does/not/fit/in/thirty/cells/p710"
+	m := send(t, New(req), resize(30, 40))
+	for i, line := range strings.Split(m.View().Content, "\n") {
+		if w := lipgloss.Width(line); w > 30 {
+			t.Errorf("line %d is %d cells wide, want at most 30: %q", i, w, ansi.Strip(line))
+		}
+	}
+	// Wide enough: nothing is clipped.
+	wide := send(t, New(req), resize(300, 40))
+	if !strings.Contains(strings.Join(rows(wide), "\n"), "does/not/fit") {
+		t.Error("a wide terminal clipped the path")
+	}
+}
+
+func TestHighlight(t *testing.T) {
+	req := threeProfiles()
+	req.Query = "p72"
+	m := New(req)
+	raw := strings.Split(m.View().Content, "\n")
+	if got := highlighted(raw[2]); got != "p72" {
+		t.Errorf("highlighted runes of the p72 row = %q, want %q", got, "p72")
+	}
+	if got := highlighted(raw[0]) + highlighted(raw[1]); got != "" {
+		t.Errorf("prompt and header highlight %q, want nothing", got)
+	}
+
+	// Rune offsets: a multi-byte alias in front of the match must not shift it.
+	utf := protocol.PickRequest{Header: header, Items: []protocol.PickItem{item("e", "é72", "x", "y", "z")}, Query: "72"}
+	raw = strings.Split(New(utf).View().Content, "\n")
+	if got := highlighted(raw[2]); got != "72" {
+		t.Errorf("non-ASCII alias: highlighted = %q, want %q", got, "72")
+	}
+	utf.Query = "é72"
+	raw = strings.Split(New(utf).View().Content, "\n")
+	if got := highlighted(raw[2]); got != "é72" {
+		t.Errorf("non-ASCII alias, full match: highlighted = %q, want %q", got, "é72")
+	}
+
+	// A match in the directory name highlights the tail of the path cell.
+	dir := protocol.PickRequest{Header: header, Items: []protocol.PickItem{item("d", "a", "b", "c", "zzzq")}, Query: "zzq"}
+	raw = strings.Split(New(dir).View().Content, "\n")
+	if got := highlighted(raw[2]); got != "zzq" {
+		t.Errorf("dir-name match: highlighted = %q, want %q", got, "zzq")
+	}
+	if !strings.Contains(ansi.Strip(raw[2]), "~/work/zzzq") {
+		t.Errorf("path cell changed by highlighting: %q", ansi.Strip(raw[2]))
+	}
+}
+
+func TestDuplicateCells(t *testing.T) {
+	a := item("a", "same", "prod", "7.2", "same")
+	b := item("b", "same", "prod", "7.2", "same")
+	m := New(protocol.PickRequest{Header: header, Items: []protocol.PickItem{a, b}})
+	if got := len(rows(m)); got != 2 {
+		t.Fatalf("rows = %d, want both duplicates shown", got)
+	}
+	if got := chosen(t, m); got != "a" {
+		t.Errorf("first row chose %q, want a", got)
+	}
+	if got := chosen(t, send(t, m, keyDown)); got != "b" {
+		t.Errorf("second row chose %q, want b", got)
+	}
+}
+
+func TestOrderTies(t *testing.T) {
+	mk := func(id, hay string) protocol.PickItem {
+		return protocol.PickItem{ID: id, Cells: []string{id, "", "", "", ""}, Search: []string{hay}}
+	}
+	req := protocol.PickRequest{Header: header, Items: []protocol.PickItem{
+		mk("x", "abc"), mk("w", "a-b-c"), mk("y", "abc"), mk("z", "abc"),
+	}}
+	order := func(m Model) string {
+		var ids []string
+		for _, r := range rows(m) {
+			ids = append(ids, strings.Fields(strings.TrimLeft(r, "▸✗ "))[0])
+		}
+		return strings.Join(ids, "")
+	}
+	m := New(req)
+	if got := order(m); got != "xwyz" {
+		t.Errorf("empty query order = %q, want request order xwyz", got)
+	}
+	m = send(t, m, typed("abc")...)
+	got := order(m)
+	if !strings.HasPrefix(got, "xyz") || got != "xyzw" {
+		t.Errorf("order after typing abc = %q, want the three equal scores in request order first (xyz), then w", got)
+	}
+	// Removing the query restores the request order.
+	m = send(t, m, keyBksp, keyBksp, keyBksp)
+	if got := order(m); got != "xwyz" {
+		t.Errorf("order after clearing the query = %q, want xwyz", got)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	ok := func() protocol.PickRequest { return threeProfiles() }
+	if err := Validate(ok()); err != nil {
+		t.Fatalf("valid request rejected: %v", err)
+	}
+	many := func() protocol.PickRequest {
+		r := ok()
+		r.Items = nil
+		for i := range protocol.PickMaxItems + 1 {
+			r.Items = append(r.Items, item(fmt.Sprint("id", i), "a", "b", "c", "d"))
+		}
+		return r
+	}
+	atLimit := many()
+	atLimit.Items = atLimit.Items[:protocol.PickMaxItems]
+	if err := Validate(atLimit); err != nil {
+		t.Errorf("exactly %d items rejected: %v", protocol.PickMaxItems, err)
+	}
+	cases := map[string]func(r *protocol.PickRequest){
+		"too many items":     func(r *protocol.PickRequest) { *r = many() },
+		"no header":          func(r *protocol.PickRequest) { r.Header = nil },
+		"nine columns":       func(r *protocol.PickRequest) { r.Header = make([]string, 9) },
+		"short cells":        func(r *protocol.PickRequest) { r.Items[1].Cells = r.Items[1].Cells[:2] },
+		"long cells":         func(r *protocol.PickRequest) { r.Items[1].Cells = append(r.Items[1].Cells, "extra") },
+		"empty id":           func(r *protocol.PickRequest) { r.Items[0].ID = "" },
+		"duplicate id":       func(r *protocol.PickRequest) { r.Items[1].ID = r.Items[0].ID },
+		"two-rune mark":      func(r *protocol.PickRequest) { r.Items[0].Mark = "ab" },
+		"two-rune wide mark": func(r *protocol.PickRequest) { r.Items[0].Mark = "✗✗" },
+	}
+	for name, mutate := range cases {
+		r := ok()
+		mutate(&r)
+		if err := Validate(r); err == nil {
+			t.Errorf("%s: Validate accepted the request", name)
+		}
+	}
+	oneCol := protocol.PickRequest{Header: []string{"a"}, Items: []protocol.PickItem{{ID: "1", Cells: []string{"x"}}}}
+	if err := Validate(oneCol); err != nil {
+		t.Errorf("one column rejected: %v", err)
+	}
+	eight := protocol.PickRequest{Header: make([]string, 8), Items: []protocol.PickItem{{ID: "1", Cells: make([]string, 8), Mark: "✗"}}}
+	if err := Validate(eight); err != nil {
+		t.Errorf("eight columns and a one-rune mark rejected: %v", err)
+	}
+}
+
+func TestSanitized(t *testing.T) {
+	req := threeProfiles()
+	req.Header[0] = "al\x1b[31mias"
+	req.Items[0].Cells[4] = "~/w\x1b]0;pwned\x07ork"
+	req.Items[0].Search[0] = "p\x1b710"
+	req.Items[0].Mark = "\x1b"
+	req.Prompt, req.Query = "\x1b[2J> ", "p\u009b7"
+	got := Sanitized(req)
+	for _, s := range append(append([]string{got.Header[0], got.Prompt, got.Query, got.Items[0].Mark}, got.Items[0].Cells...), got.Items[0].Search...) {
+		if strings.ContainsAny(s, "\x1b\x07\u009b") {
+			t.Errorf("control character survived Sanitized: %q", s)
+		}
+	}
+	if got.Items[0].Cells[4] != "~/w]0;pwnedork" {
+		t.Errorf("cell = %q, want only the control characters removed", got.Items[0].Cells[4])
+	}
+	if req.Items[0].Cells[4] == got.Items[0].Cells[4] {
+		t.Error("Sanitized changed nothing, or aliased the input")
+	}
+	m := New(got)
+	if strings.Contains(m.View().Content, "\x1b]") || strings.Contains(m.View().Content, "\x07") {
+		t.Error("a sanitised request still draws a control sequence")
+	}
+}
+
+func TestDoneViewEmpty(t *testing.T) {
+	m := New(threeProfiles())
+	if m.View().Content == "" {
+		t.Fatal("a fresh picker draws nothing")
+	}
+	if got := send(t, m, keyEnter).View().Content; got != "" {
+		t.Errorf("view after Enter = %q, want empty so the frame is erased", got)
+	}
+	if got := send(t, m, keyEsc).View().Content; got != "" {
+		t.Errorf("view after Esc = %q, want empty", got)
+	}
+}
