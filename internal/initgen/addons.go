@@ -1,7 +1,6 @@
 package initgen
 
 import (
-	"fmt"
 	"sort"
 	"time"
 
@@ -97,23 +96,35 @@ func timeoutOf(cfg config.Config) time.Duration {
 	return config.Default().Core.AddonTimeout
 }
 
+// handshakePassthrough are the ordinary (non MW_) variables the handshake and
+// __init calls hand to an add-on when they are set: enough to find its way
+// around (HOME, PATH, TMPDIR), to honour the user's locale and to resolve the
+// XDG directories. Nothing else of the user's environment reaches them, so an
+// add-on may rely on these and on the MW_* contract only. `run` is more
+// generous (it passes the whole environment), which is why an add-on must never
+// need more than this set to describe itself.
+var handshakePassthrough = []string{
+	"HOME", "PATH", "TMPDIR", "USER", "LOGNAME",
+	"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_COLLATE",
+	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+}
+
 // HandshakeEnv is the protocol environment for the manifest call: the contract
-// variables plus the few ordinary ones an add-on needs to find its way around.
-// `my-workspace addons` builds the same environment, so a handshake behaves the
-// same wherever it happens.
+// variables (addon.ContractEnv, the same set `run` passes) plus the ordinary
+// ones in handshakePassthrough. `my-workspace addons` builds the same
+// environment, so a handshake behaves the same wherever it happens.
 func HandshakeEnv(name string, dirs paths.Dirs, o Options) []string {
-	env := []string{
-		fmt.Sprintf("%s=%d", protocol.EnvProtocol, protocol.Version),
-		protocol.EnvCore + "=" + o.CorePath,
-		protocol.EnvAddon + "=" + name,
-		protocol.EnvShell + "=" + string(o.Shell),
-		protocol.EnvConfigDir + "=" + dirs.Config,
-		protocol.EnvStateDir + "=" + dirs.State,
-		protocol.EnvCacheDir + "=" + dirs.Cache,
-		protocol.EnvAddonDir + "=" + dirs.Addon,
-		protocol.EnvAddonConfig + "=" + dirs.Config + "/" + name + ".yaml",
+	contract := addon.ContractEnv(name, string(o.Shell), o.CorePath, o.CoreVersion, dirs)
+	keys := make([]string, 0, len(contract))
+	for k := range contract {
+		keys = append(keys, k)
 	}
-	for _, k := range []string{"HOME", "PATH", "TMPDIR", "LANG"} {
+	sort.Strings(keys)
+	env := make([]string, 0, len(keys)+len(handshakePassthrough))
+	for _, k := range keys {
+		env = append(env, k+"="+contract[k])
+	}
+	for _, k := range handshakePassthrough {
 		if v := o.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}

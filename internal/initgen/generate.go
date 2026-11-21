@@ -68,10 +68,11 @@ var loadAddonsFn = loadAddons
 // Options configure Generate. Getenv and Stderr are injected so tests never
 // touch the process environment.
 type Options struct {
-	Shell    dialect.Shell
-	CorePath string
-	Getenv   func(string) string
-	Stderr   io.Writer
+	Shell       dialect.Shell
+	CorePath    string
+	CoreVersion string // MW_CORE_VERSION for add-on calls
+	Getenv      func(string) string
+	Stderr      io.Writer
 }
 
 // warnSet collects the warnings of one generation in groups, so the order they

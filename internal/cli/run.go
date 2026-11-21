@@ -130,19 +130,13 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	_ = df.Close()
 
 	child := exec.Command(exe, append([]string{protocol.VerbRun, cmdID, "--"}, rest...)...)
-	child.Env = childEnv(os.Environ(), map[string]string{
-		protocol.EnvProtocol:    fmt.Sprint(protocol.Version),
-		protocol.EnvCore:        core,
-		protocol.EnvCoreVersion: Version,
-		protocol.EnvAddon:       name,
-		protocol.EnvCommandID:   cmdID,
-		protocol.EnvShell:       os.Getenv(protocol.EnvShell),
-		protocol.EnvConfigDir:   dirs.Config,
-		protocol.EnvStateDir:    dirs.State,
-		protocol.EnvCacheDir:    dirs.Cache,
-		protocol.EnvAddonConfig: filepath.Join(dirs.Config, name+".yaml"),
-		protocol.EnvDirectives:  df.Name(),
-	})
+	// The same MW_* contract the handshake and __init carry (addon.ContractEnv),
+	// plus the two that only a run has. run also passes the user's whole
+	// environment, minus the shell-facing directive file.
+	contract := addon.ContractEnv(name, os.Getenv(protocol.EnvShell), core, Version, dirs)
+	contract[protocol.EnvCommandID] = cmdID
+	contract[protocol.EnvDirectives] = df.Name()
+	child.Env = childEnv(os.Environ(), contract)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// While the add-on owns the terminal, Ctrl-C (SIGINT) and Ctrl-\ (SIGQUIT)
 	// go to the whole foreground process group, so the add-on gets them itself.

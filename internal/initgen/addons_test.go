@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"my-workspace/internal/dialect"
+	"my-workspace/internal/paths"
 )
 
 // fakeManifest is a protocol-1 manifest for add-on "fake" with one command whose
@@ -189,5 +192,38 @@ func TestInitDirectivesFailureModes(t *testing.T) {
 				t.Errorf("want exactly one warning line, got %q", stderr)
 			}
 		})
+	}
+}
+
+// TestHandshakeEnvCarriesContractAndPassthrough: the handshake environment holds
+// the full MW_* contract (MW_ADDON_DIR and MW_CORE_VERSION included) and the
+// documented ordinary variables, and nothing else of the user's environment.
+func TestHandshakeEnvCarriesContractAndPassthrough(t *testing.T) {
+	user := map[string]string{
+		"HOME": "/h", "PATH": "/usr/bin", "USER": "u", "LC_ALL": "C.UTF-8",
+		"XDG_CONFIG_HOME": "/xc", "MW_DISABLE": "1", "SECRET_TOKEN": "s",
+	}
+	o := Options{Shell: dialect.Bash, CorePath: "/opt/mw", CoreVersion: "v1.2.3",
+		Getenv: func(k string) string { return user[k] }}
+	env := HandshakeEnv("alpha", paths.Dirs{Config: "/c", State: "/s", Cache: "/ca", Addon: "/a"}, o)
+	got := map[string]string{}
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		got[k] = v
+	}
+	for k, v := range map[string]string{
+		"MW_PROTOCOL": "1", "MW_CORE": "/opt/mw", "MW_CORE_VERSION": "v1.2.3", "MW_ADDON": "alpha",
+		"MW_SHELL": "bash", "MW_CONFIG_DIR": "/c", "MW_STATE_DIR": "/s", "MW_CACHE_DIR": "/ca",
+		"MW_ADDON_DIR": "/a", "MW_ADDON_CONFIG": "/c/alpha.yaml",
+		"HOME": "/h", "PATH": "/usr/bin", "USER": "u", "LC_ALL": "C.UTF-8", "XDG_CONFIG_HOME": "/xc",
+	} {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	for _, k := range []string{"MW_DISABLE", "SECRET_TOKEN"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("%s leaked into the handshake environment", k)
+		}
 	}
 }

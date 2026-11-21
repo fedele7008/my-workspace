@@ -21,6 +21,25 @@ import (
 	"my-workspace/pkg/protocol"
 )
 
+// ContractEnv is the MW_* part of the add-on protocol environment (D-01, D-20):
+// the variables every call carries, whether it is a manifest handshake, an
+// __init, or a run. It is the single source of that set, so the calls cannot
+// drift apart. `run` adds MW_COMMAND_ID and MW_DIRECTIVES on top.
+func ContractEnv(name, shell, corePath, coreVersion string, dirs paths.Dirs) map[string]string {
+	return map[string]string{
+		protocol.EnvProtocol:    fmt.Sprint(protocol.Version),
+		protocol.EnvCore:        corePath,
+		protocol.EnvCoreVersion: coreVersion,
+		protocol.EnvAddon:       name,
+		protocol.EnvShell:       shell,
+		protocol.EnvConfigDir:   dirs.Config,
+		protocol.EnvStateDir:    dirs.State,
+		protocol.EnvCacheDir:    dirs.Cache,
+		protocol.EnvAddonDir:    dirs.Addon,
+		protocol.EnvAddonConfig: filepath.Join(dirs.Config, name+".yaml"),
+	}
+}
+
 // ManifestLimit caps how many bytes of a manifest the core reads (T-01-04).
 const ManifestLimit = 64 << 10
 
@@ -125,7 +144,8 @@ const InitLimit = 64 << 10
 // (own process group, group kill at timeout, stdin /dev/null, stdout capped at
 // InitLimit, stderr discarded) and decodes the add-on's
 // {"directives":[...]} answer. env is the handshake environment, so the add-on
-// sees the same MW_* contract in both calls.
+// sees the same MW_* contract (ContractEnv) in both calls; `run` carries the
+// same contract plus MW_COMMAND_ID and MW_DIRECTIVES.
 //
 // Unknown fields are rejected inside each directive object, so a typo such as
 // "paht" cannot silently become an empty path; the response object itself stays

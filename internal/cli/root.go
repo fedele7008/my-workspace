@@ -100,10 +100,11 @@ func newInitCmd() *cobra.Command {
 			// Generate reads config.yaml from the dirs the environment names and
 			// reports problems on stderr, one line each (D-10).
 			script := initgen.Generate(initgen.Options{
-				Shell:    sh,
-				CorePath: corePath,
-				Getenv:   os.Getenv,
-				Stderr:   cmd.ErrOrStderr(),
+				Shell:       sh,
+				CorePath:    corePath,
+				CoreVersion: Version,
+				Getenv:      os.Getenv,
+				Stderr:      cmd.ErrOrStderr(),
 			})
 			// Everything on stdout is eval'd by the shell: write the whole script
 			// exactly once (Pitfall 14).

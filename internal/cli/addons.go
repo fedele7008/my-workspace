@@ -81,7 +81,7 @@ func listAddons(cmd *cobra.Command) error {
 
 	core, _ := os.Executable()
 	sh, _ := dialect.Parse(os.Getenv(protocol.EnvShell))
-	opts := initgen.Options{Shell: sh, CorePath: core, Getenv: os.Getenv}
+	opts := initgen.Options{Shell: sh, CorePath: core, CoreVersion: Version, Getenv: os.Getenv}
 
 	rows := make([]addonRow, 0, len(sorted))
 	for _, name := range sorted {
