@@ -17,7 +17,21 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
+// isolateEnv points init at empty temp dirs so a host unit test never reads the
+// developer's real config.
+func isolateEnv(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MW_CONFIG_DIR", home+"/config")
+	t.Setenv("MW_STATE_DIR", home+"/state")
+	t.Setenv("MW_CACHE_DIR", home+"/cache")
+	t.Setenv("MW_ADDON_DIR", home+"/addons")
+	t.Setenv("XDG_CONFIG_HOME", "")
+}
+
 func TestInitBashWritesOnceAndExitsZero(t *testing.T) {
+	isolateEnv(t)
 	var out countingWriter
 	var errb bytes.Buffer
 	if rc := Run([]string{"init", "bash"}, &out, &errb); rc != 0 {
@@ -36,6 +50,7 @@ func TestInitBashWritesOnceAndExitsZero(t *testing.T) {
 }
 
 func TestInitUsageErrorsExitTwoWithEmptyStdout(t *testing.T) {
+	isolateEnv(t)
 	cases := [][]string{
 		{"init", "bogus"},
 		{"init"},

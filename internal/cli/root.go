@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -12,15 +11,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"my-workspace/internal/dialect"
+	"my-workspace/internal/initgen"
 )
 
 // Version is the core version. cmd/my-workspace sets it from a variable that
 // -ldflags -X can override at release time.
 var Version = "dev"
-
-// entryName is the D-02 default name of the entry function. Plan 01-03 routes
-// init through initgen and reads core.entry_name from config instead.
-const entryName = "mw"
 
 // usageError marks a command-line usage problem: Run prints usage to stderr
 // and exits 2 with nothing on stdout.
@@ -100,15 +96,17 @@ func newInitCmd() *cobra.Command {
 			if corePath, err = filepath.EvalSymlinks(corePath); err != nil {
 				return fmt.Errorf("resolve core binary path: %w", err)
 			}
-			script, err := sh.RenderEntry(corePath, entryName)
-			if err != nil {
-				return fmt.Errorf("render init script: %w", err)
-			}
-			// Everything on stdout is eval'd by the shell: buffer the whole script
-			// and write it exactly once (Pitfall 14).
-			var buf bytes.Buffer
-			buf.WriteString(script)
-			_, err = cmd.OutOrStdout().Write(buf.Bytes())
+			// Generate reads config.yaml from the dirs the environment names and
+			// reports problems on stderr, one line each (D-10).
+			script := initgen.Generate(initgen.Options{
+				Shell:    sh,
+				CorePath: corePath,
+				Getenv:   os.Getenv,
+				Stderr:   cmd.ErrOrStderr(),
+			})
+			// Everything on stdout is eval'd by the shell: write the whole script
+			// exactly once (Pitfall 14).
+			_, err = cmd.OutOrStdout().Write(script)
 			return err
 		},
 	}
