@@ -85,8 +85,10 @@ func updateRecent(stateDir string, mutate func(r *Recent) bool) error {
 				return nil, err
 			}
 		}
-		if !mutate(&r) && oldOK {
-			return old, nil
+		if !mutate(&r) {
+			if oldOK || old == nil {
+				return old, nil // nothing to change: never create or rewrite the file
+			}
 		}
 		out, err := json.MarshalIndent(r, "", "  ")
 		if err != nil {

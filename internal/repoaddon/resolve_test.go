@@ -1,0 +1,346 @@
+package repoaddon
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"my-workspace/pkg/addonsdk"
+)
+
+func prof(alias, project, version, dir string) Profile {
+	return Profile{Alias: alias, Parent: "~/work", Dir: dir, Project: project, Version: version, Remote: "r", Ref: "main"}
+}
+
+func names(ps []Profile) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.Name())
+	}
+	return out
+}
+
+func TestTierPrecedence(t *testing.T) {
+	t.Run("tier 1 beats tier 4", func(t *testing.T) {
+		// Alias "prod" on A (project other); project "prod" has one version on B.
+		a := prof("prod", "other", "1.0", "a-dir")
+		b := prof("b", "prod", "7.2", "b-dir")
+		res, err := Resolve([]Profile{b, a}, []string{"prod"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Kind != KindOne || res.Profile.Dir != "a-dir" || res.Tier != 1 {
+			t.Errorf("got kind=%d dir=%q tier=%d, want KindOne a-dir tier 1", res.Kind, res.Profile.Dir, res.Tier)
+		}
+		if res.Fuzzy {
+			t.Error("an exact-tier hit must not be Fuzzy")
+		}
+	})
+
+	t.Run("tier 2 beats tier 3", func(t *testing.T) {
+		a := prof("a", "x", "1", "prod-7.10")
+		b := prof("b", "prod", "7.10", "b-dir")
+		res, _ := Resolve([]Profile{b, a}, []string{"prod-7.10"})
+		if res.Kind != KindOne || res.Profile.Dir != "prod-7.10" || res.Tier != 2 {
+			t.Errorf("got kind=%d dir=%q tier=%d, want KindOne prod-7.10 tier 2", res.Kind, res.Profile.Dir, res.Tier)
+		}
+	})
+
+	t.Run("tier 1 and 2 compare bytes exactly", func(t *testing.T) {
+		res, _ := Resolve([]Profile{prof("P72", "prod", "7.2", "prod-7.2")}, []string{"p72"})
+		if res.Tier == 1 || res.Tier == 2 {
+			t.Errorf("alias match was case-insensitive: tier %d", res.Tier)
+		}
+	})
+
+	t.Run("tier 4: project with exactly one version", func(t *testing.T) {
+		res, _ := Resolve([]Profile{prof("", "solo", "1.0", "solo-x"), prof("p72", "prod", "7.2", "prod-7.2")}, []string{"solo"})
+		if res.Kind != KindOne || res.Tier != 4 || res.Profile.Dir != "solo-x" {
+			t.Errorf("got kind=%d tier=%d dir=%q, want KindOne tier 4 solo-x", res.Kind, res.Tier, res.Profile.Dir)
+		}
+	})
+
+	t.Run("a project with two versions has no tier-4 hit and is ambiguous at tier 5", func(t *testing.T) {
+		ps := []Profile{prof("p72", "prod", "7.2", "prod-7.2"), prof("p710", "prod", "7.10", "p710")}
+		res, _ := Resolve(ps, []string{"prod"})
+		if res.Kind != KindMany || res.Tier != 5 || len(res.Candidates) != 2 {
+			t.Errorf("got kind=%d tier=%d candidates=%v, want KindMany tier 5 with 2", res.Kind, res.Tier, names(res.Candidates))
+		}
+	})
+
+	t.Run("two clones of one project and version are ambiguous at tier 4", func(t *testing.T) {
+		ps := []Profile{prof("", "twin", "1.0", "twin-a"), prof("", "twin", "1.0", "twin-b")}
+		res, _ := Resolve(ps, []string{"twin"})
+		if res.Kind != KindMany || res.Tier != 4 || len(res.Candidates) != 2 {
+			t.Errorf("got kind=%d tier=%d candidates=%v, want KindMany tier 4 with 2", res.Kind, res.Tier, names(res.Candidates))
+		}
+	})
+
+	t.Run("a tier with no hit falls through", func(t *testing.T) {
+		res, _ := Resolve([]Profile{prof("p72", "prod", "7.2", "other-dir")}, []string{"prod-7.2"})
+		if res.Kind != KindOne || res.Tier != 3 {
+			t.Errorf("got kind=%d tier=%d, want KindOne tier 3", res.Kind, res.Tier)
+		}
+	})
+}
+
+func TestTokenForms(t *testing.T) {
+	ps := []Profile{
+		prof("a", "prod", "7.2", "dir-a"),
+		prof("b", "prod", "7.10", "dir-b"),
+		prof("c", "other", "7.10", "dir-c"),
+	}
+	for _, token := range []string{"prod-7.10", "PROD_7.10", "prod7.10", "Prod-7.10"} {
+		t.Run(token, func(t *testing.T) {
+			res, _ := Resolve(ps, []string{token})
+			if res.Kind != KindOne || res.Tier != 3 || res.Profile.Alias != "b" {
+				t.Errorf("got kind=%d tier=%d alias=%q, want KindOne tier 3 b", res.Kind, res.Tier, res.Profile.Alias)
+			}
+		})
+	}
+	t.Run("two arguments are project and version", func(t *testing.T) {
+		res, _ := Resolve(ps, []string{"prod", "7.10"})
+		if res.Kind != KindOne || res.Tier != 3 || res.Profile.Alias != "b" {
+			t.Errorf("got kind=%d tier=%d alias=%q, want KindOne tier 3 b", res.Kind, res.Tier, res.Profile.Alias)
+		}
+	})
+	t.Run("no project+version hit falls to tier 5", func(t *testing.T) {
+		res, _ := Resolve(ps, []string{"prod", "9.9"})
+		if res.Kind != KindNone {
+			t.Errorf("got kind=%d, want KindNone (no fuzzy match for 'prod 9.9')", res.Kind)
+		}
+		res, _ = Resolve(ps, []string{"prod", "7"})
+		if res.Tier != 5 || res.Kind != KindMany {
+			t.Errorf("prod 7: got kind=%d tier=%d, want KindMany tier 5", res.Kind, res.Tier)
+		}
+		if res.Query != "prod 7" {
+			t.Errorf("Query = %q, want %q", res.Query, "prod 7")
+		}
+	})
+	t.Run("two arguments are never a subpath", func(t *testing.T) {
+		res, _ := Resolve(ps, []string{"a", "src"})
+		if res.Subpath != "" {
+			t.Errorf("Subpath = %q, want empty", res.Subpath)
+		}
+	})
+}
+
+func TestFuzzyUnique(t *testing.T) {
+	ps := []Profile{prof("", "prod", "7.10", "p710"), prof("", "prod", "7.2", "prod-7.2")}
+	res, _ := Resolve(ps, []string{"pr710"})
+	if res.Kind != KindOne || !res.Fuzzy || res.Profile.Version != "7.10" {
+		t.Errorf("pr710: got kind=%d fuzzy=%v version=%q, want KindOne fuzzy 7.10", res.Kind, res.Fuzzy, res.Profile.Version)
+	}
+	res, _ = Resolve(ps, []string{"p7"})
+	if res.Kind != KindMany || len(res.Candidates) != 2 {
+		t.Errorf("p7: got kind=%d candidates=%v, want KindMany with 2", res.Kind, names(res.Candidates))
+	}
+	res, _ = Resolve(ps, []string{"zzz"})
+	if res.Kind != KindNone {
+		t.Errorf("zzz: got kind=%d, want KindNone", res.Kind)
+	}
+}
+
+func TestSubpath(t *testing.T) {
+	ps := []Profile{prof("p72", "prod", "7.2", "prod-7.2")}
+	tests := []struct{ arg, want string }{
+		{"p72/src", "src"},
+		{"p72/src/server", "src/server"},
+		{"p72/", ""},
+		{"p72", ""},
+		{"p72/../..", "../.."},
+		{"p72/a/../b", "b"},
+	}
+	for _, tc := range tests {
+		res, err := Resolve(ps, []string{tc.arg})
+		if err != nil || res.Kind != KindOne {
+			t.Fatalf("%s: kind=%d err=%v, want KindOne", tc.arg, res.Kind, err)
+		}
+		if res.Subpath != tc.want {
+			t.Errorf("%s: Subpath = %q, want %q", tc.arg, res.Subpath, tc.want)
+		}
+	}
+
+	t.Run("containment is checked by the jump", func(t *testing.T) {
+		home := t.TempDir()
+		repo := filepath.Join(home, "work", "prod-7.2")
+		for _, d := range []string{"src/server", "real"} {
+			if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A symlinked directory inside the repo works: containment is lexical.
+		if err := os.Symlink(filepath.Join(repo, "real"), filepath.Join(repo, "link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "file"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		a := &App{Home: home, Stderr: &stderr}
+		p := prof("p72", "prod", "7.2", "prod-7.2")
+
+		for _, tc := range []struct {
+			sub     string
+			wantDir string // relative to repo; "" with wantErr
+			wantErr string
+		}{
+			{"", ".", ""},
+			{"src/server", "src/server", ""},
+			{"link", "link", ""},
+			{"../..", "", `subpath "../.." escapes p72`},
+			{"..", "", `subpath ".." escapes p72`},
+			{"nothere", "", `no directory "nothere" in p72 (~/work/prod-7.2)`},
+			{"file", "", `no directory "file" in p72`},
+		} {
+			stderr.Reset()
+			got, code := a.target(p, tc.sub)
+			if tc.wantErr == "" {
+				if code != 0 || got != filepath.Join(repo, tc.wantDir) {
+					t.Errorf("sub %q: got (%q, %d), want (%q, 0); stderr %q", tc.sub, got, code, filepath.Join(repo, tc.wantDir), stderr.String())
+				}
+				continue
+			}
+			if code != 1 || got != "" || !strings.Contains(stderr.String(), tc.wantErr) {
+				t.Errorf("sub %q: got (%q, %d) stderr %q, want exit 1 and %q", tc.sub, got, code, stderr.String(), tc.wantErr)
+			}
+		}
+
+		t.Run("missing checkout (D-09)", func(t *testing.T) {
+			stderr.Reset()
+			gone := prof("gone", "x", "1", "gone-dir")
+			if _, code := a.target(gone, "src"); code != 1 || !strings.Contains(stderr.String(), "profile gone: ~/work/gone-dir missing") {
+				t.Errorf("code=%d stderr=%q", code, stderr.String())
+			}
+		})
+	})
+}
+
+func TestEmptyAndUsage(t *testing.T) {
+	ps := []Profile{prof("a", "p", "1", "d")}
+	for _, args := range [][]string{nil, {}, {""}, {"  "}} {
+		res, err := Resolve(ps, args)
+		if err != nil || res.Kind != KindAll || res.Query != "" || len(res.Candidates) != 1 {
+			t.Errorf("Resolve(%q) = kind %d, %v, candidates %d; want KindAll", args, res.Kind, err, len(res.Candidates))
+		}
+	}
+	for _, args := range [][]string{{"a", "b", "c"}, {"-x"}, {"a", "-b"}, {"--help"}} {
+		if _, err := Resolve(ps, args); err == nil {
+			t.Errorf("Resolve(%q): want a usage error", args)
+		}
+	}
+	if res, _ := Resolve(ps, []string{"/abs"}); res.Kind != KindNone {
+		t.Errorf("leading slash: kind=%d, want KindNone", res.Kind)
+	}
+}
+
+func TestNoDirNameParsing(t *testing.T) {
+	// D-05: dir prod-7.2 but project other: `prod 7.2` must not find it.
+	ps := []Profile{prof("", "other", "3", "prod-7.2")}
+	res, _ := Resolve(ps, []string{"prod", "7.2"})
+	if res.Kind == KindOne && res.Tier == 3 {
+		t.Fatalf("tier 3 matched through the directory name: %+v", res)
+	}
+	res, _ = Resolve(ps, []string{"prod-7.2"})
+	if res.Kind != KindOne || res.Tier != 2 {
+		t.Errorf("exact dir name should still hit tier 2, got kind=%d tier=%d", res.Kind, res.Tier)
+	}
+}
+
+// jumpEnv writes a repo.yaml with one profile per dir (alias, dir and version all
+// the dir name, project "proj"), creates the directories under a temp HOME and
+// returns the add-on context, the home and the directive file path.
+func jumpEnv(t *testing.T, dirs ...string) (ctx addonsdk.Context, home, dfile string) {
+	t.Helper()
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	var yaml strings.Builder
+	yaml.WriteString("schema: 1\nprofiles:\n")
+	for _, d := range dirs {
+		yaml.WriteString("  - alias: " + d + "\n    parent: ~/work\n    dir: " + d + "\n    project: proj\n    version: \"" + d + "\"\n    remote: r\n    ref: main\n")
+		if err := os.MkdirAll(filepath.Join(home, "work", d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := filepath.Join(t.TempDir(), "repo.yaml")
+	if err := os.WriteFile(cfg, []byte(yaml.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dfile = filepath.Join(t.TempDir(), "directives")
+	ctx = addonsdk.Context{Addon: "repo", AddonConfig: cfg, Directives: dfile, StateDir: t.TempDir()}
+	return ctx, home, dfile
+}
+
+func TestJumpRecordsAndWarns(t *testing.T) {
+	ctx, home, dfile := jumpEnv(t, "one", "two")
+	var out, errb bytes.Buffer
+
+	if code := run(ctx, "jump", []string{"one"}, &out, &errb); code != 0 {
+		t.Fatalf("jump rc = %d, stderr %q", code, errb.String())
+	}
+	if data, _ := os.ReadFile(dfile); !strings.Contains(string(data), filepath.Join(home, "work", "one")) {
+		t.Errorf("directive file = %q, want a cd to one", data)
+	}
+	rec, err := LoadRecent(ctx.StateDir)
+	if err != nil || len(rec.LastUsed) != 1 {
+		t.Fatalf("recent after jump = %+v, %v", rec, err)
+	}
+	if _, ok := rec.LastUsed[filepath.Join(home, "work", "one")]; !ok {
+		t.Errorf("recent keys = %v, want the absolute path of one", rec.LastUsed)
+	}
+	if strings.Contains(errb.String(), "warning") {
+		t.Errorf("unexpected warning: %q", errb.String())
+	}
+
+	// A corrupt recent.json warns, the jump still succeeds and the file is rewritten.
+	if err := os.WriteFile(filepath.Join(ctx.StateDir, "repo", "recent.json"), []byte("{garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errb.Reset()
+	if code := run(ctx, "jump", []string{"two"}, &out, &errb); code != 0 {
+		t.Fatalf("jump with corrupt state rc = %d, stderr %q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "repo: warning: recent.json unreadable, ignoring it") {
+		t.Errorf("stderr = %q, want the unreadable warning", errb.String())
+	}
+	if rec, err := LoadRecent(ctx.StateDir); err != nil || len(rec.LastUsed) != 1 {
+		t.Errorf("recent after rewrite = %+v, %v; want one valid entry", rec, err)
+	}
+}
+
+func TestJumpListsCandidates(t *testing.T) {
+	ctx, home, dfile := jumpEnv(t, "aa", "ab")
+	if err := os.RemoveAll(filepath.Join(home, "work", "ab")); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != 2 {
+		t.Fatalf("ambiguous jump rc = %d, want 2", code)
+	}
+	for _, want := range []string{"alias", "project", "version", "ref", "path", "aa", "ab", "✗", "~/work/ab"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("listing lacks %q:\n%s", want, errb.String())
+		}
+	}
+	if data, _ := os.ReadFile(dfile); len(data) != 0 {
+		t.Errorf("ambiguous jump wrote a directive: %q", data)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", out.String())
+	}
+}
+
+func TestJumpNoProfiles(t *testing.T) {
+	ctx, _, _ := jumpEnv(t)
+	for _, args := range [][]string{{"x"}, {""}, nil} {
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", args, &out, &errb); code != 1 {
+			t.Errorf("args %q: rc = %d, want 1", args, code)
+		}
+		if !strings.Contains(errb.String(), "repo: no repo profiles yet; add one with: repo add, repo clone or repo scan") {
+			t.Errorf("args %q: stderr = %q", args, errb.String())
+		}
+	}
+}
