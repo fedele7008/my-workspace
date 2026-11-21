@@ -19,8 +19,12 @@ var templateFS embed.FS
 // Shell names a supported shell dialect.
 type Shell string
 
-// Bash is the bash dialect. Plan 01-02 adds Zsh and Fish.
-const Bash Shell = "bash"
+// The supported shell dialects.
+const (
+	Bash Shell = "bash"
+	Zsh  Shell = "zsh"
+	Fish Shell = "fish"
+)
 
 // namePattern is the anchored ASCII charset every spliced name must match
 // (threat T-01-01): a letter first, then letters, digits, underscore or hyphen.
@@ -30,10 +34,10 @@ var namePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 // supported shells return an error.
 func Parse(name string) (Shell, error) {
 	switch Shell(name) {
-	case Bash:
-		return Bash, nil
+	case Bash, Zsh, Fish:
+		return Shell(name), nil
 	}
-	return "", fmt.Errorf("unsupported shell %q (supported: bash)", name)
+	return "", fmt.Errorf("unsupported shell %q (supported: bash, zsh, fish)", name)
 }
 
 // QuotePOSIX quotes s for bash and zsh: wrap in single quotes and replace each
@@ -46,11 +50,28 @@ func QuotePOSIX(s string) (string, error) {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 }
 
-// Quote quotes v with the rules of the shell s.
+// QuoteFish quotes s for fish. Inside fish single quotes only the backslash and
+// the single quote are special, each escaped by a backslash, so the POSIX
+// quote-backslash-quote-quote trick is wrong here (Pitfall 3). Backslashes are
+// doubled first so the escapes added for quotes are not doubled again. NUL is
+// rejected.
+func QuoteFish(s string) (string, error) {
+	if strings.IndexByte(s, 0) >= 0 {
+		return "", errors.New("value contains a NUL byte")
+	}
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	return "'" + s + "'", nil
+}
+
+// Quote quotes v with the rules of the shell s: POSIX for bash and zsh, the
+// fish rules for fish.
 func (s Shell) Quote(v string) (string, error) {
 	switch s {
-	case Bash:
+	case Bash, Zsh:
 		return QuotePOSIX(v)
+	case Fish:
+		return QuoteFish(v)
 	}
 	return "", fmt.Errorf("unsupported shell %q", string(s))
 }

@@ -1,0 +1,5 @@
+{{- define "entry" -}}
+function {{.Name}} --description 'my-workspace entry'
+    command {{.CorePath}} $argv
+end
+{{end -}}

@@ -9,26 +9,28 @@ import (
 	"testing"
 )
 
-// TestSkeleton starts the walking skeleton: a live shell whose rc holds only the
-// documented init line has the entry function, and the core answers through it.
-// There is no config.yaml, so the built-in defaults apply.
+// TestSkeleton starts the walking skeleton in every shell: a live shell whose rc
+// holds only the documented init line has the entry function, and the core
+// answers through it. There is no config.yaml, so the built-in defaults apply.
 func TestSkeleton(t *testing.T) {
-	t.Run("bash", func(t *testing.T) {
-		RequireContainer(t)
-		h := NewHome(t)
-		s := Start(t, h, Bash, Interactive, StartOpts{})
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			s := Start(t, h, sh, Interactive, StartOpts{})
 
-		if got := s.TypeOf("mw"); got != "function" {
-			t.Fatalf("type -t mw = %q, want function\ntranscript:\n%s", got, s.Transcript())
-		}
-		r := s.Run("mw version")
-		if r.RC != 0 {
-			t.Fatalf("mw version rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
-		}
-		if !strings.Contains(s.Transcript(), "my-workspace ") {
-			t.Fatalf("transcript lacks the version line:\n%s", s.Transcript())
-		}
-	})
+			if got := s.TypeOf("mw"); got != "function" {
+				t.Fatalf("type of mw = %q, want function\ntranscript:\n%s", got, s.Transcript())
+			}
+			r := s.Run("mw version")
+			if r.RC != 0 {
+				t.Fatalf("mw version rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if !strings.Contains(s.Transcript(), "my-workspace ") {
+				t.Fatalf("transcript lacks the version line:\n%s", s.Transcript())
+			}
+		})
+	}
 }
 
 // TestStaticBinaries proves every binary the build stage ships is statically

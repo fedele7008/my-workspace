@@ -165,17 +165,30 @@ type Session struct {
 func Start(t *testing.T, h *Home, sh Shell, mode Mode, o StartOpts) *Session {
 	t.Helper()
 	RequireContainer(t)
-	if sh != Bash {
-		t.Fatalf("shell %q is not supported by the harness yet (Plan 01-02 adds zsh and fish)", sh)
-	}
 	if mode != Interactive {
 		t.Fatalf("mode %d is not supported by the harness yet (Plan 01-08 adds login and non-interactive)", mode)
 	}
 
-	rc := o.RCPrelude + "\neval \"$(my-workspace init bash)\"\n" + o.RCPostlude + "\n"
-	h.WriteFile(".bashrc", rc)
-
-	cmd := exec.Command("bash", "--noprofile", "--rcfile", h.Path(".bashrc"), "-i")
+	var cmd *exec.Cmd
+	switch sh {
+	case Bash:
+		rc := o.RCPrelude + "\neval \"$(my-workspace init bash)\"\n" + o.RCPostlude + "\n"
+		h.WriteFile(".bashrc", rc)
+		cmd = exec.Command("bash", "--noprofile", "--rcfile", h.Path(".bashrc"), "-i")
+	case Zsh:
+		// ZDOTDIR (set in Env) points zsh at this rc instead of the real one.
+		rc := o.RCPrelude + "\neval \"$(my-workspace init zsh)\"\n" + o.RCPostlude + "\n"
+		h.WriteFile("z/.zshrc", rc)
+		cmd = exec.Command("zsh", "-i")
+	case Fish:
+		// fish 3.1 has no --no-config (Pitfall 8): isolation comes from the temp
+		// XDG_CONFIG_HOME and XDG_DATA_HOME in Env.
+		rc := o.RCPrelude + "\nset -g fish_greeting\nmy-workspace init fish | source\n" + o.RCPostlude + "\n"
+		h.WriteFile(".config/fish/config.fish", rc)
+		cmd = exec.Command("fish", "-i")
+	default:
+		t.Fatalf("unknown shell %q", sh)
+	}
 	cmd.Dir = h.Dir
 	cmd.Env = append(h.Env(), o.ExtraEnv...)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 40, Cols: 200})
@@ -219,7 +232,11 @@ func (s *Session) Run(cmdline string) Result {
 	n := s.step
 	marker := fmt.Sprintf("MWDONE%d.", n)
 	half := len("MWDO")
-	line := cmdline + "; echo $? > \"$MW_OUT/rc\"; printf %s \"$PWD\" > \"$MW_OUT/pwd\"; " +
+	status := "$?"
+	if s.sh == Fish {
+		status = "$status"
+	}
+	line := cmdline + "; echo " + status + " > \"$MW_OUT/rc\"; printf %s \"$PWD\" > \"$MW_OUT/pwd\"; " +
 		fmt.Sprintf("printf '%%s%%s\\n' %s %s\n", marker[:half], marker[half:])
 	if _, err := io.WriteString(s.f, line); err != nil {
 		s.t.Fatalf("write to pty: %v", err)
@@ -262,7 +279,11 @@ func (s *Session) Getenv(name string) (string, bool) {
 		s.t.Fatalf("invalid variable name %q", name)
 	}
 	_ = os.Remove(s.h.Path("out/gv"))
-	s.Run(fmt.Sprintf(`if [ -n "${%[1]s+x}" ]; then printf %%s "$%[1]s" > "$MW_OUT/gv"; fi`, name))
+	if s.sh == Fish {
+		s.Run(fmt.Sprintf(`set -q %[1]s; and printf %%s "$%[1]s" > "$MW_OUT/gv"`, name))
+	} else {
+		s.Run(fmt.Sprintf(`if [ -n "${%[1]s+x}" ]; then printf %%s "$%[1]s" > "$MW_OUT/gv"; fi`, name))
+	}
 	b, err := os.ReadFile(s.h.Path("out/gv"))
 	if err != nil {
 		return "", false
@@ -278,12 +299,39 @@ func (s *Session) TypeOf(name string) string {
 		s.t.Fatalf("invalid command name %q", name)
 	}
 	_ = os.Remove(s.h.Path("out/ty"))
-	s.Run(fmt.Sprintf(`type -t %s > "$MW_OUT/ty" 2>/dev/null`, name))
+	if s.sh == Zsh {
+		// whence -w prints "name: function|builtin|alias|command|reserved|none".
+		s.Run(fmt.Sprintf(`whence -w %s > "$MW_OUT/ty" 2>/dev/null`, name))
+	} else {
+		s.Run(fmt.Sprintf(`type -t %s > "$MW_OUT/ty" 2>/dev/null`, name))
+	}
 	b, err := os.ReadFile(s.h.Path("out/ty"))
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	got := strings.TrimSpace(string(b))
+	if s.sh == Zsh {
+		got = normaliseWhence(got)
+	}
+	return got
+}
+
+// normaliseWhence turns `whence -w` output ("mw: function") into the words
+// `type -t` uses: function, builtin, alias, keyword, file, or "" when none.
+func normaliseWhence(out string) string {
+	_, kind, ok := strings.Cut(out, ": ")
+	if !ok {
+		return ""
+	}
+	switch kind {
+	case "function", "builtin", "alias":
+		return kind
+	case "reserved":
+		return "keyword"
+	case "command", "hashed":
+		return "file"
+	}
+	return ""
 }
 
 // Transcript returns everything the shell has written to the pty so far.
