@@ -1,0 +1,39 @@
+# CONF-02: the core hands an add-on the path of its YAML file and never creates,
+# reads or writes that file. The add-on is a POSIX sh script (builtins only: PATH
+# is pinned to the shipped core).
+chmod 755 addons/my-workspace-envdump
+! exists xdg/config/my-workspace/envdump.yaml
+
+# The add-on registers, and init warns about the two unusable add-on names.
+exec my-workspace init bash
+stdout 'function showcfg '
+! stdout '^my-workspace:'
+stderr 'addons\.config: reserved add-on name'
+stderr 'addons\.Example: invalid add-on name'
+! exists xdg/config/my-workspace/envdump.yaml
+
+# `run` passes MW_ADDON_CONFIG with the would-be path while the file does not
+# exist, and still does not create it.
+exec my-workspace run envdump show --
+stdout '^'$WORK'/xdg/config/my-workspace/envdump.yaml$'
+! exists xdg/config/my-workspace/envdump.yaml
+
+-- addons/my-workspace-envdump --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"envdump","version":"0.0.1","commands":[{"id":"show","default_name":"showcfg"}]}'
+    ;;
+  run)
+    printf '%s\n' "$MW_ADDON_CONFIG"
+    ;;
+esac
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  envdump:
+    enabled: true
+  config:
+    enabled: true
+  Example:
+    enabled: true

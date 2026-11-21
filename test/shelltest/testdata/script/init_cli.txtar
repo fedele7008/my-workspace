@@ -3,3 +3,50 @@ env MW_DISABLE=1
 exec my-workspace init bash
 ! stdout .
 ! stderr .
+# MW_DISABLE=0 and an empty value behave as unset.
+env MW_DISABLE=0
+exec my-workspace init bash
+stdout 'function mw '
+! stderr .
+env MW_DISABLE=
+exec my-workspace init bash
+stdout 'function mw '
+! stderr .
+
+# No config.yaml: built-in defaults (entry mw), no warnings, and nothing is
+# created in the config dir, not even the dir itself (D-09, SHELL-01 empty edge).
+! exists xdg/config
+exec my-workspace init bash
+stdout 'function mw '
+! stdout '^my-workspace:'
+! stderr .
+! exists xdg/config/my-workspace
+! exists xdg/config
+
+# `config init` writes the starter once; the second run refuses and exits 1.
+exec my-workspace config init
+exists xdg/config/my-workspace/config.yaml
+! exec my-workspace config init
+stderr 'already exists'
+! stdout .
+
+# An unknown key warns with its line on stderr only; stdout stays the script.
+cp unknown-key.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+stdout 'function mw '
+! stdout '^my-workspace:'
+stderr '^my-workspace: config.yaml line 3: core.colour: unknown key, ignored$'
+
+# A syntax error with a replayable snapshot: still exit 0, warning on stderr only.
+cp broken.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+stdout 'function mw '
+! stdout '^my-workspace:'
+stderr '^my-workspace: config.yaml line [0-9]+: '
+
+-- unknown-key.yaml --
+schema: 1
+core:
+  colour: red
+-- broken.yaml --
+core: [

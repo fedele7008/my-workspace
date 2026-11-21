@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -97,8 +98,44 @@ func ReadOwnedRegular(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 
-// GCStale is a stub until the GREEN commit.
+// GCStale removes the regular files in dir whose name starts with prefix, that
+// are owned by the effective uid and whose mtime is older than olderThan, and
+// returns how many it removed. It looks at the entry itself (Lstat), never at a
+// symlink's target, and leaves directories, other users' files and anything
+// without the prefix alone, so it is safe to point at a shared temp dir. An
+// empty prefix is refused: it would match every file. Individual files that
+// cannot be inspected or removed are skipped; only an unreadable dir is an
+// error.
 func GCStale(dir, prefix string, olderThan time.Duration) (int, error) {
-	_, err := os.ReadDir(dir)
-	return 0, err
+	if prefix == "" {
+		return 0, errors.New("GCStale: empty prefix")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	cutoff := time.Now().Add(-olderThan)
+	euid := int64(os.Geteuid())
+	removed := 0
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || int64(st.Uid) != euid {
+			continue
+		}
+		if !fi.ModTime().Before(cutoff) {
+			continue
+		}
+		if os.Remove(path) == nil {
+			removed++
+		}
+	}
+	return removed, nil
 }

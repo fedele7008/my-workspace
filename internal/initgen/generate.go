@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
@@ -71,40 +73,145 @@ type Options struct {
 	Stderr   io.Writer
 }
 
+// warnSet collects the warnings of one generation in groups, so the order they
+// reach stderr is a fixed function of their content and never of map iteration
+// order or the order add-ons answered in.
+type warnSet struct {
+	env    []diag.Warning // directory and environment problems, in resolution order
+	cfg    []diag.Warning // config.yaml problems, sorted by line
+	addons []diag.Warning // add-on loading problems, sorted by add-on name
+	names  []diag.Warning // name validation, sorted by config path
+	tail   []diag.Warning // snapshot and replay notes, in the order raised
+}
+
+// ordered is the stable order: environment, config by line, add-ons by name,
+// names by config path, then the rest as raised.
+func (w *warnSet) ordered() []diag.Warning {
+	cfg := append([]diag.Warning(nil), w.cfg...)
+	sort.SliceStable(cfg, func(i, j int) bool {
+		if cfg[i].Line != cfg[j].Line {
+			return cfg[i].Line < cfg[j].Line
+		}
+		return cfg[i].Path < cfg[j].Path
+	})
+	adds := append([]diag.Warning(nil), w.addons...)
+	sort.SliceStable(adds, func(i, j int) bool { return adds[i].Source < adds[j].Source })
+	names := append([]diag.Warning(nil), w.names...)
+	sort.SliceStable(names, func(i, j int) bool { return configPath(names[i]) < configPath(names[j]) })
+
+	out := make([]diag.Warning, 0, len(w.env)+len(cfg)+len(adds)+len(names)+len(w.tail))
+	out = append(out, w.env...)
+	out = append(out, cfg...)
+	out = append(out, adds...)
+	out = append(out, names...)
+	return append(out, w.tail...)
+}
+
+// configPath is the config.yaml key path a name warning is about: the path
+// itself when the warning already carries a full one, else the add-on source
+// joined with the command path.
+func configPath(w diag.Warning) string {
+	if strings.HasPrefix(w.Source, "addons.") && w.Path != "" {
+		return w.Source + "." + w.Path
+	}
+	if w.Path != "" {
+		return w.Path
+	}
+	return w.Source
+}
+
 // Generate returns the init script. Problems become warnings written to
 // o.Stderr, one line each; they never reach the returned bytes (stdout carries
 // only the script).
-func Generate(o Options) []byte {
-	// D-11 kill switch: any non-empty value other than "0" turns init into a
-	// no-op. Nothing is read, nothing is printed, on either stream.
+//
+// Generate cannot break a shell start. MW_DISABLE (any non-empty value other
+// than "0") makes it a no-op that reads and prints nothing (D-11), and a panic
+// anywhere below is recovered into the entry-only script plus a warning.
+func Generate(o Options) (out []byte) {
 	if v := o.Getenv(protocol.EnvDisable); v != "" && v != "0" {
 		return nil
 	}
-	var (
-		warns  []diag.Warning
-		script strings.Builder
-	)
+	ws := &warnSet{}
+	defer func() {
+		if r := recover(); r != nil {
+			out = o.recovered(ws, r)
+		}
+	}()
+	out = o.generate(ws)
+	if o.Stderr != nil {
+		diag.Write(o.Stderr, ws.ordered())
+	}
+	gcDirectiveTemp(o.Getenv)
+	return out
+}
+
+// recovered is the panic path: whatever warnings were gathered before the panic,
+// one line naming the internal error, and a script holding only the entry
+// function under its default name. It must not panic itself.
+func (o Options) recovered(ws *warnSet, r any) (out []byte) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	if o.Stderr != nil {
+		diag.Write(o.Stderr, ws.ordered())
+		msg := strings.NewReplacer("\r", " ", "\n", " ").Replace(fmt.Sprint(r))
+		if len(msg) > 200 {
+			msg = msg[:200] + "..."
+		}
+		fmt.Fprintf(o.Stderr, "my-workspace: internal error while generating init (%s); only the entry function was registered\n", msg)
+	}
+	entry, err := o.Shell.RenderEntry(o.CorePath, config.Default().Core.EntryName)
+	if err != nil {
+		return nil
+	}
+	return []byte(entry)
+}
+
+// tempGCAge is how old a directive temp file must be before init removes it
+// (assumption A8).
+const tempGCAge = 24 * time.Hour
+
+// gcDirectiveTemp removes the user's own stale mw.* files from the directory the
+// generated functions put their directive files in: XDG_RUNTIME_DIR when
+// non-empty, else TMPDIR, else /tmp (the rule of all three function templates).
+// Best effort and silent: a failure here must never reach the shell.
+func gcDirectiveTemp(getenv func(string) string) {
+	defer func() { _ = recover() }()
+	dir := getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = getenv("TMPDIR")
+	}
+	if dir == "" {
+		dir = "/tmp"
+	}
+	_, _ = fsutil.GCStale(dir, "mw.", tempGCAge)
+}
+
+func (o Options) generate(ws *warnSet) []byte {
+	var script strings.Builder
 	cfg := config.Default()
 	loadedOK := false
 
 	dirs, pathWarns, err := paths.Resolve(o.Getenv)
 	for _, w := range pathWarns {
 		name, msg, _ := strings.Cut(w, ": ")
-		warns = append(warns, diag.Warning{Source: "env", Path: name, Msg: msg})
+		ws.env = append(ws.env, diag.Warning{Source: "env", Path: name, Msg: msg})
 	}
 	if err != nil {
-		warns = append(warns, diag.Warning{Source: "env", Path: "HOME", Msg: err.Error() + "; using built-in defaults"})
+		ws.env = append(ws.env, diag.Warning{Source: "env", Path: "HOME", Msg: err.Error() + "; using built-in defaults"})
 	} else {
 		loaded, cw, lerr := config.Load(dirs.Config)
-		warns = append(warns, cw...)
+		ws.cfg = append(ws.cfg, cw...)
 		var broken *config.BrokenError
 		switch {
 		case errors.As(lerr, &broken):
 			// D-13: never break the shell. Replay the last good init, or fall
 			// back to the entry function alone. Nothing is persisted from here.
-			return o.replay(dirs, broken, warns)
+			return o.replay(dirs, broken, ws)
 		case lerr != nil:
-			warns = append(warns, diag.Warning{Source: "config.yaml", Msg: fmt.Sprintf("%v; using built-in defaults", lerr)})
+			ws.cfg = append(ws.cfg, diag.Warning{Source: "config.yaml", Msg: fmt.Sprintf("%v; using built-in defaults", lerr)})
 		default:
 			cfg = loaded
 			loadedOK = true
@@ -115,16 +222,19 @@ func Generate(o Options) []byte {
 	var addons []loadedAddon
 	if err == nil {
 		var aw []diag.Warning
-		addons, aw = loadAddons(cfg, dirs, o)
-		warns = append(warns, aw...)
+		addons, aw = loadAddonsFn(cfg, dirs, o)
+		ws.addons = append(ws.addons, aw...)
+		// Add-ons are processed in name order whatever order the loader returned.
+		addons = append([]loadedAddon(nil), addons...)
+		sort.SliceStable(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
 	}
 	specs, entryName, nw := resolveNames(cfg, addons, o.Shell)
-	warns = append(warns, nw...)
+	ws.names = append(ws.names, nw...)
 
 	if entryName != "" {
 		entry, rerr := o.Shell.RenderEntry(o.CorePath, entryName)
 		if rerr != nil {
-			warns = append(warns, diag.Warning{
+			ws.tail = append(ws.tail, diag.Warning{
 				Source: "config.yaml",
 				Path:   "core.entry_name",
 				Msg:    fmt.Sprintf("cannot render entry function %q: %v", entryName, rerr),
@@ -136,7 +246,7 @@ func Generate(o Options) []byte {
 	for _, spec := range specs {
 		fn, ferr := o.Shell.RenderFunction(o.CorePath, spec)
 		if ferr != nil {
-			warns = append(warns, diag.Warning{
+			ws.tail = append(ws.tail, diag.Warning{
 				Source: "addons." + spec.Addon,
 				Path:   "commands." + spec.CommandID,
 				Msg:    fmt.Sprintf("cannot render function %q: %v; function skipped", spec.Name, ferr),
@@ -148,7 +258,7 @@ func Generate(o Options) []byte {
 	for _, a := range addons {
 		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)
 		if derr != nil {
-			warns = append(warns, diag.Warning{
+			ws.tail = append(ws.tail, diag.Warning{
 				Source: "addons." + a.Name,
 				Msg:    fmt.Sprintf("init directives rejected: %v; init directives skipped", derr),
 			})
@@ -158,43 +268,35 @@ func Generate(o Options) []byte {
 	}
 
 	// Persist the snapshot only from a generation whose config.yaml parsed (never
-	// from a broken or defaulted run), and only if there is something to replay.
-	if loadedOK && script.Len() > 0 {
+	// from a broken or defaulted run), that has something to replay, and in which
+	// every enabled add-on loaded: a transient handshake failure must not replace
+	// a good snapshot with one that lacks that add-on's functions.
+	if loadedOK && script.Len() > 0 && len(ws.addons) == 0 {
 		lg := LastGood{Config: cfg, Script: script.String()}
 		if data, merr := json.Marshal(lg); merr != nil {
-			warns = append(warns, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot encode last good init: %v", merr)})
+			ws.tail = append(ws.tail, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot encode last good init: %v", merr)})
 		} else if werr := fsutil.WriteFileAtomic(lastGoodPath(dirs.Cache, o.Shell), data, 0o600); werr != nil {
-			warns = append(warns, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot save last good init: %v", werr)})
+			ws.tail = append(ws.tail, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot save last good init: %v", werr)})
 		}
-	}
-
-	if o.Stderr != nil {
-		diag.Write(o.Stderr, warns)
 	}
 	return []byte(script.String())
 }
 
 // replay is the D-13 path for a config.yaml that does not parse: the last good
 // script when a usable snapshot exists, else only the entry function.
-func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, warns []diag.Warning) []byte {
+func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet) []byte {
 	warn := func(msg string) {
-		warns = append(warns, diag.Warning{Source: broken.File, Line: broken.Line, Msg: broken.Msg + "; " + msg})
+		ws.tail = append(ws.tail, diag.Warning{Source: broken.File, Line: broken.Line, Msg: broken.Msg + "; " + msg})
 	}
-	var script []byte
 	if lg, path, err := ReadLastGood(dirs.Cache, o.Shell); err == nil {
 		warn("using last good init from " + path)
-		script = []byte(lg.Script)
-	} else {
-		warn("no cached init, only the entry function was registered")
-		def := config.Default()
-		entry, rerr := o.Shell.RenderEntry(o.CorePath, def.Core.EntryName)
-		if rerr != nil {
-			warns = append(warns, diag.Warning{Source: "core", Msg: fmt.Sprintf("cannot render entry function: %v", rerr)})
-		}
-		script = []byte(entry)
+		return []byte(lg.Script)
 	}
-	if o.Stderr != nil {
-		diag.Write(o.Stderr, warns)
+	warn("no cached init, only the entry function was registered")
+	def := config.Default()
+	entry, rerr := o.Shell.RenderEntry(o.CorePath, def.Core.EntryName)
+	if rerr != nil {
+		ws.tail = append(ws.tail, diag.Warning{Source: "core", Msg: fmt.Sprintf("cannot render entry function: %v", rerr)})
 	}
-	return script
+	return []byte(entry)
 }
