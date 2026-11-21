@@ -1,0 +1,95 @@
+# D-13 through the shipped binary and the lane's test harness, which has no
+# controlling terminal: an ambiguous or empty jump target and `my-workspace pick`
+# list the candidates as plain aligned columns on stderr (no escape sequences),
+# write nothing on stdout, write no cd directive and exit 2. A cell holding an ESC
+# byte is printed without it. The picker itself is covered by the PTY tests.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+
+# No target: every profile is listed.
+env MW_DIRECTIVE_FILE=$WORK/df1
+! exec my-workspace run repo jump --
+stderr 'alias +project +version +ref +path'
+stderr 'p710'
+stderr 'p72'
+stderr 'p69'
+! stderr '\x1b'
+! stdout .
+! grep . df1
+
+# An ambiguous target: the same list (prod has several versions, so tier 4 does
+# not apply and tier 5 matches all three), no directive.
+env MW_DIRECTIVE_FILE=$WORK/df2
+! exec my-workspace run repo jump -- prod
+stderr 'alias +project +version +ref +path'
+stderr 'p710'
+stderr 'p72'
+stderr 'p69'
+! stderr '\x1b'
+! stdout .
+! grep . df2
+
+# A subpath given with an ambiguous target does not change that: still a list,
+# still no directive.
+env MW_DIRECTIVE_FILE=$WORK/df3
+! exec my-workspace run repo jump -- prod/src
+stderr 'alias +project +version +ref +path'
+! stdout .
+! grep . df3
+
+# `pick` itself: both rows on stderr, nothing on stdout, exit 2.
+stdin req.json
+! exec my-workspace pick
+stderr 'name +path'
+stderr 'first +~/first'
+stderr 'second +~/second'
+! stderr '\x1b'
+! stdout .
+
+# A cell holding an ESC byte is printed without it.
+stdin esc.json
+! exec my-workspace pick
+stderr 'f\[31mirst'
+! stderr '\x1b'
+! stdout .
+
+-- req.json --
+{"header":["name","path"],"items":[
+  {"id":"/first","cells":["first","~/first"],"search":["first"]},
+  {"id":"/second","cells":["second","~/second"],"search":["second"]}]}
+-- esc.json --
+{"header":["name","path"],"items":[
+  {"id":"/first","cells":["f\u001b[31mirst","~/first"],"search":["first"]},
+  {"id":"/second","cells":["second","~/second"],"search":["second"]}]}
+-- df1 --
+-- df2 --
+-- df3 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p710
+    parent: ~/work
+    dir: p710
+    project: prod
+    version: "7.10"
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+  - alias: p69
+    parent: ~/work
+    dir: prod-6.9
+    project: prod
+    version: "6.9"
+    remote: git@example.com:team/prod.git
+    ref: release/6.9

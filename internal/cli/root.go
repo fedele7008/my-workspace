@@ -118,7 +118,16 @@ func newInitCmd() *cobra.Command {
 // 0 on success, 2 for usage errors (usage on stderr, nothing on stdout) and 1
 // for any other failure.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return runWithStdin(args, nil, stdout, stderr)
+}
+
+// runWithStdin is Run with an explicit stdin (nil keeps the process's own), so
+// tests can feed a command a request without touching os.Stdin.
+func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := NewRoot()
+	if stdin != nil {
+		root.SetIn(stdin)
+	}
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)

@@ -2,6 +2,7 @@ package shelltest
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"my-workspace/internal/matcher"
@@ -42,10 +43,10 @@ profiles:
 }
 
 // TestRepoPicker (REPO-06): `rj` with no argument opens the core-drawn picker on
-// the terminal; Down then Enter cds the live shell to the second row. Plan 02-13
-// extends this to zsh, fish, the min lane, cancel and ambiguous targets.
+// the terminal; Down then Enter cds the live shell to the second row, in every
+// shell.
 func TestRepoPicker(t *testing.T) {
-	for _, sh := range []Shell{Bash} {
+	for _, sh := range pickerShells {
 		t.Run(string(sh), func(t *testing.T) {
 			RequireContainer(t)
 			h := NewHome(t)
@@ -150,7 +151,7 @@ func rankedDirs(query string) []string {
 }
 
 // pickerShells are the shells the picker tests run in.
-var pickerShells = []Shell{Bash}
+var pickerShells = []Shell{Bash, Zsh, Fish}
 
 // TestRepoPickerAmbiguous (D-07, D-14): `rj prod` matches three profiles, so the
 // core picker opens with `prod` already typed; Ctrl-J (0x0A) moves the cursor
@@ -208,4 +209,58 @@ func TestRepoPickerSubpath(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRepoPickerCancel (D-14): Esc and Ctrl-C leave the shell where it was and
+// the function returns 130, in every shell. The no-directive property is what
+// the unchanged PWD proves.
+func TestRepoPickerCancel(t *testing.T) {
+	for _, sh := range pickerShells {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			seedPickerHome(h)
+			s := Start(t, h, sh, Interactive, StartOpts{})
+			start := s.Run("true").PWD
+
+			for _, key := range []struct{ name, send string }{{"esc", "\x1b"}, {"ctrl-c", "\x03"}} {
+				r := s.RunKeys("rj", Key{WaitFor: "3/3", Send: key.send})
+				if r.RC != 130 {
+					t.Fatalf("%s: rj rc = %d, want 130\ntranscript:\n%s", key.name, r.RC, s.Transcript())
+				}
+				if r.PWD != start {
+					t.Fatalf("%s: PWD = %q, want it unchanged at %q\ntranscript:\n%s", key.name, r.PWD, start, s.Transcript())
+				}
+			}
+		})
+	}
+}
+
+// TestRepoPickerNoColor: the colour profile comes from the tty the picker draws
+// on, not from stdout. The function runs inside `$(...)`, so its stdout is a
+// pipe: without NO_COLOR under TERM=xterm-256color the picker still draws a
+// 256-colour foreground on the tty, and with NO_COLOR=1 it draws no colour
+// sequence at all.
+func TestRepoPickerNoColor(t *testing.T) {
+	const colour = "\x1b[38;"
+	drawn := func(t *testing.T, extra ...string) string {
+		RequireContainer(t)
+		h := NewHome(t)
+		seedPickerHome(h)
+		s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: append([]string{"TERM=xterm-256color"}, extra...)})
+		before := len(s.Transcript())
+		r := s.RunKeys(`x="$(rj)"`, Key{WaitFor: "3/3", Send: "\r"})
+		if r.RC != 0 {
+			t.Fatalf("rj rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		return s.Transcript()[before:]
+	}
+	t.Run("bash", func(t *testing.T) {
+		if got := drawn(t, "NO_COLOR=1"); strings.Contains(got, colour) {
+			t.Errorf("NO_COLOR=1 transcript holds a colour sequence:\n%q", got)
+		}
+		if got := drawn(t); !strings.Contains(got, colour) {
+			t.Errorf("without NO_COLOR the transcript holds no colour sequence:\n%q", got)
+		}
+	})
 }
