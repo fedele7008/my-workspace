@@ -56,7 +56,9 @@ func supportedList() string {
 // (ErrIncompatible otherwise), the name must be wantName (the config key; an
 // empty wantName skips that check), commands must be non-empty with unique ids
 // of the form ^[a-z][a-z0-9_-]{0,31}$ and a non-empty default_name, and each
-// wraps entry must be a well-formed, unique command name. Fields the core does
+// wraps entry must be a well-formed, unique command name, and each provides
+// entry a capability name (ValidCapability) whose part before the first dot is
+// the manifest's own name and which is listed once. Fields the core does
 // not know are ignored: that is the forward-compatibility rule (ADDON-03).
 func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 	var m protocol.Manifest
@@ -106,6 +108,21 @@ func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 			return protocol.Manifest{}, fmt.Errorf("wraps[%d].command %q is a duplicate of wraps[%d].command", i, w.Command, j)
 		}
 		wraps[w.Command] = i
+	}
+	provides := map[string]int{}
+	for i, c := range m.Provides {
+		if !ValidCapability(c) {
+			return protocol.Manifest{}, fmt.Errorf("provides[%d] %q is invalid (must match %s)", i, c, capabilityRE)
+		}
+		// Name-prefix routing: the core sends <name>.<capability> to the add-on
+		// named <name>, so a manifest can only claim its own prefix.
+		if prefix, _, _ := strings.Cut(c, "."); prefix != m.Name {
+			return protocol.Manifest{}, fmt.Errorf("provides[%d] %q must start with %q (the add-on's name)", i, c, m.Name+".")
+		}
+		if j, dup := provides[c]; dup {
+			return protocol.Manifest{}, fmt.Errorf("provides[%d] %q is a duplicate of provides[%d]", i, c, j)
+		}
+		provides[c] = i
 	}
 	return m, nil
 }
