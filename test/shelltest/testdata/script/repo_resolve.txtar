@@ -38,8 +38,46 @@ stdin $WORK/req.json
 exec my-workspace query repo.resolve
 stdout '"found":false'
 
+# ADDON-05 safety, in the order the core checks. A query issued while
+# MW_QUERY_DEPTH is set is refused before anything is resolved, so a provider
+# cannot loop back into the core.
+cd $WORK/home/work/prod-7.2/src
+env MW_QUERY_DEPTH=1
+stdin $WORK/req.json
+! exec my-workspace query repo.resolve
+stderr 'nested capability queries are not allowed'
+! stdout .
+env MW_QUERY_DEPTH=
+
+# A malformed capability name fails on syntax, naming what was asked.
+stdin $WORK/req.json
+! exec my-workspace query bad
+stderr 'malformed capability "bad"'
+! stdout .
+
+# A well-formed capability the provider's manifest does not list is refused
+# before the provider is asked.
+stdin $WORK/req.json
+! exec my-workspace query repo.nope
+stderr 'does not provide repo.nope'
+! stdout .
+
+# A provider that is not enabled is never executed: the consumer (example,
+# still enabled) reaches the core's refusal, never an answer.
+cp $WORK/config-repo-disabled.yaml $WORK/xdg/config/my-workspace/config.yaml
+! exec my-workspace run example go -- where
+stderr 'not enabled'
+! stdout .
+
 -- req.json --
 {"path":"/"}
+-- config-repo-disabled.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: false
+  example:
+    enabled: true
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
