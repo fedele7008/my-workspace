@@ -94,3 +94,100 @@ func TestRepoAddInfer(t *testing.T) {
 		})
 	}
 }
+
+// seedEditHome registers p72 (with a hand comment and an unknown key) over a
+// stand-in clone directory; edit never reads the checkout.
+func seedEditHome(h *Home) {
+	enableRepo(h)
+	h.WriteFile(".config/my-workspace/repo.yaml", `schema: 1
+profiles:
+  # production, kept by hand
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+    ref_type: branch
+    notes: keep me
+`)
+	h.WriteFile("work/prod-7.2/.git/HEAD", "ref: refs/heads/release/7.2\n")
+}
+
+// TestRepoEditForm (REPO-07, D-03): `repo edit p72` with no flags opens the form
+// prefilled with the stored values; changing only Version to 7.20 updates that
+// one field, written as a string, and every comment and other value survives.
+func TestRepoEditForm(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			seedEditHome(h)
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.RunKeys("repo edit p72",
+				Key{"Alias", "\r"},
+				Key{"Project", "\r"},
+				Key{"Version", "7.20\r"},
+				Key{"Remote URL", "\r"},
+				Key{"Branch or tag", "\r"},
+				Key{"Ref type", "\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			wantYAML(t, h, `version: "7.20"`, "# production, kept by hand", "notes: keep me",
+				"alias: p72", "project: prod", "ref: release/7.2", "ref_type: branch",
+				"remote: git@example.com:team/prod.git")
+			if y := readFile(t, h.Path(".config/my-workspace/repo.yaml")); strings.Contains(y, `"7.2"`) {
+				t.Errorf("the old version is still in repo.yaml:\n%s", y)
+			}
+		})
+	}
+}
+
+// TestRepoEditEditor (D-03 --editor): `repo edit p72 --editor` runs $VISUAL on
+// the entry and stores what the editor saved.
+func TestRepoEditEditor(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			seedEditHome(h)
+			h.WriteFile("bin/ed.sh", "for f; do :; done\n"+
+				"sed 's/^version:.*/version: \"7.30\"/' \"$f\" > \"$f.new\" && cat \"$f.new\" > \"$f\" && rm \"$f.new\"\n")
+			s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{"VISUAL=sh " + h.Path("bin/ed.sh")}})
+
+			r := s.Run("repo edit p72 --editor")
+			if r.RC != 0 {
+				t.Fatalf("repo edit --editor rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			wantYAML(t, h, `version: "7.30"`, "# production, kept by hand", "notes: keep me")
+		})
+	}
+}
+
+// TestRepoAddFormCancel (T-02-38): Ctrl-C at the first prompt writes nothing and
+// exits 130.
+func TestRepoAddFormCancel(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			enableRepo(h)
+			cloneFixture(t, h)
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			if r := s.Run("cd ~/work/prod-7.2"); r.RC != 0 {
+				t.Fatalf("cd rc = %d", r.RC)
+			}
+			r := s.RunKeys("repo add", Key{"Alias", "\x03"})
+			if r.RC != 130 {
+				t.Fatalf("repo add after Ctrl-C rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if _, err := os.Stat(h.Path(".config/my-workspace/repo.yaml")); err == nil {
+				t.Errorf("a cancelled form created repo.yaml:\n%s", readFile(t, h.Path(".config/my-workspace/repo.yaml")))
+			}
+		})
+	}
+}

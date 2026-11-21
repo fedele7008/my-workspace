@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 
 	"charm.land/huh/v2"
 )
@@ -143,18 +143,20 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string) error 
 	return nil
 }
 
-// eofReader remembers that its source reported end of input. In accessible mode
-// huh swallows end of input and keeps the defaults, which would register a
-// profile the user never confirmed.
+// eofReader reports, on hit, that its source reached end of input. In accessible
+// mode huh swallows end of input, keeps the default and asks the next field,
+// which would register a profile the user never confirmed (and block again on
+// the next read of a terminal).
 type eofReader struct {
-	r   io.Reader
-	hit atomic.Bool
+	r    io.Reader
+	hit  chan struct{}
+	once sync.Once
 }
 
 func (e *eofReader) Read(b []byte) (int, error) {
 	n, err := e.r.Read(b)
 	if err != nil && n == 0 {
-		e.hit.Store(true)
+		e.once.Do(func() { close(e.hit) })
 	}
 	return n, err
 }
@@ -172,7 +174,7 @@ func runForm(tty *os.File, f *huh.Form) error {
 
 	// Line mode leaves the terminal cooked, so Ctrl-C arrives as SIGINT: take it
 	// here instead of dying, so every caller sees the same cancellation.
-	in := &eofReader{r: tty}
+	in := &eofReader{r: tty, hit: make(chan struct{})}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt)
 	defer signal.Stop(sigs)
@@ -180,10 +182,19 @@ func runForm(tty *os.File, f *huh.Form) error {
 	go func() { done <- f.WithAccessible(true).WithInput(in).WithOutput(tty).Run() }()
 	select {
 	case err := <-done:
-		if errors.Is(err, huh.ErrUserAborted) || in.hit.Load() {
+		select {
+		case <-in.hit: // end of input at the last prompt is a cancellation too
+			return ErrFormCancelled
+		default:
+		}
+		if errors.Is(err, huh.ErrUserAborted) {
 			return ErrFormCancelled
 		}
 		return err
+	case <-in.hit:
+		// The form goroutine stays blocked in its next read; the process is about
+		// to exit with the cancellation.
+		return ErrFormCancelled
 	case <-sigs:
 		return ErrFormCancelled
 	}

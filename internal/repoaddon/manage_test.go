@@ -320,18 +320,15 @@ func TestEditFields(t *testing.T) {
 func TestEditNoFlags(t *testing.T) {
 	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2")
 	before := fileText(t, file)
-	for _, term := range []bool{false, true} {
-		old := hasTerminal
-		hasTerminal = func() bool { return term }
-		errb.Reset()
-		code := runEdit(a, []string{"q72"})
-		hasTerminal = old
-		if code != 2 {
-			t.Errorf("terminal=%v: rc = %d, want 2", term, code)
-		}
-		if !strings.Contains(errb.String(), "--alias, --project, --version, --remote, --ref, --ref-type or --path") {
-			t.Errorf("terminal=%v: stderr = %q", term, errb.String())
-		}
+	// No terminal: openTTY fails, so there is no form to open.
+	defer func(old func() (*os.File, error)) { openTTY = old }(openTTY)
+	openTTY = func() (*os.File, error) { return nil, os.ErrNotExist }
+	code := runEdit(a, []string{"q72"})
+	if code != 2 {
+		t.Errorf("rc = %d, want 2", code)
+	}
+	if !strings.Contains(errb.String(), "--alias, --project, --version, --remote, --ref, --ref-type or --path") {
+		t.Errorf("stderr = %q", errb.String())
 	}
 	if fileText(t, file) != before {
 		t.Error("edit with no flags changed repo.yaml")

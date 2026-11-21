@@ -14,7 +14,7 @@ import (
 func init() {
 	register(subcommand{
 		names: []string{"edit"},
-		usage: "repo edit <target> [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR]\n" +
+		usage: "repo edit <target> [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]\n" +
 			"                        change fields of a profile (an empty --alias or --version removes it)",
 		run: runEdit,
 	})
@@ -22,23 +22,13 @@ func init() {
 
 const editNoFlags = "repo edit: no flags given and no terminal for the form; use --alias, --project, --version, --remote, --ref, --ref-type or --path"
 
-// hasTerminal reports whether /dev/tty can be opened (D-03). It is a variable so
-// tests can force either answer.
-var hasTerminal = func() bool {
-	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return false
-	}
-	_ = f.Close()
-	return true
-}
-
 // editFlags is the flag set of `repo edit`: one value per profile field. Only the
 // flags FlagSet.Changed reports are applied, so an untouched field is never
 // rewritten.
 type editFlags struct {
 	fs                                                     *pflag.FlagSet
 	alias, project, version, remote, ref, refType, pathArg *string
+	editor                                                 *bool
 }
 
 func newEditFlags(a *App) *editFlags {
@@ -55,6 +45,7 @@ func newEditFlags(a *App) *editFlags {
 		ref:     fs.String("ref", "", "branch, tag or commit the clone tracks"),
 		refType: fs.String("ref-type", "", "branch, tag or commit"),
 		pathArg: fs.String("path", "", "re-point the profile to another existing clone"),
+		editor:  fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR"),
 	}
 }
 
@@ -73,15 +64,13 @@ func runEdit(a *App, args []string) int {
 	if code != 0 {
 		return code
 	}
-	if ef.fs.NFlag() == 0 {
-		// D-03: no flags. Without a terminal this is the end; with one, Plan 02-09
-		// adds the form and --editor, and until then it gets the same message.
-		if !hasTerminal() {
-			fmt.Fprintln(a.Stderr, editNoFlags)
+	if *ef.editor || ef.fs.NFlag() == 0 {
+		// D-03: no flags opens the form on a terminal, --editor the editor.
+		if *ef.editor && ef.fs.NFlag() > 1 {
+			fmt.Fprintln(a.Stderr, "repo edit: --editor cannot be combined with field flags")
 			return 2
 		}
-		fmt.Fprintln(a.Stderr, editNoFlags)
-		return 2
+		return a.editInteractive(target, *ef.editor)
 	}
 
 	// Values that can never be empty are checked before the lock is taken.
@@ -112,33 +101,37 @@ func runEdit(a *App, args []string) int {
 		newParent, newDir = CollapseHome(filepath.Dir(dir), a.Home), filepath.Base(dir)
 	}
 
+	return a.applyEdit(target, func(p *Profile) error {
+		if ef.fs.Changed("alias") {
+			p.Alias = *ef.alias
+		}
+		if ef.fs.Changed("project") {
+			p.Project = *ef.project
+		}
+		if ef.fs.Changed("version") {
+			p.Version = *ef.version
+		}
+		if ef.fs.Changed("remote") {
+			p.Remote = *ef.remote
+		}
+		if ef.fs.Changed("ref") {
+			p.Ref = *ef.ref
+		}
+		if ef.fs.Changed("ref-type") {
+			p.RefType = *ef.refType
+		}
+		if ef.fs.Changed("path") {
+			p.Parent, p.Dir = newParent, newDir
+		}
+		return nil
+	}, ef.fs.Changed("remote"))
+}
+
+// applyEdit changes the stored profile that was target through the node-editing
+// Update, moves its recent-use entry when its path changed, and reports it.
+func (a *App) applyEdit(target Profile, mutate func(*Profile) error, remoteChanged bool) int {
 	oldPath := target.Path(a.Home)
-	updated, err := a.Store.Update(
-		func(p Profile) bool { return p.Path(a.Home) == oldPath },
-		func(p *Profile) error {
-			if ef.fs.Changed("alias") {
-				p.Alias = *ef.alias
-			}
-			if ef.fs.Changed("project") {
-				p.Project = *ef.project
-			}
-			if ef.fs.Changed("version") {
-				p.Version = *ef.version
-			}
-			if ef.fs.Changed("remote") {
-				p.Remote = *ef.remote
-			}
-			if ef.fs.Changed("ref") {
-				p.Ref = *ef.ref
-			}
-			if ef.fs.Changed("ref-type") {
-				p.RefType = *ef.refType
-			}
-			if ef.fs.Changed("path") {
-				p.Parent, p.Dir = newParent, newDir
-			}
-			return nil
-		})
+	updated, err := a.Store.Update(func(p Profile) bool { return p.Path(a.Home) == oldPath }, mutate)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
 		return 1
@@ -148,11 +141,59 @@ func runEdit(a *App, args []string) int {
 			fmt.Fprintf(a.Stderr, "repo: warning: cannot move the recent-use entry: %v\n", err)
 		}
 	}
-	if ef.fs.Changed("remote") && HasPassword(updated.Remote) {
+	if remoteChanged && HasPassword(updated.Remote) {
 		fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(updated.Name()))
 	}
 	fmt.Fprintf(a.Stderr, "updated %s\n", matcher.Sanitize(updated.Name()))
 	return 0
+}
+
+// editInteractive is `repo edit <target>` with no field flags: the form prefilled
+// with the stored values on a terminal, or with useEditor the entry in the user's
+// editor. Only the fields the user changed reach Store.Update; a cancelled form,
+// a rejected entry or a failing editor writes nothing.
+func (a *App) editInteractive(target Profile, useEditor bool) int {
+	tty, terr := openTTY()
+	if terr == nil {
+		defer tty.Close()
+	}
+	var edited Profile
+	if useEditor {
+		var changed bool
+		var err error
+		edited, changed, err = editProfile(target, os.Getenv, tty)
+		if err != nil {
+			return editFailure(a.Stderr, "edit", err)
+		}
+		if !changed {
+			fmt.Fprintln(a.Stderr, "repo: no changes")
+			return 0
+		}
+	} else {
+		if terr != nil {
+			fmt.Fprintln(a.Stderr, editNoFlags)
+			return 2
+		}
+		edited = target
+		err := profileForm(tty, "Edit "+matcher.Sanitize(target.Name()), &edited, allFields)
+		if errors.Is(err, ErrFormCancelled) {
+			fmt.Fprintln(a.Stderr, "repo edit: cancelled; nothing written")
+			return exitCancelled
+		}
+		if err != nil {
+			fmt.Fprintf(a.Stderr, "repo edit: %v\n", err)
+			return 1
+		}
+		if edited == target {
+			fmt.Fprintln(a.Stderr, "repo: no changes")
+			return 0
+		}
+	}
+	return a.applyEdit(target, func(p *Profile) error {
+		p.Alias, p.Project, p.Version = edited.Alias, edited.Project, edited.Version
+		p.Remote, p.Ref, p.RefType = edited.Remote, edited.Ref, edited.RefType
+		return nil
+	}, edited.Remote != target.Remote)
 }
 
 // resolveOne resolves the target of a verb that changes one profile (edit, rm).

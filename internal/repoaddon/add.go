@@ -13,7 +13,7 @@ import (
 func init() {
 	register(subcommand{
 		names: []string{"add", "register"},
-		usage: "repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit]\n" +
+		usage: "repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]\n" +
 			"                        register an existing clone",
 		run: (*App).add,
 	})
@@ -36,6 +36,7 @@ func (a *App) add(args []string) int {
 	remote := fs.String("remote", "", "remote URL")
 	ref := fs.String("ref", "", "branch, tag or commit the clone tracks")
 	refType := fs.String("ref-type", "", "branch, tag or commit")
+	useEditor := fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printUsage(a.Stdout)
@@ -107,6 +108,22 @@ func (a *App) add(args []string) int {
 		p.RefType = "branch"
 	}
 
+	if *useEditor {
+		// The editor needs a terminal, but may run on this process's own streams.
+		tty, _ := openTTY()
+		if tty != nil {
+			defer tty.Close()
+		}
+		edited, changed, err := editProfile(p, os.Getenv, tty)
+		if err != nil {
+			return editFailure(a.Stderr, "add", err)
+		}
+		if !changed {
+			fmt.Fprintln(a.Stderr, "repo: no changes; nothing registered")
+			return 0
+		}
+		p = edited
+	}
 	if useForm {
 		err := profileForm(tty, "Register "+CollapseHome(dir, a.Home), &p, allFields)
 		if errors.Is(err, ErrFormCancelled) {
