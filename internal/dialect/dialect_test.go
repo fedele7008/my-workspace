@@ -317,3 +317,94 @@ func TestRenderPathSet(t *testing.T) {
 		}
 	}
 }
+
+// hostileCorpus mirrors the 41-string corpus of test/shelltest/quote_test.go.
+func hostileCorpus() []string {
+	return []string{
+		"", " ", "'", "''", "it's", `"`, "$(touch PWNED)", "`touch PWNED`",
+		`\`, `a\`, `\\`, `\'`, `\n`, `a\\b`, "\n", "-n", "-e", "~", "*",
+		"héllo wörld 中文", "\U0001F600 emoji", ";touch PWNED;", "&", "|", "#", "%s",
+		"\x01\x02", "\t", "\r", "$HOME", "{a,b}", ":", "a:b", strings.Repeat("x", 100000),
+		`'\''`, `\'\'`, "\x7f", "\x1b[31m", "\u2028", "'; touch PWNED; '", `"$(touch PWNED)"`,
+	}
+}
+
+// unquotePOSIX decodes one POSIX single-quoted word made of quoted spans and
+// the backslash-quote escape between them, as a POSIX shell would.
+func unquotePOSIX(t *testing.T, q string) string {
+	t.Helper()
+	var out strings.Builder
+	for i := 0; i < len(q); {
+		switch {
+		case q[i] == '\'':
+			j := strings.IndexByte(q[i+1:], '\'')
+			if j < 0 {
+				t.Fatalf("unterminated single quote in %q", q)
+			}
+			out.WriteString(q[i+1 : i+1+j])
+			i += j + 2
+		case q[i] == '\\' && i+1 < len(q) && q[i+1] == '\'':
+			out.WriteByte('\'')
+			i += 2
+		default:
+			t.Fatalf("unquoted byte %q at %d in %q", q[i], i, q)
+		}
+	}
+	return out.String()
+}
+
+// unquoteFish decodes one fish single-quoted word: only \\ and \' are escapes.
+func unquoteFish(t *testing.T, q string) string {
+	t.Helper()
+	if len(q) < 2 || q[0] != '\'' || q[len(q)-1] != '\'' {
+		t.Fatalf("fish quote %q is not wrapped in single quotes", q)
+	}
+	var out strings.Builder
+	in := q[1 : len(q)-1]
+	for i := 0; i < len(in); i++ {
+		switch in[i] {
+		case '\'':
+			t.Fatalf("unescaped single quote at %d in %q", i, q)
+		case '\\':
+			if i+1 >= len(in) || (in[i+1] != '\\' && in[i+1] != '\'') {
+				t.Fatalf("backslash that is not an escape at %d in %q", i, q)
+			}
+			i++
+			out.WriteByte(in[i])
+		default:
+			out.WriteByte(in[i])
+		}
+	}
+	return out.String()
+}
+
+func TestQuoteCorpusProperties(t *testing.T) {
+	corpus := hostileCorpus()
+	if len(corpus) != 41 {
+		t.Fatalf("corpus has %d strings, want 41", len(corpus))
+	}
+	for _, s := range corpus {
+		p, err := QuotePOSIX(s)
+		if err != nil {
+			t.Fatalf("QuotePOSIX(%.20q): %v", s, err)
+		}
+		if p[0] != '\'' || p[len(p)-1] != '\'' {
+			t.Errorf("QuotePOSIX(%.20q) = %.30q: not wrapped in single quotes", s, p)
+		}
+		if got := unquotePOSIX(t, p); got != s {
+			t.Errorf("QuotePOSIX(%.20q) decodes to %.20q", s, got)
+		}
+		f, err := QuoteFish(s)
+		if err != nil {
+			t.Fatalf("QuoteFish(%.20q): %v", s, err)
+		}
+		if got := unquoteFish(t, f); got != s {
+			t.Errorf("QuoteFish(%.20q) decodes to %.20q", s, got)
+		}
+	}
+	for _, q := range []func(string) (string, error){QuotePOSIX, QuoteFish} {
+		if _, err := q("a\x00b"); err == nil {
+			t.Error("a quoter accepted a NUL byte")
+		}
+	}
+}

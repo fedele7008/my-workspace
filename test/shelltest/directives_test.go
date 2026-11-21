@@ -3,9 +3,12 @@ package shelltest
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"my-workspace/internal/yamlio"
 )
 
 // eachShell runs fn as a subtest per shell, in the interactive pty harness.
@@ -269,6 +272,42 @@ func TestDirectives(t *testing.T) {
 					}
 				}
 			}
+		})
+	})
+
+	// hostile: a bookmark whose directory name holds every character a shell
+	// treats specially. `bm go evil` must land in exactly that directory and
+	// nothing in the name may run (SHELL-05, T-01-08).
+	t.Run("hostile", func(t *testing.T) {
+		eachShell(t, func(t *testing.T, sh Shell) {
+			RequireContainer(t)
+			h := NewHome(t)
+			evil := filepath.Join(h.Dir, "ev il'\"\\\n$(touch PWNED)")
+			if err := os.MkdirAll(evil, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := yamlio.Marshal(struct {
+				Schema    int               `yaml:"schema"`
+				Bookmarks map[string]string `yaml:"bookmarks"`
+			}{1, map[string]string{"evil": evil}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: true\n")
+			h.WriteFile(".config/my-workspace/example.yaml", string(cfg))
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.Run("bm go evil")
+			if r.RC != 0 {
+				t.Fatalf("bm go evil rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if r.PWD != evil {
+				t.Fatalf("PWD = %q, want %q\ntranscript:\n%s", r.PWD, evil, s.Transcript())
+			}
+			if v, ok := s.Getenv("MW_EXAMPLE_LAST"); !ok || v != "evil" {
+				t.Fatalf("MW_EXAMPLE_LAST = %q (set %v), want evil", v, ok)
+			}
+			noPwned(t, h.Dir)
 		})
 	})
 }
