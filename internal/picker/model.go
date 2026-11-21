@@ -3,86 +3,305 @@ package picker
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/pkg/protocol"
 )
 
+// Styles are plain lipgloss styles: the program's colour profile (taken from the
+// terminal fd) downsamples or strips them, so NO_COLOR and 16-colour terminals
+// keep working. Highlight is bold so it survives a profile with no colour.
+var (
+	matchStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	cursorStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("212"))
+	faintStyle  = lipgloss.NewStyle().Faint(true)
+	plainStyle  = lipgloss.NewStyle()
+)
+
+// hit is one visible row: an index into the request's items and the matched rune
+// offsets into that item's joined haystack.
+type hit struct {
+	index     int
+	positions []int
+}
+
 // Model is the Bubble Tea v2 model of the picker. It is a value type: Update
-// returns the next Model.
+// returns the next Model, and no slice is shared between a Model and its
+// successor in a way that a later Update mutates.
 type Model struct {
-	req       protocol.PickRequest
-	shown     []int // indexes into req.Items, in display order
-	cursor    int
+	req    protocol.PickRequest
+	hays   []string // per item: matcher.Join(item.Search)
+	widths []int    // per column: widest of the header and every item
+	query  string
+	shown  []hit
+	cursor int // index into shown
+	offset int // first visible row of shown
+	width  int // terminal width in cells, 0 until known
+	height int // terminal height in rows, 0 until known
+
 	done      bool
 	cancelled bool
 	chosen    string
 }
 
-// New builds the model for req, which should already be Sanitized.
+// New builds the model for req. The request is sanitised again here, so no
+// caller can draw a control character by forgetting to; Sanitized is idempotent.
 func New(req protocol.PickRequest) Model {
-	m := Model{req: req}
-	m.shown = make([]int, len(req.Items))
-	for i := range req.Items {
-		m.shown[i] = i
+	req = Sanitized(req)
+	m := Model{req: req, query: req.Query}
+	m.hays = make([]string, len(req.Items))
+	for i, it := range req.Items {
+		m.hays[i] = matcher.Join(it.Search)
 	}
-	return m
+	m.widths = make([]int, len(req.Header))
+	for i, h := range req.Header {
+		m.widths[i] = lipgloss.Width(h)
+	}
+	for _, it := range req.Items {
+		for i, c := range it.Cells {
+			if i < len(m.widths) {
+				m.widths[i] = max(m.widths[i], lipgloss.Width(c))
+			}
+		}
+	}
+	return m.refilter()
 }
 
 // Result is the chosen id, or cancelled when the user pressed Esc or Ctrl-C. An
-// id of "" with cancelled false means nothing was chosen (the program ended
-// without a selection).
+// id of "" with cancelled false means nothing was chosen.
 func (m Model) Result() (id string, cancelled bool) { return m.chosen, m.cancelled }
+
+// refilter recomputes the visible rows for the current query and resets the
+// cursor and window. A blank query shows every item in request order (D-12: the
+// add-on's recency order); otherwise the matcher ranks, and equal scores keep the
+// request order because matcher.Find is stable.
+func (m Model) refilter() Model {
+	found := matcher.Find(m.query, m.hays)
+	m.shown = make([]hit, len(found))
+	for i, f := range found {
+		m.shown[i] = hit{index: f.Index, positions: f.Positions}
+	}
+	m.cursor, m.offset = 0, 0
+	return m
+}
+
+// visibleRows is how many item rows one frame draws: at most
+// protocol.PickVisibleRows, fewer on a short terminal (the prompt, the header and
+// the footer take three lines), never fewer than one.
+func (m Model) visibleRows() int {
+	n := protocol.PickVisibleRows
+	if m.height > 0 {
+		n = min(n, max(m.height-3, 1))
+	}
+	return n
+}
+
+func (m Model) move(delta int) Model {
+	if len(m.shown) == 0 {
+		return m
+	}
+	m.cursor = min(max(m.cursor+delta, 0), len(m.shown)-1)
+	return m.scroll()
+}
+
+// scroll keeps the cursor inside the visible window.
+func (m Model) scroll() Model {
+	vis := m.visibleRows()
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+	if m.cursor >= m.offset+vis {
+		m.offset = m.cursor - vis + 1
+	}
+	m.offset = max(m.offset, 0)
+	return m
+}
 
 // Init implements tea.Model.
 func (m Model) Init() tea.Cmd { return nil }
 
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	key, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		return m.scroll(), nil
+	case tea.PasteMsg:
+		text := strings.NewReplacer("\r", "", "\n", " ").Replace(msg.Content)
+		return m.typeText(text), nil
+	case tea.KeyPressMsg:
+		return m.key(msg)
 	}
-	switch key.String() {
+	return m, nil
+}
+
+// key handles the D-14 keys. Ctrl-C arrives as a key, not SIGINT, because the
+// terminal is in raw mode; ctrl+j (LF) is distinct from enter (CR), as spiked.
+func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
 	case "enter":
 		if len(m.shown) == 0 {
 			return m, nil
 		}
-		m.chosen = m.req.Items[m.shown[m.cursor]].ID
+		m.chosen = m.req.Items[m.shown[m.cursor].index].ID
 		m.done = true
 		return m, tea.Quit
 	case "esc", "ctrl+c":
 		m.cancelled = true
 		m.done = true
 		return m, tea.Quit
-	case "up":
-		m.cursor = max(m.cursor-1, 0)
-	case "down":
-		m.cursor = min(m.cursor+1, max(len(m.shown)-1, 0))
+	case "up", "ctrl+p", "ctrl+k":
+		return m.move(-1), nil
+	case "down", "ctrl+n", "ctrl+j":
+		return m.move(1), nil
+	case "backspace":
+		if m.query == "" {
+			return m, nil
+		}
+		_, size := utf8.DecodeLastRuneInString(m.query)
+		m.query = m.query[:len(m.query)-size]
+		return m.refilter(), nil
+	}
+	if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		return m.typeText(msg.Text), nil
 	}
 	return m, nil
 }
 
-// View implements tea.Model.
+func (m Model) typeText(text string) Model {
+	text = matcher.Sanitize(text)
+	if text == "" {
+		return m
+	}
+	m.query += text
+	return m.refilter()
+}
+
+// View implements tea.Model. Once the picker is done the view is empty, so the
+// renderer erases the inline frame on exit.
 func (m Model) View() tea.View {
 	if m.done {
 		return tea.NewView("")
 	}
-	var b strings.Builder
 	prompt := m.req.Prompt
 	if prompt == "" {
 		prompt = "> "
 	}
-	b.WriteString(prompt + m.req.Query + "\n")
-	b.WriteString("  " + strings.Join(m.req.Header, "  ") + "\n")
-	for row, idx := range m.shown {
-		gutter := "  "
-		if row == m.cursor {
-			gutter = "▸ "
-		}
-		b.WriteString(gutter + strings.Join(m.req.Items[idx].Cells, "  ") + "\n")
+	out := []string{prompt + m.query}
+
+	headCells := make([]string, len(m.req.Header))
+	for i, h := range m.req.Header {
+		headCells[i] = faintStyle.Render(h)
 	}
-	fmt.Fprintf(&b, "  %d/%d", len(m.shown), len(m.req.Items))
-	return tea.NewView(b.String())
+	out = append(out, "  "+m.joinCells(headCells, m.req.Header))
+
+	end := min(m.offset+m.visibleRows(), len(m.shown))
+	for row := m.offset; row < end; row++ {
+		out = append(out, m.row(row))
+	}
+	out = append(out, "  "+faintStyle.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.req.Items))))
+
+	if m.width > 0 {
+		for i, line := range out {
+			out[i] = ansi.Truncate(line, m.width, "")
+		}
+	}
+	return tea.NewView(strings.Join(out, "\n"))
+}
+
+// joinCells pads each rendered cell to its column width (measured on the plain
+// text), joins them with two spaces and leaves the last column unpadded.
+func (m Model) joinCells(rendered, plain []string) string {
+	var b strings.Builder
+	for i, r := range rendered {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		b.WriteString(r)
+		if i < len(rendered)-1 {
+			b.WriteString(strings.Repeat(" ", m.widths[i]-lipgloss.Width(plain[i])))
+		}
+	}
+	return b.String()
+}
+
+// row renders visible row number row of m.shown: a two-cell gutter (the cursor
+// mark, else the item's own mark, else blank), then the highlighted cells.
+func (m Model) row(row int) string {
+	h := m.shown[row]
+	it := m.req.Items[h.index]
+	base := plainStyle
+	if it.Dim {
+		base = faintStyle
+	}
+
+	gutter := " "
+	switch {
+	case row == m.cursor:
+		gutter = cursorStyle.Render("▸")
+	case it.Mark != "":
+		gutter = base.Render(it.Mark)
+	}
+
+	marked := cellHighlights(it.Cells, it.Search, h.positions)
+	cells := make([]string, len(it.Cells))
+	for i, c := range it.Cells {
+		if len(marked[i]) > 0 {
+			cells[i] = lipgloss.StyleRunes(c, marked[i], matchStyle, base)
+		} else {
+			cells[i] = base.Render(c)
+		}
+	}
+	return gutter + " " + m.joinCells(cells, it.Cells)
+}
+
+// cellHighlights maps matched rune offsets in the joined haystack back to the
+// cells that display them. Each non-empty search part is shown by the first
+// unclaimed cell that equals it, or else ends with it (the path cell ends with
+// the directory name); offsets that fall on a part's separator or on a part no
+// cell shows are dropped.
+func cellHighlights(cells, search []string, positions []int) [][]int {
+	out := make([][]int, len(cells))
+	if len(positions) == 0 {
+		return out
+	}
+	claimed := make([]bool, len(cells))
+	off := 0
+	for _, part := range search {
+		part = matcher.Sanitize(part)
+		if part == "" {
+			continue
+		}
+		n := utf8.RuneCountInString(part)
+		cell, shift := -1, 0
+		for j, c := range cells {
+			if !claimed[j] && c == part {
+				cell = j
+				break
+			}
+		}
+		if cell < 0 {
+			for j, c := range cells {
+				if !claimed[j] && strings.HasSuffix(c, part) {
+					cell, shift = j, utf8.RuneCountInString(c)-n
+					break
+				}
+			}
+		}
+		if cell >= 0 {
+			claimed[cell] = true
+			for _, p := range positions {
+				if p >= off && p < off+n {
+					out[cell] = append(out[cell], p-off+shift)
+				}
+			}
+		}
+		off += n + 1
+	}
+	return out
 }

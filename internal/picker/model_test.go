@@ -419,7 +419,7 @@ func TestOrderTies(t *testing.T) {
 		return protocol.PickItem{ID: id, Cells: []string{id, "", "", "", ""}, Search: []string{hay}}
 	}
 	req := protocol.PickRequest{Header: header, Items: []protocol.PickItem{
-		mk("x", "abc"), mk("w", "a-b-c"), mk("y", "abc"), mk("z", "abc"),
+		mk("x", "abc"), mk("w", "axxbxxc"), mk("y", "abc"), mk("z", "abc"),
 	}}
 	order := func(m Model) string {
 		var ids []string
@@ -525,5 +525,37 @@ func TestDoneViewEmpty(t *testing.T) {
 	}
 	if got := send(t, m, keyEsc).View().Content; got != "" {
 		t.Errorf("view after Esc = %q, want empty", got)
+	}
+}
+
+// TestCellHighlights pins the mapping from offsets in the joined haystack back to
+// cells, independent of what the matcher happens to pick: offsets are runes, a
+// part is shown by the first unclaimed cell that equals it or else ends with it
+// (the path cell for the directory name), and offsets on a separator are dropped.
+func TestCellHighlights(t *testing.T) {
+	cells := []string{"p72", "prod", "7.2", "release/7.2", "~/work/prod-7.2"}
+	search := []string{"p72", "prod", "7.2", "prod-7.2"}
+	cases := []struct {
+		name      string
+		positions []int
+		want      [][]int
+	}{
+		{"none", nil, [][]int{nil, nil, nil, nil, nil}},
+		{"contiguous alias", []int{0, 1, 2}, [][]int{{0, 1, 2}, nil, nil, nil, nil}},
+		{"across cells", []int{0, 1, 11}, [][]int{{0, 1}, nil, {2}, nil, nil}},
+		{"separator dropped", []int{2, 3, 4}, [][]int{{2}, {0}, nil, nil, nil}},
+		{"directory name highlights the path tail", []int{13, 14, 15, 16}, [][]int{nil, nil, nil, nil, {7, 8, 9, 10}}},
+	}
+	for _, c := range cases {
+		got := cellHighlights(cells, search, c.positions)
+		if fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: cellHighlights(%v) = %v, want %v", c.name, c.positions, got, c.want)
+		}
+	}
+	// The alias equal to the directory name: the alias claims the alias cell and the
+	// directory part falls through to the path cell.
+	same := cellHighlights([]string{"p710", "prod", "7.10", "r", "~/work/p710"}, []string{"p710", "prod", "7.10", "p710"}, []int{15, 16})
+	if fmt.Sprint(same) != fmt.Sprint([][]int{nil, nil, nil, nil, {7, 8}}) {
+		t.Errorf("alias equal to dir: got %v", same)
 	}
 }
