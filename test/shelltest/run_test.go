@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"my-workspace/internal/dialect"
 )
@@ -191,5 +193,146 @@ func TestRunAddonEnv(t *testing.T) {
 	}
 	if _, err := os.Stat(h.Path(".config/my-workspace/envdump.yaml")); err == nil {
 		t.Errorf("the core created the add-on's config file")
+	}
+}
+
+// TestRunNoDirectiveFile: without MW_DIRECTIVE_FILE (run by hand, not through
+// the shell function) directives are not applied and the user is told.
+func TestRunNoDirectiveFile(t *testing.T) {
+	h := NewHome(t)
+	enableExample(h)
+	r := runCore(t, h, []string{"MW_SHELL=bash"}, "run", "example", "go", "--", "go", "work")
+	if r.RC != 0 {
+		t.Fatalf("run rc = %d, want 0\nstderr:\n%s", r.RC, r.Stderr)
+	}
+	if !strings.Contains(r.Stderr, "2 directive(s) not applied (run through the shell function)") {
+		t.Fatalf("stderr lacks the not-applied message:\n%s", r.Stderr)
+	}
+}
+
+// TestRunUnknownBookmark: the add-on fails with 1 and emits nothing, so the
+// directive file stays empty.
+func TestRunUnknownBookmark(t *testing.T) {
+	h := NewHome(t)
+	enableExample(h)
+	df := directiveFile(t, h)
+	r := runCore(t, h, []string{"MW_DIRECTIVE_FILE=" + df, "MW_SHELL=bash"}, "run", "example", "go", "--", "go", "nowhere")
+	if r.RC != 1 {
+		t.Fatalf("run rc = %d, want 1\nstderr:\n%s", r.RC, r.Stderr)
+	}
+	if got := readFile(t, df); got != "" {
+		t.Fatalf("directive file = %q, want 0 bytes", got)
+	}
+}
+
+// TestRunBrokenConfig: an unusable config.yaml with no last-good snapshot is the
+// fail-closed case: exit 78 and nothing executed (it stays so after Plan 01-07
+// adds the snapshot fallback, because no init has run here).
+func TestRunBrokenConfig(t *testing.T) {
+	h := NewHome(t)
+	h.WriteConfig("addons: [unclosed\n")
+	h.WriteFile(".config/my-workspace/example.yaml", "schema: 1\nbookmarks:\n  work: "+h.Path("work")+"\n")
+	df := directiveFile(t, h)
+	r := runCore(t, h, []string{"MW_DIRECTIVE_FILE=" + df, "MW_SHELL=bash"}, "run", "example", "go", "--", "go", "work")
+	if r.RC != 78 {
+		t.Fatalf("run rc = %d, want 78\nstderr:\n%s", r.RC, r.Stderr)
+	}
+	if !strings.HasPrefix(r.Stderr, "my-workspace: ") {
+		t.Fatalf("stderr does not start with \"my-workspace: \":\n%s", r.Stderr)
+	}
+	if got := readFile(t, df); got != "" {
+		t.Fatalf("directive file = %q, want 0 bytes", got)
+	}
+}
+
+// TestRunRejectedDirectives: an add-on that emits an unknown op beside valid
+// ones gets the whole batch rejected (D-14): nothing written, exit 65.
+func TestRunRejectedDirectives(t *testing.T) {
+	h := NewHome(t)
+	h.WriteConfig("schema: 1\naddons:\n  bad:\n    enabled: true\n")
+	h.WriteFile("addons/my-workspace-bad", "#!/bin/sh\n"+
+		"printf '%s\\n' '{\"op\":\"export\",\"name\":\"A\",\"value\":\"1\"}' '{\"op\":\"teleport\"}' >> \"$MW_DIRECTIVES\"\n")
+	if err := os.Chmod(h.Path("addons/my-workspace-bad"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	df := directiveFile(t, h)
+	r := runCore(t, h, []string{"MW_ADDON_DIR=" + h.Path("addons"), "MW_DIRECTIVE_FILE=" + df, "MW_SHELL=bash"},
+		"run", "bad", "main", "--", "x")
+	if r.RC != 65 {
+		t.Fatalf("run rc = %d, want 65\nstderr:\n%s", r.RC, r.Stderr)
+	}
+	if !strings.Contains(r.Stderr, "unknown op") {
+		t.Fatalf("stderr lacks the rejection reason:\n%s", r.Stderr)
+	}
+	if got := readFile(t, df); got != "" {
+		t.Fatalf("directive file = %q, want 0 bytes", got)
+	}
+}
+
+// TestRunNonZeroAddonKeepsDirectives: valid directives are applied even when the
+// add-on exits non-zero, and its code wins (CONTEXT discretion default).
+func TestRunNonZeroAddonKeepsDirectives(t *testing.T) {
+	h := NewHome(t)
+	h.WriteConfig("schema: 1\naddons:\n  half:\n    enabled: true\n")
+	h.WriteFile("addons/my-workspace-half", "#!/bin/sh\n"+
+		"printf '%s\\n' '{\"op\":\"export\",\"name\":\"A\",\"value\":\"1\"}' >> \"$MW_DIRECTIVES\"\nexit 3\n")
+	if err := os.Chmod(h.Path("addons/my-workspace-half"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	df := directiveFile(t, h)
+	r := runCore(t, h, []string{"MW_ADDON_DIR=" + h.Path("addons"), "MW_DIRECTIVE_FILE=" + df, "MW_SHELL=bash"},
+		"run", "half", "main", "--", "x")
+	if r.RC != 3 {
+		t.Fatalf("run rc = %d, want 3\nstderr:\n%s", r.RC, r.Stderr)
+	}
+	if got, want := readFile(t, df), "export A='1'\n"; got != want {
+		t.Fatalf("directive file = %q, want %q", got, want)
+	}
+}
+
+// TestRunCtrlCReachesAddon: SIGINT sent to the add-on's process group reaches
+// the add-on (the core must not leave it deaf to Ctrl-C), and the core maps the
+// signal death to 128+SIGINT.
+func TestRunCtrlCReachesAddon(t *testing.T) {
+	h := NewHome(t)
+	h.WriteConfig("schema: 1\naddons:\n  waiter:\n    enabled: true\n")
+	ready := h.Path("waiter.ready")
+	h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\n: > '"+ready+"'\nexec sleep 30\n")
+	if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(coreBin, "run", "waiter", "main", "--")
+	cmd.Dir = h.Dir
+	cmd.Env = append(h.Env(), "MW_ADDON_DIR="+h.Path("addons"), "MW_SHELL=bash")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(stepTimeout)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			t.Fatalf("add-on never signalled readiness")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// What the terminal does on Ctrl-C: SIGINT to the whole foreground group.
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 128+int(syscall.SIGINT) {
+			t.Fatalf("core exit = %v, want exit status %d", err, 128+int(syscall.SIGINT))
+		}
+	case <-time.After(stepTimeout):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		t.Fatalf("core did not exit after SIGINT: the add-on never received it")
 	}
 }
