@@ -50,6 +50,9 @@ func (c Core) Timeout() time.Duration {
 type Addon struct {
 	Enabled  bool              `yaml:"enabled" json:"enabled"`
 	Commands map[string]string `yaml:"commands" json:"commands"`
+	// Settings is the add-on's own configuration (D-22). The core passes it to
+	// the add-on uninterpreted (MW_ADDON_SETTINGS) and never validates inside it.
+	Settings map[string]any `yaml:"settings" json:"settings"`
 }
 
 // Default is the built-in configuration used when config.yaml is missing or
@@ -116,7 +119,7 @@ const reservedAddon = "config"
 var (
 	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true}
 	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true}
-	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true}
+	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true, "settings": true}
 )
 
 // Load reads config.yaml from dir. A missing, 0-byte or comment-only file yields
@@ -353,4 +356,6 @@ addons: {}
 #    enabled: true
 #    # Rename the add-on's commands: <command id>: <function name>.
 #    commands: {go: bm}
+#    # Add-on specific settings, passed to the add-on as-is. Do not put secrets here.
+#    settings: {label: hi}
 `

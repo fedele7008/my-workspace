@@ -49,7 +49,7 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 		}
 		// LoadManifest answers from the stat-keyed cache and runs the handshake
 		// only on a miss (D-12).
-		env := HandshakeEnv(name, dirs, o)
+		env := HandshakeEnv(name, dirs, o, cfg.Addons[name].Settings)
 		m, err := addon.LoadManifest(name, exe, dirs, env, timeoutOf(cfg))
 		if err != nil {
 			skip(name, "manifest handshake failed: "+err.Error())
@@ -108,8 +108,8 @@ var handshakePassthrough = []string{
 // variables (addon.ContractEnv, the same set `run` passes) plus the ordinary
 // ones in handshakePassthrough. `my-workspace addons` builds the same
 // environment, so a handshake behaves the same wherever it happens.
-func HandshakeEnv(name string, dirs paths.Dirs, o Options) []string {
-	contract := addon.ContractEnv(name, string(o.Shell), o.CorePath, o.CoreVersion, dirs)
+func HandshakeEnv(name string, dirs paths.Dirs, o Options, settings map[string]any) []string {
+	contract := addon.ContractEnv(name, string(o.Shell), o.CorePath, o.CoreVersion, dirs, settings)
 	keys := make([]string, 0, len(contract))
 	for k := range contract {
 		keys = append(keys, k)

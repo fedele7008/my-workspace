@@ -1,0 +1,34 @@
+# D-22: addons.<name>.settings is a known add-on key the core never validates; the
+# add-on receives it as MW_ADDON_SETTINGS on run and decodes it through the SDK.
+env MW_ADDON_DIR=/opt/mw/addons
+
+# Loading and init raise no core warning about settings or anything inside it.
+exec my-workspace init bash
+stdout 'function bm '
+! stderr 'settings'
+
+# run carries the settings JSON; the SDK warns about the key the add-on does not know.
+exec my-workspace run example go -- settings
+stdout '"label":"hi"'
+stderr 'example: addons\.example\.settings\.extra: unknown key, ignored'
+# Only top-level keys are checked: nothing inside nested is walked.
+stderr 'addons\.example\.settings\.nested: unknown key, ignored'
+! stderr 'nested\.a'
+
+# With no settings the add-on still gets an object.
+cp config-none.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run example go -- settings
+stdout '^\{\}$'
+! stderr 'unknown key'
+
+-- config-none.yaml --
+schema: 1
+addons:
+  example:
+    enabled: true
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  example:
+    enabled: true
+    settings: {label: hi, extra: 1, nested: {a: 1}}

@@ -133,7 +133,7 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	// The same MW_* contract the handshake and __init carry (addon.ContractEnv),
 	// plus the two that only a run has. run also passes the user's whole
 	// environment, minus the shell-facing directive file.
-	contract := addon.ContractEnv(name, os.Getenv(protocol.EnvShell), core, Version, dirs)
+	contract := addon.ContractEnv(name, os.Getenv(protocol.EnvShell), core, Version, dirs, cfg.Addons[name].Settings)
 	contract[protocol.EnvCommandID] = cmdID
 	contract[protocol.EnvDirectives] = df.Name()
 	child.Env = childEnv(os.Environ(), contract)

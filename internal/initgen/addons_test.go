@@ -205,7 +205,7 @@ func TestHandshakeEnvCarriesContractAndPassthrough(t *testing.T) {
 	}
 	o := Options{Shell: dialect.Bash, CorePath: "/opt/mw", CoreVersion: "v1.2.3",
 		Getenv: func(k string) string { return user[k] }}
-	env := HandshakeEnv("alpha", paths.Dirs{Config: "/c", State: "/s", Cache: "/ca", Addon: "/a"}, o)
+	env := HandshakeEnv("alpha", paths.Dirs{Config: "/c", State: "/s", Cache: "/ca", Addon: "/a"}, o, nil)
 	got := map[string]string{}
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")

@@ -5,6 +5,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -119,12 +121,17 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 			break
 		}
 		return verbList(ctx)
+	case "settings":
+		if len(rest) != 0 {
+			break
+		}
+		return verbSettings(ctx)
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	return 1
 }
 
-const usage = "example: usage: go <bookmark> | forget | path <bookmark> | unpath <bookmark> | emit [--exit N] <line>... | list"
+const usage = "example: usage: go <bookmark> | forget | path <bookmark> | unpath <bookmark> | emit [--exit N] <line>... | list | settings"
 
 func report(err error) int {
 	if err != nil {
@@ -193,6 +200,31 @@ func verbEmit(ctx addonsdk.Context, args []string) int {
 		}
 	}
 	return code
+}
+
+// exampleSettings is the one setting the example add-on knows (D-22).
+type exampleSettings struct {
+	Label string `json:"label"`
+}
+
+// verbSettings decodes the add-on's settings through the SDK, reports its
+// unknown-key warnings on stderr and prints the settings it received, compact,
+// on stdout.
+func verbSettings(ctx addonsdk.Context) int {
+	var s exampleSettings
+	warns, err := addonsdk.DecodeSettings(ctx.Settings, "example", &s)
+	for _, w := range warns {
+		fmt.Fprintf(os.Stderr, "example: %s\n", w)
+	}
+	if err != nil {
+		return report(err)
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, ctx.Settings); err != nil {
+		return report(fmt.Errorf("settings: %w", err))
+	}
+	fmt.Println(buf.String())
+	return 0
 }
 
 // verbList prints name<TAB>path for every bookmark, sorted by name.

@@ -103,7 +103,7 @@ func listAddons(cmd *cobra.Command) error {
 			case rerr != nil:
 				r.status = "executable not found"
 			default:
-				m, lerr := addon.LoadManifest(name, exe, dirs, initgen.HandshakeEnv(name, dirs, opts), cfg.Core.Timeout())
+				m, lerr := addon.LoadManifest(name, exe, dirs, initgen.HandshakeEnv(name, dirs, opts, cfg.Addons[name].Settings), cfg.Core.Timeout())
 				if lerr != nil {
 					r.status = lerr.Error()
 				} else {

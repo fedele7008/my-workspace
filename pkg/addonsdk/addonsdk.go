@@ -17,12 +17,20 @@ import (
 type Context struct {
 	Addon, CommandID, Shell, ConfigDir, StateDir, CacheDir, AddonConfig, Directives, Core string
 	Protocol                                                                              int
+	// Settings is the add-on's addons.<name>.settings as a JSON object, from
+	// MW_ADDON_SETTINGS; "{}" when unset or empty. Decode it with DecodeSettings.
+	Settings json.RawMessage
 }
 
 // FromEnv reads the protocol environment.
 func FromEnv() Context {
 	p, _ := strconv.Atoi(os.Getenv(protocol.EnvProtocol))
+	settings := json.RawMessage(os.Getenv(protocol.EnvAddonSettings))
+	if len(settings) == 0 {
+		settings = json.RawMessage("{}")
+	}
 	return Context{
+		Settings:    settings,
 		Addon:       os.Getenv(protocol.EnvAddon),
 		CommandID:   os.Getenv(protocol.EnvCommandID),
 		Shell:       os.Getenv(protocol.EnvShell),

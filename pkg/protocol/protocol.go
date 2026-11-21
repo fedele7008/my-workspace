@@ -26,6 +26,11 @@ const (
 	EnvDirectives    = "MW_DIRECTIVES"
 	EnvDirectiveFile = "MW_DIRECTIVE_FILE"
 	EnvDisable       = "MW_DISABLE"
+	// EnvAddonSettings holds the add-on's addons.<name>.settings from config.yaml
+	// as a compact JSON object, "{}" when there are none. The core never reads
+	// inside it. A manifest must not depend on it: the manifest cache is keyed by
+	// the executable's stat, not by settings.
+	EnvAddonSettings = "MW_ADDON_SETTINGS"
 )
 
 // Verbs the core sends to an add-on as its first argument.
