@@ -47,7 +47,10 @@ func TestScript(t *testing.T) {
 	testscript.Run(t, testscript.Params{
 		Dir:   dir,
 		Setup: pinScriptEnv,
-		Cmds:  map[string]func(ts *testscript.TestScript, neg bool, args []string){"mkremote": cmdMkremote},
+		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
+			"mkremote": cmdMkremote,
+			"mkclones": cmdMkclones,
+		},
 	})
 }
 
@@ -69,6 +72,26 @@ func cmdMkremote(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if err := buildRemote(ts.MkAbs(args[0]), env); err != nil {
 		ts.Fatalf("mkremote: %v", err)
+	}
+}
+
+// cmdMkclones implements `mkclones <remote> <root>`: it lays out the scan fixture
+// tree (buildScanTree) under <root>, cloned from the bare remote at <remote>; both
+// are relative to the script's $WORK. The git environment is mkremote's.
+func cmdMkclones(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("unsupported: ! mkclones")
+	}
+	if len(args) != 2 {
+		ts.Fatalf("usage: mkclones <remote> <root>")
+	}
+	env := []string{
+		"HOME=" + ts.Getenv("HOME"),
+		"PATH=" + ts.Getenv("PATH") + ":/usr/bin:/bin",
+		"LANG=C.UTF-8",
+	}
+	if err := buildScanTree(ts.MkAbs(args[0]), ts.MkAbs(args[1]), env); err != nil {
+		ts.Fatalf("mkclones: %v", err)
 	}
 }
 

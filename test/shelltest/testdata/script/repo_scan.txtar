@@ -1,0 +1,26 @@
+# REPO-04 through the shipped binary and a real git: `repo scan DIR --yes` finds the
+# existing clones, infers project, version, remote and ref from git plumbing alone
+# (D-17, D-19), prints the table on stderr and registers the new ones in one locked
+# write (D-21).
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df1
+mkremote remotes/prod.git
+mkclones remotes/prod.git home/work
+
+# Tracer: both layouts, ~/work/prod-7.2 and ~/work/prod/7.10, are registered.
+exec my-workspace run repo repo -- scan $WORK/home/work --yes
+stderr 'status +project +version +ref +ref_type +path +remote'
+stderr 'new +prod +7\.2 +release/7\.2 +branch +~/work/prod-7\.2 '
+stderr 'new +prod +7\.10 +release/7\.10 +branch +~/work/prod/7\.10 '
+stderr 'registered [0-9]+ new clone\(s\)'
+grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work/prod\n    dir: "7\.10"\n(    [^\n]+\n)*    ref: release/7\.10' xdg/config/my-workspace/repo.yaml
+
+-- df1 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
