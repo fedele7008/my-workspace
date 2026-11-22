@@ -50,7 +50,7 @@ func (a *App) clone(args []string) int {
 			printUsage(a.Stdout)
 			return 0
 		}
-		fmt.Fprintf(a.Stderr, "repo clone: %v\n", err)
+		a.errf("repo clone: %v\n", err)
 		return 2
 	}
 	if fs.NArg() != 2 {
@@ -68,7 +68,7 @@ func (a *App) clone(args []string) int {
 
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "repo: %s\n", w)
+		a.errf("repo: %s\n", w)
 	}
 	proj := *project
 	if proj == "" {
@@ -83,7 +83,7 @@ func (a *App) clone(args []string) int {
 		// created; without one the flag is required.
 		tty, terr := openTTY()
 		if terr != nil {
-			fmt.Fprintf(a.Stderr, "repo clone: cannot infer the project name from %q; pass --project\n", RedactURL(url))
+			a.errf("repo clone: cannot infer the project name from %q; pass --project\n", RedactURL(url))
 			return 2
 		}
 		ans := Profile{Alias: *alias, Version: ver}
@@ -94,7 +94,7 @@ func (a *App) clone(args []string) int {
 			return exitCancelled
 		}
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo clone: %v\n", err)
+			a.errf("repo clone: %v\n", err)
 			return 1
 		}
 		*alias, proj, ver = ans.Alias, ans.Project, ans.Version
@@ -105,14 +105,14 @@ func (a *App) clone(args []string) int {
 	}
 	parent, err := filepath.Abs(parent)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	dir := *dirFlag
 	if dir == "" {
 		dir, err = DirName(st.DirTemplate, proj, ver, ref)
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo clone: %v (pass --dir or fix dir_template)\n", err)
+			a.errf("repo clone: %v (pass --dir or fix dir_template)\n", err)
 			return 2
 		}
 	}
@@ -122,10 +122,10 @@ func (a *App) clone(args []string) int {
 	// Everything that can be refused is refused before the network is touched
 	// and before anything is created.
 	if _, err := os.Lstat(final); err == nil {
-		fmt.Fprintf(a.Stderr, "repo: target %s already exists; nothing was cloned\n", shown)
+		a.errf("repo: target %s already exists; nothing was cloned\n", shown)
 		return 1
 	} else if !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	profile := Profile{
@@ -140,27 +140,27 @@ func (a *App) clone(args []string) int {
 	if *alias != "" {
 		ps, err := a.load()
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+			a.errf("repo: %v\n", err)
 			return 1
 		}
 		for _, p := range ps {
 			if p.Alias == *alias {
-				fmt.Fprintf(a.Stderr, "repo: alias %q is already used by %s; nothing was cloned\n", *alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
+				a.errf("repo: alias %q is already used by %s; nothing was cloned\n", *alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
 				return 1
 			}
 		}
 	}
 	if HasPassword(url) {
-		fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", profile.Name())
+		a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", profile.Name())
 	}
 
 	refType, err := LsRemoteType(url, ref)
 	if errors.Is(err, ErrUnknownRef) {
-		fmt.Fprintf(a.Stderr, "repo: ref %q is neither a branch nor a tag on %s (a commit SHA cannot be cloned with --single-branch)\n", ref, RedactURL(url))
+		a.errf("repo: ref %q is neither a branch nor a tag on %s (a commit SHA cannot be cloned with --single-branch)\n", ref, RedactURL(url))
 		return 1
 	}
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	profile.RefType = refType
@@ -183,12 +183,12 @@ func (a *App) clone(args []string) int {
 	}
 
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	tmp, err := os.MkdirTemp(parent, cloneTmpPattern)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	// From here on tmp is this run's own directory; it is the only thing, with
@@ -226,7 +226,7 @@ func (a *App) clone(args []string) int {
 	}
 	if err != nil {
 		_ = os.RemoveAll(tmp)
-		fmt.Fprintf(a.Stderr, "repo: clone failed: %v\n", err)
+		a.errf("repo: clone failed: %v\n", err)
 		return 1
 	}
 
@@ -257,18 +257,18 @@ func (a *App) clone(args []string) int {
 			return interrupted(late)
 		}
 		_ = os.RemoveAll(tmp)
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	_ = os.Remove(tmp)
 
 	if !*noCd {
 		if err := a.Ctx.Cd(final); err != nil {
-			fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+			a.errf("repo: %v\n", err)
 			return 1
 		}
 	}
-	fmt.Fprintf(a.Stderr, "cloned %s (%s) into %s; registered as %s\n", ref, refType, shown, profile.Name())
+	a.errf("cloned %s (%s) into %s; registered as %s\n", ref, refType, shown, profile.Name())
 	return 0
 }
 
@@ -277,7 +277,7 @@ func (a *App) clone(args []string) int {
 // alias, a --dir that is not one visible path component.
 func (a *App) checkCloneArgs(url, ref, alias, dir string) int {
 	bad := func(format string, args ...any) int {
-		fmt.Fprintf(a.Stderr, "repo clone: "+format+"\n", args...)
+		a.errf("repo clone: "+format+"\n", args...)
 		return 2
 	}
 	for _, v := range []struct{ name, val string }{{"url", url}, {"ref", ref}} {

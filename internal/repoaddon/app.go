@@ -111,3 +111,23 @@ func (a *App) load() ([]Profile, error) {
 	}
 	return ps, err
 }
+
+// errf writes one message to stderr. Every string and error argument is passed
+// through matcher.Sanitize first, so a directory name, path or stored value that
+// carries an escape sequence reaches the terminal without it (T-02-13). Use it
+// for every message that interpolates anything not fixed in the source, so a new
+// message cannot forget to sanitise (WR-04).
+func (a *App) errf(format string, args ...any) {
+	clean := make([]any, len(args))
+	for i, arg := range args {
+		switch v := arg.(type) {
+		case string:
+			clean[i] = matcher.Sanitize(v)
+		case error:
+			clean[i] = matcher.Sanitize(v.Error())
+		default:
+			clean[i] = arg
+		}
+	}
+	fmt.Fprintf(a.Stderr, format, clean...)
+}

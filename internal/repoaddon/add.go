@@ -42,11 +42,11 @@ func (a *App) add(args []string) int {
 			printUsage(a.Stdout)
 			return 0
 		}
-		fmt.Fprintf(a.Stderr, "repo add: %v\n", err)
+		a.errf("repo add: %v\n", err)
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(a.Stderr, "repo add: unexpected argument %q (profile fields are flags)\n", fs.Arg(0))
+		a.errf("repo add: unexpected argument %q (profile fields are flags)\n", fs.Arg(0))
 		return 2
 	}
 	useForm := fs.NFlag() == 0
@@ -64,7 +64,7 @@ func (a *App) add(args []string) int {
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+			a.errf("repo: %v\n", err)
 			return 1
 		}
 		dir = wd
@@ -72,15 +72,15 @@ func (a *App) add(args []string) int {
 	dir = ExpandHome(dir, a.Home)
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		fmt.Fprintf(a.Stderr, "repo: %s is not a directory\n", dir)
+		a.errf("repo: %s is not a directory\n", dir)
 		return 1
 	}
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %s is not a git clone (no .git)\n", dir)
+		a.errf("repo: %s is not a git clone (no .git)\n", dir)
 		return 1
 	}
 	p := Profile{
@@ -98,7 +98,7 @@ func (a *App) add(args []string) int {
 	// leaves the fields empty: the flags still decide, and a form asks.
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "repo: %s\n", w)
+		a.errf("repo: %s\n", w)
 	}
 	var inferErr error
 	if p.Project == "" || p.Version == "" || p.Remote == "" || p.Ref == "" || p.RefType == "" {
@@ -131,7 +131,7 @@ func (a *App) add(args []string) int {
 			return exitCancelled
 		}
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo add: %v\n", err)
+			a.errf("repo add: %v\n", err)
 			return 1
 		}
 	}
@@ -143,20 +143,20 @@ func (a *App) add(args []string) int {
 		}
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(a.Stderr, "repo add: missing required flag(s): %s\n", strings.Join(missing, ", "))
+		a.errf("repo add: missing required flag(s): %s\n", strings.Join(missing, ", "))
 		if inferErr != nil {
-			fmt.Fprintf(a.Stderr, "repo add: could not read the checkout: %v\n", inferErr)
+			a.errf("repo add: could not read the checkout: %v\n", inferErr)
 		}
 		return 2
 	}
 
 	if _, err := a.Store.Add([]Profile{p}, AddOptions{}); err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	if HasPassword(p.Remote) {
-		fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", p.Name())
+		a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", p.Name())
 	}
-	fmt.Fprintf(a.Stderr, "registered %s (%s)\n", p.Name(), CollapseHome(dir, a.Home))
+	a.errf("registered %s (%s)\n", p.Name(), CollapseHome(dir, a.Home))
 	return 0
 }

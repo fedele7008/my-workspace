@@ -136,3 +136,69 @@ func TestSettingsWarningsHaveNoControlBytes(t *testing.T) {
 		assertClean(t, "settings warning", w)
 	}
 }
+
+// WR-04: add, clone and scan name directories in their own messages; a directory
+// called "x\e[31m..." must reach stderr without the escape.
+const escName = "x\x1b]0;PWNED\x07\x1b[31mred"
+
+func TestAddMessagesHaveNoControlBytes(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "", escName)
+	dir := filepath.Join(a.Home, escName)
+
+	if code := a.add([]string{"--path", filepath.Join(a.Home, "nope"+escName)}); code != 1 {
+		t.Fatalf("not-a-directory rc = %d, stderr %q", code, errb.String())
+	}
+	assertClean(t, "not a directory", errb.String())
+
+	errb.Reset()
+	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if code := a.add([]string{"--path", dir}); code != 1 || !strings.Contains(errb.String(), "not a git clone") {
+		t.Fatalf("not-a-clone rc = %d, stderr %q", code, errb.String())
+	}
+	assertClean(t, "not a git clone", errb.String())
+
+	errb.Reset()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := a.add([]string{"--path", dir, "--project", "p", "--remote", "r", "--ref", "main", "--ref-type", "branch"}); code != 0 {
+		t.Fatalf("add rc = %d, stderr %q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "registered") {
+		t.Fatalf("stderr = %q", errb.String())
+	}
+	assertClean(t, "registered", errb.String())
+}
+
+func TestCloneTargetExistsHasNoControlBytes(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "", filepath.Join("work", escName))
+	code := a.clone([]string{"https://h.example/t/p.git", "main", "--dir", escName, "--parent", filepath.Join(a.Home, "work")})
+	if code != 1 || !strings.Contains(errb.String(), "already exists") {
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	assertClean(t, "stderr", errb.String())
+}
+
+func TestScanMessagesHaveNoControlBytes(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "")
+	empty := filepath.Join(a.Home, "e"+escName)
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := runScan(a, []string{empty}); code != 0 || !strings.Contains(errb.String(), "no git clones found") {
+		t.Fatalf("empty rc = %d, stderr %q", code, errb.String())
+	}
+	assertClean(t, "no clones", errb.String())
+
+	errb.Reset()
+	file := filepath.Join(a.Home, "f"+escName)
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runScan(a, []string{file}); code != 1 || !strings.Contains(errb.String(), "not a directory") {
+		t.Fatalf("file rc = %d, stderr %q", code, errb.String())
+	}
+	assertClean(t, "not a directory", errb.String())
+}

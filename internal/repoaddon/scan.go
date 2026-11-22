@@ -173,21 +173,21 @@ func runScan(a *App, args []string) int {
 			printUsage(a.Stdout)
 			return 0
 		}
-		fmt.Fprintf(a.Stderr, "repo scan: %v\n", err)
+		a.errf("repo scan: %v\n", err)
 		return 2
 	}
 	if fs.NArg() > 1 {
-		fmt.Fprintf(a.Stderr, "repo scan: unexpected argument %q (usage: repo scan [DIR] [--depth N] [--yes])\n", fs.Arg(1))
+		a.errf("repo scan: unexpected argument %q (usage: repo scan [DIR] [--depth N] [--yes])\n", fs.Arg(1))
 		return 2
 	}
 	if *depth < 1 {
-		fmt.Fprintf(a.Stderr, "repo scan: --depth must be at least 1, got %d\n", *depth)
+		a.errf("repo scan: --depth must be at least 1, got %d\n", *depth)
 		return 2
 	}
 
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "repo: %s\n", w)
+		a.errf("repo: %s\n", w)
 	}
 	root := st.WorkRoot
 	if fs.NArg() == 1 {
@@ -195,17 +195,17 @@ func runScan(a *App, args []string) int {
 	}
 	root, err := filepath.Abs(root)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
-		fmt.Fprintf(a.Stderr, "repo scan: %s is not a directory\n", CollapseHome(root, a.Home))
+		a.errf("repo scan: %s is not a directory\n", CollapseHome(root, a.Home))
 		return 1
 	}
 
 	profiles, err := a.load()
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
 	registered := make(map[string]bool, len(profiles))
@@ -215,10 +215,10 @@ func runScan(a *App, args []string) int {
 
 	clones, walkWarns := walkClones(root, *depth)
 	for _, w := range walkWarns {
-		fmt.Fprintf(a.Stderr, "repo: warning: %s\n", w)
+		a.errf("repo: warning: %s\n", w)
 	}
 	if len(clones) == 0 {
-		fmt.Fprintf(a.Stderr, "no git clones found under %s (depth %d)\n", CollapseHome(root, a.Home), *depth)
+		a.errf("no git clones found under %s (depth %d)\n", CollapseHome(root, a.Home), *depth)
 		return 0
 	}
 	rows := scanRows(clones, st, registered, a.Home)
@@ -234,7 +234,7 @@ func runScan(a *App, args []string) int {
 		fresh = append(fresh, r.profileOf(a.Home))
 		freshRows = append(freshRows, r)
 		if HasPassword(r.Remote) {
-			fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(filepath.Base(r.Path)))
+			a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(filepath.Base(r.Path)))
 		}
 	}
 	WriteTable(a.Stderr, scanHeader, cells, nil)
@@ -246,7 +246,7 @@ func runScan(a *App, args []string) int {
 		}
 		tty, terr := openTTY()
 		if terr != nil {
-			fmt.Fprintf(a.Stderr, "%d new clone(s); run again with --yes to register them\n", len(fresh))
+			a.errf("%d new clone(s); run again with --yes to register them\n", len(fresh))
 			return 0
 		}
 		chosen, err := selectClones(tty, freshRows, a.Home)
@@ -256,7 +256,7 @@ func runScan(a *App, args []string) int {
 			return exitCancelled
 		}
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo scan: %v\n", err)
+			a.errf("repo scan: %v\n", err)
 			return 1
 		}
 		picked := make(map[string]bool, len(chosen))
@@ -280,9 +280,9 @@ func runScan(a *App, args []string) int {
 	// since the walk is skipped inside the lock, not added twice.
 	added, err := a.Store.Add(fresh, AddOptions{SkipRegistered: true})
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errf("repo: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(a.Stderr, "registered %d new clone(s)\n", len(added))
+	a.errf("registered %d new clone(s)\n", len(added))
 	return 0
 }
