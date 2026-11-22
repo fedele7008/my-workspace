@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -28,6 +30,24 @@ func init() {
 const cloneTmpPattern = ".mw-clone-*"
 
 var errCloneInterrupted = errors.New("clone interrupted")
+
+// cloneSignals are the signals that interrupt a clone: caught while git runs,
+// and recognised when they are what git died of.
+var cloneSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+
+// killedBy returns the signal a Wait error says git was killed by, when it is
+// one of cloneSignals, and nil otherwise.
+func killedBy(err error) os.Signal {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return nil
+	}
+	ws, ok := ee.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() || !slices.Contains(cloneSignals, os.Signal(ws.Signal())) {
+		return nil
+	}
+	return ws.Signal()
+}
 
 // clone is REPO-02: a single-branch clone of ref into the work folder,
 // registered with its ref type, then a cd into it (D-15..D-20). The clone is
@@ -171,7 +191,7 @@ func (a *App) clone(args []string) int {
 	// up and exit 128+signal, instead of dying with the temporary directory still
 	// on disk. The catch stays on until the clone is committed or abandoned.
 	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigs, cloneSignals...)
 	defer signal.Stop(sigs)
 	pending := func() os.Signal {
 		select {
@@ -220,6 +240,12 @@ func (a *App) clone(args []string) int {
 	}
 	if got == nil {
 		got = pending()
+	}
+	if got == nil {
+		// os/signal delivers asynchronously: the same Ctrl-C can kill git and get
+		// git reaped before this process's own copy is on sigs. git's exit status
+		// says what happened either way.
+		got = killedBy(err)
 	}
 	if got != nil {
 		return interrupted(got)
