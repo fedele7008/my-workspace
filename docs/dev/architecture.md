@@ -4,7 +4,7 @@ my-workspace is one small core binary plus separate add-on executables. A child 
 
 The round trip is: a generated function calls the core, the core calls an add-on, the add-on answers with typed directives, and the core validates and renders them for the user's shell.
 
-This page describes the design as it is shipped through Phase 2: the core and the repo add-on. Source paths are named so you can read the code next to the text.
+This page describes the design as it is shipped through Phase 2: the core and the repo add-on. Source paths are named so you can read the code next to the text. For package-by-package detail see the [package map](packages.md), for the protocol contract see [Add-on protocol and SDK](addon-protocol.md) and [Add-on authoring](../site/authoring.html), and for how all of this is tested see [Testing](testing.md). Conventions and the contribution workflow are in [Conventions](conventions.md) and [Workflow](workflow.md).
 
 ## Components
 

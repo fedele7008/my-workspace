@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add-on protocol and SDK - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="contributing.html">Contributing</a></li>
+<li><a href="dev-architecture.html">Architecture</a></li>
+<li><a href="dev-packages.html">Package map</a></li>
+<li><a href="dev-addon-protocol.html" aria-current="page">Add-on protocol and SDK</a></li>
+<li><a href="dev-testing.html">Testing</a></li>
+<li><a href="dev-conventions.html">Conventions</a></li>
+<li><a href="dev-workflow.html">Workflow</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Add-on protocol and SDK</h1>
+<p>This page is for people changing the core side of the protocol or the SDK. The author-facing contract (verbs, manifest, environment, directives, queries, pickers and the Go SDK) is in <a href="authoring.html">Add-on authoring</a>, and this page does not repeat it.</p>
+<h2 id="where-the-protocol-lives"><a class="anchor" href="#where-the-protocol-lives">Where the protocol lives</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Concern</th>
+<th>Package</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The contract: version, verbs, ops, variable names, types, exit codes, limits</td>
+<td><code>pkg/protocol</code></td>
+</tr>
+<tr>
+<td>The add-on side: environment, directives, verb dispatch, <code>Pick</code>, <code>Query</code>, <code>DecodeSettings</code></td>
+<td><code>pkg/addonsdk</code></td>
+</tr>
+<tr>
+<td>Discovery, handshake, manifest validation and cache</td>
+<td><code>internal/addon</code></td>
+</tr>
+<tr>
+<td>Directive parsing, validation and the safe write to the shell's file</td>
+<td><code>internal/directive</code></td>
+</tr>
+<tr>
+<td>Init generation and function naming</td>
+<td><code>internal/initgen</code></td>
+</tr>
+<tr>
+<td>Shell rendering and quoting</td>
+<td><code>internal/dialect</code></td>
+</tr>
+<tr>
+<td><code>run</code>, <code>query</code> and <code>pick</code> commands</td>
+<td><code>internal/cli</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="the-core-side"><a class="anchor" href="#the-core-side">The core side</a></h2>
+<h3 id="discovery-and-enabling"><a class="anchor" href="#discovery-and-enabling">Discovery and enabling</a></h3>
+<p><code>internal/addon</code> searches the add-on directory first and then each absolute, non-empty <code>PATH</code> entry for a regular file named <code>my-workspace-NAME</code> with an execute bit. Relative and empty <code>PATH</code> entries are skipped by construction, which removes the "current directory on <code>PATH</code>" hazard. <code>Resolve</code> and <code>Discover</code> only read directory entries and file modes and never execute anything.</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#where-the-protocol-lives">Where the protocol lives</a></li>
+<li><a href="#the-core-side">The core side</a></li>
+<li><a href="#compatibility-policy">Compatibility policy</a></li>
+<li><a href="#sdk-maintenance">SDK maintenance</a></li>
+</ul>
+</nav>
+<p>Enabling is decided by config, not discovery. <code>internal/initgen</code> loads only add-ons whose entry has <code>enabled: true</code>, and <code>run</code> and <code>query</code> re-check it, so a disabled or unlisted add-on is never executed, even to read its manifest.</p>
+<h3 id="manifest-handshake-and-cache"><a class="anchor" href="#manifest-handshake-and-cache">Manifest handshake and cache</a></h3>
+<p><code>__manifest</code>, <code>__init</code> and <code>__query</code> all go through one runner (<code>runHardenedIn</code>): the add-on gets its own process group, which is killed with SIGKILL when the deadline passes (<code>core.addon_timeout</code>), a closed stdin or the request, discarded stderr, and a stdout writer that cancels the call at the cap. Do not add a second way to spawn an add-on for protocol calls.</p>
+<p><code>ParseManifest</code> is strict where a mistake would be dangerous and lenient elsewhere: the protocol must be a supported integer, the name must equal the config key, commands must be non-empty with valid unique ids and default names, <code>provides</code> entries must carry the add-on's own name as prefix, and unknown fields are ignored. Failures that will repeat for the same executable (invalid, oversize, misnamed, incompatible) are cached; timeouts and exec failures never are. The cache entry is keyed by path, size, modification time, inode and protocol version, and a hit is parsed again under the running core's rules.</p>
+<h3 id="directive-validation-and-rendering"><a class="anchor" href="#directive-validation-and-rendering">Directive validation and rendering</a></h3>
+<p>Validation is all or nothing and context dependent: init rejects <code>cd</code> and <code>path_remove</code>, because init text may be replayed from the last good snapshot. The environment-name policy has three layers (shell-control names, the core's own <code>MW_</code> names, and the <code>MW_&lt;ADDON&gt;_</code> namespace) and the core names are checked before the namespace so an add-on named <code>state</code> cannot touch <code>MW_STATE_DIR</code>. When you add a protocol variable, add it to <code>coreNames</code> in <code>internal/directive</code>.</p>
+<p>Rendering goes through <code>internal/dialect</code>, the only place that quotes. POSIX quoting (<code>QuotePOSIX</code>, bash and zsh) and fish quoting (<code>QuoteFish</code>) are separate because fish's single quotes follow different escape rules. In a run, <code>PATH</code> operations fold into one assignment from the inherited <code>PATH</code>; at init each <code>path_prepend</code> renders as the shell-side idempotent form. <code>Finalize</code> refuses a shell file that is not a regular, caller-owned, empty file, opens it without following symlinks and never truncates it.</p>
+<h3 id="init-generation"><a class="anchor" href="#init-generation">Init generation</a></h3>
+<p><code>initgen.Generate</code> is the only producer of the init script. It must stay a function of the configuration, the add-ons' manifests and their <code>__init</code> answers, must never write to the config directory, must put diagnostics only on stderr as one-line warnings, and must recover from a panic into the entry function alone. Function names are decided in <code>resolveNames</code>: collect every claim, drop duplicates for all claimants, then apply the tiers in a fixed order so the result never depends on map or add-on order.</p>
+<h3 id="run-query-and-pick"><a class="anchor" href="#run-query-and-pick">run, query and pick</a></h3>
+<p><code>run</code> is the one interactive pass-through, a deliberate exception to the protocol-call limits, and relies on the directive file caps instead. <code>query</code> is the capability broker: it routes by the part before the first dot, requires the provider to be enabled and to list the capability, and sets <code>MW_QUERY_DEPTH=1</code> on the provider call so queries cannot chain. <code>pick</code> draws on <code>/dev/tty</code> only, and sanitises every string it draws.</p>
+<h2 id="compatibility-policy"><a class="anchor" href="#compatibility-policy">Compatibility policy</a></h2>
+<p>The protocol version is <code>protocol.Version</code> (1), and <code>protocol.Supported</code> lists what the core accepts. Within protocol 1:</p>
+<ul>
+<li><strong>Compatible, no bump:</strong> new optional manifest fields (older cores ignore unknown fields), new capabilities, new optional fields in the pick request, answer types that gain fields (consumers ignore unknown ones).</li>
+<li><strong>Needs a version bump:</strong> removing or renaming a verb, an environment variable, a directive op or a manifest field; changing what an existing field means; making a manifest that used to load invalid; changing the shape of an answer a consumer already parses.</li>
+<li><strong>Reserved fields</strong> (<code>wraps</code>, <code>init.inputs</code>) are decoded and validated now so that acting on them later needs no bump. A malformed value is rejected today so a later release is never surprised by old manifests.</li>
+<li>A bump changes <code>protocol.Version</code> and <code>Supported</code>, and the manifest cache key includes the protocol, so cached manifests are never trusted across it.</li>
+</ul>
+<p>Exit codes and limits are part of the surface. When a protocol-surface behaviour changes, record it in four places: the doc comment next to the constant in <code>pkg/protocol</code>, a test that pins the value (<code>pkg/protocol/pick_test.go</code> pins the pick codes), the user-facing documentation, and the commit message. The review fix WR-06 is the model: the exit code for "no terminal" moved from 2 to <code>PickExitNoTTY</code> (75), because 2 is what usage errors and a Go panic use, and the constant's comment says why.</p>
+<h2 id="sdk-maintenance"><a class="anchor" href="#sdk-maintenance">SDK maintenance</a></h2>
+<ul>
+<li><code>pkg/protocol</code> and <code>pkg/addonsdk</code> import only the standard library and each other. Never import <code>internal/</code> from <code>pkg/</code>.</li>
+<li>The SDK must stay thin. The core is the authority: it validates every directive, so the SDK builds typed directives and appends them without second-guessing them.</li>
+<li>When you add a verb: add the constant to <code>pkg/protocol</code>, dispatch it in <code>addonsdk.mainArgs</code> (refusing it with exit 2 when there is no handler), add the core call site with the runner's limits, exercise it in <code>cmd/my-workspace-example</code>, add conformance coverage in <code>test/shelltest</code>, and update the authoring page and this page.</li>
+<li>Keep the example add-on honest. A test in <code>cmd/my-workspace-example</code> pins its imports to the public surface (plus <code>internal/yamlio</code>), so a protocol gap cannot hide behind a private helper.</li>
+<li>A new protocol variable also goes into the environment table of the authoring page and into <code>addon.ContractEnv</code>, the single source of the variables every call carries.</li>
+</ul>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

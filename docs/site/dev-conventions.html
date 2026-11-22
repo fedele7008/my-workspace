@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conventions - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="contributing.html">Contributing</a></li>
+<li><a href="dev-architecture.html">Architecture</a></li>
+<li><a href="dev-packages.html">Package map</a></li>
+<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a></li>
+<li><a href="dev-testing.html">Testing</a></li>
+<li><a href="dev-conventions.html" aria-current="page">Conventions</a></li>
+<li><a href="dev-workflow.html">Workflow</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Conventions</h1>
+<p>The rules the code already follows, so new code looks like the old. Where a rule is enforced by a test, the test is named.</p>
+<h2 id="language-and-dependencies"><a class="anchor" href="#language-and-dependencies">Language and dependencies</a></h2>
+<p>Go, with a floor of Go 1.26 (<code>go 1.26.0</code> in <code>go.mod</code>). Linux is the only target platform, and the binaries are static (<code>CGO_ENABLED=0</code>).</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#language-and-dependencies">Language and dependencies</a></li>
+<li><a href="#what-not-to-use">What not to use</a></li>
+<li><a href="#output">Output</a></li>
+<li><a href="#files-and-paths">Files and paths</a></li>
+<li><a href="#shell-code">Shell code</a></li>
+<li><a href="#platform-and-build">Platform and build</a></li>
+<li><a href="#commit-messages">Commit messages</a></li>
+</ul>
+</nav>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Dependency</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>github.com/spf13/cobra</code> and <code>pflag</code></td>
+<td>The core's command tree, and flag parsing in the repo add-on.</td>
+</tr>
+<tr>
+<td><code>go.yaml.in/yaml/v3</code></td>
+<td>YAML for all user files, only through <code>internal/yamlio</code>.</td>
+</tr>
+<tr>
+<td><code>charm.land/bubbletea/v2</code>, <code>bubbles/v2</code>, <code>lipgloss/v2</code>, <code>huh/v2</code></td>
+<td>The picker (Bubble Tea) and the repo add-on's forms (huh). Use the v2 import paths only.</td>
+</tr>
+<tr>
+<td><code>github.com/sahilm/fuzzy</code></td>
+<td>Fuzzy matching, only through <code>internal/matcher</code>.</td>
+</tr>
+<tr>
+<td><code>github.com/gofrs/flock</code></td>
+<td>The advisory lock behind <code>fsutil.UpdateFile</code>.</td>
+</tr>
+<tr>
+<td><code>github.com/charmbracelet/colorprofile</code>, <code>x/ansi</code></td>
+<td>Colour profile detection and width-aware truncation for the picker.</td>
+</tr>
+<tr>
+<td><code>github.com/creack/pty</code>, <code>github.com/rogpeppe/go-internal</code></td>
+<td>The pty harness and <code>testscript</code>, tests only.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-not-to-use"><a class="anchor" href="#what-not-to-use">What not to use</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Avoid</th>
+<th>Use instead</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gopkg.in/yaml.v3</code>, <code>yaml.v2</code> or another YAML library</td>
+<td><code>internal/yamlio</code>. <code>cmd/my-workspace-example/boundary_test.go</code> fails if anything else imports a YAML module.</td>
+</tr>
+<tr>
+<td><code>os/user</code>, <code>os.UserConfigDir</code></td>
+<td><code>internal/paths</code> and <code>$HOME</code>. The first misses LDAP users in a static build, the second differs on macOS.</td>
+</tr>
+<tr>
+<td><code>spf13/viper</code></td>
+<td>The loader in <code>internal/config</code>, which keeps strict keys and exact line numbers.</td>
+</tr>
+<tr>
+<td><code>go-git</code></td>
+<td><code>os/exec</code> with the user's real <code>git</code> (argv only, never a shell, <code>--</code> before a URL).</td>
+</tr>
+<tr>
+<td>A plugin RPC framework</td>
+<td>Plain executables with JSON and typed directives.</td>
+</tr>
+<tr>
+<td>POSIX-only shell-escape helpers for fish output</td>
+<td><code>dialect.QuoteFish</code>. Fish single quotes follow different rules.</td>
+</tr>
+<tr>
+<td>Add-ons that print shell code</td>
+<td>Typed directives rendered by the core.</td>
+</tr>
+<tr>
+<td><code>huh</code> <code>Select</code> as the fuzzy picker</td>
+<td>The core's picker. <code>huh</code> filtering is substring only; use it for forms.</td>
+</tr>
+<tr>
+<td>Unmaintained prompt libraries</td>
+<td><code>huh</code> v2 or the standard library.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="output"><a class="anchor" href="#output">Output</a></h2>
+<ul>
+<li>stdout is for data a caller captures: the init script, JSON answers, listings meant to be piped. Everything else goes to stderr, including warnings, progress and the picker's plain listing.</li>
+<li>Warnings are one line, <code>my-workspace: SOURCE[ line N]: PATH: MESSAGE</code>, built with <code>internal/diag</code>. They name a key path and a line number and never echo a configuration value.</li>
+<li>Any text that comes from a file, a remote or an add-on and is printed to a terminal passes through <code>matcher.Sanitize</code> first. In the repo add-on use <code>App.errf</code>, which sanitises every string and error argument, instead of <code>fmt.Fprintf</code> for messages that interpolate anything not fixed in the source.</li>
+<li>Credentials in remote URLs are redacted with <code>RedactURL</code> wherever a remote is shown or sent to another add-on.</li>
+<li>Exit codes mean something. 0 success, 1 failure, 2 usage, 75 no terminal, 130 cancelled, and the core's <code>run</code> codes 65, 70, 78 and 127. Do not reuse 2 for a new meaning.</li>
+</ul>
+<h2 id="files-and-paths"><a class="anchor" href="#files-and-paths">Files and paths</a></h2>
+<ul>
+<li>Directories come only from <code>internal/paths</code>, resolved from an injected environment lookup. Tests pass their own lookup instead of touching the process environment.</li>
+<li>A file you write is written atomically with <code>fsutil.WriteFileAtomic</code>, or modified in place under a lock with <code>fsutil.UpdateFile</code>, which follows symlinks so a file kept in a dotfiles checkout is written where it lives. Edit YAML through its node tree (<code>internal/yamlio</code>) so comments and the spelling of values survive.</li>
+<li>A file you read from the user's directories goes through a guard: <code>fsutil.ReadResolved</code> or <code>ReadOwnedRegular</code> (a regular file, owned by the user, size capped) so a FIFO or a huge file cannot hang a shell start.</li>
+<li>Cache files are regenerable and live in the cache directory. Anything the user would lose on a move belongs in the config directory.</li>
+</ul>
+<h2 id="shell-code"><a class="anchor" href="#shell-code">Shell code</a></h2>
+<ul>
+<li>Shell text is produced only in <code>internal/dialect</code> and <code>internal/directive</code>. Names and values reach a shell only through the dialect's quoting, and a function name is validated again right before it is spliced into code.</li>
+<li>Anything that runs at shell start must be a fast pure function of configuration and cached manifests, and must degrade to a warning rather than break the shell.</li>
+<li>Bash and zsh code in templates uses <code>\builtin</code> and <code>\command</code> so an alias cannot hijack it. The words the generated code calls bare are listed in <code>dialect.templateWords</code>, and a test asserts the list cannot drift from the templates.</li>
+</ul>
+<h2 id="platform-and-build"><a class="anchor" href="#platform-and-build">Platform and build</a></h2>
+<ul>
+<li>Guard platform-specific code with build tags (the add-on runner is <code>//go:build unix</code>).</li>
+<li>Makefile recipes are POSIX <code>sh</code> and use only portable tool flags. The usual development host is macOS, whose <code>sed</code> and <code>awk</code> differ from GNU. Text processing that matters happens in Go.</li>
+<li>Run <code>go vet ./...</code> and the tests before committing.</li>
+</ul>
+<h2 id="commit-messages"><a class="anchor" href="#commit-messages">Commit messages</a></h2>
+<p>Messages follow <code>type(scope): summary</code>, in the imperative, with a body of short bullets when the change needs one.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>feat</code></td>
+<td>A new feature, command or add-on behaviour.</td>
+</tr>
+<tr>
+<td><code>fix</code></td>
+<td>A bug fix or a review finding.</td>
+</tr>
+<tr>
+<td><code>test</code></td>
+<td>Tests only.</td>
+</tr>
+<tr>
+<td><code>docs</code></td>
+<td>Documentation only.</td>
+</tr>
+<tr>
+<td><code>refactor</code>, <code>perf</code>, <code>style</code>, <code>chore</code></td>
+<td>As their names say.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The scope names the planned unit of work: a phase and plan such as <code>02-05</code>, a bare phase such as <code>02</code> for review follow-ups, or a quick-task id. Examples from the history: <code>fix(02): IN-07 read config.yaml through the ownership and size guard, never block on a FIFO</code> and <code>test(02-debug): clone counts a git killed by SIGINT/SIGTERM as interrupted</code>. Stage files by name rather than with <code>git add -A</code>, and commit each task separately.</p>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

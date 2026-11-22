@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package map - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="contributing.html">Contributing</a></li>
+<li><a href="dev-architecture.html">Architecture</a></li>
+<li><a href="dev-packages.html" aria-current="page">Package map</a></li>
+<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a></li>
+<li><a href="dev-testing.html">Testing</a></li>
+<li><a href="dev-conventions.html">Conventions</a></li>
+<li><a href="dev-workflow.html">Workflow</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Package map</h1>
+<p>Every directory that holds Go code or test data, with what it is responsible for and where to start reading. Only <code>pkg/</code> is the public surface for add-on authors; everything under <code>internal/</code> can change freely.</p>
+<h2 id="commands"><a class="anchor" href="#commands">Commands</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Responsibility</th>
+<th>Start with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cmd/my-workspace</code></td>
+<td>The core binary's <code>main</code>. Sets the version (overridable with <code>-ldflags -X main.version=</code>) and runs the CLI.</td>
+<td><code>main.go</code></td>
+</tr>
+<tr>
+<td><code>cmd/my-workspace-repo</code></td>
+<td>The repo add-on's <code>main</code>. Declares the manifest (commands <code>repo</code> and <code>jump</code>, capability <code>repo.resolve</code>) and wires the handlers.</td>
+<td><code>main.go</code></td>
+</tr>
+<tr>
+<td><code>cmd/my-workspace-example</code></td>
+<td>A bookmark add-on that doubles as the protocol conformance fixture. Imports only the public contract plus <code>internal/yamlio</code>; a test pins that boundary.</td>
+<td><code>main.go</code>, <code>boundary_test.go</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="core-packages"><a class="anchor" href="#core-packages">Core packages</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Responsibility</th>
+<th>Entry points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/cli</code></td>
+<td>The cobra command tree of the core: public <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code>, and the hidden <code>run</code>, <code>query</code> and <code>pick</code> that generated functions and add-ons call. Maps failures to exit codes (2 usage, 65, 70, 78, 127 for <code>run</code>).</td>
+<td><code>NewRoot</code>, <code>Run</code>, <code>Main</code></td>
+</tr>
+<tr>
+<td><code>internal/config</code></td>
+<td>Models and loads <code>config.yaml</code>: declared keys, unknown-key warnings, duplicate-key and schema policy, add-on settings normalisation, the starter file text.</td>
+<td><code>Load</code>, <code>Default</code>, <code>StarterYAML</code>, <code>ValidAddonName</code>, <code>BrokenError</code></td>
+</tr>
+<tr>
+<td><code>internal/paths</code></td>
+<td>Resolves the config, state, cache and add-on directories from an injected environment lookup. No <code>os/user</code>, no <code>os.UserConfigDir</code>.</td>
+<td><code>Resolve</code>, <code>Dirs</code></td>
+</tr>
+<tr>
+<td><code>internal/initgen</code></td>
+<td>Generates the init script for one shell: loads config and add-ons, resolves function names, renders, replays the last good snapshot, collects ordered warnings.</td>
+<td><code>Generate</code>, <code>ReadLastGood</code>, <code>HandshakeEnv</code></td>
+</tr>
+<tr>
+<td><code>internal/addon</code></td>
+<td>Finds add-on executables, runs protocol calls under a hardened runner (process group, size cap, timeout), validates manifests and caches them by the executable's stat.</td>
+<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code></td>
+</tr>
+<tr>
+<td><code>internal/directive</code></td>
+<td>Parses, validates (all or nothing) and renders add-on directives; owns the denied-name policy and the safe write into the shell's temporary file.</td>
+<td><code>Parse</code>, <code>Validate</code>, <code>RenderAllFor</code>, <code>Finalize</code></td>
+</tr>
+<tr>
+<td><code>internal/dialect</code></td>
+<td>The only place that quotes values for a shell or splices a function name into code. Renders the per-shell templates and knows the shells' builtins and reserved words.</td>
+<td><code>Parse</code>, <code>Shell</code> and its <code>Render*</code> methods, <code>QuotePOSIX</code>, <code>QuoteFish</code>, <code>ReservedOrBuiltin</code>, <code>TemplateWords</code></td>
+</tr>
+<tr>
+<td><code>internal/dialect/templates</code></td>
+<td>Data: the embedded <code>bash.tmpl</code>, <code>zsh.tmpl</code> and <code>fish.tmpl</code> that define the entry and add-on functions.</td>
+<td><code>bash.tmpl</code>, <code>zsh.tmpl</code>, <code>fish.tmpl</code></td>
+</tr>
+<tr>
+<td><code>internal/dialect/shellnames</code></td>
+<td>Data: 18 generated lists (<code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> or <code>-reserved</code>, one name per line). Regenerated by <code>make gen-shell-names</code>, never edited by hand.</td>
+<td><code>README.md</code></td>
+</tr>
+<tr>
+<td><code>internal/diag</code></td>
+<td>Formats one-line warnings for stderr and strips control characters.</td>
+<td><code>Warning</code>, <code>Write</code></td>
+</tr>
+<tr>
+<td><code>internal/fsutil</code></td>
+<td>File helpers: atomic write, reads that trust only regular files owned by the caller, the locked read-modify-write <code>UpdateFile</code> that follows symlinks, and cleanup of stale temporary files.</td>
+<td><code>WriteFileAtomic</code>, <code>ReadOwnedRegular</code>, <code>ReadResolved</code>, <code>UpdateFile</code>, <code>GCStaleMatching</code></td>
+</tr>
+<tr>
+<td><code>internal/yamlio</code></td>
+<td>The module's single wrapper around the YAML library, including comment-preserving node editing. The only non-test package that imports it.</td>
+<td><code>Unmarshal</code>, <code>UnmarshalNode</code>, <code>Marshal</code>, <code>Encode</code>, <code>MapSetScalar</code>, <code>SeqAppend</code></td>
+</tr>
+<tr>
+<td><code>internal/matcher</code></td>
+<td>The fuzzy matcher shared by the repo add-on's jump resolver and the picker, plus <code>Sanitize</code>, which strips control and bidirectional characters from text before it is drawn.</td>
+<td><code>Find</code>, <code>Join</code>, <code>Sanitize</code></td>
+</tr>
+<tr>
+<td><code>internal/picker</code></td>
+<td>The core's interactive fuzzy picker (Bubble Tea) and its plain-text fallback. Drawn only by the core, on <code>/dev/tty</code>.</td>
+<td><code>Run</code>, <code>New</code>, <code>Validate</code>, <code>Sanitized</code>, <code>WritePlain</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="the-repo-add-on"><a class="anchor" href="#the-repo-add-on">The repo add-on</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Responsibility</th>
+<th>Entry points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/repoaddon</code></td>
+<td>Repository profiles in <code>repo.yaml</code> and navigation to them. One file per subcommand (<code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code>, <code>rm.go</code>); <code>resolve.go</code> holds the jump tiers, <code>jump.go</code> the jump and picker flow, <code>store.go</code> the locked comment-preserving store, <code>settings.go</code> the settings, <code>recent.go</code> the recent-use state, <code>infer.go</code> project, version and URL redaction, <code>gitx.go</code> the git calls and <code>resolvepath.go</code> the <code>repo.resolve</code> answer.</td>
+<td><code>Run</code>, <code>Query</code>, <code>Store</code>, <code>Resolve</code>, <code>ResolvePath</code>, <code>LoadSettings</code>, <code>Order</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">Public surface for add-on authors</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Responsibility</th>
+<th>Entry points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pkg/protocol</code></td>
+<td>The contract between the core and add-ons: the version, verbs, directive ops, environment variable names, manifest types, query and pick request and answer types, exit codes and limits. Add-on authors depend on this; changes follow the compatibility policy in the add-on protocol guide.</td>
+<td><code>Version</code>, <code>Manifest</code>, <code>Directive</code>, <code>PickRequest</code>, <code>RepoResolveRequest</code></td>
+</tr>
+<tr>
+<td><code>pkg/addonsdk</code></td>
+<td>The add-on side of the contract: reads the environment, appends directives, dispatches <code>__manifest</code>, <code>__init</code>, <code>run</code> and <code>__query</code>, and offers <code>Pick</code>, <code>Query</code> and <code>DecodeSettings</code>.</td>
+<td><code>Main</code>, <code>MainWithInit</code>, <code>MainFull</code>, <code>FromEnv</code>, <code>Context</code>, <code>DecodeSettings</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="tests-and-tools"><a class="anchor" href="#tests-and-tools">Tests and tools</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Responsibility</th>
+<th>Start with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test/shelltest</code></td>
+<td>The shell test harness (a pty-driven real shell in each lane) and every test that needs one: the conformance suite, startup faults, the picker, forms, the testscript layer, golden init output and the shell-name drift gate.</td>
+<td><code>harness.go</code>, <code>script_test.go</code>, <code>function_test.go</code></td>
+</tr>
+<tr>
+<td><code>test/shelltest/testdata</code></td>
+<td>Data: <code>golden/</code> (rendered init text per shell) and <code>script/</code> (txtar CLI scripts).</td>
+<td><code>golden/bash.golden</code>, <code>script/</code></td>
+</tr>
+<tr>
+<td><code>test/docker</code></td>
+<td>The multi-stage Dockerfile with the build stage and the <code>latest</code>, <code>min</code> and <code>fish31</code> lane images.</td>
+<td><code>Dockerfile</code></td>
+</tr>
+<tr>
+<td><code>test/fixtures</code></td>
+<td>Test-only support files. <code>bin/mw-fake-argv</code> stands in for external commands and records its arguments.</td>
+<td><code>bin/mw-fake-argv</code></td>
+</tr>
+<tr>
+<td><code>tools/shellnames-gen</code></td>
+<td>A host-side developer tool run by <code>make gen-shell-names</code>: turns the shell tests' output into the committed name lists, in Go so nothing depends on the host's <code>sed</code> or <code>awk</code>.</td>
+<td><code>main.go</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#commands">Commands</a></li>
+<li><a href="#core-packages">Core packages</a></li>
+<li><a href="#the-repo-add-on">The repo add-on</a></li>
+<li><a href="#public-surface-for-add-on-authors">Public surface for add-on authors</a></li>
+<li><a href="#tests-and-tools">Tests and tools</a></li>
+</ul>
+</nav>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

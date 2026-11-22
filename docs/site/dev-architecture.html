@@ -27,7 +27,13 @@
 </ul>
 <p>Contributing</p>
 <ul>
+<li><a href="contributing.html">Contributing</a></li>
 <li><a href="dev-architecture.html" aria-current="page">Architecture</a></li>
+<li><a href="dev-packages.html">Package map</a></li>
+<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a></li>
+<li><a href="dev-testing.html">Testing</a></li>
+<li><a href="dev-conventions.html">Conventions</a></li>
+<li><a href="dev-workflow.html">Workflow</a></li>
 </ul>
 </nav>
 </header>
@@ -48,7 +54,7 @@
 <li><a href="#safety-principles">Safety principles</a></li>
 </ul>
 </nav>
-<p>This page describes the design as it is shipped through Phase 2: the core and the repo add-on. Source paths are named so you can read the code next to the text.</p>
+<p>This page describes the design as it is shipped through Phase 2: the core and the repo add-on. Source paths are named so you can read the code next to the text. For package-by-package detail see the <a href="dev-packages.html">package map</a>, for the protocol contract see <a href="dev-addon-protocol.html">Add-on protocol and SDK</a> and <a href="authoring.html">Add-on authoring</a>, and for how all of this is tested see <a href="dev-testing.html">Testing</a>. Conventions and the contribution workflow are in <a href="dev-conventions.html">Conventions</a> and <a href="dev-workflow.html">Workflow</a>.</p>
 <h2 id="components"><a class="anchor" href="#components">Components</a></h2>
 <h3 id="the-core-binary"><a class="anchor" href="#the-core-binary">The core binary</a></h3>
 <p><code>my-workspace</code> (entry point <code>cmd/my-workspace</code>, command tree in <code>internal/cli</code>) is a static Go binary. Its public commands are <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code> and cobra's <code>completion</code>. Three hidden commands are called by generated functions and add-ons, never typed by hand: <code>run</code>, <code>query</code> and <code>pick</code>.</p>
