@@ -116,25 +116,38 @@ func userinfoOf(remote string) (string, bool) {
 	return auth[:at], true
 }
 
-// HasPassword reports whether a URL remote carries a password
-// (`scheme://user:password@host/...`). It does not use net/url, whose parse
-// errors on unusual passwords would hide the very thing this looks for.
-func HasPassword(remote string) bool {
-	ui, ok := userinfoOf(remote)
-	return ok && strings.Contains(ui, ":")
+// isSecretUserinfo reports whether the userinfo of remote is a credential: a
+// "user:password" pair on any scheme, or a lone name on http(s), where a
+// personal access token is routinely used as the username
+// (`https://ghp_xxx@github.com/...`). A lone name on ssh:// or git:// is just the
+// login (`ssh://git@host`) and stays visible.
+func isSecretUserinfo(remote, ui string) bool {
+	if strings.Contains(ui, ":") {
+		return true
+	}
+	return strings.HasPrefix(remote, "http://") || strings.HasPrefix(remote, "https://")
 }
 
-// RedactURL replaces a URL's password with "***" so a message can name the
-// remote without echoing the secret.
+// HasPassword reports whether a URL remote carries a secret: a password
+// (`scheme://user:password@host/...`) or, on http(s), a token used as the
+// username (WR-03). It does not use net/url, whose parse errors on unusual
+// passwords would hide the very thing this looks for.
+func HasPassword(remote string) bool {
+	ui, ok := userinfoOf(remote)
+	return ok && isSecretUserinfo(remote, ui)
+}
+
+// RedactURL replaces a URL's secret with "***" so a message can name the remote
+// without echoing it: `user:***@` for a password, `***@` for an http(s) token.
 func RedactURL(remote string) string {
 	ui, ok := userinfoOf(remote)
-	if !ok {
+	if !ok || !isSecretUserinfo(remote, ui) {
 		return remote
 	}
 	user, _, hasPw := strings.Cut(ui, ":")
-	if !hasPw {
-		return remote
-	}
 	i := strings.Index(remote, "://") + 3
+	if !hasPw {
+		return remote[:i] + "***" + remote[i+len(ui):]
+	}
 	return remote[:i] + user + ":***" + remote[i+len(ui):]
 }

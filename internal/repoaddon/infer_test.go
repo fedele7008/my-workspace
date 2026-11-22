@@ -100,7 +100,9 @@ func TestHasPassword(t *testing.T) {
 	for in, want := range map[string]bool{
 		"https://u:p@h/x":          true,
 		"https://u:p%@h/x":         true, // net/url would reject this one
-		"https://u@h/x":            false,
+		"https://u@h/x":            true, // a lone name on http(s) may be a token (WR-03)
+		"https://ghp_abc@h/o/r":    true,
+		"http://tok@h/x":           true,
 		"https://h:8443/x":         false,
 		"ssh://git@h:22/x":         false,
 		"git@h:x":                  false,
@@ -118,7 +120,10 @@ func TestRedactURL(t *testing.T) {
 	if got := RedactURL("https://u:hunter2@h:9/x.git"); got != "https://u:***@h:9/x.git" || strings.Contains(got, "hunter2") {
 		t.Errorf("RedactURL = %q", got)
 	}
-	for _, in := range []string{"https://u@h/x", "git@h:x", "/srv/x.git"} {
+	if got := RedactURL("https://ghp_abc123@github.com/o/r.git"); got != "https://***@github.com/o/r.git" || strings.Contains(got, "ghp_abc123") {
+		t.Errorf("RedactURL(token) = %q", got)
+	}
+	for _, in := range []string{"ssh://git@h/x", "git@h:x", "/srv/x.git", "https://h/x?a=b@c"} {
 		if got := RedactURL(in); got != in {
 			t.Errorf("RedactURL(%q) = %q, want unchanged", in, got)
 		}
