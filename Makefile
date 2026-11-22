@@ -177,3 +177,103 @@ docker-clean:
 	esac; \
 	echo "docker-clean: removed $$nc containers, $$ni images"; \
 	exit $$fail
+
+# ---- Manual sandbox (test/sandbox/README.md) -------------------------------------
+# A persistent container built from the current working tree (repository source
+# only, see test/sandbox/Dockerfile.dockerignore) for building, installing and
+# configuring my-workspace by hand. Image and container are both mw-sandbox-<lane>.
+#   SANDBOX_LANE   latest (debian:trixie) or min (rockylinux:8)
+#   SANDBOX_SHELL  bash, zsh or fish: the shell make sandbox opens
+#   SANDBOX_NET=1  allow network (applies when the container is created)
+SANDBOX_LANES := latest min
+SANDBOX_LANE ?= latest
+SANDBOX_SHELL ?= bash
+SANDBOX_NET ?=
+SANDBOX_REF = mw-sandbox-$(SANDBOX_LANE)
+ifeq ($(SANDBOX_NET),1)
+SANDBOX_NET_FLAGS :=
+SANDBOX_WANT_NONE := no
+else
+SANDBOX_NET_FLAGS := --network none -e GOPROXY=off
+SANDBOX_WANT_NONE := yes
+endif
+# No host mounts, no volumes, no added capabilities, never privileged.
+SANDBOX_RUN_FLAGS := -d --init --name $(SANDBOX_REF) --hostname mw-sandbox \
+	--label $(PROJECT_LABEL) --cap-drop ALL --security-opt no-new-privileges \
+	$(SANDBOX_NET_FLAGS)
+
+# Validate the knobs; a bad value exits 2.
+SANDBOX_CHECK = case " $(SANDBOX_LANES) " in *" $(SANDBOX_LANE) "*) ;; \
+	*) echo "sandbox: unknown SANDBOX_LANE '$(SANDBOX_LANE)' (known: $(SANDBOX_LANES))" >&2; exit 2 ;; esac; \
+	case " bash zsh fish " in *" $(SANDBOX_SHELL) "*) ;; \
+	*) echo "sandbox: unknown SANDBOX_SHELL '$(SANDBOX_SHELL)' (known: bash zsh fish)" >&2; exit 2 ;; esac
+# Open a non-login interactive shell (what a terminal emulator starts), or say why not.
+SANDBOX_ENTER = if [ -t 0 ]; then exec $(DOCKER) exec -it -w /home/dev $(SANDBOX_REF) $(SANDBOX_SHELL); \
+	else echo "sandbox: $(SANDBOX_REF) is up; stdin is not a terminal, so no shell was opened (run make sandbox-shell from a terminal)" >&2; fi
+
+.PHONY: sandbox sandbox-up sandbox-shell sandbox-reset sandbox-clean
+
+# Build the sandbox image from the current source, create or start the container,
+# then open a shell in it.
+sandbox: sandbox-up
+	@set -u; $(SANDBOX_CHECK); $(SANDBOX_ENTER)
+
+# Non-interactive part of make sandbox: build the image, create or start the
+# container. An existing container keeps its home; it is never replaced here.
+sandbox-up:
+	@set -u; $(SANDBOX_CHECK); \
+	$(ENSURE_BUILDER) || { echo "sandbox: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
+	$(BUILD) -f test/sandbox/Dockerfile --target $(SANDBOX_LANE) -t $(SANDBOX_REF) . || exit 1; \
+	if $(DOCKER) container inspect $(SANDBOX_REF) >/dev/null 2>&1; then \
+		if [ "$$($(DOCKER) container inspect -f '{{.State.Running}}' $(SANDBOX_REF))" != true ]; then \
+			$(DOCKER) start $(SANDBOX_REF) >/dev/null || exit 1; \
+		fi; \
+		have=$$($(DOCKER) container inspect -f '{{.Image}}' $(SANDBOX_REF)); \
+		want=$$($(DOCKER) image inspect -f '{{.Id}}' $(SANDBOX_REF)); \
+		if [ "$$have" != "$$want" ]; then \
+			echo "sandbox: $(SANDBOX_REF) runs an older image than the current source; make sandbox-reset starts fresh from it and discards everything inside the container" >&2; \
+		fi; \
+		mode=$$($(DOCKER) container inspect -f '{{.HostConfig.NetworkMode}}' $(SANDBOX_REF)); \
+		if { [ "$$mode" = none ] && [ "$(SANDBOX_WANT_NONE)" = no ]; } || { [ "$$mode" != none ] && [ "$(SANDBOX_WANT_NONE)" = yes ]; }; then \
+			echo "sandbox: $(SANDBOX_REF) was created with network mode '$$mode'; make sandbox-reset SANDBOX_NET=$(SANDBOX_NET) recreates it with the requested one" >&2; \
+		fi; \
+	else \
+		$(DOCKER) run $(SANDBOX_RUN_FLAGS) $(SANDBOX_REF) sleep infinity >/dev/null || exit 1; \
+		echo "sandbox: created $(SANDBOX_REF)" >&2; \
+	fi
+
+# Open another shell in the running sandbox (needs a terminal).
+sandbox-shell:
+	@set -u; $(SANDBOX_CHECK); \
+	if [ "$$($(DOCKER) container inspect -f '{{.State.Running}}' $(SANDBOX_REF) 2>/dev/null)" != true ]; then \
+		echo "sandbox: $(SANDBOX_REF) is not running (start it with make sandbox)" >&2; exit 1; \
+	fi; \
+	if [ ! -t 0 ]; then echo "sandbox: stdin is not a terminal, so no shell was opened" >&2; exit 2; fi; \
+	$(SANDBOX_ENTER)
+
+# Discard the container and its home, then start a fresh one from the current source.
+sandbox-reset:
+	@set -u; $(SANDBOX_CHECK); \
+	old=$$($(DOCKER) container inspect -f '{{.Image}}' $(SANDBOX_REF) 2>/dev/null || true); \
+	$(DOCKER) container rm -f $(SANDBOX_REF) >/dev/null 2>&1 || true; \
+	$(MAKE) --no-print-directory sandbox-up || exit 1; \
+	new=$$($(DOCKER) image inspect -f '{{.Id}}' $(SANDBOX_REF)); \
+	if [ -n "$$old" ] && [ "$$old" != "$$new" ] && [ -z "$$($(DOCKER) image inspect -f '{{join .RepoTags ""}}' $$old 2>/dev/null)" ]; then \
+		$(DOCKER) image rm $$old >/dev/null 2>&1 && echo "sandbox: removed the previous image" >&2; \
+	fi; \
+	$(SANDBOX_ENTER)
+
+# Remove the container and image of SANDBOX_LANE (docker-clean removes everything).
+sandbox-clean:
+	@set -u; $(SANDBOX_CHECK); \
+	old=$$($(DOCKER) container inspect -f '{{.Image}}' $(SANDBOX_REF) 2>/dev/null || true); \
+	if $(DOCKER) container inspect $(SANDBOX_REF) >/dev/null 2>&1; then \
+		$(DOCKER) container rm -f $(SANDBOX_REF) >/dev/null && echo "sandbox: removed container $(SANDBOX_REF)"; \
+	fi; \
+	if $(DOCKER) image inspect $(SANDBOX_REF) >/dev/null 2>&1; then \
+		$(DOCKER) image rm $(SANDBOX_REF) >/dev/null && echo "sandbox: removed image $(SANDBOX_REF)"; \
+	fi; \
+	if [ -n "$$old" ] && [ -z "$$($(DOCKER) image inspect -f '{{join .RepoTags ""}}' $$old 2>/dev/null)" ]; then \
+		$(DOCKER) image rm $$old >/dev/null 2>&1 && echo "sandbox: removed untagged image"; \
+	fi; \
+	true

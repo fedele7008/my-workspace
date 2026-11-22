@@ -1,0 +1,18 @@
+# Build-context filter for test/sandbox/Dockerfile only. BuildKit uses this file
+# instead of any repo-root ignore file when building that Dockerfile, so the test
+# lanes (test/docker/Dockerfile) are unaffected. It keeps .git, .planning, .claude
+# and every other piece of host state out of the sandbox image: the sandbox gets
+# repository source only, like a fresh clone without .git.
+
+# Every top-level dotfile and dot-directory (.git, .planning, .claude, .gsd, .env, ...)
+.*
+
+# Build outputs
+bin
+dist
+
+# Junk at any depth
+**/.DS_Store
+**/*.swp
+**/*~
+**/*.test
