@@ -2,7 +2,18 @@ package repoaddon
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
+
+	"charm.land/huh/v2"
 )
 
 func fullProfile() Profile {
@@ -147,5 +158,232 @@ func TestInferInto(t *testing.T) {
 	}
 	if p != (Profile{Ref: "r"}) {
 		t.Errorf("profile changed on error: %+v", p)
+	}
+}
+
+// chunkReader returns its chunks one per Read call, then io.EOF.
+type chunkReader struct{ chunks []string }
+
+func (c *chunkReader) Read(b []byte) (int, error) {
+	if len(c.chunks) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(b, c.chunks[0])
+	c.chunks = c.chunks[1:]
+	return n, nil
+}
+
+func TestDropSuspend(t *testing.T) {
+	got, err := io.ReadAll(dropSuspend{strings.NewReader("p\x1a72\n")})
+	if err != nil || string(got) != "p72\n" {
+		t.Errorf("ReadAll = %q, %v, want \"p72\\n\"", got, err)
+	}
+
+	// A chunk that is only Ctrl-Z is never returned as 0 bytes with a nil error.
+	buf := make([]byte, 16)
+	n, err := dropSuspend{&chunkReader{[]string{"\x1a", "x\n"}}}.Read(buf)
+	if err != nil || string(buf[:n]) != "x\n" {
+		t.Errorf("first Read = %q, %v, want \"x\\n\", nil", buf[:n], err)
+	}
+
+	n, err = dropSuspend{&chunkReader{[]string{"\x1a"}}}.Read(buf)
+	if n != 0 || err != io.EOF {
+		t.Errorf("Ctrl-Z then end of input: Read = %d, %v, want 0, EOF", n, err)
+	}
+}
+
+// formEvents is the ordered log of what a line-mode runForm did to the terminal
+// and its signal catch, written by the recorders formRecorders installs.
+type formEvents struct {
+	mu   sync.Mutex
+	log  []string
+	tty  *os.File
+	held chan struct{}
+	once sync.Once
+}
+
+func (e *formEvents) add(ev string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.log = append(e.log, ev)
+}
+
+func (e *formEvents) events() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.log)
+}
+
+func (e *formEvents) count(ev string) int {
+	n := 0
+	for _, x := range e.events() {
+		if x == ev {
+			n++
+		}
+	}
+	return n
+}
+
+// formRecorders replaces notifyForm, holdSuspendKey and exitForSignal with
+// recorders (no termios is touched, no signal is sent to the test process,
+// nothing exits) and restores them at cleanup. The returned channel is the one
+// the form catches signals on; hold fails with holdErr when it is not nil.
+func formRecorders(t *testing.T, holdErr error) (*formEvents, chan os.Signal) {
+	t.Helper()
+	ev := &formEvents{held: make(chan struct{})}
+	sigs := make(chan os.Signal, 4)
+	oldNotify, oldHold, oldExit := notifyForm, holdSuspendKey, exitForSignal
+	t.Cleanup(func() { notifyForm, holdSuspendKey, exitForSignal = oldNotify, oldHold, oldExit })
+	notifyForm = func() (<-chan os.Signal, func()) {
+		return sigs, func() { ev.add("stop") }
+	}
+	holdSuspendKey = func(tty *os.File) (func(), error) {
+		ev.add("hold")
+		ev.tty = tty
+		ev.once.Do(func() { close(ev.held) })
+		if holdErr != nil {
+			return nil, holdErr
+		}
+		return func() { ev.add("restore") }, nil
+	}
+	exitForSignal = func(sig os.Signal) {
+		ev.add(fmt.Sprintf("exit:%d", 128+int(sig.(syscall.Signal))))
+	}
+	return ev, sigs
+}
+
+func TestLineModeHoldsSuspend(t *testing.T) {
+	setup := func(t *testing.T) (*App, *os.File, string) {
+		a, _, _, file := manageApp(t, "", "work/prod-7.2")
+		stubInspect(t, prodCheckout, nil)
+		master := fakeTTY(t)
+		t.Chdir(filepath.Join(a.Home, "work/prod-7.2"))
+		return a, master, file
+	}
+
+	t.Run("submit", func(t *testing.T) {
+		a, master, _ := setup(t)
+		ev, _ := formRecorders(t, nil)
+		if _, err := master.WriteString("p72\n\n\n\n\n\n"); err != nil {
+			t.Fatal(err)
+		}
+		if code := a.add(nil); code != 0 {
+			t.Fatalf("rc = %d", code)
+		}
+		if got := ev.events(); !slices.Equal(got, []string{"hold", "restore", "stop"}) {
+			t.Errorf("events = %v, want [hold restore stop]", got)
+		}
+		if tty, _ := openTTY(); ev.tty != tty {
+			t.Errorf("hold got tty %v, want the one openTTY returns (%v)", ev.tty, tty)
+		}
+	})
+
+	t.Run("end of input", func(t *testing.T) {
+		a, master, file := setup(t)
+		ev, _ := formRecorders(t, nil)
+		if _, err := master.WriteString("\x04"); err != nil {
+			t.Fatal(err)
+		}
+		if code := a.add(nil); code != 130 {
+			t.Fatalf("rc = %d, want 130", code)
+		}
+		if _, err := os.Stat(file); err == nil {
+			t.Error("a cancelled form created repo.yaml")
+		}
+		if ev.count("hold") != 1 || ev.count("restore") != 1 {
+			t.Errorf("events = %v, want one hold and one restore", ev.events())
+		}
+	})
+
+	t.Run("failed hold", func(t *testing.T) {
+		a, _, file := setup(t)
+		ev, _ := formRecorders(t, errors.New("no termios"))
+		if code := a.add(nil); code != 1 {
+			t.Fatalf("rc = %d, want 1", code)
+		}
+		if _, err := os.Stat(file); err == nil {
+			t.Error("a failed hold still wrote repo.yaml")
+		}
+		if got := ev.events(); !slices.Equal(got, []string{"hold", "stop"}) {
+			t.Errorf("events = %v, want [hold stop]: no form runs and nothing is restored", got)
+		}
+	})
+}
+
+// oneInputForm is a form of one Alias input bound to v.
+func oneInputForm(v *string, validate func(string) error) *huh.Form {
+	in := huh.NewInput().Title("Alias").Value(v)
+	if validate != nil {
+		in.Validate(validate)
+	}
+	return huh.NewForm(huh.NewGroup(in))
+}
+
+func TestLineModeRestoresOnSignal(t *testing.T) {
+	for _, c := range []struct {
+		sig  syscall.Signal
+		name string
+		want []string
+	}{
+		{syscall.SIGINT, "SIGINT", []string{"hold", "restore", "stop"}},
+		{syscall.SIGQUIT, "SIGQUIT", []string{"hold", "restore", "exit:131", "stop"}},
+		{syscall.SIGTERM, "SIGTERM", []string{"hold", "restore", "exit:143", "stop"}},
+		{syscall.SIGHUP, "SIGHUP", []string{"hold", "restore", "exit:129", "stop"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, when := range []string{"queued", "after-hold"} {
+				t.Run(when, func(t *testing.T) {
+					fakeTTY(t)
+					tty, _ := openTTY()
+					ev, sigs := formRecorders(t, nil)
+					if when == "queued" {
+						sigs <- c.sig // arrived between the catch and the hold
+					}
+					var v string
+					res := make(chan error, 1)
+					go func() { res <- runForm(tty, oneInputForm(&v, nil), nil) }()
+					if when == "after-hold" {
+						select {
+						case <-ev.held:
+						case <-time.After(5 * time.Second):
+							t.Fatal("the terminal was never held")
+						}
+						sigs <- c.sig
+					}
+					select {
+					case err := <-res:
+						if !errors.Is(err, ErrFormCancelled) {
+							t.Errorf("runForm = %v, want ErrFormCancelled", err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("runForm did not return after the signal")
+					}
+					if got := ev.events(); !slices.Equal(got, c.want) {
+						t.Errorf("events = %v, want %v", got, c.want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestLineModeRestoresOnPanic(t *testing.T) {
+	master := fakeTTY(t)
+	tty, _ := openTTY()
+	ev, _ := formRecorders(t, nil)
+	if _, err := master.WriteString("x\n"); err != nil {
+		t.Fatal(err)
+	}
+	var v string
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = runForm(tty, oneInputForm(&v, func(string) error { panic("boom") }), nil)
+	}()
+	if s := fmt.Sprint(recovered); !strings.Contains(s, "boom") {
+		t.Errorf("recovered %q, want a value naming the panic \"boom\"", s)
+	}
+	if got := ev.events(); !slices.Equal(got, []string{"hold", "restore", "stop"}) {
+		t.Errorf("events = %v, want [hold restore stop]", got)
 	}
 }

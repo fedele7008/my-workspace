@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -163,6 +165,73 @@ func (e *eofReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// holdSuspendKey turns the terminal's suspend character off while a line-mode
+// form is open and returns the func that puts it back. It is a variable, like
+// openTTY, so host tests can observe it; the default does nothing, and
+// suspend_linux.go installs the real one on Linux, the only platform the tool
+// supports (other builds exist only so host tests compile on the developer's
+// macOS).
+var holdSuspendKey = func(tty *os.File) (restore func(), err error) {
+	return func() {}, nil
+}
+
+// dropSuspend removes every 0x1a byte (Ctrl-Z) from what it reads. With the
+// suspend character off, Ctrl-Z reaches the form as an ordinary byte in the line;
+// it is dropped so it changes no answer (the terminal may still echo ^Z). It
+// reads again when that left nothing and there was no error, so it never returns
+// 0 bytes with a nil error.
+type dropSuspend struct{ r io.Reader }
+
+func (d dropSuspend) Read(b []byte) (int, error) {
+	if len(b) == 0 {
+		return d.r.Read(b)
+	}
+	for {
+		n, err := d.r.Read(b)
+		k := 0
+		for _, c := range b[:n] {
+			if c != 0x1a {
+				b[k] = c
+				k++
+			}
+		}
+		if k > 0 || err != nil {
+			return k, err
+		}
+	}
+}
+
+// formSignals is what can end a line-mode form from outside: Ctrl-C and
+// Ctrl-\, which the cooked terminal turns into SIGINT and SIGQUIT for the whole
+// foreground job, SIGTERM, and SIGHUP when the terminal hangs up. They are caught,
+// never ignored (an ignored disposition survives exec), as clone.go does.
+var formSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
+
+// notifyForm starts catching formSignals and returns the channel they arrive on
+// and the func that stops the catch. It is a variable, like openTTY, so host
+// tests can deliver a signal to runForm without signalling the test process.
+var notifyForm = func() (<-chan os.Signal, func()) {
+	ch := make(chan os.Signal, len(formSignals))
+	signal.Notify(ch, formSignals...)
+	return ch, func() { signal.Stop(ch) }
+}
+
+// exitForSignal ends the add-on after a form was ended by a signal other than
+// SIGINT, only once the terminal is restored. 128 plus the signal number is what
+// an interrupted clone returns and what core run reports for an add-on killed by
+// that signal (exitCodeOf in internal/cli/run.go). Ending the process here skips
+// the caller's remaining code, which is safe because every form runs before its
+// command writes anything and the only open resource is the tty, which exit
+// closes. It is a variable so host tests can observe it instead of exiting.
+var exitForSignal = func(sig os.Signal) {
+	fmt.Fprintf(os.Stderr, "repo: interrupted (%s); nothing written\n", sig)
+	code := 130
+	if s, ok := sig.(syscall.Signal); ok {
+		code = 128 + int(s)
+	}
+	os.Exit(code)
+}
+
 // formFilter is the Bubble Tea message filter of a full-screen form. Bubble Tea
 // runs it on the program's event loop before the model's Update, so a field
 // resized from here is never being rendered at the same moment. A window-size
@@ -208,14 +277,57 @@ func runForm(tty *os.File, f *huh.Form, onResize func(width int)) error {
 		return err
 	}
 
-	// Line mode leaves the terminal cooked, so Ctrl-C arrives as SIGINT: take it
-	// here instead of dying, so every caller sees the same cancellation.
-	in := &eofReader{r: tty, hit: make(chan struct{})}
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt)
-	defer signal.Stop(sigs)
+	// Line mode leaves the terminal cooked with ISIG on, so Ctrl-C arrives as
+	// SIGINT and Ctrl-Z as the kernel's suspend signal for the whole job (core run
+	// and this add-on), after which the shell function cannot finish. Ctrl-Z is
+	// ignored on purpose while a form is open (docs/dev/architecture.md "The
+	// picker"): the suspend character is switched off and 0x1a is dropped from the
+	// lines read. Whatever ends the add-on then has to put the character back
+	// first, which Go's default action for a signal and a panic in another
+	// goroutine would not do, hence the catch and the panic forwarding below.
+	//
+	// The order matters: the catch comes first, so a signal that arrives before it
+	// finds the terminal untouched and every later one waits on sigs, and no signal
+	// can find the character off with nothing to put it back. The restore is
+	// deferred after the catch's stop, so on every return it runs first, while the
+	// signals are still caught.
+	sigs, stop := notifyForm()
+	defer stop()
+	restore, err := holdSuspendKey(tty)
+	if err != nil {
+		return err
+	}
+	restore = sync.OnceFunc(restore)
+	defer restore()
+	// ended is the way out when a signal arrives: Ctrl-C is a cancellation like
+	// any other; the rest restore the terminal and end the process.
+	ended := func(sig os.Signal) error {
+		if sig != syscall.SIGINT {
+			restore()
+			exitForSignal(sig)
+		}
+		return ErrFormCancelled
+	}
+	select {
+	case sig := <-sigs: // arrived between the catch and the hold
+		return ended(sig)
+	default:
+	}
+
+	in := &eofReader{r: dropSuspend{tty}, hit: make(chan struct{})}
 	done := make(chan error, 1)
-	go func() { done <- f.WithAccessible(true).WithInput(in).WithOutput(tty).Run() }()
+	crashed := make(chan string, 1)
+	go func() {
+		// huh runs every field, its validator and the reads on this goroutine and
+		// recovers nothing; a panic here would end the process without running
+		// runForm's deferred restore, so it is forwarded to runForm's goroutine.
+		defer func() {
+			if r := recover(); r != nil {
+				crashed <- fmt.Sprintf("%v\n\n%s", r, debug.Stack())
+			}
+		}()
+		done <- f.WithAccessible(true).WithInput(in).WithOutput(tty).Run()
+	}()
 	select {
 	case err := <-done:
 		select {
@@ -231,8 +343,10 @@ func runForm(tty *os.File, f *huh.Form, onResize func(width int)) error {
 		// The form goroutine stays blocked in its next read; the process is about
 		// to exit with the cancellation.
 		return ErrFormCancelled
-	case <-sigs:
-		return ErrFormCancelled
+	case sig := <-sigs:
+		return ended(sig)
+	case p := <-crashed:
+		panic(p)
 	}
 }
 

@@ -325,3 +325,57 @@ func TestRepoScanSelectFullScreen(t *testing.T) {
 		})
 	}
 }
+
+// TestRepoFormCtrlZLineMode (UAT G-02-1, forms half, line mode): the harness's
+// TERM=dumb puts huh in its line mode on a cooked terminal, where Ctrl-Z is the
+// kernel's suspend key for the whole job. Before the fix it stopped core run and
+// the add-on and the clone's cd never landed. Ctrl-Z is ignored while a form is
+// open: typed at a prompt or inside an answer it changes nothing, and the
+// terminal's suspend character is back (`stty -a`) after the form ends, whether
+// it was answered or cancelled with Ctrl-C.
+func TestRepoFormCtrlZLineMode(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			enableRepo(h)
+			if err := buildRemote(h.Path("remotes/x/.git"), h.Env()); err != nil {
+				t.Fatalf("build git fixture: %v", err)
+			}
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.RunKeys("repo clone ~/remotes/x/.git release/7.2",
+				Key{"Alias", "\x1a\r"},
+				Key{"Project", "pro\x1adx\r"},
+				Key{"Version", "\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			want := h.Path("work/prodx-7.2")
+			if r.PWD != want {
+				t.Fatalf("PWD after repo clone = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+			}
+			wantYAML(t, h, "project: prodx", `version: "7.2"`, "dir: prodx-7.2")
+
+			wantSusp := func(when string) {
+				t.Helper()
+				if r := s.Run(`stty -a > "$MW_OUT/stty"`); r.RC != 0 {
+					t.Fatalf("stty rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if got := readFile(t, h.Path("out/stty")); !strings.Contains(got, "susp = ^Z") {
+					t.Errorf("the suspend character is not back %s:\n%s", when, got)
+				}
+			}
+			wantSusp("after a submit")
+
+			r = s.RunKeys("repo clone ~/remotes/x/.git release/7.2", Key{"Alias", "\x1a\x03"})
+			if r.RC != 130 {
+				t.Fatalf("repo clone after Ctrl-Z, Ctrl-C rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if r.PWD != want {
+				t.Errorf("PWD after the cancel = %q, want %q", r.PWD, want)
+			}
+			wantSusp("after a Ctrl-C")
+		})
+	}
+}
