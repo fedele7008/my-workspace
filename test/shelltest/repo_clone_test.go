@@ -106,6 +106,18 @@ func TestRepoCloneInterrupted(t *testing.T) {
 		}
 	}
 	cmd.Env = append(env, "MW_SHELL=bash")
+	// stderr goes to a file, not a pipe: Wait must not hang on a stray sleeper
+	// holding a pipe open, and a failure shows the add-on's own message.
+	errFile, err := os.Create(h.Path("core.stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errFile.Close()
+	cmd.Stderr = errFile
+	coreStderr := func() string {
+		data, _ := os.ReadFile(h.Path("core.stderr"))
+		return string(data)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -130,11 +142,14 @@ func TestRepoCloneInterrupted(t *testing.T) {
 	case err := <-done:
 		var ee *exec.ExitError
 		if !errors.As(err, &ee) || ee.ExitCode() != 130 {
-			t.Fatalf("core exit = %v, want exit status 130", err)
+			t.Fatalf("core exit = %v, want exit status 130\nstderr:\n%s", err, coreStderr())
 		}
 	case <-time.After(stepTimeout):
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		t.Fatalf("core did not exit after SIGINT")
+		t.Fatalf("core did not exit after SIGINT\nstderr:\n%s", coreStderr())
+	}
+	if msg := "repo: clone interrupted; nothing was kept"; !strings.Contains(coreStderr(), msg) {
+		t.Errorf("stderr lacks %q:\n%s", msg, coreStderr())
 	}
 
 	if _, err := os.Stat(h.Path("work/prod-7.10")); err == nil {
