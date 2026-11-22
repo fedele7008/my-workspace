@@ -77,6 +77,20 @@
 <li><strong>Run <code>sh docs/check-docs.sh</code></strong> and fix whatever it reports.</li>
 <li><strong>Look at every changed page in a browser</strong>, in both languages, opened straight from disk, at a desktop width (about 1440 px) and a narrow one (about 390 px), in light and dark mode.</li>
 </ol>
+<h3 id="what-the-docs-check-enforces"><a class="anchor" href="#what-the-docs-check-enforces">What the docs check enforces</a></h3>
+<p><code>sh docs/check-docs.sh</code> prints one line per problem and exits 1, or prints <code>docs check: OK</code>. It keeps the two languages in sync, and it also checks the site on its own.</p>
+<p>The sync checks:</p>
+<ul>
+<li><strong>Same pages.</strong> <code>docs/site/en/</code> and <code>docs/site/ko/</code> both exist and hold the same page names.</li>
+<li><strong>Same structure.</strong> For each page pair, the headings and ids are the same, with the same levels, in the same order.</li>
+<li><strong>Same code.</strong> Every <code>&lt;pre&gt;</code> block is byte-identical in both languages, and so is the set of inline <code>&lt;code&gt;</code> spans.</li>
+<li><strong>Language switch.</strong> Every language page has exactly one <code>a.lang-switch</code> link to the same page in the other language, and its <code>&lt;html lang&gt;</code> matches its folder.</li>
+<li><strong>Same menu.</strong> The menu links the same pages in the same order in both languages.</li>
+<li><strong>Real Korean.</strong> Every paragraph on a Korean page contains Korean text, so an untranslated English paragraph does not slip through.</li>
+<li><strong>Markdown twins.</strong> Every English Markdown file has a Korean twin and the reverse. Each pair has identical fenced blocks, the same <code>h1</code> to <code>h3</code> levels and the same backtick spans, and each file links its twin.</li>
+<li><strong>Chooser.</strong> <code>docs/site/index.html</code> links both <code>en/index.html</code> and <code>ko/index.html</code>.</li>
+</ul>
+<p>The other checks: links and <code>#fragments</code> resolve, the Markdown mirror pages have the same <code>h1</code> to <code>h3</code> headings, there is no script and nothing loaded from the network, every <code>MW_</code> name exists in the code, and there is no Go file under <code>docs/</code>.</p>
 <h3 id="page-conventions"><a class="anchor" href="#page-conventions">Page conventions</a></h3>
 <ul>
 <li>Plain HTML and one stylesheet, <code>docs/site/assets/style.css</code>. No JavaScript, no web fonts, nothing loaded from the network, and only relative links. The check fails otherwise.</li>

@@ -681,8 +681,13 @@ html:lang(ko) body {
 	word-break: keep-all;
 }
 
-html:lang(ko) :is(p, li, dd, dt, td, th, figcaption, h1, h2, h3) {
+html:lang(ko) :is(p, li, dd, dt, figcaption, h1, h2, h3) {
 	overflow-wrap: anywhere;
+}
+
+/* In tables "anywhere" lets a column shrink to one character; keep whole words. */
+html:lang(ko) :is(td, th) {
+	overflow-wrap: break-word;
 }
 
 html:lang(ko) pre,

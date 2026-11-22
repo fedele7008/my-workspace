@@ -12,10 +12,9 @@
 # problem and prints "docs check: OK" otherwise.
 #
 # POSIX sh and portable tool flags only (the maintainer's host may be macOS):
-# no sed -i, no GNU long options, no awk interval braces. Files that do not
-# exist yet are skipped, so the script also works on a half-written docs tree.
-# A language directory that does not exist yet is skipped, and links into it
-# are not checked until it exists.
+# no sed -i, no GNU long options, no awk interval braces. Both language
+# directories (en and ko) are required; a missing one is a problem, and links
+# into either tree are always checked.
 #
 # Checks:
 #   1  every relative href/src in site pages resolves against the page's own
@@ -33,6 +32,22 @@
 #      identical h1-h3 headings in identical order
 #   7  every MW_ name used in the docs appears in the code
 #   8  no Go source files under docs/
+#
+# en/ko sync checks (the two languages must not drift apart):
+#   S1  docs/site/en and docs/site/ko hold the same page names
+#   S2  per page pair: the same headings (level) and ids, in the same order
+#   S3  per page pair: every pre block is byte-identical
+#   S4  per page pair: the same set of inline <code> spans outside pre blocks
+#   S5  every language page has exactly one a.lang-switch link to the same
+#       page in the other language, with the matching hreflang
+#   S6  <html lang> matches the page's directory (part of check 4)
+#   S7  the nav links the same pages in the same order in both languages
+#   S8  every <p paragraph of a Korean page and every plain paragraph of the
+#       Korean Markdown contains Korean text
+#   S9  every English Markdown file has a Korean twin and the reverse; per
+#       pair: identical fenced blocks, h1-h3 level sequence and backtick spans,
+#       and each file links its twin
+#   S10 the root chooser links en/index.html and ko/index.html
 
 set -eu
 
@@ -50,9 +65,9 @@ note() {
 }
 
 site=docs/site
-langs=""
-for l in en ko; do
-	[ -d "$site/$l" ] && langs="$langs $l"
+langs="en ko"
+for l in $langs; do
+	[ -d "$site/$l" ] || note "$site/$l" "language directory missing"
 done
 pages=""
 [ -e "$site/index.html" ] && pages="$site/index.html"
@@ -179,6 +194,7 @@ for lang in $langs; do
 			first_sum=$sum
 			first_page=$page
 			cp "$tmp/nav.cur" "$tmp/nav.first"
+			grep -o -E 'href="[^"]*"' "$tmp/nav.cur" > "$tmp/navhrefs.$lang" || true
 		elif [ "$sum" != "$first_sum" ]; then
 			note "$page" "nav block differs from $first_page (only aria-current may differ)"
 			diff "$tmp/nav.first" "$tmp/nav.cur" | head -n 8 | sed 's/^/docs check:   /' || true
@@ -263,7 +279,6 @@ mirror_lang() {
 	lang=$1
 	contrib=$2
 	devdir=$3
-	[ -d "$site/$lang" ] || return 0
 	compare_pair "$contrib" "$site/$lang/contributing.html"
 	for md in "$devdir"/*.md; do
 		[ -e "$md" ] || continue
@@ -300,6 +315,214 @@ if [ -s "$tmp/gofiles" ]; then
 	while IFS= read -r f; do
 		note "$f" "Go source under docs/ would join the module and go test ./..."
 	done < "$tmp/gofiles"
+fi
+
+# ---- en/ko sync -----------------------------------------------------------
+# Helpers. Each prints a normalised view of one file on stdout.
+
+# html_structure FILE: heading levels and ids, in document order.
+html_structure() {
+	awk '
+		{
+			line = $0
+			while (match(line, /<h[1-6]|[ ]id="[^"]*"/)) {
+				tok = substr(line, RSTART, RLENGTH)
+				if (tok ~ /^<h/) {
+					print "h" substr(tok, 3, 1)
+				} else {
+					sub(/^[ ]id="/, "", tok)
+					sub(/"$/, "", tok)
+					print "id=" tok
+				}
+				line = substr(line, RSTART + RLENGTH)
+			}
+		}
+	' "$1"
+}
+
+# html_pre FILE: every pre block, from the line with <pre to the line with </pre>.
+html_pre() {
+	awk '
+		!inpre && /<pre/ { inpre = 1 }
+		inpre { print }
+		inpre && /<\/pre>/ { inpre = 0 }
+	' "$1"
+}
+
+# html_inline_code FILE: the sorted unique <code> spans outside pre blocks.
+html_inline_code() {
+	awk '
+		!inpre && /<pre/ { inpre = 1 }
+		!inpre { print }
+		inpre && /<\/pre>/ { inpre = 0 }
+	' "$1" | grep -o -E '<code[^>]*>[^<]*</code>' | sort -u || true
+}
+
+# md_fences FILE: the fenced blocks, fence lines included.
+md_fences() {
+	awk '
+		/^```/ { fence = !fence; print; next }
+		fence { print }
+	' "$1"
+}
+
+# md_levels FILE: the h1-h3 level sequence outside fences.
+md_levels() {
+	awk '
+		/^```/ { fence = !fence; next }
+		fence { next }
+		/^#+[ \t]/ {
+			match($0, /^#+/)
+			if (RLENGTH <= 3) print RLENGTH
+		}
+	' "$1"
+}
+
+# md_spans FILE: the sorted unique backtick spans outside fences.
+md_spans() {
+	awk '
+		/^```/ { fence = !fence; next }
+		!fence { print }
+	' "$1" | grep -o -E '`[^`]+`' | sort -u || true
+}
+
+# differs LABEL_A_FILE LABEL_B_FILE: true when two views differ.
+differs() {
+	! cmp -s "$1" "$2"
+}
+
+# ---- S1 page lists, S2-S5 and S7 per page pair ----------------------------
+if [ -d "$site/en" ] && [ -d "$site/ko" ]; then
+	for l in en ko; do
+		for f in "$site/$l"/*.html; do
+			[ -e "$f" ] && basename "$f"
+		done > "$tmp/list.$l" || true
+	done
+	if differs "$tmp/list.en" "$tmp/list.ko"; then
+		note "$site" "page list differs between $site/en and $site/ko"
+		diff "$tmp/list.en" "$tmp/list.ko" | head -n 12 | sed 's/^/docs check:   /' || true
+	fi
+	for f in "$site"/en/*.html; do
+		[ -e "$f" ] || continue
+		base=$(basename "$f")
+		kof=$site/ko/$base
+		[ -e "$kof" ] || continue
+		html_structure "$f" > "$tmp/s.en"
+		html_structure "$kof" > "$tmp/s.ko"
+		if differs "$tmp/s.en" "$tmp/s.ko"; then
+			note "$kof" "section structure differs from $f (same headings and ids in the same order)"
+			diff "$tmp/s.en" "$tmp/s.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+		fi
+		html_pre "$f" > "$tmp/p.en"
+		html_pre "$kof" > "$tmp/p.ko"
+		if differs "$tmp/p.en" "$tmp/p.ko"; then
+			note "$kof" "code blocks differ from $f (pre blocks must be byte-identical)"
+			diff "$tmp/p.en" "$tmp/p.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+		fi
+		html_inline_code "$f" > "$tmp/c.en"
+		html_inline_code "$kof" > "$tmp/c.ko"
+		if differs "$tmp/c.en" "$tmp/c.ko"; then
+			note "$kof" "inline code differs from $f (same code spans in both languages)"
+			diff "$tmp/c.en" "$tmp/c.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+		fi
+	done
+	for l in en ko; do
+		if [ "$l" = en ]; then other=ko; else other=en; fi
+		for f in "$site/$l"/*.html; do
+			[ -e "$f" ] || continue
+			base=$(basename "$f")
+			count=$(grep -c -F 'class="lang-switch"' "$f" || true)
+			if [ "$count" != 1 ] || ! grep -F 'class="lang-switch"' "$f" | grep -q -F "href=\"../$other/$base\" hreflang=\"$other\""; then
+				note "$f" "language switch missing or wrong (expected one a.lang-switch to ../$other/$base with hreflang=\"$other\")"
+			fi
+		done
+	done
+	if [ -e "$tmp/navhrefs.en" ] && [ -e "$tmp/navhrefs.ko" ] && differs "$tmp/navhrefs.en" "$tmp/navhrefs.ko"; then
+		note "$site/ko" "nav links differ from $site/en (same pages in the same order)"
+		diff "$tmp/navhrefs.en" "$tmp/navhrefs.ko" | head -n 8 | sed 's/^/docs check:   /' || true
+	fi
+fi
+
+# ---- S8 Korean pages contain Korean text ------------------------------------
+# Hangul syllables are UTF-8 sequences whose first byte is 0xEA-0xED (octal
+# 352-355). BSD grep does not match a high-byte range, awk under LC_ALL=C does.
+hangul=$(printf '[\352-\355]')
+for f in "$site"/ko/*.html; do
+	[ -e "$f" ] || continue
+	LC_ALL=C awk -v re="$hangul" '
+		/^<p[ >]/ && $0 !~ re { printf "%d\n", NR }
+	' "$f" > "$tmp/nokorean"
+	if [ -s "$tmp/nokorean" ]; then
+		note "$f" "paragraph has no Korean text (line $(head -n 1 "$tmp/nokorean"))"
+	fi
+done
+for f in CONTRIBUTING.ko.md docs/dev/ko/*.md; do
+	[ -e "$f" ] || continue
+	LC_ALL=C awk -v re="$hangul" '
+		/^```/ { fence = !fence; next }
+		fence { next }
+		/^[A-Za-z]/ && $0 !~ re { printf "%d\n", NR }
+	' "$f" > "$tmp/nokorean"
+	if [ -s "$tmp/nokorean" ]; then
+		note "$f" "paragraph has no Korean text (line $(head -n 1 "$tmp/nokorean"))"
+	fi
+done
+
+# ---- S9 Markdown pairs ------------------------------------------------------
+# md_pair EN KO ENLINK KOLINK: compare one English file with its Korean twin.
+md_pair() {
+	en=$1
+	ko=$2
+	md_fences "$en" > "$tmp/mf.en"
+	md_fences "$ko" > "$tmp/mf.ko"
+	if differs "$tmp/mf.en" "$tmp/mf.ko"; then
+		note "$ko" "code blocks differ from $en (fenced blocks must be identical)"
+		diff "$tmp/mf.en" "$tmp/mf.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+	fi
+	md_levels "$en" > "$tmp/ml.en"
+	md_levels "$ko" > "$tmp/ml.ko"
+	if differs "$tmp/ml.en" "$tmp/ml.ko"; then
+		note "$ko" "section structure differs from $en (h1-h3 levels in the same order)"
+	fi
+	md_spans "$en" > "$tmp/ms.en"
+	md_spans "$ko" > "$tmp/ms.ko"
+	if differs "$tmp/ms.en" "$tmp/ms.ko"; then
+		note "$ko" "inline code differs from $en (same backtick spans in both languages)"
+		diff "$tmp/ms.en" "$tmp/ms.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+	fi
+	grep -q -F "]($3)" "$en" || note "$en" "language link missing (expected ]($3))"
+	grep -q -F "]($4)" "$ko" || note "$ko" "language link missing (expected ]($4))"
+}
+
+if [ -e CONTRIBUTING.md ] || [ -e CONTRIBUTING.ko.md ]; then
+	if [ ! -e CONTRIBUTING.ko.md ]; then
+		note CONTRIBUTING.md "has no Korean counterpart CONTRIBUTING.ko.md"
+	elif [ ! -e CONTRIBUTING.md ]; then
+		note CONTRIBUTING.ko.md "has no English counterpart CONTRIBUTING.md"
+	else
+		md_pair CONTRIBUTING.md CONTRIBUTING.ko.md CONTRIBUTING.ko.md CONTRIBUTING.md
+	fi
+fi
+for en in docs/dev/*.md; do
+	[ -e "$en" ] || continue
+	name=$(basename "$en")
+	if [ ! -e "docs/dev/ko/$name" ]; then
+		note "$en" "has no Korean counterpart docs/dev/ko/$name"
+		continue
+	fi
+	md_pair "$en" "docs/dev/ko/$name" "ko/$name" "../$name"
+done
+for ko in docs/dev/ko/*.md; do
+	[ -e "$ko" ] || continue
+	name=$(basename "$ko")
+	[ -e "docs/dev/$name" ] || note "$ko" "has no English counterpart docs/dev/$name"
+done
+
+# ---- S10 the root chooser links both languages -------------------------------
+if [ -e "$site/index.html" ]; then
+	if ! grep -q -F 'href="en/index.html"' "$site/index.html" || ! grep -q -F 'href="ko/index.html"' "$site/index.html"; then
+		note "$site/index.html" "does not link en/index.html and ko/index.html"
+	fi
 fi
 
 if [ -s "$tmp/problems" ]; then

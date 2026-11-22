@@ -33,6 +33,23 @@ The user guide describes only what is shipped, and it describes it from the code
 7. **Run `sh docs/check-docs.sh`** and fix whatever it reports.
 8. **Look at every changed page in a browser**, in both languages, opened straight from disk, at a desktop width (about 1440 px) and a narrow one (about 390 px), in light and dark mode.
 
+### What the docs check enforces
+
+`sh docs/check-docs.sh` prints one line per problem and exits 1, or prints `docs check: OK`. It keeps the two languages in sync, and it also checks the site on its own.
+
+The sync checks:
+
+- **Same pages.** `docs/site/en/` and `docs/site/ko/` both exist and hold the same page names.
+- **Same structure.** For each page pair, the headings and ids are the same, with the same levels, in the same order.
+- **Same code.** Every `<pre>` block is byte-identical in both languages, and so is the set of inline `<code>` spans.
+- **Language switch.** Every language page has exactly one `a.lang-switch` link to the same page in the other language, and its `<html lang>` matches its folder.
+- **Same menu.** The menu links the same pages in the same order in both languages.
+- **Real Korean.** Every paragraph on a Korean page contains Korean text, so an untranslated English paragraph does not slip through.
+- **Markdown twins.** Every English Markdown file has a Korean twin and the reverse. Each pair has identical fenced blocks, the same `h1` to `h3` levels and the same backtick spans, and each file links its twin.
+- **Chooser.** `docs/site/index.html` links both `en/index.html` and `ko/index.html`.
+
+The other checks: links and `#fragments` resolve, the Markdown mirror pages have the same `h1` to `h3` headings, there is no script and nothing loaded from the network, every `MW_` name exists in the code, and there is no Go file under `docs/`.
+
 ### Page conventions
 
 - Plain HTML and one stylesheet, `docs/site/assets/style.css`. No JavaScript, no web fonts, nothing loaded from the network, and only relative links. The check fails otherwise.

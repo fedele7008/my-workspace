@@ -297,7 +297,7 @@ profiles:
 </tbody>
 </table>
 </div>
-<p><code>dir_template</code>에서 버전이 비어 있으면 ref가 대신 들어갑니다. <code>{ref}</code>는 항상, 그 밖의 문자가 연속된 부분을 <code>-</code> 하나로 바꾼 ref입니다. 글자, 숫자, <code>.</code>, <code>_</code>, <code>-</code>는 그대로 유지되므로 <code>feature/x y</code>는 <code>feature-x-y</code>가 됩니다. 결과는 경로 조각 하나여야 하고 점으로 시작하면 안 됩니다.</p>
+<p><code>dir_template</code>에서 버전이 비어 있으면 ref가 대신 들어갑니다. <code>{ref}</code>는 항상 ref에서 허용되지 않는 문자가 연달아 나오는 부분을 <code>-</code> 하나로 바꾼 값입니다. 글자, 숫자, <code>.</code>, <code>_</code>, <code>-</code>는 그대로 유지되므로 <code>feature/x y</code>는 <code>feature-x-y</code>가 됩니다. 결과는 경로 조각 하나여야 하고 점으로 시작하면 안 됩니다.</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true
