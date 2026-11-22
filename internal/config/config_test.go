@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -461,4 +462,50 @@ func TestSettingsSnapshotRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(replayed, &b); err != nil || !reflect.DeepEqual(a, b) {
 		t.Fatalf("decoded settings differ: %#v vs %#v", a, b)
 	}
+}
+
+// IN-07: config.yaml is read through the same guard as every other user file: a
+// size cap, a regular file owned by the user, and no hang on a FIFO. A symlink
+// (a dotfiles checkout) still works.
+func TestLoadGuardsTheFile(t *testing.T) {
+	t.Run("oversized file is refused", func(t *testing.T) {
+		dir := t.TempDir()
+		big := "schema: 1\n# " + strings.Repeat("x", MaxFileBytes) + "\n"
+		if err := os.WriteFile(filepath.Join(dir, FileName), []byte(big), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "larger than") {
+			t.Errorf("err = %v, want a size refusal", err)
+		}
+	})
+	t.Run("fifo does not hang", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := syscall.Mkfifo(filepath.Join(dir, FileName), 0o600); err != nil {
+			t.Skipf("no mkfifo: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { _, _, err := Load(dir); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Error("Load of a FIFO succeeded")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Load blocked on a FIFO")
+		}
+	})
+	t.Run("symlinked file is followed", func(t *testing.T) {
+		dir, target := t.TempDir(), t.TempDir()
+		real := filepath.Join(target, "dotfiles-config.yaml")
+		if err := os.WriteFile(real, []byte("schema: 1\ncore:\n  entry_name: mine\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, filepath.Join(dir, FileName)); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := Load(dir)
+		if err != nil || cfg.Core.EntryName != "mine" {
+			t.Errorf("cfg.Core.EntryName = %q, err = %v, want mine", cfg.Core.EntryName, err)
+		}
+	})
 }

@@ -67,7 +67,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 // descriptor (O_NOFOLLOW, then fstat), so the file cannot be swapped between
 // the check and the read.
 func ReadOwnedRegular(path string, max int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK keeps the open of a FIFO from waiting for a writer; the
+	// regular-file check below then refuses it. It changes nothing for a regular
+	// file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

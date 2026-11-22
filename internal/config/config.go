@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"my-workspace/internal/diag"
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/yamlio"
 )
 
@@ -120,6 +121,9 @@ func ValidAddonName(name string) bool {
 // <name>.yaml, which for "config" is the core's own config.yaml.
 const reservedAddon = "config"
 
+// MaxFileBytes caps how much of config.yaml is read.
+const MaxFileBytes = 1 << 20
+
 // Declared key sets (D-04). wraps is reserved for Phase 4 and ignored here.
 var (
 	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true}
@@ -138,7 +142,11 @@ var (
 // numbers, never config values (T-01-15). Any other read failure is a plain
 // error.
 func Load(dir string) (Config, []diag.Warning, error) {
-	data, err := os.ReadFile(filepath.Join(dir, FileName))
+	// The same guard as every other user file (IN-07): a symlink is followed
+	// (the file may live in a dotfiles checkout), then the target must be a
+	// regular file owned by the user and at most MaxFileBytes, so a FIFO or a huge
+	// file cannot hang every shell start.
+	data, err := fsutil.ReadResolved(filepath.Join(dir, FileName), MaxFileBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Default(), nil, nil
