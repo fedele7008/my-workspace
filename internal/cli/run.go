@@ -157,21 +157,28 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	contract[protocol.EnvDirectives] = df.Name()
 	child.Env = childEnv(os.Environ(), contract)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// While the add-on owns the terminal, Ctrl-C (SIGINT) and Ctrl-\ (SIGQUIT)
-	// go to the whole foreground process group, so the add-on gets them itself.
-	// The core catches and discards its own copy so it survives to finalize.
-	// Setting the ignored disposition would be wrong: it survives exec and
-	// would make the add-on deaf to Ctrl-C.
-	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT)
-	childCode := 0
-	runErr := child.Run()
+	// Core must never end before its add-on: the shell function takes the
+	// terminal back as soon as core returns, and the add-on may still be
+	// restoring it (a line-mode repo form has the suspend character off).
+	// Ctrl-C (SIGINT) and Ctrl-\ (SIGQUIT) come from the terminal to the whole
+	// foreground process group, so the add-on already has them; core catches and
+	// discards its own copy so it survives to finalize, and passing them on would
+	// deliver them twice. A SIGTERM may have been sent to core alone, so core
+	// passes it on and keeps waiting, the way repo clone does for git
+	// (internal/repoaddon/clone.go); a SIGTERM sent to the whole job therefore
+	// reaches the add-on twice, which is harmless for a request to end. The
+	// ignored disposition is never used: it survives exec and the add-on would
+	// inherit it.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+	if err := child.Start(); err != nil {
+		signal.Stop(sigs)
+		return fail(1, "run add-on %s: %v", name, err)
+	}
+	childCode, err := waitAddon(child, sigs)
 	signal.Stop(sigs)
-	if runErr != nil {
-		childCode = exitCodeOf(runErr)
-		if childCode == 0 {
-			return fail(1, "run add-on %s: %v", name, runErr)
-		}
+	if err != nil {
+		return fail(1, "run add-on %s: %v", name, err)
 	}
 
 	if shellFile == "" {
@@ -198,6 +205,34 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 		}
 	}
 	return childCode
+}
+
+// waitAddon waits for the started add-on and returns its exit status: 128+signo
+// for a death by signal. SIGTERM is passed on to the add-on and the wait goes
+// on; SIGINT and SIGQUIT are discarded (the terminal already delivered them to
+// the add-on). A wait error that is not an exit status is returned with status 0.
+func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, error) {
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	var waitErr error
+loop:
+	for {
+		select {
+		case waitErr = <-done:
+			break loop
+		case s := <-sigs:
+			if s == syscall.SIGTERM {
+				_ = child.Process.Signal(s) // the add-on may already be gone
+			}
+		}
+	}
+	if waitErr == nil {
+		return 0, nil
+	}
+	if code := exitCodeOf(waitErr); code != 0 {
+		return code, nil
+	}
+	return 0, waitErr
 }
 
 func orCode(child, fallback int) int {

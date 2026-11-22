@@ -336,3 +336,141 @@ func TestRunCtrlCReachesAddon(t *testing.T) {
 		t.Fatalf("core did not exit after SIGINT: the add-on never received it")
 	}
 }
+
+// selfExitBound is how long an add-on that ends by itself after a signal may
+// take: well within it.
+const selfExitBound = 5 * time.Second
+
+// trapAddon is an add-on whose cleanup only the test can let finish. It traps
+// TERM, HUP and INT; each trap first holds (creates the held file and loops
+// until the release file exists) and only then logs its signal. Because the
+// hold depends on a file and not on how long a child process lives, the order
+// "core outlives the add-on's cleanup" is observable even when a signal sent to
+// the whole job reaches the add-on's children too. The traps are installed
+// before the ready file exists, so every signal the test sends is trapped; a
+// trapped signal interrupts wait; the sleep 1 window lets a duplicate SIGINT be
+// logged a second time.
+func trapAddon(ready, held, release, log string) string {
+	return "#!/bin/sh\n" +
+		"log='" + log + "'\nheld='" + held + "'\nrelease='" + release + "'\npid=\n" +
+		"hold() { : > \"$held\"; while [ ! -e \"$release\" ]; do sleep 0.05; done; }\n" +
+		"trap 'hold; echo TERM >> \"$log\"; kill $pid 2>/dev/null; exit 143' TERM\n" +
+		"trap 'hold; echo HUP >> \"$log\"; kill $pid 2>/dev/null; exit 129' HUP\n" +
+		"trap 'hold; echo INT >> \"$log\"' INT\n" +
+		": > '" + ready + "'\n" +
+		"sleep 30 &\npid=$!\nwait $pid\n" +
+		"sleep 1 &\npid=$!\nwait $pid\n" +
+		"exit 130\n"
+}
+
+// TestRunSignalsReachAddon: core run must never end before its add-on, because
+// the shell takes the terminal back as soon as core returns while the add-on
+// may still be restoring it (UAT G-02-1: a line-mode repo form puts the
+// terminal's suspend character back on the way out). The held cleanup makes
+// that order observable whichever processes the signal reached; the plain
+// add-on shows that core leaves the add-on's own default action in place.
+func TestRunSignalsReachAddon(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind string // "trap" or "plain"
+		sig  syscall.Signal
+		job  bool // signal the whole process group instead of core alone
+		want int  // core's exit status
+		line string
+		once bool
+	}{
+		{name: "term-core", kind: "trap", sig: syscall.SIGTERM, want: 143, line: "TERM"},
+		{name: "term-job", kind: "trap", sig: syscall.SIGTERM, job: true, want: 143, line: "TERM"},
+		{name: "term-plain", kind: "plain", sig: syscall.SIGTERM, want: 143},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHome(t)
+			h.WriteConfig("schema: 1\naddons:\n  waiter:\n    enabled: true\n")
+			ready, held, release, log := h.Path("waiter.ready"), h.Path("waiter.held"), h.Path("waiter.release"), h.Path("waiter.log")
+			script := "#!/bin/sh\n: > '" + ready + "'\nexec sleep 30\n"
+			if tc.kind == "trap" {
+				script = trapAddon(ready, held, release, log)
+			}
+			h.WriteFile("addons/my-workspace-waiter", script)
+			if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(coreBin, "run", "waiter", "main", "--")
+			cmd.Dir = h.Dir
+			cmd.Env = append(h.Env(), "MW_ADDON_DIR="+h.Path("addons"), "MW_SHELL=bash")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			// Best effort: reaps leftover background sleeps.
+			t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+			waitForFile(t, ready, "add-on never signalled readiness")
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			target := cmd.Process.Pid
+			if tc.job {
+				target = -target
+			}
+			if err := syscall.Kill(target, tc.sig); err != nil {
+				t.Fatal(err)
+			}
+			if tc.kind == "trap" {
+				deadline := time.After(stepTimeout)
+				for {
+					if _, err := os.Stat(held); err == nil {
+						break
+					}
+					select {
+					case err := <-done:
+						t.Fatalf("core exited before its add-on caught the signal: %v", err)
+					case <-deadline:
+						t.Fatalf("add-on never caught the signal")
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("core exited while its add-on was still cleaning up: %v", err)
+				case <-time.After(200 * time.Millisecond):
+				}
+				if err := os.WriteFile(release, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(selfExitBound):
+				t.Fatalf("core did not exit within %v", selfExitBound)
+			}
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != tc.want {
+				t.Fatalf("core exit = %v, want exit status %d", err, tc.want)
+			}
+			if tc.kind == "trap" {
+				got := readFile(t, log)
+				if !strings.Contains(got, tc.line+"\n") {
+					t.Fatalf("add-on log = %q, want it to hold %q when core exits", got, tc.line)
+				}
+				if tc.once && strings.Count(got, tc.line+"\n") != 1 {
+					t.Fatalf("add-on log = %q, want %q exactly once", got, tc.line)
+				}
+			}
+		})
+	}
+}
+
+// waitForFile polls for path until stepTimeout and fails with msg.
+func waitForFile(t *testing.T, path, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(stepTimeout)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(msg)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
