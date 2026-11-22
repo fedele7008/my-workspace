@@ -49,49 +49,52 @@
 <div class="content">
 <main id="main">
 <h1>진행 상황</h1>
-<p>무엇이 제공되고 무엇이 아직인지를 phase별로 정리했습니다. 이 페이지들은 커밋 <code>cf5a303</code>의 코드를 기준으로 하며, 2026-11-22에 갱신되었습니다. 코드 자체가 마지막으로 바뀐 것은 커밋 <code>d614884</code>입니다. 제공되는 phase만 사용할 수 있는 것으로 문서화합니다.</p>
-<p>이 문서는 영어와 한국어로 제공됩니다. 어느 페이지에서든 맨 위의 언어 전환 링크로 언어를 바꿀 수 있습니다.</p>
-<h2 id="shipped"><a class="anchor" href="#shipped">제공됨</a></h2>
+<p>지금 쓸 수 있는 것과 앞으로 나올 것을 정리한 페이지예요. 어떤 기능을 믿고 쓰기 전에, 또는 계획된 기능이 나왔는지 궁금할 때 확인하세요.</p>
+<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 프로그램 코드가 마지막으로 바뀐 커밋 <code>42cd523</code> 기준이며, 2026-11-22에 확인했어요.</p>
+<p>문서는 영어와 한국어로 볼 수 있어요. 어느 페이지에서든 맨 위의 언어 전환 링크로 언어를 바꿀 수 있어요.</p>
+<h2 id="shipped"><a class="anchor" href="#shipped">나온 것</a></h2>
+<p>지금까지 두 phase가 나왔어요. 둘을 합치면 셸 설정과 repo 애드온을 쓸 수 있어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
 <tr>
 <th>Phase</th>
-<th>제공하는 것</th>
+<th>쓸 수 있게 된 것</th>
 <th>상태</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>1. 셸 훅과 애드온 프로토콜</td>
-<td>rc 줄, bash, zsh, fish에서 <code>cd</code>와 <code>export</code>를 하는 사용자 지정 이름의 함수, 애드온 프로토콜, Go SDK, 예제 애드온, Docker 테스트 레인.</td>
-<td>완료, 2026-11-21.</td>
+<td>1. 셸 설정과 애드온 프로토콜</td>
+<td>rc 파일의 한 줄, 그리고 bash, zsh, fish에서 <code>cd</code>와 <code>export</code>를 실행하는, 이름을 직접 정하는 함수. 모든 애드온이 따르는 규칙, 애드온을 만들기 위한 Go 라이브러리, 예제 애드온, 셸마다 Docker에서 도는 자동 테스트도 함께 나왔어요.</td>
+<td>완료, 2026-11-21</td>
 </tr>
 <tr>
 <td>2. repo 프로필과 이동</td>
-<td>repo 애드온: 체크아웃 클론, 등록, 스캔, 나열, 수정, 삭제, 별칭, 이름, 프로젝트와 버전, 퍼지 매칭으로 이동, 피커, <code>repo.resolve</code> 기능.</td>
-<td>구현을 마쳤고 성공 기준에 맞춰 검증했습니다. 사람이 하는 인수 확인(UAT)은 아직 남아 있습니다.</td>
+<td>repo <a href="glossary.html#add-on">애드온(add-on)</a>: 체크아웃 클론, 등록, 스캔, 나열, 수정, 삭제. <a href="glossary.html#alias">별칭(alias)</a>, 이름, 프로젝트와 버전, <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>으로 이동하고, 이름이 애매하면 <a href="glossary.html#picker">피커(picker)</a>가 열려요. 다른 애드온은 <code>repo.resolve</code>로 어떤 디렉터리가 어느 <a href="glossary.html#profile">프로필(profile)</a>에 속하는지 물어볼 수 있어요.</td>
+<td>자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>가이드 페이지는 정확히 이것들을 다룹니다. <a href="install.html">설치</a>, <a href="configuration.html">설정</a>, <a href="addon-repo.html">repo 애드온</a>, <a href="troubleshooting.html">문제 해결</a>, <a href="authoring.html">애드온 만들기</a>입니다.</p>
-<h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">계획 중, 아직 제공되지 않음</a></h2>
-<p>아래 항목은 아직 하나도 없으며, 가이드의 어떤 내용도 이것들에 의존하지 않습니다.</p>
+<p>가이드 페이지는 나온 기능만 다뤄요. <a href="install.html">설치</a>, <a href="configuration.html">설정</a>, <a href="addon-repo.html">repo 애드온</a>, <a href="troubleshooting.html">문제 해결</a>, <a href="authoring.html">애드온 만들기</a>가 그 페이지예요.</p>
+<h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">계획 중, 아직 없음</a></h2>
+<p>아래 phase는 계획만 있고 아직 만들지 않았어요. 그래서 가이드의 어떤 내용도 여기에 기대지 않아요. 나오기 전에 세부 내용이 바뀔 수도 있어요.</p>
 <dl class="rows">
-<div><dt>Phase 3: 이식 가능한 작업 환경과 doctor</dt><dd>계획 중</dd></div>
+<div><dt>Phase 3: 옮겨 쓸 수 있는 작업 환경과 doctor</dt><dd>계획 중</dd></div>
 <div><dt>Phase 4: rbt 래퍼와 리뷰 별칭</dt><dd>계획 중</dd></div>
 <div><dt>Phase 5: kube 클러스터 전환과 운영 환경 보호</dt><dd>계획 중</dd></div>
 <div><dt>Phase 6: env 툴체인과 셸 다듬기</dt><dd>계획 중</dd></div>
 </dl>
 <ul>
-<li><strong>Phase 3:</strong> export 한 번과 import 한 번으로 작업 환경을 새 Linux 환경으로 옮기고, <code>doctor</code>가 설정 상태를 점검해 보고합니다.</li>
-<li><strong>Phase 4:</strong> rbt와 함께 래핑 모드가 들어옵니다. 저장소마다 리뷰 프로필이 자동으로 적용되고, 리뷰 별칭으로 업데이트할 수 있습니다.</li>
-<li><strong>Phase 5:</strong> 터미널별 또는 전역 클러스터 전환, 프롬프트 표시, 실패 시 차단하는(fail-closed) <code>kubectl</code> 보호 장치가 들어옵니다.</li>
-<li><strong>Phase 6:</strong> 직접 빌드한 툴체인을 YAML 하나로 <code>PATH</code>에 올리고, 이름을 바꾼 모든 명령의 자동 완성과 측정된 시작 시간 예산이 들어옵니다.</li>
+<li><strong>Phase 3:</strong> 내보내기 한 번, 가져오기 한 번으로 설정 전체를 새 Linux 컴퓨터로 옮겨요. <code>doctor</code> 명령이 설정에 문제가 없는지 점검해요.</li>
+<li><strong>Phase 4:</strong> ReviewBoard 명령줄 도구인 rbt의 래퍼예요. 저장소마다 알맞은 리뷰 설정을 골라 주고, 짧은 이름으로 리뷰를 업데이트할 수 있어요.</li>
+<li><strong>Phase 5:</strong> Kubernetes 클러스터를 터미널 하나에서만, 또는 모든 터미널에서 전환하고, 지금 클러스터를 프롬프트에서 볼 수 있어요. <code>kubectl</code> 앞에 놓이는 보호 장치는 운영 환경에서 위험한 명령을 실행하기 전에 경고하거나, 확인을 받거나, 막아요. 어떤 클러스터인지 알 수 없으면 운영 환경으로 간주해요.</li>
+<li><strong>Phase 6:</strong> 직접 빌드한 툴체인을 YAML 파일 하나로 <code>PATH</code>에 올려요. 이름을 바꾼 모든 명령의 탭 완성, 셸 시작이 느려지지 않게 지키는 점검도 함께 들어와요.</li>
 </ul>
 <h2 id="how-these-docs-are-kept-current"><a class="anchor" href="#how-these-docs-are-kept-current">문서를 최신으로 유지하는 방법</a></h2>
-<p>문서는 phase가 끝날 때마다 갱신합니다. 새 애드온마다 repo 애드온 페이지 옆에 <code>addon-NAME.html</code>이라는 페이지를 두 언어로 하나씩 추가하고, 모든 페이지의 메뉴에 항목을 하나, 이 페이지에 행을 하나 추가합니다. 새 키, 메시지, 프로토콜 변경이 있으면 설정, 문제 해결, 애드온 만들기 페이지도 갱신합니다. 절차와 이를 지키는 검사는 <a href="dev-workflow.html">기여자 작업 방식</a>에 설명되어 있습니다.</p>
+<p>phase가 나올 때마다 문서를 갱신해서 가이드가 코드와 어긋나지 않게 해요. 새 애드온이 나오면 두 언어로 <code>addon-NAME.html</code> 페이지를 하나씩 만들고, 메뉴 항목과 이 페이지의 표 행도 하나씩 추가해요.</p>
+<p>새 설정, 메시지, 애드온 규칙이 생기면 설정, 문제 해결, 애드온 만들기 페이지도 함께 바뀌어요. 절차와 그 절차를 지키는 검사는 <a href="dev-workflow.html">기여자 작업 방식</a>에 설명되어 있어요.</p>
 </main>
 <footer class="site-footer">
 <p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>

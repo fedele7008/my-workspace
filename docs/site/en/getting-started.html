@@ -49,20 +49,20 @@
 <div class="content">
 <main id="main">
 <h1>Getting started</h1>
-<p>This page takes you from nothing to a working <code>rj</code> command, one step at a time. Each step shows the command and what you should see. Plan on about ten minutes.</p>
+<p>This page takes you from nothing to a working <code>rj</code> command in about ten minutes. Each step says why you need it, shows the command and shows what you should see.</p>
 <p>At the end, typing <code>rj prod 7.2</code> in any directory moves your shell to the checkout of project <code>prod</code>, version <code>7.2</code>. That kind of move is called a <a href="glossary.html#jump">jump</a>.</p>
-<p>The sample output below was captured from the real programs in a scratch home directory, so your home directory shows up as <code>/home/you</code>. Your paths and your version text will differ.</p>
+<p>The sample output below comes from the real programs, run in a scratch home directory. That is why your home directory shows up as <code>/home/you</code>. Your paths and your version text will differ.</p>
 <h2 id="before-you-start"><a class="anchor" href="#before-you-start">1. Before you start</a></h2>
-<p>You need four things:</p>
+<p>Check these four things first, so that no step fails halfway through.</p>
 <ul>
 <li>Linux with bash 4.4 or newer, zsh 5.5 or newer, or fish 3.1 or newer.</li>
-<li><code>git</code> on your <code>PATH</code>. The repo add-on calls it.</li>
+<li><code>git</code> on your <code>PATH</code>. my-workspace calls it to clone and to read repository details.</li>
 <li>Go 1.26 or newer, to build the programs from source.</li>
-<li>A terminal. The picker and the forms need one.</li>
+<li>A real terminal window. The list you choose from when a name is ambiguous only opens in one.</li>
 </ul>
 <p>You will edit one <a href="glossary.html#rc-file">rc file</a>, the file your shell reads each time it starts. Nothing outside your home directory changes.</p>
 <h2 id="build-the-programs"><a class="anchor" href="#build-the-programs">2. Build the programs</a></h2>
-<p>In a checkout of the repository, run one build command. Then list the result:</p>
+<p>my-workspace comes as source code, so you build it once with Go. In a checkout of the repository, run one build command, then list the result:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
 <span class="p">$ </span>ls bin/
@@ -71,33 +71,33 @@ my-workspace-example
 my-workspace-repo</code></pre>
 <figcaption>The build prints nothing when it works.</figcaption>
 </figure>
-<p>You now have three programs. <code>my-workspace</code> is the <a href="glossary.html#core">core</a>. <code>my-workspace-repo</code> is the <a href="glossary.html#add-on">add-on</a> that manages repositories. <code>my-workspace-example</code> is a small test add-on, and you can ignore it.</p>
+<p>You now have three programs. The first, <code>my-workspace</code>, is the <a href="glossary.html#core">core</a>: the main program your shell talks to. The second, <code>my-workspace-repo</code>, is the <a href="glossary.html#add-on">add-on</a> that manages repositories, a separate program that plugs into the core. The third, <code>my-workspace-example</code>, is a small sample add-on that you can ignore.</p>
 <p>To build for Linux from another system, see <a href="install.html#build-from-source">Install and shell setup</a>.</p>
 <h2 id="put-the-programs-in-place"><a class="anchor" href="#put-the-programs-in-place">3. Put the programs in place</a></h2>
-<p>The core goes in a directory on your <code>PATH</code>. The add-on goes in the add-on directory, where the core looks first.</p>
+<p>Your shell has to find the core by name, and the core has to find the add-on. So the core goes in a directory on your <code>PATH</code>, and the add-on goes in the add-on directory, where the core looks first.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
 <span class="p">$ </span>install -m 0755 bin/my-workspace ~/.local/bin/
 <span class="p">$ </span>install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></pre>
 <figcaption>No output means it worked.</figcaption>
 </figure>
-<p>Make sure <code>~/.local/bin</code> is on your <code>PATH</code>. If it is not, add it in your rc file before the line you add in step 6.</p>
+<p>Check that <code>~/.local/bin</code> is on your <code>PATH</code>. If it is not, add it in your rc file, above the line you add in step 6.</p>
 <h2 id="create-your-config"><a class="anchor" href="#create-your-config">4. Create your config</a></h2>
-<p>One command writes a commented starter file and prints where it put it:</p>
+<p>my-workspace reads its settings from one file, and this step creates it. One command writes a commented starter file and prints where it put it:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace config init
 /home/you/.config/my-workspace/config.yaml</code></pre>
 <figcaption>The command never overwrites a file that already exists.</figcaption>
 </figure>
-<p>The file is called <code>config.yaml</code>. It has your settings: the name of the entry function, and which add-ons are turned on.</p>
+<p>The file is called <code>config.yaml</code>. It holds the names of your commands and the list of add-ons you turned on.</p>
 <h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">5. Enable the repo add-on</a></h2>
-<p>Add-ons are opt-in. Nothing runs until you turn it on. Open <code>config.yaml</code>, find the line <code>addons: {}</code> and replace it with this:</p>
+<p>Add-ons start switched off, so nothing runs that you did not ask for. Open <code>config.yaml</code>, find the line <code>addons: {}</code> and replace it with this:</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true</code></pre>
-<p>The repo add-on gives you two shell functions: <code>repo</code>, which manages repositories, and <code>rj</code>, which only jumps. You can rename both later. See <a href="configuration.html#function-names">Configuration</a>.</p>
+<p>Now the repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. You can rename both later in <a href="configuration.html#function-names">Configuration</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. Add one line to your rc file</a></h2>
-<p>Put one line at the end of the rc file of the shell you use, after anything that sets up your <code>PATH</code>.</p>
+<p>This line is what connects my-workspace to your shell. Put it at the end of the rc file of the shell you use, after anything that sets up your <code>PATH</code>.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -126,9 +126,9 @@ my-workspace-repo</code></pre>
 </tbody>
 </table>
 </div>
-<p>This line runs <code>my-workspace init</code> each time a shell starts. It defines your <a href="glossary.html#shell-function">shell functions</a>. If something is wrong, you get a one-line warning, and your shell still starts.</p>
+<p>Each time a shell starts, the line runs <code>my-workspace init</code>, which defines your <a href="glossary.html#shell-function">shell functions</a>. A shell function is a small command that lives inside the shell, so it can change the shell's directory. If something is wrong, you get a one-line warning, and your shell still starts.</p>
 <h2 id="open-a-new-terminal-and-check"><a class="anchor" href="#open-a-new-terminal-and-check">7. Open a new terminal and check</a></h2>
-<p>Functions are defined when a shell starts, so open a new terminal. Then run two commands:</p>
+<p>Functions are defined only when a shell starts, so open a new terminal. Then run two commands to see that everything is in place:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw version
 my-workspace dev (protocol 1)
@@ -137,12 +137,12 @@ NAME  STATE    PATH                                                        STATU
 repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>The PATH column shows where the core found the add-on.</figcaption>
 </figure>
-<p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>. It forwards to the core, so <code>mw addons</code> means <code>my-workspace addons</code>.</p>
-<p>Look at the <code>STATE</code> and <code>STATUS</code> columns. <code>enabled</code> and <code>ok</code> mean the add-on loaded. If the functions are missing, see <a href="troubleshooting.html#functions-are-missing">Troubleshooting</a>.</p>
+<p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, your direct line to the core. It passes everything on to the core, so <code>mw addons</code> means <code>my-workspace addons</code>.</p>
+<p>You should see <code>enabled</code> in the <code>STATE</code> column and <code>ok</code> in the <code>STATUS</code> column. That means the add-on loaded. If <code>repo</code> or <code>rj</code> is missing, see <a href="troubleshooting.html#functions-are-missing">Troubleshooting</a>.</p>
 <h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">8. Get your first repo</a></h2>
-<p>The repo add-on keeps a list of checkouts. Each entry is a <a href="glossary.html#profile">profile</a>. There are two ways to fill the list. Use either one, or both.</p>
+<p>Before you can jump anywhere, the repo add-on needs to know your checkouts. It keeps a list, and each entry is a <a href="glossary.html#profile">profile</a>: a saved record of one checkout's directory, project and version. There are two ways to fill the list. Use either one, or both.</p>
 <h3 id="clone-a-new-repo"><a class="anchor" href="#clone-a-new-repo">Clone a new repo</a></h3>
-<p><code>repo clone</code> takes a URL and a branch or tag. It clones, registers the checkout, and moves your shell into it:</p>
+<p>Use this when the repository is not on your disk yet. <code>repo clone</code> takes a URL and a branch or tag. It clones, registers the checkout and moves your shell into it:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
@@ -150,16 +150,16 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 /home/you/work/prod-7.2</code></pre>
 <figcaption>Dimmed lines are the add-on's messages on stderr. Git's own progress lines are left out.</figcaption>
 </figure>
-<p>The checkout went into <code>~/work</code>, named from the project and version: <code>prod-7.2</code>. You can change both rules in <a href="addon-repo.html#settings">Settings</a>.</p>
+<p>The checkout went into <code>~/work</code>, named after the project and version: <code>prod-7.2</code>. You can change both rules in the repo add-on's <a href="addon-repo.html#settings">settings</a>.</p>
 <h3 id="register-an-existing-clone"><a class="anchor" href="#register-an-existing-clone">Or register a clone you already have</a></h3>
-<p>Say you already cloned a repository to <code>~/src/tools</code>. <code>repo add</code> registers it without touching the files. It reads the project, remote and branch from git.</p>
+<p>Use this for a clone that is already on your disk, say in <code>~/src/tools</code>. <code>repo add</code> registers it without touching the files. It reads the project, remote and branch from git.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo add --path ~/src/tools
 <span class="e">registered tools (~/src/tools)</span></code></pre>
 </figure>
 <p>To register many clones at once, see <a href="addon-repo.html#repo-scan">repo scan</a>.</p>
 <h2 id="see-your-repos"><a class="anchor" href="#see-your-repos">9. See your repos</a></h2>
-<p><code>repo ls</code> lists every profile:</p>
+<p>Listing your profiles is a quick way to check what the add-on knows. <code>repo ls</code> prints one row per profile:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo ls
    alias  project  version  ref   path             remote
@@ -167,17 +167,17 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
           tools             main  ~/src/tools      ssh://git@example.com/acme/tools.git</code></pre>
 <figcaption>A profile with no version, like tools here, has an empty version column.</figcaption>
 </figure>
-<p>If you did only one of the two ways in step 8, you see one row.</p>
+<p>If you used only one of the two ways in step 8, you see one row.</p>
 <h2 id="jump-with-rj"><a class="anchor" href="#jump-with-rj">10. Jump with rj</a></h2>
-<p>Go somewhere else first. Then jump back by project and version:</p>
+<p>This is the payoff: you get back to a checkout from anywhere with a few letters. Go somewhere else first, then jump back by project and version:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cd ~
 <span class="p">$ </span>rj prod 7.2
 <span class="p">$ </span>pwd
 /home/you/work/prod-7.2</code></pre>
-<figcaption>A jump prints nothing of its own. The shell just changes directory.</figcaption>
+<figcaption>A jump prints nothing of its own. Only the shell's directory changes.</figcaption>
 </figure>
-<p>You do not have to type the name exactly. <a href="glossary.html#fuzzy-match">Fuzzy matching</a> finds a name from some of its letters:</p>
+<p>You don't have to type the name exactly. <a href="glossary.html#fuzzy-match">Fuzzy matching</a> finds a name from some of its letters, typed in order:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cd ~
 <span class="p">$ </span>rj prd
@@ -186,8 +186,19 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 /home/you/work/prod-7.2</code></pre>
 <figcaption>Only one profile matched, so rj jumped and said where it went.</figcaption>
 </figure>
-<p>When a name matches several profiles, or you give none, <code>rj</code> opens the <a href="glossary.html#picker">picker</a>. Type to filter the list, press Enter to jump, and press Esc to cancel. The picker needs a terminal.</p>
-<p>Without a terminal, for example in a script, the picker cannot open. <code>rj</code> prints the list, leaves your directory alone, and exits with 75:</p>
+<p>When a name matches several profiles, or you give no name, <code>rj</code> opens the <a href="glossary.html#picker">picker</a>, a list drawn in your terminal. Type to narrow the list, press Enter to jump, or press Esc to cancel.</p>
+<p>Scripts and other places without a terminal can't show the picker. What <code>rj</code> does there is in <a href="#when-there-is-no-terminal">Details</a> below.</p>
+<h2 id="what-next"><a class="anchor" href="#what-next">11. What next</a></h2>
+<ul>
+<li><a href="addon-repo.html#the-picker">The picker</a>: its keys and how it filters.</li>
+<li><a href="configuration.html#function-names">Function names</a>: use <code>j</code> instead of <code>rj</code>, or any name you like.</li>
+<li><a href="addon-repo.html">Repo add-on</a>: edit, remove and scan, and every way to jump.</li>
+<li><a href="troubleshooting.html">Troubleshooting</a>: what a warning at shell start means.</li>
+<li><a href="glossary.html">Glossary</a>: plain definitions of the terms on this page.</li>
+</ul>
+<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
+<h2 id="when-there-is-no-terminal"><a class="anchor" href="#when-there-is-no-terminal">Details: when there is no terminal</a></h2>
+<p>Without a terminal, for example in a script, the picker can't open. Instead, <code>rj</code> prints the list on stderr, leaves your directory alone and finishes with <a href="glossary.html#exit-code">exit code</a> 75:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rj
 <span class="e">   alias  project  version  ref   path</span>
@@ -197,16 +208,8 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 75
 <span class="p">$ </span>pwd
 /home/you</code></pre>
-<figcaption>The list is on stderr. Exit code 75 means no terminal.</figcaption>
+<figcaption>The list goes to stderr. Exit code 75 means the picker needed a terminal and found none.</figcaption>
 </figure>
-<h2 id="what-next"><a class="anchor" href="#what-next">11. What next</a></h2>
-<ul>
-<li><a href="addon-repo.html#the-picker">The picker</a>: the keys and how it filters.</li>
-<li><a href="configuration.html#function-names">Function names</a>: use <code>j</code> instead of <code>rj</code>, or anything else you like.</li>
-<li><a href="addon-repo.html">Repo add-on</a>: edit, remove and scan, and all the ways to jump.</li>
-<li><a href="troubleshooting.html">Troubleshooting</a>: what a startup warning means.</li>
-<li><a href="glossary.html">Glossary</a>: plain definitions of the terms used here.</li>
-</ul>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>

@@ -49,7 +49,7 @@
 <div class="content">
 <main id="main">
 <h1>Glossary</h1>
-<p>Plain definitions of the words this documentation uses. Each term links to the page that explains it in full.</p>
+<p>This page explains every project word in plain language. Each entry links to the page that covers it in full.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
@@ -58,48 +58,54 @@
 </ul>
 </nav>
 <h2 id="everyday-words"><a class="anchor" href="#everyday-words">Everyday words</a></h2>
+<p>You meet these words as soon as you install my-workspace and start jumping between repositories.</p>
 <dl class="glossary">
 <dt id="shell-function">Shell function</dt>
-<dd>A small named command that lives inside your shell instead of in a file on disk. Because it runs inside your shell, it can change the shell itself, for example by changing its directory. <code>rj</code> is a shell function. See <a href="install.html#add-one-line-to-your-rc-file">Install and shell setup</a>.</dd>
+<dd>A small named command that lives inside your shell, not in a file on disk. Because it runs inside your shell, it can change the shell itself, for example its current directory. <code>rj</code> is a shell function. See <a href="install.html#add-one-line-to-your-rc-file">Install and shell setup</a>.</dd>
 <dt id="rc-file">rc file</dt>
-<dd>The file your shell reads every time it starts: <code>~/.bashrc</code> for bash, <code>~/.zshrc</code> for zsh, <code>~/.config/fish/config.fish</code> for fish. my-workspace asks for one line in it. See <a href="getting-started.html#add-one-line-to-your-rc-file">Getting started</a>.</dd>
+<dd>The file your shell reads every time it starts. It is <code>~/.bashrc</code> for bash, <code>~/.zshrc</code> for zsh and <code>~/.config/fish/config.fish</code> for fish. my-workspace needs one line in it. See <a href="getting-started.html#add-one-line-to-your-rc-file">Getting started</a>.</dd>
 <dt id="core">Core</dt>
-<dd>The program <code>my-workspace</code>. It writes the shell functions, reads <code>config.yaml</code> and starts add-ons. It does no repository work itself. See <a href="dev-architecture.html#the-core-binary">Architecture</a>.</dd>
+<dd>The main program, <code>my-workspace</code>. It reads your settings, defines your shell functions and starts add-ons when you call them. It does no repository work itself. See <a href="dev-architecture.html#the-core-binary">Architecture</a>.</dd>
 <dt id="add-on">Add-on</dt>
-<dd>A separate program named <code>my-workspace-NAME</code> that does one kind of job. The repo add-on is <code>my-workspace-repo</code>. An add-on is off until you enable it in <code>config.yaml</code>. See <a href="authoring.html#the-add-on-model">Add-on authoring</a>.</dd>
+<dd>A separate program that plugs into the core and does one kind of job. Its file is named <code>my-workspace-NAME</code>, so the repo add-on is <code>my-workspace-repo</code>. An add-on stays off until you enable it in <code>config.yaml</code>. See <a href="authoring.html#the-add-on-model">Add-on authoring</a>.</dd>
+<dt id="config-file">Config file</dt>
+<dd>The file <code>config.yaml</code>, where my-workspace keeps your settings. It says which add-ons are on and what your functions are called. It lives in <code>~/.config/my-workspace</code> unless <code>MW_CONFIG_DIR</code> points somewhere else. See <a href="configuration.html#config-yaml">Configuration</a>.</dd>
 <dt id="entry-function">Entry function</dt>
-<dd>The shell function <code>mw</code>. It forwards to the core, so <code>mw addons</code> runs <code>my-workspace addons</code>. You can rename it with <code>core.entry_name</code>. See <a href="configuration.html#function-names">Configuration</a>.</dd>
+<dd>The shell function that is your direct line to the core, <code>mw</code> by default. It passes everything on to the core, so <code>mw addons</code> runs <code>my-workspace addons</code>. You can rename it with <code>core.entry_name</code>. See <a href="configuration.html#function-names">Configuration</a>.</dd>
+<dt id="checkout">Checkout</dt>
+<dd>A directory on your disk that holds the files of one git repository, ready to work in. You can have several checkouts of one repository, for example one per version. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
 <dt id="profile">Profile</dt>
-<dd>A saved entry for one repository checkout: its directory, project, version, remote and branch. Profiles live in <code>repo.yaml</code> in your config directory. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
+<dd>A saved record of one checkout: its directory, project, version, remote and branch. The repo add-on keeps your profiles in <code>repo.yaml</code> in your config directory. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
 <dt id="alias">Alias</dt>
-<dd>An optional short name for a profile, such as <code>p73</code>. Then <code>rj p73</code> jumps straight there. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
+<dd>An optional short name you give a profile, such as <code>p73</code>. After that, <code>rj p73</code> jumps straight there. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
 <dt id="jump">Jump</dt>
-<dd>Changing your shell's directory to a profile with <code>rj</code> or <code>repo</code>. For example, <code>rj prod 7.2</code> jumps to the checkout of project <code>prod</code>, version <code>7.2</code>. See <a href="addon-repo.html#jumping">Repo add-on</a>.</dd>
+<dd>Moving your shell into the directory of a profile with <code>rj</code> or <code>repo</code>. For example, <code>rj prod 7.2</code> jumps to the checkout of project <code>prod</code>, version <code>7.2</code>. See <a href="addon-repo.html#jumping">Repo add-on</a>.</dd>
 <dt id="picker">Picker</dt>
-<dd>A list drawn on your terminal. You type to filter it and press Enter to choose. It opens when a jump matches several profiles, or when you give no name. See <a href="addon-repo.html#the-picker">Repo add-on</a>.</dd>
+<dd>A list drawn in your terminal that you choose from. You type to narrow it and press Enter to choose. It opens when a jump matches several profiles, or when you give no name. See <a href="addon-repo.html#the-picker">Repo add-on</a>.</dd>
 <dt id="fuzzy-match">Fuzzy match</dt>
-<dd>Finding a name from some of its letters, in order, even when you skip the rest. The text <code>prd</code> finds <code>prod-7.2</code>. See <a href="addon-repo.html#how-a-target-is-resolved">Repo add-on</a>.</dd>
+<dd>Finding a name from a few of its letters, typed in order, even when you skip the rest. For example, the text <code>prd</code> finds <code>prod-7.2</code>. See <a href="addon-repo.html#how-a-target-is-resolved">Repo add-on</a>.</dd>
 <dt id="work-root">Work root</dt>
-<dd>The folder where <code>repo clone</code> puts new checkouts and where <code>repo scan</code> looks. It is the <code>work_root</code> setting, and it defaults to <code>~/work</code>. See <a href="addon-repo.html#settings">Repo add-on</a>.</dd>
+<dd>The directory where <code>repo clone</code> puts new checkouts and where <code>repo scan</code> looks for them. It is the <code>work_root</code> setting, and it is <code>~/work</code> unless you change it. See <a href="addon-repo.html#settings">Repo add-on</a>.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
+<p>You meet these words when you read a warning, fix a problem or write your own add-on.</p>
 <dl class="glossary">
 <dt id="directive">Directive</dt>
-<dd>A typed request from an add-on, such as "change directory to this path" or "set this variable". Add-ons send directives, never shell code. The core checks the whole batch and turns it into shell code for your shell. See <a href="authoring.html#directives">Add-on authoring</a>.</dd>
+<dd>A small request from an add-on, such as "change to this directory" or "set this variable". Add-ons send directives in a fixed format and never write shell code. The core checks the whole list and turns it into code for your shell. See <a href="authoring.html#directives">Add-on authoring</a>.</dd>
 <dt id="manifest">Manifest</dt>
-<dd>A short JSON description that an add-on prints when the core asks for it: its name, its version and its commands. The core reads it at shell start to learn which functions to define. See <a href="authoring.html#the-manifest">Add-on authoring</a>.</dd>
+<dd>A short self-description that an add-on prints when the core asks for it. It is JSON text with the add-on's name, version and commands. The core reads it at shell start to learn which functions to define. See <a href="authoring.html#the-manifest">Add-on authoring</a>.</dd>
 <dt id="protocol">Protocol</dt>
-<dd>The rules the core and an add-on follow when they talk: the verbs, the manifest, the environment variables, the directives and the exit codes. Today the protocol version is 1. See <a href="authoring.html">Add-on authoring</a>.</dd>
+<dd>The rules the core and an add-on follow when they talk to each other. They cover the requests the core can send, the manifest, the environment variables, the directives and the exit codes. Today the protocol version is 1. See <a href="authoring.html">Add-on authoring</a>.</dd>
 <dt id="capability-query">Capability query</dt>
-<dd>A question one add-on asks another through the core. For example, <code>repo.resolve</code> answers which profile contains a given path. See <a href="authoring.html#capability-queries">Add-on authoring</a>.</dd>
+<dd>A question that one add-on asks another, with the core passing it along. For example, <code>repo.resolve</code> answers which profile contains a given path. See <a href="authoring.html#capability-queries">Add-on authoring</a>.</dd>
 <dt id="last-good-init">Last-good init</dt>
-<dd>A saved copy of the last shell setup that worked. When <code>config.yaml</code> breaks, the core replays it, so your functions keep working while you fix the file. See <a href="configuration.html#unknown-keys-schema-and-broken-files">Configuration</a>.</dd>
+<dd>A saved copy of the last shell setup that worked. When <code>config.yaml</code> breaks, the core uses this copy, so your functions keep working while you fix the file. See <a href="configuration.html#unknown-keys-schema-and-broken-files">Configuration</a>.</dd>
 <dt id="kill-switch">Kill switch</dt>
-<dd>Setting <code>MW_DISABLE=1</code> in a shell makes <code>init</code> print nothing, so none of your functions are defined. It gives you a clean shell to debug in. See <a href="install.html#the-kill-switch">Install and shell setup</a>.</dd>
+<dd>A way to start a shell with my-workspace switched off. Set <code>MW_DISABLE=1</code> and <code>init</code> prints nothing, so none of your functions are defined. That gives you a clean shell to look for a problem in. See <a href="install.html#the-kill-switch">Install and shell setup</a>.</dd>
 <dt id="exit-code">Exit code</dt>
-<dd>The number a command returns when it finishes. 0 means success. For example, <code>rj</code> exits with 75 when it needs the picker and there is no terminal. See <a href="authoring.html#output-exit-codes-and-timeouts">Add-on authoring</a>.</dd>
+<dd>The number a command returns when it finishes. 0 means success, and any other number says what went wrong. For example, <code>rj</code> exits with 75 when it needs the picker and there is no terminal. See <a href="authoring.html#output-exit-codes-and-timeouts">Add-on authoring</a>.</dd>
 <dt id="stdout-and-stderr">stdout and stderr</dt>
-<dd>The two output streams of a program. stdout carries data that other programs capture. stderr carries messages for people. Warnings and messages from my-workspace go to stderr. See <a href="dev-architecture.html#shell-start">Architecture</a>.</dd>
+<dd>The two output streams every program has. stdout carries data that other programs read, and stderr carries messages for people. my-workspace sends its warnings and messages to stderr. See <a href="dev-architecture.html#shell-start">Architecture</a>.</dd>
 </dl>
 </main>
 <footer class="site-footer">
