@@ -340,7 +340,7 @@ func TestRunCtrlCReachesAddon(t *testing.T) {
 }
 
 // coreKillGrace is core run's addonKillGrace (internal/cli/run.go): how long it
-// waits, after passing on the first SIGTERM or SIGHUP, before it sends SIGKILL
+// waits, after the first SIGTERM, SIGHUP, SIGINT or SIGQUIT, before it sends SIGKILL
 // to the add-on. The lanes run the shipped binary, so its default applies; the
 // package test TestWaitAddonKillGrace shortens it. No environment or build-flag
 // hook exists in production code for a test.
@@ -351,12 +351,12 @@ const coreKillGrace = 10 * time.Second
 // never pass on a kill at the bound.
 const selfExitBound = coreKillGrace / 2
 
-// ignoreAddon catches SIGTERM only to log it and keeps running: the add-on that
-// ignores the request.
-func ignoreAddon(ready, log string) string {
+// ignoreAddon catches the named signal (TERM or INT) only to log it and keeps
+// running: the add-on that ignores the request.
+func ignoreAddon(ready, log, sig string) string {
 	return "#!/bin/sh\n" +
 		"log='" + log + "'\n" +
-		"trap 'echo TERM >> \"$log\"' TERM\n" +
+		"trap 'echo " + sig + " >> \"$log\"' " + sig + "\n" +
 		": > '" + ready + "'\n" +
 		"while :; do sleep 0.1; done\n"
 }
@@ -403,8 +403,11 @@ func TestRunSignalsReachAddon(t *testing.T) {
 		{name: "term-job", kind: "trap", sig: syscall.SIGTERM, job: true, want: 143, line: "TERM"},
 		{name: "term-plain", kind: "plain", sig: syscall.SIGTERM, want: 143},
 		// An add-on that ignores SIGTERM is sent SIGKILL coreKillGrace after core
-		// passed the signal on; core reports 128 plus the signal's number.
+		// received the signal; core reports 128 plus the signal's number.
 		{name: "term-ignored", kind: "ignore", sig: syscall.SIGTERM, want: 143, line: "TERM"},
+		// WR-01: Ctrl-C reaches an add-on that ignores it; core does not hold the
+		// shell for ever either (128 plus SIGINT).
+		{name: "int-ignored", kind: "ignore", sig: syscall.SIGINT, job: true, want: 130, line: "INT"},
 		{name: "hup-core", kind: "trap", sig: syscall.SIGHUP, want: 129, line: "HUP"},
 		{name: "hup-job", kind: "trap", sig: syscall.SIGHUP, job: true, want: 129, line: "HUP"},
 		{name: "hup-plain", kind: "plain", sig: syscall.SIGHUP, job: true, want: 129},
@@ -421,7 +424,7 @@ func TestRunSignalsReachAddon(t *testing.T) {
 			case "trap":
 				script = trapAddon(ready, held, release, log)
 			case "ignore":
-				script = ignoreAddon(ready, log)
+				script = ignoreAddon(ready, log, tc.line)
 			}
 			h.WriteFile("addons/my-workspace-waiter", script)
 			if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {

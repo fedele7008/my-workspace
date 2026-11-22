@@ -162,19 +162,22 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	// terminal back as soon as core returns, and the add-on may still be
 	// restoring it (a line-mode repo form has the suspend character off).
 	// Ctrl-C (SIGINT) and Ctrl-\ (SIGQUIT) come from the terminal to the whole
-	// foreground process group, so the add-on already has them; core catches and
-	// discards its own copy so it survives to finalize, and passing them on would
-	// deliver them twice. A SIGTERM may have been sent to core alone, so core
-	// passes it on and keeps waiting, the way repo clone does for git
-	// (internal/repoaddon/clone.go); a SIGTERM sent to the whole job therefore
-	// reaches the add-on twice, which is harmless for a request to end. SIGHUP is
-	// caught for the same reason: on a hangup the kernel sends it to the whole
-	// foreground group, and a SIGHUP sent to core alone must still reach the
-	// add-on; core then outlives the hangup only as long as the add-on does. That
-	// wait after a SIGTERM or SIGHUP is bounded by addonKillGrace, after which core
-	// kills the add-on and reports 128 plus the first signal's number. The
-	// ignored disposition is never used: it survives exec and the add-on would
-	// inherit it.
+	// foreground process group, so the add-on already has them; core catches its
+	// own copy so it survives to finalize, and passing them on would deliver them
+	// twice. A SIGTERM may have been sent to core alone, so core passes it on and
+	// keeps waiting, the way repo clone does for git (internal/repoaddon/clone.go);
+	// a SIGTERM sent to the whole job therefore reaches the add-on twice, which is
+	// harmless for a request to end. SIGHUP is caught for the same reason: on a
+	// hangup the kernel sends it to the whole foreground group, and a SIGHUP sent
+	// to core alone must still reach the add-on. Core outlives any of the four
+	// only as long as the add-on does, and never longer than addonKillGrace: the
+	// first one starts that bound, after which core kills the add-on and reports
+	// 128 plus the first signal's number. A SIGINT or SIGQUIT sent to core alone
+	// (kill -INT, a supervisor's stop button) cannot be told from the terminal's
+	// copy, since core and the add-on share a process group, so it is not passed
+	// on; the add-on is then ended by the kill at the bound (status 130 or 131)
+	// rather than by the signal. The ignored disposition is never used: it
+	// survives exec and the add-on would inherit it.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, catchSignals(signal.Ignored)...)
 	if err := child.Start(); err != nil {
@@ -232,8 +235,8 @@ func catchSignals(ignored func(os.Signal) bool) []os.Signal {
 	return out
 }
 
-// addonKillGrace is how long core run waits, after passing on the first SIGTERM
-// or SIGHUP, for its add-on to finish before it sends SIGKILL. It is long enough
+// addonKillGrace is how long core run waits, after the first SIGTERM, SIGHUP,
+// SIGINT or SIGQUIT, for its add-on to finish before it sends SIGKILL. It is long enough
 // for an add-on to restore the terminal and short enough that an add-on that
 // ignores the request cannot hold the shell. A variable so the package tests can
 // shorten it.
@@ -241,10 +244,10 @@ var addonKillGrace = 10 * time.Second
 
 // waitAddon waits for the started add-on and returns its exit status: 128+signo
 // for a death by signal. SIGTERM and SIGHUP are passed on to the add-on and the
-// wait goes on; SIGINT and SIGQUIT are discarded (the terminal already delivered
-// them to the add-on, and they neither start nor stop the grace). The first
-// SIGTERM or SIGHUP passed on starts a timer of addonKillGrace; a later one is
-// still passed on but never restarts or extends it. When the timer fires the
+// wait goes on; SIGINT and SIGQUIT are not passed on (the terminal already
+// delivered them to the add-on). The first of the four starts a timer of
+// addonKillGrace, so an add-on that ignores or hangs on its signal cannot hold
+// the shell; a later one never restarts or extends it. When the timer fires the
 // add-on is sent SIGKILL and core reports 128 plus the first signal's number. A
 // wait error that is not an exit status is returned with status 0.
 func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, error) {
@@ -252,9 +255,9 @@ func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, error) {
 	go func() { done <- child.Wait() }()
 	var (
 		waitErr error
-		first   syscall.Signal // the first signal passed on; 0 until then
+		first   syscall.Signal // the first signal received; 0 until then
 		timer   *time.Timer
-		killC   <-chan time.Time // nil (never ready) until the first signal is passed on
+		killC   <-chan time.Time // nil (never ready) until the first signal arrives
 		killed  bool             // core sent SIGKILL
 	)
 	defer func() {
@@ -268,10 +271,9 @@ loop:
 		case waitErr = <-done:
 			break loop
 		case s := <-sigs:
-			if s != syscall.SIGTERM && s != syscall.SIGHUP {
-				continue
+			if s == syscall.SIGTERM || s == syscall.SIGHUP {
+				_ = child.Process.Signal(s) // the add-on may already be gone
 			}
-			_ = child.Process.Signal(s) // the add-on may already be gone
 			if first == 0 {
 				first = s.(syscall.Signal)
 				timer = time.NewTimer(addonKillGrace)

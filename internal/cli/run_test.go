@@ -130,10 +130,10 @@ func TestCatchSignalsKeepsInheritedIgnore(t *testing.T) {
 }
 
 // TestWaitAddonKillGrace pins the bound on core's wait (addonKillGrace shortened
-// to 2 s): the first SIGTERM or SIGHUP passed on starts it, a repeat neither
-// restarts nor extends it, Ctrl-C and Ctrl-\ neither start nor stop it, an
-// add-on that exits within it keeps its own status. Not parallel: it changes a
-// package variable.
+// to 2 s): the first SIGTERM, SIGHUP, SIGINT or SIGQUIT starts it, a repeat
+// neither restarts nor extends it, an add-on that exits within it keeps its own
+// status (Ctrl-C on a well-behaved add-on is its 130, not a kill). Not
+// parallel: it changes a package variable.
 func TestWaitAddonKillGrace(t *testing.T) {
 	old := addonKillGrace
 	addonKillGrace = 2 * time.Second
@@ -154,6 +154,7 @@ func TestWaitAddonKillGrace(t *testing.T) {
 		max     time.Duration // and before this
 		termLog int           // "TERM" lines expected
 		intLog  int           // "INT" lines expected
+		quitLog int           // "QUIT" lines expected
 	}{
 		{
 			name:  "term-ignored",
@@ -179,6 +180,35 @@ func TestWaitAddonKillGrace(t *testing.T) {
 			traps: "trap 'echo TERM >> \"$log\"' TERM\ntrap 'echo INT >> \"$log\"; exit 130' INT\n",
 			steps: []step{{0, syscall.SIGTERM, false}, {300 * time.Millisecond, syscall.SIGINT, true}},
 			want:  130, max: 2 * time.Second, termLog: 1, intLog: 1,
+		},
+		{
+			// WR-01: the terminal's Ctrl-C reached the add-on, which ignores it; core
+			// must not hold the shell for ever. The first signal is SIGINT: 130.
+			name:  "int-ignored",
+			traps: "trap 'echo INT >> \"$log\"' INT\n",
+			steps: []step{{0, syscall.SIGINT, true}, {800 * time.Millisecond, syscall.SIGINT, true}},
+			want:  130, min: 2 * time.Second, max: 3400 * time.Millisecond, intLog: 2,
+		},
+		{
+			name:  "quit-ignored",
+			traps: "trap 'echo QUIT >> \"$log\"' QUIT\n",
+			steps: []step{{0, syscall.SIGQUIT, true}},
+			want:  131, min: 2 * time.Second, max: 3400 * time.Millisecond, quitLog: 1,
+		},
+		{
+			// The grace is once only: a later signal of another kind does not extend
+			// it and the status names the first one.
+			name:  "int-then-term-ignored",
+			traps: "trap 'echo INT >> \"$log\"' INT\ntrap 'echo TERM >> \"$log\"' TERM\n",
+			steps: []step{{0, syscall.SIGINT, true}, {1200 * time.Millisecond, syscall.SIGTERM, false}},
+			want:  130, min: 2 * time.Second, max: 3400 * time.Millisecond, intLog: 1, termLog: 1,
+		},
+		{
+			// The normal Ctrl-C: the add-on ends by itself with its own 130.
+			name:  "ctrl-c-add-on-exits",
+			traps: "trap 'echo INT >> \"$log\"; exit 130' INT\n",
+			steps: []step{{0, syscall.SIGINT, true}},
+			want:  130, max: 2 * time.Second, intLog: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -239,6 +269,9 @@ func TestWaitAddonKillGrace(t *testing.T) {
 			}
 			if n := strings.Count(string(logged), "INT\n"); n != tc.intLog {
 				t.Fatalf("log %q holds INT %d times, want %d", logged, n, tc.intLog)
+			}
+			if n := strings.Count(string(logged), "QUIT\n"); n != tc.quitLog {
+				t.Fatalf("log %q holds QUIT %d times, want %d", logged, n, tc.quitLog)
 			}
 		})
 	}
