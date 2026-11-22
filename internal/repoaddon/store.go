@@ -258,6 +258,18 @@ func validateProfile(p Profile) error {
 	if err := ValidateDir(p.Dir); err != nil {
 		return err
 	}
+	// The same checks the form and the editor run, so the flag paths cannot store
+	// what they would refuse (WR-05).
+	for _, f := range []struct{ name, value string }{
+		{"project", p.Project}, {"version", p.Version}, {"remote", p.Remote}, {"ref", p.Ref},
+	} {
+		if err := noControl(f.value); err != nil {
+			return fmt.Errorf("%s %s", f.name, err)
+		}
+	}
+	if strings.TrimSpace(p.Project) == "" {
+		return errors.New("project is required")
+	}
 	if p.Alias != "" {
 		if err := ValidateAlias(p.Alias); err != nil {
 			return err

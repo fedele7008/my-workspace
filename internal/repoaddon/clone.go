@@ -58,7 +58,7 @@ func (a *App) clone(args []string) int {
 		return 2
 	}
 	url, ref := fs.Arg(0), fs.Arg(1)
-	if code := a.checkCloneArgs(url, ref, *alias, *dirFlag); code != 0 {
+	if code := a.checkCloneArgs(url, ref, *alias, *dirFlag, *project, *version); code != 0 {
 		return code
 	}
 
@@ -275,7 +275,7 @@ func (a *App) clone(args []string) int {
 // checkCloneArgs rejects arguments that must never reach git or the file system
 // (T-02-19, T-02-20): an option-looking url or ref, control characters, a bad
 // alias, a --dir that is not one visible path component.
-func (a *App) checkCloneArgs(url, ref, alias, dir string) int {
+func (a *App) checkCloneArgs(url, ref, alias, dir, project, version string) int {
 	bad := func(format string, args ...any) int {
 		a.errf("repo clone: "+format+"\n", args...)
 		return 2
@@ -293,6 +293,12 @@ func (a *App) checkCloneArgs(url, ref, alias, dir string) int {
 	if alias != "" {
 		if err := ValidateAlias(alias); err != nil {
 			return bad("%v", err)
+		}
+	}
+	// --project and --version end up in the directory name and in repo.yaml.
+	for _, v := range []struct{ name, val string }{{"--project", project}, {"--version", version}} {
+		if err := noControl(v.val); err != nil {
+			return bad("%s %v", v.name, err)
 		}
 	}
 	if dir != "" {

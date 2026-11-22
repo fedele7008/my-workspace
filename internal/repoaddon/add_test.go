@@ -321,3 +321,45 @@ func TestAddEditorFlag(t *testing.T) {
 		t.Errorf("registered %+v", ps)
 	}
 }
+
+// WR-05: the flag paths refuse what the form and the editor refuse.
+func TestFlagPathsRejectControlCharacters(t *testing.T) {
+	a, _, errb, file := manageApp(t, "", "r1")
+	dir := filepath.Join(a.Home, "r1")
+	for name, args := range map[string][]string{
+		"project": {"--path", dir, "--project", "p\nq", "--remote", "r", "--ref", "main"},
+		"version": {"--path", dir, "--project", "p", "--version", "1\x1b[31m", "--remote", "r", "--ref", "main"},
+		"remote":  {"--path", dir, "--project", "p", "--remote", "r\x07", "--ref", "main"},
+		"ref":     {"--path", dir, "--project", "p", "--remote", "r", "--ref", "ma\x1bin"},
+	} {
+		errb.Reset()
+		if code := a.add(args); code == 0 {
+			t.Errorf("add with a control character in %s: rc = 0, want a refusal (stderr %q)", name, errb.String())
+		}
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a refused add must not create repo.yaml")
+	}
+
+	if code := a.add([]string{"--path", dir, "--project", "p", "--remote", "r", "--ref", "main", "--ref-type", "branch"}); code != 0 {
+		t.Fatalf("valid add rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := runEdit(a, []string{"p", "--project", "q\nr"}); code == 0 {
+		t.Errorf("edit --project with a newline: rc = 0, stderr %q", errb.String())
+	}
+}
+
+func TestCloneRejectsControlInProjectAndVersion(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "")
+	for _, flag := range []string{"--project", "--version"} {
+		errb.Reset()
+		code := a.clone([]string{"https://h.example/t/p.git", "main", flag, "a\x1b[31mb", "--parent", filepath.Join(a.Home, "work")})
+		if code != 2 || !strings.Contains(errb.String(), "control characters") {
+			t.Errorf("%s: rc = %d, stderr %q, want exit 2 naming control characters", flag, code, errb.String())
+		}
+		if _, err := os.Stat(filepath.Join(a.Home, "work")); err == nil {
+			t.Errorf("%s: a refused clone must create nothing", flag)
+		}
+	}
+}

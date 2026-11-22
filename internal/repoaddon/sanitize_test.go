@@ -88,7 +88,12 @@ func TestCloneAliasCollisionHasNoControlBytes(t *testing.T) {
 }
 
 func TestScanPasswordWarningHasNoControlBytes(t *testing.T) {
-	a, _, errs, _ := scanApp(t, branchFacts("https://u:hunter2@h/t/p.git"), "x\x1b[31mred", "y\x07bell")
+	// The ref is fixed: a ref with a control byte is refused as a profile (WR-05),
+	// and this test is about the directory names in the password warning.
+	facts := func(dir string) (Checkout, error) {
+		return Checkout{Path: dir, Remote: "https://u:hunter2@h/t/p.git", Ref: "main", RefType: "branch"}, nil
+	}
+	a, _, errs, _ := scanApp(t, facts, "x\x1b[31mred", "y\x07bell")
 	if code := runScan(a, []string{filepath.Join(a.Home, "work"), "--yes"}); code != 0 {
 		t.Fatalf("rc = %d, stderr %q", code, errs())
 	}
