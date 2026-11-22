@@ -152,6 +152,21 @@ func TestQueryHandler(t *testing.T) {
 			t.Errorf("got %+v profile %+v, want found %+v subpath src", r, r.Profile, want)
 		}
 	})
+	t.Run("the remote's password never leaves the add-on (WR-02)", func(t *testing.T) {
+		secret := filepath.Join(home, "secret.yaml")
+		y := "schema: 1\nprofiles:\n  - alias: sec\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"7.2\"\n    remote: https://u:hunter2@h/x.git\n    ref: main\n    ref_type: branch\n"
+		if err := os.WriteFile(secret, []byte(y), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Query(addonsdk.Context{AddonConfig: secret}, protocol.CapRepoResolve, json.RawMessage(`{"path":"`+filepath.Join(home, "work/prod-7.2")+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(got)
+		if strings.Contains(string(b), "hunter2") || !strings.Contains(string(b), "https://u:***@h/x.git") {
+			t.Errorf("answer = %s, want the remote with its password redacted", b)
+		}
+	})
 	t.Run("a path inside nothing is not found, not an error", func(t *testing.T) {
 		got, err := ask(protocol.CapRepoResolve, `{"path":"`+filepath.Join(home, "elsewhere")+`"}`)
 		if err != nil {

@@ -21,7 +21,8 @@ type RepoResolveRequest struct {
 }
 
 // RepoProfile is the repo add-on's description of one registered checkout.
-// Path is absolute; Parent is as stored in repo.yaml.
+// Path is absolute; Parent is as stored in repo.yaml. Remote has any password
+// (or token) in its userinfo replaced by "***": a consumer never gets a credential.
 type RepoProfile struct {
 	Alias   string `json:"alias,omitempty"`
 	Project string `json:"project,omitempty"`

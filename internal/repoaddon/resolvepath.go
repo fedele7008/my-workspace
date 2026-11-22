@@ -50,7 +50,7 @@ func Query(ctx addonsdk.Context, capability string, req json.RawMessage) (any, e
 			Parent:  p.Parent,
 			Dir:     p.Dir,
 			Path:    p.Path(a.Home),
-			Remote:  p.Remote,
+			Remote:  RedactURL(p.Remote), // the answer goes to other add-ons: never the password (WR-02)
 			Ref:     p.Ref,
 			RefType: p.RefType,
 		},
