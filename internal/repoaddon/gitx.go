@@ -42,6 +42,37 @@ func LsRemoteType(url, ref string) (string, error) {
 	return typeFromLsRemote(out.String(), ref)
 }
 
+// AbsLocalRemote returns the absolute form of a remote that is a local path,
+// and url unchanged for anything else. ls-remote runs in the caller's directory
+// but the clone runs in the work folder, so a relative path such as "../mirror"
+// would be valid for the first and not for the second (WR-01). A remote with
+// "://" or an scp-like "host:path" form is never a local path; anything else
+// counts only when it exists, so a typo still reaches git's own error.
+func AbsLocalRemote(url string) string {
+	if strings.Contains(url, "://") || scpLike(url) {
+		return url
+	}
+	abs, err := filepath.Abs(url)
+	if err != nil {
+		return url
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return url
+	}
+	return abs
+}
+
+// scpLike reports git's scp-style "[user@]host:path" form: a colon before any
+// slash. A leading "./" or "/" therefore always means a local path.
+func scpLike(url string) bool {
+	colon := strings.Index(url, ":")
+	if colon < 0 {
+		return false
+	}
+	slash := strings.Index(url, "/")
+	return slash < 0 || colon < slash
+}
+
 // typeFromLsRemote parses `<sha>\t<fullref>` lines.
 func typeFromLsRemote(out, ref string) (string, error) {
 	head, tag := "refs/heads/"+ref, "refs/tags/"+ref

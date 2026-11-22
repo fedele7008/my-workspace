@@ -2,6 +2,8 @@ package repoaddon
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -26,6 +28,32 @@ func TestTypeFromLsRemote(t *testing.T) {
 		got, err := typeFromLsRemote(c.out, c.ref)
 		if got != c.want || !errors.Is(err, c.err) {
 			t.Errorf("%s: typeFromLsRemote = %q, %v; want %q, %v", c.name, got, err, c.want, c.err)
+		}
+	}
+}
+
+// TestAbsLocalRemote: a relative local path is made absolute so the clone, which
+// runs in another directory than ls-remote, can still find it (WR-01).
+func TestAbsLocalRemote(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, in := range []string{"src", "./src", "../" + filepath.Base(dir) + "/src"} {
+		got := AbsLocalRemote(in)
+		if !filepath.IsAbs(got) || filepath.Base(got) != "src" {
+			t.Errorf("AbsLocalRemote(%q) = %q, want an absolute path to src", in, got)
+		}
+		if _, err := os.Stat(got); err != nil {
+			t.Errorf("AbsLocalRemote(%q) = %q does not exist: %v", in, got, err)
+		}
+	}
+	for _, in := range []string{
+		"https://host/x.git", "ssh://git@host/x", "git@host:org/x.git", "host:x", "missing", "./missing",
+	} {
+		if got := AbsLocalRemote(in); got != in {
+			t.Errorf("AbsLocalRemote(%q) = %q, want it unchanged", in, got)
 		}
 	}
 }

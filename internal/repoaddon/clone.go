@@ -62,6 +62,10 @@ func (a *App) clone(args []string) int {
 		return code
 	}
 
+	// ls-remote and clone run in different directories: make a local path
+	// absolute once, before both git calls and before it is stored (WR-01).
+	url = AbsLocalRemote(url)
+
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
 		fmt.Fprintf(a.Stderr, "repo: %s\n", w)

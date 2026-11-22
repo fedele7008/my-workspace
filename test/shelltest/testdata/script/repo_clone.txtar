@@ -33,6 +33,14 @@ stderr 'cloned dup \(branch\)'
 grep '^dup$' home/work/prod-dup/BRANCH
 grep 'dir: prod-dup\n(    [^\n]+\n)*    ref_type: branch' xdg/config/my-workspace/repo.yaml
 
+# A relative local remote works: ls-remote and clone run in different directories,
+# so it is made absolute first, and the stored remote is the absolute path.
+env MW_DIRECTIVE_FILE=$WORK/df3b
+exec my-workspace run repo repo -- clone remotes/prod.git dup --project relp --dir relp-dup --no-cd
+stderr 'cloned dup \(branch\)'
+grep '^dup$' home/work/relp-dup/BRANCH
+grep 'remote: /.*/remotes/prod\.git' xdg/config/my-workspace/repo.yaml
+
 # No version in the ref: the ref's slug fills the template; the cd goes to the clone.
 env MW_DIRECTIVE_FILE=$WORK/df4
 exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main
@@ -138,6 +146,7 @@ exists home/work/prod-7.10/BRANCH
 -- df1 --
 -- df2 --
 -- df3 --
+-- df3b --
 -- df4 --
 -- df5 --
 -- df6 --
