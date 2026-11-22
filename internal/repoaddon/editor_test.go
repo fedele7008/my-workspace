@@ -171,3 +171,36 @@ func TestEditProfileMasksPassword(t *testing.T) {
 		t.Errorf("keeping the masked remote lost the secret: changed %v, remote %q", changed, got.Remote)
 	}
 }
+
+// IN-05: an editor setting is split on whitespace, except that a setting naming
+// one executable whose path contains a space is that one program.
+func TestEditorArgv(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "My Editor")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spaced := filepath.Join(dir, "ed")
+	if err := os.WriteFile(spaced, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := editorArgv(spaced); len(got) != 1 || got[0] != spaced {
+		t.Errorf("editorArgv(%q) = %q, want the whole path as one program", spaced, got)
+	}
+	for in, want := range map[string]string{
+		"vim -f":                    "vim|-f",
+		"  code --wait  ":           "code|--wait",
+		"/nope/My Editor/ed --wait": "/nope/My|Editor/ed|--wait",
+		"/no such/ed":               "/no|such/ed",
+		"":                          "",
+		spaced + " --wait":          strings.ReplaceAll(spaced+" --wait", " ", "|"),
+		"emacsclient -c -a ''":      "emacsclient|-c|-a|''",
+	} {
+		if got := strings.Join(editorArgv(in), "|"); got != want {
+			t.Errorf("editorArgv(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// End to end: the spaced program really runs.
+	if _, changed, err := editProfile(fullProfile(), editorEnv(map[string]string{"VISUAL": spaced}), nil); err != nil || changed {
+		t.Errorf("editProfile with a spaced editor path: changed %v, err %v", changed, err)
+	}
+}

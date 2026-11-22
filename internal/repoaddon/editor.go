@@ -46,9 +46,25 @@ func (e *rejectedError) Unwrap() error { return e.err }
 // ran.
 var errEditorInterrupted = errors.New("interrupted")
 
+// editorArgv splits an editor setting into the program and its arguments on
+// whitespace, no shell, no quoting. One case is tried first (IN-05): a setting
+// that contains a slash and whitespace and names an executable file as a whole,
+// such as VISUAL="/opt/My Editor/ed", is one program with no arguments. A setting
+// with arguments in a directory with a space cannot be expressed: wrap it in a
+// script.
+func editorArgv(editor string) []string {
+	whole := strings.TrimSpace(editor)
+	if strings.ContainsAny(whole, " \t") && strings.Contains(whole, "/") {
+		if p, err := exec.LookPath(whole); err == nil {
+			return []string{p}
+		}
+	}
+	return strings.Fields(editor)
+}
+
 // editProfile lets the user edit p as a YAML entry in $VISUAL (else $EDITOR)
 // and returns the validated result and whether it differs from p. The editor
-// value is split on whitespace and run directly, never through a shell, with the
+// value is split on whitespace (see editorArgv) and run directly, never through a shell, with the
 // file as its last argument and tty (or this process's own streams when tty is
 // nil) as its terminal. The file is 0600 in a private 0700 directory that is
 // removed on every path (T-02-35, T-02-36, T-02-37). Nothing here writes
@@ -58,7 +74,7 @@ func editProfile(p Profile, getenv func(string) string, tty *os.File) (Profile, 
 	if strings.TrimSpace(editor) == "" {
 		editor = getenv("EDITOR")
 	}
-	argv := strings.Fields(editor)
+	argv := editorArgv(editor)
 	if len(argv) == 0 {
 		return p, false, errNoEditor
 	}

@@ -36,7 +36,7 @@ func (a *App) add(args []string) int {
 	remote := fs.String("remote", "", "remote URL")
 	ref := fs.String("ref", "", "branch, tag or commit the clone tracks")
 	refType := fs.String("ref-type", "", "branch, tag or commit")
-	useEditor := fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR")
+	useEditor := fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR (split on whitespace, no quoting; a path with a space works only without arguments)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printUsage(a.Stdout)

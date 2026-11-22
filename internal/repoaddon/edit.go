@@ -45,7 +45,7 @@ func newEditFlags(a *App) *editFlags {
 		ref:     fs.String("ref", "", "branch, tag or commit the clone tracks"),
 		refType: fs.String("ref-type", "", "branch, tag or commit"),
 		pathArg: fs.String("path", "", "re-point the profile to another existing clone"),
-		editor:  fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR"),
+		editor:  fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR (split on whitespace, no quoting; a path with a space works only without arguments)"),
 	}
 }
 
