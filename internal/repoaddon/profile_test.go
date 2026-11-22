@@ -2,6 +2,7 @@ package repoaddon
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,10 +32,31 @@ func TestAliasRules(t *testing.T) {
 	}
 }
 
+// TestReservedAliasesListed: every name a subcommand answers to is reserved, so a
+// newly registered subcommand cannot be added without reserving its word. The
+// only reserved words that are not subcommands are help (handled by run) and
+// path (reserved although no `repo path` subcommand exists); anything else is a
+// stale entry.
 func TestReservedAliasesListed(t *testing.T) {
-	want := "clone add register scan ls list edit rm remove path help"
-	if got := strings.Join(ReservedAliases, " "); got != want {
-		t.Errorf("ReservedAliases = %q, want %q", got, want)
+	names := map[string]bool{}
+	for _, sc := range subcommands {
+		for _, n := range sc.names {
+			names[n] = true
+			if !slices.Contains(ReservedAliases, n) {
+				t.Errorf("subcommand name %q is not in ReservedAliases", n)
+			}
+		}
+	}
+	notSubcommands := map[string]bool{"help": true, "path": true}
+	for _, r := range ReservedAliases {
+		if !names[r] && !notSubcommands[r] {
+			t.Errorf("ReservedAliases has %q, which is neither a subcommand nor a known extra word", r)
+		}
+	}
+	for _, sc := range []string{"help", "path"} {
+		if !slices.Contains(ReservedAliases, sc) {
+			t.Errorf("%q must stay reserved", sc)
+		}
 	}
 }
 

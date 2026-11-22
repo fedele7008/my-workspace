@@ -16,7 +16,7 @@ import (
 // it draws the prefilled values on the terminal, Enter through every field
 // submits them, and Esc on another run cancels.
 func TestFormFullScreen(t *testing.T) {
-	run := func(t *testing.T, keys func(master *os.File, drawn func(string) bool)) (Profile, error) {
+	run := func(t *testing.T, keys func(master *os.File, drawn func(string) bool, press func(key string) bool)) (Profile, error) {
 		t.Helper()
 		master, slave, err := pty.Open()
 		if err != nil {
@@ -64,7 +64,23 @@ func TestFormFullScreen(t *testing.T) {
 				}
 			}
 		}
-		keys(master, drawn)
+		// press sends one key and waits until the form has answered it with new
+		// output, so a key is never sent before the form read the previous one
+		// (no fixed sleeps; false means the form did not redraw within 5 s).
+		press := func(key string) bool {
+			before := len(screen())
+			_, _ = io.WriteString(master, key)
+			deadline := time.After(5 * time.Second)
+			for len(screen()) <= before {
+				select {
+				case <-got:
+				case <-deadline:
+					return false
+				}
+			}
+			return true
+		}
+		keys(master, drawn, press)
 		select {
 		case err := <-done:
 			return p, err
@@ -75,13 +91,16 @@ func TestFormFullScreen(t *testing.T) {
 	}
 
 	t.Run("enter keeps the prefilled values", func(t *testing.T) {
-		p, err := run(t, func(m *os.File, drawn func(string) bool) {
+		p, err := run(t, func(m *os.File, drawn func(string) bool, press func(string) bool) {
 			if !drawn("release/7.2") {
 				t.Error("the prefilled ref was never drawn on the terminal")
 			}
-			for range allFields {
-				_, _ = io.WriteString(m, "\r")
-				time.Sleep(50 * time.Millisecond)
+			for i := range allFields {
+				// The last Enter submits and closes the form: it may leave no
+				// further output to wait for.
+				if !press("\r") && i < len(allFields)-1 {
+					t.Errorf("the form did not react to Enter on field %d", i+1)
+				}
 			}
 		})
 		if err != nil {
@@ -92,9 +111,13 @@ func TestFormFullScreen(t *testing.T) {
 		}
 	})
 	t.Run("esc cancels", func(t *testing.T) {
-		_, err := run(t, func(m *os.File, drawn func(string) bool) {
+		_, err := run(t, func(m *os.File, drawn func(string) bool, press func(string) bool) {
 			drawn("release/7.2")
-			time.Sleep(100 * time.Millisecond)
+			// Tab moves to the next field: once the form has redrawn for it, it is
+			// certainly reading keys, and Esc cannot be lost.
+			if !press("\t") {
+				t.Error("the form did not react to Tab")
+			}
 			_, _ = io.WriteString(m, "\x1b")
 		})
 		if !errors.Is(err, ErrFormCancelled) {
