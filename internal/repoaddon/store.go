@@ -162,6 +162,7 @@ func (st *state) entries() (es []entry, warns []string) {
 		}
 		e.p.Line = item.Line
 		bad := false
+		seen := map[string]bool{}
 		for j := 0; j+1 < len(item.Content); j += 2 {
 			k, v := item.Content[j], item.Content[j+1]
 			known := false
@@ -174,6 +175,15 @@ func (st *state) entries() (es []entry, warns []string) {
 				warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d].%s: unknown key, kept", k.Line, i, k.Value))
 				continue
 			}
+			// Load keeps the last of two equal keys but the node editor finds the
+			// first, so an edit would report success and change nothing (WR-08):
+			// refuse the entry, as config.yaml refuses duplicate keys.
+			if seen[k.Value] {
+				warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d].%s: duplicate key, entry ignored", k.Line, i, k.Value))
+				bad = true
+				continue
+			}
+			seen[k.Value] = true
 			text, ok := scalarOf(v)
 			if !ok {
 				warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d].%s: not a plain value, entry ignored", k.Line, i, k.Value))

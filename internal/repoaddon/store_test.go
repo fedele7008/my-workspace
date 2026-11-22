@@ -418,3 +418,25 @@ func TestStoreLoadWarnings(t *testing.T) {
 	}
 	wantAll(t, "after Add", fileText(t, file), []string{"alias: nodir", "just a string", "extra: 1", "alias: p72"})
 }
+
+// WR-08: an entry with two equal keys is refused on load, so Load and the node
+// editor can never disagree about which `dir` is the real one. The entry stays in
+// the file untouched.
+func TestStoreDuplicateKeysInEntry(t *testing.T) {
+	content := "schema: 1\nprofiles:\n" +
+		"  - alias: dup\n    parent: ~/w\n    dir: a\n    dir: b\n    project: p\n" +
+		"  - alias: ok\n    parent: ~/w\n    dir: ok\n    project: p\n"
+	s, file := newStore(t, content)
+	ps, warns, err := s.Load()
+	if err != nil || len(ps) != 1 || ps[0].Alias != "ok" {
+		t.Fatalf("Load = %+v, %v, want only the entry without duplicate keys", ps, err)
+	}
+	wantAll(t, "warnings", strings.Join(warns, "\n"), []string{"profiles[0].dir: duplicate key, entry ignored"})
+	if _, err := s.Update(func(p Profile) bool { return p.Alias == "dup" }, func(p *Profile) error { p.Project = "q"; return nil }); err == nil {
+		t.Error("Update must not find an entry that Load ignores")
+	}
+	if _, err := s.Add([]Profile{newProfile("p72", "prod-7.2")}, AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, "after Add", fileText(t, file), []string{"alias: dup", "dir: a", "dir: b", "alias: p72"})
+}
