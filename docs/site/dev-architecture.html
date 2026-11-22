@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="dev-architecture.html" aria-current="page">Architecture</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Architecture</h1>
+<p>my-workspace is one small core binary plus separate add-on executables. A child process cannot change its parent shell, so the shell functions the core generates apply the result themselves, in the live shell.</p>
+<p>The round trip is: a generated function calls the core, the core calls an add-on, the add-on answers with typed directives, and the core validates and renders them for the user's shell.</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#components">Components</a></li>
+<li><a href="#shell-start">Shell start</a></li>
+<li><a href="#running-a-command">Running a command</a></li>
+<li><a href="#capability-queries">Capability queries</a></li>
+<li><a href="#the-picker">The picker</a></li>
+<li><a href="#state-and-cache-files">State and cache files</a></li>
+<li><a href="#safety-principles">Safety principles</a></li>
+</ul>
+</nav>
+<p>This page describes the design as it is shipped through Phase 2: the core and the repo add-on. Source paths are named so you can read the code next to the text.</p>
+<h2 id="components"><a class="anchor" href="#components">Components</a></h2>
+<h3 id="the-core-binary"><a class="anchor" href="#the-core-binary">The core binary</a></h3>
+<p><code>my-workspace</code> (entry point <code>cmd/my-workspace</code>, command tree in <code>internal/cli</code>) is a static Go binary. Its public commands are <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code> and cobra's <code>completion</code>. Three hidden commands are called by generated functions and add-ons, never typed by hand: <code>run</code>, <code>query</code> and <code>pick</code>.</p>
+<p>The core loads configuration, finds and handshakes add-ons, generates the init script, validates directives, brokers capability queries between add-ons and draws the picker. It does not change shell state itself.</p>
+<h3 id="add-on-executables"><a class="anchor" href="#add-on-executables">Add-on executables</a></h3>
+<p>An add-on is any executable named <code>my-workspace-NAME</code> that speaks protocol 1. It is found in the add-on directory first and then on <code>PATH</code>, and it runs only when <code>config.yaml</code> enables it. Two ship in this repository: <code>my-workspace-repo</code> (the repo profiles add-on) and <code>my-workspace-example</code> (a bookmark jumper that doubles as the protocol conformance fixture).</p>
+<p>Add-ons never write shell code. They append typed JSON directives (<code>cd</code>, <code>export</code>, <code>unset</code>, <code>path_prepend</code>, <code>path_remove</code>) and the core renders them. That keeps shell quoting in one audited place and keeps add-on authors shell-agnostic.</p>
+<h3 id="the-generated-shell-functions"><a class="anchor" href="#the-generated-shell-functions">The generated shell functions</a></h3>
+<p><code>eval "$(my-workspace init bash)"</code> (or <code>zsh</code>, or <code>my-workspace init fish | source</code> for fish) defines one entry function named by <code>core.entry_name</code> (default <code>mw</code>) and one function per add-on command, each under the name the user chose. The entry function only forwards to the core, so <code>mw addons</code> and <code>mw version</code> work. The add-on functions are rendered from the per-shell templates in <code>internal/dialect/templates</code> and carry the absolute path of the core binary.</p>
+<h2 id="shell-start"><a class="anchor" href="#shell-start">Shell start</a></h2>
+<p><code>my-workspace init &lt;shell&gt;</code> runs on every new shell. It is built to never break the shell:</p>
+<ol>
+<li>It resolves the config, state, cache and add-on directories (<code>internal/paths</code>). <code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code> and <code>MW_ADDON_DIR</code> override the XDG defaults, and an empty value counts as unset.</li>
+<li>It reads <code>config.yaml</code> through a guard that follows symlinks but requires a regular file owned by the current user and at most 1 MiB. A missing, empty or comment-only file means the built-in defaults.</li>
+<li>If the file does not parse, has a duplicate key, a wrong type, a bad duration or a newer schema, init replays the last good init script saved in the cache, or registers the entry function alone when there is none.</li>
+<li>For each enabled add-on, in name order, it finds the executable and reads the manifest. The manifest comes from a cache keyed by path, size, modification time, inode and protocol, or from a <code>__manifest</code> handshake that runs in its own process group under the <code>core.addon_timeout</code> deadline (default 2 seconds) with stdin closed, stderr discarded and stdout capped at 64 KiB. If the manifest asks for it (<code>init.emit</code>), init also calls <code>__init --shell &lt;shell&gt;</code> under the same limits.</li>
+<li>It decides the function names. Every claim (the entry name and each add-on command) is collected, a name claimed twice is dropped for every claimant, and each remaining name must pass the charset rule, the reserved internal names, the shell's builtins and reserved words, and the words the generated code itself uses.</li>
+<li>It renders the entry function, one function per add-on command and any init directives. Init directives are validated in the init context, which rejects <code>cd</code> and <code>path_remove</code>.</li>
+<li>When <code>config.yaml</code> parsed and every enabled add-on loaded, it saves the script as the last good snapshot for that shell.</li>
+</ol>
+<p>Every problem becomes one warning line on stderr, with control characters removed, and stdout carries only the script. <code>MW_DISABLE</code> set to anything other than empty or <code>0</code> makes init print nothing at all. A panic while generating is recovered into the entry function alone plus one line naming the internal error.</p>
+<h2 id="running-a-command"><a class="anchor" href="#running-a-command">Running a command</a></h2>
+<p>When the user types an add-on command, the generated function does this:</p>
+<ol>
+<li>It creates a temporary file with <code>mktemp</code> in <code>$XDG_RUNTIME_DIR</code>, <code>$TMPDIR</code> or <code>/tmp</code> (the first writable one) and gives up with a message when that fails.</li>
+<li>It runs <code>my-workspace run &lt;addon&gt; &lt;command-id&gt; -- args</code> with <code>MW_DIRECTIVE_FILE</code> pointing at that file and <code>MW_SHELL</code> naming the shell.</li>
+<li><code>run</code> loads the config (falling back to the last good config when the file is broken), checks that the add-on is enabled, finds the executable, and creates its own private directive file for the add-on in the same directory.</li>
+<li>It starts the add-on with the user's terminal attached, the whole environment minus <code>MW_DIRECTIVE_FILE</code>, and the <code>MW_*</code> protocol variables. There is deliberately no timeout, because the user is present and Ctrl-C must reach the add-on.</li>
+<li>The add-on appends one JSON directive per line to the file named by <code>MW_DIRECTIVES</code>.</li>
+<li>After the add-on exits, <code>run</code> parses that file (at most 1 MiB and 1000 lines, unknown fields rejected), validates the whole batch, renders it for the shell and writes the text into the function's temporary file. The shell file must be a regular file owned by the caller and still empty, and it is opened without following symlinks.</li>
+<li>The function sources that file if it is not empty, removes it, and returns the status.</li>
+</ol>
+<p>Validation is all or nothing: one bad directive rejects the batch and nothing is applied. The add-on's own non-zero exit code always wins. Otherwise <code>run</code> exits 65 when directives were rejected, 70 when the directive file could not be written, 78 when the config is unusable and 127 when the add-on is not enabled or not found.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Exit code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>the add-on's own</td>
+<td>Always wins when non-zero.</td>
+</tr>
+<tr>
+<td><code>65</code></td>
+<td>The add-on exited 0 but its directives were rejected.</td>
+</tr>
+<tr>
+<td><code>70</code></td>
+<td>The directive channel or the shell's file could not be written.</td>
+</tr>
+<tr>
+<td><code>78</code></td>
+<td><code>config.yaml</code> is unusable and no last good config exists.</td>
+</tr>
+<tr>
+<td><code>127</code></td>
+<td>The add-on is not enabled or its executable was not found.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="capability-queries"><a class="anchor" href="#capability-queries">Capability queries</a></h2>
+<p>An add-on never reads or runs another add-on. It asks the core with <code>my-workspace query &lt;provider&gt;.&lt;capability&gt;</code> and a JSON request on stdin. The core checks that the provider is enabled and lists the capability in its manifest <code>provides</code>, then calls <code>__query &lt;capability&gt;</code> with the same limits as other protocol calls (the answer is capped at 64 KiB) and <code>MW_QUERY_DEPTH=1</code>. A query made while that variable is set is refused, so queries cannot chain. Exit codes are 2 for a usage problem, 69 when the provider failed, 78 for an unusable config and 127 when the provider is unavailable. The one capability today is <code>repo.resolve</code>, which maps an absolute path to the registered repo profile that contains it.</p>
+<h2 id="the-picker"><a class="anchor" href="#the-picker">The picker</a></h2>
+<p><code>my-workspace pick</code> reads a JSON request on stdin (at most 4 MiB, 10000 items, 8 columns) and draws a fuzzy picker on <code>/dev/tty</code>, never on stdout, because a shell function may be capturing stdout. The picker renders inline without the alternate screen and erases itself when it ends. The chosen item comes back as <code>{"id": "..."}</code> on stdout. Esc and Ctrl-C exit 130. When there is no controlling terminal the candidates that match the query are listed as plain columns on stderr and the exit code is 75. Every drawn string has control characters stripped first.</p>
+<h2 id="state-and-cache-files"><a class="anchor" href="#state-and-cache-files">State and cache files</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Directory</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.yaml</code></td>
+<td>config</td>
+<td>The core's configuration. <code>config init</code> creates a starter file and never overwrites an existing one.</td>
+</tr>
+<tr>
+<td><code>&lt;addon&gt;.yaml</code></td>
+<td>config</td>
+<td>An add-on's own data; its path is <code>MW_ADDON_CONFIG</code>. The repo add-on keeps <code>repo.yaml</code> here.</td>
+</tr>
+<tr>
+<td><code>.repo.yaml.lock</code></td>
+<td>config</td>
+<td>Lock file taken around every write of <code>repo.yaml</code>.</td>
+</tr>
+<tr>
+<td><code>repo/recent.json</code></td>
+<td>state</td>
+<td>When each repo profile was last used, for ordering (with its own <code>.recent.json.lock</code>).</td>
+</tr>
+<tr>
+<td><code>init-last-good-&lt;shell&gt;.json</code></td>
+<td>cache</td>
+<td>The last good init script and effective config for one shell.</td>
+</tr>
+<tr>
+<td><code>manifests/&lt;name&gt;.json</code></td>
+<td>cache</td>
+<td>The cached manifest or deterministic failure of one add-on executable.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Only regenerable data lives in the cache directory.</p>
+<h2 id="safety-principles"><a class="anchor" href="#safety-principles">Safety principles</a></h2>
+<ul>
+<li>Shell code is generated in one place (<code>internal/dialect</code>). Names and values reach a shell only through its quoting functions, and a user-chosen function name is checked again right before it is spliced into code.</li>
+<li>Add-ons are opt-in and are never executed unless enabled. Discovery only reads directory entries and file modes.</li>
+<li>The shell never breaks: configuration problems degrade to warnings, a last good replay or the entry function alone.</li>
+<li>stdout is the data channel and stderr is for humans. Init prints only the script on stdout, and add-on progress goes to stderr.</li>
+<li>Everything printed from files the user might have pasted from elsewhere is stripped of control characters, and credentials in remote URLs are shown redacted.</li>
+<li>Protocol calls are bounded in time, size and input. The interactive <code>run</code> is the one deliberate exception, bounded by its directive file caps instead.</li>
+<li>User files are read through guards: regular file, owned by the user, size capped. Writes are atomic or locked.</li>
+</ul>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+</footer>
+</div>
+</div>
+</body>
+</html>
