@@ -49,26 +49,42 @@
 <div class="content">
 <main id="main">
 <h1>Troubleshooting</h1>
-<p>When something goes wrong at shell start, you see one warning line at the top of a new terminal. Each entry here says what you see, why it happens and how to fix it.</p>
-<p>Every message quoted here is one the code really prints. The parts in capitals or angle brackets change.</p>
-<p>The fastest first step is to open a new terminal, read the warnings at the top, and run <code>mw addons</code> (or <code>my-workspace addons</code>). It shows every add-on the core can see, its state and whether its manifest could be read.</p>
+<p>This page helps you fix my-workspace when something doesn't work the way you expect. Each entry starts from what you see, explains why it happens, and tells you what to do.</p>
+<p>Every message quoted here is one the program really prints. Parts written in capitals, such as <code>NAME</code>, or in angle brackets change from case to case.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
-<li><a href="#functions-are-missing">Functions are missing</a></li>
-<li><a href="#startup-warnings">Startup warnings</a></li>
-<li><a href="#jumping-and-the-repo-add-on">Jumping and the repo add-on</a></li>
+<li><a href="#start-with-a-quick-check">Start with a quick check</a></li>
+<li><a href="#functions-are-missing">Your functions are missing</a></li>
+<li><a href="#startup-warnings">Warnings when a shell starts</a></li>
+<li><a href="#config-and-environment-warnings">Warnings about settings and the environment</a></li>
+<li><a href="#jumping-and-the-repo-add-on">Jumping to a repo</a></li>
+<li><a href="#ctrl-z-and-ctrl-c">Ctrl-Z and Ctrl-C</a></li>
+<li><a href="#repo-commands-and-repo-yaml">Cloning and repo.yaml</a></li>
 <li><a href="#getting-a-clean-shell">Getting a clean shell</a></li>
+<li><a href="#how-stop-signals-are-handled">How Ctrl-C and other stop signals are handled</a></li>
 </ul>
 </nav>
-<h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Functions are missing</a></h2>
-<h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function does not exist after I edited my rc file</a></h3>
-<p><strong>You see:</strong> a function such as <code>rj</code> is not found.</p>
-<p><strong>Why:</strong> the add-on is not enabled, its executable was not found, its manifest was rejected, or its function name was rejected.</p>
-<p><strong>Fix:</strong> open a <strong>new</strong> shell, because functions are defined at shell start. Read the warnings and run <code>mw addons</code>. The add-on must be <code>enabled: true</code> under <code>addons</code> in <code>config.yaml</code>. Its executable <code>my-workspace-NAME</code> must be executable and in the add-on directory or an absolute <code>PATH</code> directory.</p>
-<p>If <code>mw</code> itself is missing, the rc line did not run or <code>my-workspace</code> is not on <code>PATH</code> when your rc file runs. Check the line from <a href="install.html">Install</a> and that it comes after your <code>PATH</code> setup. With the core on <code>PATH</code>, <code>command -v my-workspace</code> finds it.</p>
+<h2 id="start-with-a-quick-check"><a class="anchor" href="#start-with-a-quick-check">Start with a quick check</a></h2>
+<p>Most problems announce themselves with a warning at the top of a new terminal. So before you search this page, open a new terminal, read any warnings, and list your add-ons:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw addons
+NAME  STATE    PATH                                                        STATUS
+repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+<figcaption>A healthy setup: the repo add-on is turned on and answered correctly.</figcaption>
+</figure>
+<p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, a short name for the <a href="glossary.html#core">core</a> program, so <code>my-workspace addons</code> prints the same table. It lists every <a href="glossary.html#add-on">add-on</a> the core can see. <code>enabled</code> means you turned it on, and <code>ok</code> means it loaded. Then find the warning or symptom below.</p>
+<h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Your functions are missing</a></h2>
+<p>Read this section when a command such as <code>rj</code> or <code>mw</code> doesn't exist in your shell. The <a href="glossary.html#shell-function">shell functions</a> of my-workspace are defined once, when a shell starts. So most fixes end with opening a new shell.</p>
+<h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function is not found after you edited your rc file</a></h3>
+<p><strong>You see:</strong> your shell says that a function such as <code>rj</code> is not found.</p>
+<p><strong>Why:</strong> functions appear only in shells that start after your change. Or the add-on behind the function was not loaded. That happens when it is not turned on, its program is not found, or its function name was rejected. It also happens when its <a href="glossary.html#manifest">manifest</a>, the description the add-on gives of itself, was rejected.</p>
+<p><strong>Fix:</strong> open a <strong>new</strong> shell, read the warnings and run <code>mw addons</code>. In <code>config.yaml</code>, the add-on needs <code>enabled: true</code> under <code>addons</code>. Its program, <code>my-workspace-NAME</code>, must be executable. It must sit in the add-on directory or in an absolute <code>PATH</code> directory.</p>
+<p>If <code>mw</code> itself is missing, the line in your <a href="glossary.html#rc-file">rc file</a> didn't run, or <code>my-workspace</code> was not on <code>PATH</code> when it ran. Compare the line with <a href="install.html">Install</a>, and make sure it comes after your <code>PATH</code> setup. Running <code>command -v my-workspace</code> prints the program's path when it is on <code>PATH</code>, and nothing when it isn't.</p>
 <h3 id="a-function-name-was-rejected"><a class="anchor" href="#a-function-name-was-rejected">A function name was rejected</a></h3>
-<p>Each message names the config key, so you know what to rename. The names are checked in the order of <a href="configuration.html#function-names">Configuration</a>.</p>
+<p><strong>You see:</strong> a warning that starts like <code>my-workspace: config.yaml: addons.repo.commands.repo: ...</code>, and that function is missing.</p>
+<p><strong>Why:</strong> every function name is checked before the function is defined, in the order that <a href="configuration.html#function-names">Configuration</a> describes. The warning names the config key, so you know which name to change.</p>
+<p><strong>Fix:</strong> find the message in this table, rename the function in <code>config.yaml</code> and open a new shell.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -80,7 +96,7 @@
 <tbody>
 <tr>
 <td><code>invalid name "bad name"; function skipped</code></td>
-<td>The name breaks the charset rule (letters, digits, <code>_</code>, <code>-</code>; starts with a letter; at most 32).</td>
+<td>The name breaks the character rule: letters, digits, <code>_</code> and <code>-</code> only, starting with a letter, at most 32 characters.</td>
 </tr>
 <tr>
 <td><code>empty name; function skipped (an empty override does not select the manifest default)</code></td>
@@ -88,11 +104,11 @@
 </tr>
 <tr>
 <td><code>"cd" is a bash builtin; function not defined in bash</code></td>
-<td>The name is a builtin or reserved word (<code>reserved word</code> for words like <code>if</code>). Pick another name.</td>
+<td>The name is a shell builtin or a reserved word (the message says <code>reserved word</code> for words like <code>if</code>). Pick another name.</td>
 </tr>
 <tr>
 <td><code>"my-workspace-x" is reserved for my-workspace internals; function skipped</code></td>
-<td>Names starting with <code>my-workspace</code> or <code>__mw_</code> are reserved.</td>
+<td>Names starting with <code>my-workspace</code> or <code>__mw_</code> are reserved. Pick another name.</td>
 </tr>
 <tr>
 <td><code>"aa" is claimed by addons.repo.commands.jump, addons.repo.commands.repo; function skipped</code></td>
@@ -101,16 +117,15 @@
 </tbody>
 </table>
 </div>
-<p>Warnings read <code>my-workspace: config.yaml: addons.repo.commands.repo: ...</code>, naming the key at fault.</p>
-<h2 id="startup-warnings"><a class="anchor" href="#startup-warnings">Startup warnings</a></h2>
-<h3 id="the-config-is-broken-and-the-last-good-init-was-replayed"><a class="anchor" href="#the-config-is-broken-and-the-last-good-init-was-replayed">The config is broken and the last good init was replayed</a></h3>
+<h2 id="startup-warnings"><a class="anchor" href="#startup-warnings">Warnings when a shell starts</a></h2>
+<p>These warnings appear when the core can't use your config file or one of your add-ons. Your shell still starts, so you can fix the problem from that same terminal.</p>
+<h3 id="the-config-is-broken-and-the-last-good-init-was-replayed"><a class="anchor" href="#the-config-is-broken-and-the-last-good-init-was-replayed">Your config is broken, and the last working setup was used</a></h3>
 <figure class="term" data-ui>
 <pre><code><span class="e">my-workspace: config.yaml line 1: config schema 2 is newer than this my-workspace supports (max 1); using last good init from ~/.cache/my-workspace/init-last-good-bash.json</span></code></pre>
 
 </figure>
-<p><strong>Why:</strong> <code>config.yaml</code> does not parse, repeats a key, has a value of the wrong type, has a bad <code>core.addon_timeout</code>, or declares a schema other than 1. Your functions still work, because the core replayed what it generated from the last config that was fine.</p>
-<p><strong>Fix:</strong> fix the file at the line shown and open a new shell.</p>
-<p>Other messages of this kind:</p>
+<p><strong>Why:</strong> <code>config.yaml</code> doesn't parse, repeats a key, or has a value of the wrong type. A bad <code>core.addon_timeout</code> or a schema other than 1 does the same. Your functions still work: the core reused the <a href="glossary.html#last-good-init">last setup that worked</a>, which it saved from an earlier good config.</p>
+<p><strong>Fix:</strong> fix the file at the line the warning shows, then open a new shell. Other messages of this kind:</p>
 <ul>
 <li><code>did not find expected node content</code></li>
 <li><code>duplicate key schema (first at line 1)</code></li>
@@ -122,10 +137,12 @@
 <pre><code><span class="e">my-workspace: config.yaml line 2: did not find expected node content; no cached init, only the entry function was registered</span></code></pre>
 
 </figure>
-<p><strong>Why:</strong> it is the same broken-config problem, but there is no earlier good config to replay. This happens on a first run, or after the cache was deleted.</p>
-<p><strong>Fix:</strong> fix the file. <code>mw</code> works in the meantime.</p>
+<p><strong>Why:</strong> your config is broken, as in the entry above, but there is no earlier working setup to reuse. That happens on a first run, or after the cache was deleted.</p>
+<p><strong>Fix:</strong> fix the file and open a new shell. Until then, <code>mw</code> still works, so commands such as <code>mw addons</code> are available.</p>
 <h3 id="an-add-on-was-skipped"><a class="anchor" href="#an-add-on-was-skipped">An add-on was skipped</a></h3>
-<p>Each message has the form <code>my-workspace: addons.NAME: REASON; add-on skipped</code>. The rest of your add-ons still load.</p>
+<p><strong>You see:</strong> a warning of the form <code>my-workspace: addons.NAME: REASON; add-on skipped</code>. Your other add-ons still load.</p>
+<p><strong>Why:</strong> before the core defines an add-on's functions, it asks the add-on for its manifest. If the program is missing or its answer is wrong, the core skips that add-on.</p>
+<p><strong>Fix:</strong> look up <code>REASON</code> in this table.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -137,7 +154,7 @@
 <tbody>
 <tr>
 <td><code>add-on executable my-workspace-NAME not found</code></td>
-<td>It is enabled but not in the add-on directory or an absolute <code>PATH</code> directory, or lacks the execute bit.</td>
+<td>It is turned on, but it is not in the add-on directory or an absolute <code>PATH</code> directory, or it lacks the execute bit.</td>
 </tr>
 <tr>
 <td><code>manifest handshake failed: timed out after 2s</code></td>
@@ -145,85 +162,130 @@
 </tr>
 <tr>
 <td><code>manifest handshake failed: protocol 2 not supported (core supports 1)</code></td>
-<td>The add-on speaks another protocol version. Use a matching build.</td>
+<td>The add-on was built for another protocol version. Use a build that matches your core.</td>
 </tr>
 <tr>
 <td><code>manifest handshake failed: manifest is not valid JSON: ...</code></td>
-<td>The executable printed something other than its manifest, so it is probably not an add-on, or it is broken.</td>
+<td>The program printed something other than a manifest. It is probably not an add-on, or it is broken.</td>
 </tr>
 <tr>
 <td><code>manifest handshake failed: manifest names "x", expected "y"</code></td>
-<td>The add-on's own name does not match its file name.</td>
+<td>The name inside the manifest does not match the program's file name.</td>
 </tr>
 <tr>
 <td><code>manifest handshake failed: manifest declares no commands (commands must not be empty)</code></td>
-<td>The manifest is incomplete.</td>
+<td>The manifest is incomplete. Ask the add-on's author for a fixed build.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>A failure that will always repeat for the same executable is remembered in the cache and shown with <code>(cached)</code> at the end until the file changes.</p>
-<h3 id="unknown-keys-and-a-missing-schema"><a class="anchor" href="#unknown-keys-and-a-missing-schema">Unknown keys and a missing schema</a></h3>
-<p><code>config.yaml line 3: foo: unknown key, ignored</code> means the key is not part of the file format. <code>config.yaml: schema: missing; assuming schema 1</code> means you left out <code>schema: 1</code>. Both are harmless. A warning about <code>addons.NAME.wraps</code> saying it is reserved and ignored means the key is accepted but does nothing. An add-on name that is not lower-case letters, digits and hyphens, or is <code>config</code>, is skipped with <code>invalid add-on name</code> or <code>reserved add-on name</code>.</p>
+<p>When a failure would repeat every time for the same program file, the core remembers it. The warning then ends with <code>(cached)</code> until the file changes.</p>
+<h2 id="config-and-environment-warnings"><a class="anchor" href="#config-and-environment-warnings">Warnings about settings and the environment</a></h2>
+<p>These warnings are milder than the ones above. The core ignores the one value it can't use and carries on, and the warning tells you which value that was.</p>
+<h3 id="unknown-keys-and-a-missing-schema"><a class="anchor" href="#unknown-keys-and-a-missing-schema">Unknown keys or a missing schema</a></h3>
+<p><strong>You see:</strong> one of these warnings.</p>
+<ul>
+<li><code>config.yaml line 3: foo: unknown key, ignored</code>: the key is not part of the file format, often because of a typo.</li>
+<li><code>config.yaml: schema: missing; assuming schema 1</code>: the file has no <code>schema: 1</code> line.</li>
+<li>A warning that <code>addons.NAME.wraps</code> is reserved and ignored: the key is accepted but does nothing yet.</li>
+<li><code>invalid add-on name</code> or <code>reserved add-on name</code>: a name under <code>addons</code> is not lower-case letters, digits and hyphens, or it is <code>config</code>. That add-on is skipped.</li>
+</ul>
+<p><strong>Fix:</strong> the first three are harmless, but fixing them keeps your terminal quiet. For a bad add-on name, use the name from the add-on's file name, <code>my-workspace-NAME</code>.</p>
 <h3 id="the-config-file-is-too-large-or-not-yours"><a class="anchor" href="#the-config-file-is-too-large-or-not-yours">The config file is too large, or not yours</a></h3>
 <figure class="term" data-ui>
 <pre><code><span class="e">my-workspace: config.yaml: read config.yaml: ~/.config/my-workspace/config.yaml is larger than 1048576 bytes; using built-in defaults</span></code></pre>
 
 </figure>
-<p><code>config.yaml</code> must be a regular file (a symlink to one is fine), owned by you, and at most 1 MiB. A file owned by another user is refused with <code>... is not owned by the current user</code>. The core then starts with its built-in defaults, so your functions will be missing until you fix it.</p>
+<p><strong>Why:</strong> <code>config.yaml</code> must be a regular file (a symlink to one is fine), owned by you, and at most 1 MiB. A file owned by another user is refused with <code>... is not owned by the current user</code>. In both cases the core starts with its built-in defaults, so your functions are missing.</p>
+<p><strong>Fix:</strong> shrink the file, or replace it with a copy that you own, then open a new shell.</p>
 <h3 id="an-environment-variable-was-ignored"><a class="anchor" href="#an-environment-variable-was-ignored">An environment variable was ignored</a></h3>
-<p><code>my-workspace: env: MW_CONFIG_DIR: relative value "rel" ignored; an absolute path is required</code> means an <code>MW_*</code> directory variable held a relative path. <code>my-workspace: env: HOME: HOME is not set; using built-in defaults</code> means <code>HOME</code> was empty or relative.</p>
-<h2 id="jumping-and-the-repo-add-on"><a class="anchor" href="#jumping-and-the-repo-add-on">Jumping and the repo add-on</a></h2>
-<h3 id="a-jump-prints-a-list-and-exits-75"><a class="anchor" href="#a-jump-prints-a-list-and-exits-75">A jump prints a list and exits 75</a></h3>
-<p><strong>You see:</strong> a plain list of profiles on stderr, and the exit code is 75.</p>
-<p><strong>Why:</strong> there is no terminal for the picker. That happens in a script, a pipe, <code>ssh</code> without a tty, or a cron job. Nothing changes. Exit code 75 means "no terminal", and it is deliberately not 2.</p>
-<p><strong>Fix:</strong> run it in a real terminal. Or use a more exact target, such as an alias or a directory name, so it jumps without needing the picker.</p>
-<h3 id="an-ambiguous-jump-opens-the-picker"><a class="anchor" href="#an-ambiguous-jump-opens-the-picker">An ambiguous jump opens the picker</a></h3>
-<p>This is by design. When a target matches several profiles, or you give none, a fuzzy picker opens with your text pre-filled. Choose with Enter, or leave with Esc or Ctrl-C. See the <a href="addon-repo.html#the-picker">picker</a>.</p>
-<h3 id="ctrl-z-does-nothing-in-the-picker-or-a-form"><a class="anchor" href="#ctrl-z-does-nothing-in-the-picker-or-a-form">Ctrl-Z does nothing in the picker or a form</a></h3>
-<p>This is by design. Ctrl-Z is ignored while the picker or a repo form is open, including the line-by-line forms used when <code>TERM=dumb</code> (there the terminal may echo <code>^Z</code>, which is not added to the answer). Leave with Esc or Ctrl-C, which changes nothing and exits 130. A suspended jump could not change your directory after <code>fg</code>. Ctrl-Z works as usual again as soon as the picker or form closes, however it closes. When only the form's process is killed, the core command that started it puts the terminal back itself. If Ctrl-Z ever stops suspending programs in a terminal after the whole command was killed outright (for example <code>kill -9</code> on every process of the job), run <code>stty susp ^Z</code> in that terminal or open a new one; nothing else about the terminal is changed.</p>
-<h3 id="a-command-does-not-stop-at-once-on-ctrl-c"><a class="anchor" href="#a-command-does-not-stop-at-once-on-ctrl-c">A command does not stop at once on Ctrl-C</a></h3>
-<p>Ctrl-C goes to the add-on, which cleans up and ends. If the add-on ignores it or hangs, the core command waits at most 10 seconds, then force-kills the add-on and ends with status 130, so a stuck add-on cannot hold your shell. A force-killed add-on cannot clean up after itself: a clone may leave a hidden <code>.mw-clone-*</code> directory next to its target, which you can delete, and the core command restores your terminal settings itself. A Ctrl-C-like signal sent to the core command alone (for example <code>kill -INT</code>) is not passed on to the add-on; it takes effect through the same 10-second limit.</p>
+<p><strong>You see:</strong> one of these warnings.</p>
+<ul>
+<li><code>my-workspace: env: MW_CONFIG_DIR: relative value "rel" ignored; an absolute path is required</code>: an <code>MW_*</code> directory variable held a relative path.</li>
+<li><code>my-workspace: env: HOME: HOME is not set; using built-in defaults</code>: <code>HOME</code> was empty or a relative path.</li>
+</ul>
+<p><strong>Fix:</strong> set the variable to an absolute path, or unset it, and open a new shell.</p>
+<h2 id="jumping-and-the-repo-add-on"><a class="anchor" href="#jumping-and-the-repo-add-on">Jumping to a repo</a></h2>
+<p>Read this section when <code>rj</code> or <code>repo</code> doesn't take you where you expect. Both come from the repo add-on, and both jump to a registered checkout, called a <a href="glossary.html#profile">profile</a>.</p>
+<h3 id="a-jump-prints-a-list-and-exits-75"><a class="anchor" href="#a-jump-prints-a-list-and-exits-75">A jump prints a list and exits with 75</a></h3>
+<p><strong>You see:</strong> instead of jumping, the command prints a plain list of profiles on stderr and ends with <a href="glossary.html#exit-code">exit code</a> 75. Your directory doesn't change.</p>
+<p><strong>Why:</strong> your target matched several profiles, or you gave none, so the command wanted to open the <a href="glossary.html#picker">picker</a>, a list you choose from. There was no terminal to draw it on. That happens in a script, a pipe, <code>ssh</code> without a tty, or a cron job.</p>
+<p><strong>Fix:</strong> run the command in a real terminal. In a script, use an exact target, such as an <a href="glossary.html#alias">alias</a> or a directory name, so it jumps without the picker. Exit code 75 means "no terminal". It is deliberately not 2, so a script can tell it apart from a usage error.</p>
+<h3 id="an-ambiguous-jump-opens-the-picker"><a class="anchor" href="#an-ambiguous-jump-opens-the-picker">A jump opens a list instead of jumping</a></h3>
+<p><strong>You see:</strong> a list of profiles, with the text you typed already in the filter.</p>
+<p><strong>Why:</strong> this is by design. Your target matched several profiles, or you gave none, so the picker lets you choose.</p>
+<p><strong>Fix:</strong> type to narrow the list and press Enter, or leave with Esc or Ctrl-C. A more exact target skips the picker next time. All keys are listed under <a href="addon-repo.html#the-picker">The picker</a>.</p>
 <h3 id="no-profile-matches"><a class="anchor" href="#no-profile-matches">No profile matches</a></h3>
-<p><code>repo: no profile matches "x"; see: repo ls</code> exits 1. Run <code>repo ls</code> to see the names. <code>repo: no repo profiles yet; add one with: repo add, repo clone or repo scan</code> means nothing is registered yet.</p>
+<p><strong>You see:</strong> <code>repo: no profile matches "x"; see: repo ls</code>, and the command exits with 1.</p>
+<p><strong>Why:</strong> none of your profiles matches the target you typed.</p>
+<p><strong>Fix:</strong> run <code>repo ls</code> to see the names you can use. If you see <code>repo: no repo profiles yet; add one with: repo add, repo clone or repo scan</code> instead, nothing is registered yet. <a href="addon-repo.html">Repo add-on</a> shows how to add your first one.</p>
 <h3 id="a-profile-s-directory-is-missing"><a class="anchor" href="#a-profile-s-directory-is-missing">A profile's directory is missing</a></h3>
-<p><code>profile NAME: PATH missing — re-clone with: repo clone ..., or remove it with: repo rm NAME</code>. The checkout was moved or deleted. Run the suggested <code>repo clone</code>, or <code>repo edit NAME --path DIR</code> if you moved it, or <code>repo rm NAME</code> to forget it. <code>repo ls</code> marks such profiles with <code>✗</code>.</p>
+<p><strong>You see:</strong> <code>profile NAME: PATH missing — re-clone with: repo clone ..., or remove it with: repo rm NAME</code>. In <code>repo ls</code>, the profile is marked with <code>✗</code>.</p>
+<p><strong>Why:</strong> the checkout was moved or deleted after you registered it.</p>
+<p><strong>Fix:</strong> if you deleted it, run the suggested <code>repo clone</code> to get it back. If you moved it, run <code>repo edit NAME --path DIR</code>. To forget it, run <code>repo rm NAME</code>.</p>
+<h2 id="ctrl-z-and-ctrl-c"><a class="anchor" href="#ctrl-z-and-ctrl-c">Ctrl-Z and Ctrl-C</a></h2>
+<p>These entries cover the two keys that pause or stop a command. The repo commands handle both with care, so your terminal and your files stay in a good state.</p>
+<h3 id="ctrl-z-does-nothing-in-the-picker-or-a-form"><a class="anchor" href="#ctrl-z-does-nothing-in-the-picker-or-a-form">Ctrl-Z does nothing in the picker or a form</a></h3>
+<p><strong>Why:</strong> this is by design. A jump suspended with Ctrl-Z could not change your directory after <code>fg</code>, so Ctrl-Z is ignored while the picker or a repo form is open. That includes the line-by-line forms used when <code>TERM=dumb</code>. There the terminal may show <code>^Z</code>, but it isn't added to your answer.</p>
+<p><strong>Fix:</strong> leave with Esc or Ctrl-C. Nothing changes, and the command exits with 130. Ctrl-Z works as usual again as soon as the picker or form closes, however it closes.</p>
+<h3 id="ctrl-z-no-longer-suspends-programs"><a class="anchor" href="#ctrl-z-no-longer-suspends-programs">Ctrl-Z no longer suspends programs</a></h3>
+<p><strong>Why:</strong> a repo form turns Ctrl-Z off while it is open. If only the form's process is killed, the core puts the terminal back itself. But if the whole command was killed outright, for example with <code>kill -9</code> on every process of the job, nothing was left to turn Ctrl-Z back on.</p>
+<p><strong>Fix:</strong> run <code>stty susp ^Z</code> in that terminal, or open a new terminal. Nothing else about the terminal was changed.</p>
+<h3 id="a-command-does-not-stop-at-once-on-ctrl-c"><a class="anchor" href="#a-command-does-not-stop-at-once-on-ctrl-c">A command does not stop at once on Ctrl-C</a></h3>
+<p><strong>You see:</strong> you press Ctrl-C, and the command keeps running for a while.</p>
+<p><strong>Why:</strong> Ctrl-C goes to the add-on, which cleans up and ends. If the add-on ignores Ctrl-C or hangs, the core command waits at most 10 seconds for it. Then it force-kills the add-on and ends with status 130, so a stuck add-on can't hold your shell.</p>
+<p><strong>Fix:</strong> wait up to 10 seconds. A force-killed add-on can't clean up after itself, so a clone may leave a hidden <code>.mw-clone-*</code> directory next to its target. You can delete it. The core command restores your terminal settings itself. The full rules are in <a href="#how-stop-signals-are-handled">Details</a>.</p>
+<h2 id="repo-commands-and-repo-yaml"><a class="anchor" href="#repo-commands-and-repo-yaml">Cloning and repo.yaml</a></h2>
+<p>These entries cover <code>repo clone</code> and the two places the repo add-on reads: <code>repo.yaml</code>, where your profiles are saved, and its settings in <code>config.yaml</code>.</p>
 <h3 id="clone-refuses-to-start"><a class="anchor" href="#clone-refuses-to-start">Clone refuses to start</a></h3>
-<p><strong>You see:</strong> one of these messages.</p>
+<p><strong>You see:</strong> one of these messages. In each case nothing was cloned.</p>
 <ul>
 <li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code> (exit 1). The directory is already there, and the network was not touched. Pick another directory with <code>--dir</code> or <code>--parent</code>, change <code>dir_template</code>, or remove the old directory yourself.</li>
-<li><code>repo: alias "x" is already used by PATH; nothing was cloned</code>. The alias is taken, so choose another one.</li>
-<li><code>repo: ref "x" is neither a branch nor a tag on URL (a commit SHA cannot be cloned with --single-branch)</code>. The ref does not exist on the remote under that name.</li>
+<li><code>repo: alias "x" is already used by PATH; nothing was cloned</code>. Another profile has that alias, so choose a different one.</li>
+<li><code>repo: ref "x" is neither a branch nor a tag on URL (a commit SHA cannot be cloned with --single-branch)</code>. The remote has no branch or tag with that name.</li>
 </ul>
 <h3 id="entries-in-repo-yaml-are-ignored"><a class="anchor" href="#entries-in-repo-yaml-are-ignored">Entries in repo.yaml are ignored</a></h3>
-<p>The add-on prints these when it reads <code>repo.yaml</code>, and leaves the entries in the file:</p>
+<p><strong>You see:</strong> warnings like these whenever a repo command reads <code>repo.yaml</code>:</p>
 <ul>
 <li><code>repo.yaml line 3: profiles[0]: parent must be an absolute path or start with ~/, entry ignored</code></li>
 <li><code>repo.yaml line 8: profiles[1].dir: duplicate key, entry ignored</code></li>
 <li><code>repo.yaml line 5: profiles[2]: needs parent and dir, entry ignored</code></li>
 <li><code>repo.yaml line 13: profiles[2].color: unknown key, kept</code></li>
 </ul>
-<p>Fix the entry in <code>repo.yaml</code>.</p>
-<p>A file that does not parse at all fails the command with <code>repo.yaml line 2: ...</code>. A newer schema says <code>schema 9 is newer than this add-on supports (1); upgrade my-workspace-repo</code>. In both cases the file is never rewritten.</p>
+<p><strong>Why:</strong> one entry in the file is incomplete or has a mistake. The add-on skips that entry, or only the unknown key, but leaves the text in the file, so nothing is lost.</p>
+<p><strong>Fix:</strong> correct the entry at the line shown. A file that doesn't parse at all makes the command fail with <code>repo.yaml line 2: ...</code>. A newer schema gives <code>schema 9 is newer than this add-on supports (1); upgrade my-workspace-repo</code>. In both cases the file is never rewritten.</p>
 <h3 id="a-repo-setting-is-ignored"><a class="anchor" href="#a-repo-setting-is-ignored">A repo setting is ignored</a></h3>
 <figure class="term" data-ui>
 <pre><code><span class="e">repo: addons.repo.settings.work_root: must be an absolute path or start with ~, using ~/work</span></code></pre>
 
 </figure>
-<p>The add-on warns and uses the default in these cases:</p>
+<p><strong>Why:</strong> a repo setting in <code>config.yaml</code> has a value the add-on can't use. It warns and uses the default in these cases:</p>
 <ul>
-<li>A bad <code>work_root</code>.</li>
+<li>A bad <code>work_root</code>, the <a href="glossary.html#work-root">folder where new clones go</a>.</li>
 <li>A <code>dir_template</code> with an unknown placeholder: <code>unknown placeholder {proj} (use {project}, {version} or {ref}), using {project}-{version}</code>.</li>
 <li>A <code>version_regex</code> that is not a valid expression: <code>invalid regular expression, using the default</code>.</li>
 <li>An unknown key: <code>unknown key, ignored</code>.</li>
 </ul>
+<p><strong>Fix:</strong> correct the setting the warning names. The next repo command picks up the change.</p>
 <h3 id="repo-yaml-is-locked"><a class="anchor" href="#repo-yaml-is-locked">repo.yaml is locked</a></h3>
-<p>An error ending in <code>timed out waiting for the file lock: PATH</code> means another process held the lock on <code>repo.yaml</code> for more than 5 seconds. Try again; if it persists, look for a stuck <code>repo</code> command.</p>
+<p><strong>You see:</strong> an error ending in <code>timed out waiting for the file lock: PATH</code>.</p>
+<p><strong>Why:</strong> another process held the lock on <code>repo.yaml</code> for more than 5 seconds. The lock stops two terminals from changing the file at the same time.</p>
+<p><strong>Fix:</strong> try again. If it keeps happening, look for a stuck <code>repo</code> command in another terminal.</p>
 <h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">Getting a clean shell</a></h2>
-<p>To debug, bypass everything:</p>
+<p>When you can't tell whether my-workspace causes a problem, start a shell without it. This line uses the <a href="glossary.html#kill-switch">kill switch</a> and opens a new bash:</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>
-<p>Inside, <code>init</code> prints nothing, so none of your functions exist. The core is still reachable as <code>my-workspace</code>. The only names the core defines are the functions you configured.</p>
-<p>To see exactly what a shell would receive, run <code>my-workspace init bash</code> in a shell where you can read the output. Stdout is the script and stderr is the warnings. Do not paste it into your rc file.</p>
+<p>You land in a new bash. Inside, <code>init</code> prints nothing, so none of your functions exist, but the core is still reachable as <code>my-workspace</code>. Type <code>exit</code> to go back. Even in a normal shell, the core defines no names other than the functions you configured.</p>
+<p>To see exactly what a shell would receive, run <code>my-workspace init bash</code> where you can read the output. It prints the generated script on <a href="glossary.html#stdout-and-stderr">stdout</a> and any warnings on stderr. Don't paste that output into your rc file.</p>
+<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
+<h2 id="how-stop-signals-are-handled"><a class="anchor" href="#how-stop-signals-are-handled">How Ctrl-C and other stop signals are handled</a></h2>
+<p>This explains what happens behind <a href="#a-command-does-not-stop-at-once-on-ctrl-c">a slow Ctrl-C</a>. Every add-on function runs <code>my-workspace run</code>, the core command, which starts the add-on and waits for it.</p>
+<ul>
+<li>Ctrl-C and Ctrl-\ reach the core command and the add-on together. The core command keeps waiting, so the add-on can clean up and put the terminal back.</li>
+<li>A <code>SIGTERM</code> or <code>SIGHUP</code> sent to the core command alone is passed on to the add-on.</li>
+<li>A Ctrl-C-like signal sent to the core command alone, such as <code>kill -INT</code>, is not passed on. The core can't tell it apart from the terminal's own copy, so it takes effect through the time limit.</li>
+<li>The first of these signals starts the 10-second limit, and later ones don't extend it. When it runs out, the core force-kills the add-on and ends with 128 plus the first signal's number: 130 for Ctrl-C, 131 for Ctrl-\.</li>
+<li>The core command saves your terminal settings before the add-on starts. If the add-on ended by a signal, including the force-kill, it restores them. After a normal exit it leaves the terminal alone.</li>
+</ul>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>

@@ -49,48 +49,90 @@
 <div class="content">
 <main id="main">
 <h1>Add-on authoring</h1>
-<p>An <a href="glossary.html#add-on">add-on</a> is a separate program that teaches my-workspace new commands. It never writes shell code. It does its job, then asks for changes to the user's shell as typed <a href="glossary.html#directive">directives</a>. The core checks them and renders them for bash, zsh or fish.</p>
-<p>This page starts with the add-on model and a small example you can try. The rest is the contract (protocol version 1) and a tour of the Go SDK.</p>
+<p>An <a href="glossary.html#add-on">add-on</a> is a separate program that gives my-workspace new commands. This page shows you how to write one in Go. You start with an example you can run, write a small add-on of your own, and then meet each part of the contract.</p>
+<p>You need to know Go, but nothing about this project. Add-ons can be written in any language; the helper library in this repository is in Go.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
-<li><a href="#the-add-on-model">The add-on model</a></li>
-<li><a href="#the-example-add-on">The example add-on</a></li>
-<li><a href="#verbs">Verbs</a></li>
+<li><a href="#the-add-on-model">What an add-on is</a></li>
+<li><a href="#the-example-add-on">Try the example add-on</a></li>
+<li><a href="#your-first-add-on">Write your first add-on</a></li>
+<li><a href="#verbs">How the core calls your add-on</a></li>
 <li><a href="#environment">Environment</a></li>
 <li><a href="#directives">Directives</a></li>
 <li><a href="#output-exit-codes-and-timeouts">Output, exit codes and timeouts</a></li>
 <li><a href="#capability-queries">Capability queries</a></li>
 <li><a href="#pickers">Pickers</a></li>
 <li><a href="#the-go-sdk">The Go SDK</a></li>
+<li><a href="#details">Details</a></li>
 </ul>
 </nav>
-<h2 id="the-add-on-model"><a class="anchor" href="#the-add-on-model">The add-on model</a></h2>
+<h2 id="the-add-on-model"><a class="anchor" href="#the-add-on-model">What an add-on is</a></h2>
+<p>Before you write code, it helps to know what the <a href="glossary.html#core">core</a>, the <code>my-workspace</code> program, expects from yours. An add-on is an ordinary executable that the core runs whenever it needs something from it.</p>
+<p>Your add-on does its job and then tells the core what should change in the user's shell. It does that with <a href="glossary.html#directive">directives</a>: small typed requests such as "change to this directory", never shell code. The core checks them and turns them into commands for bash, zsh or fish.</p>
 <ul>
-<li>The executable is named <code>my-workspace-NAME</code>, with <code>NAME</code> made of lower-case letters, digits and hyphens, starting with a letter, at most 32 characters. It must be executable.</li>
-<li>The core finds it in the add-on directory first and then in every absolute <code>PATH</code> directory. It is <strong>opt-in</strong>: the user must set <code>addons.NAME.enabled: true</code> in <code>config.yaml</code>, and a disabled add-on is never run, not even to read its manifest.</li>
-<li>It declares commands. Each command becomes a shell function whose default name the add-on proposes and the user may rename in <code>config.yaml</code>.</li>
-<li>It can also contribute directives at shell start, answer capability queries from other add-ons, and ask the core to draw a picker.</li>
-<li>It may be written in any language. The Go SDK in this repository (<code>my-workspace/pkg/addonsdk</code> and <code>my-workspace/pkg/protocol</code>) implements the contract, and an add-on built in this module imports it directly.</li>
+<li>The program is named <code>my-workspace-NAME</code>. <code>NAME</code> uses lower-case letters, digits and hyphens, starts with a letter, and has at most 32 characters. The file must be executable.</li>
+<li>The core looks for it in the add-on directory first, then in every absolute <code>PATH</code> directory.</li>
+<li>Add-ons are <strong>opt-in</strong>. The user must set <code>addons.NAME.enabled: true</code> in <code>config.yaml</code>. A disabled add-on is never run, not even to read its <a href="glossary.html#manifest">manifest</a>, the short JSON description it gives of itself.</li>
+<li>The manifest declares commands. Each command becomes a <a href="glossary.html#shell-function">shell function</a>, with a default name that the user may change in <code>config.yaml</code>.</li>
+<li>An add-on can also set things up in every new shell and answer questions from other add-ons. It can ask the core to show a <a href="glossary.html#picker">picker</a>, a list the user chooses from.</li>
+<li>The Go SDK in this repository, <code>my-workspace/pkg/addonsdk</code> and <code>my-workspace/pkg/protocol</code>, implements the contract. An add-on built inside this module imports it directly.</li>
 </ul>
-<h2 id="the-example-add-on"><a class="anchor" href="#the-example-add-on">The example add-on</a></h2>
-<p>The example add-on is a tiny bookmark jumper. It is the quickest way to watch an add-on work, from your config file to a changed directory.</p>
-<p>To try it, put <code>my-workspace-example</code> in the add-on directory, enable <code>example</code> in <code>config.yaml</code>, write bookmarks in <code>example.yaml</code> in the config directory, and open a new shell:</p>
+<h2 id="the-example-add-on"><a class="anchor" href="#the-example-add-on">Try the example add-on</a></h2>
+<p>The example add-on is a tiny bookmark jumper. Running it is the quickest way to watch an add-on work, from your config file to a changed directory.</p>
+<p>To try it, put <code>my-workspace-example</code> in the add-on directory and enable <code>example</code> in <code>config.yaml</code>. Then write your bookmarks in <code>example.yaml</code> in the config directory:</p>
 <pre><code class="language-yaml">schema: 1
 bookmarks:
   work: ~/work</code></pre>
-<p>Then <code>bm go work</code> changes your directory to <code>~/work</code>.</p>
-<p>Its code is <code>cmd/my-workspace-example/main.go</code>. It is the bookmark add-on that the protocol is tested with. It is small enough to read in one sitting and uses every part of the contract:</p>
+<p>Open a new shell and run <code>bm go work</code>. It prints nothing and changes your directory to <code>~/work</code>.</p>
+<p>The code is in <code>cmd/my-workspace-example/main.go</code>. It is small enough to read in one sitting, and it uses every part of the contract:</p>
 <ul>
-<li>Its manifest declares one command, <code>go</code> (default function name <code>bm</code>), and an <code>init</code> block with a static <code>export</code> of <code>MW_EXAMPLE_READY</code> and <code>emit: true</code>.</li>
-<li><code>MainWithInit</code> wires <code>run</code> and an <code>__init</code> handler that reads <code>example.yaml</code> (the file named by <code>MW_ADDON_CONFIG</code>) and returns one <code>path_prepend</code> per entry of <code>bin_dirs</code>.</li>
-<li><code>run</code> dispatches on its first argument: <code>go NAME</code> does <code>Cd</code> to the bookmark and <code>Export</code> of <code>MW_EXAMPLE_LAST</code>, <code>forget</code> does <code>Unset</code>, <code>path</code> and <code>unpath</code> do <code>PathPrepend</code> and <code>PathRemove</code>, <code>list</code> prints bookmarks, <code>settings</code> shows <code>DecodeSettings</code> at work, and <code>where</code> calls <code>Query("repo.resolve", ...)</code> for the current directory.</li>
-<li>It exports only its own variables, <code>MW_EXAMPLE_READY</code> and <code>MW_EXAMPLE_LAST</code>, which the namespace rule allows.</li>
+<li>Its manifest declares one command, <code>go</code>, with the default function name <code>bm</code>. Its <code>init</code> block has a static <code>export</code> of <code>MW_EXAMPLE_READY</code> and sets <code>emit: true</code>.</li>
+<li>The call to <code>MainWithInit</code> wires up <code>run</code> and an <code>__init</code> handler. That handler reads <code>example.yaml</code>, the file named by <code>MW_ADDON_CONFIG</code>, and returns one <code>path_prepend</code> per entry of <code>bin_dirs</code>.</li>
+<li>The <code>run</code> handler picks a verb from its first argument. For example, <code>go NAME</code> does <code>Cd</code> to the bookmark and an <code>Export</code> of <code>MW_EXAMPLE_LAST</code>.</li>
+<li>The other verbs: <code>forget</code> does <code>Unset</code>, <code>path</code> and <code>unpath</code> do <code>PathPrepend</code> and <code>PathRemove</code>, and <code>list</code> prints bookmarks. Also, <code>settings</code> shows <code>DecodeSettings</code> at work, and <code>where</code> calls <code>Query("repo.resolve", ...)</code> for the current directory.</li>
+<li>It exports only its own variables, <code>MW_EXAMPLE_READY</code> and <code>MW_EXAMPLE_LAST</code>, as the naming rule under <a href="#directives">Directives</a> requires.</li>
 </ul>
-<p>It is a test fixture, so it also contains verbs that deliberately send bad batches through the real channel. It imports one internal package, <code>internal/yamlio</code>, for reading its YAML, which an add-on outside this module cannot do; use any YAML or JSON library of your own.</p>
-<p class="deep-note">The rest of this page is the protocol reference and the SDK tour. A newcomer can skip it until they write an add-on.</p>
-<h2 id="verbs"><a class="anchor" href="#verbs">Verbs</a></h2>
-<p>The core runs the executable with one of four verbs as its first argument.</p>
+<p>The project's tests also use this add-on, so it has a few verbs that deliberately send bad requests. It also imports one internal package, <code>internal/yamlio</code>, to read YAML. An add-on outside this module can't do that, so use any YAML or JSON library you like.</p>
+<h2 id="your-first-add-on"><a class="anchor" href="#your-first-add-on">Write your first add-on</a></h2>
+<p>Once the example makes sense, write your own. This complete add-on defines one function, <code>hi</code>, that greets you on stderr and takes you to your home directory:</p>
+<pre><code class="language-go">package main
+
+import (
+	"fmt"
+	"os"
+
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
+)
+
+func main() {
+	os.Exit(addonsdk.Main(protocol.Manifest{
+		Protocol: protocol.Version,
+		Name:     "hello",
+		Version:  "0.1.0",
+		Summary:  "say hello and go home",
+		Commands: []protocol.Command{{ID: "go", DefaultName: "hi", Summary: "go home"}},
+	}, run))
+}
+
+func run(ctx addonsdk.Context, cmdID string, args []string) int {
+	fmt.Fprintln(os.Stderr, "hello from", ctx.Addon)
+	if err := ctx.Cd(os.Getenv("HOME")); err != nil {
+		fmt.Fprintln(os.Stderr, "hello:", err)
+		return 1
+	}
+	return 0
+}</code></pre>
+<p>Save it as <code>cmd/my-workspace-hello/main.go</code> in this repository, because the SDK's import path only works inside this module. Then build it into the add-on directory. The build prints nothing when it succeeds:</p>
+<pre><code>go build -o ~/.local/lib/my-workspace/addons/my-workspace-hello ./cmd/my-workspace-hello</code></pre>
+<p>Enable <code>hello</code> under <code>addons</code> in <code>config.yaml</code>, the same way as the repo add-on, and open a new shell:</p>
+<pre><code class="language-yaml">addons:
+  hello:
+    enabled: true</code></pre>
+<p>Now <code>hi</code> prints <code>hello from hello</code> on stderr and takes you to your home directory. The rest of this page explains each part you just used.</p>
+<h2 id="verbs"><a class="anchor" href="#verbs">How the core calls your add-on</a></h2>
+<p>Your program must answer the core in four ways, and the first argument says which one. Each of these is called a verb.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -123,14 +165,15 @@ bookmarks:
 <tr>
 <td><code>__query</code></td>
 <td><code>my-workspace-NAME __query CAPABILITY</code></td>
-<td>One JSON value on stdout, the request arrives on stdin.</td>
+<td>One JSON value on stdout. The request arrives on stdin.</td>
 <td>64 KiB each way, the call timeout.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code>__manifest</code>, <code>__init</code> and <code>__query</code> run under the core's hardened runner: their own process group, killed as a group when <code>core.addon_timeout</code> (default 2 seconds) expires, stdin closed (except the request of <code>__query</code>), stderr discarded and stdout capped. <code>run</code> is the interactive pass-through: your add-on owns the terminal, Ctrl-C reaches it, and the core imposes no timeout.</p>
+<p>Three verbs are short calls: <code>__manifest</code>, <code>__init</code> and <code>__query</code>. Each must answer within <code>core.addon_timeout</code>, 2 seconds by default. The verb <code>run</code> is the interactive one: your add-on owns the terminal, Ctrl-C reaches it, and there is no time limit. How the short calls are isolated is in <a href="#how-the-short-calls-run">Details</a>.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">The manifest</a></h3>
+<p>The manifest is how the core learns your add-on's name and commands, so every add-on needs one. Your program prints it as JSON when the core runs <code>__manifest</code>. Here is the repo add-on's manifest:</p>
 <pre><code class="language-json">{
   "protocol": 1,
   "name": "repo",
@@ -153,7 +196,7 @@ bookmarks:
 <tbody>
 <tr>
 <td><code>protocol</code></td>
-<td>Required integer. Must be <code>1</code>, else the add-on is skipped (<code>protocol 2 not supported (core supports 1)</code>).</td>
+<td>Required integer. It must be <code>1</code>, or the add-on is skipped (<code>protocol 2 not supported (core supports 1)</code>).</td>
 </tr>
 <tr>
 <td><code>name</code></td>
@@ -165,26 +208,26 @@ bookmarks:
 </tr>
 <tr>
 <td><code>commands</code></td>
-<td>Required, non-empty. Each has an <code>id</code> (lower-case letters, digits, <code>_</code> and <code>-</code>, starting with a letter, at most 32, unique), a non-empty <code>default_name</code>, and an optional <code>summary</code>.</td>
+<td>Required and non-empty. Each entry has a unique <code>id</code>, a non-empty <code>default_name</code> and an optional <code>summary</code>. An <code>id</code> uses lower-case letters, digits, <code>_</code> and <code>-</code>, starts with a letter, and has at most 32 characters.</td>
 </tr>
 <tr>
 <td><code>init</code></td>
-<td>Optional. <code>directives</code> is a static list applied in every new shell. <code>emit: true</code> makes the core also call <code>__init</code>. The <code>inputs</code> field is read but not used yet.</td>
+<td>Optional. Its <code>directives</code> are a fixed list applied in every new shell. With <code>emit: true</code>, the core also calls <code>__init</code>. The <code>inputs</code> field is read but not used yet.</td>
 </tr>
 <tr>
 <td><code>provides</code></td>
-<td>Capabilities the add-on answers, each spelled <code>NAME.capability</code> with the add-on's own name first.</td>
+<td>Capabilities the add-on answers. Each is spelled <code>NAME.capability</code>, with the add-on's own name first.</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>
-<td>Read and validated but not acted on yet. Reserved.</td>
+<td>Reserved. It is read and checked, but not acted on yet.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Fields the core does not know are ignored, so manifests can grow compatibly. A deterministic manifest failure is cached by the executable's size, modification time and inode, so a rejected add-on is not re-run until the file changes.</p>
+<p>The core ignores fields it does not know, so manifests can grow without breaking older versions. A rejected manifest is remembered until your file changes, as <a href="#the-manifest-cache">Details</a> explains.</p>
 <h2 id="environment"><a class="anchor" href="#environment">Environment</a></h2>
-<p>Every call carries the protocol variables:</p>
+<p>The core tells your add-on where things are through environment variables, so you never hard-code a path. Every call carries these:</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -224,14 +267,14 @@ bookmarks:
 </tr>
 <tr>
 <td><code>MW_ADDON_SETTINGS</code></td>
-<td>The user's <code>addons.NAME.settings</code> as compact JSON, <code>{}</code> when there are none. Do not depend on it in the manifest: the manifest cache ignores settings.</td>
+<td>The user's <code>addons.NAME.settings</code> as compact JSON, or <code>{}</code> when there are none.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code>run</code> adds <code>MW_COMMAND_ID</code> (the command id) and <code>MW_DIRECTIVES</code> (the file to append directives to), and passes the user's whole environment otherwise. Manifest and <code>__init</code> calls pass only the protocol variables plus <code>HOME</code>, <code>PATH</code>, <code>TMPDIR</code>, <code>USER</code>, <code>LOGNAME</code>, the locale variables (<code>LANG</code>, <code>LANGUAGE</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LC_MESSAGES</code>, <code>LC_COLLATE</code>) and the XDG directory variables when they are set, so an add-on must not need more than that to describe itself. A query provider also gets <code>MW_QUERY_DEPTH=1</code>.</p>
+<p>For <code>run</code>, the core adds <code>MW_COMMAND_ID</code>, the command id, and <code>MW_DIRECTIVES</code>, the file to append directives to. It also passes on the user's whole environment. The short calls get a much smaller environment, listed in <a href="#the-environment-of-short-calls">Details</a>.</p>
 <h2 id="directives"><a class="anchor" href="#directives">Directives</a></h2>
-<p>A directive is one JSON object. In <code>run</code> the add-on appends them, one per line, to the file named by <code>MW_DIRECTIVES</code>. Blank lines are ignored and unknown fields are an error.</p>
+<p>Directives are the only way your add-on can change the user's shell. Each one is a JSON object, such as a request to change directory. In <code>run</code>, append them one per line to the file named by <code>MW_DIRECTIVES</code>. Blank lines are ignored, and unknown fields are an error.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -273,27 +316,33 @@ bookmarks:
 <pre><code>{"op":"cd","path":"/home/you/work/prod-7.2"}
 {"op":"export","name":"MY_ADDON_LAST","value":"prod-7.2"}
 {"op":"path_prepend","path":"/home/you/tools/bin"}</code></pre>
-<p>The core validates the whole batch before it applies any of it. <strong>One bad directive rejects everything</strong>: nothing is applied, the core prints <code>my-workspace: directive line N: REASON; no directives applied</code>, and <code>run</code> exits 65 (unless the add-on's own exit code was non-zero). The rules:</p>
+<p>The core checks the whole batch before it applies any of it. <strong>One bad directive rejects everything</strong>, so nothing is applied. The core then prints <code>my-workspace: directive line N: REASON; no directives applied</code>. The command exits with 65, unless your add-on's own exit code was non-zero.</p>
+<p>The rules a batch must follow:</p>
 <ul>
-<li>A <code>PATH</code> operation needs an absolute path with no colon and no other field. <code>PATH</code> itself can only be changed this way, never with <code>export</code> or <code>unset</code>.</li>
-<li>Names must match <code>[A-Za-z_][A-Za-z0-9_]*</code>. Variables that control the shell are refused: <code>PATH</code>, <code>IFS</code>, <code>PWD</code>, <code>OLDPWD</code>, <code>PS4</code>, <code>PROMPT_COMMAND</code>, <code>SHELLOPTS</code>, <code>BASHOPTS</code>, <code>BASH_ENV</code>, <code>ENV</code>, read-only ones such as <code>UID</code>, <code>EUID</code>, <code>PPID</code>, <code>RANDOM</code>, <code>SECONDS</code>, <code>LINENO</code>, the zsh arrays tied to their upper-case twins (<code>path</code>, <code>fpath</code>, <code>cdpath</code>, <code>manpath</code> and the others), fish's <code>status</code>, <code>version</code>, <code>hostname</code>, <code>history</code> and similar, <code>SHLVL</code> and <code>_</code>, and any name starting with <code>BASH_</code>, <code>fish_</code> or <code>__mw_</code>.</li>
-<li>Every <code>MW_</code> name belongs to the core or to an add-on's own namespace. You may only export or unset names that start with <code>MW_&lt;NAME&gt;_</code>, your add-on's name in upper case with <code>-</code> replaced by <code>_</code>. The core's own variables, such as <code>MW_CONFIG_DIR</code> and <code>MW_DISABLE</code>, are always refused.</li>
+<li>A <code>PATH</code> operation needs an absolute path with no colon and no other field. <code>PATH</code> itself can only change this way, never with <code>export</code> or <code>unset</code>.</li>
+<li>Names must match <code>[A-Za-z_][A-Za-z0-9_]*</code>. Variables that control the shell, such as <code>IFS</code> and <code>PWD</code>, are refused. The full list is in <a href="#refused-variable-names">Details</a>.</li>
+<li>Every <code>MW_</code> name belongs to the core or to one add-on. You may only export or unset names that start with <code>MW_&lt;NAME&gt;_</code>: your add-on's name in upper case, with <code>-</code> replaced by <code>_</code>.</li>
+<li>The core's own variables, such as <code>MW_CONFIG_DIR</code> and <code>MW_DISABLE</code>, are always refused.</li>
 <li>A field may not contain a NUL byte. A batch is limited to 1 MiB and 1000 directives.</li>
-<li>At shell start (the manifest's <code>init.directives</code> and the <code>__init</code> answer) <code>cd</code> and <code>path_remove</code> are refused: init text may be replayed from a cache and must not move the user's directory. <code>path_prepend</code> renders in a form that is safe to run again.</li>
-<li>In <code>run</code>, the <code>PATH</code> operations are combined into one assignment based on the shell's current <code>PATH</code>.</li>
+<li>At shell start, in the manifest's <code>init.directives</code> and the <code>__init</code> answer, <code>cd</code> and <code>path_remove</code> are refused. That output may be replayed from a cache, so it must not move the user's directory.</li>
+<li>Each <code>path_prepend</code> at shell start is written in a form that is safe to run twice.</li>
+<li>In <code>run</code>, all <code>PATH</code> operations are combined into one assignment based on the shell's current <code>PATH</code>.</li>
 </ul>
-<p>If you run the add-on by hand, outside the generated function, there is no directive channel: the SDK prints a hint to stderr and succeeds, and the core's <code>run</code> says how many directives were not applied.</p>
+<p>While you develop, you may run your add-on by hand, outside the generated function. There is then no directive file, so the SDK prints a hint to stderr and succeeds. If you call the core's <code>run</code> by hand instead, it tells you how many directives were not applied.</p>
 <h2 id="output-exit-codes-and-timeouts"><a class="anchor" href="#output-exit-codes-and-timeouts">Output, exit codes and timeouts</a></h2>
+<p>People and the core read different parts of your program's results. People read your terminal output, and the core reads your <a href="glossary.html#exit-code">exit code</a> and your directives.</p>
 <ul>
-<li>Your terminal output is for humans: write prompts, progress and messages to stderr (or stdout) as you would in any CLI. The core never reads it for data. The only data path back into the shell is the directive file.</li>
-<li>Your exit code is the command's exit code and always wins when non-zero. Otherwise <code>run</code> exits 65 if directives were rejected, 70 if the shell's file could not be written, 78 if <code>config.yaml</code> is unusable and 127 if the add-on is not enabled or not found.</li>
+<li>Write prompts, progress and messages to stderr, or stdout, as in any CLI. The core never reads them as data. The directive file is the only way back into the shell.</li>
+<li>Your exit code becomes the command's exit code, and a non-zero code always wins.</li>
+<li>Otherwise, <code>run</code> exits with 65 if directives were rejected and 70 if the shell's file could not be written. It exits with 78 if <code>config.yaml</code> is unusable, and 127 if the add-on is not enabled or not found.</li>
 <li>The repo add-on follows these conventions: 0 success, 1 failure, 2 usage error, 75 no terminal for a picker, 130 cancelled.</li>
-<li>Protocol calls other than <code>run</code> are bounded by <code>core.addon_timeout</code>. Keep <code>__manifest</code> and <code>__init</code> fast: they run at every shell start.</li>
+<li>Calls other than <code>run</code> are bounded by <code>core.addon_timeout</code>. Keep <code>__manifest</code> and <code>__init</code> fast, because they run at every shell start.</li>
 </ul>
 <h2 id="capability-queries"><a class="anchor" href="#capability-queries">Capability queries</a></h2>
-<p>An add-on can ask another add-on a question, always through the core:</p>
+<p>Sometimes your add-on needs a fact that another add-on owns, such as which repo <a href="glossary.html#profile">profile</a> contains a path. A <a href="glossary.html#capability-query">capability query</a> asks that add-on, always through the core:</p>
 <pre><code>my-workspace query &lt;provider&gt;.&lt;capability&gt;</code></pre>
-<p>The request is JSON on stdin (at most 64 KiB) and the answer is one JSON value on stdout (at most 64 KiB). The provider is the part before the first dot. It must be enabled in <code>config.yaml</code> and list the capability in its manifest <code>provides</code>. A query made while <code>MW_QUERY_DEPTH</code> is set is refused, so queries cannot nest. Exit codes:</p>
+<p>The request is JSON on stdin and the answer is one JSON value on stdout, each at most 64 KiB. The provider is the part before the first dot. It must be enabled in <code>config.yaml</code> and list the capability under <code>provides</code> in its manifest. A query made while <code>MW_QUERY_DEPTH</code> is set is refused, so queries can't nest.</p>
+<p>The exit codes:</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -309,7 +358,7 @@ bookmarks:
 </tr>
 <tr>
 <td><code>2</code></td>
-<td>Refused: malformed capability, a request that is too large or not JSON, or a nested query.</td>
+<td>Refused: a malformed capability, a request that is too large or not JSON, or a nested query.</td>
 </tr>
 <tr>
 <td><code>69</code></td>
@@ -326,18 +375,18 @@ bookmarks:
 </tbody>
 </table>
 </div>
-<p>The one capability today is <code>repo.resolve</code>, answered by the repo add-on. The request names an absolute path and the answer says which registered profile contains it, resolved through symlinks, with the deepest profile winning:</p>
+<p>The only capability today is <code>repo.resolve</code>, answered by the repo add-on. The request names an absolute path. The answer says which registered profile contains it, after following symlinks. When profiles are nested, the deepest one wins:</p>
 <pre><code>{"path": "/home/you/work/prod-7.2/src/lib"}</code></pre>
 <pre><code>{"found": true,
  "profile": {"alias": "p72", "project": "prod", "version": "7.2",
              "parent": "~/work", "dir": "prod-7.2", "path": "/home/you/work/prod-7.2",
              "remote": "ssh://git@example.com/acme/prod.git", "ref": "7.2", "ref_type": "branch"},
  "subpath": "src/lib"}</code></pre>
-<p><code>subpath</code> is empty at the repository root, and <code>found</code> is <code>false</code> for a path outside every profile. Any password or token in <code>remote</code> is replaced by <code>***</code>, so a consumer never receives a credential.</p>
+<p>At the repository root, <code>subpath</code> is empty. For a path outside every profile, <code>found</code> is <code>false</code>. Any password or token in <code>remote</code> is replaced by <code>***</code>, so a consumer never receives a credential.</p>
 <h2 id="pickers"><a class="anchor" href="#pickers">Pickers</a></h2>
-<p>An add-on that needs the user to choose something asks the core to draw a picker instead of drawing its own:</p>
+<p>When the user must choose from a list, ask the core to draw the picker instead of writing your own. Every add-on then gets the same keys and the same look:</p>
 <pre><code>my-workspace pick</code></pre>
-<p>The request is JSON on stdin (at most 4 MiB) and the answer is <code>{"id": "..."}</code> on stdout.</p>
+<p>The request is JSON on stdin, at most 4 MiB, and the answer is <code>{"id": "..."}</code> on stdout.</p>
 <pre><code>{"header": ["alias", "path"],
  "prompt": "&gt; ",
  "query": "pr",
@@ -360,17 +409,19 @@ bookmarks:
 </tr>
 <tr>
 <td><code>items</code></td>
-<td>Up to 10000. Each has a unique, non-empty <code>id</code> (returned verbatim), <code>cells</code> with one entry per header column, and <code>search</code> parts the filter matches, joined by a space. <code>dim</code> draws the row faint and <code>mark</code> is at most one character shown in the gutter.</td>
+<td>Up to 10000. Each has a unique, non-empty <code>id</code>, which comes back verbatim. Its <code>cells</code> hold one entry per header column. Its <code>search</code> parts are what the filter matches, joined by a space. The <code>dim</code> flag draws the row faint, and <code>mark</code> is at most one character shown in the gutter.</td>
 </tr>
 <tr>
 <td><code>query</code>, <code>prompt</code></td>
-<td>Optional. <code>query</code> pre-fills the filter, and <code>prompt</code> defaults to <code>&gt; </code>.</td>
+<td>Optional. The <code>query</code> pre-fills the filter, and <code>prompt</code> defaults to <code>&gt; </code>.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. Exit codes: 0 chosen, <strong>75</strong> no terminal (the matching items were listed as plain columns on stderr), <strong>130</strong> cancelled with Esc or Ctrl-C, and 1 for an invalid request or an empty list. The keys are fixed: typing filters, Up/Ctrl-P and Down/Ctrl-N move, Enter or Ctrl-J chooses, Esc or Ctrl-C cancels (exit 130). Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the shell function that is waiting for it.</p>
+<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P and Down/Ctrl-N move, Enter or Ctrl-J chooses, and Esc or Ctrl-C cancels.</p>
+<p>Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the function waiting for it. The exit codes are 0 chosen, <strong>75</strong> no terminal, <strong>130</strong> cancelled, and 1 for an invalid request or an empty list. With no terminal, the matching items are listed as plain columns on stderr.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">The Go SDK</a></h2>
+<p>The SDK handles the verbs, the environment and the directive file for you, so your code only does the real work. These are the pieces you use most:</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -410,42 +461,42 @@ bookmarks:
 </tr>
 <tr>
 <td><code>addonsdk.DecodeSettings(ctx.Settings, name, &amp;target)</code></td>
-<td>Decodes the settings JSON into a struct whose JSON field names are the known keys. An unknown key returns the warning <code>addons.NAME.settings.KEY: unknown key, ignored</code>, a wrong type returns an error naming the key, and neither repeats the value.</td>
+<td>Decodes the settings JSON into a struct whose JSON field names are the known keys. An unknown key returns the warning <code>addons.NAME.settings.KEY: unknown key, ignored</code>. A wrong type returns an error naming the key. Neither repeats the value.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>The contract types (<code>Manifest</code>, <code>Command</code>, <code>InitSpec</code>, <code>Directive</code>, the pick and query request and answer types, and the exit code constants <code>PickExitNoTTY</code>, <code>PickExitCancelled</code> and the query exits) are in <code>pkg/protocol</code>.</p>
-<p>A complete minimal add-on:</p>
-<pre><code class="language-go">package main
-
-import (
-	"fmt"
-	"os"
-
-	"my-workspace/pkg/addonsdk"
-	"my-workspace/pkg/protocol"
-)
-
-func main() {
-	os.Exit(addonsdk.Main(protocol.Manifest{
-		Protocol: protocol.Version,
-		Name:     "hello",
-		Version:  "0.1.0",
-		Summary:  "say hello and go home",
-		Commands: []protocol.Command{{ID: "go", DefaultName: "hi", Summary: "go home"}},
-	}, run))
-}
-
-func run(ctx addonsdk.Context, cmdID string, args []string) int {
-	fmt.Fprintln(os.Stderr, "hello from", ctx.Addon)
-	if err := ctx.Cd(os.Getenv("HOME")); err != nil {
-		fmt.Fprintln(os.Stderr, "hello:", err)
-		return 1
-	}
-	return 0
-}</code></pre>
-<p>Build it as <code>my-workspace-hello</code> into the add-on directory, enable <code>hello</code> in <code>config.yaml</code>, and open a new shell: the function <code>hi</code> now takes you home.</p>
+<p>The contract types are in <code>pkg/protocol</code>: <code>Manifest</code>, <code>Command</code>, <code>InitSpec</code>, <code>Directive</code>, and the pick and query request and answer types. The exit code constants are there too, such as <code>PickExitNoTTY</code>, <code>PickExitCancelled</code> and the query exits.</p>
+<p class="deep-note">The rest of this page is reference detail. You don't need it to write your first add-on.</p>
+<h2 id="details"><a class="anchor" href="#details">Details</a></h2>
+<p>These rules matter when something behaves in a way you don't expect. Each part above links to the entry it needs.</p>
+<h3 id="how-the-short-calls-run"><a class="anchor" href="#how-the-short-calls-run">How the short calls run</a></h3>
+<p>The core runs the short calls in a locked-down way, so a broken add-on can't hang or flood a new shell:</p>
+<ul>
+<li>Each call runs in its own process group. The whole group is killed when <code>core.addon_timeout</code> expires.</li>
+<li>Stdin is closed, except for the request of <code>__query</code>.</li>
+<li>Stderr is discarded, and stdout is capped at the size in the verbs table.</li>
+</ul>
+<h3 id="the-environment-of-short-calls"><a class="anchor" href="#the-environment-of-short-calls">The environment of short calls</a></h3>
+<p>Manifest and <code>__init</code> calls get the protocol variables and only a few standard ones. Your add-on must be able to describe itself with no more than this:</p>
+<ul>
+<li><code>HOME</code>, <code>PATH</code>, <code>TMPDIR</code>, <code>USER</code> and <code>LOGNAME</code></li>
+<li>the locale variables <code>LANG</code>, <code>LANGUAGE</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LC_MESSAGES</code> and <code>LC_COLLATE</code></li>
+<li>the XDG directory variables, when they are set</li>
+</ul>
+<p>A query provider also gets <code>MW_QUERY_DEPTH=1</code>. Don't let your manifest depend on <code>MW_ADDON_SETTINGS</code>, because the manifest cache ignores settings.</p>
+<h3 id="refused-variable-names"><a class="anchor" href="#refused-variable-names">Variable names a directive may not touch</a></h3>
+<p>An <code>export</code> or <code>unset</code> directive is refused for every variable that controls the shell or that the shell owns:</p>
+<ul>
+<li><code>PATH</code>, <code>IFS</code>, <code>PWD</code>, <code>OLDPWD</code>, <code>PS4</code>, <code>PROMPT_COMMAND</code>, <code>SHELLOPTS</code>, <code>BASHOPTS</code>, <code>BASH_ENV</code> and <code>ENV</code></li>
+<li>read-only ones such as <code>UID</code>, <code>EUID</code>, <code>PPID</code>, <code>RANDOM</code>, <code>SECONDS</code> and <code>LINENO</code></li>
+<li>the zsh arrays tied to their upper-case twins: <code>path</code>, <code>fpath</code>, <code>cdpath</code>, <code>manpath</code> and the others</li>
+<li>fish's <code>status</code>, <code>version</code>, <code>hostname</code>, <code>history</code> and similar names</li>
+<li><code>SHLVL</code> and <code>_</code></li>
+<li>any name starting with <code>BASH_</code>, <code>fish_</code> or <code>__mw_</code></li>
+</ul>
+<h3 id="the-manifest-cache"><a class="anchor" href="#the-manifest-cache">The manifest cache</a></h3>
+<p>A manifest failure that will always repeat is cached by the executable's size, modification time and inode. A rejected add-on is then not run again until its file changes. Until then, the user's warning ends with <code>(cached)</code>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
