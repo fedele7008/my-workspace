@@ -1,5 +1,7 @@
 # Workflow
 
+> 한국어: [workflow.md](ko/workflow.md)
+
 How work gets done in this repository: planned in small units, verified before each commit, and documented after every phase.
 
 ## How work is planned

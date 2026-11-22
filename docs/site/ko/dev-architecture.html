@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아키텍처 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/dev-architecture.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html" aria-current="page">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>아키텍처</h1>
+<p>my-workspace는 작은 코어(core) 바이너리 하나와 별도의 애드온(add-on) 실행 파일로 이루어집니다. 자식 프로세스는 부모 셸을 바꿀 수 없습니다. 그래서 코어가 만들어 주는 셸 함수(shell function)가 결과를 살아 있는 셸 안에서 직접 적용합니다.</p>
+<p>전체 흐름은 이렇습니다. 생성된 함수가 코어를 부르고, 코어가 애드온을 부르고, 애드온이 타입이 있는 디렉티브(directive)로 답하면, 코어가 이를 검증해서 사용자의 셸에 맞게 렌더링합니다.</p>
+<nav class="toc" aria-label="이 페이지의 내용">
+<p>이 페이지의 내용</p>
+<ul>
+<li><a href="#components">구성 요소</a></li>
+<li><a href="#shell-start">셸 시작</a></li>
+<li><a href="#running-a-command">명령 실행</a></li>
+<li><a href="#capability-queries">기능 질의</a></li>
+<li><a href="#the-picker">피커</a></li>
+<li><a href="#state-and-cache-files">상태 파일과 캐시 파일</a></li>
+<li><a href="#safety-principles">안전 원칙</a></li>
+</ul>
+</nav>
+<p>이 문서는 Phase 2까지 제공된 설계, 곧 코어와 repo 애드온을 설명합니다. 코드를 옆에 두고 읽을 수 있도록 소스 경로를 적어 두었습니다. 패키지별 설명은 <a href="dev-packages.html">패키지 구성</a>, 프로토콜 규약은 <a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a>와 <a href="authoring.html">애드온 만들기</a>, 이 모든 것을 어떻게 테스트하는지는 <a href="dev-testing.html">테스트</a>를 보세요. 코딩 규칙과 기여 절차는 <a href="dev-conventions.html">코딩 규칙</a>과 <a href="dev-workflow.html">작업 방식</a>에 있습니다. 낯선 용어가 있나요? <a href="glossary.html">용어집</a>에서 쉬운 말로 설명합니다.</p>
+<h2 id="components"><a class="anchor" href="#components">구성 요소</a></h2>
+<h3 id="the-core-binary"><a class="anchor" href="#the-core-binary">코어 바이너리</a></h3>
+<p><code>my-workspace</code>(진입점은 <code>cmd/my-workspace</code>, 명령 트리는 <code>internal/cli</code>)는 정적 Go 바이너리입니다. 공개 명령은 <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code>, 그리고 cobra의 <code>completion</code>입니다. 숨겨진 명령 세 개는 생성된 함수와 애드온이 호출하며, 사람이 직접 입력하지 않습니다. <code>run</code>, <code>query</code>, <code>pick</code>입니다.</p>
+<p>코어는 설정을 읽고, 애드온을 찾아 핸드셰이크하고, init 스크립트를 만들고, 디렉티브를 검증하고, 애드온 사이의 기능 질의를 중개하고, 피커를 그립니다. 셸 상태는 코어가 직접 바꾸지 않습니다.</p>
+<h3 id="add-on-executables"><a class="anchor" href="#add-on-executables">애드온 실행 파일</a></h3>
+<p>애드온은 프로토콜 1을 따르는, 이름이 <code>my-workspace-NAME</code>인 모든 실행 파일입니다. 먼저 애드온 디렉터리에서 찾고, 없으면 <code>PATH</code>에서 찾으며, <code>config.yaml</code>에서 켠 경우에만 실행됩니다. 이 저장소에는 둘이 들어 있습니다. <code>my-workspace-repo</code>(repo 프로필 애드온)와 <code>my-workspace-example</code>(북마크로 이동하는 애드온이자 프로토콜 적합성 검증용 픽스처)입니다.</p>
+<p>애드온은 셸 코드를 쓰지 않습니다. 타입이 있는 JSON 디렉티브(<code>cd</code>, <code>export</code>, <code>unset</code>, <code>path_prepend</code>, <code>path_remove</code>)를 덧붙이면 코어가 렌더링합니다. 그래서 셸 인용(quoting)이 감사된 한 곳에만 있고, 애드온 작성자는 셸 종류를 신경 쓰지 않아도 됩니다.</p>
+<h3 id="the-generated-shell-functions"><a class="anchor" href="#the-generated-shell-functions">생성되는 셸 함수</a></h3>
+<p><code>eval "$(my-workspace init bash)"</code>(또는 <code>zsh</code>, fish는 <code>my-workspace init fish | source</code>)를 실행하면 <code>core.entry_name</code>이 정한 이름(기본값 <code>mw</code>)의 진입 함수 하나와, 애드온 명령마다 사용자가 고른 이름의 함수가 하나씩 정의됩니다. 진입 함수는 코어로 전달만 하므로 <code>mw addons</code>와 <code>mw version</code>이 동작합니다. 애드온 함수는 <code>internal/dialect/templates</code>의 셸별 템플릿으로 렌더링되며 코어 바이너리의 절대 경로를 담고 있습니다.</p>
+<h2 id="shell-start"><a class="anchor" href="#shell-start">셸 시작</a></h2>
+<p><code>my-workspace init &lt;shell&gt;</code>은 새 셸이 열릴 때마다 실행됩니다. 셸을 절대 망가뜨리지 않도록 만들어졌습니다.</p>
+<ol>
+<li>설정, 상태, 캐시, 애드온 디렉터리를 결정합니다(<code>internal/paths</code>). <code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code>, <code>MW_ADDON_DIR</code>가 XDG 기본값을 덮어쓰며, 빈 값은 설정하지 않은 것으로 봅니다.</li>
+<li><code>config.yaml</code>을 가드를 거쳐 읽습니다. 가드는 심볼릭 링크는 따라가지만, 현재 사용자 소유의 일반 파일이고 크기가 1 MiB 이하일 것을 요구합니다. 파일이 없거나 비었거나 주석뿐이면 내장 기본값을 씁니다.</li>
+<li>파일을 파싱할 수 없거나, 키가 중복되거나, 타입이 틀리거나, 기간 값이 잘못됐거나, 스키마가 더 새로우면 init은 캐시에 저장해 둔 마지막 정상 init 스크립트를 다시 내보냅니다. 저장된 것이 없으면 진입 함수만 등록합니다.</li>
+<li>켜 둔 애드온마다 이름순으로 실행 파일을 찾아 매니페스트(manifest)를 읽습니다. 매니페스트는 경로, 크기, 수정 시각, inode, 프로토콜을 키로 하는 캐시에서 가져오거나, 자체 프로세스 그룹에서 <code>__manifest</code> 핸드셰이크를 실행해 얻습니다. 이때 <code>core.addon_timeout</code> 기한(기본 2초)이 적용되고, stdin은 닫고 stderr는 버리며 stdout은 64 KiB로 제한합니다. 매니페스트가 요청하면(<code>init.emit</code>) init은 같은 제한 아래 <code>__init --shell &lt;shell&gt;</code>도 호출합니다.</li>
+<li>함수 이름을 정합니다. 진입 이름과 애드온 명령의 모든 요청을 모으고, 두 번 요청된 이름은 요청한 쪽 모두에서 제외하며, 남은 이름은 문자 집합 규칙, 예약된 내부 이름, 셸의 내장 명령과 예약어, 생성 코드가 스스로 쓰는 단어를 모두 통과해야 합니다.</li>
+<li>진입 함수, 애드온 명령마다 함수 하나, 그리고 init 디렉티브를 렌더링합니다. init 디렉티브는 init 컨텍스트에서 검증되며, 이 컨텍스트는 <code>cd</code>와 <code>path_remove</code>를 거부합니다.</li>
+<li><code>config.yaml</code>을 파싱했고 켜 둔 애드온을 모두 불러왔다면, 그 셸의 마지막 정상 스냅샷으로 스크립트를 저장합니다.</li>
+</ol>
+<p>문제는 하나하나 stderr의 경고 한 줄이 되며 제어 문자는 제거됩니다. stdout에는 스크립트만 나갑니다. <code>MW_DISABLE</code>을 비어 있지 않고 <code>0</code>도 아닌 값으로 설정하면 init은 아무것도 출력하지 않습니다. 생성 중에 패닉이 나면 복구되어 진입 함수만 남고, 내부 오류를 알리는 한 줄이 출력됩니다.</p>
+<h2 id="running-a-command"><a class="anchor" href="#running-a-command">명령 실행</a></h2>
+<p>사용자가 애드온 명령을 입력하면 생성된 함수는 다음과 같이 동작합니다.</p>
+<ol>
+<li><code>$XDG_RUNTIME_DIR</code>, <code>$TMPDIR</code>, <code>/tmp</code> 중 처음으로 쓸 수 있는 곳에 <code>mktemp</code>로 임시 파일을 만들고, 실패하면 메시지를 남기고 그만둡니다.</li>
+<li><code>MW_DIRECTIVE_FILE</code>이 그 파일을 가리키고 <code>MW_SHELL</code>이 셸 이름을 알려 주는 상태로 <code>my-workspace run &lt;addon&gt; &lt;command-id&gt; -- args</code>를 실행합니다.</li>
+<li><code>run</code>은 설정을 읽고(파일이 깨졌으면 마지막 정상 설정으로 대신합니다), 애드온이 켜져 있는지 확인하고, 실행 파일을 찾고, 같은 디렉터리에 그 애드온 전용의 비공개 디렉티브 파일을 만듭니다.</li>
+<li>사용자의 터미널을 연결하고, <code>MW_DIRECTIVE_FILE</code>을 뺀 전체 환경과 <code>MW_*</code> 프로토콜 변수를 넘겨 애드온을 시작합니다. 사용자가 앞에 있고 Ctrl-C가 애드온에 닿아야 하므로 타임아웃은 일부러 두지 않습니다.</li>
+<li>애드온은 <code>MW_DIRECTIVES</code>가 가리키는 파일에 JSON 디렉티브를 한 줄에 하나씩 덧붙입니다.</li>
+<li>애드온이 끝나면 <code>run</code>이 그 파일을 파싱하고(최대 1 MiB, 1000줄, 알 수 없는 필드는 거부), 묶음 전체를 검증하고, 셸에 맞게 렌더링해서 함수의 임시 파일에 씁니다. 셸 파일은 호출자 소유의 일반 파일이어야 하고 아직 비어 있어야 하며, 심볼릭 링크를 따라가지 않고 엽니다.</li>
+<li>함수는 그 파일이 비어 있지 않으면 source하고, 지우고, 상태 코드를 돌려줍니다.</li>
+</ol>
+<p>검증은 전부 아니면 전무입니다. 디렉티브 하나만 잘못돼도 묶음 전체를 거부하고 아무것도 적용하지 않습니다. 애드온 자신의 0이 아닌 종료 코드(exit code)가 언제나 우선합니다. 그렇지 않으면 <code>run</code>은 디렉티브가 거부됐을 때 65, 디렉티브 파일을 쓸 수 없을 때 70, 설정을 쓸 수 없을 때 78, 애드온이 켜져 있지 않거나 찾을 수 없을 때 127로 끝납니다.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>종료 코드</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>애드온 자신의 코드</td>
+<td>0이 아니면 항상 우선합니다.</td>
+</tr>
+<tr>
+<td><code>65</code></td>
+<td>애드온은 0으로 끝났지만 디렉티브가 거부되었습니다.</td>
+</tr>
+<tr>
+<td><code>70</code></td>
+<td>디렉티브 채널이나 셸의 파일에 쓸 수 없었습니다.</td>
+</tr>
+<tr>
+<td><code>78</code></td>
+<td><code>config.yaml</code>을 쓸 수 없고 마지막 정상 설정도 없습니다.</td>
+</tr>
+<tr>
+<td><code>127</code></td>
+<td>애드온이 켜져 있지 않거나 실행 파일을 찾지 못했습니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="capability-queries"><a class="anchor" href="#capability-queries">기능 질의</a></h2>
+<p>애드온은 다른 애드온을 읽거나 실행하지 않습니다. 코어에게 <code>my-workspace query &lt;provider&gt;.&lt;capability&gt;</code>로, stdin에 JSON 요청을 담아 묻습니다. 코어는 제공자가 켜져 있고 그 기능이 매니페스트의 <code>provides</code>에 있는지 확인한 다음, 다른 프로토콜 호출과 같은 제한(응답은 64 KiB까지)과 <code>MW_QUERY_DEPTH=1</code>을 걸고 <code>__query &lt;capability&gt;</code>를 호출합니다. 이 변수가 설정된 상태에서 보낸 질의는 거부되므로 질의가 꼬리를 물고 이어질 수 없습니다. 종료 코드는 사용법 문제면 2, 제공자가 실패했으면 69, 설정을 쓸 수 없으면 78, 제공자를 쓸 수 없으면 127입니다. 현재 있는 기능은 <code>repo.resolve</code> 하나이며, 절대 경로를 그 경로를 포함하는 등록된 repo 프로필로 바꿔 줍니다.</p>
+<h2 id="the-picker"><a class="anchor" href="#the-picker">피커</a></h2>
+<p><code>my-workspace pick</code>은 stdin에서 JSON 요청(최대 4 MiB, 항목 10000개, 열 8개)을 읽고 <code>/dev/tty</code>에 퍼지 피커를 그립니다. 셸 함수가 stdout을 캡처하고 있을 수 있으므로 stdout에는 절대 그리지 않습니다. 피커는 대체 화면 없이 인라인으로 그려지고 끝나면 스스로 지워집니다. 고른 항목은 stdout에 <code>{"id": "..."}</code>로 돌아옵니다. Esc와 Ctrl-C는 130으로 끝납니다. 제어 터미널이 없으면 질의에 맞는 후보를 stderr에 평문 열로 나열하고 종료 코드는 75입니다. 그려지는 모든 문자열은 먼저 제어 문자를 제거합니다.</p>
+<h2 id="state-and-cache-files"><a class="anchor" href="#state-and-cache-files">상태 파일과 캐시 파일</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>파일</th>
+<th>디렉터리</th>
+<th>용도</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.yaml</code></td>
+<td>config</td>
+<td>코어의 설정입니다. <code>config init</code>은 시작용 파일을 만들며 이미 있는 파일은 덮어쓰지 않습니다.</td>
+</tr>
+<tr>
+<td><code>&lt;addon&gt;.yaml</code></td>
+<td>config</td>
+<td>애드온 자체의 데이터이며 경로는 <code>MW_ADDON_CONFIG</code>입니다. repo 애드온은 여기에 <code>repo.yaml</code>을 둡니다.</td>
+</tr>
+<tr>
+<td><code>.repo.yaml.lock</code></td>
+<td>config</td>
+<td><code>repo.yaml</code>에 쓸 때마다 잡는 잠금 파일입니다.</td>
+</tr>
+<tr>
+<td><code>repo/recent.json</code></td>
+<td>state</td>
+<td>각 repo 프로필을 마지막으로 쓴 시각이며 정렬에 쓰입니다(자체 <code>.recent.json.lock</code>이 있습니다).</td>
+</tr>
+<tr>
+<td><code>init-last-good-&lt;shell&gt;.json</code></td>
+<td>cache</td>
+<td>한 셸의 마지막 정상 init 스크립트와 유효 설정입니다.</td>
+</tr>
+<tr>
+<td><code>manifests/&lt;name&gt;.json</code></td>
+<td>cache</td>
+<td>애드온 실행 파일 하나의 캐시된 매니페스트, 또는 결정적인 실패 결과입니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>캐시 디렉터리에는 다시 만들 수 있는 데이터만 둡니다.</p>
+<h2 id="safety-principles"><a class="anchor" href="#safety-principles">안전 원칙</a></h2>
+<ul>
+<li>셸 코드는 한 곳(<code>internal/dialect</code>)에서만 생성합니다. 이름과 값은 인용 함수를 거쳐서만 셸에 닿으며, 사용자가 고른 함수 이름은 코드에 끼워 넣기 직전에 한 번 더 검사합니다.</li>
+<li>애드온은 직접 켜야 하며, 켜지 않으면 절대 실행되지 않습니다. 탐색은 디렉터리 항목과 파일 모드만 읽습니다.</li>
+<li>셸은 절대 망가지지 않습니다. 설정 문제는 경고, 마지막 정상본 재생, 또는 진입 함수만 남기는 쪽으로 낮춰서 처리합니다.</li>
+<li>stdout은 데이터 채널이고 stderr는 사람을 위한 채널입니다. init은 stdout에 스크립트만 출력하고, 애드온의 진행 상황은 stderr로 보냅니다.</li>
+<li>사용자가 다른 곳에서 붙여 넣었을 수 있는 파일에서 출력하는 내용은 모두 제어 문자를 제거하며, 원격 URL 속 자격 증명은 가려서 보여 줍니다.</li>
+<li>프로토콜 호출은 시간, 크기, 입력이 제한됩니다. 대화형 <code>run</code>만 의도된 예외이고, 대신 디렉티브 파일 상한으로 제한됩니다.</li>
+<li>사용자 파일은 가드를 거쳐 읽습니다. 일반 파일이고, 사용자 소유이고, 크기 상한이 있어야 합니다. 쓰기는 원자적이거나 잠금을 겁니다.</li>
+</ul>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

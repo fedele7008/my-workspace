@@ -91,10 +91,18 @@
 <td><code>make gen-shell-names</code></td>
 <td>Regenerates the committed builtin and reserved-word lists from the real shells in every lane. Commit the result.</td>
 </tr>
+<tr>
+<td><code>make sandbox</code></td>
+<td>Opens a shell in a throwaway Linux container that holds only this repository's source, so you can build, install and try my-workspace by hand.</td>
+</tr>
+<tr>
+<td><code>make docker-clean</code></td>
+<td>Removes every container, image and builder this project left in Docker, and nothing else.</td>
+</tr>
 </tbody>
 </table>
 </div>
-<p><code>DOCKER</code>, <code>IMAGE</code> and <code>DOCKER_PLATFORM</code> are also Makefile variables. The <a href="dev-testing.html">testing guide</a> explains all of this in detail.</p>
+<p><code>DOCKER</code>, <code>IMAGE</code> and <code>DOCKER_PLATFORM</code> are also Makefile variables. The <a href="dev-testing.html">testing guide</a> explains all of this in detail, including <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">how to try the tool in the sandbox</a> and <a href="dev-testing.html#keeping-docker-tidy">how to keep Docker tidy</a>.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>

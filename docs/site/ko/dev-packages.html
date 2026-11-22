@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>패키지 구성 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/dev-packages.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html" aria-current="page">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>패키지 구성</h1>
+<p>이 문서는 저장소의 지도입니다. Go 코드나 테스트 데이터가 있는 디렉터리마다 무엇을 맡고 있는지, 어디부터 읽으면 되는지를 적었습니다. 애드온 작성자에게 공개되는 표면은 <code>pkg/</code>뿐입니다. <code>internal/</code> 아래는 자유롭게 바뀔 수 있습니다.</p>
+<h2 id="commands"><a class="anchor" href="#commands">명령</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>역할</th>
+<th>읽기 시작할 곳</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cmd/my-workspace</code></td>
+<td>코어 바이너리의 <code>main</code>입니다. 버전을 정하고(<code>-ldflags -X main.version=</code>으로 덮어쓸 수 있습니다) CLI를 실행합니다.</td>
+<td><code>main.go</code></td>
+</tr>
+<tr>
+<td><code>cmd/my-workspace-repo</code></td>
+<td>repo 애드온의 <code>main</code>입니다. 매니페스트(<code>repo</code>, <code>jump</code> 명령과 <code>repo.resolve</code> 기능)를 선언하고 핸들러를 연결합니다.</td>
+<td><code>main.go</code></td>
+</tr>
+<tr>
+<td><code>cmd/my-workspace-example</code></td>
+<td>프로토콜 적합성 검증용 픽스처를 겸하는 북마크 애드온입니다. 공개 규약과 <code>internal/yamlio</code>만 import하며, 이 경계는 테스트로 고정되어 있습니다.</td>
+<td><code>main.go</code>, <code>boundary_test.go</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="core-packages"><a class="anchor" href="#core-packages">코어 패키지</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>역할</th>
+<th>진입점</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/cli</code></td>
+<td>코어의 cobra 명령 트리입니다. 공개 명령 <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code>과, 생성된 함수와 애드온이 호출하는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>이 있습니다. 실패를 종료 코드로 바꿉니다(<code>run</code>은 2가 사용법 오류이고, 그 밖에 65, 70, 78, 127).</td>
+<td><code>NewRoot</code>, <code>Run</code>, <code>Main</code></td>
+</tr>
+<tr>
+<td><code>internal/config</code></td>
+<td><code>config.yaml</code>을 모델링하고 불러옵니다. 선언된 키, 알 수 없는 키 경고, 중복 키와 스키마 정책, 애드온 설정 정규화, 시작용 파일 텍스트를 다룹니다.</td>
+<td><code>Load</code>, <code>Default</code>, <code>StarterYAML</code>, <code>ValidAddonName</code>, <code>BrokenError</code></td>
+</tr>
+<tr>
+<td><code>internal/paths</code></td>
+<td>주입된 환경 조회 함수로 설정, 상태, 캐시, 애드온 디렉터리를 결정합니다. <code>os/user</code>도 <code>os.UserConfigDir</code>도 쓰지 않습니다.</td>
+<td><code>Resolve</code>, <code>Dirs</code></td>
+</tr>
+<tr>
+<td><code>internal/initgen</code></td>
+<td>한 셸의 init 스크립트를 만듭니다. 설정과 애드온을 불러오고, 함수 이름을 정하고, 렌더링하고, 마지막 정상 스냅샷을 다시 내보내고, 순서가 있는 경고를 모읍니다.</td>
+<td><code>Generate</code>, <code>ReadLastGood</code>, <code>HandshakeEnv</code></td>
+</tr>
+<tr>
+<td><code>internal/addon</code></td>
+<td>애드온 실행 파일을 찾고, 강화된 러너(프로세스 그룹, 크기 상한, 타임아웃) 아래에서 프로토콜 호출을 실행하며, 매니페스트를 검증하고 실행 파일의 stat을 키로 캐시합니다.</td>
+<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code></td>
+</tr>
+<tr>
+<td><code>internal/directive</code></td>
+<td>애드온 디렉티브를 파싱하고, 검증하고(전부 아니면 전무), 렌더링합니다. 거부할 이름 정책과 셸의 임시 파일에 안전하게 쓰는 일을 맡습니다.</td>
+<td><code>Parse</code>, <code>Validate</code>, <code>RenderAllFor</code>, <code>Finalize</code></td>
+</tr>
+<tr>
+<td><code>internal/dialect</code></td>
+<td>값을 셸에 맞게 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳입니다. 셸별 템플릿을 렌더링하고 각 셸의 내장 명령과 예약어를 압니다.</td>
+<td><code>Parse</code>, <code>Shell</code>과 그 <code>Render*</code> 메서드, <code>QuotePOSIX</code>, <code>QuoteFish</code>, <code>ReservedOrBuiltin</code>, <code>TemplateWords</code></td>
+</tr>
+<tr>
+<td><code>internal/dialect/templates</code></td>
+<td>데이터입니다. 진입 함수와 애드온 함수를 정의하는, 내장된 <code>bash.tmpl</code>, <code>zsh.tmpl</code>, <code>fish.tmpl</code>입니다.</td>
+<td><code>bash.tmpl</code>, <code>zsh.tmpl</code>, <code>fish.tmpl</code></td>
+</tr>
+<tr>
+<td><code>internal/dialect/shellnames</code></td>
+<td>데이터입니다. 생성된 목록 18개(<code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> 또는 <code>-reserved</code>, 한 줄에 이름 하나)입니다. <code>make gen-shell-names</code>로 다시 생성하며 손으로 고치지 않습니다.</td>
+<td><code>README.md</code></td>
+</tr>
+<tr>
+<td><code>internal/diag</code></td>
+<td>stderr용 한 줄 경고를 만들고 제어 문자를 제거합니다.</td>
+<td><code>Warning</code>, <code>Write</code></td>
+</tr>
+<tr>
+<td><code>internal/fsutil</code></td>
+<td>파일 도우미입니다. 원자적 쓰기, 호출자 소유의 일반 파일만 믿는 읽기, 심볼릭 링크를 따라가며 잠금을 거는 읽기-수정-쓰기 <code>UpdateFile</code>, 오래된 임시 파일 정리가 있습니다.</td>
+<td><code>WriteFileAtomic</code>, <code>ReadOwnedRegular</code>, <code>ReadResolved</code>, <code>UpdateFile</code>, <code>GCStaleMatching</code></td>
+</tr>
+<tr>
+<td><code>internal/yamlio</code></td>
+<td>모듈에서 YAML 라이브러리를 감싸는 유일한 래퍼이며, 주석을 보존하는 노드 편집도 포함합니다. 테스트가 아닌 패키지 중 이 라이브러리를 import하는 것은 이 패키지뿐입니다.</td>
+<td><code>Unmarshal</code>, <code>UnmarshalNode</code>, <code>Marshal</code>, <code>Encode</code>, <code>MapSetScalar</code>, <code>SeqAppend</code></td>
+</tr>
+<tr>
+<td><code>internal/matcher</code></td>
+<td>repo 애드온의 이동 해석기와 피커가 함께 쓰는 퍼지 매처입니다. 화면에 그리기 전에 텍스트에서 제어 문자와 양방향 문자를 제거하는 <code>Sanitize</code>도 있습니다.</td>
+<td><code>Find</code>, <code>Join</code>, <code>Sanitize</code></td>
+</tr>
+<tr>
+<td><code>internal/picker</code></td>
+<td>코어의 대화형 퍼지 피커(Bubble Tea)와 평문 대체 출력입니다. 코어만 <code>/dev/tty</code>에 그립니다.</td>
+<td><code>Run</code>, <code>New</code>, <code>Validate</code>, <code>Sanitized</code>, <code>WritePlain</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="the-repo-add-on"><a class="anchor" href="#the-repo-add-on">repo 애드온</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>역할</th>
+<th>진입점</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/repoaddon</code></td>
+<td><code>repo.yaml</code>의 저장소 프로필과 그곳으로의 이동입니다. 하위 명령마다 파일이 하나씩 있습니다(<code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code>, <code>rm.go</code>). <code>resolve.go</code>는 이동 단계, <code>jump.go</code>는 이동과 피커 흐름, <code>store.go</code>는 잠금을 걸고 주석을 보존하는 저장소, <code>settings.go</code>는 설정, <code>recent.go</code>는 최근 사용 상태, <code>infer.go</code>는 프로젝트, 버전, URL 가리기, <code>gitx.go</code>는 git 호출, <code>resolvepath.go</code>는 <code>repo.resolve</code> 응답을 맡습니다.</td>
+<td><code>Run</code>, <code>Query</code>, <code>Store</code>, <code>Resolve</code>, <code>ResolvePath</code>, <code>LoadSettings</code>, <code>Order</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>역할</th>
+<th>진입점</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pkg/protocol</code></td>
+<td>코어와 애드온 사이의 규약입니다. 버전, 동사(verb), 디렉티브 연산, 환경 변수 이름, 매니페스트 타입, 질의와 피커의 요청 및 응답 타입, 종료 코드, 상한을 담고 있습니다. 애드온 작성자는 이 패키지에 의존하며, 변경은 애드온 프로토콜 가이드의 호환성 정책을 따릅니다.</td>
+<td><code>Version</code>, <code>Manifest</code>, <code>Directive</code>, <code>PickRequest</code>, <code>RepoResolveRequest</code></td>
+</tr>
+<tr>
+<td><code>pkg/addonsdk</code></td>
+<td>규약의 애드온 쪽입니다. 환경을 읽고, 디렉티브를 덧붙이고, <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>를 분배하며, <code>Pick</code>, <code>Query</code>, <code>DecodeSettings</code>를 제공합니다.</td>
+<td><code>Main</code>, <code>MainWithInit</code>, <code>MainFull</code>, <code>FromEnv</code>, <code>Context</code>, <code>DecodeSettings</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="tests-and-tools"><a class="anchor" href="#tests-and-tools">테스트와 도구</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>역할</th>
+<th>읽기 시작할 곳</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test/shelltest</code></td>
+<td>셸 테스트 하네스(각 레인에서 pty로 실제 셸을 구동)와, 하네스가 필요한 모든 테스트입니다. 적합성 스위트, 시작 시 오류, 피커, 폼, testscript 계층, 골든 init 출력, 셸 이름 드리프트 게이트가 있습니다.</td>
+<td><code>harness.go</code>, <code>script_test.go</code>, <code>function_test.go</code></td>
+</tr>
+<tr>
+<td><code>test/shelltest/testdata</code></td>
+<td>데이터입니다. <code>golden/</code>(셸별로 렌더링한 init 텍스트)과 <code>script/</code>(txtar CLI 스크립트)가 있습니다.</td>
+<td><code>golden/bash.golden</code>, <code>script/</code></td>
+</tr>
+<tr>
+<td><code>test/docker</code></td>
+<td>빌드 단계와 <code>latest</code>, <code>min</code>, <code>fish31</code> 레인 이미지를 가진 멀티 스테이지 Dockerfile입니다.</td>
+<td><code>Dockerfile</code></td>
+</tr>
+<tr>
+<td><code>test/sandbox</code></td>
+<td>수동 샌드박스입니다. <code>latest</code>와 <code>min</code> 샌드박스 이미지를 만드는 Dockerfile(소스만, <code>.git</code> 없음)과 사용법을 단계별로 안내하는 README가 있습니다. <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">테스트</a>를 보세요.</td>
+<td><code>README.md</code>, <code>Dockerfile</code></td>
+</tr>
+<tr>
+<td><code>test/fixtures</code></td>
+<td>테스트 전용 지원 파일입니다. <code>bin/mw-fake-argv</code>는 외부 명령을 대신하며 받은 인자를 기록합니다.</td>
+<td><code>bin/mw-fake-argv</code></td>
+</tr>
+<tr>
+<td><code>tools/shellnames-gen</code></td>
+<td><code>make gen-shell-names</code>가 실행하는 호스트 쪽 개발 도구입니다. 셸 테스트의 출력을 커밋된 이름 목록으로 바꿉니다. 호스트의 <code>sed</code>나 <code>awk</code>에 의존하지 않도록 Go로 작성했습니다.</td>
+<td><code>main.go</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<nav class="toc" aria-label="이 페이지의 내용">
+<p>이 페이지의 내용</p>
+<ul>
+<li><a href="#commands">명령</a></li>
+<li><a href="#core-packages">코어 패키지</a></li>
+<li><a href="#the-repo-add-on">repo 애드온</a></li>
+<li><a href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></li>
+<li><a href="#tests-and-tools">테스트와 도구</a></li>
+</ul>
+</nav>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

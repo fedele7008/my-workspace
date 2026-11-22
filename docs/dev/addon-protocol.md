@@ -1,5 +1,7 @@
 # Add-on protocol and SDK
 
+> 한국어: [addon-protocol.md](ko/addon-protocol.md)
+
 This page is for people changing the core side of the protocol or the SDK. The protocol is the set of rules that the core and an add-on follow when they talk. The contract for add-on authors (verbs, manifest, environment, directives, queries, pickers and the Go SDK) is in [Add-on authoring](../site/en/authoring.html), and this page does not repeat it.
 
 ## Where the protocol lives

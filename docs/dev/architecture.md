@@ -1,5 +1,7 @@
 # Architecture
 
+> 한국어: [architecture.md](ko/architecture.md)
+
 my-workspace is one small core binary plus separate add-on executables. A child process cannot change its parent shell, so the shell functions the core generates apply the result themselves, in the live shell.
 
 The round trip is: a generated function calls the core, the core calls an add-on, the add-on answers with typed directives, and the core validates and renders them for the user's shell.

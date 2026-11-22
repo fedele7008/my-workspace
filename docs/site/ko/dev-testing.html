@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>테스트 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/dev-testing.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html" aria-current="page">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>테스트</h1>
+<p>셸 통합은 이 프로젝트에서 가장 위험한 부분입니다. 그래서 셸을 건드리는 테스트는 개발자의 머신이 아니라 격리된 Docker 컨테이너 안에서 실제 bash, zsh, fish를 돌립니다. 이 문서는 테스트 계층, 실행 방법, 테스트를 추가하는 방법을 설명합니다.</p>
+<h2 id="layers"><a class="anchor" href="#layers">계층</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>계층</th>
+<th>위치</th>
+<th>실행</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>단위 테스트</td>
+<td><code>internal/</code>, <code>pkg/</code>, <code>cmd/</code>의 코드 옆에 있는 <code>*_test.go</code></td>
+<td>호스트에서 <code>make test</code>로, 그리고 Docker 빌드 단계에서.</td>
+</tr>
+<tr>
+<td>셸 테스트</td>
+<td><code>test/shelltest</code></td>
+<td>Docker 레인 안에서만. 호스트에서는 건너뜁니다.</td>
+</tr>
+<tr>
+<td>testscript CLI 스크립트</td>
+<td><code>test/shelltest/testdata/script/*.txtar</code>, <code>script_test.go</code>가 실행</td>
+<td>레인 안에서만, 배포되는 바이너리를 대상으로.</td>
+</tr>
+<tr>
+<td>골든 init 출력</td>
+<td><code>test/shelltest/testdata/golden/</code></td>
+<td><code>TestRenderGolden</code>에서 비교.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="host-tests"><a class="anchor" href="#host-tests">호스트 테스트</a></h2>
+<p><code>make test</code>는 <code>go test ./...</code>를 실행합니다. 어느 머신에서나 안전합니다. 모든 셸 테스트가 <code>RequireContainer</code>로 시작하고, 이 함수는 컨테이너 표식 <code>/opt/mw/CONTAINER</code>가 없으면 테스트를 건너뜁니다. 커밋하기 전에 항상 실행하세요. Docker 빌드 단계도 root로 <code>go vet ./...</code>와 <code>go test ./...</code>를 실행하므로, 어떤 테스트도 권한 비트에 의존해서는 안 됩니다.</p>
+<nav class="toc" aria-label="이 페이지의 내용">
+<p>이 페이지의 내용</p>
+<ul>
+<li><a href="#layers">계층</a></li>
+<li><a href="#host-tests">호스트 테스트</a></li>
+<li><a href="#docker-lanes">Docker 레인</a></li>
+<li><a href="#keeping-docker-tidy">Docker를 깔끔하게 유지하기</a></li>
+<li><a href="#trying-my-workspace-by-hand-in-a-sandbox">샌드박스에서 my-workspace를 직접 써 보기</a></li>
+<li><a href="#the-pty-harness">pty 하네스</a></li>
+<li><a href="#the-testscript-layer">testscript 계층</a></li>
+<li><a href="#golden-init-output">골든 init 출력</a></li>
+<li><a href="#pickers-and-forms">피커와 폼</a></li>
+<li><a href="#shell-name-lists-and-the-drift-gate">셸 이름 목록과 드리프트 게이트</a></li>
+<li><a href="#latency">지연 시간</a></li>
+<li><a href="#how-to-add-a-test">테스트를 추가하는 방법</a></li>
+</ul>
+</nav>
+<h2 id="docker-lanes"><a class="anchor" href="#docker-lanes">Docker 레인</a></h2>
+<p><code>make test-docker</code>는 <code>test/docker/Dockerfile</code>에서 레인마다 이미지를 하나씩 빌드하고, 그 안에서 컴파일된 셸 테스트를 실행합니다. 모든 레인이 <code>golang:1.26</code> 단계에서 <code>CGO_ENABLED=0</code>으로 바이너리를 빌드하므로, 같은 정적 바이너리가 가장 오래된 베이스 이미지에서도 돕니다.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>레인</th>
+<th>베이스 이미지</th>
+<th>셸</th>
+<th>목적</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>latest</code></td>
+<td><code>debian:trixie</code></td>
+<td>bash 5.2, zsh 5.9, fish 4.9.3 (릴리스 tarball, 체크섬 검증)</td>
+<td>현재의 환경.</td>
+</tr>
+<tr>
+<td><code>min</code></td>
+<td><code>rockylinux:8</code></td>
+<td>bash 4.4.20, zsh 5.5.1, fish 3.3.1 (EPEL)</td>
+<td>지원하는 가장 오래된 배포판. bash와 zsh의 최소 버전.</td>
+</tr>
+<tr>
+<td><code>fish31</code></td>
+<td><code>ubuntu:20.04</code></td>
+<td>fish 3.1 (bash 5.0과 zsh 5.8이 딸려 옴)</td>
+<td>fish의 정확한 최소 버전. <code>min</code> 레인의 fish로는 확인되지 않습니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>TestLaneVersions</code>는 셸이 고정된 버전 범위를 벗어난 레인을 실패시킵니다(<code>min</code>: bash 4.4, zsh 5.5, fish 3.3, <code>fish31</code>: fish 3.1, <code>latest</code>: bash 5.2, zsh 5.9, fish 4.9). 그래서 조용히 업데이트된 베이스 이미지가 최소 버전인 척 통과할 수 없습니다.</p>
+<p>컨테이너는 <code>--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges</code>, tmpfs <code>/tmp</code>와 <code>/home/tester</code>, 사용자 1000, <code>MW_REQUIRE_CONTAINER=1</code>로 실행됩니다. 이 변수가 설정되면 표식이 없을 때 건너뛰지 않고 실패하므로, 잘못 띄운 실행이 조용히 통과하는 일은 없습니다. 이미지에는 <code>go.mod</code>, <code>go.sum</code>, <code>cmd</code>, <code>pkg</code>, <code>internal</code>, <code>test</code>만 복사되며 <code>docs/</code>와 <code>.planning/</code>은 들어가지 않습니다.</p>
+<h3 id="makefile-variables"><a class="anchor" href="#makefile-variables">Makefile 변수</a></h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>변수</th>
+<th>기본값</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LANES</code></td>
+<td><code>min fish31 latest</code></td>
+<td>실행할 레인이며 항상 이 고정 순서로 실행됩니다. 모르는 이름이나 빈 선택은 이미지를 빌드하기 전에 실패합니다.</td>
+</tr>
+<tr>
+<td><code>SHELLTEST_RUN</code></td>
+<td>비어 있음</td>
+<td>각 레인의 셸 테스트에 넘기는 Go <code>-test.run</code> 패턴. 비어 있으면 전부 실행합니다.</td>
+</tr>
+<tr>
+<td><code>DOCKER</code></td>
+<td><code>docker</code></td>
+<td>컨테이너 CLI.</td>
+</tr>
+<tr>
+<td><code>IMAGE</code></td>
+<td><code>mw-test</code></td>
+<td>이미지 이름 접두사. 이미지에는 <code>IMAGE-LANE</code> 태그가 붙습니다. 한 머신에서 두 실행이 겹치면 서로 다른 값을 넘기세요.</td>
+</tr>
+<tr>
+<td><code>DOCKER_PLATFORM</code></td>
+<td>비어 있음</td>
+<td>빌드와 실행에 <code>--platform</code>으로 넘기고 이미지 태그에도 붙여서, 에뮬레이션된 이미지가 네이티브 이미지를 덮어쓰지 않게 합니다.</td>
+</tr>
+<tr>
+<td><code>KEEP_IMAGES</code></td>
+<td>비어 있음</td>
+<td><code>1</code>로 설정하면 <code>make test-docker</code>, <code>make test-docker-amd64</code>, <code>make gen-shell-names</code>가 빌드한 레인 이미지를 남깁니다. 기본적으로는 각 이미지를 실행 직후에 지웁니다. <a href="#keeping-docker-tidy">Docker를 깔끔하게 유지하기</a>를 보세요.</td>
+</tr>
+<tr>
+<td><code>MW_BUILDER</code></td>
+<td><code>mw-builder</code></td>
+<td>모든 프로젝트 이미지를 빌드하는 buildx 빌더. 비워 두면 평범한 <code>docker build</code>를 씁니다. <a href="#keeping-docker-tidy">Docker를 깔끔하게 유지하기</a>를 보세요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>선택한 레인은 앞선 레인이 실패해도 모두 실행됩니다. 요약에 레인마다 <code>lane NAME: PASS</code> 또는 <code>FAIL</code>이 나열되고, 하나라도 실패하면 종료 상태 1로 끝납니다.</p>
+<h3 id="the-amd64-pass"><a class="anchor" href="#the-amd64-pass">amd64 실행</a></h3>
+<p><code>make test-docker-amd64</code>는 <code>latest</code> 레인을 <code>DOCKER_PLATFORM=linux/amd64</code>로 한 번 실행합니다. 회사 호스트는 amd64이고 개발자의 엔진은 흔히 arm64이므로, 아키텍처에 따른 문제를 잡아냅니다. 에뮬레이션으로 돌아서 느리며, Docker Desktop에서는 amd64 에뮬레이션을 켜야 합니다.</p>
+<h2 id="keeping-docker-tidy"><a class="anchor" href="#keeping-docker-tidy">Docker를 깔끔하게 유지하기</a></h2>
+<p>Docker는 누군가 지우기 전까지 모든 이미지와 빌드 캐시를 그대로 둡니다. 이 프로젝트는 기본적으로 스스로 뒷정리를 하고, 나머지를 지우는 명령도 하나 제공합니다.</p>
+<ul>
+<li><strong>레인 이미지는 저절로 사라집니다.</strong> 레인 이미지는 실행이 통과했든 실패했든 실행 직후에 지워집니다. 반복해서 실행해도 <code>mw-test-*</code> 이미지가 몇 GB씩 쌓이지 않습니다. 남겨 두고 싶으면 <code>KEEP_IMAGES=1</code>을 설정하세요. 예를 들어 실패한 레인의 안을 들여다보고 싶을 때입니다.</li>
+<li><strong>전용 빌더.</strong> <code>MW_BUILDER</code>는 모든 프로젝트 이미지를 빌드하는 buildx 빌더의 이름입니다. 기본값은 <code>mw-builder</code>이며 전용 <code>docker-container</code> 빌더입니다. 없으면 만들어지고, 현재 빌더로 지정되는 일은 없습니다. 공유되는 기본 빌더에서는 Docker가 한 프로젝트의 빌드 캐시를 다른 프로젝트의 것과 구별하지 못하므로, 전용 빌더가 이 프로젝트의 캐시만 정확히 지우는 유일한 방법입니다. <code>MW_BUILDER=</code>(빈 값)로 설정하면 평범한 <code>docker build</code>로 돌아갑니다.</li>
+<li><strong>정리 명령 하나.</strong> <code>make docker-clean</code>은 이 프로젝트가 Docker에 남긴 모든 것을 지웁니다.</li>
+</ul>
+<pre><code>make test-docker LANES=latest KEEP_IMAGES=1
+make docker-clean</code></pre>
+<p><code>make docker-clean</code>이 지우는 것은 다음과 같습니다.</p>
+<ul>
+<li>이름이 <code>mw-sandbox-*</code>인 컨테이너, <code>dev.my-workspace.project=my-workspace</code> 라벨이 붙은 컨테이너, 프로젝트 이미지로 시작한 컨테이너.</li>
+<li>이름이 <code>mw-test*</code>, <code>mw-uat*</code>, <code>mw-sandbox*</code>, <code>mwres-*</code>인 이미지, 그 라벨이 붙은 이미지, 그 라벨이 붙은 dangling 이미지.</li>
+<li><code>mw-builder</code> 빌더와 그 빌드 캐시.</li>
+</ul>
+<p>절대 건드리지 않는 것은 다른 프로젝트의 이미지, 컨테이너, 볼륨, <code>debian</code>이나 <code>golang</code> 같은 베이스 이미지, buildx가 받아 둔 공유 <code>moby/buildkit</code> 이미지, 그리고 현재 빌더입니다. 필터 없는 prune도 실행하지 않습니다.</p>
+<p>이전 실행이 Docker 기본 빌더에 남긴 오래된 빌드 캐시는 프로젝트별로 나눌 수 없습니다. <code>docker buildx prune</code>으로 지우는 것은 다른 프로젝트가 쓰는 캐시까지 지우므로 전역적인 결정이며, 사용자에게 맡깁니다.</p>
+<h2 id="trying-my-workspace-by-hand-in-a-sandbox"><a class="anchor" href="#trying-my-workspace-by-hand-in-a-sandbox">샌드박스에서 my-workspace를 직접 써 보기</a></h2>
+<p>Docker 레인은 테스트를 대신 돌려 줍니다. 처음 쓰는 사람처럼 도구를 직접 쓰고 싶을 때, 즉 빌드하고, 설치하고, 설정하고, bash, zsh, fish에서 돌아다녀 보고 싶을 때는 수동 샌드박스를 띄우세요. 이 저장소의 소스만 담은 오래 사는 Linux 컨테이너이며, 소스는 작업 트리에서 복사됩니다. 홈 디렉터리, rc 파일, kubeconfig, 저장소는 들어 있지 않습니다.</p>
+<p>샌드박스는 이런 것입니다.</p>
+<ul>
+<li><code>mw-sandbox-LANE</code>이라는 이름의 영속 컨테이너입니다. 홈과 파일은 세션 사이에도 남습니다.</li>
+<li>커밋하지 않은 변경을 포함해 작업 트리에서 만들어집니다. 소스만 들어 있고 <code>.git</code>, <code>.planning</code>, <code>.claude</code>, 최상위 dotfile은 없습니다.</li>
+<li>잠겨 있습니다. 기본적으로 네트워크가 없고, 호스트 마운트가 없고, 모든 capability를 버리고, <code>no-new-privileges</code>가 켜져 있고, sudo 없는 non-root 사용자 <code>dev</code>로 일합니다.</li>
+<li>바로 빌드할 수 있습니다. 소스는 <code>/home/dev/my-workspace</code>에 있고, Go와 모듈이 미리 내려받아져 있어 오프라인으로도 빌드되며, tmux와 vim이 설치되어 있습니다.</li>
+</ul>
+<p>호스트의 저장소 루트에서 시작합니다.</p>
+<pre><code>make sandbox
+make sandbox SANDBOX_SHELL=zsh
+make sandbox SANDBOX_LANE=min
+make sandbox SANDBOX_NET=1</code></pre>
+<p>첫 번째 명령은 이미지를 빌드하고, 컨테이너를 띄우고, 그 안에서 bash 셸을 엽니다. 나머지는 각각 다른 셸, 지원하는 가장 오래된 배포판, 네트워크 켜기를 고릅니다.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>변수</th>
+<th>값</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SANDBOX_SHELL</code></td>
+<td><code>bash</code>(기본값), <code>zsh</code>, <code>fish</code></td>
+<td><code>make sandbox</code>가 여는 셸.</td>
+</tr>
+<tr>
+<td><code>SANDBOX_LANE</code></td>
+<td><code>latest</code>(기본값), <code>min</code></td>
+<td>사용할 배포판.</td>
+</tr>
+<tr>
+<td><code>SANDBOX_NET</code></td>
+<td><code>1</code></td>
+<td>네트워크를 켭니다. 컨테이너를 만들 때 적용되므로, 나중에 바꾸려면 <code>make sandbox-reset SANDBOX_NET=1</code>을 쓰세요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>샌드박스는 테스트 레인 중 둘을 씁니다.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>레인</th>
+<th>베이스 이미지</th>
+<th>셸</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>latest</code></td>
+<td><code>debian:trixie</code></td>
+<td>bash 5.2, zsh 5.9, fish 4.9.3</td>
+</tr>
+<tr>
+<td><code>min</code></td>
+<td><code>rockylinux:8</code></td>
+<td>bash 4.4.20, zsh 5.5.1, fish 3.3.1</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>안에 들어가면 사용자가 따르는 단계와 같습니다.</p>
+<ol>
+<li>빌드하고 설치합니다. <code>~/my-workspace</code>에서 <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code>를 실행한 다음, <code>my-workspace</code>를 <code>~/.local/bin</code>에, <code>my-workspace-repo</code>를 <code>~/.local/lib/my-workspace/addons</code>에 복사하세요.</li>
+<li><code>my-workspace config init</code>을 실행하고, 이 명령이 알려 주는 설정 파일에서 repo 애드온을 켜세요.</li>
+<li>쓰는 셸의 rc 파일에 init 줄을 추가한 다음, <code>exec bash</code>, <code>exec zsh</code>, <code>exec fish</code>로 새 셸을 시작하세요.</li>
+<li><code>mw version</code>과 <code>mw addons</code>로 확인한 다음, 오프라인 데모를 해 보세요. 로컬 저장소를 <code>repo clone</code>하고 <code>rj</code>로 이동합니다.</li>
+</ol>
+<p><a href="../../../test/sandbox/README.md">샌드박스 README</a>에 로컬 데모 저장소를 포함한 모든 명령이 나와 있습니다.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>대상</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>make sandbox</code></td>
+<td>이미지를 빌드하고, 컨테이너를 시작하거나 재사용하고, 셸을 엽니다. 더 오래된 소스로 만든 컨테이너라면 경고합니다.</td>
+</tr>
+<tr>
+<td><code>make sandbox-up</code></td>
+<td>같지만 셸은 열지 않습니다.</td>
+</tr>
+<tr>
+<td><code>make sandbox-shell</code></td>
+<td>실행 중인 샌드박스에서 셸을 하나 더 엽니다. 예를 들어 두 번째 터미널에서 씁니다.</td>
+</tr>
+<tr>
+<td><code>make sandbox-reset</code></td>
+<td>컨테이너와 그 홈을 버리고 현재 소스로 새로 시작합니다. 소스를 바꾼 뒤에 쓰세요.</td>
+</tr>
+<tr>
+<td><code>make sandbox-clean</code></td>
+<td><code>SANDBOX_LANE</code>의 컨테이너와 이미지를 지웁니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>make docker-clean</code>은 이 프로젝트가 Docker에 남긴 다른 모든 것과 함께 샌드박스 이미지와 컨테이너도 지웁니다.</p>
+<h2 id="the-pty-harness"><a class="anchor" href="#the-pty-harness">pty 하네스</a></h2>
+<p><code>test/shelltest/harness.go</code>는 의사 터미널(pseudo-terminal)로 실제 셸을 구동합니다. 테스트는 <code>NewHome</code>으로 격리된 홈을 만들고, <code>config.yaml</code>을 쓰고, 문서에 나온 init 줄만 담은 rc 파일로 셸과 모드를 정해 세션을 <code>Start</code>합니다.</p>
+<ul>
+<li><strong>모드:</strong> <code>Interactive</code>(오래 사는 대화형 셸), <code>Login</code>(<code>-l -i</code>, 프로필 파일을 읽음), <code>NonInteractive</code>(단계마다 새 <code>&lt;shell&gt; -c</code>를 실행하고 <code>BASH_ENV</code>, <code>.zshenv</code>, <code>config.fish</code>로 rc를 읽음). <code>ForEachShellMode</code>는 모든 조합에 대해 테스트를 하위 테스트 <code>&lt;lane&gt;/&lt;shell&gt;/&lt;mode&gt;</code>로 실행합니다.</li>
+<li><strong>구동 방법:</strong> <code>Run</code>은 명령줄을 보내고 상태와 작업 디렉터리를 돌려줍니다. <code>RunEnv</code>는 이어서 지정한 변수도 읽고, <code>RunKeys</code>는 터미널을 읽는 명령에 씁니다. 각 <code>Key{WaitFor, Send}</code>는 기록에 특정 텍스트가 나타나기를 기다린 뒤 키를 보냅니다.</li>
+<li><strong>적대적인 rc:</strong> <code>StartOpts.RCPrelude</code>와 <code>RCPostlude</code>는 init 줄을 앞뒤에서 감쌉니다. <code>TestHostileRC</code>는 이를 이용해 같은 이름의 별칭과 <code>errexit</code>, <code>nounset</code>, <code>ksharrays</code> 옵션을 만들고, 적대적인 사용자 환경에서도 init이 동작함을 증명합니다.</li>
+<li><strong>격리:</strong> <code>RequireContainer</code>는 root로 실행되거나 <code>HOME</code>이 <code>/home/tester</code>나 <code>/tmp</code> 밖에 있으면 실행을 거부합니다. <code>TestHarnessIsolation</code>은 각 레인 안에서 이 상자가 외부와 단절되어 있음을 증명합니다. non-root, 읽기 전용 루트, tmpfs 홈, loopback만, 호스트 마운트 없음입니다.</li>
+<li><strong>argv 가짜 명령:</strong> <code>test/fixtures/bin/mw-fake-argv</code>는 <code>/opt/mw/fixtures/bin</code> 아래에 <code>kubectl</code>, <code>rbt</code>, <code>git</code>으로 심볼릭 링크되어 있습니다. 자기 이름과 인자를 NUL로 구분해 <code>$MW_FAKE_LOG</code>에 덧붙이고 <code>$MW_FAKE_RC</code>로 종료합니다. 가짜 명령은 기본 <code>PATH</code>에 없으며, 테스트가 이 디렉터리를 맨 앞에 넣어서 선택합니다.</li>
+</ul>
+<h2 id="the-testscript-layer"><a class="anchor" href="#the-testscript-layer">testscript 계층</a></h2>
+<p><code>script_test.go</code>는 <code>testdata/script/*.txtar</code>를 내장하고 <code>rogpeppe/go-internal/testscript</code>로 실행합니다. 스크립트는 <code>/opt/mw/bin</code>의 배포용 코어를 닫힌 세계에서 <code>exec</code>합니다. <code>PATH</code>, <code>HOME</code>, XDG 디렉터리, <code>MW_ADDON_DIR</code>가 모두 스크립트의 <code>$WORK</code> 아래에 있고, 상속된 <code>MW_*</code> 변수는 모두 버립니다. 커스텀 명령 두 개가 git 픽스처를 만듭니다. <code>mkremote DIR</code>는 픽스처용 베어 원격 저장소를 만들고 <code>mkclones REMOTE ROOT</code>는 스캔할 트리를 깔아 줍니다. 셸 상태가 아니라 명령과 출력에 관한 동작, 예를 들어 <code>repo clone</code>, <code>repo scan</code>, 설정 처리, 터미널 없는 피커에는 txtar 스크립트를 쓰세요.</p>
+<h2 id="golden-init-output"><a class="anchor" href="#golden-init-output">골든 init 출력</a></h2>
+<p><code>testdata/golden/{bash,zsh,fish}.golden</code>은 렌더링된 init 텍스트를 고정합니다. <code>TestRenderGolden</code>은 새로 렌더링한 결과를 이 파일과 비교하고, <code>TestRenderSyntax</code>는 각 파일을 셸의 구문 검사 전용 모드에 통과시킵니다. 템플릿을 의도적으로 바꿨다면 저장소 루트에서 파일을 갱신하고 diff를 검토하세요.</p>
+<pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
+<h2 id="pickers-and-forms"><a class="anchor" href="#pickers-and-forms">피커와 폼</a></h2>
+<p>피커 모델은 <code>internal/picker</code>에서 단위 테스트하고, 실제 피커는 <code>picker_test.go</code>에서 <code>RunKeys</code>로 pty를 통해 구동합니다(필터링, 모호한 대상, 하위 경로, 취소, 색상, 깨끗한 stdout). repo 폼(<code>repo add</code>, <code>repo edit</code>, 클론 폼, 스캔 다중 선택과 그 취소)은 <code>forms_test.go</code>에서 같은 방식으로 다룹니다.</p>
+<h2 id="shell-name-lists-and-the-drift-gate"><a class="anchor" href="#shell-name-lists-and-the-drift-gate">셸 이름 목록과 드리프트 게이트</a></h2>
+<p><code>internal/dialect/shellnames</code>의 내장 명령과 예약어 목록은 실제 셸에서 가져옵니다. <code>make gen-shell-names</code>는 모든 레인을 빌드하고, 거기서 <code>MW_DUMP_NAMES=1</code>로 <code>TestDumpShellNames</code>를 실행해, 출력을 <code>tools/shellnames-gen</code>으로 넘깁니다. 이 도구는 목록 18개를 모두 받지 않으면 아무것도 쓰지 않습니다. 의도적인 개발자 단계이니 결과를 커밋하세요. <code>TestShellNamesDrift</code>는 읽기 전용 게이트로, 셸이 커밋된 목록과 더 이상 맞지 않는 레인을 실패시킵니다.</p>
+<h2 id="latency"><a class="anchor" href="#latency">지연 시간</a></h2>
+<p><code>latency_test.go</code>는 셸마다 <code>init</code>을 20번 실행하고 중앙값을 기록합니다. 중앙값이 20 ms를 넘으면 로그에 표시하지만 실행을 실패시키지는 않습니다. 시작 시간 예산은 나중에 다룰 일이기 때문입니다.</p>
+<h2 id="how-to-add-a-test"><a class="anchor" href="#how-to-add-a-test">테스트를 추가하는 방법</a></h2>
+<ol>
+<li>계층을 정합니다. 순수 로직은 코드 옆의 단위 테스트에 둡니다. 명령과 출력에 관한 동작은 txtar 스크립트에 둡니다. 살아 있는 세션에서 실제 셸, <code>cd</code>, <code>export</code>가 필요한 것은 하네스를 써서 <code>test/shelltest</code>에 둡니다.</li>
+<li>셸 테스트는 <code>RequireContainer(t)</code>(또는 이를 호출하는 <code>NewHome</code>)로 시작하고, 셸마다 동작이 다른 경우가 아니면 <code>ForEachShellMode</code>를 쓰세요.</li>
+<li>테스트는 격리된 상태로 유지하세요. 테스트 홈 아래 경로만 쓰고, 네트워크는 쓰지 않고, 실제 rc 파일이나 저장소는 절대 쓰지 않습니다.</li>
+<li>맞는 곳에서 실행하세요. 단위 테스트는 <code>make test</code>, 셸 테스트는 <code>make test-docker LANES=latest SHELLTEST_RUN=TestName</code>으로 돌리고, 커밋 전에 전체 <code>make test-docker</code>를 실행합니다.</li>
+</ol>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

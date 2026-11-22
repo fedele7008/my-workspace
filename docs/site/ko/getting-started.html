@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시작하기 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/getting-started.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html" aria-current="page">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>시작하기</h1>
+<p>아무것도 없는 상태에서 <code>rj</code> 명령이 동작할 때까지, 한 단계씩 따라가는 문서입니다. 단계마다 명령과 화면에 나와야 할 내용을 보여 줍니다. 10분쯤 걸립니다.</p>
+<p>마지막에는 어느 디렉터리에서든 <code>rj prod 7.2</code>를 입력하면 셸이 프로젝트 <code>prod</code>, 버전 <code>7.2</code>의 체크아웃으로 이동합니다. 이런 이동을 <a href="glossary.html#jump">이동(jump)</a>이라고 부릅니다.</p>
+<p>아래 출력 예시는 임시 홈 디렉터리에서 실제 프로그램을 실행해 캡처한 것이라, 홈 디렉터리가 <code>/home/you</code>로 보입니다. 실제 경로와 버전 문구는 다를 수 있습니다.</p>
+<h2 id="before-you-start"><a class="anchor" href="#before-you-start">1. 시작하기 전에</a></h2>
+<p>필요한 것은 네 가지입니다.</p>
+<ul>
+<li>bash 4.4 이상, zsh 5.5 이상, fish 3.1 이상 중 하나가 있는 Linux.</li>
+<li><code>PATH</code>에 있는 <code>git</code>. repo 애드온이 호출합니다.</li>
+<li>소스에서 프로그램을 빌드하기 위한 Go 1.26 이상.</li>
+<li>터미널. 피커와 폼에는 터미널이 필요합니다.</li>
+</ul>
+<p><a href="glossary.html#rc-file">rc 파일</a>, 곧 셸이 시작될 때마다 읽는 파일 하나를 고치게 됩니다. 홈 디렉터리 밖은 아무것도 바뀌지 않습니다.</p>
+<h2 id="build-the-programs"><a class="anchor" href="#build-the-programs">2. 프로그램 빌드하기</a></h2>
+<p>저장소를 체크아웃한 곳에서 빌드 명령을 한 번 실행하세요. 그런 다음 결과를 확인합니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
+<span class="p">$ </span>ls bin/
+my-workspace
+my-workspace-example
+my-workspace-repo</code></pre>
+<figcaption>빌드가 성공하면 아무것도 출력하지 않습니다.</figcaption>
+</figure>
+<p>이제 프로그램이 세 개 생겼습니다. <code>my-workspace</code>는 <a href="glossary.html#core">코어(core)</a>입니다. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>입니다. <code>my-workspace-example</code>은 작은 테스트용 애드온이므로 무시해도 됩니다.</p>
+<p>다른 시스템에서 Linux용으로 빌드하려면 <a href="install.html#build-from-source">설치와 셸 설정</a>을 보세요.</p>
+<h2 id="put-the-programs-in-place"><a class="anchor" href="#put-the-programs-in-place">3. 프로그램을 제자리에 두기</a></h2>
+<p>코어는 <code>PATH</code>에 있는 디렉터리에 둡니다. 애드온은 코어가 가장 먼저 찾아보는 애드온 디렉터리에 둡니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
+<span class="p">$ </span>install -m 0755 bin/my-workspace ~/.local/bin/
+<span class="p">$ </span>install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></pre>
+<figcaption>출력이 없으면 성공한 것입니다.</figcaption>
+</figure>
+<p><code>~/.local/bin</code>이 <code>PATH</code>에 들어 있는지 확인하세요. 없다면 6단계에서 추가할 줄보다 앞에서 rc 파일에 추가합니다.</p>
+<h2 id="create-your-config"><a class="anchor" href="#create-your-config">4. 설정 파일 만들기</a></h2>
+<p>명령 하나가 주석이 달린 시작용 파일을 만들고, 어디에 만들었는지 알려 줍니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace config init
+/home/you/.config/my-workspace/config.yaml</code></pre>
+<figcaption>이 명령은 이미 있는 파일을 절대 덮어쓰지 않습니다.</figcaption>
+</figure>
+<p>이 파일의 이름은 <code>config.yaml</code>입니다. 진입 함수의 이름, 켜 둘 애드온 같은 설정이 들어 있습니다.</p>
+<h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">5. repo 애드온 켜기</a></h2>
+<p>애드온은 직접 켜야 합니다. 켜기 전에는 아무것도 실행되지 않습니다. <code>config.yaml</code>을 열어 <code>addons: {}</code> 줄을 찾아 다음 내용으로 바꾸세요.</p>
+<pre><code class="language-yaml">addons:
+  repo:
+    enabled: true</code></pre>
+<p>repo 애드온은 셸 함수 두 개를 제공합니다. 저장소를 관리하는 <code>repo</code>와 이동만 하는 <code>rj</code>입니다. 둘 다 나중에 이름을 바꿀 수 있습니다. <a href="configuration.html#function-names">설정</a>을 보세요.</p>
+<h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. rc 파일에 한 줄 추가하기</a></h2>
+<p>쓰는 셸의 rc 파일 맨 끝에, <code>PATH</code>를 설정하는 내용보다 뒤에 한 줄을 넣으세요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>셸</th>
+<th>파일</th>
+<th>추가할 줄</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bash</td>
+<td><code>~/.bashrc</code></td>
+<td><code>eval "$(my-workspace init bash)"</code></td>
+</tr>
+<tr>
+<td>zsh</td>
+<td><code>~/.zshrc</code></td>
+<td><code>eval "$(my-workspace init zsh)"</code></td>
+</tr>
+<tr>
+<td>fish</td>
+<td><code>~/.config/fish/config.fish</code></td>
+<td><code>my-workspace init fish | source</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>이 줄은 셸이 시작될 때마다 <code>my-workspace init</code>을 실행해 <a href="glossary.html#shell-function">셸 함수(shell function)</a>를 정의합니다. 문제가 있으면 경고가 한 줄 나오지만 셸은 그대로 시작됩니다.</p>
+<h2 id="open-a-new-terminal-and-check"><a class="anchor" href="#open-a-new-terminal-and-check">7. 새 터미널을 열어 확인하기</a></h2>
+<p>함수는 셸이 시작될 때 정의되므로 새 터미널을 여세요. 그런 다음 명령 두 개를 실행합니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw version
+my-workspace dev (protocol 1)
+<span class="p">$ </span>mw addons
+NAME  STATE    PATH                                                        STATUS
+repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+<figcaption>PATH 열은 코어가 애드온을 찾은 위치를 보여 줍니다.</figcaption>
+</figure>
+<p><code>mw</code>는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>입니다. 코어로 전달만 하므로 <code>mw addons</code>는 <code>my-workspace addons</code>와 같습니다.</p>
+<p><code>STATE</code>와 <code>STATUS</code> 열을 보세요. <code>enabled</code>와 <code>ok</code>이면 애드온이 정상적으로 로드된 것입니다. 함수가 없다면 <a href="troubleshooting.html#functions-are-missing">문제 해결</a>을 보세요.</p>
+<h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">8. 첫 저장소 가져오기</a></h2>
+<p>repo 애드온은 체크아웃 목록을 관리합니다. 목록의 항목 하나하나가 <a href="glossary.html#profile">프로필(profile)</a>입니다. 목록을 채우는 방법은 두 가지입니다. 하나만 써도 되고 둘 다 써도 됩니다.</p>
+<h3 id="clone-a-new-repo"><a class="anchor" href="#clone-a-new-repo">새 저장소 클론하기</a></h3>
+<p><code>repo clone</code>은 URL과 브랜치 또는 태그를 받습니다. 클론하고, 체크아웃을 등록하고, 셸을 그 안으로 옮겨 줍니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
+<span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+<figcaption>흐리게 보이는 줄은 애드온이 stderr로 내보낸 메시지입니다. git 자체의 진행 상황 줄은 생략했습니다.</figcaption>
+</figure>
+<p>체크아웃은 <code>~/work</code>에 프로젝트와 버전을 딴 이름 <code>prod-7.2</code>로 만들어졌습니다. 두 규칙은 <a href="addon-repo.html#settings">설정</a>에서 바꿀 수 있습니다.</p>
+<h3 id="register-an-existing-clone"><a class="anchor" href="#register-an-existing-clone">이미 있는 클론 등록하기</a></h3>
+<p>이미 저장소를 <code>~/src/tools</code>에 클론해 두었다고 합시다. <code>repo add</code>는 파일을 건드리지 않고 그 저장소를 등록합니다. 프로젝트, 원격, 브랜치는 git에서 읽어 옵니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo add --path ~/src/tools
+<span class="e">registered tools (~/src/tools)</span></code></pre>
+</figure>
+<p>클론 여러 개를 한꺼번에 등록하려면 <a href="addon-repo.html#repo-scan">repo scan</a>을 보세요.</p>
+<h2 id="see-your-repos"><a class="anchor" href="#see-your-repos">9. 저장소 목록 보기</a></h2>
+<p><code>repo ls</code>는 모든 프로필을 나열합니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo ls
+   alias  project  version  ref   path             remote
+          prod     7.2      7.2   ~/work/prod-7.2  ssh://git@example.com/acme/prod.git
+          tools             main  ~/src/tools      ssh://git@example.com/acme/tools.git</code></pre>
+<figcaption>여기서 tools처럼 버전이 없는 프로필은 버전 열이 비어 있습니다.</figcaption>
+</figure>
+<p>8단계에서 두 방법 중 하나만 했다면 행이 하나만 보입니다.</p>
+<h2 id="jump-with-rj"><a class="anchor" href="#jump-with-rj">10. rj로 이동하기</a></h2>
+<p>먼저 다른 곳으로 가세요. 그런 다음 프로젝트와 버전으로 다시 이동합니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prod 7.2
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+<figcaption>이동은 자체적으로 아무것도 출력하지 않습니다. 셸이 디렉터리만 바꿉니다.</figcaption>
+</figure>
+<p>이름을 정확히 입력하지 않아도 됩니다. <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>이 이름의 글자 일부만으로 이름을 찾습니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prd
+<span class="e">→ prod-7.2 (~/work/prod-7.2)</span>
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+<figcaption>맞는 프로필이 하나뿐이어서 rj가 바로 이동하고 어디로 갔는지 알려 주었습니다.</figcaption>
+</figure>
+<p>이름이 여러 프로필에 맞거나 이름을 주지 않으면 <code>rj</code>는 <a href="glossary.html#picker">피커(picker)</a>를 엽니다. 입력해서 목록을 거르고, Enter를 눌러 이동하고, Esc를 눌러 취소하세요. 피커에는 터미널이 필요합니다.</p>
+<p>스크립트처럼 터미널이 없으면 피커를 열 수 없습니다. 이때 <code>rj</code>는 목록을 출력하고, 현재 디렉터리는 그대로 두며, 종료 코드 75로 끝납니다.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rj
+<span class="e">   alias  project  version  ref   path</span>
+<span class="e">          prod     7.2      7.2   ~/work/prod-7.2</span>
+<span class="e">          tools             main  ~/src/tools</span>
+<span class="p">$ </span>echo $?
+75
+<span class="p">$ </span>pwd
+/home/you</code></pre>
+<figcaption>목록은 stderr에 나옵니다. 종료 코드 75는 터미널이 없다는 뜻입니다.</figcaption>
+</figure>
+<h2 id="what-next"><a class="anchor" href="#what-next">11. 다음 단계</a></h2>
+<ul>
+<li><a href="addon-repo.html#the-picker">피커</a>: 키와 필터링 방식을 설명합니다.</li>
+<li><a href="configuration.html#function-names">함수 이름</a>: <code>rj</code> 대신 <code>j</code>나 마음에 드는 이름을 쓸 수 있습니다.</li>
+<li><a href="addon-repo.html">repo 애드온</a>: 수정, 삭제, 스캔과 이동하는 모든 방법을 다룹니다.</li>
+<li><a href="troubleshooting.html">문제 해결</a>: 시작할 때 나오는 경고의 의미를 설명합니다.</li>
+<li><a href="glossary.html">용어집</a>: 여기서 쓴 용어를 쉬운 말로 정의했습니다.</li>
+</ul>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

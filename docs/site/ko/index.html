@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개요 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body class="wide">
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/index.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html" aria-current="page">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>짧은 명령 하나로 알맞은 작업 환경으로</h1>
+<p>my-workspace는 Linux에서 하는 작업 사이를 편하게 오가게 해 주는 도우미입니다. 직접 정한 짧은 이름을 입력하면 셸이 알맞은 위치로 이동합니다.</p>
+<p>bash, zsh, fish에서 동작합니다. 짧은 명령 하나로 지금 입력 중인 셸의 디렉터리를 바꾸거나, 변수를 설정하거나, <code>PATH</code>를 조정할 수 있습니다.</p>
+<p><a class="button" href="getting-started.html">시작하기</a><a class="button" href="addon-repo.html">저장소 사이를 이동하기</a></p>
+<div class="stage">
+<div class="split">
+<figure class="term" data-ui>
+<pre><code><span class="c"># before: remember the path and type all of it</span>
+<span class="p">$ </span>cd ~/work/prod-7.2
+<span class="c"># after: a short name, from any directory</span>
+<span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prod 7.2
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+<figcaption>repo 애드온을 쓰는 예시 세션입니다. 마지막 줄은 프로그램이 실제로 출력한 내용입니다.</figcaption>
+</figure>
+<div>
+<p><strong>방금 무슨 일이 있었나요</strong></p>
+<ul>
+<li>전에는 <code>~/work/prod-7.2</code>를 기억해 두었다가 끝까지 입력해야 했습니다.</li>
+<li><code>rj prod 7.2</code>는 다른 디렉터리에서 프로젝트와 버전만으로 바로 이동했습니다.</li>
+<li><code>rj</code>라는 이름은 repo 애드온에서 온 것이며, 원하는 이름으로 바꿀 수 있습니다.</li>
+</ul>
+</div>
+</div>
+</div>
+<h2 id="why-it-exists"><a class="anchor" href="#why-it-exists">왜 만들었나요</a></h2>
+<p>보통의 프로그램은 자기를 실행한 셸의 디렉터리나 변수를 바꿀 수 없습니다. 그런 일은 셸 자신만 할 수 있습니다.</p>
+<p>그래서 my-workspace는 작은 <a href="glossary.html#shell-function">셸 함수(shell function)</a>를 셸에 넣어 둡니다. 어려운 부분은 도우미 프로그램이 맡고, 바뀐 결과는 이 함수가 사용자의 셸 안에서 직접 적용합니다.</p>
+<h2 id="how-it-works"><a class="anchor" href="#how-it-works">어떻게 동작하나요</a></h2>
+<ol class="flow">
+<li><strong>rc 파일에 한 줄</strong><code>eval "$(my-workspace init zsh)"</code> 한 줄이 셸이 시작될 때마다 함수를 정의합니다.</li>
+<li><strong>함수를 입력합니다</strong><code>rj prod 7.2</code> 같은 명령입니다. 그 뒤에 있는 <a href="glossary.html#add-on">애드온(add-on)</a>이 일을 처리합니다.</li>
+<li><strong>셸이 바뀝니다</strong>애드온은 셸에서 무엇을 바꿔야 하는지 <a href="glossary.html#core">코어(core)</a>에 알립니다. 코어는 요청을 검사한 뒤 안전하게 적용합니다.</li>
+</ol>
+<p>애드온은 셸 코드를 직접 쓰지 않으므로 인용 규칙과 안전 규칙은 한곳에만 있습니다. 설정이 깨져도 셸이 망가지는 일은 없습니다.</p>
+<h2 id="what-ships-today"><a class="anchor" href="#what-ships-today">오늘 제공되는 것</a></h2>
+<dl class="rows">
+<div><dt>코어, <code>my-workspace</code></dt><dd>init, config init, addons, version</dd></div>
+<div><dt>repo 애드온, <code>my-workspace-repo</code></dt><dd><code>repo</code>, <code>rj</code> 함수</dd></div>
+<div><dt>예제 애드온, <code>my-workspace-example</code></dt><dd>북마크로 이동, 프로토콜 검증용 픽스처</dd></div>
+<div><dt>셸</dt><dd>bash 4.4, zsh 5.5, fish 3.1 이상</dd></div>
+<div><dt>플랫폼</dt><dd>Linux 전용</dd></div>
+</dl>
+<p>지금 쓸 수 있는 것은 코어와 repo 애드온입니다. 더 많은 애드온을 계획하고 있으며, <a href="status.html">진행 상황</a> 페이지에 정리되어 있습니다.</p>
+<h2 id="where-to-go-next"><a class="anchor" href="#where-to-go-next">다음으로 읽을 곳</a></h2>
+<ul>
+<li><a href="getting-started.html">시작하기</a>: 빌드하고, rc 줄을 추가하고, 첫 이동을 해 봅니다. 여기서부터 시작하세요.</li>
+<li><a href="glossary.html">용어집</a>: 용어를 쉬운 말로 정의했습니다.</li>
+<li><a href="install.html">설치와 셸 설정</a>: 빌드, 배치, rc 줄에 대한 전체 레퍼런스입니다.</li>
+<li><a href="configuration.html">설정</a>: 디렉터리, <code>config.yaml</code>, 함수 이름, 환경 변수를 다룹니다.</li>
+<li><a href="addon-repo.html">repo 애드온</a>: 저장소 체크아웃을 클론, 등록, 나열, 수정하고 그 사이를 이동합니다.</li>
+<li><a href="troubleshooting.html">문제 해결</a>: 시작할 때 나오는 경고와 그 의미를 설명합니다.</li>
+<li><a href="authoring.html">애드온 만들기</a>: 프로토콜과 Go SDK를 다룹니다.</li>
+<li><a href="status.html">진행 상황</a>: phase별로 무엇이 제공되는지 보여 줍니다.</li>
+<li><a href="contributing.html">기여 안내</a>: 프로젝트를 빌드하고, 테스트하고, 확장하는 방법입니다.</li>
+</ul>
+<p class="deep-note">이 페이지의 나머지는 궁금한 분을 위한 자세한 설명입니다. 건너뛰고 시작하기부터 읽어도 됩니다.</p>
+<h2 id="the-round-trip-in-detail"><a class="anchor" href="#the-round-trip-in-detail">전체 흐름을 자세히</a></h2>
+<p>애드온 함수는 모두 셸, 코어, 애드온 사이에서 같은 경로를 왕복합니다.</p>
+<ol class="flow">
+<li><strong>rc 파일</strong><code>eval "$(my-workspace init zsh)"</code> 한 줄이 셸을 시작할 때 함수를 정의합니다.</li>
+<li><strong>함수를 입력합니다</strong><code>rj prod 7.2</code> 같은 명령입니다. 함수는 비공개 임시 파일을 하나 만들어 <code>my-workspace run</code>을 호출합니다.</li>
+<li><strong>애드온이 일합니다</strong>일을 처리하고, 셸에서 바꿔야 할 것을 셸 코드가 아니라 타입이 있는 디렉티브로 기록합니다.</li>
+<li><strong>코어가 검사합니다</strong>묶음 전체를 검증해서 사용자의 셸에 맞게 렌더링하거나, 전부 거부합니다.</li>
+<li><strong>셸이 적용합니다</strong>함수가 결과를 source하므로, <code>cd</code>가 지금 입력 중인 셸에서 일어납니다.</li>
+</ol>
+<p>애드온의 출력은 터미널로 곧바로 나가므로 프롬프트와 피커가 동작합니다. 디렉티브는 애드온이 끝난 뒤 코어가 읽는 파일을 통해 전달됩니다.</p>
+<p><code>init</code> 명령은 stdout에 스크립트만 출력하고 경고는 stderr로 보냅니다. 설정이 깨지면 코어는 마지막으로 정상이던 설정을 다시 내보내거나, 진입 함수만 등록합니다. 전체 그림은 <a href="dev-architecture.html">아키텍처</a>를 보세요.</p>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

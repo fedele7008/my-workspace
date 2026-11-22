@@ -1,5 +1,7 @@
 # Package map
 
+> 한국어: [packages.md](ko/packages.md)
+
 This page is a map of the repository. For every directory that holds Go code or test data, it says what the directory is responsible for and where to start reading. Only `pkg/` is the public surface for add-on authors. Everything under `internal/` can change freely.
 
 ## Commands
@@ -49,5 +51,6 @@ This page is a map of the repository. For every directory that holds Go code or 
 | `test/shelltest` | The shell test harness (a pty-driven real shell in each lane) and every test that needs one: the conformance suite, startup faults, the picker, forms, the testscript layer, golden init output and the shell-name drift gate. | `harness.go`, `script_test.go`, `function_test.go` |
 | `test/shelltest/testdata` | Data: `golden/` (rendered init text per shell) and `script/` (txtar CLI scripts). | `golden/bash.golden`, `script/` |
 | `test/docker` | The multi-stage Dockerfile with the build stage and the `latest`, `min` and `fish31` lane images. | `Dockerfile` |
+| `test/sandbox` | The manual sandbox: the Dockerfile for the `latest` and `min` sandbox images (source only, no `.git`) and the README that walks through using it. See [Testing](testing.md#trying-my-workspace-by-hand-in-a-sandbox). | `README.md`, `Dockerfile` |
 | `test/fixtures` | Test-only support files. `bin/mw-fake-argv` stands in for external commands and records its arguments. | `bin/mw-fake-argv` |
 | `tools/shellnames-gen` | A host-side developer tool run by `make gen-shell-names`: turns the shell tests' output into the committed name lists, in Go so nothing depends on the host's `sed` or `awk`. | `main.go` |

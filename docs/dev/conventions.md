@@ -1,5 +1,7 @@
 # Conventions
 
+> 한국어: [conventions.md](ko/conventions.md)
+
 These are the rules the code already follows, so that new code looks like the old. Where a test enforces a rule, the test is named.
 
 ## Language and dependencies

@@ -1,5 +1,7 @@
 # Contributing to my-workspace
 
+> 한국어: [CONTRIBUTING.ko.md](CONTRIBUTING.ko.md)
+
 my-workspace is a small command-line helper, written in Go, that moves your shell to the right place with one short command. A tiny core adds shell functions to bash, zsh and fish, and separate add-on programs do the real work. This page is the entry point for contributors. The user documentation is a static site in English and Korean: open [docs/site/index.html](docs/site/index.html) straight from disk in a browser, and pick a language.
 
 ## Prerequisites
@@ -19,8 +21,10 @@ my-workspace is a small command-line helper, written in Go, that moves your shel
 | `make test-docker SHELLTEST_RUN=TestRepoPicker` | Passes a Go `-run` pattern to the shell tests in each lane. |
 | `make test-docker-amd64` | Runs the `latest` lane once under `linux/amd64` emulation, because company hosts are amd64. Slower. |
 | `make gen-shell-names` | Regenerates the committed builtin and reserved-word lists from the real shells in every lane. Commit the result. |
+| `make sandbox` | Opens a shell in a throwaway Linux container that holds only this repository's source, so you can build, install and try my-workspace by hand. |
+| `make docker-clean` | Removes every container, image and builder this project left in Docker, and nothing else. |
 
-`DOCKER`, `IMAGE` and `DOCKER_PLATFORM` are also Makefile variables. The [testing guide](docs/dev/testing.md) explains all of this in detail.
+`DOCKER`, `IMAGE` and `DOCKER_PLATFORM` are also Makefile variables. The [testing guide](docs/dev/testing.md) explains all of this in detail, including [how to try the tool in the sandbox](docs/dev/testing.md#trying-my-workspace-by-hand-in-a-sandbox) and [how to keep Docker tidy](docs/dev/testing.md#keeping-docker-tidy).
 
 ## Ground rules
 

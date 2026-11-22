@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>설정 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/configuration.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html" aria-current="page">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>설정</h1>
+<p>설정은 설정 디렉터리의 <code>config.yaml</code> 파일 하나에 있습니다. 애드온은 그 옆에 자기 데이터를 둡니다.</p>
+<p>대부분은 몇 줄만 고치면 됩니다. 아래 예시는 완성된 파일 전체이고, 바로 뒤의 목록이 각 줄이 하는 일을 설명합니다.</p>
+<nav class="toc" aria-label="이 페이지의 내용">
+<p>이 페이지의 내용</p>
+<ul>
+<li><a href="#config-yaml">config.yaml</a></li>
+<li><a href="#function-names">함수 이름</a></li>
+<li><a href="#directories">디렉터리</a></li>
+<li><a href="#environment-variables">환경 변수</a></li>
+<li><a href="#core-commands">코어 명령</a></li>
+<li><a href="#unknown-keys-schema-and-broken-files">알 수 없는 키, 스키마, 깨진 파일</a></li>
+</ul>
+</nav>
+<h2 id="config-yaml"><a class="anchor" href="#config-yaml">config.yaml</a></h2>
+<p><code>my-workspace config init</code>은 주석이 달린 시작용 파일을 만듭니다. 이미 있는 파일은 절대 덮어쓰지 않습니다. 파일이 없거나, 비었거나, 주석뿐이면 내장 기본값을 씁니다. 파일 전체는 이런 모양입니다.</p>
+<pre><code class="language-yaml">schema: 1
+
+core:
+  entry_name: mw
+  addon_timeout: 2s
+
+addons:
+  repo:
+    enabled: true
+    commands: {jump: j}
+    settings:
+      work_root: ~/work</code></pre>
+<p>한 줄씩 살펴보면 이렇습니다.</p>
+<ul>
+<li><code>schema: 1</code>은 파일 형식의 버전입니다. 지금은 <code>1</code>만 있습니다.</li>
+<li><code>core.entry_name</code>은 <a href="glossary.html#entry-function">진입 함수(entry function)</a>의 이름입니다.</li>
+<li><code>core.addon_timeout</code>은 셸이 시작될 때 각 애드온이 응답하는 데 허용되는 시간입니다.</li>
+<li><code>addons.repo.enabled: true</code>는 repo 애드온을 켭니다. 애드온은 이렇게 하기 전에는 꺼져 있습니다.</li>
+<li><code>commands: {jump: j}</code>는 애드온 함수 <code>rj</code>의 이름을 <code>j</code>로 바꿉니다.</li>
+<li><code>settings</code>에는 애드온 자체의 설정이 들어 있습니다. 여기서 <code>work_root</code>는 <code>repo clone</code>이 쓰는 폴더입니다.</li>
+</ul>
+<h3 id="keys"><a class="anchor" href="#keys">키</a></h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>키</th>
+<th>타입</th>
+<th>기본값</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code></td>
+<td>정수</td>
+<td><code>1</code></td>
+<td>설정 형식의 버전입니다. <code>1</code>만 있습니다. 키가 없으면 경고와 함께 1로 읽습니다.</td>
+</tr>
+<tr>
+<td><code>core.entry_name</code></td>
+<td>이름</td>
+<td><code>mw</code></td>
+<td>코어로 전달하는 진입 함수의 이름입니다.</td>
+</tr>
+<tr>
+<td><code>core.addon_timeout</code></td>
+<td>기간</td>
+<td><code>2s</code></td>
+<td>셸이 시작될 때 애드온 프로토콜 호출(매니페스트와 init 호출) 하나에 허용되는 시간입니다. <code>2s</code>나 <code>500ms</code>처럼 씁니다. 양수여야 하며, 생략하거나 <code>0</code>이면 기본값이 됩니다.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.enabled</code></td>
+<td>불리언</td>
+<td><code>false</code></td>
+<td>애드온을 실행할지 여부입니다. 켜 둔 애드온만 실행됩니다.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.commands</code></td>
+<td>매핑</td>
+<td>없음</td>
+<td>애드온 함수의 이름을 바꿉니다. 명령 id에서 함수 이름으로 대응시킵니다.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.settings</code></td>
+<td>매핑</td>
+<td>없음</td>
+<td>애드온 자체의 설정이며 <code>MW_ADDON_SETTINGS</code>에 JSON으로 담겨 전달됩니다. 비밀 값은 절대 여기에 두지 마세요. 64 KiB보다 크면 경고와 함께 버려집니다.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.wraps</code></td>
+<td>아무 타입</td>
+<td>없음</td>
+<td>받아들이되 무시합니다. 나중 기능을 위해 예약된 키이며, 무시된다는 경고가 나옵니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>NAME</code>은 애드온의 이름입니다. 소문자, 숫자, 하이픈으로 이루어지고, 글자로 시작하며, 최대 32자입니다. <code>config</code>라는 이름은 예약되어 있습니다. <code>config</code>라는 애드온이 있다면 <code>config.yaml</code>을 자기 파일로 쓰게 되기 때문입니다. 규칙을 어긴 이름은 경고와 함께 건너뜁니다.</p>
+<p>repo 애드온의 설정(<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>)은 <a href="addon-repo.html#settings">repo 애드온 가이드</a>에 설명되어 있습니다.</p>
+<h2 id="function-names"><a class="anchor" href="#function-names">함수 이름</a></h2>
+<p>진입 이름과 애드온 명령은 각각 <a href="glossary.html#shell-function">셸 함수(shell function)</a>가 됩니다. 이름을 바꾸려면 위 예시에서 <code>jump</code>에 한 것처럼 <code>config.yaml</code>에 지정하세요.</p>
+<p>각 이름은 아래 순서로 검사합니다. 직접 정한 이름이든 애드온의 기본 이름이든 같습니다. 처음으로 어긴 규칙이 있으면 그 함수만 건너뛰고, 설정 키를 알려 주는 경고를 냅니다.</p>
+<ol>
+<li>1자에서 32자 사이여야 하며, 글자, 숫자, <code>_</code>, <code>-</code>로 이루어지고 글자로 시작해야 합니다. <code>commands</code>의 빈 값은 오류이며 기본값을 고르는 것이 아닙니다.</li>
+<li><code>my-workspace</code>이거나, <code>my-workspace-</code>로 시작하거나, <code>__mw_</code>로 시작하면 안 됩니다.</li>
+<li>시작하는 셸의 내장 명령이나 예약어이면 안 됩니다. 이 목록은 모든 테스트 레인의 실제 bash, zsh, fish에서 뽑았으며, 테스트한 어느 버전에서든 특별한 이름은 거부됩니다.</li>
+<li>생성된 코드가 스스로 호출하는 단어이면 안 됩니다(예를 들어 <code>command</code>, <code>builtin</code>, <code>local</code>, fish에서는 <code>set</code>과 <code>test</code>).</li>
+<li>유일해야 합니다. 두 명령이, 또는 명령 하나와 진입 함수가 함께 요청한 이름은 요청한 쪽 모두에서 제외되며, 모든 셸에서 그렇습니다.</li>
+</ol>
+<p>함수가 <code>PATH</code>에 있는 프로그램을 가려도 괜찮습니다. 그 프로그램은 <code>command NAME</code>으로 여전히 실행할 수 있습니다. bash와 zsh에서는 함수를 정의할 때 같은 이름의 별칭이 제거되지만, 건너뛴 이름은 별칭을 그대로 둡니다.</p>
+<h2 id="directories"><a class="anchor" href="#directories">디렉터리</a></h2>
+<p>코어와 애드온은 디렉터리 네 개를 씁니다. 설정 디렉터리가 가장 중요합니다. 설정과 repo 목록이 들어 있기 때문입니다.</p>
+<p>환경 변수가 XDG 변수보다 우선하고, XDG 변수가 기본값보다 우선합니다. 빈 값은 설정하지 않은 것으로 보고, 상대 경로인 <code>XDG_*</code> 값은 무시합니다.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>덮어쓰는 변수</th>
+<th>XDG 변수</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>설정</td>
+<td><code>MW_CONFIG_DIR</code></td>
+<td><code>XDG_CONFIG_HOME</code></td>
+<td><code>~/.config/my-workspace</code></td>
+</tr>
+<tr>
+<td>상태</td>
+<td><code>MW_STATE_DIR</code></td>
+<td><code>XDG_STATE_HOME</code></td>
+<td><code>~/.local/state/my-workspace</code></td>
+</tr>
+<tr>
+<td>캐시</td>
+<td><code>MW_CACHE_DIR</code></td>
+<td><code>XDG_CACHE_HOME</code></td>
+<td><code>~/.cache/my-workspace</code></td>
+</tr>
+<tr>
+<td>애드온</td>
+<td><code>MW_ADDON_DIR</code></td>
+<td>없음</td>
+<td><code>~/.local/lib/my-workspace/addons</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>비어 있지 않은 상대 경로의 <code>MW_*</code> 값은 <code>my-workspace: env: MW_CONFIG_DIR: relative value "rel" ignored; an absolute path is required</code> 경고(변수 이름은 해당 변수의 것)와 함께 무시됩니다. <code>HOME</code>은 환경에서만 읽으며, 쓸 수 있는 <code>HOME</code>이 없으면 코어는 내장 기본값을 씁니다.</p>
+<p>어디에 무엇이 있는지 정리하면 이렇습니다.</p>
+<ul>
+<li><strong>설정:</strong> <code>config.yaml</code>과 애드온마다 하나씩 있는 <code>NAME.yaml</code>(repo 애드온은 <code>repo.yaml</code>)이 있습니다. 백업해야 할 디렉터리입니다.</li>
+<li><strong>상태:</strong> 각 repo 프로필을 마지막으로 쓴 시각(<code>repo/recent.json</code>)처럼 작업하면서 바뀌는 것들입니다.</li>
+<li><strong>캐시:</strong> 다시 만들 수 있는 파일입니다. 셸별 마지막 정상 init 스크립트(<code>init-last-good-SHELL.json</code>)와 애드온별 캐시된 매니페스트(<code>manifests/NAME.json</code>)가 있습니다. 캐시를 지워도 언제나 안전합니다.</li>
+<li><strong>애드온:</strong> 이름이 <code>my-workspace-NAME</code>인 실행 파일이며, <code>PATH</code>보다 먼저 찾아봅니다.</li>
+</ul>
+<h2 id="environment-variables"><a class="anchor" href="#environment-variables">환경 변수</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>변수</th>
+<th>용도</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code>, <code>MW_ADDON_DIR</code></td>
+<td>위의 디렉터리를 덮어씁니다. 절대 경로여야 합니다.</td>
+</tr>
+<tr>
+<td><code>MW_DISABLE</code></td>
+<td>비어 있지 않고 <code>0</code>도 아닌 값이면 <code>init</code>이 아무것도 출력하지 않으므로 함수가 정의되지 않습니다.</td>
+</tr>
+<tr>
+<td><code>XDG_CONFIG_HOME</code>, <code>XDG_STATE_HOME</code>, <code>XDG_CACHE_HOME</code></td>
+<td>표준 XDG 기준 디렉터리입니다. 대응하는 <code>MW_*</code> 변수가 설정되지 않았고 값이 절대 경로일 때 씁니다.</td>
+</tr>
+<tr>
+<td><code>XDG_RUNTIME_DIR</code>, <code>TMPDIR</code></td>
+<td>생성된 함수가 수명이 짧은 임시 파일을 두는 곳입니다(이 둘과 <code>/tmp</code> 중 처음으로 쓸 수 있는 곳).</td>
+</tr>
+<tr>
+<td><code>HOME</code></td>
+<td>모든 기본 경로의 기준입니다. 절대 경로여야 합니다.</td>
+</tr>
+<tr>
+<td><code>PATH</code></td>
+<td>코어와 애드온을 찾는 곳입니다. 애드온은 절대 경로 항목에서만 찾습니다.</td>
+</tr>
+<tr>
+<td><code>VISUAL</code>, <code>EDITOR</code></td>
+<td><code>repo add --editor</code>와 <code>repo edit --editor</code>가 시작하는 편집기입니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>코어는 자신이 시작하는 애드온에게 <code>MW_ADDON_SETTINGS</code> 같은 변수도 설정해 줍니다. 그 변수들은 <a href="authoring.html">애드온 만들기</a>에 설명되어 있습니다.</p>
+<h2 id="core-commands"><a class="anchor" href="#core-commands">코어 명령</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>명령</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>my-workspace init &lt;bash|zsh|fish&gt;</code></td>
+<td>셸 통합 스크립트를 출력합니다. <a href="install.html">설치</a>를 보세요.</td>
+</tr>
+<tr>
+<td><code>my-workspace config init</code></td>
+<td>주석이 달린 시작용 <code>config.yaml</code>을 만들며, 덮어쓰지 않습니다.</td>
+</tr>
+<tr>
+<td><code>my-workspace addons</code></td>
+<td>설정되었거나 발견된 애드온을 상태와 매니페스트 상태와 함께 나열합니다. 설정은 절대 바꾸지 않습니다.</td>
+</tr>
+<tr>
+<td><code>my-workspace version</code></td>
+<td><code>my-workspace VERSION (protocol 1)</code>을 출력합니다.</td>
+</tr>
+<tr>
+<td><code>my-workspace completion SHELL</code></td>
+<td>코어 자체의 하위 명령을 위한 cobra의 완성 스크립트입니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>run</code>, <code>query</code>, <code>pick</code>도 있지만 내부용입니다. 생성된 함수와 애드온이 호출하며 직접 입력하지는 않습니다. 진입 함수를 두었다면 <code>my-workspace addons</code> 대신 <code>mw addons</code>라고 쓸 수 있습니다.</p>
+<p class="deep-note">이 페이지의 나머지는 깨졌거나 특이한 파일에 관한 레퍼런스 설명입니다. 처음이라면 건너뛰어도 됩니다.</p>
+<h2 id="unknown-keys-schema-and-broken-files"><a class="anchor" href="#unknown-keys-schema-and-broken-files">알 수 없는 키, 스키마, 깨진 파일</a></h2>
+<p>알 수 없는 키는 경고만 합니다(<code>config.yaml line 3: foo: unknown key, ignored</code>). 코어가 쓸 수 없는 파일이 있어도 셸은 절대 망가지지 않습니다.</p>
+<ul>
+<li>파일을 파싱할 수 없거나, 키가 중복되거나, 값의 타입이 틀리면 깨진 파일입니다. <code>core.addon_timeout</code>이 잘못됐거나 음수일 때, 스키마가 1이 아닐 때도 깨진 파일입니다.</li>
+<li>깨진 파일이면 코어는 그 셸을 위해 저장해 둔 <a href="glossary.html#last-good-init">마지막 정상 init(last-good init)</a> 스크립트를 다시 내보냅니다. 저장된 것이 없으면 진입 함수만 등록합니다. 어느 쪽이든 줄 번호가 담긴 경고를 한 번 출력합니다. <code>run</code>, <code>query</code>, <code>addons</code> 명령도 같은 마지막 정상 설정을 씁니다.</li>
+<li><code>config.yaml</code>은 일반 파일이고(심볼릭 링크를 따라간 뒤 기준이므로 dotfiles 체크아웃도 동작합니다), 사용자 소유이고, 크기가 1 MiB 이하일 때만 읽습니다. 그렇지 않으면 코어가 이유를 알려 주고 내장 기본값으로 시작합니다.</li>
+<li>애드온을 찾지 못했거나, 핸드셰이크에 실패했거나, 시간이 초과됐거나, 다른 프로토콜을 쓰거나, 잘못된 <a href="glossary.html#manifest">매니페스트(manifest)</a>를 출력하면 코어는 경고 한 번과 함께 그 애드온을 건너뜁니다. 나머지는 그대로 로드됩니다.</li>
+</ul>
+<p>모든 경고는 stderr에 나오는 한 줄입니다. 메시지와 대처 방법은 <a href="troubleshooting.html">문제 해결</a>을 보세요.</p>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

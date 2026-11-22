@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>용어집 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/glossary.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html" aria-current="page">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>용어집</h1>
+<p>이 문서에서 쓰는 용어를 쉬운 말로 정의했습니다. 각 용어에는 자세히 설명하는 페이지로 가는 링크가 있습니다.</p>
+<nav class="toc" aria-label="이 페이지의 내용">
+<p>이 페이지의 내용</p>
+<ul>
+<li><a href="#everyday-words">자주 쓰는 말</a></li>
+<li><a href="#under-the-hood">내부 동작</a></li>
+</ul>
+</nav>
+<h2 id="everyday-words"><a class="anchor" href="#everyday-words">자주 쓰는 말</a></h2>
+<dl class="glossary">
+<dt id="shell-function">셸 함수(shell function)</dt>
+<dd>디스크의 파일이 아니라 셸 안에 사는, 이름이 붙은 작은 명령입니다. 셸 안에서 실행되므로 디렉터리를 바꾸는 것처럼 셸 자체를 바꿀 수 있습니다. <code>rj</code>가 셸 함수입니다. <a href="install.html#add-one-line-to-your-rc-file">설치와 셸 설정</a>을 보세요.</dd>
+<dt id="rc-file">rc 파일</dt>
+<dd>셸이 시작될 때마다 읽는 파일입니다. bash는 <code>~/.bashrc</code>, zsh는 <code>~/.zshrc</code>, fish는 <code>~/.config/fish/config.fish</code>입니다. my-workspace는 이 파일에 한 줄만 넣어 달라고 합니다. <a href="getting-started.html#add-one-line-to-your-rc-file">시작하기</a>를 보세요.</dd>
+<dt id="core">코어(core)</dt>
+<dd><code>my-workspace</code> 프로그램입니다. 셸 함수를 만들고, <code>config.yaml</code>을 읽고, 애드온을 실행합니다. 저장소와 관련된 일은 직접 하지 않습니다. <a href="dev-architecture.html#the-core-binary">아키텍처</a>를 보세요.</dd>
+<dt id="add-on">애드온(add-on)</dt>
+<dd>한 종류의 일을 맡는, 이름이 <code>my-workspace-NAME</code>인 별도의 프로그램입니다. repo 애드온은 <code>my-workspace-repo</code>입니다. 애드온은 <code>config.yaml</code>에서 켜기 전까지는 꺼져 있습니다. <a href="authoring.html#the-add-on-model">애드온 만들기</a>를 보세요.</dd>
+<dt id="entry-function">진입 함수(entry function)</dt>
+<dd>셸 함수 <code>mw</code>입니다. 코어로 전달만 하므로 <code>mw addons</code>는 <code>my-workspace addons</code>를 실행합니다. <code>core.entry_name</code>으로 이름을 바꿀 수 있습니다. <a href="configuration.html#function-names">설정</a>을 보세요.</dd>
+<dt id="profile">프로필(profile)</dt>
+<dd>저장소 체크아웃 하나를 가리키는 저장된 항목입니다. 디렉터리, 프로젝트, 버전, 원격, 브랜치가 들어 있습니다. 프로필은 설정 디렉터리의 <code>repo.yaml</code>에 있습니다. <a href="addon-repo.html#profiles">repo 애드온</a>을 보세요.</dd>
+<dt id="alias">별칭(alias)</dt>
+<dd><code>p73</code>처럼 프로필에 붙이는 선택적인 짧은 이름입니다. 그러면 <code>rj p73</code>으로 바로 이동합니다. <a href="addon-repo.html#profiles">repo 애드온</a>을 보세요.</dd>
+<dt id="jump">이동(jump)</dt>
+<dd><code>rj</code>나 <code>repo</code>로 셸의 디렉터리를 프로필의 위치로 바꾸는 일입니다. 예를 들어 <code>rj prod 7.2</code>는 프로젝트 <code>prod</code>, 버전 <code>7.2</code>의 체크아웃으로 이동합니다. <a href="addon-repo.html#jumping">repo 애드온</a>을 보세요.</dd>
+<dt id="picker">피커(picker)</dt>
+<dd>터미널에 그려지는 목록입니다. 입력해서 걸러 내고 Enter로 고릅니다. 이동 대상이 여러 프로필에 맞거나 이름을 주지 않았을 때 열립니다. <a href="addon-repo.html#the-picker">repo 애드온</a>을 보세요.</dd>
+<dt id="fuzzy-match">퍼지 매칭(fuzzy matching)</dt>
+<dd>이름의 글자 일부만 순서대로 주어도, 나머지를 건너뛰고 그 이름을 찾는 방식입니다. <code>prd</code>를 입력하면 <code>prod-7.2</code>를 찾습니다. <a href="addon-repo.html#how-a-target-is-resolved">repo 애드온</a>을 보세요.</dd>
+<dt id="work-root">작업 루트(work_root)</dt>
+<dd><code>repo clone</code>이 새 체크아웃을 두고 <code>repo scan</code>이 찾아보는 폴더입니다. <code>work_root</code> 설정이며 기본값은 <code>~/work</code>입니다. <a href="addon-repo.html#settings">repo 애드온</a>을 보세요.</dd>
+</dl>
+<h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">내부 동작</a></h2>
+<dl class="glossary">
+<dt id="directive">디렉티브(directive)</dt>
+<dd>"이 경로로 디렉터리를 바꿔 줘", "이 변수를 설정해 줘"처럼 애드온이 보내는 타입이 있는 요청입니다. 애드온은 셸 코드가 아니라 디렉티브를 보냅니다. 코어가 묶음 전체를 검사한 뒤 사용자의 셸에 맞는 셸 코드로 바꿉니다. <a href="authoring.html#directives">애드온 만들기</a>를 보세요.</dd>
+<dt id="manifest">매니페스트(manifest)</dt>
+<dd>코어가 요청하면 애드온이 출력하는 짧은 JSON 설명입니다. 이름, 버전, 명령이 들어 있습니다. 코어는 셸이 시작될 때 이 내용을 읽고 어떤 함수를 정의할지 알아냅니다. <a href="authoring.html#the-manifest">애드온 만들기</a>를 보세요.</dd>
+<dt id="protocol">프로토콜</dt>
+<dd>코어와 애드온이 대화할 때 따르는 규칙입니다. 동사, 매니페스트, 환경 변수, 디렉티브, 종료 코드가 여기에 속합니다. 현재 프로토콜 버전은 1입니다. <a href="authoring.html">애드온 만들기</a>를 보세요.</dd>
+<dt id="capability-query">기능 질의(capability query)</dt>
+<dd>한 애드온이 코어를 통해 다른 애드온에게 하는 질문입니다. 예를 들어 <code>repo.resolve</code>는 주어진 경로를 포함하는 프로필이 무엇인지 답합니다. <a href="authoring.html#capability-queries">애드온 만들기</a>를 보세요.</dd>
+<dt id="last-good-init">마지막 정상 init(last-good init)</dt>
+<dd>마지막으로 제대로 동작했던 셸 설정을 저장해 둔 사본입니다. <code>config.yaml</code>이 깨지면 코어가 이 사본을 다시 내보내므로, 파일을 고치는 동안에도 함수가 계속 동작합니다. <a href="configuration.html#unknown-keys-schema-and-broken-files">설정</a>을 보세요.</dd>
+<dt id="kill-switch">비상 스위치(kill switch)</dt>
+<dd>셸에서 <code>MW_DISABLE=1</code>을 설정하면 <code>init</code>이 아무것도 출력하지 않으므로 함수가 하나도 정의되지 않습니다. 디버깅할 수 있는 깨끗한 셸이 생깁니다. <a href="install.html#the-kill-switch">설치와 셸 설정</a>을 보세요.</dd>
+<dt id="exit-code">종료 코드(exit code)</dt>
+<dd>명령이 끝날 때 돌려주는 숫자입니다. 0은 성공을 뜻합니다. 예를 들어 <code>rj</code>는 피커가 필요한데 터미널이 없으면 75로 끝납니다. <a href="authoring.html#output-exit-codes-and-timeouts">애드온 만들기</a>를 보세요.</dd>
+<dt id="stdout-and-stderr">표준 출력(stdout)과 표준 에러(stderr)</dt>
+<dd>프로그램의 출력 스트림 두 가지입니다. stdout에는 다른 프로그램이 캡처하는 데이터가 나가고, stderr에는 사람을 위한 메시지가 나갑니다. my-workspace의 경고와 메시지는 stderr로 나갑니다. <a href="dev-architecture.html#shell-start">아키텍처</a>를 보세요.</dd>
+</dl>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

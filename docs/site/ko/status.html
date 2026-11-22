@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>진행 상황 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../en/status.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html" aria-current="page">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>진행 상황</h1>
+<p>무엇이 제공되고 무엇이 아직인지를 phase별로 정리했습니다. 이 페이지들은 커밋 <code>cf5a303</code>의 코드를 기준으로 하며, 2026-11-22에 갱신되었습니다. 코드 자체가 마지막으로 바뀐 것은 커밋 <code>d614884</code>입니다. 제공되는 phase만 사용할 수 있는 것으로 문서화합니다.</p>
+<p>이 문서는 영어와 한국어로 제공됩니다. 어느 페이지에서든 맨 위의 언어 전환 링크로 언어를 바꿀 수 있습니다.</p>
+<h2 id="shipped"><a class="anchor" href="#shipped">제공됨</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>제공하는 것</th>
+<th>상태</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 셸 훅과 애드온 프로토콜</td>
+<td>rc 줄, bash, zsh, fish에서 <code>cd</code>와 <code>export</code>를 하는 사용자 지정 이름의 함수, 애드온 프로토콜, Go SDK, 예제 애드온, Docker 테스트 레인.</td>
+<td>완료, 2026-11-21.</td>
+</tr>
+<tr>
+<td>2. repo 프로필과 이동</td>
+<td>repo 애드온: 체크아웃 클론, 등록, 스캔, 나열, 수정, 삭제, 별칭, 이름, 프로젝트와 버전, 퍼지 매칭으로 이동, 피커, <code>repo.resolve</code> 기능.</td>
+<td>구현을 마쳤고 성공 기준에 맞춰 검증했습니다. 사람이 하는 인수 확인(UAT)은 아직 남아 있습니다.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>가이드 페이지는 정확히 이것들을 다룹니다. <a href="install.html">설치</a>, <a href="configuration.html">설정</a>, <a href="addon-repo.html">repo 애드온</a>, <a href="troubleshooting.html">문제 해결</a>, <a href="authoring.html">애드온 만들기</a>입니다.</p>
+<h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">계획 중, 아직 제공되지 않음</a></h2>
+<p>아래 항목은 아직 하나도 없으며, 가이드의 어떤 내용도 이것들에 의존하지 않습니다.</p>
+<dl class="rows">
+<div><dt>Phase 3: 이식 가능한 작업 환경과 doctor</dt><dd>계획 중</dd></div>
+<div><dt>Phase 4: rbt 래퍼와 리뷰 별칭</dt><dd>계획 중</dd></div>
+<div><dt>Phase 5: kube 클러스터 전환과 운영 환경 보호</dt><dd>계획 중</dd></div>
+<div><dt>Phase 6: env 툴체인과 셸 다듬기</dt><dd>계획 중</dd></div>
+</dl>
+<ul>
+<li><strong>Phase 3:</strong> export 한 번과 import 한 번으로 작업 환경을 새 Linux 환경으로 옮기고, <code>doctor</code>가 설정 상태를 점검해 보고합니다.</li>
+<li><strong>Phase 4:</strong> rbt와 함께 래핑 모드가 들어옵니다. 저장소마다 리뷰 프로필이 자동으로 적용되고, 리뷰 별칭으로 업데이트할 수 있습니다.</li>
+<li><strong>Phase 5:</strong> 터미널별 또는 전역 클러스터 전환, 프롬프트 표시, 실패 시 차단하는(fail-closed) <code>kubectl</code> 보호 장치가 들어옵니다.</li>
+<li><strong>Phase 6:</strong> 직접 빌드한 툴체인을 YAML 하나로 <code>PATH</code>에 올리고, 이름을 바꾼 모든 명령의 자동 완성과 측정된 시작 시간 예산이 들어옵니다.</li>
+</ul>
+<h2 id="how-these-docs-are-kept-current"><a class="anchor" href="#how-these-docs-are-kept-current">문서를 최신으로 유지하는 방법</a></h2>
+<p>문서는 phase가 끝날 때마다 갱신합니다. 새 애드온마다 repo 애드온 페이지 옆에 <code>addon-NAME.html</code>이라는 페이지를 두 언어로 하나씩 추가하고, 모든 페이지의 메뉴에 항목을 하나, 이 페이지에 행을 하나 추가합니다. 새 키, 메시지, 프로토콜 변경이 있으면 설정, 문제 해결, 애드온 만들기 페이지도 갱신합니다. 절차와 이를 지키는 검사는 <a href="dev-workflow.html">기여자 작업 방식</a>에 설명되어 있습니다.</p>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
+<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>
