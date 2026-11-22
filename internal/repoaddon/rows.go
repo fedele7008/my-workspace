@@ -5,7 +5,8 @@ import (
 	"io"
 	"os"
 	"strings"
-	"unicode/utf8"
+
+	"charm.land/lipgloss/v2"
 
 	"my-workspace/internal/matcher"
 )
@@ -39,7 +40,7 @@ func Missing(p Profile, home string) bool {
 
 // WriteTable writes header and rows as plain aligned columns separated by two
 // spaces, with a leading mark column: marks[i] is the mark of rows[i] ("✗" for a
-// missing directory), a space when empty or absent. Widths count runes. Every
+// missing directory), a space when empty or absent. Widths are display widths (lipgloss.Width), the same as the core picker's plain listing, so wide and combining characters line up. Every
 // cell is sanitised, since the text comes from files the user may have pasted
 // from anywhere (T-02-13). No colour.
 func WriteTable(w io.Writer, header []string, rows [][]string, marks []string) {
@@ -57,12 +58,12 @@ func WriteTable(w io.Writer, header []string, rows [][]string, marks []string) {
 	}
 	widths := make([]int, len(head))
 	for i, c := range head {
-		widths[i] = utf8.RuneCountInString(c)
+		widths[i] = lipgloss.Width(c)
 	}
 	for _, r := range body {
 		for i, c := range r {
 			if i < len(widths) {
-				widths[i] = max(widths[i], utf8.RuneCountInString(c))
+				widths[i] = max(widths[i], lipgloss.Width(c))
 			}
 		}
 	}
@@ -77,7 +78,7 @@ func WriteTable(w io.Writer, header []string, rows [][]string, marks []string) {
 			b.WriteString("  ")
 			b.WriteString(c)
 			if i < len(widths)-1 {
-				b.WriteString(strings.Repeat(" ", wd-utf8.RuneCountInString(c)))
+				b.WriteString(strings.Repeat(" ", wd-lipgloss.Width(c)))
 			}
 		}
 		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"charm.land/lipgloss/v2"
 )
 
 // TestAliasRules (D-02): reserved subcommand names, path-like or flag-like words
@@ -83,5 +85,26 @@ func TestHomeCollapseExpand(t *testing.T) {
 	}
 	if got := ExpandHome("~other/x", "/home/u"); got != "~other/x" {
 		t.Errorf("ExpandHome(~other/x) = %q, want unchanged", got)
+	}
+}
+
+// IN-03: WriteTable aligns by display width like the core's plain listing, so a
+// double-width character does not push the columns after it out of line.
+func TestWriteTableDisplayWidth(t *testing.T) {
+	var b strings.Builder
+	WriteTable(&b, []string{"name", "ref"}, [][]string{{"日本", "main"}, {"ab", "dev"}}, nil)
+	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("got %q", lines)
+	}
+	col := func(line, cell string) int {
+		return lipgloss.Width(line[:strings.Index(line, cell)])
+	}
+	want := col(lines[0], "ref")
+	if got := col(lines[1], "main"); got != want {
+		t.Errorf("wide row: second column at display column %d, header's at %d\n%s", got, want, b.String())
+	}
+	if got := col(lines[2], "dev"); got != want {
+		t.Errorf("narrow row: second column at display column %d, header's at %d\n%s", got, want, b.String())
 	}
 }
