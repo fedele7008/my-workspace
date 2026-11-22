@@ -2,7 +2,13 @@
 
 package cli
 
-import "golang.org/x/sys/unix"
+import (
+	"os/exec"
+	"os/signal"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
 
 // termState is a snapshot of the settings of the controlling terminal, taken
 // before core run starts its add-on, so that core can put them back when the
@@ -63,4 +69,40 @@ func (s *termState) close() {
 	if s != nil {
 		_ = unix.Close(s.fd)
 	}
+}
+
+// handOff prepares child, an `__import` add-on, to lead a process group of its
+// own (D-02 as amended 2026-11-22). When core has a terminal (a non-nil
+// snapshot, which means core is in its foreground group) the child's new group is
+// also made the terminal's foreground group at exec, through Foreground and Ctty,
+// so the add-on can read and write the terminal and the terminal's Ctrl-C reaches
+// it and everything it started rather than core. The suspend character is cleared
+// first (D-28): a Ctrl-Z would stop the add-on's group, which holds the terminal
+// away from the shell, and a stopped group is never woken by anything core does.
+// The saved snapshot keeps the original, so restore puts the character back.
+// Without a terminal it is Setpgid only. A nil *termState is valid.
+func (s *termState) handOff(child *exec.Cmd) {
+	if s == nil {
+		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		return
+	}
+	t := *s.saved
+	t.Cc[unix.VSUSP] = 0
+	_ = unix.IoctlSetTermios(s.fd, unix.TCSETS, &t)
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Foreground: true, Ctty: s.fd}
+}
+
+// reclaim makes core's own process group the terminal's foreground group again
+// after an add-on that handOff gave it to has ended, and reports whether it is.
+// Taking the terminal back from a background group raises SIGTTOU, so the signal
+// is ignored for the length of the call only. With no terminal there is nothing
+// to take back and it reports true.
+func (s *termState) reclaim() bool {
+	if s == nil {
+		return true
+	}
+	signal.Ignore(syscall.SIGTTOU)
+	_ = unix.IoctlSetPointerInt(s.fd, unix.TIOCSPGRP, unix.Getpgrp())
+	signal.Reset(syscall.SIGTTOU)
+	return inForeground(s.fd)
 }

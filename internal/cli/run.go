@@ -178,22 +178,7 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	// on; the add-on is then ended by the kill at the bound (status 130 or 131)
 	// rather than by the signal. The ignored disposition is never used: it
 	// survives exec and the add-on would inherit it.
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, catchSignals(signal.Ignored)...)
-	// The controlling terminal's settings as the shell left them. An add-on that
-	// ends by a signal (core's own SIGKILL at the grace included) cannot restore
-	// the terminal itself, so core does it; a normal exit is left as it is.
-	term := snapshotTerminal()
-	defer term.close()
-	if err := child.Start(); err != nil {
-		signal.Stop(sigs)
-		return fail(1, "run add-on %s: %v", name, err)
-	}
-	childCode, signaled, err := waitAddon(child, sigs)
-	signal.Stop(sigs)
-	if signaled {
-		term.restore()
-	}
+	childCode, err := runPassthrough(child, nil, false)
 	if err != nil {
 		return fail(1, "run add-on %s: %v", name, err)
 	}
@@ -250,17 +235,27 @@ func catchSignals(ignored func(os.Signal) bool) []os.Signal {
 // shorten it.
 var addonKillGrace = 10 * time.Second
 
-// waitAddon waits for the started add-on and returns its exit status: 128+signo
-// for a death by signal. SIGTERM and SIGHUP are passed on to the add-on and the
-// wait goes on; SIGINT and SIGQUIT are not passed on (the terminal already
-// delivered them to the add-on). The first of the four starts a timer of
-// addonKillGrace, so an add-on that ignores or hangs on its signal cannot hold
-// the shell; a later one never restarts or extends it. When the timer fires the
-// add-on is sent SIGKILL and core reports 128 plus the first signal's number. The
-// second result is true when the add-on ended by a signal (core's SIGKILL
-// included): it could not clean up after itself. A wait error that is not an
-// exit status is returned with status 0.
+// waitAddon is waitPassthrough in shared-group mode, as `run` uses it.
 func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, bool, error) {
+	return waitPassthrough(child, sigs, false)
+}
+
+// waitPassthrough waits for the started add-on and returns its exit status:
+// 128+signo for a death by signal. In shared-group mode (ownGroup false, `run`)
+// SIGTERM and SIGHUP are passed on to the add-on's pid and the wait goes on;
+// SIGINT and SIGQUIT are not passed on (the terminal already delivered them to
+// the add-on). In own-group mode (`import`) the add-on leads a process group of
+// its own, so all four are passed on to that group, since the terminal's own
+// Ctrl-C goes to the foreground group, which is the add-on's, and never reaches
+// core: what core catches is what was sent to core itself. The first of the four
+// starts a timer of addonKillGrace, so an add-on that ignores or hangs on its
+// signal cannot hold the shell; a later one never restarts or extends it. When
+// the timer fires the add-on (its whole group in own-group mode) is sent SIGKILL
+// and core reports 128 plus the first signal's number. The second result is true
+// when the add-on ended by a signal (core's SIGKILL included): it could not clean
+// up after itself. A wait error that is not an exit status is returned with
+// status 0.
+func waitPassthrough(child *exec.Cmd, sigs <-chan os.Signal, ownGroup bool) (int, bool, error) {
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
 	var (
@@ -281,27 +276,35 @@ loop:
 		case waitErr = <-done:
 			break loop
 		case s := <-sigs:
-			if s == syscall.SIGTERM || s == syscall.SIGHUP {
-				_ = child.Process.Signal(s) // the add-on may already be gone
+			sig := s.(syscall.Signal)
+			switch {
+			case ownGroup:
+				_ = syscall.Kill(-child.Process.Pid, sig) // the group may already be gone
+			case sig == syscall.SIGTERM || sig == syscall.SIGHUP:
+				_ = child.Process.Signal(sig) // the add-on may already be gone
 			}
 			if first == 0 {
-				first = s.(syscall.Signal)
+				first = sig
 				timer = time.NewTimer(addonKillGrace)
 				killC = timer.C
 			}
 		case <-killC:
-			// The add-on's pid only: runAddon starts it without Setpgid, in the
-			// shell job's process group together with core, because it must stay
-			// in the terminal's foreground group (a group of its own would be a
-			// background group, stopped by SIGTTIN or SIGTTOU when it uses the
-			// terminal). -pid would therefore name core's own job, and the group
-			// kill of internal/addon/runner.go, which works there because protocol
-			// calls start the add-on with Setpgid, does not carry over.
-			// Descendants of the add-on are not killed by core: they stay in the
-			// job's group, where the terminal's signals still reach them, and
-			// core's Wait does not wait for them because the add-on's stdio are
-			// core's *os.File values (no copying goroutines).
-			_ = child.Process.Kill() // the add-on may have exited in the meantime
+			if ownGroup {
+				// The add-on leads its own group (Setpgid), so -pid is exactly the
+				// add-on and what it started: nothing outlives the call.
+				_ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
+			} else {
+				// The add-on's pid only: runAddon starts it without Setpgid, in the
+				// shell job's process group together with core, because it must stay
+				// in the terminal's foreground group (a group of its own would be a
+				// background group, stopped by SIGTTIN or SIGTTOU when it uses the
+				// terminal). -pid would therefore name core's own job. Descendants
+				// of the add-on are not killed by core: they stay in the job's
+				// group, where the terminal's signals still reach them, and core's
+				// Wait does not wait for them because the add-on's stdio are
+				// core's *os.File values (no copying goroutines).
+				_ = child.Process.Kill() // the add-on may have exited in the meantime
+			}
 			killed = true
 			killC = nil
 		}
@@ -323,6 +326,66 @@ loop:
 		return code, signaled, nil
 	}
 	return 0, false, waitErr
+}
+
+// runPassthrough starts child as an interactive pass-through (the user's terminal
+// attached, no timeout) and waits for it, the one runner behind `run` and the
+// lifecycle `__import` call. It catches SIGINT, SIGQUIT, SIGTERM and SIGHUP
+// (minus any the process was started ignoring) so core outlives the child, takes
+// a snapshot of the controlling terminal, starts the child, calls afterStart when
+// it is non-nil and the start succeeded, waits, and returns the child's exit
+// status. A start or wait failure is the error.
+//
+// With ownGroup false (`run`) the child shares the shell job's process group,
+// and when it ends by a signal the terminal is put back from the snapshot.
+//
+// With ownGroup true (`import`, D-02 as amended 2026-11-22) the child leads a
+// process group of its own. On a terminal that group becomes the terminal's
+// foreground group for the call, with the suspend key off so Ctrl-Z cannot stop
+// it (D-28). Signals sent to core are passed on to the group, and when the child
+// has ended, for any reason, the whole group is sent SIGKILL so nothing it
+// started (git) outlives the call. Then core takes the terminal back and puts the
+// snapshot back, always.
+func runPassthrough(child *exec.Cmd, afterStart func(), ownGroup bool) (int, error) {
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, catchSignals(signal.Ignored)...)
+	// The controlling terminal's settings as the shell left them. A child that
+	// ends by a signal (core's own SIGKILL at the grace included) cannot restore
+	// the terminal itself, so core does it; a normal exit of a shared-group child
+	// is left as it is.
+	term := snapshotTerminal()
+	defer term.close()
+	if ownGroup {
+		term.handOff(child)
+	}
+	if err := child.Start(); err != nil {
+		signal.Stop(sigs)
+		if ownGroup {
+			term.restore()
+		}
+		return 0, err
+	}
+	if afterStart != nil {
+		afterStart()
+	}
+	code, signaled, err := waitPassthrough(child, sigs, ownGroup)
+	signal.Stop(sigs)
+	if ownGroup {
+		// The child has been reaped; whatever is left in its group is a descendant.
+		// ESRCH (nothing left) is the usual answer.
+		_ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
+		if !term.reclaim() {
+			w := io.Writer(os.Stderr)
+			if child.Stderr != nil {
+				w = child.Stderr
+			}
+			fmt.Fprintln(w, "import: could not take the terminal back")
+		}
+		term.restore()
+	} else if signaled {
+		term.restore()
+	}
+	return code, err
 }
 
 func orCode(child, fallback int) int {
