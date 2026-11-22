@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -468,5 +469,41 @@ func TestJumpNoProfiles(t *testing.T) {
 		if !strings.Contains(errb.String(), "repo: no repo profiles yet; add one with: repo add, repo clone or repo scan") {
 			t.Errorf("args %q: stderr = %q", args, errb.String())
 		}
+	}
+}
+
+// TestPickerQueryMatchesEveryCandidate pins the invariant the picker and the
+// no-TTY listing rely on: the pre-fill query of a KindMany resolution must match
+// every candidate in the shared haystack, whatever tier decided (CR-01).
+func TestPickerQueryMatchesEveryCandidate(t *testing.T) {
+	ps := []Profile{
+		prof("", "prod", "7.2", "main"),
+		prof("", "prod", "7.2", "hotfix"),
+		prof("", "twin", "1.0", "twin-a"),
+		prof("", "twin", "1.0", "twin-b"),
+	}
+	cases := [][]string{
+		{"prod-7.2"}, {"prod_7.2"}, {"prod7.2"}, {"PROD-7.2"}, {"prod", "7.2"},
+		{"twin"}, {"twin-a/sub"},
+	}
+	for _, args := range cases {
+		res, err := Resolve(ps, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Kind != KindMany {
+			continue
+		}
+		hays := make([]string, len(res.Candidates))
+		for i, c := range res.Candidates {
+			hays[i] = matcher.Join(Haystack(c))
+		}
+		if got := matcher.Find(res.Query, hays); len(got) != len(hays) {
+			t.Errorf("%v: query %q matches %d of %d candidates (tier %d)", args, res.Query, len(got), len(hays), res.Tier)
+		}
+	}
+	res, _ := Resolve(ps, []string{"prod-7.2"})
+	if res.Kind != KindMany || res.Tier != 3 {
+		t.Fatalf("setup: prod-7.2 resolved to kind=%d tier=%d, want KindMany tier 3", res.Kind, res.Tier)
 	}
 }

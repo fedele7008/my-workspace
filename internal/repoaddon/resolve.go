@@ -112,6 +112,12 @@ func Resolve(profiles []Profile, args []string) (Resolution, error) {
 	for i, match := range tiers {
 		if res, ok := decide(filterProfiles(profiles, match), i+1, head); ok {
 			res.Subpath = subpath
+			if res.Tier == 3 && res.Kind == KindMany {
+				// The typed token carries a separator (or none) that the
+				// space-joined haystack never has, so pre-fill the picker with
+				// the project and version it can match instead (CR-01).
+				res.Query = res.Candidates[0].Project + " " + res.Candidates[0].Version
+			}
 			return res, nil
 		}
 	}
