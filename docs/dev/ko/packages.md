@@ -2,55 +2,106 @@
 
 > English: [packages.md](../packages.md)
 
-이 문서는 저장소의 지도입니다. Go 코드나 테스트 데이터가 있는 디렉터리마다 무엇을 맡고 있는지, 어디부터 읽으면 되는지를 적었습니다. 애드온 작성자에게 공개되는 표면은 `pkg/`뿐입니다. `internal/` 아래는 자유롭게 바뀔 수 있습니다.
+코드를 열기 전에 어떤 동작이 어디에 있는지 이 페이지에서 찾아보세요. 표마다 저장소의 한 영역을 다루고, 디렉터리별로 무엇을 하는지와 어떤 파일이나 함수부터 읽으면 되는지 적었어요. 한 문장에 담기 어려운 내용은 표 아래 메모에 있어요.
+
+여기서는 패키지를 두 종류로 나눠 보면 돼요. [애드온(add-on)](../../site/ko/glossary.html#add-on)은 my-workspace에 끼워 쓰는 별도 프로그램이고, `pkg/`에는 애드온 작성자가 import하는 공개 패키지가 있어요. 그래서 `pkg/`는 호환성을 지켜야 하고, `internal/` 아래는 자유롭게 바꿔도 돼요.
 
 ## 명령
 
-| 디렉터리 | 역할 | 읽기 시작할 곳 |
+바이너리마다 `cmd/` 아래에 작은 `main` 패키지가 있어요. [코어(core)](../../site/ko/glossary.html#core)는 `my-workspace` 바이너리이고, 애드온은 저마다 별도의 `my-workspace-NAME` 바이너리예요.
+
+| 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
-| `cmd/my-workspace` | 코어 바이너리의 `main`입니다. 버전을 정하고(`-ldflags -X main.version=`으로 덮어쓸 수 있습니다) CLI를 실행합니다. | `main.go` |
-| `cmd/my-workspace-repo` | repo 애드온의 `main`입니다. 매니페스트(`repo`, `jump` 명령과 `repo.resolve` 기능)를 선언하고 핸들러를 연결합니다. | `main.go` |
-| `cmd/my-workspace-example` | 프로토콜 적합성 검증용 픽스처를 겸하는 북마크 애드온입니다. 공개 규약과 `internal/yamlio`만 import하며, 이 경계는 테스트로 고정되어 있습니다. | `main.go`, `boundary_test.go` |
+| `cmd/my-workspace` | 코어 바이너리 시작점 | `main.go` |
+| `cmd/my-workspace-repo` | 저장소를 등록하고 그곳으로 이동하는 repo 애드온의 시작점 | `main.go` |
+| `cmd/my-workspace-example` | 애드온 작성법을 보여 주고 시험하는 작은 북마크 애드온 | `main.go`, `boundary_test.go` |
+
+코어는 `main`에서 버전을 정하고, 이 값은 `-ldflags -X main.version=`으로 덮어쓸 수 있어요.
+
+repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](../../site/ko/glossary.html#manifest)를 선언해요. 내용은 `repo`, `jump` 명령과 `repo.resolve` 기능이에요. 예제 애드온은 공개 패키지와 `internal/yamlio`만 import하고, `boundary_test.go`가 이 경계를 고정해요.
 
 ## 코어 패키지
 
-| 디렉터리 | 역할 | 진입점 |
+코어를 이루는 패키지예요. 명령, 설정, init, 애드온 호출을 맡아요.
+
+| 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
-| `internal/cli` | 코어의 cobra 명령 트리입니다. 공개 명령 `init`, `config init`, `addons`, `version`과, 생성된 함수와 애드온이 호출하는 숨겨진 명령 `run`, `query`, `pick`이 있습니다. 실패를 종료 코드로 바꿉니다(`run`은 2가 사용법 오류이고, 그 밖에 65, 70, 78, 127). | `NewRoot`, `Run`, `Main` |
-| `internal/config` | `config.yaml`을 모델링하고 불러옵니다. 선언된 키, 알 수 없는 키 경고, 중복 키와 스키마 정책, 애드온 설정 정규화, 시작용 파일 텍스트를 다룹니다. | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError` |
-| `internal/paths` | 주입된 환경 조회 함수로 설정, 상태, 캐시, 애드온 디렉터리를 결정합니다. `os/user`도 `os.UserConfigDir`도 쓰지 않습니다. | `Resolve`, `Dirs` |
-| `internal/initgen` | 한 셸의 init 스크립트를 만듭니다. 설정과 애드온을 불러오고, 함수 이름을 정하고, 렌더링하고, 마지막 정상 스냅샷을 다시 내보내고, 순서가 있는 경고를 모읍니다. | `Generate`, `ReadLastGood`, `HandshakeEnv` |
-| `internal/addon` | 애드온 실행 파일을 찾고, 강화된 러너(프로세스 그룹, 크기 상한, 타임아웃) 아래에서 프로토콜 호출을 실행하며, 매니페스트를 검증하고 실행 파일의 stat을 키로 캐시합니다. | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv` |
-| `internal/directive` | 애드온 디렉티브를 파싱하고, 검증하고(전부 아니면 전무), 렌더링합니다. 거부할 이름 정책과 셸의 임시 파일에 안전하게 쓰는 일을 맡습니다. | `Parse`, `Validate`, `RenderAllFor`, `Finalize` |
-| `internal/dialect` | 값을 셸에 맞게 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳입니다. 셸별 템플릿을 렌더링하고 각 셸의 내장 명령과 예약어를 압니다. | `Parse`, `Shell`과 그 `Render*` 메서드, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
-| `internal/dialect/templates` | 데이터입니다. 진입 함수와 애드온 함수를 정의하는, 내장된 `bash.tmpl`, `zsh.tmpl`, `fish.tmpl`입니다. | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
-| `internal/dialect/shellnames` | 데이터입니다. 생성된 목록 18개(`<lane>-<shell>-builtins` 또는 `-reserved`, 한 줄에 이름 하나)입니다. `make gen-shell-names`로 다시 생성하며 손으로 고치지 않습니다. | `README.md` |
-| `internal/diag` | stderr용 한 줄 경고를 만들고 제어 문자를 제거합니다. | `Warning`, `Write` |
-| `internal/fsutil` | 파일 도우미입니다. 원자적 쓰기, 호출자 소유의 일반 파일만 믿는 읽기, 심볼릭 링크를 따라가며 잠금을 거는 읽기-수정-쓰기 `UpdateFile`, 오래된 임시 파일 정리가 있습니다. | `WriteFileAtomic`, `ReadOwnedRegular`, `ReadResolved`, `UpdateFile`, `GCStaleMatching` |
-| `internal/yamlio` | 모듈에서 YAML 라이브러리를 감싸는 유일한 래퍼이며, 주석을 보존하는 노드 편집도 포함합니다. 테스트가 아닌 패키지 중 이 라이브러리를 import하는 것은 이 패키지뿐입니다. | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend` |
-| `internal/matcher` | repo 애드온의 이동 해석기와 피커가 함께 쓰는 퍼지 매처입니다. 화면에 그리기 전에 텍스트에서 제어 문자와 양방향 문자를 제거하는 `Sanitize`도 있습니다. | `Find`, `Join`, `Sanitize` |
-| `internal/picker` | 코어의 대화형 퍼지 피커(Bubble Tea)와 평문 대체 출력입니다. 코어만 `/dev/tty`에 그립니다. | `Run`, `New`, `Validate`, `Sanitized`, `WritePlain` |
+| `internal/cli` | cobra로 만든 코어 명령 | `NewRoot`, `Run`, `Main` |
+| `internal/config` | `config.yaml` 불러오기와 검사 | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError` |
+| `internal/paths` | 설정, 상태, 캐시, 애드온 디렉터리 위치 계산 | `Resolve`, `Dirs` |
+| `internal/initgen` | [셸 함수(shell function)](../../site/ko/glossary.html#shell-function)를 정의하는 init 스크립트 생성 | `Generate`, `ReadLastGood`, `HandshakeEnv` |
+| `internal/addon` | 애드온 찾기와 코어가 애드온에 거는 호출 실행 | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv` |
+| `internal/directive` | 애드온이 요청한 변경을 검사하고 셸 코드로 바꾸기 | `Parse`, `Validate`, `RenderAllFor`, `Finalize` |
+| `internal/dialect` | 셸별 코드 작성과 모든 인용 처리 | `Parse`, `Shell`과 그 `Render*` 메서드, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
+| `internal/dialect/templates` | 생성되는 함수의 bash, zsh, fish 템플릿 | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
+| `internal/dialect/shellnames` | 실제 셸에서 뽑아 낸 셸별 내장 명령과 예약어 | `README.md` |
+| `internal/diag` | stderr에 한 줄 경고 출력 | `Warning`, `Write` |
+| `internal/fsutil` | 안전한 파일 도우미 | `WriteFileAtomic`, `ReadOwnedRegular`, `ReadResolved`, `UpdateFile`, `GCStaleMatching` |
+| `internal/yamlio` | YAML 라이브러리를 감싸는 유일한 래퍼 | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend` |
+| `internal/matcher` | 퍼지 매칭과 화면 표시용 텍스트 정리 | `Find`, `Join`, `Sanitize` |
+| `internal/picker` | 항목 하나를 고르는 대화형 목록 | `Run`, `New`, `Validate`, `Sanitized`, `WritePlain` |
+
+메모:
+
+- **`internal/cli`**에는 공개 명령 `init`, `config init`, `addons`, `version`과, 생성된 코드가 부르는 숨겨진 명령 `run`, `query`, `pick`이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, `run`은 127로도 바꿔요.
+- **`internal/config`**는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요.
+- **`internal/paths`**는 주입받은 조회 함수로 환경 변수를 읽고, `os/user`나 `os.UserConfigDir`은 절대 쓰지 않아요.
+- **`internal/initgen`**은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요.
+- **`internal/addon`**은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요.
+- **`internal/directive`**는 애드온이 셸에 요청하는 변경인 [디렉티브(directive)](../../site/ko/glossary.html#directive)를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.
+- **`internal/dialect`**는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요.
+- **`internal/dialect/shellnames`**에는 `<lane>-<shell>-builtins` 또는 `-reserved`라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 `make gen-shell-names`로 다시 만드세요.
+- **`internal/fsutil`**은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 `UpdateFile`을 제공해요.
+- **`internal/yamlio`**는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요.
+- **`internal/matcher`**에는 repo 애드온의 이동과 피커가 함께 쓰는 [퍼지 매칭(fuzzy matching)](../../site/ko/glossary.html#fuzzy-match)이 있어요. `Sanitize`는 제어 문자와 양방향 문자를 없애요.
+- **`internal/picker`**는 Bubble Tea로 만든 코어의 [피커(picker)](../../site/ko/glossary.html#picker)와 일반 텍스트 대체 출력이에요. 피커는 코어만, `/dev/tty`에만 그려요.
 
 ## repo 애드온
 
-| 디렉터리 | 역할 | 진입점 |
+repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 옮겨 줘요.
+
+| 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
-| `internal/repoaddon` | `repo.yaml`의 저장소 프로필과 그곳으로의 이동입니다. 하위 명령마다 파일이 하나씩 있습니다(`add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `rm.go`). `resolve.go`는 이동 단계, `jump.go`는 이동과 피커 흐름, `store.go`는 잠금을 걸고 주석을 보존하는 저장소, `settings.go`는 설정, `recent.go`는 최근 사용 상태, `infer.go`는 프로젝트, 버전, URL 가리기, `gitx.go`는 git 호출, `resolvepath.go`는 `repo.resolve` 응답을 맡습니다. | `Run`, `Query`, `Store`, `Resolve`, `ResolvePath`, `LoadSettings`, `Order` |
+| `internal/repoaddon` | 저장소 [프로필(profile)](../../site/ko/glossary.html#profile)을 `repo.yaml`에 저장하고 그곳으로 이동 | `Run`, `Query`, `Store`, `Resolve`, `ResolvePath`, `LoadSettings`, `Order` |
+
+프로필은 저장소 체크아웃 하나를 저장해 둔 항목이에요. 이 패키지는 하위 명령마다 파일이 하나씩 있어요. `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `rm.go`예요. 그 밖에는 다음과 같아요.
+
+- `resolve.go`에는 이동할 때 차례로 시도하는 매칭 규칙이 있어요.
+- `jump.go`에는 이동과 피커 흐름이, `resolvepath.go`에는 `repo.resolve` 응답이 있어요.
+- `store.go`에는 잠금을 걸고 주석을 보존하는 저장소가, `settings.go`에는 설정이, `recent.go`에는 최근 사용 기록이 있어요.
+- `infer.go`는 프로젝트와 버전을 추측하고 URL 속 비밀 정보를 가려요. `gitx.go`는 git을 호출해요.
 
 ## 애드온 작성자를 위한 공개 표면
 
-| 디렉터리 | 역할 | 진입점 |
+공개 표면(public surface)은 애드온 작성자가 import해도 되는 패키지 묶음이에요. 여기서 export한 이름은 모두 기존 애드온과의 약속으로 여기세요.
+
+| 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
-| `pkg/protocol` | 코어와 애드온 사이의 규약입니다. 버전, 동사(verb), 디렉티브 연산, 환경 변수 이름, 매니페스트 타입, 질의와 피커의 요청 및 응답 타입, 종료 코드, 상한을 담고 있습니다. 애드온 작성자는 이 패키지에 의존하며, 변경은 애드온 프로토콜 가이드의 호환성 정책을 따릅니다. | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest` |
-| `pkg/addonsdk` | 규약의 애드온 쪽입니다. 환경을 읽고, 디렉티브를 덧붙이고, `__manifest`, `__init`, `run`, `__query`를 분배하며, `Pick`, `Query`, `DecodeSettings`를 제공합니다. | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `DecodeSettings` |
+| `pkg/protocol` | 코어와 애드온이 함께 따르는 규칙 | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest` |
+| `pkg/addonsdk` | 애드온을 만들 때 쓰는 Go SDK | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `DecodeSettings` |
+
+`pkg/protocol`에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. 바꿀 때는 [애드온 프로토콜과 SDK](addon-protocol.md#compatibility-policy)의 호환성 정책을 따르세요.
+
+`pkg/addonsdk`는 환경 변수를 읽고, 디렉티브를 덧붙이고, `__manifest`, `__init`, `run`, `__query`로 분기해요. `Pick`, `Query`, `DecodeSettings`도 제공해요.
 
 ## 테스트와 도구
 
-| 디렉터리 | 역할 | 읽기 시작할 곳 |
+실제 셸이 필요한 테스트, 그 테스트가 도는 Docker 이미지, 개발자 도구가 여기에 있어요.
+
+| 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
-| `test/shelltest` | 셸 테스트 하네스(각 레인에서 pty로 실제 셸을 구동)와, 하네스가 필요한 모든 테스트입니다. 적합성 스위트, 시작 시 오류, 피커, 폼, testscript 계층, 골든 init 출력, 셸 이름 드리프트 게이트가 있습니다. | `harness.go`, `script_test.go`, `function_test.go` |
-| `test/shelltest/testdata` | 데이터입니다. `golden/`(셸별로 렌더링한 init 텍스트)과 `script/`(txtar CLI 스크립트)가 있습니다. | `golden/bash.golden`, `script/` |
-| `test/docker` | 빌드 단계와 `latest`, `min`, `fish31` 레인 이미지를 가진 멀티 스테이지 Dockerfile입니다. | `Dockerfile` |
-| `test/sandbox` | 수동 샌드박스입니다. `latest`와 `min` 샌드박스 이미지를 만드는 Dockerfile(소스만, `.git` 없음)과 사용법을 단계별로 안내하는 README가 있습니다. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요. | `README.md`, `Dockerfile` |
-| `test/fixtures` | 테스트 전용 지원 파일입니다. `bin/mw-fake-argv`는 외부 명령을 대신하며 받은 인자를 기록합니다. | `bin/mw-fake-argv` |
-| `tools/shellnames-gen` | `make gen-shell-names`가 실행하는 호스트 쪽 개발 도구입니다. 셸 테스트의 출력을 커밋된 이름 목록으로 바꿉니다. 호스트의 `sed`나 `awk`에 의존하지 않도록 Go로 작성했습니다. | `main.go` |
+| `test/shelltest` | 터미널로 실제 bash, zsh, fish를 조작하는 테스트 | `harness.go`, `script_test.go`, `function_test.go` |
+| `test/shelltest/testdata` | 그 테스트가 쓰는 저장된 init 출력과 명령 스크립트 | `golden/bash.golden`, `script/` |
+| `test/docker` | 테스트 이미지용 Dockerfile | `Dockerfile` |
+| `test/sandbox` | my-workspace를 직접 써 보는 컨테이너 | `README.md`, `Dockerfile` |
+| `test/fixtures` | 테스트용 작은 대역 프로그램 | `bin/mw-fake-argv` |
+| `tools/shellnames-gen` | 셸 테스트 출력을 커밋할 이름 목록으로 바꾸는 도구 | `main.go` |
+
+조금 더 자세히:
+
+- `test/shelltest`에는 Docker 이미지마다 pty로 조작하는 셸과, 그 셸이 필요한 모든 테스트가 있어요. 적합성, 시작 오류, 피커, 폼, txtar 스크립트, 골든 init 출력, 셸 이름 드리프트 검사가 여기에 들어가요.
+- `test/shelltest/testdata`에는 `golden/`(셸별로 렌더링한 init 텍스트)과 `script/`(txtar CLI 스크립트)가 있어요.
+- `test/docker`는 한 단계에서 바이너리를 빌드하고, `latest`, `min`, `fish31` 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요.
+- `test/sandbox`는 `latest`와 `min` 샌드박스 이미지(소스만, `.git` 없음)를 만들고, README가 사용법을 단계별로 안내해요. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요.
+- `bin/mw-fake-argv`는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요.
+- `tools/shellnames-gen`은 `make gen-shell-names`를 통해 호스트에서 돌아요. Go로 만들어서 호스트의 `sed`나 `awk`에 기대지 않아요.
