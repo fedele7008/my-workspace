@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -169,7 +170,9 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	// reaches the add-on twice, which is harmless for a request to end. SIGHUP is
 	// caught for the same reason: on a hangup the kernel sends it to the whole
 	// foreground group, and a SIGHUP sent to core alone must still reach the
-	// add-on; core then outlives the hangup only as long as the add-on does. The
+	// add-on; core then outlives the hangup only as long as the add-on does. That
+	// wait after a SIGTERM or SIGHUP is bounded by addonKillGrace, after which core
+	// kills the add-on and reports 128 plus the first signal's number. The
 	// ignored disposition is never used: it survives exec and the add-on would
 	// inherit it.
 	sigs := make(chan os.Signal, 4)
@@ -229,27 +232,78 @@ func catchSignals(ignored func(os.Signal) bool) []os.Signal {
 	return out
 }
 
+// addonKillGrace is how long core run waits, after passing on the first SIGTERM
+// or SIGHUP, for its add-on to finish before it sends SIGKILL. It is long enough
+// for an add-on to restore the terminal and short enough that an add-on that
+// ignores the request cannot hold the shell. A variable so the package tests can
+// shorten it.
+var addonKillGrace = 10 * time.Second
+
 // waitAddon waits for the started add-on and returns its exit status: 128+signo
 // for a death by signal. SIGTERM and SIGHUP are passed on to the add-on and the
-// wait goes on; SIGINT and SIGQUIT are discarded (the terminal already delivered them to
-// the add-on). A wait error that is not an exit status is returned with status 0.
+// wait goes on; SIGINT and SIGQUIT are discarded (the terminal already delivered
+// them to the add-on, and they neither start nor stop the grace). The first
+// SIGTERM or SIGHUP passed on starts a timer of addonKillGrace; a later one is
+// still passed on but never restarts or extends it. When the timer fires the
+// add-on is sent SIGKILL and core reports 128 plus the first signal's number. A
+// wait error that is not an exit status is returned with status 0.
 func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, error) {
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
-	var waitErr error
+	var (
+		waitErr error
+		first   syscall.Signal // the first signal passed on; 0 until then
+		timer   *time.Timer
+		killC   <-chan time.Time // nil (never ready) until the first signal is passed on
+		killed  bool             // core sent SIGKILL
+	)
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 loop:
 	for {
 		select {
 		case waitErr = <-done:
 			break loop
 		case s := <-sigs:
-			if s == syscall.SIGTERM || s == syscall.SIGHUP {
-				_ = child.Process.Signal(s) // the add-on may already be gone
+			if s != syscall.SIGTERM && s != syscall.SIGHUP {
+				continue
 			}
+			_ = child.Process.Signal(s) // the add-on may already be gone
+			if first == 0 {
+				first = s.(syscall.Signal)
+				timer = time.NewTimer(addonKillGrace)
+				killC = timer.C
+			}
+		case <-killC:
+			// The add-on's pid only: runAddon starts it without Setpgid, in the
+			// shell job's process group together with core, because it must stay
+			// in the terminal's foreground group (a group of its own would be a
+			// background group, stopped by SIGTTIN or SIGTTOU when it uses the
+			// terminal). -pid would therefore name core's own job, and the group
+			// kill of internal/addon/runner.go, which works there because protocol
+			// calls start the add-on with Setpgid, does not carry over.
+			// Descendants of the add-on are not killed by core: they stay in the
+			// job's group, where the terminal's signals still reach them, and
+			// core's Wait does not wait for them because the add-on's stdio are
+			// core's *os.File values (no copying goroutines).
+			_ = child.Process.Kill() // the add-on may have exited in the meantime
+			killed = true
+			killC = nil
 		}
 	}
 	if waitErr == nil {
 		return 0, nil
+	}
+	if killed {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL {
+				return 128 + int(first), nil
+			}
+		}
 	}
 	if code := exitCodeOf(waitErr); code != 0 {
 		return code, nil

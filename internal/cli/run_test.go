@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // mwVars parses `env` output into the MW_* variables it holds.
@@ -122,6 +124,121 @@ func TestCatchSignalsKeepsInheritedIgnore(t *testing.T) {
 				if got[i] != tc.want[i] {
 					t.Fatalf("catchSignals = %v, want %v", got, tc.want)
 				}
+			}
+		})
+	}
+}
+
+// TestWaitAddonKillGrace pins the bound on core's wait (addonKillGrace shortened
+// to 2 s): the first SIGTERM or SIGHUP passed on starts it, a repeat neither
+// restarts nor extends it, Ctrl-C and Ctrl-\ neither start nor stop it, an
+// add-on that exits within it keeps its own status. Not parallel: it changes a
+// package variable.
+func TestWaitAddonKillGrace(t *testing.T) {
+	old := addonKillGrace
+	addonKillGrace = 2 * time.Second
+	t.Cleanup(func() { addonKillGrace = old })
+
+	type step struct {
+		at   time.Duration // after the first step
+		sig  syscall.Signal
+		real bool // also deliver it to the add-on, as the terminal does
+	}
+	const loop = ": > \"$ready\"\nwhile :; do sleep 0.05; done\n"
+	for _, tc := range []struct {
+		name    string
+		traps   string
+		steps   []step
+		want    int
+		min     time.Duration // returned no sooner than this after the first step
+		max     time.Duration // and before this
+		termLog int           // "TERM" lines expected
+		intLog  int           // "INT" lines expected
+	}{
+		{
+			name:  "term-ignored",
+			traps: "trap 'echo TERM >> \"$log\"' TERM\ntrap 'echo INT >> \"$log\"' INT\n",
+			// SIGINT is core's own Ctrl-C copy; the second SIGTERM must not extend the grace.
+			steps: []step{{0, syscall.SIGTERM, false}, {800 * time.Millisecond, syscall.SIGINT, false}, {1600 * time.Millisecond, syscall.SIGTERM, false}},
+			want:  143, min: 2 * time.Second, max: 3400 * time.Millisecond, termLog: 2,
+		},
+		{
+			name:  "hup-then-term",
+			traps: "trap 'echo HUP >> \"$log\"' HUP\ntrap 'echo TERM >> \"$log\"' TERM\n",
+			steps: []step{{0, syscall.SIGHUP, false}, {800 * time.Millisecond, syscall.SIGTERM, false}},
+			want:  129, min: 2 * time.Second, max: 3400 * time.Millisecond, termLog: 1,
+		},
+		{
+			name:  "exits-in-grace",
+			traps: "trap 'sleep 0.2; echo TERM >> \"$log\"; exit 7' TERM\n",
+			steps: []step{{0, syscall.SIGTERM, false}},
+			want:  7, max: 2 * time.Second, termLog: 1,
+		},
+		{
+			name:  "ctrl-c-in-grace",
+			traps: "trap 'echo TERM >> \"$log\"' TERM\ntrap 'echo INT >> \"$log\"; exit 130' INT\n",
+			steps: []step{{0, syscall.SIGTERM, false}, {300 * time.Millisecond, syscall.SIGINT, true}},
+			want:  130, max: 2 * time.Second, termLog: 1, intLog: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ready, logFile := filepath.Join(dir, "ready"), filepath.Join(dir, "log")
+			script := writeExe(t, dir, "addon.sh", "#!/bin/sh\nlog='"+logFile+"'\nready='"+ready+"'\n"+tc.traps+loop)
+			child := exec.Command(script)
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = child.Process.Kill() })
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("add-on never signalled readiness")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			sigs := make(chan os.Signal, 4)
+			type result struct {
+				code int
+				err  error
+			}
+			res := make(chan result, 1)
+			go func() {
+				code, err := waitAddon(child, sigs)
+				res <- result{code, err}
+			}()
+			start := time.Now()
+			for _, st := range tc.steps {
+				time.Sleep(time.Until(start.Add(st.at)))
+				if st.real {
+					if err := syscall.Kill(child.Process.Pid, st.sig); err != nil {
+						t.Fatal(err)
+					}
+				}
+				sigs <- st.sig
+			}
+			var r result
+			select {
+			case r = <-res:
+			case <-time.After(10 * time.Second):
+				t.Fatal("waitAddon did not return")
+			}
+			elapsed := time.Since(start)
+			if r.err != nil || r.code != tc.want {
+				t.Fatalf("waitAddon = (%d, %v), want (%d, nil)", r.code, r.err, tc.want)
+			}
+			if elapsed < tc.min || elapsed >= tc.max {
+				t.Fatalf("waitAddon returned %v after the first signal, want [%v, %v)", elapsed, tc.min, tc.max)
+			}
+			logged, _ := os.ReadFile(logFile)
+			if n := strings.Count(string(logged), "TERM\n"); n != tc.termLog {
+				t.Fatalf("log %q holds TERM %d times, want %d", logged, n, tc.termLog)
+			}
+			if n := strings.Count(string(logged), "INT\n"); n != tc.intLog {
+				t.Fatalf("log %q holds INT %d times, want %d", logged, n, tc.intLog)
 			}
 		})
 	}

@@ -338,9 +338,27 @@ func TestRunCtrlCReachesAddon(t *testing.T) {
 	}
 }
 
+// coreKillGrace is core run's addonKillGrace (internal/cli/run.go): how long it
+// waits, after passing on the first SIGTERM or SIGHUP, before it sends SIGKILL
+// to the add-on. The lanes run the shipped binary, so its default applies; the
+// package test TestWaitAddonKillGrace shortens it. No environment or build-flag
+// hook exists in production code for a test.
+const coreKillGrace = 10 * time.Second
+
 // selfExitBound is how long an add-on that ends by itself after a signal may
-// take: well within it.
-const selfExitBound = 5 * time.Second
+// take: well within the kill grace, so a case that is not meant to be killed can
+// never pass on a kill at the bound.
+const selfExitBound = coreKillGrace / 2
+
+// ignoreAddon catches SIGTERM only to log it and keeps running: the add-on that
+// ignores the request.
+func ignoreAddon(ready, log string) string {
+	return "#!/bin/sh\n" +
+		"log='" + log + "'\n" +
+		"trap 'echo TERM >> \"$log\"' TERM\n" +
+		": > '" + ready + "'\n" +
+		"while :; do sleep 0.1; done\n"
+}
 
 // trapAddon is an add-on whose cleanup only the test can let finish. It traps
 // TERM, HUP and INT; each trap first holds (creates the held file and loops
@@ -373,7 +391,7 @@ func trapAddon(ready, held, release, log string) string {
 func TestRunSignalsReachAddon(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		kind string // "trap" or "plain"
+		kind string // "trap", "plain" or "ignore"
 		sig  syscall.Signal
 		job  bool // signal the whole process group instead of core alone
 		want int  // core's exit status
@@ -383,6 +401,9 @@ func TestRunSignalsReachAddon(t *testing.T) {
 		{name: "term-core", kind: "trap", sig: syscall.SIGTERM, want: 143, line: "TERM"},
 		{name: "term-job", kind: "trap", sig: syscall.SIGTERM, job: true, want: 143, line: "TERM"},
 		{name: "term-plain", kind: "plain", sig: syscall.SIGTERM, want: 143},
+		// An add-on that ignores SIGTERM is sent SIGKILL coreKillGrace after core
+		// passed the signal on; core reports 128 plus the signal's number.
+		{name: "term-ignored", kind: "ignore", sig: syscall.SIGTERM, want: 143, line: "TERM"},
 		{name: "hup-core", kind: "trap", sig: syscall.SIGHUP, want: 129, line: "HUP"},
 		{name: "hup-job", kind: "trap", sig: syscall.SIGHUP, job: true, want: 129, line: "HUP"},
 		{name: "hup-plain", kind: "plain", sig: syscall.SIGHUP, job: true, want: 129},
@@ -395,8 +416,11 @@ func TestRunSignalsReachAddon(t *testing.T) {
 			h.WriteConfig("schema: 1\naddons:\n  waiter:\n    enabled: true\n")
 			ready, held, release, log := h.Path("waiter.ready"), h.Path("waiter.held"), h.Path("waiter.release"), h.Path("waiter.log")
 			script := "#!/bin/sh\n: > '" + ready + "'\nexec sleep 30\n"
-			if tc.kind == "trap" {
+			switch tc.kind {
+			case "trap":
 				script = trapAddon(ready, held, release, log)
+			case "ignore":
+				script = ignoreAddon(ready, log)
 			}
 			h.WriteFile("addons/my-workspace-waiter", script)
 			if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {
@@ -418,6 +442,7 @@ func TestRunSignalsReachAddon(t *testing.T) {
 			if tc.job {
 				target = -target
 			}
+			sent := time.Now()
 			if err := syscall.Kill(target, tc.sig); err != nil {
 				t.Fatal(err)
 			}
@@ -444,11 +469,23 @@ func TestRunSignalsReachAddon(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			bound := selfExitBound
+			if tc.kind == "ignore" {
+				bound = coreKillGrace + stepTimeout
+			}
 			var err error
 			select {
 			case err = <-done:
-			case <-time.After(selfExitBound):
-				t.Fatalf("core did not exit within %v", selfExitBound)
+			case <-time.After(bound):
+				t.Fatalf("core did not exit within %v", bound)
+			}
+			if tc.kind == "ignore" {
+				if elapsed := time.Since(sent); elapsed < coreKillGrace-500*time.Millisecond {
+					t.Fatalf("core ended %v after the signal, before the kill grace %v", elapsed, coreKillGrace)
+				}
+				if got := readFile(t, log); !strings.Contains(got, tc.line+"\n") {
+					t.Fatalf("add-on log = %q, want it to hold %q (core passed the signal on)", got, tc.line)
+				}
 			}
 			var ee *exec.ExitError
 			if !errors.As(err, &ee) || ee.ExitCode() != tc.want {
