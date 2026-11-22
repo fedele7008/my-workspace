@@ -49,9 +49,9 @@
 <div class="content">
 <main id="main">
 <h1>Conventions</h1>
-<p>These are the rules the code already follows, so that new code looks like the old. Where a test enforces a rule, the test is named.</p>
-<h2 id="language-and-dependencies"><a class="anchor" href="#language-and-dependencies">Language and dependencies</a></h2>
-<p>Go, with a floor of Go 1.26 (<code>go 1.26.0</code> in <code>go.mod</code>). Linux is the only target platform, and the binaries are static (<code>CGO_ENABLED=0</code>).</p>
+<p>These are the rules the code already follows, so that new code looks like the old. They assume you know Go and cover only what is specific to this project.</p>
+<p>Where a test enforces a rule, this page names the test, so you can see exactly what will fail.</p>
+<p>If you read only two sections, read Output and Shell code. They protect the user's terminal and shell.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
@@ -64,6 +64,8 @@
 <li><a href="#commit-messages">Commit messages</a></li>
 </ul>
 </nav>
+<h2 id="language-and-dependencies"><a class="anchor" href="#language-and-dependencies">Language and dependencies</a></h2>
+<p>Go, with a floor of Go 1.26 (<code>go 1.26.0</code> in <code>go.mod</code>). Linux is the only target platform, and the binaries are static (<code>CGO_ENABLED=0</code>). Each dependency has one job:</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -75,7 +77,7 @@
 <tbody>
 <tr>
 <td><code>github.com/spf13/cobra</code> and <code>pflag</code></td>
-<td>The core's command tree, and flag parsing in the repo add-on.</td>
+<td>The command tree of the <a href="glossary.html#core">core</a>, and flag parsing in the repo <a href="glossary.html#add-on">add-on</a>.</td>
 </tr>
 <tr>
 <td><code>go.yaml.in/yaml/v3</code></td>
@@ -83,11 +85,11 @@
 </tr>
 <tr>
 <td><code>charm.land/bubbletea/v2</code>, <code>bubbles/v2</code>, <code>lipgloss/v2</code>, <code>huh/v2</code></td>
-<td>The picker (Bubble Tea) and the repo add-on's forms (huh). Use the v2 import paths only.</td>
+<td>The <a href="glossary.html#picker">picker</a> (Bubble Tea) and the repo add-on's forms (huh). Use the v2 import paths only.</td>
 </tr>
 <tr>
 <td><code>github.com/sahilm/fuzzy</code></td>
-<td>Fuzzy matching, only through <code>internal/matcher</code>.</td>
+<td><a href="glossary.html#fuzzy-match">Fuzzy matching</a>, only through <code>internal/matcher</code>.</td>
 </tr>
 <tr>
 <td><code>github.com/gofrs/flock</code></td>
@@ -95,16 +97,17 @@
 </tr>
 <tr>
 <td><code>github.com/charmbracelet/colorprofile</code>, <code>x/ansi</code></td>
-<td>Colour profile detection and width-aware truncation for the picker.</td>
+<td>Detecting how many colors the terminal supports, and width-aware truncation for the picker.</td>
 </tr>
 <tr>
 <td><code>github.com/creack/pty</code>, <code>github.com/rogpeppe/go-internal</code></td>
-<td>The pty harness and <code>testscript</code>, tests only.</td>
+<td>A pseudo-terminal for the interactive tests, and <code>testscript</code>. Tests only.</td>
 </tr>
 </tbody>
 </table>
 </div>
 <h2 id="what-not-to-use"><a class="anchor" href="#what-not-to-use">What not to use</a></h2>
+<p>Each of these was considered and turned down. The right column says what to use instead and why.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -132,7 +135,7 @@
 </tr>
 <tr>
 <td>A plugin RPC framework</td>
-<td>Plain executables with JSON and typed directives.</td>
+<td>Plain executables with JSON and typed <a href="glossary.html#directive">directives</a>.</td>
 </tr>
 <tr>
 <td>POSIX-only shell-escape helpers for fish output</td>
@@ -154,34 +157,39 @@
 </table>
 </div>
 <h2 id="output"><a class="anchor" href="#output">Output</a></h2>
+<p>A <a href="glossary.html#shell-function">shell function</a> often captures stdout, so one stray line there can break the user's shell. These rules keep data and messages apart.</p>
 <ul>
 <li>stdout is for data a caller captures: the init script, JSON answers, listings meant to be piped. Everything else goes to stderr, including warnings, progress and the picker's plain listing.</li>
 <li>Warnings are one line, <code>my-workspace: SOURCE[ line N]: PATH: MESSAGE</code>, built with <code>internal/diag</code>. They name a key path and a line number and never echo a configuration value.</li>
-<li>Any text that comes from a file, a remote or an add-on and is printed to a terminal passes through <code>matcher.Sanitize</code> first. In the repo add-on use <code>App.errf</code>, which sanitises every string and error argument, instead of <code>fmt.Fprintf</code> for messages that interpolate anything not fixed in the source.</li>
+<li>Any text from a file, a remote or an add-on passes through <code>matcher.Sanitize</code> before it reaches a terminal. In the repo add-on, use <code>App.errf</code> instead of <code>fmt.Fprintf</code> for messages that interpolate anything not fixed in the source. It sanitizes every string and error argument.</li>
 <li>Credentials in remote URLs are redacted with <code>RedactURL</code> wherever a remote is shown or sent to another add-on.</li>
 <li>Exit codes mean something. 0 success, 1 failure, 2 usage, 75 no terminal, 130 cancelled, and the core's <code>run</code> codes 65, 70, 78 and 127. Do not reuse 2 for a new meaning.</li>
 </ul>
 <h2 id="files-and-paths"><a class="anchor" href="#files-and-paths">Files and paths</a></h2>
+<p>User files may sit in a dotfiles checkout or be written from two terminals at once. Every read and write therefore goes through a guard.</p>
 <ul>
 <li>Directories come only from <code>internal/paths</code>, resolved from an injected environment lookup. Tests pass their own lookup instead of touching the process environment.</li>
-<li>A file you write is written atomically with <code>fsutil.WriteFileAtomic</code>, or modified in place under a lock with <code>fsutil.UpdateFile</code>, which follows symlinks so a file kept in a dotfiles checkout is written where it lives. Edit YAML through its node tree (<code>internal/yamlio</code>) so comments and the spelling of values survive.</li>
-<li>A file you read from the user's directories goes through a guard: <code>fsutil.ReadResolved</code> or <code>ReadOwnedRegular</code> (a regular file, owned by the user, size capped) so a FIFO or a huge file cannot hang a shell start.</li>
+<li>Write a file atomically with <code>fsutil.WriteFileAtomic</code>, or change it in place under a lock with <code>fsutil.UpdateFile</code>. <code>UpdateFile</code> follows symlinks, so a file kept in a dotfiles checkout is written where it lives.</li>
+<li>Edit YAML through its node tree (<code>internal/yamlio</code>), so comments and the spelling of values survive.</li>
+<li>Read a file from the user's directories through <code>fsutil.ReadResolved</code> or <code>ReadOwnedRegular</code>. They accept only a regular file, owned by the user and under a size cap, so a FIFO or a huge file cannot hang a shell start.</li>
 <li>Cache files are regenerable and live in the cache directory. Anything the user would lose on a move belongs in the config directory.</li>
 </ul>
 <h2 id="shell-code"><a class="anchor" href="#shell-code">Shell code</a></h2>
+<p>Generated shell code runs inside the user's interactive shell, so a quoting bug there is a security bug.</p>
 <ul>
 <li>Shell text is produced only in <code>internal/dialect</code> and <code>internal/directive</code>. Names and values reach a shell only through the dialect's quoting, and a function name is validated again right before it is spliced into code.</li>
-<li>Anything that runs at shell start must be a fast pure function of configuration and cached manifests, and must degrade to a warning rather than break the shell.</li>
-<li>Bash and zsh code in templates uses <code>\builtin</code> and <code>\command</code> so an alias cannot hijack it. The words the generated code calls bare are listed in <code>dialect.templateWords</code>, and a test asserts the list cannot drift from the templates.</li>
+<li>Anything that runs at shell start must be a fast, pure function of configuration and cached <a href="glossary.html#manifest">manifests</a>. It must degrade to a warning rather than break the shell.</li>
+<li>Bash and zsh code in templates uses <code>\builtin</code> and <code>\command</code>, so an <code>alias</code> cannot hijack it. The words the generated code calls bare are listed in <code>dialect.templateWords</code>, and a test asserts the list cannot drift from the templates.</li>
 </ul>
 <h2 id="platform-and-build"><a class="anchor" href="#platform-and-build">Platform and build</a></h2>
+<p>The binaries target Linux only, but the usual development host is macOS. These rules keep both working.</p>
 <ul>
 <li>Guard platform-specific code with build tags (the add-on runner is <code>//go:build unix</code>).</li>
-<li>Makefile recipes are POSIX <code>sh</code> and use only portable tool flags. The usual development host is macOS, whose <code>sed</code> and <code>awk</code> differ from GNU. Text processing that matters happens in Go.</li>
+<li>Makefile recipes are POSIX <code>sh</code> and use only portable tool flags, because macOS <code>sed</code> and <code>awk</code> differ from GNU. Text processing that matters happens in Go.</li>
 <li>Run <code>go vet ./...</code> and the tests before committing.</li>
 </ul>
 <h2 id="commit-messages"><a class="anchor" href="#commit-messages">Commit messages</a></h2>
-<p>Messages follow <code>type(scope): summary</code>, in the imperative, with a body of short bullets when the change needs one.</p>
+<p>The history is where a later reader finds out why something changed, so each commit does one thing and says what. Messages follow <code>type(scope): summary</code>, in the imperative, with a body of short bullets when the change needs one.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -193,7 +201,7 @@
 <tbody>
 <tr>
 <td><code>feat</code></td>
-<td>A new feature, command or add-on behaviour.</td>
+<td>A new feature, command or add-on behavior.</td>
 </tr>
 <tr>
 <td><code>fix</code></td>
@@ -214,7 +222,8 @@
 </tbody>
 </table>
 </div>
-<p>The scope names the planned unit of work: a phase and plan such as <code>02-05</code>, a bare phase such as <code>02</code> for review follow-ups, or a quick-task id. Examples from the history: <code>fix(02): IN-07 read config.yaml through the ownership and size guard, never block on a FIFO</code> and <code>test(02-debug): clone counts a git killed by SIGINT/SIGTERM as interrupted</code>. Stage files by name rather than with <code>git add -A</code>, and commit each task separately.</p>
+<p>The project ships in phases, and each phase is split into numbered plans (see <a href="dev-workflow.html">Workflow</a>). The scope names that unit of work: a phase and plan such as <code>02-05</code>, a bare phase such as <code>02</code> for follow-ups, or a quick-task id such as <code>261122-2pi</code>.</p>
+<p>Examples from the history: <code>docs(02-14): picker keymap and the Ctrl-Z rule, English and Korean</code> and <code>test(02-debug): clone counts a git killed by SIGINT/SIGTERM as interrupted</code>. Stage files by name rather than with <code>git add -A</code>, and commit each task separately.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>

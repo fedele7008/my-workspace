@@ -49,32 +49,101 @@
 <div class="content">
 <main id="main">
 <h1>Contributing to my-workspace</h1>
-<p>my-workspace is a small command-line helper, written in Go, that moves your shell to the right place with one short command. A tiny core adds shell functions to bash, zsh and fish, and separate add-on programs do the real work. This page is the entry point for contributors. The user documentation is a static site in English and Korean: open <a href="../index.html">docs/site/index.html</a> straight from disk in a browser, and pick a language.</p>
+<p>my-workspace is a small Go program that takes your shell to the right place, such as the right repository checkout, with one short command. A tiny <a href="glossary.html#core">core</a> adds <a href="glossary.html#shell-function">shell functions</a> to bash, zsh and fish, and separate <a href="glossary.html#add-on">add-on</a> programs do the real work.</p>
+<p>This page is the front door for contributors. It covers what you need, the commands you will run most, the rules the code keeps and where to read next. It assumes you know Go, but nothing about this project.</p>
+<p>The user documentation is a static site in English and Korean. Open <a href="../index.html">docs/site/index.html</a> (English) or <a href="../index.ko.html">docs/site/index.ko.html</a> (Korean) straight from disk in a browser.</p>
 <h2 id="prerequisites"><a class="anchor" href="#prerequisites">Prerequisites</a></h2>
+<p>You need Go to build the programs and Docker to run the shell tests away from your own shell.</p>
 <ul>
 <li>Go 1.26 or newer (<code>go.mod</code> declares <code>go 1.26.0</code>).</li>
-<li>Docker, for the shell and end-to-end tests. They run only inside the test containers, never against your real shell.</li>
-<li>On an arm64 machine, such as Docker Desktop on Apple silicon, amd64 emulation enabled if you want <code>make test-docker-amd64</code>.</li>
+<li>Docker, for the shell and end-to-end tests. They run only inside test containers, never against your real shell.</li>
+<li>On an arm64 machine, such as Docker Desktop on Apple silicon, amd64 emulation turned on if you want <code>make test-docker-amd64</code>.</li>
 <li><code>git</code>. The repo add-on and its tests call it.</li>
 </ul>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#prerequisites">Prerequisites</a></li>
+<li><a href="#everyday-commands">Everyday commands</a></li>
+<li><a href="#ground-rules">Ground rules</a></li>
+<li><a href="#developer-guide">Developer guide</a></li>
+<li><a href="#documentation">Documentation</a></li>
+<li><a href="#other-make-targets">Other make targets</a></li>
+</ul>
+</nav>
 <h2 id="everyday-commands"><a class="anchor" href="#everyday-commands">Everyday commands</a></h2>
+<p>The shell tests run in lanes. A lane is a Docker image with pinned versions of bash, zsh and fish, so every test sees exactly the shells it was written for. These five commands cover most days:</p>
 <div class="table-wrap">
 <table>
 <thead>
 <tr>
 <th>Command</th>
-<th>What it does</th>
+<th>What it is for</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>make test</code></td>
-<td>Runs <code>go test ./...</code> on the host. Host-safe: the shell tests detect that they are not in a lane and skip.</td>
+<td>Runs <code>go test ./...</code> on the host. Safe on any machine: the shell tests notice they are not in a lane and skip.</td>
 </tr>
 <tr>
 <td><code>make test-docker</code></td>
-<td>Builds each lane image (<code>min</code>, <code>fish31</code>, <code>latest</code>) and runs the shell tests in a hardened, non-root container. Every lane runs even after one fails, a per-lane summary is printed, and the exit status is 1 if any lane failed.</td>
+<td>Builds each lane image (<code>min</code>, <code>fish31</code>, <code>latest</code>) and runs the shell tests in a locked-down, non-root container. Every lane runs even after one fails, and the exit status is 1 if any lane failed.</td>
 </tr>
+<tr>
+<td><code>make sandbox</code></td>
+<td>Opens a shell in a throwaway Linux container that holds only this repository's source, so you can build, install and try my-workspace by hand.</td>
+</tr>
+<tr>
+<td><code>make docker-clean</code></td>
+<td>Removes every container, image and builder this project left in Docker, and nothing else.</td>
+</tr>
+<tr>
+<td><code>sh docs/check-docs.sh</code></td>
+<td>Checks the documentation. Run it after every docs change; it prints <code>docs check: OK</code> when all is well.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The <a href="dev-testing.html">testing guide</a> explains all of this in detail. It also shows <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">how to try the tool in the sandbox</a> and <a href="dev-testing.html#keeping-docker-tidy">how to keep Docker tidy</a>. Less frequent targets are listed under <a href="#other-make-targets">Other make targets</a> at the end of this page.</p>
+<h2 id="ground-rules"><a class="anchor" href="#ground-rules">Ground rules</a></h2>
+<p>These rules protect the user's shell and keep the code consistent. Reviews check them first.</p>
+<ul>
+<li>Shell and end-to-end tests run only inside the Docker lanes. Never point a test at your real <a href="glossary.html#rc-file">rc files</a>, kubeconfig or repositories.</li>
+<li>Add-ons never emit shell code. They return typed <a href="glossary.html#directive">directives</a>, and the core renders them with one audited quoting implementation (<code>internal/dialect</code>).</li>
+<li>stdout is reserved for data that a caller captures or evals, such as the init script and JSON answers. Messages for people go to stderr.</li>
+<li>Any string from a file or a remote has its control characters stripped before it goes into a message.</li>
+<li>Directories come only from <code>internal/paths</code>. Do not use <code>os/user</code> or <code>os.UserConfigDir</code>: they behave differently for LDAP users and on macOS.</li>
+<li>YAML goes only through <code>internal/yamlio</code>. Writes to user files are atomic or locked (<code>internal/fsutil</code>).</li>
+<li>Makefile recipes are POSIX <code>sh</code> with portable tool flags, because the usual development host is macOS.</li>
+<li>Keep the shell safe: a problem at shell start must become a warning, never a broken shell.</li>
+</ul>
+<h2 id="developer-guide"><a class="anchor" href="#developer-guide">Developer guide</a></h2>
+<p>Read the architecture page first; the others make more sense after it.</p>
+<ul>
+<li><a href="dev-architecture.html">Architecture</a>: the parts of the program, what happens at shell start and on each command, and the <a href="glossary.html#picker">picker</a>.</li>
+<li><a href="dev-packages.html">Package map</a>: every package and what it is for.</li>
+<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a>: the core's side of the contract with add-ons, the compatibility policy and SDK maintenance.</li>
+<li><a href="dev-testing.html">Testing</a>: the test layers, the Docker lanes and how to add a test.</li>
+<li><a href="dev-conventions.html">Conventions</a>: the stack, the output rules and the commit style.</li>
+<li><a href="dev-workflow.html">Workflow</a>: how work is planned and verified, and how the docs are refreshed.</li>
+</ul>
+<h2 id="documentation"><a class="anchor" href="#documentation">Documentation</a></h2>
+<p>Every docs change lands in both languages, and the Markdown files are the source. The static site under <code>docs/site/</code> has one folder per language, <code>docs/site/en/</code> and <code>docs/site/ko/</code>, and publishes this developer guide as its Contributing section.</p>
+<p>Edit <code>CONTRIBUTING.md</code> or <code>docs/dev/NAME.md</code> first. Then mirror the change into <code>docs/site/en/contributing.html</code> or <code>docs/site/en/dev-NAME.html</code>, with identical headings in the same order. The Korean twins, <code>CONTRIBUTING.ko.md</code> and the files in <code>docs/dev/ko/</code>, change in the same commit. Always finish with:</p>
+<pre><code>sh docs/check-docs.sh</code></pre>
+<p>It checks links, the shared menu, heading parity between each Markdown file and its page, and <code>MW_</code> names against the code. It also checks that the site loads nothing from the network. The <a href="dev-workflow.html#what-the-docs-check-enforces">workflow guide</a> lists every check.</p>
+<h2 id="other-make-targets"><a class="anchor" href="#other-make-targets">Other make targets</a></h2>
+<p>You need these less often. Each one is described in full in the testing guide.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
 <tr>
 <td><code>make test-docker LANES=latest</code></td>
 <td>Runs a subset of lanes. An unknown lane fails before anything is built.</td>
@@ -89,53 +158,12 @@
 </tr>
 <tr>
 <td><code>make gen-shell-names</code></td>
-<td>Regenerates the committed builtin and reserved-word lists from the real shells in every lane. Commit the result.</td>
-</tr>
-<tr>
-<td><code>make sandbox</code></td>
-<td>Opens a shell in a throwaway Linux container that holds only this repository's source, so you can build, install and try my-workspace by hand.</td>
-</tr>
-<tr>
-<td><code>make docker-clean</code></td>
-<td>Removes every container, image and builder this project left in Docker, and nothing else.</td>
+<td>Regenerates the committed lists of shell builtins and reserved words from the real shells in every lane. Commit the result.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code>DOCKER</code>, <code>IMAGE</code> and <code>DOCKER_PLATFORM</code> are also Makefile variables. The <a href="dev-testing.html">testing guide</a> explains all of this in detail, including <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">how to try the tool in the sandbox</a> and <a href="dev-testing.html#keeping-docker-tidy">how to keep Docker tidy</a>.</p>
-<nav class="toc" aria-label="On this page">
-<p>On this page</p>
-<ul>
-<li><a href="#prerequisites">Prerequisites</a></li>
-<li><a href="#everyday-commands">Everyday commands</a></li>
-<li><a href="#ground-rules">Ground rules</a></li>
-<li><a href="#developer-guide">Developer guide</a></li>
-<li><a href="#documentation">Documentation</a></li>
-</ul>
-</nav>
-<h2 id="ground-rules"><a class="anchor" href="#ground-rules">Ground rules</a></h2>
-<ul>
-<li>Shell and end-to-end tests run only inside the Docker lanes. Never point a test at your real rc files, kubeconfig or repositories.</li>
-<li>Add-ons never emit shell code. They return typed directives and the core renders them with one audited quoting implementation (<code>internal/dialect</code>).</li>
-<li>stdout is reserved for data that a caller captures or evals (the init script, JSON answers). Messages for humans go to stderr. Every string interpolated into a message from a file or a remote is stripped of control characters.</li>
-<li>Directories come only from <code>internal/paths</code>. Do not use <code>os/user</code> or <code>os.UserConfigDir</code>: they behave differently under LDAP users and on macOS.</li>
-<li>YAML goes only through <code>internal/yamlio</code>. Writes to user files are atomic or locked (<code>internal/fsutil</code>).</li>
-<li>Makefile recipes are POSIX <code>sh</code> with portable tool flags, because the usual development host is macOS.</li>
-<li>Keep the shell safe: a problem at shell start must degrade to a warning, never break the user's shell.</li>
-</ul>
-<h2 id="developer-guide"><a class="anchor" href="#developer-guide">Developer guide</a></h2>
-<ul>
-<li><a href="dev-architecture.html">Architecture</a>: components, the shell start path, the command path, queries and the picker.</li>
-<li><a href="dev-packages.html">Package map</a>: every package and what it is for.</li>
-<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a>: the core side of the protocol, compatibility policy and SDK maintenance.</li>
-<li><a href="dev-testing.html">Testing</a>: the test layers, Docker lanes and how to add a test.</li>
-<li><a href="dev-conventions.html">Conventions</a>: the stack, output rules and commit style.</li>
-<li><a href="dev-workflow.html">Workflow</a>: how work is planned and verified, and how the docs are refreshed.</li>
-</ul>
-<h2 id="documentation"><a class="anchor" href="#documentation">Documentation</a></h2>
-<p>The static site under <code>docs/site/</code> has one folder per language, <code>docs/site/en/</code> and <code>docs/site/ko/</code>. The same developer guide is published as its Contributing section. The Markdown files are the source of truth: edit <code>CONTRIBUTING.md</code> or <code>docs/dev/NAME.md</code> first, then mirror the change into <code>docs/site/en/contributing.html</code> or <code>docs/site/en/dev-NAME.html</code> with identical headings in the same order. Every docs change lands in both languages, so the Korean twins <code>CONTRIBUTING.ko.md</code> and <code>docs/dev/ko/</code> change with it. Always finish with:</p>
-<pre><code>sh docs/check-docs.sh</code></pre>
-<p>It checks links, the shared menu, heading parity between each Markdown file and its page, <code>MW_</code> names against the code, and that the site loads nothing from the network.</p>
+<p><code>DOCKER</code>, <code>IMAGE</code> and <code>DOCKER_PLATFORM</code> are Makefile variables too; the testing guide lists them all.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>

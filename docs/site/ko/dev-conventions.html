@@ -49,9 +49,9 @@
 <div class="content">
 <main id="main">
 <h1>코딩 규칙</h1>
-<p>코드가 이미 따르고 있는 규칙입니다. 새 코드가 기존 코드와 같은 모습이 되도록 적어 두었습니다. 테스트가 강제하는 규칙에는 그 테스트의 이름을 적었습니다.</p>
-<h2 id="language-and-dependencies"><a class="anchor" href="#language-and-dependencies">언어와 의존성</a></h2>
-<p>Go를 쓰며 최소 버전은 Go 1.26입니다(<code>go.mod</code>의 <code>go 1.26.0</code>). 대상 플랫폼은 Linux뿐이고 바이너리는 정적입니다(<code>CGO_ENABLED=0</code>).</p>
+<p>코드가 이미 따르고 있는 규칙이에요. 새 코드가 기존 코드와 같은 모습이 되도록 정리해 두었어요. Go는 안다고 가정하고, 이 프로젝트에만 해당하는 내용만 다뤄요.</p>
+<p>테스트가 강제하는 규칙에는 그 테스트 이름을 적어 두었어요. 그래서 무엇이 실패할지 미리 알 수 있어요.</p>
+<p>두 섹션만 읽는다면 출력과 셸 코드를 읽으세요. 사용자의 터미널과 셸을 지키는 규칙이 거기 있어요.</p>
 <nav class="toc" aria-label="이 페이지의 내용">
 <p>이 페이지의 내용</p>
 <ul>
@@ -64,6 +64,8 @@
 <li><a href="#commit-messages">커밋 메시지</a></li>
 </ul>
 </nav>
+<h2 id="language-and-dependencies"><a class="anchor" href="#language-and-dependencies">언어와 의존성</a></h2>
+<p>Go를 쓰고, 최소 버전은 Go 1.26이에요(<code>go.mod</code>의 <code>go 1.26.0</code>). 대상 플랫폼은 Linux뿐이고, 바이너리는 정적으로 빌드해요(<code>CGO_ENABLED=0</code>). 의존성마다 맡은 일이 하나씩 있어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -75,36 +77,37 @@
 <tbody>
 <tr>
 <td><code>github.com/spf13/cobra</code>와 <code>pflag</code></td>
-<td>코어의 명령 트리, 그리고 repo 애드온의 플래그 파싱.</td>
+<td><a href="glossary.html#core">코어(core)</a>의 명령 트리, 그리고 repo <a href="glossary.html#add-on">애드온(add-on)</a>의 플래그 파싱</td>
 </tr>
 <tr>
 <td><code>go.yaml.in/yaml/v3</code></td>
-<td>모든 사용자 파일의 YAML. 반드시 <code>internal/yamlio</code>를 거칩니다.</td>
+<td>모든 사용자 파일의 YAML. 반드시 <code>internal/yamlio</code>를 거쳐요.</td>
 </tr>
 <tr>
 <td><code>charm.land/bubbletea/v2</code>, <code>bubbles/v2</code>, <code>lipgloss/v2</code>, <code>huh/v2</code></td>
-<td>피커(Bubble Tea)와 repo 애드온의 폼(huh). v2 import 경로만 쓰세요.</td>
+<td><a href="glossary.html#picker">피커(picker)</a>(Bubble Tea)와 repo 애드온의 폼(huh). v2 import 경로만 써요.</td>
 </tr>
 <tr>
 <td><code>github.com/sahilm/fuzzy</code></td>
-<td>퍼지 매칭. 반드시 <code>internal/matcher</code>를 거칩니다.</td>
+<td><a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>. 반드시 <code>internal/matcher</code>를 거쳐요.</td>
 </tr>
 <tr>
 <td><code>github.com/gofrs/flock</code></td>
-<td><code>fsutil.UpdateFile</code> 뒤에 있는 권고(advisory) 잠금.</td>
+<td><code>fsutil.UpdateFile</code> 뒤에 있는 권고(advisory) 잠금</td>
 </tr>
 <tr>
 <td><code>github.com/charmbracelet/colorprofile</code>, <code>x/ansi</code></td>
-<td>피커를 위한 색상 프로필 감지와 문자 폭을 고려한 자르기.</td>
+<td>터미널이 지원하는 색 수 감지, 그리고 피커를 위한 문자 폭 기준 자르기</td>
 </tr>
 <tr>
 <td><code>github.com/creack/pty</code>, <code>github.com/rogpeppe/go-internal</code></td>
-<td>pty 하네스와 <code>testscript</code>. 테스트에서만 씁니다.</td>
+<td>대화형 테스트용 의사 터미널과 <code>testscript</code>. 테스트에서만 써요.</td>
 </tr>
 </tbody>
 </table>
 </div>
 <h2 id="what-not-to-use"><a class="anchor" href="#what-not-to-use">쓰지 말아야 할 것</a></h2>
+<p>모두 검토한 끝에 쓰지 않기로 한 것들이에요. 오른쪽 열에 대신 쓸 것과 그 이유를 적었어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -116,72 +119,77 @@
 <tbody>
 <tr>
 <td><code>gopkg.in/yaml.v3</code>, <code>yaml.v2</code> 또는 다른 YAML 라이브러리</td>
-<td><code>internal/yamlio</code>. 다른 곳이 YAML 모듈을 import하면 <code>cmd/my-workspace-example/boundary_test.go</code>가 실패합니다.</td>
+<td><code>internal/yamlio</code>. 다른 곳에서 YAML 모듈을 import하면 <code>cmd/my-workspace-example/boundary_test.go</code>가 실패해요.</td>
 </tr>
 <tr>
 <td><code>os/user</code>, <code>os.UserConfigDir</code></td>
-<td><code>internal/paths</code>와 <code>$HOME</code>. 앞의 것은 정적 빌드에서 LDAP 사용자를 놓치고, 뒤의 것은 macOS에서 동작이 다릅니다.</td>
+<td><code>internal/paths</code>와 <code>$HOME</code>. 앞의 것은 정적 빌드에서 LDAP 사용자를 놓치고, 뒤의 것은 macOS에서 동작이 달라요.</td>
 </tr>
 <tr>
 <td><code>spf13/viper</code></td>
-<td><code>internal/config</code>의 로더. 엄격한 키와 정확한 줄 번호를 유지합니다.</td>
+<td><code>internal/config</code>의 로더. 엄격한 키 검사와 정확한 줄 번호를 지켜 줘요.</td>
 </tr>
 <tr>
 <td><code>go-git</code></td>
-<td>사용자의 실제 <code>git</code>을 <code>os/exec</code>로 호출(인자 배열만 쓰고 셸은 거치지 않으며, URL 앞에 <code>--</code>).</td>
+<td>사용자의 실제 <code>git</code>을 <code>os/exec</code>로 호출(인자 배열만 쓰고 셸은 거치지 않으며, URL 앞에 <code>--</code>)</td>
 </tr>
 <tr>
 <td>플러그인 RPC 프레임워크</td>
-<td>JSON과 타입이 있는 디렉티브를 쓰는 평범한 실행 파일.</td>
+<td>JSON과 타입 있는 <a href="glossary.html#directive">디렉티브(directive)</a>를 쓰는 평범한 실행 파일</td>
 </tr>
 <tr>
 <td>fish 출력에 쓰는 POSIX 전용 셸 이스케이프 도우미</td>
-<td><code>dialect.QuoteFish</code>. fish의 작은따옴표는 규칙이 다릅니다.</td>
+<td><code>dialect.QuoteFish</code>. fish의 작은따옴표는 규칙이 달라요.</td>
 </tr>
 <tr>
 <td>셸 코드를 출력하는 애드온</td>
-<td>코어가 렌더링하는 타입 있는 디렉티브.</td>
+<td>코어가 렌더링하는 타입 있는 디렉티브</td>
 </tr>
 <tr>
 <td>퍼지 피커로 쓰는 <code>huh</code> <code>Select</code></td>
-<td>코어의 피커. <code>huh</code>의 필터는 부분 문자열 일치뿐이므로 폼에만 쓰세요.</td>
+<td>코어의 피커. <code>huh</code>의 필터는 부분 문자열 일치뿐이라 폼에만 써요.</td>
 </tr>
 <tr>
 <td>유지보수가 끊긴 프롬프트 라이브러리</td>
-<td><code>huh</code> v2 또는 표준 라이브러리.</td>
+<td><code>huh</code> v2 또는 표준 라이브러리</td>
 </tr>
 </tbody>
 </table>
 </div>
 <h2 id="output"><a class="anchor" href="#output">출력</a></h2>
+<p><a href="glossary.html#shell-function">셸 함수(shell function)</a>는 stdout을 캡처하는 일이 많아서, 엉뚱한 줄 하나가 사용자의 셸을 망가뜨릴 수 있어요. 아래 규칙은 데이터와 메시지를 확실히 나눠요.</p>
 <ul>
-<li>stdout은 호출자가 캡처하는 데이터를 위한 것입니다. init 스크립트, JSON 응답, 파이프로 넘기려는 목록이 그렇습니다. 그 밖의 모든 것은 경고, 진행 상황, 피커의 평문 목록을 포함해 stderr로 보냅니다.</li>
-<li>경고는 한 줄이며 <code>my-workspace: SOURCE[ line N]: PATH: MESSAGE</code> 형식이고 <code>internal/diag</code>로 만듭니다. 키 경로와 줄 번호를 알려 주되 설정 값은 절대 그대로 출력하지 않습니다.</li>
-<li>파일, 원격, 애드온에서 온 텍스트를 터미널에 출력할 때는 먼저 <code>matcher.Sanitize</code>를 거칩니다. repo 애드온에서는 소스에 고정되지 않은 값을 끼워 넣는 메시지에 <code>fmt.Fprintf</code> 대신 <code>App.errf</code>를 쓰세요. 이 함수는 모든 문자열과 오류 인자를 정제합니다.</li>
-<li>원격 URL 속 자격 증명은 원격을 보여 주거나 다른 애드온에 보내는 모든 곳에서 <code>RedactURL</code>로 가립니다.</li>
-<li>종료 코드에는 의미가 있습니다. 0은 성공, 1은 실패, 2는 사용법 오류, 75는 터미널 없음, 130은 취소이고, 코어의 <code>run</code> 코드는 65, 70, 78, 127입니다. 2에 새로운 의미를 얹지 마세요.</li>
+<li>stdout은 호출자가 캡처하는 데이터 전용이에요. init 스크립트, JSON 응답, 파이프로 넘길 목록이 여기에 해당해요. 경고, 진행 상황, 피커의 평문 목록을 비롯한 나머지는 모두 stderr로 보내요.</li>
+<li>경고는 <code>my-workspace: SOURCE[ line N]: PATH: MESSAGE</code> 형식의 한 줄이고, <code>internal/diag</code>로 만들어요. 키 경로와 줄 번호는 알려 주지만 설정 값은 절대 그대로 출력하지 않아요.</li>
+<li>파일, 원격, 애드온에서 온 텍스트는 터미널에 닿기 전에 <code>matcher.Sanitize</code>를 거쳐요. repo 애드온에서 소스에 고정되지 않은 값을 끼워 넣는 메시지라면 <code>fmt.Fprintf</code> 대신 <code>App.errf</code>를 쓰세요. 이 함수는 모든 문자열과 오류 인자를 정제해 줘요.</li>
+<li>원격 URL 속 자격 증명은 원격을 보여 주거나 다른 애드온에 보내는 모든 곳에서 <code>RedactURL</code>로 가려요.</li>
+<li>종료 코드에는 의미가 있어요. 0은 성공, 1은 실패, 2는 사용법 오류, 75는 터미널 없음, 130은 취소이고, 코어의 <code>run</code> 코드는 65, 70, 78, 127이에요. 2에 새로운 의미를 얹지 마세요.</li>
 </ul>
 <h2 id="files-and-paths"><a class="anchor" href="#files-and-paths">파일과 경로</a></h2>
+<p>사용자 파일은 dotfiles 체크아웃 안에 있을 수도 있고, 터미널 두 개에서 동시에 쓰일 수도 있어요. 그래서 모든 읽기와 쓰기는 가드를 거쳐요.</p>
 <ul>
-<li>디렉터리는 오직 <code>internal/paths</code>에서, 주입된 환경 조회 함수로 결정합니다. 테스트는 프로세스 환경을 건드리지 않고 자기 조회 함수를 넘깁니다.</li>
-<li>파일은 <code>fsutil.WriteFileAtomic</code>으로 원자적으로 쓰거나, 잠금을 걸고 <code>fsutil.UpdateFile</code>로 제자리에서 수정합니다. 후자는 심볼릭 링크를 따라가므로 dotfiles 체크아웃에 둔 파일은 그 실제 위치에 써집니다. YAML은 노드 트리(<code>internal/yamlio</code>)로 편집해서 주석과 값의 표기가 살아남게 하세요.</li>
-<li>사용자 디렉터리에서 읽는 파일은 가드를 거칩니다. <code>fsutil.ReadResolved</code> 또는 <code>ReadOwnedRegular</code>(사용자 소유의 일반 파일, 크기 상한)를 써서, FIFO나 거대한 파일 때문에 셸 시작이 멈추지 않게 합니다.</li>
-<li>캐시 파일은 다시 만들 수 있으며 캐시 디렉터리에 둡니다. 사용자가 이사하면 잃게 될 것은 설정 디렉터리에 둡니다.</li>
+<li>디렉터리는 <code>internal/paths</code>에서만, 주입받은 환경 조회 함수로 정해요. 테스트는 프로세스 환경을 건드리지 않고 자기 조회 함수를 넘겨요.</li>
+<li>파일은 <code>fsutil.WriteFileAtomic</code>으로 원자적으로 쓰거나, 잠금을 걸고 <code>fsutil.UpdateFile</code>로 제자리에서 고쳐요. <code>UpdateFile</code>은 심볼릭 링크를 따라가므로, dotfiles 체크아웃에 둔 파일은 실제 위치에 써져요.</li>
+<li>YAML은 노드 트리(<code>internal/yamlio</code>)로 편집해서 주석과 값의 표기가 그대로 남게 하세요.</li>
+<li>사용자 디렉터리의 파일은 <code>fsutil.ReadResolved</code>나 <code>ReadOwnedRegular</code>로 읽어요. 사용자 소유의 일반 파일이면서 크기 상한 안인 경우에만 받아들여서, FIFO나 거대한 파일 때문에 셸 시작이 멈추는 일이 없어요.</li>
+<li>캐시 파일은 다시 만들 수 있는 것이고 캐시 디렉터리에 둬요. 다른 머신으로 옮길 때 잃으면 안 되는 것은 설정 디렉터리에 둬요.</li>
 </ul>
 <h2 id="shell-code"><a class="anchor" href="#shell-code">셸 코드</a></h2>
+<p>생성된 셸 코드는 사용자의 대화형 셸 안에서 실행돼요. 그래서 여기서 생긴 인용 버그는 곧 보안 버그예요.</p>
 <ul>
-<li>셸 텍스트는 <code>internal/dialect</code>와 <code>internal/directive</code>에서만 만듭니다. 이름과 값은 dialect의 인용을 거쳐서만 셸에 닿고, 함수 이름은 코드에 끼워 넣기 직전에 다시 검증합니다.</li>
-<li>셸 시작 때 실행되는 모든 것은 설정과 캐시된 매니페스트만으로 정해지는 빠른 순수 함수여야 하고, 셸을 망가뜨리는 대신 경고로 낮춰서 처리해야 합니다.</li>
-<li>템플릿의 bash와 zsh 코드는 별칭이 가로채지 못하도록 <code>\builtin</code>과 <code>\command</code>를 씁니다. 생성된 코드가 그냥 호출하는 단어는 <code>dialect.templateWords</code>에 나열되어 있고, 이 목록이 템플릿에서 벗어나지 않음을 테스트가 확인합니다.</li>
+<li>셸 텍스트는 <code>internal/dialect</code>와 <code>internal/directive</code>에서만 만들어요. 이름과 값은 dialect의 인용을 거쳐야만 셸에 닿고, 함수 이름은 코드에 끼워 넣기 직전에 한 번 더 검증해요.</li>
+<li>셸이 시작될 때 실행되는 코드는 설정과 캐시된 <a href="glossary.html#manifest">매니페스트(manifest)</a>만으로 결과가 정해지는 빠른 순수 함수여야 해요. 문제가 생기면 셸을 망가뜨리지 말고 경고로 끝내야 해요.</li>
+<li>템플릿의 bash와 zsh 코드는 <code>\builtin</code>과 <code>\command</code>를 써서 <code>alias</code>가 가로채지 못하게 해요. 생성된 코드가 그냥 호출하는 단어는 <code>dialect.templateWords</code>에 나열되어 있고, 이 목록이 템플릿과 어긋나지 않는지 테스트가 확인해요.</li>
 </ul>
 <h2 id="platform-and-build"><a class="anchor" href="#platform-and-build">플랫폼과 빌드</a></h2>
+<p>바이너리는 Linux만 대상으로 하지만, 보통의 개발 호스트는 macOS예요. 아래 규칙은 양쪽 모두에서 문제없이 돌게 해 줘요.</p>
 <ul>
-<li>플랫폼별 코드는 빌드 태그로 감쌉니다(애드온 러너는 <code>//go:build unix</code>).</li>
-<li>Makefile 레시피는 POSIX <code>sh</code>이고 이식성 있는 도구 옵션만 씁니다. 보통의 개발 호스트는 macOS이며, 그 <code>sed</code>와 <code>awk</code>는 GNU와 다릅니다. 중요한 텍스트 처리는 Go에서 합니다.</li>
+<li>플랫폼별 코드는 빌드 태그로 감싸요(애드온 러너는 <code>//go:build unix</code>).</li>
+<li>macOS의 <code>sed</code>와 <code>awk</code>는 GNU와 달라서, Makefile 레시피는 POSIX <code>sh</code>로 쓰고 이식성 있는 도구 옵션만 써요. 중요한 텍스트 처리는 Go에서 해요.</li>
 <li>커밋하기 전에 <code>go vet ./...</code>와 테스트를 실행하세요.</li>
 </ul>
 <h2 id="commit-messages"><a class="anchor" href="#commit-messages">커밋 메시지</a></h2>
-<p>메시지는 <code>type(scope): summary</code> 형식이고 명령형으로 쓰며, 필요하면 짧은 항목으로 본문을 붙입니다.</p>
+<p>나중에 코드를 읽는 사람은 히스토리에서 변경 이유를 찾아요. 그래서 커밋 하나는 한 가지 일만 하고, 무엇을 했는지 밝혀요. 메시지는 <code>type(scope): summary</code> 형식이고 명령형으로 쓰며, 필요하면 짧은 항목으로 본문을 붙여요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -193,28 +201,29 @@
 <tbody>
 <tr>
 <td><code>feat</code></td>
-<td>새 기능, 명령, 애드온 동작.</td>
+<td>새 기능, 명령, 애드온 동작</td>
 </tr>
 <tr>
 <td><code>fix</code></td>
-<td>버그 수정 또는 리뷰에서 나온 지적.</td>
+<td>버그 수정이나 리뷰에서 나온 지적 반영</td>
 </tr>
 <tr>
 <td><code>test</code></td>
-<td>테스트만.</td>
+<td>테스트만</td>
 </tr>
 <tr>
 <td><code>docs</code></td>
-<td>문서만.</td>
+<td>문서만</td>
 </tr>
 <tr>
 <td><code>refactor</code>, <code>perf</code>, <code>style</code>, <code>chore</code></td>
-<td>이름 그대로입니다.</td>
+<td>이름 그대로</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>scope에는 계획된 작업 단위를 적습니다. <code>02-05</code>처럼 phase와 plan, 리뷰 후속 작업이면 <code>02</code>처럼 phase만, 또는 quick 작업 id입니다. 히스토리의 예는 <code>fix(02): IN-07 read config.yaml through the ownership and size guard, never block on a FIFO</code>와 <code>test(02-debug): clone counts a git killed by SIGINT/SIGTERM as interrupted</code>입니다. 파일은 <code>git add -A</code> 대신 이름으로 스테이징하고, 작업마다 따로 커밋하세요.</p>
+<p>이 프로젝트는 phase 단위로 제공되고, phase마다 번호가 붙은 plan으로 나뉘어요(<a href="dev-workflow.html">작업 방식</a> 참고). scope에는 그 작업 단위를 적어요. <code>02-05</code>처럼 phase와 plan을 쓰거나, 후속 작업이면 <code>02</code>처럼 phase만 쓰거나, <code>261122-2pi</code> 같은 quick 작업 id를 써요.</p>
+<p>히스토리에 있는 예로는 <code>docs(02-14): picker keymap and the Ctrl-Z rule, English and Korean</code>과 <code>test(02-debug): clone counts a git killed by SIGINT/SIGTERM as interrupted</code>가 있어요. 파일은 <code>git add -A</code> 대신 이름으로 스테이징하고, 작업마다 따로 커밋하세요.</p>
 </main>
 <footer class="site-footer">
 <p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
