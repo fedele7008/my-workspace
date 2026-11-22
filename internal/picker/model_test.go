@@ -23,6 +23,7 @@ var (
 	keyCtrlP = tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
 	keyCtrlJ = tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl}
 	keyCtrlK = tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
+	keyCtrlZ = tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl}
 )
 
 var header = []string{"alias", "project", "version", "ref", "path"}
@@ -189,12 +190,12 @@ func TestKeys(t *testing.T) {
 	if !strings.Contains(cursorRow(t, m), "p710") {
 		t.Fatalf("cursor starts on %q, want the first row", cursorRow(t, m))
 	}
-	for _, down := range []tea.KeyPressMsg{keyDown, keyCtrlN, keyCtrlJ} {
+	for _, down := range []tea.KeyPressMsg{keyDown, keyCtrlN} {
 		if got := chosen(t, send(t, m, down)); got != "p72" {
 			t.Errorf("%s then Enter chose %q, want p72", down.String(), got)
 		}
 	}
-	for _, up := range []tea.KeyPressMsg{keyUp, keyCtrlP, keyCtrlK} {
+	for _, up := range []tea.KeyPressMsg{keyUp, keyCtrlP} {
 		if got := chosen(t, send(t, m, keyDown, keyDown, up)); got != "p72" {
 			t.Errorf("down down %s then Enter chose %q, want p72", up.String(), got)
 		}
@@ -203,15 +204,60 @@ func TestKeys(t *testing.T) {
 	if got := chosen(t, send(t, m, keyUp, keyCtrlP)); got != "p710" {
 		t.Errorf("up past the top chose %q, want p710", got)
 	}
-	if got := chosen(t, send(t, m, keyDown, keyDown, keyDown, keyCtrlN, keyCtrlJ)); got != "old" {
+	if got := chosen(t, send(t, m, keyDown, keyDown, keyDown, keyCtrlN, keyCtrlN)); got != "old" {
 		t.Errorf("down past the bottom chose %q, want old", got)
 	}
-	// Ctrl-K moves; it never edits the query.
-	m2 := send(t, m, typed("p")...)
-	m2 = send(t, m2, keyCtrlK, keyCtrlJ)
-	if got := prompt(m2); got != "> p" {
-		t.Errorf("prompt after ctrl+k, ctrl+j = %q, want %q", got, "> p")
+
+	// Ctrl-J selects like Enter (an Enter typed on a cooked terminal arrives as LF).
+	j := send(t, m, keyCtrlN, keyCtrlJ)
+	if id, cancelled := j.Result(); id != "p72" || cancelled {
+		t.Errorf("ctrl+n, ctrl+j: Result = (%q, %v), want (p72, false)", id, cancelled)
 	}
+	empty := send(t, m, typed("zzzz")...)
+	for _, sel := range []tea.KeyPressMsg{keyEnter, keyCtrlJ} {
+		e := send(t, empty, sel)
+		if id, cancelled := e.Result(); id != "" || cancelled || e.done {
+			t.Errorf("%s with no rows shown: Result = (%q, %v), done %v, want the picker open", sel.String(), id, cancelled, e.done)
+		}
+	}
+
+	// Ctrl-K is unbound: no move, no edit of the filter.
+	k := send(t, m, typed("p")...)
+	k = send(t, k, keyCtrlN)
+	before := cursorRow(t, k)
+	k = send(t, k, keyCtrlK)
+	if got := prompt(k); got != "> p" {
+		t.Errorf("prompt after ctrl+k = %q, want %q", got, "> p")
+	}
+	if got := cursorRow(t, k); got != before {
+		t.Errorf("cursor row after ctrl+k = %q, want unchanged %q", got, before)
+	}
+
+	// Ctrl-Z is ignored on purpose: a nil command, so neither tea.Suspend nor tea.Quit.
+	z := send(t, m, typed("p")...)
+	z = send(t, z, keyCtrlN)
+	before, promptBefore := cursorRow(t, z), prompt(z)
+	next, cmd := z.Update(keyCtrlZ)
+	if cmd != nil {
+		t.Errorf("ctrl+z returned a command, want nil (no suspend, no quit)")
+	}
+	zm, ok := next.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, want picker.Model", next)
+	}
+	if id, cancelled := zm.Result(); id != "" || cancelled {
+		t.Errorf("ctrl+z: Result = (%q, %v), want (\"\", false)", id, cancelled)
+	}
+	if prompt(zm) != promptBefore || cursorRow(t, zm) != before {
+		t.Errorf("ctrl+z changed the picker: prompt %q cursor %q, want %q %q", prompt(zm), cursorRow(t, zm), promptBefore, before)
+	}
+	if zm.View().Content == "" {
+		t.Errorf("View is empty after ctrl+z, want the picker still drawn")
+	}
+	if got := chosen(t, zm); got != "p72" {
+		t.Errorf("Enter after ctrl+z chose %q, want p72", got)
+	}
+
 	for _, cancel := range []tea.KeyPressMsg{keyEsc, keyCtrlC} {
 		c := send(t, m, cancel)
 		if id, cancelled := c.Result(); !cancelled || id != "" {

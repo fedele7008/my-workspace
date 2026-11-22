@@ -140,11 +140,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// key handles the D-14 keys. Ctrl-C arrives as a key, not SIGINT, because the
-// terminal is in raw mode; ctrl+j (LF) is distinct from enter (CR), as spiked.
+// key handles the D-14 keys (as amended): Enter and Ctrl-J select, Esc and
+// Ctrl-C cancel, Up/Ctrl-P and Down/Ctrl-N move, Backspace and printable text
+// edit the filter. Ctrl-C arrives as a key, not SIGINT, because the terminal is
+// in raw mode. Raw mode also tells LF from CR, but LF is what an Enter becomes
+// when it is typed while the terminal is still cooked with ICRNL (zsh's line
+// editor keeps ICRNL on at the prompt), so ctrl+j selects like Enter. Ctrl-K is
+// unbound: it falls through to the default branch, which drops Ctrl-modified
+// keys.
 func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "enter":
+	case "enter", "ctrl+j":
 		if len(m.shown) == 0 {
 			return m, nil
 		}
@@ -155,9 +161,17 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancelled = true
 		m.done = true
 		return m, tea.Quit
-	case "up", "ctrl+p", "ctrl+k":
+	case "ctrl+z":
+		// Ignored on purpose. Raw mode turns ISIG off, so Ctrl-Z arrives here as a
+		// key; returning tea.Suspend would stop core run, the add-on and the picker
+		// together (they share the shell job's process group), and the generated
+		// shell function cannot apply the jump after `fg` (bash and fish carry on
+		// with the function and delete its directive file, zsh runs the rest in a
+		// subshell). See docs/dev/architecture.md, "The picker".
+		return m, nil
+	case "up", "ctrl+p":
 		return m.move(-1), nil
-	case "down", "ctrl+n", "ctrl+j":
+	case "down", "ctrl+n":
 		return m.move(1), nil
 	case "backspace":
 		if m.query == "" {

@@ -370,7 +370,7 @@ func (s *Session) RunEnv(cmdline string, names ...string) Result {
 
 func (s *Session) run(cmdline string, names ...string) Result {
 	s.t.Helper()
-	return s.runWith(cmdline, nil, names...)
+	return s.runWith(cmdline, nil, "", names...)
 }
 
 // Key is one step of RunKeys: wait until WaitFor appears in the transcript, then
@@ -399,10 +399,32 @@ func (s *Session) RunKeys(cmdline string, keys ...Key) Result {
 			s.t.Fatalf("RunKeys: WaitFor %q occurs in the command line %q, so the pty echo would satisfy it", k.WaitFor, cmdline)
 		}
 	}
-	return s.runWith(cmdline, keys)
+	return s.runWith(cmdline, keys, "")
 }
 
-func (s *Session) runWith(cmdline string, keys []Key, names ...string) Result {
+// RunTypeAhead is Run for a command that reads the terminal, with keys typed
+// ahead: it writes the command line (with the usual rc/pwd/marker suffix and its
+// newline) and ahead in ONE write to the pty, the way a fast typist's burst
+// reaches the shell's line editor, then waits for the command to finish exactly
+// as Run does. The bytes after the newline stay in the terminal's input queue
+// while the line editor runs the command, and they were translated by the line
+// editor's terminal mode when they arrived (zsh keeps ICRNL on, so a CR becomes
+// LF), which is what a program started by the command then reads. Interactive
+// and Login sessions only.
+func (s *Session) RunTypeAhead(cmdline, ahead string) Result {
+	s.t.Helper()
+	if s.mode == NonInteractive {
+		s.t.Fatalf("RunTypeAhead needs a live shell: use an Interactive or Login session")
+	}
+	if ahead == "" {
+		s.t.Fatalf("RunTypeAhead: empty ahead; use Run")
+	}
+	return s.runWith(cmdline, nil, ahead)
+}
+
+// runWith runs cmdline; ahead, when not empty, is appended to the single write
+// of the command line (type-ahead in the same burst).
+func (s *Session) runWith(cmdline string, keys []Key, ahead string, names ...string) Result {
 	s.t.Helper()
 	s.step++
 	n := s.step
@@ -433,7 +455,7 @@ func (s *Session) runWith(cmdline string, keys []Key, names ...string) Result {
 		s.runOneShot(line, cmdline)
 	} else {
 		searchFrom := len(s.Transcript())
-		if _, err := io.WriteString(s.f, line+"\n"); err != nil {
+		if _, err := io.WriteString(s.f, line+"\n"+ahead); err != nil {
 			s.t.Fatalf("write to pty: %v", err)
 		}
 		for _, k := range keys {

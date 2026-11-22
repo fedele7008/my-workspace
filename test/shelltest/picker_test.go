@@ -153,28 +153,88 @@ func rankedDirs(query string) []string {
 // pickerShells are the shells the picker tests run in.
 var pickerShells = []Shell{Bash, Zsh, Fish}
 
-// TestRepoPickerAmbiguous (D-07, D-14): `rj prod` matches three profiles, so the
-// core picker opens with `prod` already typed; Ctrl-J (0x0A) moves the cursor
-// down and Enter (0x0D) confirms, so the shell lands in the second ranked row.
-// Had Ctrl-J acted as Enter, the first ranked row would have been chosen.
+// TestRepoPickerAmbiguous (D-07, D-14 as amended 2026-11-22): `rj prod` matches
+// three profiles, so the core picker opens with `prod` already typed. Down moves
+// with Ctrl-N and Up with Ctrl-P; Enter and Ctrl-J (0x0A) both select; Ctrl-K is
+// unbound; Ctrl-Z is ignored and the picker keeps reading keys. Each case has its
+// own home because a jump records recent use, which would reorder the ranking
+// rankedDirs assumes (never used).
 func TestRepoPickerAmbiguous(t *testing.T) {
+	cases := []struct {
+		name, send string
+		want       int // index into the ranked directories
+	}{
+		{"ctrl-n-enter", "\x0e\r", 1},
+		{"ctrl-p-up", "\x0e\x0e\x10\r", 1},
+		{"ctrl-j-selects", "\n", 0},
+		{"ctrl-k-unbound", "\x0e\x0b\r", 1},
+		{"ctrl-z-ignored", "\x1a\x0e\r", 1},
+	}
 	for _, sh := range pickerShells {
 		t.Run(string(sh), func(t *testing.T) {
-			RequireContainer(t)
-			h := NewHome(t)
-			seedAmbiguousHome(h)
-			ranked := rankedDirs("prod")
-			if len(ranked) != 3 {
-				t.Fatalf("matcher ranks %v for prod, want all three", ranked)
-			}
-			s := Start(t, h, sh, Interactive, StartOpts{})
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					RequireContainer(t)
+					h := NewHome(t)
+					seedAmbiguousHome(h)
+					ranked := rankedDirs("prod")
+					if len(ranked) != 3 {
+						t.Fatalf("matcher ranks %v for prod, want all three", ranked)
+					}
+					s := Start(t, h, sh, Interactive, StartOpts{})
 
-			r := s.RunKeys("rj prod", Key{WaitFor: "> prod", Send: "\n"}, Key{WaitFor: "3/3", Send: "\r"})
-			if r.RC != 0 {
-				t.Fatalf("rj prod rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+					r := s.RunKeys("rj prod", Key{WaitFor: "> prod", Send: c.send})
+					if r.RC != 0 {
+						t.Fatalf("rj prod rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+					}
+					if want := h.Path("work/" + ranked[c.want]); r.PWD != want {
+						t.Fatalf("PWD = %q, want ranked profile %d %q (ranking %v)\ntranscript:\n%s", r.PWD, c.want, want, ranked, s.Transcript())
+					}
+				})
 			}
-			if want := h.Path("work/" + ranked[1]); r.PWD != want {
-				t.Fatalf("PWD = %q, want the second ranked profile %q (ranking %v)\ntranscript:\n%s", r.PWD, want, ranked, s.Transcript())
+		})
+	}
+}
+
+// TestRepoPickerTypeAhead (UAT G-02-1): an Enter typed before the picker starts
+// used to move the cursor in zsh instead of selecting. "same-burst" writes the
+// command line and the Enter in one pty write: zsh's line editor keeps ICRNL on
+// and stores the Enter as LF (ctrl+j), bash and fish keep CR. "after-start"
+// writes the Enter while rj is starting, on the cooked terminal, so it reaches
+// the picker as LF in every shell (or as CR if the picker is already raw). Either
+// byte must select the first ranked row.
+func TestRepoPickerTypeAhead(t *testing.T) {
+	cases := []struct {
+		name string
+		run  func(s *Session) Result
+	}{
+		{"same-burst", func(s *Session) Result { return s.RunTypeAhead("rj prod", "\r") }},
+		{"after-start", func(s *Session) Result {
+			// The format keeps the literal READY out of the command line.
+			return s.RunKeys("printf 'RE%sDY\\n' A; rj prod", Key{WaitFor: "READY", Send: "\r"})
+		}},
+	}
+	for _, sh := range pickerShells {
+		t.Run(string(sh), func(t *testing.T) {
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					RequireContainer(t)
+					h := NewHome(t)
+					seedAmbiguousHome(h)
+					ranked := rankedDirs("prod")
+					if len(ranked) != 3 {
+						t.Fatalf("matcher ranks %v for prod, want all three", ranked)
+					}
+					s := Start(t, h, sh, Interactive, StartOpts{})
+
+					r := c.run(s)
+					if r.RC != 0 {
+						t.Fatalf("rj prod rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+					}
+					if want := h.Path("work/" + ranked[0]); r.PWD != want {
+						t.Fatalf("PWD = %q, want the first ranked profile %q (ranking %v)\ntranscript:\n%s", r.PWD, want, ranked, s.Transcript())
+					}
+				})
 			}
 		})
 	}
