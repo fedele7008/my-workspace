@@ -13,6 +13,7 @@ import (
 	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/initgen"
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
@@ -124,14 +125,15 @@ func listAddons(cmd *cobra.Command) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSTATE\tPATH\tSTATUS")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.name, r.state, r.path, r.status)
+		// path and status can carry add-on or cached text: no control bytes (IN-01).
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", matcher.Sanitize(r.name), r.state, matcher.Sanitize(r.path), matcher.Sanitize(r.status))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	for _, r := range rows {
 		if r.state != stateEnabled {
-			fmt.Fprintf(out, "enable with: addons.%s.enabled: true in %s\n", r.name, cfgPath)
+			fmt.Fprintf(out, "enable with: addons.%s.enabled: true in %s\n", matcher.Sanitize(r.name), cfgPath)
 		}
 	}
 	return nil

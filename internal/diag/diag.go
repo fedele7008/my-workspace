@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"my-workspace/internal/matcher"
 )
 
 // Warning is one init problem: where it came from, which entry it concerns and
@@ -35,9 +37,12 @@ func (w Warning) String() string {
 	return b.String()
 }
 
+// oneLine flattens line breaks and tabs to spaces, then drops every remaining
+// control character, so a config key or an add-on message cannot send an escape
+// sequence to the terminal at shell start (IN-01, T-02-13).
 func oneLine(s string) string {
-	s = strings.ReplaceAll(s, "\r", " ")
-	return strings.ReplaceAll(s, "\n", " ")
+	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
+	return matcher.Sanitize(s)
 }
 
 // Write prints each warning as one newline-terminated line, in a single Write

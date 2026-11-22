@@ -148,3 +148,30 @@ func TestAddonsRejectsArguments(t *testing.T) {
 		t.Fatalf("rc = %d, want 2", rc)
 	}
 }
+
+// IN-01: text an add-on supplies (its version in the manifest) reaches the
+// terminal through `addons`; escape sequences in it must not.
+func TestAddonsListingHasNoControlBytes(t *testing.T) {
+	isolateEnv(t)
+	addons := os.Getenv("MW_ADDON_DIR")
+	body := "#!/bin/sh\nif [ \"$1\" = __manifest ]; then\n" +
+		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"esc\",\"version\":\"2.5\\u001b]0;PWNED\\u0007\\u001b[31m\",\"commands\":[{\"id\":\"main\",\"default_name\":\"esc-cmd\"}]}'\nfi\n"
+	writeExe(t, addons, "my-workspace-esc", body)
+	cfgDir := os.Getenv("MW_CONFIG_DIR")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("schema: 1\naddons:\n  esc:\n    enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"addons"}, &out, &errb); rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb.String())
+	}
+	if !strings.Contains(out.String(), "ok 2.5") {
+		t.Fatalf("the listing lost the version:\n%q", out.String())
+	}
+	if strings.ContainsAny(out.String(), "\x1b\x07") {
+		t.Errorf("the listing carries a raw control byte: %q", out.String())
+	}
+}
