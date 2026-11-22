@@ -48,7 +48,10 @@ type PickResult struct {
 // Pick exit codes and limits.
 const (
 	// PickExitNoTTY: no controlling terminal; the candidates were listed on stderr.
-	PickExitNoTTY = 2
+	// It is 75 (EX_TEMPFAIL), deliberately not 2: 2 is what cobra usage errors and
+	// an add-on's own usage errors exit with, and a Go panic exits 2, so a caller
+	// could not tell "no terminal" from a crash (WR-06).
+	PickExitNoTTY = 75
 	// PickExitCancelled: the user cancelled (Esc or Ctrl-C), the 128+SIGINT convention.
 	PickExitCancelled = 130
 	// PickMaxItems caps the number of items in a request.

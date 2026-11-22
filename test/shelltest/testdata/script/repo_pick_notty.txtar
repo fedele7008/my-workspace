@@ -1,7 +1,7 @@
 # D-13 through the shipped binary and the lane's test harness, which has no
 # controlling terminal: an ambiguous or empty jump target and `my-workspace pick`
 # list the candidates as plain aligned columns on stderr (no escape sequences),
-# write nothing on stdout, write no cd directive and exit 2. A cell holding an ESC
+# write nothing on stdout, write no cd directive and exit 75 (no terminal, not the usage-error status 2). A cell holding an ESC
 # byte is printed without it. The picker itself is covered by the PTY tests.
 env MW_ADDON_DIR=/opt/mw/addons
 env MW_SHELL=bash
@@ -37,7 +37,7 @@ stderr 'alias +project +version +ref +path'
 ! stdout .
 ! grep . df3
 
-# `pick` itself: both rows on stderr, nothing on stdout, exit 2.
+# `pick` itself: both rows on stderr, nothing on stdout, exit 75.
 stdin req.json
 ! exec my-workspace pick
 stderr 'name +path'

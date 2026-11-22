@@ -108,7 +108,7 @@ func (a *App) target(p Profile, sub string) (string, int) {
 // ids are absolute paths) with res.Query as the initial filter, and jumps to the
 // chosen profile through the same path as a typed target: the D-09 missing check,
 // then res.Subpath with the D-10 containment rules, the cd directive and the
-// recent record. A cancelled picker exits 130 and no terminal exits 2 (the core
+// recent record. A cancelled picker exits 130 and no terminal exits protocol.PickExitNoTTY (the core
 // has already printed the list), both without a directive.
 func (a *App) pickAndJump(res Resolution, rec Recent) int {
 	ordered := Order(res.Candidates, rec, a.Home)

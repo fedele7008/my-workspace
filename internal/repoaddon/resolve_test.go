@@ -331,13 +331,13 @@ func TestJumpRecordsAndWarns(t *testing.T) {
 
 // fakeCore writes a stand-in for `my-workspace pick` that saves the request it
 // reads on stdin to the returned file and answers by FAKE_MODE: "cancel" exits
-// 130, "notty" exits 2, anything else prints {"id": $FAKE_ID}.
+// 130, "notty" exits protocol.PickExitNoTTY, anything else prints {"id": $FAKE_ID}.
 func fakeCore(t *testing.T) (core, reqFile string) {
 	t.Helper()
 	dir := t.TempDir()
 	core = filepath.Join(dir, "core")
 	reqFile = filepath.Join(dir, "request.json")
-	script := "#!/bin/sh\ncat > '" + reqFile + "'\ncase \"$FAKE_MODE\" in\n cancel) exit 130;;\n notty) exit 2;;\nesac\nprintf '{\"id\":\"%s\"}' \"$FAKE_ID\"\n"
+	script := "#!/bin/sh\ncat > '" + reqFile + "'\ncase \"$FAKE_MODE\" in\n cancel) exit 130;;\n notty) exit 75;;\nesac\nprintf '{\"id\":\"%s\"}' \"$FAKE_ID\"\n"
 	if err := os.WriteFile(core, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func fakeCore(t *testing.T) (core, reqFile string) {
 
 // TestJumpAsksCoreToPick (D-07, D-13, D-14): an ambiguous target is never listed
 // by the add-on; it goes to the core picker pre-filtered with the query. A
-// cancelled pick exits 130 and a terminal-less one exits 2, both without a
+// cancelled pick exits 130 and a terminal-less one exits protocol.PickExitNoTTY, both without a
 // directive; a chosen profile is jumped to, with the subpath given alongside the
 // target applied after the choice and refused when it escapes.
 func TestJumpAsksCoreToPick(t *testing.T) {
@@ -370,8 +370,8 @@ func TestJumpAsksCoreToPick(t *testing.T) {
 		ctx, home, dfile, reqFile := setup(t)
 		t.Setenv("FAKE_MODE", "notty")
 		var out, errb bytes.Buffer
-		if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != 2 {
-			t.Fatalf("no terminal rc = %d, want 2", code)
+		if code := run(ctx, "jump", []string{"a"}, &out, &errb); code != protocol.PickExitNoTTY {
+			t.Fatalf("no terminal rc = %d, want %d", code, protocol.PickExitNoTTY)
 		}
 		var req protocol.PickRequest
 		data, err := os.ReadFile(reqFile)
