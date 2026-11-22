@@ -286,6 +286,8 @@ func TestRepoScanSelectCancel(t *testing.T) {
 // multi-select shows every clone the user is asked to approve. The last option in
 // walk order (tagged) is waited for before Enter, so a viewport one row short
 // (huh v2.0.3 sized it options minus title lines) times out instead of passing.
+// A Ctrl-Z typed before Enter is ignored (UAT G-02-1): the form stays open and
+// Enter still submits.
 func TestRepoScanSelectFullScreen(t *testing.T) {
 	for _, sh := range []Shell{Bash} {
 		t.Run(string(sh), func(t *testing.T) {
@@ -301,7 +303,7 @@ func TestRepoScanSelectFullScreen(t *testing.T) {
 			before := len(s.Transcript())
 			r := s.RunKeys(`repo scan ~/work > "$MW_OUT/scan.out"`,
 				Key{WaitFor: "Register these clones?", Send: ""},
-				Key{WaitFor: "~/work/tagged", Send: "\r"})
+				Key{WaitFor: "~/work/tagged", Send: "\x1a\r"})
 			if r.RC != 0 {
 				t.Fatalf("repo scan rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
 			}

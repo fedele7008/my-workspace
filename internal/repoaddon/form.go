@@ -167,11 +167,23 @@ func (e *eofReader) Read(b []byte) (int, error) {
 // runs it on the program's event loop before the model's Update, so a field
 // resized from here is never being rendered at the same moment. A window-size
 // message calls onResize (when it is not nil) with the new width and is passed
-// on unchanged; every other message is passed on unchanged too.
+// on unchanged; Ctrl-Z is dropped; every other message is passed on unchanged.
 func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
 	return func(_ tea.Model, msg tea.Msg) tea.Msg {
-		if ws, ok := msg.(tea.WindowSizeMsg); ok && onResize != nil {
-			onResize(ws.Width)
+		switch m := msg.(type) {
+		case tea.WindowSizeMsg:
+			if onResize != nil {
+				onResize(m.Width)
+			}
+		case tea.KeyPressMsg:
+			// Ignored on purpose (user decision 2026-11-22, UAT G-02-1; D-14 as
+			// amended): huh has no suspend handling of its own, and a suspend would
+			// stop core run, the add-on and the form together, after which the shell
+			// function cannot finish (docs/dev/architecture.md "The picker"). The
+			// line-mode forms get the same rule in runForm's line-mode branch.
+			if m.String() == "ctrl+z" {
+				return nil
+			}
 		}
 		return msg
 	}
