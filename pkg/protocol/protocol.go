@@ -100,6 +100,12 @@ type Manifest struct {
 	// Provides lists the capabilities this add-on answers to a query, each
 	// spelled <name>.<capability> with the add-on's own name as the prefix.
 	Provides []string `json:"provides,omitempty"`
+	// Lifecycle lists the lifecycle verbs this add-on answers: any of
+	// LifecycleExport, LifecycleImport and LifecycleDoctor. It is optional: an
+	// absent list means none, so an add-on that predates it is never sent
+	// __export, __import or __doctor. The core ignores values it does not know,
+	// so a newer add-on can list more than an older core understands.
+	Lifecycle []string `json:"lifecycle,omitempty"`
 }
 
 // InitResponse is the add-on's answer to the __init verb.

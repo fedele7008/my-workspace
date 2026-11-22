@@ -1,0 +1,179 @@
+package protocol
+
+// The add-on lifecycle contract (Phase 3): how an add-on hands its state to a
+// migration bundle (__export), takes it back on another machine (__import) and
+// reports its own health (__doctor). Like the rest of protocol 1 it is additive:
+// an add-on opts in through Manifest.Lifecycle, an older core never sends these
+// verbs, and no name below changes within protocol 1.
+
+// Lifecycle verbs the core sends to an add-on as its first argument.
+//
+//   - VerbExport reads one ExportRequest as JSON on stdin and answers one
+//     ExportResult as JSON on stdout. The core runs it under the hardened runner:
+//     its own process group, a dedicated deadline, and ExportAnswerLimit on
+//     stdout. stderr is discarded.
+//   - VerbImport is an interactive pass-through call, like `run`: the user's
+//     terminal is on descriptors 0, 1 and 2, the core applies no timeout, and the
+//     request and the result travel on two extra descriptors named by EnvRequestFD
+//     and EnvResultFD (3 and 4). The add-on reads one ImportRequest from the first
+//     and writes one ImportResult to the second, then closes it.
+//   - VerbDoctor takes no request and answers one DoctorResult as JSON on stdout,
+//     under the hardened runner like VerbExport.
+//
+// A SecretRef never carries a value, only where a secret sits. Its File names a
+// file of the same ExportResult, and a "line N" Where is the 1-based line of that
+// file's Data as sent, so the core can match it against its own scan of the bytes
+// it bundles. An add-on that rewrites a file before sending it computes the line
+// from the rewritten bytes, never from its own source file.
+const (
+	VerbExport = "__export"
+	VerbImport = "__import"
+	VerbDoctor = "__doctor"
+)
+
+// Values of Manifest.Lifecycle.
+const (
+	LifecycleExport = "export"
+	LifecycleImport = "import"
+	LifecycleDoctor = "doctor"
+)
+
+// Environment names of the lifecycle contract.
+const (
+	// EnvRequestFD and EnvResultFD hold the numbers (as decimal text) of the
+	// inherited descriptors an __import call reads its request from and writes its
+	// result to. The core always sets them to 3 and 4.
+	EnvRequestFD = "MW_REQUEST_FD"
+	EnvResultFD  = "MW_RESULT_FD"
+	// EnvBundlePassword is the bundle password a user may pass to the core
+	// non-interactively. The core reads it once and unsets it; it is never passed
+	// to an add-on or to git.
+	EnvBundlePassword = "MW_BUNDLE_PASSWORD"
+)
+
+// WorkRootToken stands for the user's work root in a portable path: an add-on
+// writes /home/a/work/prod as "{work_root}/prod" and the importing side expands
+// it against the target machine's work root.
+const WorkRootToken = "{work_root}"
+
+// Limits of the lifecycle calls. They compose: ExportMaxFileBytes is the cap of
+// one file, ExportMaxTotalBytes (the binding cap, because ExportMaxFiles times
+// ExportMaxFileBytes would exceed it) is the cap of all file data in one answer,
+// and the base64 form of that total plus 1 MiB of metadata stays under both
+// ExportAnswerLimit and ImportRequestLimit. So any ExportResult the core accepts
+// can be handed back to __import unchanged.
+const (
+	ExportAnswerLimit   = 32 << 20
+	ExportMaxFiles      = 64
+	ExportMaxFileBytes  = 8 << 20
+	ExportMaxTotalBytes = 16 << 20 // the sum of one answer's file Data
+
+	ImportRequestLimit = 40 << 20
+	ImportResultLimit  = 1 << 20
+
+	DoctorAnswerLimit = 64 << 10
+	DoctorMaxChecks   = 200
+	DoctorMaxField    = 500 // runes
+
+	ViewMaxRows    = 10000
+	ViewMaxColumns = 16
+)
+
+// ExportRequest is what __export reads on stdin. Home is the user's home
+// directory on the exporting machine, so the add-on can encode paths (see
+// addonsdk.PortablePaths).
+type ExportRequest struct {
+	Schema int    `json:"schema"`
+	Home   string `json:"home"`
+}
+
+// PayloadFile is one file of an add-on's state. Path is a slash-separated
+// relative path inside the add-on's part of the bundle; Data travels as base64.
+type PayloadFile struct {
+	Path string `json:"path"`
+	Mode uint32 `json:"mode,omitempty"`
+	Data []byte `json:"data"`
+}
+
+// SecretRef says that a secret sits at a place in a payload file. It never holds
+// the secret itself.
+type SecretRef struct {
+	File    string `json:"file"`
+	Where   string `json:"where"`
+	Kind    string `json:"kind"`
+	Subject string `json:"subject"`
+}
+
+// View is a table the add-on wants the user to see before a bundle is written.
+type View struct {
+	Header []string   `json:"header"`
+	Rows   [][]string `json:"rows"`
+}
+
+// ExportResult is the add-on's answer to __export. WorkRoot, when set, is the
+// work root the add-on encoded its paths against.
+type ExportResult struct {
+	Schema        int           `json:"schema"`
+	PayloadSchema int           `json:"payload_schema"`
+	Summary       string        `json:"summary"`
+	WorkRoot      string        `json:"work_root,omitempty"`
+	Files         []PayloadFile `json:"files"`
+	Secrets       []SecretRef   `json:"secrets,omitempty"`
+	View          *View         `json:"view,omitempty"`
+	Warnings      []string      `json:"warnings,omitempty"`
+}
+
+// Party describes one side of a migration: the machine the bundle came from or
+// the one it is imported on.
+type Party struct {
+	Home string `json:"home"`
+	User string `json:"user"`
+	Host string `json:"host"`
+}
+
+// ImportRequest is what __import reads on its request descriptor. BackupDir is
+// the folder the add-on copies every file into before it changes it; an empty
+// BackupDir means the add-on must not change any file.
+type ImportRequest struct {
+	Schema           int           `json:"schema"`
+	PayloadSchema    int           `json:"payload_schema"`
+	Source           Party         `json:"source"`
+	Target           Party         `json:"target"`
+	WorkRootOverride string        `json:"work_root_override,omitempty"`
+	DryRun           bool          `json:"dry_run"`
+	Yes              bool          `json:"yes"`
+	NoClone          bool          `json:"no_clone"`
+	Interactive      bool          `json:"interactive"`
+	BackupDir        string        `json:"backup_dir"`
+	Files            []PayloadFile `json:"files"`
+}
+
+// Change is one line of an import report. Action is one of add, same, keep,
+// clone, skip or fail.
+type Change struct {
+	Action  string `json:"action"`
+	Kind    string `json:"kind"`
+	Subject string `json:"subject"`
+	Note    string `json:"note,omitempty"`
+}
+
+// ImportResult is what __import writes on its result descriptor.
+type ImportResult struct {
+	Schema   int      `json:"schema"`
+	Changes  []Change `json:"changes"`
+	Warnings []string `json:"warnings,omitempty"`
+	BackedUp []string `json:"backed_up,omitempty"`
+}
+
+// DoctorCheck is one health check. Status is ok, warn or error; Fix is what the
+// user can do about a warn or an error.
+type DoctorCheck struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+	Fix     string `json:"fix,omitempty"`
+}
+
+// DoctorResult is the add-on's answer to __doctor.
+type DoctorResult struct {
+	Checks []DoctorCheck `json:"checks"`
+}

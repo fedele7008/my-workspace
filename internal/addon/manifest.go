@@ -160,7 +160,16 @@ type cacheKey struct {
 	MtimeNs  int64  `json:"mtime_ns"`
 	Inode    uint64 `json:"inode"`
 	Protocol int    `json:"protocol"`
+	// Cache is the generation of the manifest shape the entry was written under.
+	// It is bumped when a Manifest field is added, so an entry cached by a core
+	// that predates the field (it has no cache key, which reads 0) is a miss and
+	// the handshake runs again: the add-on may declare the new field now.
+	Cache int `json:"cache"`
 }
+
+// manifestCacheGen is the current cacheKey.Cache: 1 was the shape without
+// Manifest.Lifecycle (no cache key in the entry), 2 adds it.
+const manifestCacheGen = 2
 
 // cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
 // manifest as compact JSON; a hit parses it again, so an entry written under
@@ -189,6 +198,7 @@ func keyOf(exe string, fi os.FileInfo) (cacheKey, bool) {
 		MtimeNs:  fi.ModTime().UnixNano(),
 		Inode:    uint64(st.Ino),
 		Protocol: protocol.Version,
+		Cache:    manifestCacheGen,
 	}, true
 }
 

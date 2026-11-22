@@ -92,17 +92,11 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 func timeoutOf(cfg config.Config) time.Duration { return cfg.Core.Timeout() }
 
 // handshakePassthrough are the ordinary (non MW_) variables the handshake and
-// __init calls hand to an add-on when they are set: enough to find its way
-// around (HOME, PATH, TMPDIR), to honour the user's locale and to resolve the
-// XDG directories. Nothing else of the user's environment reaches them, so an
-// add-on may rely on these and on the MW_* contract only. `run` is more
-// generous (it passes the whole environment), which is why an add-on must never
-// need more than this set to describe itself.
-var handshakePassthrough = []string{
-	"HOME", "PATH", "TMPDIR", "USER", "LOGNAME",
-	"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_COLLATE",
-	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-}
+// __init calls hand to an add-on when they are set; the lifecycle calls share
+// the same base list (addon.PassthroughEnv). `run` is more generous (it passes
+// the whole environment), which is why an add-on must never need more than this
+// set to describe itself.
+var handshakePassthrough = addon.PassthroughEnv
 
 // HandshakeEnv is the protocol environment for the manifest call: the contract
 // variables (addon.ContractEnv, the same set `run` passes) plus the ordinary

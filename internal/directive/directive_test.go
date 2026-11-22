@@ -291,6 +291,8 @@ func TestValidateCoreNamesDeniedForOverlappingAddon(t *testing.T) {
 		// MW_QUERY_ is the add-on `query`'s own namespace and a prefix of the
 		// query depth guard: only coreNames keeps it from being cleared.
 		{"query", "MW_QUERY_DEPTH"},
+		// The lifecycle contract names (Phase 3).
+		{"request", "MW_REQUEST_FD"}, {"result", "MW_RESULT_FD"}, {"bundle", "MW_BUNDLE_PASSWORD"},
 	}
 	for _, c := range cases {
 		if err := Validate([]protocol.Directive{exportMW(c.name, "v")}, ContextRun, c.addon); !errors.Is(err, ErrRejected) {

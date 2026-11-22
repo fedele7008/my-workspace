@@ -136,6 +136,18 @@ type Handlers struct {
 	// JSON request exactly as the consumer sent it, and the returned value is
 	// marshalled as the JSON answer.
 	Query func(ctx Context, capability string, req json.RawMessage) (any, error)
+	// Export serves `__export`: it returns the add-on's state for a migration
+	// bundle (see protocol.ExportResult). The manifest should list "export" in
+	// Lifecycle, or the core never calls it.
+	Export func(ctx Context, req protocol.ExportRequest) (protocol.ExportResult, error)
+	// Import serves `__import`: it applies a bundle's files on this machine. The
+	// request arrives on the descriptor MW_REQUEST_FD names and the result goes
+	// out on MW_RESULT_FD; the user's terminal is on stdin, stdout and stderr.
+	// The manifest should list "import" in Lifecycle.
+	Import func(ctx Context, req protocol.ImportRequest) (protocol.ImportResult, error)
+	// Doctor serves `__doctor`: it returns the add-on's own health checks. The
+	// manifest should list "doctor" in Lifecycle.
+	Doctor func(ctx Context) ([]protocol.DoctorCheck, error)
 }
 
 // Main dispatches the verbs an add-on must answer and returns the process exit
@@ -157,9 +169,10 @@ func MainWithInit(m protocol.Manifest, run func(ctx Context, cmdID string, args 
 	return MainFull(m, Handlers{Run: run, Init: initFn})
 }
 
-// MainFull dispatches __manifest, __init (when h.Init is set), run and
+// MainFull dispatches __manifest, __init (when h.Init is set), run,
 // `__query <capability>` (when h.Query is set and the manifest lists the
-// capability in Provides), and returns the process exit code.
+// capability in Provides) and the lifecycle verbs __export, __import and
+// __doctor (each when its handler is set), and returns the process exit code.
 func MainFull(m protocol.Manifest, h Handlers) int {
 	return mainArgs(os.Args[1:], m, h, os.Stdin)
 }
@@ -185,6 +198,21 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 		return runInit(args[1:], m, h.Init)
 	case protocol.VerbQuery:
 		return runQuery(args[1:], m, h.Query, stdin)
+	case protocol.VerbExport:
+		if h.Export == nil {
+			return notSupported(m, protocol.VerbExport)
+		}
+		return runExport(m, h.Export, stdin)
+	case protocol.VerbImport:
+		if h.Import == nil {
+			return notSupported(m, protocol.VerbImport)
+		}
+		return runImport(m, h.Import)
+	case protocol.VerbDoctor:
+		if h.Doctor == nil {
+			return notSupported(m, protocol.VerbDoctor)
+		}
+		return runDoctor(m, h.Doctor)
 	case protocol.VerbRun:
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
