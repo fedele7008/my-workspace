@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
@@ -524,6 +525,11 @@ func waitForFile(t *testing.T, path, msg string) {
 // ignore, and exec resets a caught signal to its default action. The "default"
 // subtest is the control: the add-on's shell does not ignore SIGHUP by itself.
 func TestRunKeepsInheritedHupIgnore(t *testing.T) {
+	// Go leaves an inherited SIG_IGN alone, and exec keeps it, so a test process
+	// started under nohup (or by a CI wrapper or supervisor that ignores SIGHUP)
+	// hands the ignore to core and the add-on even in the "default" control. The
+	// control would then fail and point at core.
+	hupIgnoredByRunner := signal.Ignored(syscall.SIGHUP)
 	for _, tc := range []struct {
 		name    string
 		ignored bool
@@ -532,6 +538,9 @@ func TestRunKeepsInheritedHupIgnore(t *testing.T) {
 		{"default", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if !tc.ignored && hupIgnoredByRunner {
+				t.Skip("the test process itself ignores SIGHUP (started under nohup?): the add-on would inherit it, so the default control cannot hold")
+			}
 			h := NewHome(t)
 			h.WriteConfig("schema: 1\naddons:\n  probe:\n    enabled: true\n")
 			status := h.Path("probe.status")
