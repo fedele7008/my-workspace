@@ -21,7 +21,8 @@ const noProfilesMsg = "repo: no repo profiles yet; add one with: repo add, repo 
 // directory to it. Exactly one hit jumps (a unique fuzzy hit says where it
 // went, D-08); no argument opens the core picker over every profile (REPO-06);
 // several hits open it over the candidates, pre-filtered with the query (D-07).
-// Without a terminal the core prints the candidates and the exit code is 2.
+// Without a terminal the core prints the candidates and the exit code is
+// protocol.PickExitNoTTY.
 func (a *App) jump(args []string) int {
 	ps, err := a.load()
 	if err != nil {
@@ -108,8 +109,9 @@ func (a *App) target(p Profile, sub string) (string, int) {
 // ids are absolute paths) with res.Query as the initial filter, and jumps to the
 // chosen profile through the same path as a typed target: the D-09 missing check,
 // then res.Subpath with the D-10 containment rules, the cd directive and the
-// recent record. A cancelled picker exits 130 and no terminal exits protocol.PickExitNoTTY (the core
-// has already printed the list), both without a directive.
+// recent record. A cancelled picker exits 130 and no terminal exits
+// protocol.PickExitNoTTY (the core has already printed the list), both without a
+// directive.
 func (a *App) pickAndJump(res Resolution, rec Recent) int {
 	ordered := Order(res.Candidates, rec, a.Home)
 	req := protocol.PickRequest{Header: Header, Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
