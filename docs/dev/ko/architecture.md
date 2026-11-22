@@ -70,6 +70,14 @@ my-workspace는 작은 코어(core) 바이너리 하나와 별도의 애드온(a
 
 `my-workspace pick`은 stdin에서 JSON 요청(최대 4 MiB, 항목 10000개, 열 8개)을 읽고 `/dev/tty`에 퍼지 피커를 그립니다. 셸 함수가 stdout을 캡처하고 있을 수 있으므로 stdout에는 절대 그리지 않습니다. 피커는 대체 화면 없이 인라인으로 그려지고 끝나면 스스로 지워집니다. 고른 항목은 stdout에 `{"id": "..."}`로 돌아옵니다. Esc와 Ctrl-C는 130으로 끝납니다. 제어 터미널이 없으면 질의에 맞는 후보를 stderr에 평문 열로 나열하고 종료 코드는 75입니다. 그려지는 모든 문자열은 먼저 제어 문자를 제거합니다.
 
+입력하면 거르고, Up/Ctrl-P와 Down/Ctrl-N으로 움직이고, Enter와 Ctrl-J로 고르고, Esc와 Ctrl-C로 취소하며, Ctrl-K는 아무 기능도 없습니다. 터미널이 아직 ICRNL이 켜진 cooked 상태일 때 친 Enter는 LF로 도착하고(zsh의 라인 에디터는 프롬프트에서 ICRNL을 켠 채로 둡니다), 미리 친 Enter는 커서를 옮기는 대신 이동해야 하므로 Ctrl-J도 선택합니다.
+
+Ctrl-Z는 `internal/picker`의 `key()`에서 명시적인 no-op입니다. raw 모드에서는 Ctrl-Z가 키로 전달되는데, `tea.Suspend`를 반환하면 코어 `run`, 애드온, 피커가 함께 멈추고(하나의 프로세스 그룹, 곧 셸의 잡입니다), 생성된 셸 함수는 그 뒤에 이동을 적용할 수 없습니다(bash와 fish는 명령이 멈추면 함수를 계속 진행하면서 directive 파일을 지우고, zsh는 나머지를 서브셸에서 실행합니다).
+
+repo 애드온의 모든 폼도 같은 이유로 huh의 두 모드 모두에서 Ctrl-Z를 무시합니다. 전체 화면 폼(raw 모드)은 Bubble Tea 메시지 필터(`internal/repoaddon/form.go`의 `formFilter`)로 이 키를 버립니다. 줄 단위 폼(`TERM=dumb`)은 ISIG가 켜진 cooked 터미널에서 돌므로 Ctrl-Z가 곧 작업 전체에 대한 커널의 일시 중지 시그널이 됩니다. 그래서 폼이 열려 있는 동안 애드온은 터미널의 일시 중지 문자(`VSUSP`)를 끄고, 읽은 줄에서 0x1a 바이트를 버리고, 어떤 방식으로 나가든 가장 먼저 저장해 둔 문자를 되돌립니다. 제출, 오류, 입력 끝, Ctrl-C(취소, 종료 코드 130), 폼 안의 패닉(폼의 고루틴에서 복구하고 복원한 뒤 `runForm`에서 다시 일으킵니다), 종료 키(`Ctrl-\`, SIGQUIT), SIGTERM, SIGHUP(복원한 뒤 128에 시그널 번호를 더한 값으로 종료)이 모두 해당합니다(`internal/repoaddon/suspend_linux.go`와 `form.go`의 `runForm`). 애드온은 문자를 끄기 전에 이 시그널들을 잡기 시작하므로, 문자가 꺼진 채 되돌릴 방법이 없는 상태에서 시그널을 맞는 일은 없습니다.
+
+코어 `run`은 이 모든 경우에 애드온을 계속 기다립니다. Ctrl-C와 종료 키는 포그라운드 프로세스 그룹 전체에 전달되므로 코어는 자기 몫을 버리고, SIGTERM이나 SIGHUP은 코어가 애드온에 넘겨 주므로(`repo clone`이 git에 하는 것과 같습니다) 셸이 터미널을 되찾기 전에 애드온이 터미널을 복원합니다(`internal/cli/run.go`). 코어는 처음 SIGTERM이나 SIGHUP을 넘긴 뒤 최대 10초(`addonKillGrace`)를 기다리고, 그때까지 실행 중인 애드온에는 SIGKILL을 보낸 다음 128에 그 시그널 번호를 더한 값을 반환하므로, 요청을 무시하는 애드온이 셸을 붙잡고 있을 수는 없습니다. SIGKILL만 복원을 건너뛰며, `stty susp ^Z`로 Ctrl-Z를 되돌릴 수 있습니다(문제 해결 페이지 참고).
+
 ## 상태 파일과 캐시 파일
 
 | 파일 | 디렉터리 | 용도 |

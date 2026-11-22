@@ -369,7 +369,7 @@ bookmarks:
 </tbody>
 </table>
 </div>
-<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. Exit codes: 0 chosen, <strong>75</strong> no terminal (the matching items were listed as plain columns on stderr), <strong>130</strong> cancelled with Esc or Ctrl-C, and 1 for an invalid request or an empty list.</p>
+<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. Exit codes: 0 chosen, <strong>75</strong> no terminal (the matching items were listed as plain columns on stderr), <strong>130</strong> cancelled with Esc or Ctrl-C, and 1 for an invalid request or an empty list. The keys are fixed: typing filters, Up/Ctrl-P and Down/Ctrl-N move, Enter or Ctrl-J chooses, Esc or Ctrl-C cancels (exit 130). Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the shell function that is waiting for it.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">The Go SDK</a></h2>
 <div class="table-wrap">
 <table>

@@ -369,7 +369,7 @@ bookmarks:
 </tbody>
 </table>
 </div>
-<p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려지므로, 애드온의 stdout이 캡처되고 있어도 동작합니다. 한 번에 최대 10행이 보입니다. 종료 코드는 0이 선택됨, <strong>75</strong>가 터미널 없음(맞는 항목이 평문 열로 stderr에 나열됨), <strong>130</strong>이 Esc나 Ctrl-C로 취소됨, 1이 잘못된 요청이거나 빈 목록입니다.</p>
+<p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려지므로, 애드온의 stdout이 캡처되고 있어도 동작합니다. 한 번에 최대 10행이 보입니다. 종료 코드는 0이 선택됨, <strong>75</strong>가 터미널 없음(맞는 항목이 평문 열로 stderr에 나열됨), <strong>130</strong>이 Esc나 Ctrl-C로 취소됨, 1이 잘못된 요청이거나 빈 목록입니다. 키는 고정되어 있습니다. 입력하면 거르고, Up/Ctrl-P와 Down/Ctrl-N으로 움직이고, Enter나 Ctrl-J로 고르고, Esc나 Ctrl-C로 취소합니다(종료 코드 130). Ctrl-Z는 무시됩니다. 일시 중지된 피커는 기다리고 있는 셸 함수에 선택을 돌려줄 수 없기 때문입니다.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">Go SDK</a></h2>
 <div class="table-wrap">
 <table>

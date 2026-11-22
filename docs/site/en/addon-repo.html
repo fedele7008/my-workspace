@@ -95,7 +95,7 @@ addons:
 <p>Registers an existing clone.</p>
 <pre><code>repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]</code></pre>
 <p>With at least one flag, <code>repo add</code> uses flags. <code>--path</code> defaults to the current directory, which must contain a <code>.git</code>. Every field you did not give is read from the checkout with git. The project, remote and ref must end up known. Otherwise it stops with <code>repo add: missing required flag(s): --project, --remote, --ref</code>. The ref type defaults to <code>branch</code>.</p>
-<p>With no flags, on a terminal, it opens a form prefilled from the checkout. With no flags and no terminal it exits 2 and says to use <code>--path</code>, <code>--project</code>, <code>--remote</code> and <code>--ref</code>. <code>--editor</code> opens the entry as YAML in <code>$VISUAL</code>, else <code>$EDITOR</code>. The editor setting is split on whitespace, without quoting and without a shell. Nothing is registered if you quit without changes. Esc or Ctrl-C in the form exits 130 and writes nothing.</p>
+<p>With no flags, on a terminal, it opens a form prefilled from the checkout. With no flags and no terminal it exits 2 and says to use <code>--path</code>, <code>--project</code>, <code>--remote</code> and <code>--ref</code>. <code>--editor</code> opens the entry as YAML in <code>$VISUAL</code>, else <code>$EDITOR</code>. The editor setting is split on whitespace, without quoting and without a shell. Nothing is registered if you quit without changes. Esc or Ctrl-C in the form exits 130 and writes nothing. Ctrl-Z is ignored while a form is open. In the line-by-line form used when <code>TERM=dumb</code> the terminal may still show <code>^Z</code>, but it is not added to your answer.</p>
 <h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone</a></h3>
 <p>Makes a single-branch clone, registers it, and changes your shell into it.</p>
 <pre><code>repo clone &lt;url&gt; &lt;ref&gt; [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]</code></pre>
@@ -112,7 +112,7 @@ addons:
 <p>Finds existing clones under a directory and registers the new ones.</p>
 <pre><code>repo scan [DIR] [--depth N] [--yes]</code></pre>
 <p><code>DIR</code> defaults to <code>work_root</code>. A directory containing a <code>.git</code> entry is a clone and is not searched further. Directories whose names start with <code>.</code> and symbolic links are skipped. <code>--depth</code> is how many levels below <code>DIR</code> a clone may sit. It defaults to 2 and must be at least 1. So <code>~/work/prod-7.2</code> is level 1 and <code>~/work/prod/7.10</code> is level 2.</p>
-<p>It prints a table of what it found, with a status of <code>new</code>, <code>registered</code> or <code>skipped: REASON</code> for each clone, then the project, version, ref, ref type, path and remote it inferred. A clone without an <code>origin</code> remote is named after its directory. With <code>--yes</code> it registers every new clone in one locked write. On a terminal without <code>--yes</code> it opens a multi-select with every new clone pre-checked. Without a terminal and without <code>--yes</code> it registers nothing and tells you to run again with <code>--yes</code>.</p>
+<p>It prints a table of what it found, with a status of <code>new</code>, <code>registered</code> or <code>skipped: REASON</code> for each clone, then the project, version, ref, ref type, path and remote it inferred. A clone without an <code>origin</code> remote is named after its directory. With <code>--yes</code> it registers every new clone in one locked write. On a terminal without <code>--yes</code> it opens a multi-select with every new clone pre-checked. Esc or Ctrl-C there registers nothing and exits 130, and Ctrl-Z is ignored. Without a terminal and without <code>--yes</code> it registers nothing and tells you to run again with <code>--yes</code>.</p>
 <h3 id="repo-ls"><a class="anchor" href="#repo-ls">repo ls</a></h3>
 <p>Lists every profile as aligned columns on stdout: alias, project, version, ref, path and remote. Recently used profiles come first (newest first), then the rest by project, version (highest first in natural order, so <code>7.10</code> comes before <code>7.9</code>) and path. A <code>✗</code> in the first column marks a profile whose directory is missing.</p>
 <h3 id="repo-edit"><a class="anchor" href="#repo-edit">repo edit</a></h3>
@@ -189,24 +189,29 @@ addons:
 <td>Filter the list. Backspace edits the filter, and you can paste.</td>
 </tr>
 <tr>
-<td>Up, Ctrl-P, Ctrl-K</td>
+<td>Up, Ctrl-P</td>
 <td>Move the cursor up.</td>
 </tr>
 <tr>
-<td>Down, Ctrl-N, Ctrl-J</td>
+<td>Down, Ctrl-N</td>
 <td>Move the cursor down.</td>
 </tr>
 <tr>
-<td>Enter</td>
-<td>Jump to the highlighted profile.</td>
+<td>Enter, Ctrl-J</td>
+<td>Jump to the highlighted profile. Ctrl-J counts as Enter because an Enter typed before the picker appears can reach it as that same key.</td>
 </tr>
 <tr>
 <td>Esc, Ctrl-C</td>
 <td>Cancel. Your directory is unchanged and the command exits 130.</td>
 </tr>
+<tr>
+<td>Ctrl-Z</td>
+<td>Ignored on purpose; the picker stays open. Cancel with Esc or Ctrl-C instead.</td>
+</tr>
 </tbody>
 </table>
 </div>
+<p>Ctrl-Z cannot suspend the picker because the jump is finished by the shell function that started it, and a stopped and resumed function can no longer change your directory.</p>
 <p>The picker is drawn on <code>/dev/tty</code>, not stdout, so it also works inside command substitution. It erases itself when it finishes.</p>
 <p>When there is no terminal, the matching profiles are listed as plain columns on stderr, your directory is unchanged, and the exit code is <strong>75</strong>. This is deliberately not 2, which is what usage errors and crashes use, so a script can tell "no terminal" apart from a failure.</p>
 <h2 id="profiles"><a class="anchor" href="#profiles">Profiles</a></h2>
