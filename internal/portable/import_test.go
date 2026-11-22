@@ -1,0 +1,346 @@
+package portable
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+
+	"my-workspace/internal/bundle"
+)
+
+const importPassword = "correct-horse-battery"
+
+var importNow = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+
+// importHome is a fresh home with an add-on folder, and the Getenv that points the
+// core at it.
+type importHome struct {
+	dir    string
+	getenv func(string) string
+}
+
+func newImportHome(t *testing.T) *importHome {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "addons"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"HOME": dir, "PATH": "/usr/bin:/bin", "USER": "bob",
+		"MW_ADDON_DIR": filepath.Join(dir, "addons"),
+	}
+	return &importHome{dir: dir, getenv: func(k string) string { return env[k] }}
+}
+
+// install writes an add-on that answers the handshake with an import hook.
+func (h *importHome) install(t *testing.T, name string) {
+	t.Helper()
+	script := "#!/bin/sh\ncase \"$1\" in\n  __manifest)\n    printf '%s\\n' '{\"protocol\":1,\"name\":\"" + name +
+		"\",\"version\":\"0.0.1\",\"commands\":[{\"id\":\"x\",\"default_name\":\"" + name + "x\"}],\"lifecycle\":[\"import\"]}'\n    ;;\nesac\n"
+	p := filepath.Join(h.dir, "addons", "my-workspace-"+name)
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *importHome) path(rel string) string { return filepath.Join(h.dir, rel) }
+
+func (h *importHome) exists(rel string) bool {
+	_, err := os.Lstat(h.path(rel))
+	return err == nil
+}
+
+// goodBundle writes a bundle with the given config and one file per named add-on.
+func goodBundle(t *testing.T, cfg string, addons ...string) string {
+	t.Helper()
+	entries := []bundle.Entry{{Path: "core/config.yaml", Data: []byte(cfg)}}
+	m := bundle.Manifest{Created: importNow, Source: bundle.Source{User: "alice", Host: "old", Home: "/home/alice"}}
+	for _, a := range addons {
+		entries = append(entries, bundle.Entry{Path: "addons/" + a + "/data.txt", Data: []byte("data of " + a)})
+		m.Addons = append(m.Addons, bundle.Addon{Name: a, Version: "0.0.1", PayloadSchema: 1, Files: []string{"data.txt"}})
+	}
+	var buf bytes.Buffer
+	if err := bundle.Write(&buf, importPassword, m, entries); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "ws.mwbundle")
+	if err := os.WriteFile(f, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// badSumBundle is a bundle whose manifest lists a wrong sha256 for config.yaml.
+func badSumBundle(t *testing.T) string {
+	t.Helper()
+	cfg := []byte("schema: 1\n")
+	m := bundle.Manifest{
+		Format: 1, MinReader: 1, ToolVersion: "test", Protocol: 1, Created: importNow,
+		Addons: []bundle.Addon{},
+		Files:  []bundle.File{{Path: "core/config.yaml", Size: int64(len(cfg)), SHA256: hex.EncodeToString(make([]byte, sha256.Size))}},
+	}
+	mj, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	rec, err := age.NewScryptRecipient(importPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SetWorkFactor(bundle.WorkFactor)
+	enc, err := age.Encrypt(&buf, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(enc)
+	tw := tar.NewWriter(gz)
+	for _, e := range []struct {
+		name string
+		data []byte
+	}{{"manifest.json", mj}, {"core/config.yaml", cfg}} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: e.name, Mode: 0o600, Size: int64(len(e.data)), ModTime: importNow}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []interface{ Close() error }{tw, gz, enc} {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "bad.mwbundle")
+	if err := os.WriteFile(f, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func exitCode(err error) int {
+	var xe *ExitError
+	if errors.As(err, &xe) {
+		return xe.Code
+	}
+	return -1
+}
+
+// TestImportRefusals (D-06, T-03-10): a wrong password, a bundle whose checksums
+// do not match and a missing file all end with exit 1 before anything is written:
+// no config.yaml, no backup folder, no add-on call.
+func TestImportRefusals(t *testing.T) {
+	good := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n", "a")
+	cases := []struct {
+		name, path, password string
+		want                 []string
+	}{
+		{"wrong password", good, "not the password", []string{"wrong password, or not a my-workspace bundle"}},
+		{"checksum mismatch", badSumBundle(t), importPassword, []string{"checksum mismatch: core/config.yaml"}},
+		{"missing file", filepath.Join(t.TempDir(), "nope.mwbundle"), importPassword, []string{"read "}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newImportHome(t)
+			h.install(t, "a")
+			var stderr bytes.Buffer
+			ran := false
+			sum, err := Import(ImportOptions{
+				Path: tc.path, Password: tc.password, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+				Run: func(*exec.Cmd, func()) (int, error) { ran = true; return 0, nil },
+			})
+			if exitCode(err) != 1 {
+				t.Fatalf("Import err = %v, want exit 1", err)
+			}
+			out := stderr.String() + err.Error()
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("output lacks %q:\n%s", w, out)
+				}
+			}
+			if ran || sum.Failed != 0 || sum.BackupDir != "" {
+				t.Errorf("ran %v, summary %+v: nothing may run", ran, sum)
+			}
+			for _, rel := range []string{".config/my-workspace/config.yaml", ".local/state/my-workspace/backups"} {
+				if h.exists(rel) {
+					t.Errorf("%s was created by a refused import", rel)
+				}
+			}
+		})
+	}
+}
+
+// fakeRun stands in for the terminal-attached runner: it never starts the child.
+// It lets the add-on named in results answer with an exit status and, when the
+// status is 0, a result written the way an add-on writes it on descriptor 4.
+func fakeRun(t *testing.T, h *importHome, status map[string]int, result map[string]string, ran *[]string) Runner {
+	return func(child *exec.Cmd, afterStart func()) (int, error) {
+		name := strings.TrimPrefix(filepath.Base(child.Path), "my-workspace-")
+		*ran = append(*ran, name)
+		if body, ok := result[name]; ok {
+			if _, err := child.ExtraFiles[1].WriteString(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if name == "b" { // the add-on that changed a file made a backup
+			dir := filepath.Join(h.path(".local/state/my-workspace/backups/20261122T100000Z"), "b")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "old.yaml"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		afterStart()
+		return status[name], nil
+	}
+}
+
+// TestImportReport pins the report every later plan's tests match against: the
+// config line, the per-add-on summary, the per-change format, warnings, the
+// skipped add-ons with their reason, the failure of one add-on not stopping the
+// next, and the backup folder line.
+func TestImportReport(t *testing.T) {
+	h := newImportHome(t)
+	for _, n := range []string{"a", "b", "d"} {
+		h.install(t, n)
+	}
+	path := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n  b:\n    enabled: true\n  d:\n    enabled: false\n", "a", "b", "d", "g")
+	var stderr bytes.Buffer
+	var ran []string
+	res := `{"schema":1,"changes":[` +
+		`{"action":"add","kind":"profile","subject":"p1"},` +
+		`{"action":"add","kind":"profile","subject":"p2","note":"a note"},` +
+		`{"action":"same","kind":"profile","subject":"p3"},` +
+		`{"action":"keep","kind":"profile","subject":"p4"},` +
+		`{"action":"clone","kind":"profile","subject":"p5","note":"from remote"},` +
+		`{"action":"skip","kind":"profile","subject":"p6"},` +
+		`{"action":"fail","kind":"profile","subject":"p7","note":"boom"}],` +
+		`"warnings":["heads up\u001b[31m"]}`
+	sum, err := Import(ImportOptions{
+		Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+		Run: fakeRun(t, h, map[string]int{"a": 1}, map[string]string{"b": res}, &ran),
+	})
+	if err != nil {
+		t.Fatalf("Import: %v\n%s", err, stderr.String())
+	}
+	out := stderr.String()
+	for _, want := range []string{
+		"import: config.yaml written from the bundle\n",
+		"import: a: failed: exit status 1\n",
+		"import: b: 2 added, 1 unchanged\n",
+		"import: b: p2: added: a note\n",
+		"import: b: p4: kept\n",
+		"import: b: p5: cloned: from remote\n",
+		"import: b: p6: skipped\n",
+		"import: b: p7: failed: boom\n",
+		"import: b: heads up[31m\n", // the escape character is stripped
+		"import: add-on d: not enabled in config.yaml; its data was not imported\n",
+		"import: add-on g: not enabled in config.yaml; its data was not imported\n",
+		"import: backups in ~/.local/state/my-workspace/backups/20261122T100000Z\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"p1:", "p3:", "\x1b"} {
+		if strings.Contains(out, not) {
+			t.Errorf("report holds %q, which must not be printed:\n%s", not, out)
+		}
+	}
+	if strings.Join(ran, ",") != "a,b" {
+		t.Errorf("add-ons run = %v, want a then b (a's failure does not stop b; d and g are skipped)", ran)
+	}
+	if sum.Failed != 1 || !strings.HasSuffix(sum.BackupDir, "backups/20261122T100000Z") {
+		t.Errorf("summary = %+v, want 1 failed and the backup folder", sum)
+	}
+}
+
+// TestImportInterrupted: a pass-through that was ended by Ctrl-C or SIGTERM stops
+// the whole import with that status; the next add-on is not started.
+func TestImportInterrupted(t *testing.T) {
+	for _, code := range []int{130, 143} {
+		h := newImportHome(t)
+		h.install(t, "a")
+		h.install(t, "b")
+		path := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n  b:\n    enabled: true\n", "a", "b")
+		var stderr bytes.Buffer
+		var ran []string
+		_, err := Import(ImportOptions{
+			Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+			Run: fakeRun(t, h, map[string]int{"a": code}, nil, &ran),
+		})
+		if exitCode(err) != code {
+			t.Errorf("status %d: Import err = %v, want exit %d", code, err, code)
+		}
+		if strings.Join(ran, ",") != "a" {
+			t.Errorf("status %d: add-ons run = %v, want only a", code, ran)
+		}
+		if !strings.Contains(stderr.String(), "import: a: interrupted") {
+			t.Errorf("status %d: report lacks the interruption:\n%s", code, stderr.String())
+		}
+	}
+}
+
+// TestImportKeepsExistingConfig (D-13 tracer part): a config.yaml already on the
+// target is left byte-identical and reported as kept, and it decides which
+// add-ons run.
+func TestImportKeepsExistingConfig(t *testing.T) {
+	h := newImportHome(t)
+	h.install(t, "a")
+	const mine = "# mine\nschema: 1\n"
+	if err := os.MkdirAll(h.path(".config/my-workspace"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.path(".config/my-workspace/config.yaml"), []byte(mine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n", "a")
+	var stderr bytes.Buffer
+	var ran []string
+	if _, err := Import(ImportOptions{
+		Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+		Run: fakeRun(t, h, nil, nil, &ran),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(h.path(".config/my-workspace/config.yaml"))
+	if err != nil || string(got) != mine {
+		t.Errorf("config.yaml = %q (%v), want it untouched", got, err)
+	}
+	if !strings.Contains(stderr.String(), "import: config.yaml kept (exists)") {
+		t.Errorf("report lacks the kept line:\n%s", stderr.String())
+	}
+	if len(ran) != 0 || !strings.Contains(stderr.String(), "add-on a: not enabled in config.yaml") {
+		t.Errorf("ran %v; the target's config does not enable a, so it must be skipped:\n%s", ran, stderr.String())
+	}
+}
+
+// TestImportRefusesNewerConfig: a bundled config.yaml this core cannot read is
+// refused before it is put in the config folder, where it would break every shell.
+func TestImportRefusesNewerConfig(t *testing.T) {
+	h := newImportHome(t)
+	path := goodBundle(t, "schema: 99\n")
+	_, err := Import(ImportOptions{
+		Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &bytes.Buffer{},
+		Run: func(*exec.Cmd, func()) (int, error) { return 0, nil },
+	})
+	if exitCode(err) != 78 {
+		t.Fatalf("Import err = %v, want exit 78", err)
+	}
+	if h.exists(".config/my-workspace/config.yaml") {
+		t.Errorf("config.yaml was written")
+	}
+}

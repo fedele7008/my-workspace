@@ -3,6 +3,7 @@ package repoaddon
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,4 +133,165 @@ func TestRepoExportRefusals(t *testing.T) {
 	if _, err := Export(exportCtx(""), protocol.ExportRequest{Schema: 1, Home: filepath.Dir(s.Path)}); err == nil {
 		t.Errorf("an export without MW_ADDON_CONFIG was served")
 	}
+}
+
+// importReq is an __import request for the bundle's repo.yaml text into home.
+func importReq(home, backupDir, repoYAML string) protocol.ImportRequest {
+	req := protocol.ImportRequest{
+		Schema: 1, PayloadSchema: 1,
+		Source:    protocol.Party{Home: "/home/alice", User: "alice", Host: "old"},
+		Target:    protocol.Party{Home: home, User: "bob", Host: "new"},
+		BackupDir: backupDir,
+	}
+	if repoYAML != "" {
+		req.Files = []protocol.PayloadFile{{Path: "repo.yaml", Data: []byte(repoYAML)}}
+	}
+	return req
+}
+
+const bundledProfile = "schema: 1\nprofiles:\n  - alias: p72\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"7.2\"\n"
+
+// TestRepoImport (MIG-03, MIG-04, D-11, D-16): the bundle's profiles are
+// registered under the target home; one that is already registered is unchanged
+// and makes no backup; an import that adds backs repo.yaml up first, once.
+func TestRepoImport(t *testing.T) {
+	t.Run("registered-is-same", func(t *testing.T) {
+		s, file := newStore(t, bundledProfile)
+		before := fileText(t, file)
+		backup := filepath.Join(t.TempDir(), "backup")
+		res, err := Import(exportCtx(file), importReq(s.Home, backup, bundledProfile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Changes) != 1 || res.Changes[0].Action != "same" || res.Changes[0].Subject != "p72" || res.Changes[0].Kind != "profile" {
+			t.Errorf("changes = %+v, want one same for p72", res.Changes)
+		}
+		if _, err := os.Lstat(backup); err == nil || len(res.BackedUp) != 0 {
+			t.Errorf("an import that changed nothing made a backup (%v, %v)", res.BackedUp, err)
+		}
+		if got := fileText(t, file); got != before {
+			t.Errorf("repo.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("new-profile-into-existing-store", func(t *testing.T) {
+		const mine = "# mine\nschema: 1\nprofiles:\n  - alias: other\n    parent: ~/work\n    dir: other\n"
+		s, file := newStore(t, mine)
+		backup := filepath.Join(t.TempDir(), "backup")
+		res, err := Import(exportCtx(file), importReq(s.Home, backup, bundledProfile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Changes) != 1 || res.Changes[0].Action != "add" || res.Changes[0].Subject != "p72" {
+			t.Fatalf("changes = %+v, want one add for p72", res.Changes)
+		}
+		if len(res.BackedUp) != 1 || res.BackedUp[0] != "repo.yaml" {
+			t.Errorf("backed_up = %v, want [repo.yaml]", res.BackedUp)
+		}
+		if got := fileText(t, filepath.Join(backup, "repo.yaml")); got != mine {
+			t.Errorf("backup = %q, want the original %q", got, mine)
+		}
+		got := fileText(t, file)
+		for _, want := range []string{"# mine", "alias: other", "alias: p72", "parent: ~/work", "dir: prod-7.2"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("repo.yaml lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "/home/alice") {
+			t.Errorf("repo.yaml holds a path of the source home:\n%s", got)
+		}
+	})
+
+	t.Run("no-store-yet", func(t *testing.T) {
+		s, file := newStore(t, "")
+		backup := filepath.Join(t.TempDir(), "backup")
+		res, err := Import(exportCtx(file), importReq(s.Home, backup, bundledProfile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Changes) != 1 || res.Changes[0].Action != "add" {
+			t.Fatalf("changes = %+v, want one add", res.Changes)
+		}
+		// There was nothing to back up, so no copy and no folder.
+		if _, err := os.Lstat(backup); err == nil || len(res.BackedUp) != 0 {
+			t.Errorf("a backup was made of a file that did not exist (%v, %v)", res.BackedUp, err)
+		}
+		if got := fileText(t, file); !strings.Contains(got, "parent: ~/work") {
+			t.Errorf("repo.yaml = %q", got)
+		}
+	})
+
+	t.Run("absolute-parent-outside-home", func(t *testing.T) {
+		s, file := newStore(t, "")
+		yaml := "schema: 1\nprofiles:\n  - alias: srv\n    parent: /srv/code\n    dir: tool\n    project: tools\n  - alias: mine\n    parent: ~/work\n    dir: mine\n    project: tools\n"
+		res, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), yaml))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Warnings) != 1 || res.Warnings[0] != "absolute path kept: /srv/code" {
+			t.Errorf("warnings = %v, want only `absolute path kept: /srv/code`", res.Warnings)
+		}
+		if got := fileText(t, file); !strings.Contains(got, "parent: /srv/code") {
+			t.Errorf("the absolute parent was rewritten:\n%s", got)
+		}
+		if len(res.Changes) != 2 {
+			t.Errorf("changes = %+v, want two adds", res.Changes)
+		}
+	})
+
+	t.Run("empty-backup-dir-fails-without-writing", func(t *testing.T) {
+		s, file := newStore(t, "schema: 1\nprofiles: []\n")
+		before := fileText(t, file)
+		if _, err := Import(exportCtx(file), importReq(s.Home, "", bundledProfile)); err == nil {
+			t.Fatalf("an import with a profile to add and no backup folder succeeded")
+		}
+		if got := fileText(t, file); got != before {
+			t.Errorf("repo.yaml changed without a backup folder:\n%s", got)
+		}
+	})
+
+	t.Run("alias-collision-is-an-error", func(t *testing.T) {
+		s, file := newStore(t, "schema: 1\nprofiles:\n  - alias: p72\n    parent: ~/work\n    dir: somewhere-else\n")
+		before := fileText(t, file)
+		if _, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile)); err == nil {
+			t.Fatalf("an alias used by another profile was imported")
+		}
+		if got := fileText(t, file); got != before {
+			t.Errorf("repo.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("no-repo-yaml-in-bundle", func(t *testing.T) {
+		s, file := newStore(t, "")
+		res, err := Import(exportCtx(file), importReq(s.Home, "", ""))
+		if err != nil || len(res.Changes) != 0 {
+			t.Errorf("Import = %+v, %v, want an empty result", res, err)
+		}
+	})
+
+	t.Run("dry-run-writes-nothing", func(t *testing.T) {
+		s, file := newStore(t, "")
+		req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile)
+		req.DryRun = true
+		res, err := Import(exportCtx(file), req)
+		if err != nil || len(res.Changes) != 1 || res.Changes[0].Action != "add" {
+			t.Fatalf("Import = %+v, %v", res, err)
+		}
+		if _, err := os.Lstat(file); err == nil {
+			t.Errorf("a dry run created repo.yaml")
+		}
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		s, file := newStore(t, "")
+		if _, err := Import(exportCtx(file), importReq("", "x", bundledProfile)); err == nil {
+			t.Errorf("a request without a target home was served")
+		}
+		if _, err := Import(exportCtx(""), importReq(s.Home, "x", bundledProfile)); err == nil {
+			t.Errorf("an import without MW_ADDON_CONFIG was served")
+		}
+		if _, err := Import(exportCtx(file), importReq(s.Home, "x", "profiles: [unclosed")); err == nil {
+			t.Errorf("a repo.yaml that does not parse was imported")
+		}
+	})
 }
