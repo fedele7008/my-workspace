@@ -76,13 +76,29 @@ func Join(parts []string) string {
 	return strings.Join(kept, " ")
 }
 
-// Sanitize removes the characters that could drive a terminal when stored text
-// is printed: C0 controls (below 0x20), DEL, C1 controls (0x80-0x9f) and ESC.
-// Invalid UTF-8 becomes U+FFFD.
+// strip reports a rune Sanitize removes: C0 controls (below 0x20), DEL, C1
+// controls (0x80-0x9f), the bidirectional controls that can visually reorder a
+// row (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) and the line and
+// paragraph separators U+2028 and U+2029. The zero-width joiners U+200C and
+// U+200D stay: scripts and emoji sequences need them.
+func strip(r rune) bool {
+	switch {
+	case r < 0x20, r >= 0x7f && r <= 0x9f:
+		return true
+	case r == 0x061c, r == 0x200e, r == 0x200f, r == 0x2028, r == 0x2029:
+		return true
+	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
+
+// Sanitize removes the characters that could drive a terminal or spoof a row
+// when stored text is printed (see strip). Invalid UTF-8 becomes U+FFFD.
 func Sanitize(s string) string {
 	clean := true
 	for _, r := range s {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == utf8.RuneError {
+		if strip(r) || r == utf8.RuneError {
 			clean = false
 			break
 		}
@@ -99,7 +115,7 @@ func Sanitize(s string) string {
 			b.WriteRune(utf8.RuneError)
 			continue
 		}
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+		if strip(r) {
 			continue
 		}
 		b.WriteRune(r)

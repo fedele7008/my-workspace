@@ -67,6 +67,12 @@ func TestSanitize(t *testing.T) {
 		"plain text unchanged":         {"prod 7.10 é日本", "prod 7.10 é日本"},
 		"invalid UTF-8 becomes U+FFFD": {"a\xffb", "a�b"},
 		"empty":                        {"", ""},
+		// IN-02: bidi controls and line separators can reorder or break a row.
+		"bidi embeddings and overrides stripped": {"a\u202ecod.exe\u202cb", "acod.exeb"},
+		"bidi isolates stripped":                 {"a\u2066b\u2067c\u2068d\u2069e", "abcde"},
+		"LRM, RLM and ALM stripped":              {"a\u200eb\u200fc\u061cd", "abcd"},
+		"line and paragraph separator stripped":  {"a\u2028b\u2029c", "abc"},
+		"joiners kept for scripts and emoji":     {"a\u200db\u200cc", "a\u200db\u200cc"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
