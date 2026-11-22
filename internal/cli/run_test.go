@@ -155,19 +155,20 @@ func TestWaitAddonKillGrace(t *testing.T) {
 		termLog int           // "TERM" lines expected
 		intLog  int           // "INT" lines expected
 		quitLog int           // "QUIT" lines expected
+		sig     bool          // the add-on ended by a signal: core restores the terminal (WR-02)
 	}{
 		{
 			name:  "term-ignored",
 			traps: "trap 'echo TERM >> \"$log\"' TERM\ntrap 'echo INT >> \"$log\"' INT\n",
 			// SIGINT is core's own Ctrl-C copy; the second SIGTERM must not extend the grace.
 			steps: []step{{0, syscall.SIGTERM, false}, {800 * time.Millisecond, syscall.SIGINT, false}, {1600 * time.Millisecond, syscall.SIGTERM, false}},
-			want:  143, min: 2 * time.Second, max: 3400 * time.Millisecond, termLog: 2,
+			want:  143, min: 2 * time.Second, max: 3400 * time.Millisecond, termLog: 2, sig: true,
 		},
 		{
 			name:  "hup-then-term",
 			traps: "trap 'echo HUP >> \"$log\"' HUP\ntrap 'echo TERM >> \"$log\"' TERM\n",
 			steps: []step{{0, syscall.SIGHUP, false}, {800 * time.Millisecond, syscall.SIGTERM, false}},
-			want:  129, min: 2 * time.Second, max: 3400 * time.Millisecond, termLog: 1,
+			want:  129, min: 2 * time.Second, max: 3400 * time.Millisecond, termLog: 1, sig: true,
 		},
 		{
 			name:  "exits-in-grace",
@@ -187,13 +188,13 @@ func TestWaitAddonKillGrace(t *testing.T) {
 			name:  "int-ignored",
 			traps: "trap 'echo INT >> \"$log\"' INT\n",
 			steps: []step{{0, syscall.SIGINT, true}, {800 * time.Millisecond, syscall.SIGINT, true}},
-			want:  130, min: 2 * time.Second, max: 3400 * time.Millisecond, intLog: 2,
+			want:  130, min: 2 * time.Second, max: 3400 * time.Millisecond, intLog: 2, sig: true,
 		},
 		{
 			name:  "quit-ignored",
 			traps: "trap 'echo QUIT >> \"$log\"' QUIT\n",
 			steps: []step{{0, syscall.SIGQUIT, true}},
-			want:  131, min: 2 * time.Second, max: 3400 * time.Millisecond, quitLog: 1,
+			want:  131, min: 2 * time.Second, max: 3400 * time.Millisecond, quitLog: 1, sig: true,
 		},
 		{
 			// The grace is once only: a later signal of another kind does not extend
@@ -201,7 +202,15 @@ func TestWaitAddonKillGrace(t *testing.T) {
 			name:  "int-then-term-ignored",
 			traps: "trap 'echo INT >> \"$log\"' INT\ntrap 'echo TERM >> \"$log\"' TERM\n",
 			steps: []step{{0, syscall.SIGINT, true}, {1200 * time.Millisecond, syscall.SIGTERM, false}},
-			want:  130, min: 2 * time.Second, max: 3400 * time.Millisecond, intLog: 1, termLog: 1,
+			want:  130, min: 2 * time.Second, max: 3400 * time.Millisecond, intLog: 1, termLog: 1, sig: true,
+		},
+		{
+			// Something outside core kills the add-on (SIGKILL cannot be caught, so
+			// core never sees it): a death by signal, and so a terminal to restore.
+			name:  "add-on-killed-from-outside",
+			traps: "",
+			steps: []step{{0, syscall.SIGKILL, true}},
+			want:  137, max: 2 * time.Second, sig: true,
 		},
 		{
 			// The normal Ctrl-C: the add-on ends by itself with its own 130.
@@ -232,13 +241,14 @@ func TestWaitAddonKillGrace(t *testing.T) {
 			}
 			sigs := make(chan os.Signal, 4)
 			type result struct {
-				code int
-				err  error
+				code     int
+				signaled bool
+				err      error
 			}
 			res := make(chan result, 1)
 			go func() {
-				code, err := waitAddon(child, sigs)
-				res <- result{code, err}
+				code, signaled, err := waitAddon(child, sigs)
+				res <- result{code, signaled, err}
 			}()
 			start := time.Now()
 			for _, st := range tc.steps {
@@ -248,7 +258,9 @@ func TestWaitAddonKillGrace(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				sigs <- st.sig
+				if st.sig != syscall.SIGKILL { // never delivered to core
+					sigs <- st.sig
+				}
 			}
 			var r result
 			select {
@@ -259,6 +271,9 @@ func TestWaitAddonKillGrace(t *testing.T) {
 			elapsed := time.Since(start)
 			if r.err != nil || r.code != tc.want {
 				t.Fatalf("waitAddon = (%d, %v), want (%d, nil)", r.code, r.err, tc.want)
+			}
+			if r.signaled != tc.sig {
+				t.Fatalf("waitAddon reports ended-by-signal = %v, want %v", r.signaled, tc.sig)
 			}
 			if elapsed < tc.min || elapsed >= tc.max {
 				t.Fatalf("waitAddon returned %v after the first signal, want [%v, %v)", elapsed, tc.min, tc.max)

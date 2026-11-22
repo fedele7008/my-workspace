@@ -180,12 +180,20 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	// survives exec and the add-on would inherit it.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, catchSignals(signal.Ignored)...)
+	// The controlling terminal's settings as the shell left them. An add-on that
+	// ends by a signal (core's own SIGKILL at the grace included) cannot restore
+	// the terminal itself, so core does it; a normal exit is left as it is.
+	term := snapshotTerminal()
+	defer term.close()
 	if err := child.Start(); err != nil {
 		signal.Stop(sigs)
 		return fail(1, "run add-on %s: %v", name, err)
 	}
-	childCode, err := waitAddon(child, sigs)
+	childCode, signaled, err := waitAddon(child, sigs)
 	signal.Stop(sigs)
+	if signaled {
+		term.restore()
+	}
 	if err != nil {
 		return fail(1, "run add-on %s: %v", name, err)
 	}
@@ -248,9 +256,11 @@ var addonKillGrace = 10 * time.Second
 // delivered them to the add-on). The first of the four starts a timer of
 // addonKillGrace, so an add-on that ignores or hangs on its signal cannot hold
 // the shell; a later one never restarts or extends it. When the timer fires the
-// add-on is sent SIGKILL and core reports 128 plus the first signal's number. A
-// wait error that is not an exit status is returned with status 0.
-func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, error) {
+// add-on is sent SIGKILL and core reports 128 plus the first signal's number. The
+// second result is true when the add-on ended by a signal (core's SIGKILL
+// included): it could not clean up after itself. A wait error that is not an
+// exit status is returned with status 0.
+func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, bool, error) {
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
 	var (
@@ -297,20 +307,22 @@ loop:
 		}
 	}
 	if waitErr == nil {
-		return 0, nil
+		return 0, false, nil
 	}
-	if killed {
-		var ee *exec.ExitError
-		if errors.As(waitErr, &ee) {
-			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL {
-				return 128 + int(first), nil
+	signaled := false
+	var ee *exec.ExitError
+	if errors.As(waitErr, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			signaled = true
+			if killed && ws.Signal() == syscall.SIGKILL {
+				return 128 + int(first), true, nil
 			}
 		}
 	}
 	if code := exitCodeOf(waitErr); code != 0 {
-		return code, nil
+		return code, signaled, nil
 	}
-	return 0, waitErr
+	return 0, false, waitErr
 }
 
 func orCode(child, fallback int) int {
