@@ -3,23 +3,138 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>my-workspace documentation</title>
-<meta name="description" content="Documentation for my-workspace, in English and Korean. my-workspace 문서, 영어와 한국어.">
+<title>my-workspace: jump to any repo by name</title>
+<meta name="description" content="my-workspace is a small shell helper for Linux. Pick a short command name and jump to the right repository checkout in bash, zsh or fish.">
 <link rel="stylesheet" href="assets/style.css">
 </head>
-<body class="chooser">
+<body class="landing">
+<a class="skip" href="#main">Skip to content</a>
+<header class="landing-bar">
+<a class="brand" href="index.html">my-workspace</a>
+<nav class="landing-nav" aria-label="Site">
+<a href="en/index.html">Docs</a>
+<a class="landing-nav-wide" href="en/getting-started.html">Getting started</a>
+<a class="landing-nav-wide" href="en/contributing.html">Contributing</a>
+</nav>
+<a class="lang-switch" href="index.ko.html" hreflang="ko" lang="ko">한국어</a>
+</header>
 <main id="main">
-<h1>my-workspace</h1>
-<div class="choices">
-<div class="choice" lang="en">
-<p>A shell helper for Linux. Type one short command, and your shell moves to the right place.</p>
-<p><a class="choose" href="en/index.html" hreflang="en" lang="en">English</a></p>
+<section class="landing-hero">
+<div class="landing-hero-text">
+<h1>Jump to any checkout by name</h1>
+<p class="landing-lead">my-workspace is a small helper for bash, zsh and fish on Linux. Give a command you named, such as <code>rj</code>, a few letters of a project, and the shell you are typing in moves to that repo.</p>
+<p class="landing-actions"><a class="button" href="en/getting-started.html">Get started</a><a class="button" href="en/index.html">Read the docs</a></p>
 </div>
-<div class="choice" lang="ko">
-<p>Linux용 셸 도우미입니다. 짧은 명령 하나를 입력하면 셸이 알맞은 작업 위치로 이동합니다.</p>
-<p><a class="choose" href="ko/index.html" hreflang="ko" lang="ko">한국어</a></p>
+<div class="landing-field">
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prod 7.2
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2
+<span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prd
+<span class="e">→ prod-7.2 (~/work/prod-7.2)</span>
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+<figcaption>Two jumps from your home directory: first with the full project name and version, then with a rough guess. When the name is a guess, rj tells you where it went. Output from a real test run.</figcaption>
+</figure>
 </div>
+</section>
+<section class="landing-board" aria-labelledby="what-you-can-do">
+<div class="landing-tile tile-intro">
+<h2 id="what-you-can-do">What you can do</h2>
+<p>Today my-workspace ships its core program and one <a href="en/glossary.html#add-on">add-on</a> for repositories. Here is what the two give you.</p>
 </div>
+<div class="landing-tile tile-jump">
+<span class="tile-ui" data-ui aria-hidden="true"><code>rj prd</code></span>
+<h3 id="jump-by-name">Jump with a short name</h3>
+<p>Type <code>rj prod 7.2</code>, or only a few letters of the name. my-workspace finds the closest match and takes you there.</p>
+<p><a href="en/addon-repo.html#jumping">How jumping works</a></p>
+</div>
+<div class="landing-tile tile-pick">
+<span class="tile-ui tile-keys" data-ui aria-hidden="true"><kbd>Enter</kbd> <kbd>Esc</kbd></span>
+<h3 id="choose-from-a-list">Choose when a name fits twice</h3>
+<p>If a name matches more than one repo, the <a href="en/glossary.html#picker">picker</a> opens: a list in your terminal. Type to narrow it, then press Enter to jump or Esc to cancel.</p>
+<p><a href="en/addon-repo.html#the-picker">The picker</a></p>
+</div>
+<div class="landing-tile tile-repos">
+<span class="tile-ui" data-ui aria-hidden="true"><code>~/work/prod-7.2</code></span>
+<h3 id="bring-your-repos">Clone, register or scan</h3>
+<p>Clone a new repo, register a clone you already have, or scan a directory to register many at once. Each one is saved as a <a href="en/glossary.html#profile">profile</a> with a name you can jump to.</p>
+<p><a href="en/addon-repo.html#repo-clone">Clone</a> · <a href="en/addon-repo.html#repo-scan">Scan</a></p>
+</div>
+<div class="landing-tile tile-names">
+<span class="tile-ui" data-ui aria-hidden="true"><code>repo rj</code></span>
+<h3 id="your-own-names">Your names, your shell</h3>
+<p>The commands are <a href="en/glossary.html#shell-function">shell functions</a> whose names you choose in <code>config.yaml</code>. They work the same in bash, zsh and fish.</p>
+<p><a href="en/configuration.html#function-names">Rename the functions</a></p>
+</div>
+<div class="landing-tile tile-planned">
+<p>Planned, not built yet: a wrapper for the rbt review tool, kube cluster switching and env toolchains. <a href="en/status.html#planned-not-available">See the status page</a>.</p>
+</div>
+</section>
+<section class="landing-start" aria-labelledby="get-started-in-3-steps">
+<div class="landing-start-head">
+<h2 id="get-started-in-3-steps">Get started in 3 steps</h2>
+<p>This is the short version. The Getting started page walks through each step and shows the output you should see.</p>
+</div>
+<ol class="landing-steps">
+<li class="step-build">
+<h3 id="step-build">Build and install</h3>
+<p>In a checkout of this repository, build with one command: <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code></p>
+<p>Then put the programs where your shell can find them.</p>
+<p><a href="en/getting-started.html#build-the-programs">Build the programs</a></p>
+</li>
+<li class="step-turn-on">
+<h3 id="step-turn-on">Turn it on</h3>
+<p>Run <code>my-workspace config init</code> to write your config file, and set the repo add-on to <code>enabled: true</code>. Then add one line to your <a href="en/glossary.html#rc-file">rc file</a>, the file your shell reads at start.</p>
+<fieldset class="rc-pick">
+<legend>Your shell</legend>
+<input class="rc-radio" type="radio" name="rc-shell" id="rc-bash">
+<label for="rc-bash">bash</label>
+<input class="rc-radio" type="radio" name="rc-shell" id="rc-zsh" checked>
+<label for="rc-zsh">zsh</label>
+<input class="rc-radio" type="radio" name="rc-shell" id="rc-fish">
+<label for="rc-fish">fish</label>
+<div class="rc-out">
+<div class="rc-for rc-for-bash"><code>~/.bashrc</code> <code>eval "$(my-workspace init bash)"</code></div>
+<div class="rc-for rc-for-zsh"><code>~/.zshrc</code> <code>eval "$(my-workspace init zsh)"</code></div>
+<div class="rc-for rc-for-fish"><code>~/.config/fish/config.fish</code> <code>my-workspace init fish | source</code></div>
+</div>
+</fieldset>
+<p><a href="en/getting-started.html#create-your-config">Create your config</a> · <a href="en/getting-started.html#add-one-line-to-your-rc-file">Add the rc line</a></p>
+</li>
+<li class="step-jump">
+<h3 id="step-jump">Add a repo and jump</h3>
+<p>Clone a repo with <code>repo clone</code>, or register one you have with <code>repo add</code>. From then on, <code>rj prod 7.2</code> takes you there from anywhere.</p>
+<p><a href="en/getting-started.html#get-your-first-repo">Your first repo</a> · <a href="en/getting-started.html#jump-with-rj">Jump with rj</a></p>
+</li>
+</ol>
+</section>
+<section class="landing-more" aria-labelledby="read-more">
+<div class="landing-more-text">
+<h2 id="read-more">Read more</h2>
+<ul class="landing-links">
+<li><a href="en/getting-started.html"><span>Getting started</span><span>Build it, set it up and make your first jump.</span></a></li>
+<li><a href="en/index.html"><span>Documentation overview</span><span>What my-workspace is and how it works.</span></a></li>
+<li><a href="en/addon-repo.html"><span>Repo add-on guide</span><span>Every repo command, the picker and profiles.</span></a></li>
+<li><a href="en/contributing.html"><span>Contributing</span><span>Build, test and change the project itself.</span></a></li>
+<li><a href="en/status.html"><span>Status</span><span>What ships today and what is planned.</span></a></li>
+</ul>
+</div>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo ls
+   alias  project  version  ref   path             remote
+          prod     7.2      7.2   ~/work/prod-7.2  ssh://git@example.com/acme/prod.git
+          tools             main  ~/src/tools      ssh://git@example.com/acme/tools.git</code></pre>
+<figcaption><code>repo ls</code> lists every repo you registered, with its project, version and path. Output from a real test run.</figcaption>
+</figure>
+</section>
 </main>
+<footer class="landing-foot">
+<div class="landing-mark" aria-hidden="true">my-workspace</div>
+<p>A shell helper for Linux, documented in English and Korean. These pages are plain HTML and CSS and load nothing from the network.</p>
+<p><a href="en/index.html">Documentation</a> · <a href="en/status.html">Status</a> · <a href="index.ko.html" hreflang="ko" lang="ko">한국어</a></p>
+</footer>
 </body>
 </html>

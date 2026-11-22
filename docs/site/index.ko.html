@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>my-workspace: 이름 하나로 저장소 이동</title>
+<meta name="description" content="Linux용 작은 셸 도우미 my-workspace예요. 직접 정한 짧은 명령으로 bash, zsh, fish에서 원하는 저장소 체크아웃으로 이동할 수 있어요.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="landing">
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header class="landing-bar">
+<a class="brand" href="index.ko.html">my-workspace</a>
+<nav class="landing-nav" aria-label="사이트">
+<a href="ko/index.html">문서</a>
+<a class="landing-nav-wide" href="ko/getting-started.html">시작하기</a>
+<a class="landing-nav-wide" href="ko/contributing.html">기여 안내</a>
+</nav>
+<a class="lang-switch" href="index.html" hreflang="en" lang="en">English</a>
+</header>
+<main id="main">
+<section class="landing-hero">
+<div class="landing-hero-text">
+<h1>이름 하나로 원하는 저장소까지</h1>
+<p class="landing-lead">my-workspace는 Linux의 bash, zsh, fish에서 쓰는 작은 도우미예요. 직접 이름 붙인 명령, 예를 들어 <code>rj</code>에 프로젝트 이름 몇 글자만 주면 지금 쓰는 셸이 그 저장소로 옮겨 가요.</p>
+<p class="landing-actions"><a class="button" href="ko/getting-started.html">시작하기</a><a class="button" href="ko/index.html">문서 읽기</a></p>
+</div>
+<div class="landing-field">
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prod 7.2
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2
+<span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prd
+<span class="e">→ prod-7.2 (~/work/prod-7.2)</span>
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+<figcaption>홈 디렉터리에서 두 번 이동한 기록이에요. 처음에는 프로젝트 이름과 버전을 다 적었고, 두 번째에는 대충 몇 글자만 적었어요. 이름을 어림해서 적으면 rj가 어디로 갔는지 알려 줘요. 실제 테스트 실행에서 받은 출력이에요.</figcaption>
+</figure>
+</div>
+</section>
+<section class="landing-board" aria-labelledby="what-you-can-do">
+<div class="landing-tile tile-intro">
+<h2 id="what-you-can-do">할 수 있는 일</h2>
+<p>지금은 코어 프로그램과 저장소를 다루는 <a href="ko/glossary.html#add-on">애드온(add-on)</a> 하나가 제공돼요. 이 둘로 이런 일을 할 수 있어요.</p>
+</div>
+<div class="landing-tile tile-jump">
+<span class="tile-ui" data-ui aria-hidden="true"><code>rj prd</code></span>
+<h3 id="jump-by-name">짧은 이름으로 이동</h3>
+<p><code>rj prod 7.2</code>처럼 적어도 되고, 이름 몇 글자만 적어도 돼요. 가장 잘 맞는 저장소를 찾아서 바로 데려다줘요.</p>
+<p><a href="ko/addon-repo.html#jumping">이동 방식 보기</a></p>
+</div>
+<div class="landing-tile tile-pick">
+<span class="tile-ui tile-keys" data-ui aria-hidden="true"><kbd>Enter</kbd> <kbd>Esc</kbd></span>
+<h3 id="choose-from-a-list">이름이 겹칠 때 고르기</h3>
+<p>이름에 맞는 저장소가 여럿이면 터미널에 목록, 곧 <a href="ko/glossary.html#picker">피커(picker)</a>가 열려요. 글자를 더 입력해 좁힌 다음, Enter로 이동하거나 Esc로 취소하세요.</p>
+<p><a href="ko/addon-repo.html#the-picker">피커 사용법</a></p>
+</div>
+<div class="landing-tile tile-repos">
+<span class="tile-ui" data-ui aria-hidden="true"><code>~/work/prod-7.2</code></span>
+<h3 id="bring-your-repos">클론, 등록, 스캔</h3>
+<p>새 저장소를 클론하거나, 이미 있는 클론을 등록하거나, 디렉터리를 스캔해서 여러 개를 한 번에 등록할 수 있어요. 등록한 저장소는 이동할 때 쓸 이름과 함께 <a href="ko/glossary.html#profile">프로필(profile)</a>로 저장돼요.</p>
+<p><a href="ko/addon-repo.html#repo-clone">클론</a> · <a href="ko/addon-repo.html#repo-scan">스캔</a></p>
+</div>
+<div class="landing-tile tile-names">
+<span class="tile-ui" data-ui aria-hidden="true"><code>repo rj</code></span>
+<h3 id="your-own-names">원하는 이름, 원하는 셸</h3>
+<p>명령은 <code>config.yaml</code>에서 이름을 직접 정하는 <a href="ko/glossary.html#shell-function">셸 함수(shell function)</a>예요. bash, zsh, fish 어디서나 똑같이 동작해요.</p>
+<p><a href="ko/configuration.html#function-names">함수 이름 바꾸기</a></p>
+</div>
+<div class="landing-tile tile-planned">
+<p>rbt 리뷰 도구용 래퍼, kube 클러스터 전환, env 툴체인은 아직 계획 단계예요. <a href="ko/status.html#planned-not-available">진행 상황 페이지 보기</a></p>
+</div>
+</section>
+<section class="landing-start" aria-labelledby="get-started-in-3-steps">
+<div class="landing-start-head">
+<h2 id="get-started-in-3-steps">세 단계로 시작하기</h2>
+<p>여기에는 짧게만 적었어요. 시작하기 페이지에서는 단계마다 보게 될 출력까지 함께 보여 줘요.</p>
+</div>
+<ol class="landing-steps">
+<li class="step-build">
+<h3 id="step-build">빌드와 설치</h3>
+<p>이 저장소의 체크아웃에서 명령 하나로 빌드해요. 명령은 이거예요: <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code></p>
+<p>그다음 셸이 찾을 수 있는 곳에 프로그램을 두세요.</p>
+<p><a href="ko/getting-started.html#build-the-programs">프로그램 빌드하기</a></p>
+</li>
+<li class="step-turn-on">
+<h3 id="step-turn-on">켜기</h3>
+<p><code>my-workspace config init</code>을 실행해 설정 파일을 만들고, repo 애드온을 <code>enabled: true</code>로 바꿔요. 그리고 셸이 시작할 때 읽는 <a href="ko/glossary.html#rc-file">rc 파일</a>에 한 줄을 넣으세요.</p>
+<fieldset class="rc-pick">
+<legend>쓰는 셸</legend>
+<input class="rc-radio" type="radio" name="rc-shell" id="rc-bash">
+<label for="rc-bash">bash</label>
+<input class="rc-radio" type="radio" name="rc-shell" id="rc-zsh" checked>
+<label for="rc-zsh">zsh</label>
+<input class="rc-radio" type="radio" name="rc-shell" id="rc-fish">
+<label for="rc-fish">fish</label>
+<div class="rc-out">
+<div class="rc-for rc-for-bash"><code>~/.bashrc</code> <code>eval "$(my-workspace init bash)"</code></div>
+<div class="rc-for rc-for-zsh"><code>~/.zshrc</code> <code>eval "$(my-workspace init zsh)"</code></div>
+<div class="rc-for rc-for-fish"><code>~/.config/fish/config.fish</code> <code>my-workspace init fish | source</code></div>
+</div>
+</fieldset>
+<p><a href="ko/getting-started.html#create-your-config">설정 파일 만들기</a> · <a href="ko/getting-started.html#add-one-line-to-your-rc-file">rc 파일에 한 줄 넣기</a></p>
+</li>
+<li class="step-jump">
+<h3 id="step-jump">저장소 추가와 이동</h3>
+<p><code>repo clone</code>으로 저장소를 클론하거나, 이미 있는 클론은 <code>repo add</code>로 등록하세요. 그다음부터는 어디서든 <code>rj prod 7.2</code> 한 번이면 그 저장소로 가요.</p>
+<p><a href="ko/getting-started.html#get-your-first-repo">첫 저장소 준비하기</a> · <a href="ko/getting-started.html#jump-with-rj">rj로 이동하기</a></p>
+</li>
+</ol>
+</section>
+<section class="landing-more" aria-labelledby="read-more">
+<div class="landing-more-text">
+<h2 id="read-more">더 읽을거리</h2>
+<ul class="landing-links">
+<li><a href="ko/getting-started.html"><span>시작하기</span><span>빌드와 설정부터 첫 이동까지</span></a></li>
+<li><a href="ko/index.html"><span>문서 개요</span><span>my-workspace가 무엇이고 어떻게 동작하는지</span></a></li>
+<li><a href="ko/addon-repo.html"><span>repo 애드온 안내</span><span>모든 repo 명령, 피커, 프로필</span></a></li>
+<li><a href="ko/contributing.html"><span>기여 안내</span><span>프로젝트 빌드, 테스트, 수정 방법</span></a></li>
+<li><a href="ko/status.html"><span>진행 상황</span><span>지금 쓸 수 있는 기능과 계획 중인 기능</span></a></li>
+</ul>
+</div>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo ls
+   alias  project  version  ref   path             remote
+          prod     7.2      7.2   ~/work/prod-7.2  ssh://git@example.com/acme/prod.git
+          tools             main  ~/src/tools      ssh://git@example.com/acme/tools.git</code></pre>
+<figcaption><code>repo ls</code>는 등록한 저장소를 프로젝트, 버전, 경로와 함께 보여 줘요. 실제 테스트 실행에서 받은 출력이에요.</figcaption>
+</figure>
+</section>
+</main>
+<footer class="landing-foot">
+<div class="landing-mark" aria-hidden="true">my-workspace</div>
+<p>Linux용 셸 도우미 my-workspace의 문서는 영어와 한국어로 있어요. 이 페이지들은 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>
+<p><a href="ko/index.html">문서</a> · <a href="ko/status.html">진행 상황</a> · <a href="index.html" hreflang="en" lang="en">English</a></p>
+</footer>
+</body>
+</html>

@@ -3,8 +3,9 @@
 #
 #     sh docs/check-docs.sh
 #
-# The site is bilingual. docs/site/index.html is a small language chooser; the
-# pages live in docs/site/en/ and docs/site/ko/ and share docs/site/assets/.
+# The site is bilingual. docs/site/index.html (English) and docs/site/index.ko.html
+# (Korean) are the project landing pair; the documentation pages live in
+# docs/site/en/ and docs/site/ko/ and share docs/site/assets/.
 # The contributor Markdown is CONTRIBUTING.md and docs/dev/*.md (English) with
 # CONTRIBUTING.ko.md and docs/dev/ko/*.md (Korean). The script checks the site
 # pages, the Markdown and their mirror relationship, and prints one line per
@@ -20,11 +21,13 @@
 #   1  every relative href/src in site pages resolves against the page's own
 #      directory, including #fragments
 #   2  relative Markdown link targets exist
-#   3  no external resource, no script element, no remote CSS url() or @import
+#   3  no external resource, no script element, no remote CSS url() or
+#      @import, no @font-face (web font) in the CSS
 #   4  every page has a viewport meta, a title and links its stylesheet (the
-#      root page assets/style.css, language pages ../assets/style.css); a
-#      language page has <html lang> matching its directory; every h2 and h3
-#      has an id; no other page sits at the site root
+#      root pages assets/style.css, language pages ../assets/style.css); a
+#      language page has <html lang> matching its directory, index.html has
+#      <html lang="en"> and index.ko.html <html lang="ko">; every h2 and h3
+#      has an id; no page other than the two landings sits at the site root
 #   5  per language, the site nav block is identical on every page (aria-current
 #      aside) and links every page of that language
 #   6  mirror parity per language: CONTRIBUTING[.ko].md <-> contributing.html
@@ -42,12 +45,25 @@
 #       page in the other language, with the matching hreflang
 #   S6  <html lang> matches the page's directory (part of check 4)
 #   S7  the nav links the same pages in the same order in both languages
-#   S8  every <p paragraph of a Korean page and every plain paragraph of the
-#       Korean Markdown contains Korean text
+#   S8  every <p paragraph of a Korean page (index.ko.html included, leading
+#       whitespace allowed) and every plain paragraph of the Korean Markdown
+#       contains Korean text
 #   S9  every English Markdown file has a Korean twin and the reverse; per
 #       pair: identical fenced blocks, h1-h3 level sequence and backtick spans,
 #       and each file links its twin
-#   S10 the root chooser links en/index.html and ko/index.html
+#
+# Landing checks (docs/site/index.html and docs/site/index.ko.html):
+#   L1  both landings exist
+#   L2  index.html has <html lang="en">, index.ko.html <html lang="ko">
+#       (part of check 4)
+#   L3  each has exactly one a.lang-switch link to the other landing, with the
+#       matching hreflang
+#   L4  each links <lang>/index.html, <lang>/getting-started.html and
+#       <lang>/contributing.html of its own language, and no href starts with
+#       the other language's directory
+#   L5  the pair has the same heading levels and ids, byte-identical pre
+#       blocks and the same set of inline <code> spans
+#   L6  S8 covers index.ko.html (see S8)
 
 set -eu
 
@@ -70,7 +86,9 @@ for l in $langs; do
 	[ -d "$site/$l" ] || note "$site/$l" "language directory missing"
 done
 pages=""
-[ -e "$site/index.html" ] && pages="$site/index.html"
+for f in "$site/index.html" "$site/index.ko.html"; do
+	[ -e "$f" ] && pages="$pages $f"
+done
 for l in $langs; do
 	for f in "$site/$l"/*.html; do
 		[ -e "$f" ] && pages="$pages $f"
@@ -78,7 +96,10 @@ for l in $langs; do
 done
 for f in "$site"/*.html; do
 	[ -e "$f" ] || continue
-	[ "$f" = "$site/index.html" ] || note "$f" "unexpected page at the site root (pages live in docs/site/<lang>/)"
+	case "$f" in
+		"$site/index.html" | "$site/index.ko.html") ;;
+		*) note "$f" "unexpected page at the site root (pages live in docs/site/<lang>/)" ;;
+	esac
 done
 mds=""
 for f in CONTRIBUTING.md CONTRIBUTING.ko.md docs/dev/*.md docs/dev/ko/*.md; do
@@ -159,14 +180,19 @@ for css in "$site"/assets/*.css; do
 	if grep -q -E '@import|url\([ "'"'"']*(https?:)?//' "$css"; then
 		note "$css" "has an @import or a remote url()"
 	fi
+	if grep -q -F '@font-face' "$css"; then
+		note "$css" "has an @font-face rule (web font; the site uses system fonts only)"
+	fi
 done
 
 # ---- 4. page basics, language attribute and heading ids -------------------
 for page in $pages; do
 	grep -q -E '<meta name="viewport"' "$page" || note "$page" "missing viewport meta tag"
 	grep -q -E '<title>[^<]+</title>' "$page" || note "$page" "missing or empty title"
-	if [ "$page" = "$site/index.html" ]; then
+	if [ "$page" = "$site/index.html" ] || [ "$page" = "$site/index.ko.html" ]; then
 		grep -q -F 'href="assets/style.css"' "$page" || note "$page" "does not link assets/style.css"
+		if [ "$page" = "$site/index.html" ]; then lang=en; else lang=ko; fi
+		grep -q -F "<html lang=\"$lang\">" "$page" || note "$page" "html lang attribute does not match its landing ($lang)"
 	else
 		lang=$(basename "$(dirname "$page")")
 		grep -q -F 'href="../assets/style.css"' "$page" || note "$page" "does not link ../assets/style.css"
@@ -447,10 +473,10 @@ fi
 # Hangul syllables are UTF-8 sequences whose first byte is 0xEA-0xED (octal
 # 352-355). BSD grep does not match a high-byte range, awk under LC_ALL=C does.
 hangul=$(printf '[\352-\355]')
-for f in "$site"/ko/*.html; do
+for f in "$site/index.ko.html" "$site"/ko/*.html; do
 	[ -e "$f" ] || continue
 	LC_ALL=C awk -v re="$hangul" '
-		/^<p[ >]/ && $0 !~ re { printf "%d\n", NR }
+		/^[ \t]*<p[ >]/ && $0 !~ re { printf "%d\n", NR }
 	' "$f" > "$tmp/nokorean"
 	if [ -s "$tmp/nokorean" ]; then
 		note "$f" "paragraph has no Korean text (line $(head -n 1 "$tmp/nokorean"))"
@@ -518,10 +544,49 @@ for ko in docs/dev/ko/*.md; do
 	[ -e "docs/dev/$name" ] || note "$ko" "has no English counterpart docs/dev/$name"
 done
 
-# ---- S10 the root chooser links both languages -------------------------------
-if [ -e "$site/index.html" ]; then
-	if ! grep -q -F 'href="en/index.html"' "$site/index.html" || ! grep -q -F 'href="ko/index.html"' "$site/index.html"; then
-		note "$site/index.html" "does not link en/index.html and ko/index.html"
+# ---- L1-L5 the landing pair ------------------------------------------------
+en_landing=$site/index.html
+ko_landing=$site/index.ko.html
+for f in "$en_landing" "$ko_landing"; do
+	[ -e "$f" ] || note "$f" "landing page missing (docs/site/index.html and index.ko.html are the landing pair)"
+done
+# landing_links FILE LANG OTHER OTHERFILE: L3 and L4 for one landing.
+landing_links() {
+	f=$1
+	l=$2
+	o=$3
+	of=$4
+	count=$(grep -c -F 'class="lang-switch"' "$f" || true)
+	if [ "$count" != 1 ] || ! grep -F 'class="lang-switch"' "$f" | grep -q -F "href=\"$of\" hreflang=\"$o\""; then
+		note "$f" "landing language switch missing or wrong (expected one a.lang-switch to $of with hreflang=\"$o\")"
+	fi
+	for want in index.html getting-started.html contributing.html; do
+		grep -q -F "href=\"$l/$want\"" "$f" || note "$f" "landing does not link $l/$want"
+	done
+	if grep -q -E "href=\"(\./)?$o/" "$f"; then
+		note "$f" "landing links pages of the other language ($(grep -o -E "href=\"(\./)?$o/[^\"]*\"" "$f" | head -n 1))"
+	fi
+}
+if [ -e "$en_landing" ] && [ -e "$ko_landing" ]; then
+	landing_links "$en_landing" en ko index.ko.html
+	landing_links "$ko_landing" ko en index.html
+	html_structure "$en_landing" > "$tmp/ls.en"
+	html_structure "$ko_landing" > "$tmp/ls.ko"
+	if differs "$tmp/ls.en" "$tmp/ls.ko"; then
+		note "$ko_landing" "section structure differs from $en_landing (same headings and ids in the same order)"
+		diff "$tmp/ls.en" "$tmp/ls.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+	fi
+	html_pre "$en_landing" > "$tmp/lp.en"
+	html_pre "$ko_landing" > "$tmp/lp.ko"
+	if differs "$tmp/lp.en" "$tmp/lp.ko"; then
+		note "$ko_landing" "code blocks differ from $en_landing (pre blocks must be byte-identical)"
+		diff "$tmp/lp.en" "$tmp/lp.ko" | head -n 6 | sed 's/^/docs check:   /' || true
+	fi
+	html_inline_code "$en_landing" > "$tmp/lc.en"
+	html_inline_code "$ko_landing" > "$tmp/lc.ko"
+	if differs "$tmp/lc.en" "$tmp/lc.ko"; then
+		note "$ko_landing" "inline code differs from $en_landing (same code spans in both languages)"
+		diff "$tmp/lc.en" "$tmp/lc.ko" | head -n 6 | sed 's/^/docs check:   /' || true
 	fi
 fi
 
