@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../ko/glossary.html" hreflang="ko" lang="ko">한국어</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Start here</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="glossary.html" aria-current="page">Glossary</a></li>
+</ul>
+<p>Guide</p>
+<ul>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p>Reference</p>
+<ul>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="contributing.html">Contributing</a></li>
+<li><a href="dev-architecture.html">Architecture</a></li>
+<li><a href="dev-packages.html">Package map</a></li>
+<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a></li>
+<li><a href="dev-testing.html">Testing</a></li>
+<li><a href="dev-conventions.html">Conventions</a></li>
+<li><a href="dev-workflow.html">Workflow</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Glossary</h1>
+<p>Plain definitions of the words this documentation uses. Each term links to the page that explains it in full.</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#everyday-words">Everyday words</a></li>
+<li><a href="#under-the-hood">Under the hood</a></li>
+</ul>
+</nav>
+<h2 id="everyday-words"><a class="anchor" href="#everyday-words">Everyday words</a></h2>
+<dl class="glossary">
+<dt id="shell-function">Shell function</dt>
+<dd>A small named command that lives inside your shell instead of in a file on disk. Because it runs inside your shell, it can change the shell itself, for example by changing its directory. <code>rj</code> is a shell function. See <a href="install.html#add-one-line-to-your-rc-file">Install and shell setup</a>.</dd>
+<dt id="rc-file">rc file</dt>
+<dd>The file your shell reads every time it starts: <code>~/.bashrc</code> for bash, <code>~/.zshrc</code> for zsh, <code>~/.config/fish/config.fish</code> for fish. my-workspace asks for one line in it. See <a href="getting-started.html#add-one-line-to-your-rc-file">Getting started</a>.</dd>
+<dt id="core">Core</dt>
+<dd>The program <code>my-workspace</code>. It writes the shell functions, reads <code>config.yaml</code> and starts add-ons. It does no repository work itself. See <a href="dev-architecture.html#the-core-binary">Architecture</a>.</dd>
+<dt id="add-on">Add-on</dt>
+<dd>A separate program named <code>my-workspace-NAME</code> that does one kind of job. The repo add-on is <code>my-workspace-repo</code>. An add-on is off until you enable it in <code>config.yaml</code>. See <a href="authoring.html#the-add-on-model">Add-on authoring</a>.</dd>
+<dt id="entry-function">Entry function</dt>
+<dd>The shell function <code>mw</code>. It forwards to the core, so <code>mw addons</code> runs <code>my-workspace addons</code>. You can rename it with <code>core.entry_name</code>. See <a href="configuration.html#function-names">Configuration</a>.</dd>
+<dt id="profile">Profile</dt>
+<dd>A saved entry for one repository checkout: its directory, project, version, remote and branch. Profiles live in <code>repo.yaml</code> in your config directory. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
+<dt id="alias">Alias</dt>
+<dd>An optional short name for a profile, such as <code>p73</code>. Then <code>rj p73</code> jumps straight there. See <a href="addon-repo.html#profiles">Repo add-on</a>.</dd>
+<dt id="jump">Jump</dt>
+<dd>Changing your shell's directory to a profile with <code>rj</code> or <code>repo</code>. For example, <code>rj prod 7.2</code> jumps to the checkout of project <code>prod</code>, version <code>7.2</code>. See <a href="addon-repo.html#jumping">Repo add-on</a>.</dd>
+<dt id="picker">Picker</dt>
+<dd>A list drawn on your terminal. You type to filter it and press Enter to choose. It opens when a jump matches several profiles, or when you give no name. See <a href="addon-repo.html#the-picker">Repo add-on</a>.</dd>
+<dt id="fuzzy-match">Fuzzy match</dt>
+<dd>Finding a name from some of its letters, in order, even when you skip the rest. The text <code>prd</code> finds <code>prod-7.2</code>. See <a href="addon-repo.html#how-a-target-is-resolved">Repo add-on</a>.</dd>
+<dt id="work-root">Work root</dt>
+<dd>The folder where <code>repo clone</code> puts new checkouts and where <code>repo scan</code> looks. It is the <code>work_root</code> setting, and it defaults to <code>~/work</code>. See <a href="addon-repo.html#settings">Repo add-on</a>.</dd>
+</dl>
+<h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
+<dl class="glossary">
+<dt id="directive">Directive</dt>
+<dd>A typed request from an add-on, such as "change directory to this path" or "set this variable". Add-ons send directives, never shell code. The core checks the whole batch and turns it into shell code for your shell. See <a href="authoring.html#directives">Add-on authoring</a>.</dd>
+<dt id="manifest">Manifest</dt>
+<dd>A short JSON description that an add-on prints when the core asks for it: its name, its version and its commands. The core reads it at shell start to learn which functions to define. See <a href="authoring.html#the-manifest">Add-on authoring</a>.</dd>
+<dt id="protocol">Protocol</dt>
+<dd>The rules the core and an add-on follow when they talk: the verbs, the manifest, the environment variables, the directives and the exit codes. Today the protocol version is 1. See <a href="authoring.html">Add-on authoring</a>.</dd>
+<dt id="capability-query">Capability query</dt>
+<dd>A question one add-on asks another through the core. For example, <code>repo.resolve</code> answers which profile contains a given path. See <a href="authoring.html#capability-queries">Add-on authoring</a>.</dd>
+<dt id="last-good-init">Last-good init</dt>
+<dd>A saved copy of the last shell setup that worked. When <code>config.yaml</code> breaks, the core replays it, so your functions keep working while you fix the file. See <a href="configuration.html#unknown-keys-schema-and-broken-files">Configuration</a>.</dd>
+<dt id="kill-switch">Kill switch</dt>
+<dd>Setting <code>MW_DISABLE=1</code> in a shell makes <code>init</code> print nothing, so none of your functions are defined. It gives you a clean shell to debug in. See <a href="install.html#the-kill-switch">Install and shell setup</a>.</dd>
+<dt id="exit-code">Exit code</dt>
+<dd>The number a command returns when it finishes. 0 means success. For example, <code>rj</code> exits with 75 when it needs the picker and there is no terminal. See <a href="authoring.html#output-exit-codes-and-timeouts">Add-on authoring</a>.</dd>
+<dt id="stdout-and-stderr">stdout and stderr</dt>
+<dd>The two output streams of a program. stdout carries data that other programs capture. stderr carries messages for people. Warnings and messages from my-workspace go to stderr. See <a href="dev-architecture.html#shell-start">Architecture</a>.</dd>
+</dl>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

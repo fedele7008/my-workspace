@@ -5,23 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Workflow - my-workspace docs</title>
 <meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
 <header class="site-header">
 <a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../ko/dev-workflow.html" hreflang="ko" lang="ko">한국어</a>
 <input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
 <label for="nav-toggle" class="nav-btn">Menu</label>
 <nav class="site-nav" aria-label="Site">
-<p>Guide</p>
+<p>Start here</p>
 <ul>
 <li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+<p>Guide</p>
+<ul>
 <li><a href="install.html">Install and shell setup</a></li>
 <li><a href="configuration.html">Configuration</a></li>
 <li><a href="addon-repo.html">Repo add-on</a></li>
 <li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p>Reference</p>
+<ul>
 <li><a href="authoring.html">Add-on authoring</a></li>
 <li><a href="status.html">Status</a></li>
 </ul>
@@ -57,27 +66,30 @@
 <li>Stage the files for this task by name, check <code>git diff --cached --name-only</code>, and commit with a <code>type(scope): summary</code> message.</li>
 </ol>
 <h2 id="refreshing-the-docs-after-each-phase"><a class="anchor" href="#refreshing-the-docs-after-each-phase">Refreshing the docs after each phase</a></h2>
-<p>The user guide describes only what is shipped, and it describes it from the code, not from plans. After each phase, in this order:</p>
+<p>The user guide describes only what is shipped, and it describes it from the code, not from plans. Every docs change lands in English and in Korean, in the same commit. After each phase, in this order:</p>
 <ol>
 <li><strong>Read the code at HEAD</strong> for everything the phase added, and run the new commands in a throwaway environment: temporary <code>HOME</code>, temporary <code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code> and <code>MW_ADDON_DIR</code>, never your real rc file, kubeconfig or repositories. Copy command lines, flags, key names, environment variables, exit codes and message text from the code or the real output.</li>
-<li><strong>Update the status page</strong> (<code>docs/site/status.html</code>): the base commit and date, the phase's row, and move the phase out of "planned".</li>
-<li><strong>Add one page per new add-on</strong>: <code>docs/site/addon-NAME.html</code>, modelled on the repo add-on page, with one new entry in the menu of every page and one row on the status page.</li>
+<li><strong>Update the status page</strong> (<code>docs/site/en/status.html</code>): the base commit and date, the phase's row, and move the phase out of "planned".</li>
+<li><strong>Add one page per new add-on</strong>: <code>docs/site/en/addon-NAME.html</code>, modelled on the repo add-on page, with one new entry in the menu of every page and one row on the status page.</li>
 <li><strong>Update the shared pages</strong> for every new key, message or protocol change: configuration, troubleshooting, authoring, and the overview's "what ships today" list.</li>
 <li><strong>Update the developer guide</strong> when architecture, packages, the protocol, the tests or the conventions changed. Edit the Markdown first (<code>CONTRIBUTING.md</code> and <code>docs/dev/*.md</code>), then mirror it into the site page with identical <code>h1</code> to <code>h3</code> headings in the same order.</li>
+<li><strong>Write the Korean twin</strong> of every English change: the same ids, identical code blocks and code spans, and Korean terms taken from <code>docs/site/ko/glossary.html</code>. The Korean contributor files are <code>CONTRIBUTING.ko.md</code> and <code>docs/dev/ko/</code>, and their pages are in <code>docs/site/ko/</code>.</li>
 <li><strong>Run <code>sh docs/check-docs.sh</code></strong> and fix whatever it reports.</li>
-<li><strong>Look at every changed page in a browser</strong>, opened straight from disk, at a desktop width (about 1440 px) and a narrow one (about 390 px), in light and dark mode.</li>
+<li><strong>Look at every changed page in a browser</strong>, in both languages, opened straight from disk, at a desktop width (about 1440 px) and a narrow one (about 390 px), in light and dark mode.</li>
 </ol>
 <h3 id="page-conventions"><a class="anchor" href="#page-conventions">Page conventions</a></h3>
 <ul>
 <li>Plain HTML and one stylesheet, <code>docs/site/assets/style.css</code>. No JavaScript, no web fonts, nothing loaded from the network, and only relative links. The check fails otherwise.</li>
-<li>The menu is the <code>&lt;nav class="site-nav"&gt;</code> block, and it must be identical on every page except which link has <code>aria-current="page"</code>. Adding a page means adding its link to that block on every page.</li>
+<li>Each language has its own folder, <code>docs/site/en/</code> and <code>docs/site/ko/</code>, with the same page names in both. <code>docs/site/index.html</code> is the language chooser.</li>
+<li>Every language page has a language switch, an <code>a.lang-switch</code> link right after the brand link. It opens the same page in the other language.</li>
+<li>The menu is the <code>&lt;nav class="site-nav"&gt;</code> block. In each language it must be identical on every page except which link has <code>aria-current="page"</code>. Adding a page means adding its link to that block on every page of both languages.</li>
 <li>Every <code>h2</code> and <code>h3</code> has an <code>id</code>, and each heading element sits on one line so the mirror check can read it.</li>
 <li>In HTML pages, name source files as code text rather than linking them. In the Markdown, relative links to files must exist.</li>
 <li>Examples use generic values only: <code>~/work</code> paths, <code>example.com</code> hosts, and no real names, tokens or machine paths. Credentials appear only in their redacted <code>***@</code> form.</li>
 <li>Describe a later phase's feature only as a one-line "planned" row on the status page, never as available.</li>
 </ul>
 <h3 id="checking-in-a-browser"><a class="anchor" href="#checking-in-a-browser">Checking in a browser</a></h3>
-<p>For each changed page: it opens from <code>file://</code> with no console errors; there is no horizontal scroll at 390 px (long code lines scroll inside their block); the menu button opens and lists every page; links resolve; tables stay readable. The check script covers links, the menu, mirror parity and the network rule, and the browser pass covers what only eyes can judge.</p>
+<p>For each changed page, in both languages: it opens from <code>file://</code> with no console errors; there is no horizontal scroll at 390 px (long code lines scroll inside their block); the menu button opens and lists every page; links resolve; tables stay readable. The check script covers links, the menu, mirror parity and the network rule, and the browser pass covers what only eyes can judge.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>

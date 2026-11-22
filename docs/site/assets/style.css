@@ -25,6 +25,7 @@
 	--stage-accent: #7fcbe0;
 	--radius: 6px;
 	--font-text: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--font-ko: "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", "Nanum Gothic", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	--font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 	--step-small: 0.875rem;
 	--step-body: 1.0625rem;
@@ -603,6 +604,186 @@ figure.term b {
 	margin-top: 0;
 }
 
+/* ---- language switch, glossary, deep-detail marker ---------------------- */
+
+.lang-switch {
+	align-self: flex-start;
+	margin-top: -0.75rem;
+	padding: 0.3rem 0.75rem;
+	background: var(--bg);
+	color: var(--ink);
+	font-size: var(--step-small);
+	font-weight: 600;
+	line-height: 1.4;
+	text-decoration: none;
+	border-radius: var(--radius);
+}
+
+.lang-switch:hover {
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+.lang-switch:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 3px;
+}
+
+.lang-switch:lang(ko) {
+	font-family: var(--font-ko);
+}
+
+.deep-note {
+	margin: 4.5rem 0 0;
+	padding: 0.85rem 1.1rem;
+	background: var(--surface-2);
+	border-radius: var(--radius);
+	max-width: 42rem;
+	font-size: var(--step-small);
+	line-height: 1.5;
+}
+
+.deep-note + h2 {
+	margin-top: 1.75rem;
+}
+
+.glossary {
+	margin: 0;
+	max-width: 42rem;
+}
+
+.glossary dt {
+	margin: 1.75rem 0 0;
+	font-size: 1.125rem;
+	font-weight: 600;
+	scroll-margin-top: 1.5rem;
+}
+
+.glossary dt:target {
+	background: var(--surface-2);
+	border-radius: var(--radius);
+	padding: 0.15rem 0.5rem;
+	margin-left: -0.5rem;
+}
+
+.glossary dd {
+	margin: 0.3rem 0 0;
+}
+
+/* ---- Korean: system Korean fonts, whole-word breaks, looser leading ----- */
+
+html:lang(ko) {
+	--font-text: var(--font-ko);
+}
+
+html:lang(ko) body {
+	line-height: 1.75;
+	word-break: keep-all;
+}
+
+html:lang(ko) :is(p, li, dd, dt, td, th, figcaption, h1, h2, h3) {
+	overflow-wrap: anywhere;
+}
+
+html:lang(ko) pre,
+html:lang(ko) pre code {
+	word-break: normal;
+	overflow-wrap: normal;
+}
+
+html:lang(ko) :is(h1, h2, h3) {
+	letter-spacing: 0;
+	line-height: 1.3;
+}
+
+html:lang(ko) h1 {
+	font-weight: 400;
+	max-width: 13em;
+}
+
+/* ---- the root language chooser ------------------------------------------ */
+
+.chooser main {
+	display: grid;
+	grid-template-rows: auto 1fr;
+	min-height: 100vh;
+	max-width: none;
+	padding: 0;
+}
+
+.chooser h1 {
+	max-width: none;
+	padding: 1.5rem var(--margin);
+	background: var(--bg);
+	font-size: var(--step-lead);
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+.choices {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.choice {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 3rem;
+	padding: clamp(2rem, 1rem + 4vw, 4.5rem) var(--margin);
+	background: var(--surface);
+}
+
+.choice + .choice {
+	background: var(--stage);
+	color: var(--stage-ink);
+}
+
+.choice p {
+	margin: 0;
+	max-width: 26rem;
+	font-size: var(--step-lead);
+	line-height: 1.5;
+}
+
+.choice:lang(ko) p {
+	font-family: var(--font-ko);
+	word-break: keep-all;
+	line-height: 1.7;
+}
+
+.choose {
+	display: inline-block;
+	color: inherit;
+	font-size: clamp(3rem, 1.5rem + 6vw, 7rem);
+	font-weight: 300;
+	line-height: 1;
+	letter-spacing: -0.03em;
+	text-decoration: none;
+}
+
+.choose:lang(ko) {
+	font-family: var(--font-ko);
+	letter-spacing: 0;
+}
+
+.choose:hover {
+	color: var(--accent);
+}
+
+.choice + .choice .choose:hover {
+	color: var(--stage-accent);
+}
+
+.choose:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 6px;
+}
+
+.choice + .choice .choose:focus-visible {
+	outline-color: var(--stage-accent);
+}
+
 /* ---- narrow screens: sidebar becomes a top bar with a CSS-only menu ---- */
 
 @media (max-width: 56rem) {
@@ -620,6 +801,11 @@ figure.term b {
 		justify-content: space-between;
 		gap: 0.75rem;
 		padding: 0.9rem var(--margin);
+	}
+
+	.lang-switch {
+		align-self: center;
+		margin: 0 0 0 auto;
 	}
 
 	.nav-btn {
@@ -653,6 +839,14 @@ figure.term b {
 
 	main {
 		padding-top: 2rem;
+	}
+
+	.choices {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.choice {
+		min-height: 15rem;
 	}
 
 	.stage {
@@ -695,6 +889,7 @@ figure.term b {
 
 @media print {
 	.site-header,
+	.lang-switch,
 	.skip {
 		display: none;
 	}

@@ -1,6 +1,6 @@
 # Contributing to my-workspace
 
-my-workspace is a personal workspace-helper CLI written in Go for Linux (bash, zsh and fish). A small core hooks into the shell with one rc line and registers user-named shell functions; add-ons are separate executables that do the real work. This page is the entry point for contributors. The user documentation is a static site: open [docs/site/index.html](docs/site/index.html) straight from disk in a browser.
+my-workspace is a small command-line helper, written in Go, that moves your shell to the right place with one short command. A tiny core adds shell functions to bash, zsh and fish, and separate add-on programs do the real work. This page is the entry point for contributors. The user documentation is a static site in English and Korean: open [docs/site/index.html](docs/site/index.html) straight from disk in a browser, and pick a language.
 
 ## Prerequisites
 
@@ -43,7 +43,7 @@ my-workspace is a personal workspace-helper CLI written in Go for Linux (bash, z
 
 ## Documentation
 
-The same developer guide is published as the Contributing section of the static site under `docs/site/`. The Markdown files are the source of truth: edit `CONTRIBUTING.md` or `docs/dev/NAME.md` first, then mirror the change into `docs/site/contributing.html` or `docs/site/dev-NAME.html` with identical headings in the same order. Always finish with:
+The static site under `docs/site/` has one folder per language, `docs/site/en/` and `docs/site/ko/`. The same developer guide is published as its Contributing section. The Markdown files are the source of truth: edit `CONTRIBUTING.md` or `docs/dev/NAME.md` first, then mirror the change into `docs/site/en/contributing.html` or `docs/site/en/dev-NAME.html` with identical headings in the same order. Every docs change lands in both languages, so the Korean twins `CONTRIBUTING.ko.md` and `docs/dev/ko/` change with it. Always finish with:
 
 ```
 sh docs/check-docs.sh

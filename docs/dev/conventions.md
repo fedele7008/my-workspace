@@ -1,6 +1,6 @@
 # Conventions
 
-The rules the code already follows, so new code looks like the old. Where a rule is enforced by a test, the test is named.
+These are the rules the code already follows, so that new code looks like the old. Where a test enforces a rule, the test is named.
 
 ## Language and dependencies
 

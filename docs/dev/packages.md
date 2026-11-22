@@ -1,6 +1,6 @@
 # Package map
 
-Every directory that holds Go code or test data, with what it is responsible for and where to start reading. Only `pkg/` is the public surface for add-on authors; everything under `internal/` can change freely.
+This page is a map of the repository. For every directory that holds Go code or test data, it says what the directory is responsible for and where to start reading. Only `pkg/` is the public surface for add-on authors. Everything under `internal/` can change freely.
 
 ## Commands
 

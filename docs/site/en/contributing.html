@@ -5,23 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Contributing to my-workspace - my-workspace docs</title>
 <meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
 <header class="site-header">
 <a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../ko/contributing.html" hreflang="ko" lang="ko">한국어</a>
 <input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
 <label for="nav-toggle" class="nav-btn">Menu</label>
 <nav class="site-nav" aria-label="Site">
-<p>Guide</p>
+<p>Start here</p>
 <ul>
 <li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+<p>Guide</p>
+<ul>
 <li><a href="install.html">Install and shell setup</a></li>
 <li><a href="configuration.html">Configuration</a></li>
 <li><a href="addon-repo.html">Repo add-on</a></li>
 <li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p>Reference</p>
+<ul>
 <li><a href="authoring.html">Add-on authoring</a></li>
 <li><a href="status.html">Status</a></li>
 </ul>
@@ -40,7 +49,7 @@
 <div class="content">
 <main id="main">
 <h1>Contributing to my-workspace</h1>
-<p>my-workspace is a personal workspace-helper CLI written in Go for Linux (bash, zsh and fish). A small core hooks into the shell with one rc line and registers user-named shell functions; add-ons are separate executables that do the real work. This page is the entry point for contributors. The user documentation is a static site: open <a href="index.html">docs/site/index.html</a> straight from disk in a browser.</p>
+<p>my-workspace is a small command-line helper, written in Go, that moves your shell to the right place with one short command. A tiny core adds shell functions to bash, zsh and fish, and separate add-on programs do the real work. This page is the entry point for contributors. The user documentation is a static site in English and Korean: open <a href="../index.html">docs/site/index.html</a> straight from disk in a browser, and pick a language.</p>
 <h2 id="prerequisites"><a class="anchor" href="#prerequisites">Prerequisites</a></h2>
 <ul>
 <li>Go 1.26 or newer (<code>go.mod</code> declares <code>go 1.26.0</code>).</li>
@@ -116,7 +125,7 @@
 <li><a href="dev-workflow.html">Workflow</a>: how work is planned and verified, and how the docs are refreshed.</li>
 </ul>
 <h2 id="documentation"><a class="anchor" href="#documentation">Documentation</a></h2>
-<p>The same developer guide is published as the Contributing section of the static site under <code>docs/site/</code>. The Markdown files are the source of truth: edit <code>CONTRIBUTING.md</code> or <code>docs/dev/NAME.md</code> first, then mirror the change into <code>docs/site/contributing.html</code> or <code>docs/site/dev-NAME.html</code> with identical headings in the same order. Always finish with:</p>
+<p>The static site under <code>docs/site/</code> has one folder per language, <code>docs/site/en/</code> and <code>docs/site/ko/</code>. The same developer guide is published as its Contributing section. The Markdown files are the source of truth: edit <code>CONTRIBUTING.md</code> or <code>docs/dev/NAME.md</code> first, then mirror the change into <code>docs/site/en/contributing.html</code> or <code>docs/site/en/dev-NAME.html</code> with identical headings in the same order. Every docs change lands in both languages, so the Korean twins <code>CONTRIBUTING.ko.md</code> and <code>docs/dev/ko/</code> change with it. Always finish with:</p>
 <pre><code>sh docs/check-docs.sh</code></pre>
 <p>It checks links, the shared menu, heading parity between each Markdown file and its page, <code>MW_</code> names against the code, and that the site loads nothing from the network.</p>
 </main>

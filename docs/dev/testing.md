@@ -1,6 +1,6 @@
 # Testing
 
-Shell integration is the riskiest part of this project, so the tests that touch a shell run real bash, zsh and fish inside hermetic Docker containers and never against a developer's machine. This page explains the layers, how to run them and how to add one.
+Shell integration is the riskiest part of this project. So the tests that touch a shell run real bash, zsh and fish inside hermetic Docker containers, and never against a developer's machine. This page explains the test layers, how to run them and how to add one.
 
 ## Layers
 

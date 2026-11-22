@@ -5,23 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Status - my-workspace docs</title>
 <meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
 <header class="site-header">
 <a class="brand" href="index.html">my-workspace</a>
+<a class="lang-switch" href="../ko/status.html" hreflang="ko" lang="ko">한국어</a>
 <input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
 <label for="nav-toggle" class="nav-btn">Menu</label>
 <nav class="site-nav" aria-label="Site">
-<p>Guide</p>
+<p>Start here</p>
 <ul>
 <li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+<p>Guide</p>
+<ul>
 <li><a href="install.html">Install and shell setup</a></li>
 <li><a href="configuration.html">Configuration</a></li>
 <li><a href="addon-repo.html">Repo add-on</a></li>
 <li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p>Reference</p>
+<ul>
 <li><a href="authoring.html">Add-on authoring</a></li>
 <li><a href="status.html" aria-current="page">Status</a></li>
 </ul>
@@ -40,7 +49,8 @@
 <div class="content">
 <main id="main">
 <h1>Status</h1>
-<p>What is shipped and what is not, phase by phase. These pages describe the code at commit <code>d614884</code>, refreshed on 2026-11-21. Only the shipped phases are documented as available.</p>
+<p>What is shipped and what is not, phase by phase. These pages describe the code at commit <code>cf5a303</code>, refreshed on 2026-11-22. The code itself last changed in commit <code>d614884</code>. Only the shipped phases are documented as available.</p>
+<p>The documentation exists in English and in Korean. Use the language switch at the top of any page to change language.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
 <div class="table-wrap">
 <table>
@@ -81,7 +91,7 @@
 <li><strong>Phase 6:</strong> hand-built toolchains on <code>PATH</code> from one YAML, completion for every renamed command and a measured startup budget.</li>
 </ul>
 <h2 id="how-these-docs-are-kept-current"><a class="anchor" href="#how-these-docs-are-kept-current">How these docs are kept current</a></h2>
-<p>The docs are refreshed after every phase: each new add-on gets one page named <code>addon-NAME.html</code> next to the repo add-on page, one entry in the menu on every page, and one row here. The configuration, troubleshooting and authoring pages are updated for any new key, message or protocol change. The procedure, and the check that guards it, are described in the <a href="dev-workflow.html">contributor workflow</a>.</p>
+<p>The docs are refreshed after every phase. Each new add-on gets one page named <code>addon-NAME.html</code> next to the repo add-on page, in both languages. It also gets one entry in the menu on every page, and one row here. The configuration, troubleshooting and authoring pages are updated for any new key, message or protocol change. The procedure, and the check that guards it, are described in the <a href="dev-workflow.html">contributor workflow</a>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
