@@ -1,0 +1,95 @@
+# MIG-01, D-01, D-06: `my-workspace export` through the shipped core. It writes
+# one encrypted bundle from what config.yaml and the enabled add-ons hand over,
+# refuses before it writes anything when it cannot do that safely, and never
+# replaces an existing file without --force.
+#
+# Prohibitions covered here:
+#  - nothing but config.yaml and add-on answers is bundled: the installed-but-
+#    disabled add-on `old` is never run (it would create bin/old-ran), and the
+#    only content of the bundle is what the export hooks returned (D-01);
+#  - no unencrypted or partial bundle on any path: every refusal below leaves no
+#    file, the bundle starts with the age header, and the credential in repo.yaml
+#    is not in the clear (D-06).
+env MW_ADDON_DIR=/opt/mw/addons
+chmod 755 bin/my-workspace-old
+mkdir xdg/config/my-workspace
+
+# (a) No config.yaml: nothing to export, and no output file.
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+! exec my-workspace export out.mwbundle
+stderr 'config\.yaml'
+! exists out.mwbundle
+
+# (b) Config in place, but no password and no terminal: refused before any file.
+cp cfg/all.yaml xdg/config/my-workspace/config.yaml
+env MW_BUNDLE_PASSWORD=
+! exec my-workspace export out.mwbundle
+stderr 'MW_BUNDLE_PASSWORD'
+! exists out.mwbundle
+
+# (c) With the password: the repo add-on is exported (no repo.yaml yet: only the
+# config is a file), the example add-on has no export hook, the disabled
+# installed one is named and never run, the one nobody installed is not named.
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+exec my-workspace export out.mwbundle
+stdout 'out\.mwbundle'
+stderr 'add-on example has no export hook'
+stderr 'add-on old is disabled; not exported'
+! stderr 'add-on ghost'
+stderr '\(1 add-ons, 1 files\)'
+! exists bin/old-ran
+grep '^age-encryption\.org/v1' out.mwbundle
+
+# (d) A second export to the same path is refused and leaves the file alone;
+# --force replaces it.
+cp out.mwbundle first.mwbundle
+! exec my-workspace export out.mwbundle
+stderr 'not overwritten'
+cmp out.mwbundle first.mwbundle
+exec my-workspace export --force out.mwbundle
+stderr 'export: wrote'
+
+# (e) A remote that carries a password is exported, and the password is not in
+# the file in the clear.
+cp cfg/repo-credential.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export cred.mwbundle
+stderr '\(1 add-ons, 2 files\)'
+! grep 's3cr3tpass' cred.mwbundle
+! grep 'example\.com' cred.mwbundle
+
+# (f) No FILE argument: a dated file in the working directory.
+exec my-workspace export
+stdout 'my-workspace-[0-9]{8}-[0-9]{6}\.mwbundle'
+
+# More than one FILE is a usage error.
+! exec my-workspace export one.mwbundle two.mwbundle
+stderr 'accepts at most 1'
+! exists one.mwbundle
+
+-- cfg/all.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  example:
+    enabled: true
+  old:
+    enabled: false
+  ghost:
+    enabled: false
+-- cfg/repo-credential.yaml --
+schema: 1
+profiles:
+  - alias: cred
+    parent: ~/work
+    dir: cred-dir
+    project: prod
+    remote: https://bob:s3cr3tpass@example.com/x.git
+-- bin/my-workspace-old --
+#!/bin/sh
+: > "${0%/*}/old-ran"
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"old","version":"0.0.1","commands":[{"id":"x","default_name":"oldx"}],"lifecycle":["export"]}'
+    ;;
+esac
