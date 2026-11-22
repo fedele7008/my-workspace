@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html" aria-current="page">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="dev-architecture.html">Architecture</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Configuration</h1>
+<p>Everything you can configure lives in one directory and one file: the directories listed below, and <code>config.yaml</code> in the config directory. Add-ons keep their own data next to it.</p>
+<h2 id="directories"><a class="anchor" href="#directories">Directories</a></h2>
+<p>The core and its add-ons use four directories. An environment variable beats the XDG variable, which beats the default. An empty value counts as unset, and a relative <code>XDG_*</code> value is ignored.</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#directories">Directories</a></li>
+<li><a href="#config-yaml">config.yaml</a></li>
+<li><a href="#function-names">Function names</a></li>
+<li><a href="#unknown-keys-schema-and-broken-files">Unknown keys, schema and broken files</a></li>
+<li><a href="#environment-variables">Environment variables</a></li>
+<li><a href="#core-commands">Core commands</a></li>
+</ul>
+</nav>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>Override</th>
+<th>XDG variable</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Config</td>
+<td><code>MW_CONFIG_DIR</code></td>
+<td><code>XDG_CONFIG_HOME</code></td>
+<td><code>~/.config/my-workspace</code></td>
+</tr>
+<tr>
+<td>State</td>
+<td><code>MW_STATE_DIR</code></td>
+<td><code>XDG_STATE_HOME</code></td>
+<td><code>~/.local/state/my-workspace</code></td>
+</tr>
+<tr>
+<td>Cache</td>
+<td><code>MW_CACHE_DIR</code></td>
+<td><code>XDG_CACHE_HOME</code></td>
+<td><code>~/.cache/my-workspace</code></td>
+</tr>
+<tr>
+<td>Add-ons</td>
+<td><code>MW_ADDON_DIR</code></td>
+<td>none</td>
+<td><code>~/.local/lib/my-workspace/addons</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A non-empty relative <code>MW_*</code> value is ignored with the warning <code>my-workspace: env: MW_CONFIG_DIR: relative value "rel" ignored; an absolute path is required</code> (with the variable's own name). <code>HOME</code> is read from the environment only, and without a usable <code>HOME</code> the core uses its built-in defaults.</p>
+<p>What lives where:</p>
+<ul>
+<li><strong>Config:</strong> <code>config.yaml</code>, and one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). This is the directory to back up.</li>
+<li><strong>State:</strong> things that change as you work, such as when each repo profile was last used (<code>repo/recent.json</code>).</li>
+<li><strong>Cache:</strong> regenerable files: the last good init script for each shell (<code>init-last-good-SHELL.json</code>) and each add-on's cached manifest (<code>manifests/NAME.json</code>). Deleting the cache is always safe.</li>
+<li><strong>Add-ons:</strong> executables named <code>my-workspace-NAME</code>, searched before your <code>PATH</code>.</li>
+</ul>
+<h2 id="config-yaml"><a class="anchor" href="#config-yaml">config.yaml</a></h2>
+<p><code>my-workspace config init</code> writes a commented starter file and never overwrites an existing one. A missing, empty or comment-only file means the built-in defaults. This is the shape of the whole file:</p>
+<pre><code class="language-yaml">schema: 1
+
+core:
+  entry_name: mw
+  addon_timeout: 2s
+
+addons:
+  repo:
+    enabled: true
+    commands: {jump: j}
+    settings:
+      work_root: ~/work</code></pre>
+<h3 id="keys"><a class="anchor" href="#keys">Keys</a></h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code></td>
+<td>integer</td>
+<td><code>1</code></td>
+<td>The config format version. Only <code>1</code> exists. A missing key is read as 1 with a warning.</td>
+</tr>
+<tr>
+<td><code>core.entry_name</code></td>
+<td>name</td>
+<td><code>mw</code></td>
+<td>The name of the entry function that forwards to the core.</td>
+</tr>
+<tr>
+<td><code>core.addon_timeout</code></td>
+<td>duration</td>
+<td><code>2s</code></td>
+<td>How long each add-on protocol call may take at shell start (manifest and init calls). Write it as <code>2s</code> or <code>500ms</code>. It must be positive; leaving it out or writing <code>0</code> gives the default.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.enabled</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td>Whether the add-on runs at all. Only enabled add-ons are executed.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.commands</code></td>
+<td>mapping</td>
+<td>none</td>
+<td>Renames the add-on's functions: command id to function name.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.settings</code></td>
+<td>mapping</td>
+<td>none</td>
+<td>The add-on's own settings, passed through as JSON in <code>MW_ADDON_SETTINGS</code>. Never put secrets here. Larger than 64 KiB is dropped with a warning.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.wraps</code></td>
+<td>any</td>
+<td>none</td>
+<td>Accepted and ignored. It is reserved for a later feature and warns that it is ignored.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>NAME</code> is the add-on's name: lower-case letters, digits and hyphens, starting with a letter, at most 32 characters. The name <code>config</code> is reserved because an add-on called <code>config</code> would use <code>config.yaml</code> as its own file. A name that breaks the rule is skipped with a warning.</p>
+<p>The repo add-on's settings (<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>) are described in the <a href="addon-repo.html#settings">repo add-on guide</a>.</p>
+<h2 id="function-names"><a class="anchor" href="#function-names">Function names</a></h2>
+<p>The entry name and each add-on command become shell functions. A name you choose, or the add-on's default, is checked in this order, and the first rule it breaks skips just that function with a warning that names the config key:</p>
+<ol>
+<li>It must be 1 to 32 characters: letters, digits, <code>_</code> and <code>-</code>, starting with a letter. An empty value in <code>commands</code> is an error, it does not select the default.</li>
+<li>It must not be <code>my-workspace</code>, start with <code>my-workspace-</code>, or start with <code>__mw_</code>.</li>
+<li>It must not be a builtin or reserved word of the shell you are starting. The lists were enumerated from real bash, zsh and fish in every test lane, and a name that is special in any tested version is refused.</li>
+<li>It must not be a word the generated code itself calls (for example <code>command</code>, <code>builtin</code>, <code>local</code>, or <code>set</code> and <code>test</code> in fish).</li>
+<li>It must be unique. A name claimed by two commands, or by a command and the entry function, is dropped for every claimant, in every shell.</li>
+</ol>
+<p>A function may shadow a program on your <code>PATH</code>; that is allowed, and the program stays reachable with <code>command NAME</code>. In bash and zsh an alias with the same name is removed when the function is defined, but a name that is skipped leaves your alias alone.</p>
+<h2 id="unknown-keys-schema-and-broken-files"><a class="anchor" href="#unknown-keys-schema-and-broken-files">Unknown keys, schema and broken files</a></h2>
+<p>Unknown keys only warn (<code>config.yaml line 3: foo: unknown key, ignored</code>). A file the core cannot use never breaks your shell:</p>
+<ul>
+<li>A file that does not parse, repeats a key, has a value of the wrong type, has a bad or negative <code>core.addon_timeout</code>, or declares a schema other than 1 is treated as broken. At shell start the core replays the last good init script it saved for that shell, or, if there is none, registers only the entry function. In both cases it prints one warning with the line number. The <code>run</code>, <code>query</code> and <code>addons</code> commands use the same last good config.</li>
+<li><code>config.yaml</code> is read only if it is a regular file (after following symlinks, so a dotfiles checkout works), owned by you, and at most 1 MiB. Otherwise the core says why and starts with the built-in defaults.</li>
+<li>An add-on that is not found, fails its handshake, times out, speaks a different protocol or prints something that is not a valid manifest is skipped with one warning, and the rest still load.</li>
+</ul>
+<p>Every warning is a single line on stderr. See <a href="troubleshooting.html">Troubleshooting</a> for the messages and what to do.</p>
+<h2 id="environment-variables"><a class="anchor" href="#environment-variables">Environment variables</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code>, <code>MW_ADDON_DIR</code></td>
+<td>Override the directories above. Must be absolute paths.</td>
+</tr>
+<tr>
+<td><code>MW_DISABLE</code></td>
+<td>Any non-empty value other than <code>0</code> makes <code>init</code> print nothing, so no functions are defined.</td>
+</tr>
+<tr>
+<td><code>XDG_CONFIG_HOME</code>, <code>XDG_STATE_HOME</code>, <code>XDG_CACHE_HOME</code></td>
+<td>Standard XDG bases, used when the matching <code>MW_*</code> variable is not set and the value is absolute.</td>
+</tr>
+<tr>
+<td><code>XDG_RUNTIME_DIR</code>, <code>TMPDIR</code></td>
+<td>Where the generated functions put their short-lived temporary file (the first writable one of these and <code>/tmp</code>).</td>
+</tr>
+<tr>
+<td><code>HOME</code></td>
+<td>The base of every default path. Must be absolute.</td>
+</tr>
+<tr>
+<td><code>PATH</code></td>
+<td>Where the core and add-ons are found. Only absolute entries are searched for add-ons.</td>
+</tr>
+<tr>
+<td><code>VISUAL</code>, <code>EDITOR</code></td>
+<td>The editor <code>repo add --editor</code> and <code>repo edit --editor</code> start.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The core also sets variables such as <code>MW_ADDON_SETTINGS</code> for add-ons it starts; those are described in <a href="authoring.html">Add-on authoring</a>.</p>
+<h2 id="core-commands"><a class="anchor" href="#core-commands">Core commands</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>my-workspace init &lt;bash|zsh|fish&gt;</code></td>
+<td>Prints the shell integration script. See <a href="install.html">Install</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace config init</code></td>
+<td>Writes a commented starter <code>config.yaml</code>, never overwriting.</td>
+</tr>
+<tr>
+<td><code>my-workspace addons</code></td>
+<td>Lists configured and discovered add-ons with their state and manifest status. Never changes the config.</td>
+</tr>
+<tr>
+<td><code>my-workspace version</code></td>
+<td>Prints <code>my-workspace VERSION (protocol 1)</code>.</td>
+</tr>
+<tr>
+<td><code>my-workspace completion SHELL</code></td>
+<td>cobra's completion script for the core's own subcommands.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>run</code>, <code>query</code> and <code>pick</code> also exist, but they are internal: the generated functions and the add-ons call them, and you do not type them. With the entry function in place you can write <code>mw addons</code> instead of <code>my-workspace addons</code>.</p>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

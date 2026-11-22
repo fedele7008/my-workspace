@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html" aria-current="page">Troubleshooting</a></li>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="dev-architecture.html">Architecture</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Troubleshooting</h1>
+<p>Every problem the core finds at shell start is one warning line on stderr, so you see it at the top of a new terminal. Every entry here quotes a message the code really prints; the parts in capitals or angle brackets change.</p>
+<p>The fastest first step is to open a new terminal, read the warnings at the top, and run <code>mw addons</code> (or <code>my-workspace addons</code>). It shows every add-on the core can see, its state and whether its manifest could be read.</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#functions-are-missing">Functions are missing</a></li>
+<li><a href="#startup-warnings">Startup warnings</a></li>
+<li><a href="#jumping-and-the-repo-add-on">Jumping and the repo add-on</a></li>
+<li><a href="#getting-a-clean-shell">Getting a clean shell</a></li>
+</ul>
+</nav>
+<h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Functions are missing</a></h2>
+<h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function does not exist after I edited my rc file</a></h3>
+<p>Cause: the add-on is not enabled, its executable was not found, its manifest was rejected, or its function name was rejected. Fix: open a <strong>new</strong> shell (functions are defined at shell start), read the warnings, and run <code>mw addons</code>. The add-on must be <code>enabled: true</code> under <code>addons</code> in <code>config.yaml</code>, and its executable <code>my-workspace-NAME</code> must be executable and in the add-on directory or an absolute <code>PATH</code> directory.</p>
+<p>If <code>mw</code> itself is missing, the rc line did not run or <code>my-workspace</code> is not on <code>PATH</code> when your rc file runs. Check the line from <a href="install.html">Install</a> and that it comes after your <code>PATH</code> setup. With the core on <code>PATH</code>, <code>command -v my-workspace</code> finds it.</p>
+<h3 id="a-function-name-was-rejected"><a class="anchor" href="#a-function-name-was-rejected">A function name was rejected</a></h3>
+<p>Each message names the config key, so you know what to rename. The names are checked in the order of <a href="configuration.html#function-names">Configuration</a>.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>invalid name "bad name"; function skipped</code></td>
+<td>The name breaks the charset rule (letters, digits, <code>_</code>, <code>-</code>; starts with a letter; at most 32).</td>
+</tr>
+<tr>
+<td><code>empty name; function skipped (an empty override does not select the manifest default)</code></td>
+<td>A <code>commands</code> entry is empty. Remove the key to use the default name.</td>
+</tr>
+<tr>
+<td><code>"cd" is a bash builtin; function not defined in bash</code></td>
+<td>The name is a builtin or reserved word (<code>reserved word</code> for words like <code>if</code>). Pick another name.</td>
+</tr>
+<tr>
+<td><code>"my-workspace-x" is reserved for my-workspace internals; function skipped</code></td>
+<td>Names starting with <code>my-workspace</code> or <code>__mw_</code> are reserved.</td>
+</tr>
+<tr>
+<td><code>"aa" is claimed by addons.repo.commands.jump, addons.repo.commands.repo; function skipped</code></td>
+<td>Two commands got the same name, so both were dropped. Give them different names. A clash with <code>core.entry_name</code> ends with <code>entry function not defined</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Warnings read <code>my-workspace: config.yaml: addons.repo.commands.repo: ...</code>, naming the key at fault.</p>
+<h2 id="startup-warnings"><a class="anchor" href="#startup-warnings">Startup warnings</a></h2>
+<h3 id="the-config-is-broken-and-the-last-good-init-was-replayed"><a class="anchor" href="#the-config-is-broken-and-the-last-good-init-was-replayed">The config is broken and the last good init was replayed</a></h3>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 1: config schema 2 is newer than this my-workspace supports (max 1); using last good init from ~/.cache/my-workspace/init-last-good-bash.json</span></code></pre>
+
+</figure>
+<p>Cause: <code>config.yaml</code> does not parse, repeats a key, has a value of the wrong type, has a bad <code>core.addon_timeout</code>, or declares a schema other than 1. Your functions still work because the core replayed what it generated from the last config that was fine. Fix the file at the line shown and open a new shell. Other messages of this kind are <code>did not find expected node content</code>, <code>duplicate key schema (first at line 1)</code>, <code>invalid value for core.addon_timeout (expected a duration such as 2s)</code> and <code>core.addon_timeout must be positive (for example 2s)</code>.</p>
+<h3 id="only-the-entry-function-was-registered"><a class="anchor" href="#only-the-entry-function-was-registered">Only the entry function was registered</a></h3>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 2: did not find expected node content; no cached init, only the entry function was registered</span></code></pre>
+
+</figure>
+<p>Cause: the same broken-config problem, with no earlier good config to replay (a first run, or the cache was deleted). Fix the file; <code>mw</code> works in the meantime.</p>
+<h3 id="an-add-on-was-skipped"><a class="anchor" href="#an-add-on-was-skipped">An add-on was skipped</a></h3>
+<p>Each message has the form <code>my-workspace: addons.NAME: REASON; add-on skipped</code>. The rest of your add-ons still load.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>REASON</th>
+<th>Cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>add-on executable my-workspace-NAME not found</code></td>
+<td>It is enabled but not in the add-on directory or an absolute <code>PATH</code> directory, or lacks the execute bit.</td>
+</tr>
+<tr>
+<td><code>manifest handshake failed: timed out after 2s</code></td>
+<td>The add-on did not answer <code>__manifest</code> within <code>core.addon_timeout</code>. Raise the timeout if the machine is slow. A timeout is retried at every shell start.</td>
+</tr>
+<tr>
+<td><code>manifest handshake failed: protocol 2 not supported (core supports 1)</code></td>
+<td>The add-on speaks another protocol version. Use a matching build.</td>
+</tr>
+<tr>
+<td><code>manifest handshake failed: manifest is not valid JSON: ...</code></td>
+<td>The executable printed something other than its manifest, so it is probably not an add-on, or it is broken.</td>
+</tr>
+<tr>
+<td><code>manifest handshake failed: manifest names "x", expected "y"</code></td>
+<td>The add-on's own name does not match its file name.</td>
+</tr>
+<tr>
+<td><code>manifest handshake failed: manifest declares no commands (commands must not be empty)</code></td>
+<td>The manifest is incomplete.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A failure that will always repeat for the same executable is remembered in the cache and shown with <code>(cached)</code> at the end until the file changes.</p>
+<h3 id="unknown-keys-and-a-missing-schema"><a class="anchor" href="#unknown-keys-and-a-missing-schema">Unknown keys and a missing schema</a></h3>
+<p><code>config.yaml line 3: foo: unknown key, ignored</code> means the key is not part of the file format. <code>config.yaml: schema: missing; assuming schema 1</code> means you left out <code>schema: 1</code>. Both are harmless. A warning about <code>addons.NAME.wraps</code> saying it is reserved and ignored means the key is accepted but does nothing. An add-on name that is not lower-case letters, digits and hyphens, or is <code>config</code>, is skipped with <code>invalid add-on name</code> or <code>reserved add-on name</code>.</p>
+<h3 id="the-config-file-is-too-large-or-not-yours"><a class="anchor" href="#the-config-file-is-too-large-or-not-yours">The config file is too large, or not yours</a></h3>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml: read config.yaml: ~/.config/my-workspace/config.yaml is larger than 1048576 bytes; using built-in defaults</span></code></pre>
+
+</figure>
+<p><code>config.yaml</code> must be a regular file (a symlink to one is fine), owned by you, and at most 1 MiB. A file owned by another user is refused with <code>... is not owned by the current user</code>. The core then starts with its built-in defaults, so your functions will be missing until you fix it.</p>
+<h3 id="an-environment-variable-was-ignored"><a class="anchor" href="#an-environment-variable-was-ignored">An environment variable was ignored</a></h3>
+<p><code>my-workspace: env: MW_CONFIG_DIR: relative value "rel" ignored; an absolute path is required</code> means an <code>MW_*</code> directory variable held a relative path. <code>my-workspace: env: HOME: HOME is not set; using built-in defaults</code> means <code>HOME</code> was empty or relative.</p>
+<h2 id="jumping-and-the-repo-add-on"><a class="anchor" href="#jumping-and-the-repo-add-on">Jumping and the repo add-on</a></h2>
+<h3 id="a-jump-prints-a-list-and-exits-75"><a class="anchor" href="#a-jump-prints-a-list-and-exits-75">A jump prints a list and exits 75</a></h3>
+<p>There is no terminal for the picker (a script, a pipe, <code>ssh</code> without a tty, a cron job), so the matching profiles are listed as plain columns on stderr and nothing changes. Exit code 75 is "no terminal", deliberately not 2. Run it in a real terminal, or use a more exact target (an alias, or a directory name) so it jumps without needing the picker.</p>
+<h3 id="an-ambiguous-jump-opens-the-picker"><a class="anchor" href="#an-ambiguous-jump-opens-the-picker">An ambiguous jump opens the picker</a></h3>
+<p>This is by design. When a target matches several profiles, or you give none, a fuzzy picker opens with your text pre-filled. Choose with Enter, or leave with Esc or Ctrl-C. See the <a href="addon-repo.html#the-picker">picker</a>.</p>
+<h3 id="no-profile-matches"><a class="anchor" href="#no-profile-matches">No profile matches</a></h3>
+<p><code>repo: no profile matches "x"; see: repo ls</code> exits 1. Run <code>repo ls</code> to see the names. <code>repo: no repo profiles yet; add one with: repo add, repo clone or repo scan</code> means nothing is registered yet.</p>
+<h3 id="a-profile-s-directory-is-missing"><a class="anchor" href="#a-profile-s-directory-is-missing">A profile's directory is missing</a></h3>
+<p><code>profile NAME: PATH missing — re-clone with: repo clone ..., or remove it with: repo rm NAME</code>. The checkout was moved or deleted. Run the suggested <code>repo clone</code>, or <code>repo edit NAME --path DIR</code> if you moved it, or <code>repo rm NAME</code> to forget it. <code>repo ls</code> marks such profiles with <code>✗</code>.</p>
+<h3 id="clone-refuses-to-start"><a class="anchor" href="#clone-refuses-to-start">Clone refuses to start</a></h3>
+<p><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code> exits 1 without touching the network. Pick another directory with <code>--dir</code> or <code>--parent</code>, change <code>dir_template</code>, or remove the old directory yourself. <code>repo: alias "x" is already used by PATH; nothing was cloned</code> means the alias is taken. <code>repo: ref "x" is neither a branch nor a tag on URL (a commit SHA cannot be cloned with --single-branch)</code> means the ref does not exist on the remote under that name.</p>
+<h3 id="entries-in-repo-yaml-are-ignored"><a class="anchor" href="#entries-in-repo-yaml-are-ignored">Entries in repo.yaml are ignored</a></h3>
+<p>The add-on prints these when it reads <code>repo.yaml</code>, and leaves the entries in the file:</p>
+<ul>
+<li><code>repo.yaml line 3: profiles[0]: parent must be an absolute path or start with ~/, entry ignored</code></li>
+<li><code>repo.yaml line 8: profiles[1].dir: duplicate key, entry ignored</code></li>
+<li><code>repo.yaml line 5: profiles[2]: needs parent and dir, entry ignored</code></li>
+<li><code>repo.yaml line 13: profiles[2].color: unknown key, kept</code></li>
+</ul>
+<p>Fix the entry in <code>repo.yaml</code>. A file that does not parse at all fails the command with <code>repo.yaml line 2: ...</code>, and a newer schema says <code>schema 9 is newer than this add-on supports (1); upgrade my-workspace-repo</code>. In both cases the file is never rewritten.</p>
+<h3 id="a-repo-setting-is-ignored"><a class="anchor" href="#a-repo-setting-is-ignored">A repo setting is ignored</a></h3>
+<figure class="term" data-ui>
+<pre><code><span class="e">repo: addons.repo.settings.work_root: must be an absolute path or start with ~, using ~/work</span></code></pre>
+
+</figure>
+<p>The add-on warns and uses the default for a bad <code>work_root</code>, a <code>dir_template</code> with an unknown placeholder (<code>unknown placeholder {proj} (use {project}, {version} or {ref}), using {project}-{version}</code>), a <code>version_regex</code> that is not a valid expression (<code>invalid regular expression, using the default</code>), and an unknown key (<code>unknown key, ignored</code>).</p>
+<h3 id="repo-yaml-is-locked"><a class="anchor" href="#repo-yaml-is-locked">repo.yaml is locked</a></h3>
+<p>An error ending in <code>timed out waiting for the file lock: PATH</code> means another process held the lock on <code>repo.yaml</code> for more than 5 seconds. Try again; if it persists, look for a stuck <code>repo</code> command.</p>
+<h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">Getting a clean shell</a></h2>
+<p>To debug, bypass everything:</p>
+<pre><code>MW_DISABLE=1 bash</code></pre>
+<p>Inside, <code>init</code> prints nothing, so none of your functions exist. The core is still reachable as <code>my-workspace</code>, and the only names the core defines are the functions you configured. To see exactly what a shell would receive, run <code>my-workspace init bash</code> (stdout is the script, stderr the warnings) in a shell where you can read the output; do not paste it into your rc file.</p>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>

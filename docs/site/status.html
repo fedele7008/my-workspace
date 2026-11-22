@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="index.html">my-workspace</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Guide</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html" aria-current="page">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="dev-architecture.html">Architecture</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>Status</h1>
+<p>What is shipped and what is not, phase by phase. These pages describe the code at commit <code>d614884</code>, refreshed on 2026-11-21. Only the shipped phases are documented as available.</p>
+<h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>What it delivers</th>
+<th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Shell hook and add-on protocol</td>
+<td>The rc line, user-named functions that <code>cd</code> and <code>export</code> in bash, zsh and fish, the add-on protocol, the Go SDK, the example add-on and the Docker test lanes.</td>
+<td>Complete, 2026-11-21.</td>
+</tr>
+<tr>
+<td>2. Repo profiles and navigation</td>
+<td>The repo add-on: clone, register, scan, list, edit and remove checkouts, jump by alias, name, project and version or fuzzy match, the picker, and the <code>repo.resolve</code> capability.</td>
+<td>Implemented and verified against its success criteria; the human acceptance walk-through (UAT) is still open.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The guide pages cover exactly these: <a href="install.html">Install</a>, <a href="configuration.html">Configuration</a>, the <a href="addon-repo.html">repo add-on</a>, <a href="troubleshooting.html">Troubleshooting</a> and <a href="authoring.html">Add-on authoring</a>.</p>
+<h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">Planned, not available</a></h2>
+<p>None of these exist yet, and nothing in the guide depends on them.</p>
+<dl class="rows">
+<div><dt>Phase 3: portable workspace and doctor</dt><dd>planned</dd></div>
+<div><dt>Phase 4: rbt wrapper and review aliases</dt><dd>planned</dd></div>
+<div><dt>Phase 5: kube cluster switching and production guard</dt><dd>planned</dd></div>
+<div><dt>Phase 6: env toolchain and shell polish</dt><dd>planned</dd></div>
+</dl>
+<ul>
+<li><strong>Phase 3:</strong> one export plus one import moves the workspace to a fresh Linux environment, and <code>doctor</code> reports setup health.</li>
+<li><strong>Phase 4:</strong> wrap modes arrive with rbt: review profiles applied automatically per repo, and updates by review alias.</li>
+<li><strong>Phase 5:</strong> per-terminal or global cluster switching, a prompt indicator and a fail-closed <code>kubectl</code> guard.</li>
+<li><strong>Phase 6:</strong> hand-built toolchains on <code>PATH</code> from one YAML, completion for every renamed command and a measured startup budget.</li>
+</ul>
+<h2 id="how-these-docs-are-kept-current"><a class="anchor" href="#how-these-docs-are-kept-current">How these docs are kept current</a></h2>
+<p>The docs are refreshed after every phase: each new add-on gets one page named <code>addon-NAME.html</code> next to the repo add-on page, one entry in the menu on every page, and one row here. The configuration, troubleshooting and authoring pages are updated for any new key, message or protocol change. The procedure, and the check that guards it, are described in the contributor guide.</p>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>
