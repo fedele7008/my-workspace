@@ -281,3 +281,45 @@ func TestRepoScanSelectCancel(t *testing.T) {
 		})
 	}
 }
+
+// TestRepoScanSelectFullScreen (UAT G-02-2, D-21): on a full-screen terminal the
+// multi-select shows every clone the user is asked to approve. The last option in
+// walk order (tagged) is waited for before Enter, so a viewport one row short
+// (huh v2.0.3 sized it options minus title lines) times out instead of passing.
+func TestRepoScanSelectFullScreen(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			enableRepo(h)
+			remote := makeRemote(t, h)
+			if err := buildScanTree(remote, h.Path("work"), h.Env()); err != nil {
+				t.Fatalf("build scan tree: %v", err)
+			}
+			s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{"TERM=xterm-256color"}})
+
+			before := len(s.Transcript())
+			r := s.RunKeys(`repo scan ~/work > "$MW_OUT/scan.out"`,
+				Key{WaitFor: "Register these clones?", Send: ""},
+				Key{WaitFor: "~/work/tagged", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo scan rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			drawn := s.Transcript()[before:]
+			if i := strings.Index(drawn, "Register these clones?"); i >= 0 {
+				drawn = drawn[i:]
+			} else {
+				t.Fatalf("the form was never drawn:\n%s", drawn)
+			}
+			for _, w := range []string{"~/work/detached", "~/work/prod/7.10", "~/work/prod-7.2", "~/work/tagged"} {
+				if !strings.Contains(drawn, w) {
+					t.Errorf("the multi-select never drew %q:\n%s", w, drawn)
+				}
+			}
+			wantYAML(t, h, "dir: detached", "dir: prod-7.2", "dir: tagged", "7.10")
+			if out := readFile(t, h.Path("out/scan.out")); out != "" {
+				t.Errorf("the form wrote to stdout: %q", out)
+			}
+		})
+	}
+}

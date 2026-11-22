@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 )
 
@@ -131,7 +132,7 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string) error 
 		// Accessible mode draws no group title; say what the form is for.
 		fmt.Fprintln(tty, title)
 	}
-	err := runForm(tty, huh.NewForm(huh.NewGroup(inputs...).Title(title)))
+	err := runForm(tty, huh.NewForm(huh.NewGroup(inputs...).Title(title)), nil)
 	if masked && p.Remote == shown {
 		p.Remote = secret
 	}
@@ -162,14 +163,33 @@ func (e *eofReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// formFilter is the Bubble Tea message filter of a full-screen form. Bubble Tea
+// runs it on the program's event loop before the model's Update, so a field
+// resized from here is never being rendered at the same moment. A window-size
+// message calls onResize (when it is not nil) with the new width and is passed
+// on unchanged; every other message is passed on unchanged too.
+func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
+	return func(_ tea.Model, msg tea.Msg) tea.Msg {
+		if ws, ok := msg.(tea.WindowSizeMsg); ok && onResize != nil {
+			onResize(ws.Width)
+		}
+		return msg
+	}
+}
+
 // runForm runs f on tty. Cancelling it (Esc or Ctrl-C in the full-screen form,
-// Ctrl-C or Ctrl-D in line mode) returns ErrFormCancelled.
-func runForm(tty *os.File, f *huh.Form) error {
+// Ctrl-C or Ctrl-D in line mode) returns ErrFormCancelled. onResize, when not
+// nil, is called with the terminal width on every window-size message of the
+// full-screen form; the line mode does not use it.
+func runForm(tty *os.File, f *huh.Form, onResize func(width int)) error {
 	if !isAccessible() {
 		// huh quits on Ctrl-C only; Esc cancels too (D-03).
 		km := huh.NewDefaultKeyMap()
 		km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("esc", "cancel"))
-		err := f.WithKeyMap(km).WithInput(tty).WithOutput(tty).Run()
+		// The order matters: huh v2.0.3 Form.WithProgramOptions replaces the whole
+		// option list while WithInput and WithOutput append to it, so calling it
+		// after them would drop the terminal and run the form on stdin and stdout.
+		err := f.WithKeyMap(km).WithProgramOptions(tea.WithFilter(formFilter(onResize))).WithInput(tty).WithOutput(tty).Run()
 		if errors.Is(err, huh.ErrUserAborted) {
 			return ErrFormCancelled
 		}

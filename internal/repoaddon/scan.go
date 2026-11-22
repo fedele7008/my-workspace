@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
@@ -139,19 +140,62 @@ func scanRows(clones []string, st Settings, registered map[string]bool, home str
 	return rows
 }
 
-// selectClones asks on tty which of the new clones to register (D-21): a
-// multi-select with every clone pre-selected. Already-registered clones are not
-// options (huh has no disabled option); they are only in the table. It returns the
-// chosen absolute paths.
-func selectClones(tty *os.File, rows []scanRow, home string) ([]string, error) {
+// cloneSelectTitle heads the multi-select of `repo scan`.
+const cloneSelectTitle = "Register these clones?"
+
+// cloneSelectTheme is the theme the scan form is given explicitly (it is huh's
+// own default, so nothing changes on screen), so the title arithmetic below and
+// the form use one theme value instead of assuming the default.
+var cloneSelectTheme huh.Theme = huh.ThemeFunc(huh.ThemeCharm)
+
+// cloneSelectTitleLines is the number of lines huh v2.0.3 draws for the title in
+// a MultiSelect width columns wide: it wraps the title at the width minus the
+// horizontal frame (border and padding) of the active style, with the breakpoints
+// ",.-; ". The frame is the same for the dark and light variants and for the
+// blurred style, only colours differ. An unknown width (0 or less) or a wrap limit
+// below 1 counts the title as one line.
+func cloneSelectTitleLines(width int) int {
+	limit := width - cloneSelectTheme.Theme(false).Focused.Base.GetHorizontalFrameSize()
+	if width <= 0 || limit < 1 {
+		return lipgloss.Height(cloneSelectTitle)
+	}
+	return lipgloss.Height(lipgloss.Wrap(cloneSelectTitle, limit, ",.-; "))
+}
+
+// cloneSelectForm builds the form of selectClones: a multi-select with every row
+// pre-selected, bound to chosen. The returned func gives the field its explicit
+// total height (the options plus the title's lines at that width); runForm calls
+// it on every resize.
+//
+// The height is explicit because huh v2.0.3 MultiSelect.updateViewportSize
+// subtracts the title height from an options-only height when none is set, so N
+// options showed N-1 rows and a single option showed none, whatever the terminal
+// size (UAT G-02-2); the upstream fix (charmbracelet/huh#831) is open and
+// unreleased, and an explicit total height takes huh's correct branch. It is
+// recomputed on every resize because the title wraps on a narrow terminal and
+// because huh's group only ever shrinks a field, so a field shrunk on a short
+// terminal needs its full height back on the next resize.
+func cloneSelectForm(rows []scanRow, home string, chosen *[]string) (*huh.Form, func(width int)) {
 	opts := make([]huh.Option[string], len(rows))
 	for i, r := range rows {
 		key := strings.TrimSpace(r.Project + " " + r.Version + " " + CollapseHome(r.Path, home))
 		opts[i] = huh.NewOption(matcher.Sanitize(key), r.Path).Selected(true)
 	}
+	field := huh.NewMultiSelect[string]().Title(cloneSelectTitle).Options(opts...).Value(chosen)
+	fit := func(width int) { field.Height(len(opts) + cloneSelectTitleLines(width)) }
+	fit(0)
+	return huh.NewForm(huh.NewGroup(field)).WithTheme(cloneSelectTheme), fit
+}
+
+// selectClones asks on tty which of the new clones to register (D-21): a
+// multi-select with every clone pre-selected and an explicit height, so every
+// option row is drawn (see cloneSelectForm). Already-registered clones are not
+// options (huh has no disabled option); they are only in the table. It returns the
+// chosen absolute paths.
+func selectClones(tty *os.File, rows []scanRow, home string) ([]string, error) {
 	var chosen []string
-	field := huh.NewMultiSelect[string]().Title("Register these clones?").Options(opts...).Value(&chosen)
-	if err := runForm(tty, huh.NewForm(huh.NewGroup(field))); err != nil {
+	form, fit := cloneSelectForm(rows, home, &chosen)
+	if err := runForm(tty, form, fit); err != nil {
 		return nil, err
 	}
 	return chosen, nil
