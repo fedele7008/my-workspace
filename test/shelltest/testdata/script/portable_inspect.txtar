@@ -1,0 +1,88 @@
+# D-09, MIG-02: `my-workspace inspect` through the shipped core. It opens a bundle
+# with its password and shows what is inside (who made it, the add-ons, the
+# checksums, the config text and the repo profiles table) without importing or
+# changing anything. Credentials are masked unless --show-secrets is given; only
+# --extract writes, and only into a new or empty directory.
+#
+# Prohibition covered here (MIG-02, D-08): no secret value reaches stdout or
+# stderr unless --show-secrets was given.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+mkdir xdg/config/my-workspace
+mkdir home/work/x/.git
+mkdir home/work/y/.git
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export $WORK/ws.mwbundle
+cp xdg/config/my-workspace/config.yaml $WORK/before-config.yaml
+cp xdg/config/my-workspace/repo.yaml $WORK/before-repo.yaml
+
+# (a) The report: header, checksums, config text and the profiles table, with the
+# credential masked everywhere, and no change to any file or any state folder.
+exec my-workspace inspect $WORK/ws.mwbundle
+cmp xdg/config/my-workspace/config.yaml $WORK/before-config.yaml
+cmp xdg/config/my-workspace/repo.yaml $WORK/before-repo.yaml
+! exists xdg/state/my-workspace/backups
+stdout 'checksums: OK'
+stdout 'created: +[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z by '
+stdout 'add-ons: +repo '
+stdout '== core/config\.yaml =='
+stdout '== repo: 2 profiles =='
+stdout 'https://bob:\*\*\*@example\.com/x\.git'
+stdout 'git@example\.com:team/y\.git'
+! stdout s3cr3tpass
+! stderr s3cr3tpass
+
+# (b) --show-secrets: the real value, and a notice on stderr.
+exec my-workspace inspect --show-secrets $WORK/ws.mwbundle
+stdout s3cr3tpass
+stderr 'showing secrets in plain text'
+
+# (c) --extract: the decrypted files, into a new directory only.
+exec my-workspace inspect --extract $WORK/x $WORK/ws.mwbundle
+exists x/manifest.json
+exists x/core/config.yaml
+exists x/addons/repo/repo.yaml
+grep s3cr3tpass x/addons/repo/repo.yaml
+cmp x/addons/repo/repo.yaml $WORK/before-repo.yaml
+stderr 'extracted 3 files'
+! stdout s3cr3tpass
+! stderr s3cr3tpass
+! exec my-workspace inspect --extract $WORK/x $WORK/ws.mwbundle
+stderr 'not empty'
+cmp x/addons/repo/repo.yaml $WORK/before-repo.yaml
+cmp xdg/config/my-workspace/repo.yaml $WORK/before-repo.yaml
+
+# (d) A wrong password: nothing on stdout, and the reason on stderr.
+env MW_BUNDLE_PASSWORD=wrong-password-x
+! exec my-workspace inspect $WORK/ws.mwbundle
+! stdout .
+stderr 'wrong password'
+! exists xdg/state/my-workspace/backups
+
+# (e) A file that is not a bundle is refused the same way, and FILE is required.
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+! exec my-workspace inspect cfg/config.yaml
+! stdout .
+stderr 'wrong password, or not a my-workspace bundle|damaged'
+! exec my-workspace inspect
+stderr 'accepts 1 arg'
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: x
+    parent: ~/work
+    dir: x
+    project: px
+    remote: https://bob:s3cr3tpass@example.com/x.git
+  - alias: y
+    parent: ~/work
+    dir: y
+    project: py
+    remote: git@example.com:team/y.git

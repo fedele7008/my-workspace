@@ -167,10 +167,15 @@ type Entry struct {
 // Contents is what Read returns: the manifest, every other file by path, and the
 // paths whose bytes do not match the manifest's size or sha256. Bad is not an
 // error: inspect shows it, import refuses it.
+//
+// ManifestRaw is manifest.json as it sat in the bundle, so a caller that unpacks
+// the bundle (inspect --extract) writes the very bytes that were sealed, unknown
+// fields included.
 type Contents struct {
-	Manifest Manifest
-	Files    map[string][]byte
-	Bad      []string
+	Manifest    Manifest
+	ManifestRaw []byte
+	Files       map[string][]byte
+	Bad         []string
 }
 
 // entryRE is the spelling of an entry name; the dot-only components are refused
