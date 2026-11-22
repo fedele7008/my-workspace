@@ -149,7 +149,7 @@ func scalarOf(n *yamlio.Node) (string, bool) {
 }
 
 // entries reads the profiles sequence. warns carries one line per problem.
-func (st *state) entries() (es []entry, warns []string) {
+func (st *state) entries(home string) (es []entry, warns []string) {
 	if st.seq == nil {
 		return nil, nil
 	}
@@ -213,6 +213,10 @@ func (st *state) entries() (es []entry, warns []string) {
 			warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d]: needs parent and dir, entry ignored", item.Line, i))
 			bad = true
 		}
+		if !bad && !parentIsAbsolute(e.p.Parent, home) {
+			warns = append(warns, fmt.Sprintf("repo.yaml line %d: profiles[%d]: parent must be an absolute path or start with ~/, entry ignored", item.Line, i))
+			bad = true
+		}
 		e.ok = !bad
 		es = append(es, e)
 	}
@@ -249,7 +253,7 @@ func (s *Store) Load() ([]Profile, []string, error) {
 	if st.doc != nil && st.schemaMissing {
 		warns = append(warns, "repo.yaml: schema is missing, reading it as 1")
 	}
-	es, ew := st.entries()
+	es, ew := st.entries(s.Home)
 	return profilesOf(es), append(warns, ew...), nil
 }
 
@@ -268,10 +272,21 @@ func (s *Store) identity(p Profile) string {
 	return filepath.Clean(path)
 }
 
+// parentIsAbsolute reports whether parent is absolute once a leading "~/" is
+// expanded. "~user/..." and any relative path are not: they would resolve against
+// the current directory and make the profile point somewhere new in every shell
+// (WR-09).
+func parentIsAbsolute(parent, home string) bool {
+	return filepath.IsAbs(ExpandHome(parent, home))
+}
+
 // validate checks one profile's own fields.
-func validateProfile(p Profile) error {
+func validateProfile(p Profile, home string) error {
 	if p.Parent == "" {
 		return errors.New("parent directory is empty")
+	}
+	if !parentIsAbsolute(p.Parent, home) {
+		return fmt.Errorf("parent %q is not an absolute path (use an absolute path or ~/...)", matcher.Sanitize(p.Parent))
 	}
 	if err := ValidateDir(p.Dir); err != nil {
 		return err
@@ -384,7 +399,7 @@ func (s *Store) edit(fn func(st *state, es []entry) (changed bool, err error)) e
 		if fresh {
 			st.bootstrap()
 		}
-		es, _ := st.entries()
+		es, _ := st.entries(s.Home)
 		changed, err := fn(st, es)
 		if err != nil {
 			return nil, err
@@ -407,7 +422,7 @@ func (s *Store) Add(ps []Profile, o AddOptions) ([]Profile, error) {
 		}
 		var fresh []entry
 		for _, p := range ps {
-			if err := validateProfile(p); err != nil {
+			if err := validateProfile(p, s.Home); err != nil {
 				return false, err
 			}
 			all := append(append([]entry(nil), es...), fresh...)
@@ -473,7 +488,7 @@ func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (P
 		if err := mutate(&p); err != nil {
 			return false, err
 		}
-		if err := validateProfile(p); err != nil {
+		if err := validateProfile(p, s.Home); err != nil {
 			return false, err
 		}
 		if err := s.checkUnique(p, es, i); err != nil {

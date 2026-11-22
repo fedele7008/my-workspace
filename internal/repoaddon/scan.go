@@ -130,7 +130,7 @@ func scanRows(clones []string, st Settings, registered map[string]bool, home str
 			row.Status = "new"
 			if registered[realPath(dir)] {
 				row.Status = "registered"
-			} else if verr := validateProfile(row.profileOf(home)); verr != nil {
+			} else if verr := validateProfile(row.profileOf(home), home); verr != nil {
 				row.Status = "skipped: " + verr.Error()
 			}
 		}

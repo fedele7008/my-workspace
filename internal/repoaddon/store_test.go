@@ -440,3 +440,30 @@ func TestStoreDuplicateKeysInEntry(t *testing.T) {
 	}
 	wantAll(t, "after Add", fileText(t, file), []string{"alias: dup", "dir: a", "dir: b", "alias: p72"})
 }
+
+// WR-09: a parent that is not absolute after "~/" expansion would resolve against
+// the current directory; such an entry is ignored with a warning, and the same
+// parent is refused when a command tries to store it.
+func TestStoreRelativeParent(t *testing.T) {
+	content := "schema: 1\nprofiles:\n" +
+		"  - alias: rel\n    parent: work\n    dir: a\n    project: p\n" +
+		"  - alias: other\n    parent: ~alice/work\n    dir: b\n    project: p\n" +
+		"  - alias: ok\n    parent: ~/work\n    dir: c\n    project: p\n"
+	s, _ := newStore(t, content)
+	ps, warns, err := s.Load()
+	if err != nil || len(ps) != 1 || ps[0].Alias != "ok" {
+		t.Fatalf("Load = %+v, %v, want only the absolute entry", ps, err)
+	}
+	if n := strings.Count(strings.Join(warns, "\n"), "parent must be an absolute path"); n != 2 {
+		t.Errorf("warnings = %q, want 2 about the parent", warns)
+	}
+	for _, parent := range []string{"work", "~alice/work", "."} {
+		_, err := s.Add([]Profile{{Parent: parent, Dir: "n", Project: "p", Ref: "main", RefType: "branch"}}, AddOptions{})
+		if err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+			t.Errorf("Add with parent %q: err = %v, want a refusal", parent, err)
+		}
+	}
+	if _, err := s.Add([]Profile{{Parent: "~/work", Dir: "n", Project: "p", Ref: "main", RefType: "branch"}}, AddOptions{}); err != nil {
+		t.Errorf("Add with ~/work: %v", err)
+	}
+}
