@@ -39,6 +39,27 @@ func exactArgs(n int) cobra.PositionalArgs {
 	}
 }
 
+// extraCommands are the commands registered from init() of the file that defines
+// them, so adding a command never edits this file again.
+var extraCommands []func() *cobra.Command
+
+// addCommand registers a command constructor for NewRoot. Call it from init().
+func addCommand(f func() *cobra.Command) { extraCommands = append(extraCommands, f) }
+
+// resolveCorePath is the absolute, symlink-free path of the running core binary:
+// the path add-ons are told in MW_CORE and the one a generated shell function
+// calls. init, export, import, hook and doctor share it.
+func resolveCorePath() (string, error) {
+	corePath, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("locate core binary: %w", err)
+	}
+	if corePath, err = filepath.EvalSymlinks(corePath); err != nil {
+		return "", fmt.Errorf("resolve core binary path: %w", err)
+	}
+	return corePath, nil
+}
+
 // NewRoot builds the root command with the init and version subcommands.
 func NewRoot() *cobra.Command {
 	root := &cobra.Command{
@@ -61,6 +82,9 @@ func NewRoot() *cobra.Command {
 		return &usageError{msg: err.Error()}
 	})
 	root.AddCommand(newVersionCmd(), newInitCmd(), newRunCmd(), newConfigCmd(), newAddonsCmd(), newQueryCmd(), newPickCmd())
+	for _, f := range extraCommands {
+		root.AddCommand(f())
+	}
 	return root
 }
 

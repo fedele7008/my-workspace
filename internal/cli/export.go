@@ -1,0 +1,83 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"my-workspace/internal/matcher"
+	"my-workspace/internal/portable"
+)
+
+func init() { addCommand(newExportCmd) }
+
+// newExportCmd is `my-workspace export [FILE] [--force]`: it writes the whole
+// workspace (config.yaml plus every enabled add-on's state) into one
+// password-encrypted bundle. It prints the bundle path on stdout and everything
+// else on stderr.
+func newExportCmd() *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "export [FILE] [--force]",
+		Short: "Write the workspace into one password-protected bundle",
+		Long: "Write config.yaml and the state of every enabled add-on into one encrypted\n" +
+			"bundle (FILE, default my-workspace-<date>-<time>.mwbundle in the current\n" +
+			"directory). An existing FILE is never replaced unless --force is given.\n\n" +
+			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
+			"(or a terminal prompt); it is never taken as an argument.",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 1 {
+				return usageErrorf("%s: accepts at most 1 arg(s), received %d", cmd.CommandPath(), len(args))
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			stderr := cmd.ErrOrStderr()
+			var out string
+			if len(args) == 1 {
+				out = args[0]
+			}
+			password, err := bundlePassword(stderr, true)
+			if err != nil {
+				return reportExit(stderr, err)
+			}
+			corePath, err := resolveCorePath()
+			if err != nil {
+				return err
+			}
+			_, err = portable.Export(portable.ExportOptions{
+				Out:         out,
+				Force:       force,
+				Password:    password,
+				Getenv:      os.Getenv,
+				CorePath:    corePath,
+				CoreVersion: Version,
+				Stdout:      cmd.OutOrStdout(),
+				Stderr:      stderr,
+			})
+			if err != nil {
+				var xe *portable.ExitError
+				if errors.As(err, &xe) {
+					return reportExit(stderr, &exitError{code: xe.Code, msg: xe.Msg})
+				}
+				return err
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "replace FILE when it already exists")
+	return cmd
+}
+
+// reportExit prints the message of an exitError on stderr, once, and returns it
+// unchanged so Run ends with its code.
+func reportExit(stderr io.Writer, err error) error {
+	var xe *exitError
+	if errors.As(err, &xe) && xe.msg != "" {
+		fmt.Fprintf(stderr, "my-workspace: %s\n", matcher.Sanitize(xe.msg))
+	}
+	return err
+}

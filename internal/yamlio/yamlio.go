@@ -16,6 +16,7 @@ const (
 	DocumentNode = yaml.DocumentNode
 	MappingNode  = yaml.MappingNode
 	ScalarNode   = yaml.ScalarNode
+	AliasNode    = yaml.AliasNode
 )
 
 // TypeError reports decode problems (type mismatch, duplicate key) together

@@ -245,6 +245,13 @@ func (s *Store) Load() ([]Profile, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return s.decode(data)
+}
+
+// decode reads the profiles out of the bytes of repo.yaml, with Load's warnings.
+// Export decodes the bytes it sends, so the profiles it reports are the ones in
+// the bundled file.
+func (s *Store) decode(data []byte) ([]Profile, []string, error) {
 	st, err := parse(data)
 	if err != nil {
 		return nil, nil, err

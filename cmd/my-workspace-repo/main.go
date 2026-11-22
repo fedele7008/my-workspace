@@ -22,6 +22,7 @@ func main() {
 			{ID: "repo", DefaultName: "repo", Summary: "manage repo profiles or jump to one"},
 			{ID: "jump", DefaultName: "rj", Summary: "jump to a repo profile"},
 		},
-		Provides: []string{protocol.CapRepoResolve},
-	}, addonsdk.Handlers{Run: repoaddon.Run, Query: repoaddon.Query}))
+		Provides:  []string{protocol.CapRepoResolve},
+		Lifecycle: []string{protocol.LifecycleExport},
+	}, addonsdk.Handlers{Run: repoaddon.Run, Query: repoaddon.Query, Export: repoaddon.Export}))
 }
