@@ -49,74 +49,75 @@
 <div class="content">
 <main id="main">
 <h1>짧은 명령 하나로 알맞은 작업 환경으로</h1>
-<p>my-workspace는 Linux에서 하는 작업 사이를 편하게 오가게 해 주는 도우미입니다. 직접 정한 짧은 이름을 입력하면 셸이 알맞은 위치로 이동합니다.</p>
-<p>bash, zsh, fish에서 동작합니다. 짧은 명령 하나로 지금 입력 중인 셸의 디렉터리를 바꾸거나, 변수를 설정하거나, <code>PATH</code>를 조정할 수 있습니다.</p>
-<p><a class="button" href="getting-started.html">시작하기</a><a class="button" href="addon-repo.html">저장소 사이를 이동하기</a></p>
+<p>my-workspace는 직접 정한 짧은 이름 하나로 알맞은 곳, 예를 들면 원하는 저장소 체크아웃으로 바로 데려다줘요. 이 페이지에서는 my-workspace가 무엇인지, 왜 이런 방식으로 동작하는지, 다음에 무엇을 읽으면 좋은지 알려 드려요.</p>
+<p>Linux의 bash, zsh, fish에서 동작해요. 짧은 명령 하나로 지금 쓰고 있는 셸의 디렉터리를 바꾸거나, 변수를 설정하거나, <code>PATH</code>를 고칠 수 있어요.</p>
+<p><a class="button" href="getting-started.html">시작하기</a><a class="button" href="addon-repo.html">저장소 사이 이동하기</a></p>
 <div class="stage">
 <div class="split">
 <figure class="term" data-ui>
-<pre><code><span class="c"># before: remember the path and type all of it</span>
-<span class="p">$ </span>cd ~/work/prod-7.2
-<span class="c"># after: a short name, from any directory</span>
+<pre><code><span class="p">$ </span>cd ~/work/prod-7.2
 <span class="p">$ </span>cd ~
 <span class="p">$ </span>rj prod 7.2
 <span class="p">$ </span>pwd
 /home/you/work/prod-7.2</code></pre>
-<figcaption>repo 애드온을 쓰는 예시 세션입니다. 마지막 줄은 프로그램이 실제로 출력한 내용입니다.</figcaption>
+<figcaption>먼저 긴 방법, 그다음 홈 디렉터리에서 시작하는 짧은 방법이에요. 마지막 줄은 테스트 실행에서 받은 실제 출력이에요.</figcaption>
 </figure>
 <div>
-<p><strong>방금 무슨 일이 있었나요</strong></p>
+<p><strong>방금 일어난 일</strong></p>
 <ul>
-<li>전에는 <code>~/work/prod-7.2</code>를 기억해 두었다가 끝까지 입력해야 했습니다.</li>
-<li><code>rj prod 7.2</code>는 다른 디렉터리에서 프로젝트와 버전만으로 바로 이동했습니다.</li>
-<li><code>rj</code>라는 이름은 repo 애드온에서 온 것이며, 원하는 이름으로 바꿀 수 있습니다.</li>
+<li>첫 줄은 긴 방법이에요. <code>~/work/prod-7.2</code>를 기억해 두었다가 전부 입력해야 해요.</li>
+<li><code>cd ~</code>로 홈에 돌아간 뒤에도 <code>rj prod 7.2</code>는 프로젝트 이름과 버전만으로 같은 체크아웃에 도착해요.</li>
+<li><code>rj</code>는 repo <a href="glossary.html#add-on">애드온(add-on)</a>이 제공하는 함수예요. 애드온은 my-workspace에 끼워 쓰는 별도 프로그램이고, 함수 이름은 원하는 대로 바꿀 수 있어요.</li>
 </ul>
 </div>
 </div>
 </div>
-<h2 id="why-it-exists"><a class="anchor" href="#why-it-exists">왜 만들었나요</a></h2>
-<p>보통의 프로그램은 자기를 실행한 셸의 디렉터리나 변수를 바꿀 수 없습니다. 그런 일은 셸 자신만 할 수 있습니다.</p>
-<p>그래서 my-workspace는 작은 <a href="glossary.html#shell-function">셸 함수(shell function)</a>를 셸에 넣어 둡니다. 어려운 부분은 도우미 프로그램이 맡고, 바뀐 결과는 이 함수가 사용자의 셸 안에서 직접 적용합니다.</p>
-<h2 id="how-it-works"><a class="anchor" href="#how-it-works">어떻게 동작하나요</a></h2>
+<h2 id="why-it-exists"><a class="anchor" href="#why-it-exists">만든 이유</a></h2>
+<p>보통 프로그램은 자기를 실행한 셸의 디렉터리나 변수를 바꾸지 못해요. 셸의 자식 프로세스로 실행되기 때문에, 끝나는 순간 바꾼 내용도 함께 사라져요. 셸의 상태는 셸 자신만 바꿀 수 있어요.</p>
+<p>그래서 my-workspace는 셸에 작은 <a href="glossary.html#shell-function">셸 함수(shell function)</a>를 넣어 둬요. 알맞은 저장소 찾기 같은 어려운 일은 함수가 도우미 프로그램에 맡기고, 그 결과에 따른 변경은 지금 쓰는 셸 안에서 직접 적용해요.</p>
+<h2 id="how-it-works"><a class="anchor" href="#how-it-works">동작 방식</a></h2>
+<p>평소에 쓰려면 아래 세 단계만 알면 돼요.</p>
 <ol class="flow">
-<li><strong>rc 파일에 한 줄</strong><code>eval "$(my-workspace init zsh)"</code> 한 줄이 셸이 시작될 때마다 함수를 정의합니다.</li>
-<li><strong>함수를 입력합니다</strong><code>rj prod 7.2</code> 같은 명령입니다. 그 뒤에 있는 <a href="glossary.html#add-on">애드온(add-on)</a>이 일을 처리합니다.</li>
-<li><strong>셸이 바뀝니다</strong>애드온은 셸에서 무엇을 바꿔야 하는지 <a href="glossary.html#core">코어(core)</a>에 알립니다. 코어는 요청을 검사한 뒤 안전하게 적용합니다.</li>
+<li><strong>rc 파일에 넣는 한 줄</strong><a href="glossary.html#rc-file">rc 파일</a>은 <code>~/.zshrc</code>처럼 셸이 시작할 때 읽는 파일이에요. 여기에 넣은 <code>eval "$(my-workspace init zsh)"</code> 한 줄이 함수를 정의해요.</li>
+<li><strong>함수 입력</strong>예를 들어 <code>rj prod 7.2</code>를 입력해요. 실제 일은 함수 뒤에 있는 애드온이 처리해요.</li>
+<li><strong>셸 상태 변경</strong>애드온은 무엇을 바꿀지 <a href="glossary.html#core">코어(core)</a>, 즉 <code>my-workspace</code> 프로그램에 알려요. 코어는 요청을 검사한 뒤 적용해요.</li>
 </ol>
-<p>애드온은 셸 코드를 직접 쓰지 않으므로 인용 규칙과 안전 규칙은 한곳에만 있습니다. 설정이 깨져도 셸이 망가지는 일은 없습니다.</p>
-<h2 id="what-ships-today"><a class="anchor" href="#what-ships-today">오늘 제공되는 것</a></h2>
+<p>애드온은 셸 코드를 직접 만들지 않아요. 그래서 인용(quoting) 규칙과 안전 규칙이 코어 한곳에만 모여 있어요. 설정 파일에 실수가 있어도 셸은 평소처럼 시작되고, 경고만 보여 줘요.</p>
+<h2 id="what-ships-today"><a class="anchor" href="#what-ships-today">지금 쓸 수 있는 것</a></h2>
+<p>지금 바로 설치해서 쓸 수 있는 것들이에요.</p>
 <dl class="rows">
-<div><dt>코어, <code>my-workspace</code></dt><dd>init, config init, addons, version</dd></div>
+<div><dt>코어, <code>my-workspace</code></dt><dd>init, config init, addons, version 명령</dd></div>
 <div><dt>repo 애드온, <code>my-workspace-repo</code></dt><dd><code>repo</code>, <code>rj</code> 함수</dd></div>
-<div><dt>예제 애드온, <code>my-workspace-example</code></dt><dd>북마크로 이동, 프로토콜 검증용 픽스처</dd></div>
+<div><dt>예제 애드온, <code>my-workspace-example</code></dt><dd>애드온을 직접 만들 때 참고하기 좋은 작은 북마크 이동 도구</dd></div>
 <div><dt>셸</dt><dd>bash 4.4, zsh 5.5, fish 3.1 이상</dd></div>
 <div><dt>플랫폼</dt><dd>Linux 전용</dd></div>
 </dl>
-<p>지금 쓸 수 있는 것은 코어와 repo 애드온입니다. 더 많은 애드온을 계획하고 있으며, <a href="status.html">진행 상황</a> 페이지에 정리되어 있습니다.</p>
-<h2 id="where-to-go-next"><a class="anchor" href="#where-to-go-next">다음으로 읽을 곳</a></h2>
+<p>평소에는 코어와 repo 애드온만 있으면 돼요. ReviewBoard 도구인 rbt의 래퍼, kube 클러스터 전환, env 툴체인은 계획 중이에요. 최신 목록은 <a href="status.html">진행 상황 페이지</a>에서 확인할 수 있어요.</p>
+<h2 id="where-to-go-next"><a class="anchor" href="#where-to-go-next">다음에 읽을 곳</a></h2>
+<p>하고 싶은 일에 맞는 페이지를 고르세요. 처음이라면 시작하기부터 읽어 보세요.</p>
 <ul>
-<li><a href="getting-started.html">시작하기</a>: 빌드하고, rc 줄을 추가하고, 첫 이동을 해 봅니다. 여기서부터 시작하세요.</li>
-<li><a href="glossary.html">용어집</a>: 용어를 쉬운 말로 정의했습니다.</li>
-<li><a href="install.html">설치와 셸 설정</a>: 빌드, 배치, rc 줄에 대한 전체 레퍼런스입니다.</li>
-<li><a href="configuration.html">설정</a>: 디렉터리, <code>config.yaml</code>, 함수 이름, 환경 변수를 다룹니다.</li>
-<li><a href="addon-repo.html">repo 애드온</a>: 저장소 체크아웃을 클론, 등록, 나열, 수정하고 그 사이를 이동합니다.</li>
-<li><a href="troubleshooting.html">문제 해결</a>: 시작할 때 나오는 경고와 그 의미를 설명합니다.</li>
-<li><a href="authoring.html">애드온 만들기</a>: 프로토콜과 Go SDK를 다룹니다.</li>
-<li><a href="status.html">진행 상황</a>: phase별로 무엇이 제공되는지 보여 줍니다.</li>
-<li><a href="contributing.html">기여 안내</a>: 프로젝트를 빌드하고, 테스트하고, 확장하는 방법입니다.</li>
+<li><a href="getting-started.html">시작하기</a>: 빌드, rc 줄 추가, 첫 이동까지 한 번에 따라 하기</li>
+<li><a href="glossary.html">용어집</a>: 프로젝트 용어를 쉬운 말로 푼 설명</li>
+<li><a href="install.html">설치와 셸 설정</a>: 빌드, 프로그램 배치, rc 줄의 전체 레퍼런스</li>
+<li><a href="configuration.html">설정</a>: <code>config.yaml</code>, 함수 이름, 디렉터리, 환경 변수</li>
+<li><a href="addon-repo.html">repo 애드온</a>: 저장소 클론, 등록, 나열, 수정과 저장소 사이 이동</li>
+<li><a href="troubleshooting.html">문제 해결</a>: 나올 수 있는 경고와 대처 방법</li>
+<li><a href="authoring.html">애드온 만들기</a>: Go로 직접 애드온을 만드는 방법</li>
+<li><a href="status.html">진행 상황</a>: 지금 되는 것과 계획 중인 것</li>
+<li><a href="contributing.html">기여 안내</a>: 프로젝트 자체를 빌드하고 테스트하고 고치는 방법</li>
 </ul>
-<p class="deep-note">이 페이지의 나머지는 궁금한 분을 위한 자세한 설명입니다. 건너뛰고 시작하기부터 읽어도 됩니다.</p>
-<h2 id="the-round-trip-in-detail"><a class="anchor" href="#the-round-trip-in-detail">전체 흐름을 자세히</a></h2>
-<p>애드온 함수는 모두 셸, 코어, 애드온 사이에서 같은 경로를 왕복합니다.</p>
+<p class="deep-note">여기부터는 자세한 참고 내용이에요. 평소에 쓸 때는 몰라도 괜찮아요.</p>
+<h2 id="the-round-trip-in-detail"><a class="anchor" href="#the-round-trip-in-detail">함수를 실행하면 일어나는 일</a></h2>
+<p>문제가 생겼을 때는 각 단계를 알아 두면 도움이 돼요. 애드온 함수는 모두 셸, 코어, 애드온을 같은 순서로 거쳐요.</p>
 <ol class="flow">
-<li><strong>rc 파일</strong><code>eval "$(my-workspace init zsh)"</code> 한 줄이 셸을 시작할 때 함수를 정의합니다.</li>
-<li><strong>함수를 입력합니다</strong><code>rj prod 7.2</code> 같은 명령입니다. 함수는 비공개 임시 파일을 하나 만들어 <code>my-workspace run</code>을 호출합니다.</li>
-<li><strong>애드온이 일합니다</strong>일을 처리하고, 셸에서 바꿔야 할 것을 셸 코드가 아니라 타입이 있는 디렉티브로 기록합니다.</li>
-<li><strong>코어가 검사합니다</strong>묶음 전체를 검증해서 사용자의 셸에 맞게 렌더링하거나, 전부 거부합니다.</li>
-<li><strong>셸이 적용합니다</strong>함수가 결과를 source하므로, <code>cd</code>가 지금 입력 중인 셸에서 일어납니다.</li>
+<li><strong>셸 시작</strong>rc 파일의 <code>eval "$(my-workspace init zsh)"</code> 줄이 함수를 정의해요.</li>
+<li><strong>함수 입력</strong>예를 들어 <code>rj prod 7.2</code>를 입력하면, 함수가 비공개 임시 파일 하나를 넘기면서 <code>my-workspace run</code>을 호출해요.</li>
+<li><strong>애드온 작업</strong>애드온은 일을 마친 뒤 셸에서 바꿀 내용을 그 파일에 적어요. 이 내용을 <a href="glossary.html#directive">디렉티브(directive)</a>라고 불러요. "이 디렉터리로 이동"처럼 형식이 정해진 작은 요청이고, 셸 코드는 아니에요.</li>
+<li><strong>코어 검사</strong>코어는 목록 전체를 검증해서 사용 중인 셸의 명령으로 바꾸거나, 아니면 전부 거부해요.</li>
+<li><strong>셸에 적용</strong>함수가 결과를 지금 셸로 불러오기 때문에 <code>cd</code>가 입력 중인 바로 그 셸에서 일어나요.</li>
 </ol>
-<p>애드온의 출력은 터미널로 곧바로 나가므로 프롬프트와 피커가 동작합니다. 디렉티브는 애드온이 끝난 뒤 코어가 읽는 파일을 통해 전달됩니다.</p>
-<p><code>init</code> 명령은 stdout에 스크립트만 출력하고 경고는 stderr로 보냅니다. 설정이 깨지면 코어는 마지막으로 정상이던 설정을 다시 내보내거나, 진입 함수만 등록합니다. 전체 그림은 <a href="dev-architecture.html">아키텍처</a>를 보세요.</p>
+<p>애드온이 화면에 보여 주는 내용은 터미널로 바로 나가요. 그래서 질문 프롬프트나 <a href="glossary.html#picker">피커(picker)</a>도 문제없이 동작해요. 피커는 이름이 여러 저장소와 맞을 때 하나를 고르는 목록이에요.</p>
+<p>셸이 시작될 때 <code>init</code>은 셸 스크립트만 <a href="glossary.html#stdout-and-stderr">표준 출력(stdout)</a>으로 내보내고, 경고는 표준 에러(stderr)로 보내요. 설정 파일이 깨졌다면 코어는 <a href="glossary.html#last-good-init">마지막으로 잘 동작한 설정</a>을 다시 내보내요. 그런 설정도 없으면 <a href="glossary.html#entry-function">진입 함수(entry function)</a>만 정의해서 코어에는 계속 닿을 수 있게 해요. 전체 구조는 <a href="dev-architecture.html">아키텍처</a>에서 볼 수 있어요.</p>
 </main>
 <footer class="site-footer">
 <p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>

@@ -49,74 +49,75 @@
 <div class="content">
 <main id="main">
 <h1>One command to the right workspace</h1>
-<p>my-workspace helps you get around your work on Linux. You type a short name that you chose, and your shell moves to the right place.</p>
-<p>It works in bash, zsh and fish. A short command can change your directory, set a variable or adjust <code>PATH</code> in the shell you are typing in.</p>
+<p>my-workspace lets you type a short name you chose and land in the right place, such as the right repository checkout. This page explains what it is, why it works the way it does, and where to read next.</p>
+<p>It runs on Linux in bash, zsh and fish. One short command can change the directory, set a variable or adjust <code>PATH</code> in the shell you are typing in.</p>
 <p><a class="button" href="getting-started.html">Get started</a><a class="button" href="addon-repo.html">Jump between repos</a></p>
 <div class="stage">
 <div class="split">
 <figure class="term" data-ui>
-<pre><code><span class="c"># before: remember the path and type all of it</span>
-<span class="p">$ </span>cd ~/work/prod-7.2
-<span class="c"># after: a short name, from any directory</span>
+<pre><code><span class="p">$ </span>cd ~/work/prod-7.2
 <span class="p">$ </span>cd ~
 <span class="p">$ </span>rj prod 7.2
 <span class="p">$ </span>pwd
 /home/you/work/prod-7.2</code></pre>
-<figcaption>An illustrative session with the repo add-on. The last line is real output from the program.</figcaption>
+<figcaption>The long way first, then the short way from your home directory. The last line is real output from a test run.</figcaption>
 </figure>
 <div>
 <p><strong>What just happened</strong></p>
 <ul>
-<li>Before, you had to remember <code>~/work/prod-7.2</code> and type it in full.</li>
-<li><code>rj prod 7.2</code> jumped by project and version, from a different directory.</li>
-<li>The name <code>rj</code> comes from the repo add-on. You can rename it.</li>
+<li>The first line is the long way: you remember <code>~/work/prod-7.2</code> and type all of it.</li>
+<li>After <code>cd ~</code>, the command <code>rj prod 7.2</code> reaches the same checkout with only a project name and a version.</li>
+<li><code>rj</code> comes from the repo <a href="glossary.html#add-on">add-on</a>, a separate program that plugs into my-workspace. You can rename it.</li>
 </ul>
 </div>
 </div>
 </div>
 <h2 id="why-it-exists"><a class="anchor" href="#why-it-exists">Why it exists</a></h2>
-<p>A normal program cannot change the directory or the variables of the shell that started it. Only the shell itself can do that.</p>
-<p>So my-workspace puts small <a href="glossary.html#shell-function">shell functions</a> into your shell. They call a helper program for the hard parts, then apply the change in your own shell.</p>
+<p>A normal program can't change the directory or the variables of the shell that started it. It runs as a child of your shell, and its changes vanish when it exits. Only the shell itself can change its own state.</p>
+<p>So my-workspace adds small <a href="glossary.html#shell-function">shell functions</a> to your shell. Each function asks a helper program to do the hard part, such as finding the right repo. Then the function makes the change in your own shell.</p>
 <h2 id="how-it-works"><a class="anchor" href="#how-it-works">How it works</a></h2>
+<p>To use my-workspace day to day, you only need these three steps.</p>
 <ol class="flow">
-<li><strong>One line in your rc file</strong>The line <code>eval "$(my-workspace init zsh)"</code> defines your functions each time a shell starts.</li>
-<li><strong>You type a function</strong>Something like <code>rj prod 7.2</code>. The <a href="glossary.html#add-on">add-on</a> behind it does the job.</li>
-<li><strong>Your shell changes</strong>The add-on tells the <a href="glossary.html#core">core</a> what your shell should change. The core checks the request and applies it safely.</li>
+<li><strong>One line in your rc file</strong>Your <a href="glossary.html#rc-file">rc file</a>, such as <code>~/.zshrc</code>, is the file your shell reads at start. The line <code>eval "$(my-workspace init zsh)"</code> in it defines your functions.</li>
+<li><strong>You type a function</strong>For example <code>rj prod 7.2</code>. The add-on behind the function does the actual work.</li>
+<li><strong>Your shell changes</strong>The add-on tells the <a href="glossary.html#core">core</a>, the <code>my-workspace</code> program, what should change. The core checks the request and applies it.</li>
 </ol>
-<p>Add-ons never write shell code, so the quoting and safety rules live in one place. A broken config never breaks your shell.</p>
+<p>Add-ons never write shell code themselves, so the quoting and safety rules live in one place: the core. If your config has a mistake, your shell still starts and you see a warning.</p>
 <h2 id="what-ships-today"><a class="anchor" href="#what-ships-today">What ships today</a></h2>
+<p>Here is what you can install and use right now.</p>
 <dl class="rows">
-<div><dt>Core, <code>my-workspace</code></dt><dd>init, config init, addons, version</dd></div>
-<div><dt>Repo add-on, <code>my-workspace-repo</code></dt><dd>functions <code>repo</code> and <code>rj</code></dd></div>
-<div><dt>Example add-on, <code>my-workspace-example</code></dt><dd>bookmark jumper, protocol fixture</dd></div>
+<div><dt>Core, <code>my-workspace</code></dt><dd>the commands init, config init, addons and version</dd></div>
+<div><dt>Repo add-on, <code>my-workspace-repo</code></dt><dd>the functions <code>repo</code> and <code>rj</code></dd></div>
+<div><dt>Example add-on, <code>my-workspace-example</code></dt><dd>a small bookmark jumper to learn from when you write your own add-on</dd></div>
 <div><dt>Shells</dt><dd>bash 4.4, zsh 5.5, fish 3.1 or newer</dd></div>
 <div><dt>Platform</dt><dd>Linux only</dd></div>
 </dl>
-<p>The core and the repo add-on are what you can use today. More add-ons are planned, as the <a href="status.html">status page</a> lists.</p>
+<p>For everyday work you use the core and the repo add-on. A wrapper for the ReviewBoard tool rbt, kube cluster switching and env toolchains are planned. The <a href="status.html">status page</a> keeps that list current.</p>
 <h2 id="where-to-go-next"><a class="anchor" href="#where-to-go-next">Where to go next</a></h2>
+<p>Pick the page that matches what you want to do. If you are new, start with Getting started.</p>
 <ul>
-<li><a href="getting-started.html">Getting started</a>: build it, add the rc line, and make your first jump. Start here.</li>
-<li><a href="glossary.html">Glossary</a>: plain definitions of the terms.</li>
-<li><a href="install.html">Install and shell setup</a>: the full reference for build, placement and rc lines.</li>
-<li><a href="configuration.html">Configuration</a>: directories, <code>config.yaml</code>, function names and environment variables.</li>
-<li><a href="addon-repo.html">Repo add-on</a>: clone, register, list, edit and jump between repository checkouts.</li>
-<li><a href="troubleshooting.html">Troubleshooting</a>: startup warnings and what they mean.</li>
-<li><a href="authoring.html">Add-on authoring</a>: the protocol and the Go SDK.</li>
-<li><a href="status.html">Status</a>: what is shipped, per phase.</li>
-<li><a href="contributing.html">Contributing</a>: build, test and extend the project.</li>
+<li><a href="getting-started.html">Getting started</a>: build it, add the rc line and make your first jump.</li>
+<li><a href="glossary.html">Glossary</a>: every project term in plain words.</li>
+<li><a href="install.html">Install and shell setup</a>: the full reference for building, placing the programs and the rc line.</li>
+<li><a href="configuration.html">Configuration</a>: <code>config.yaml</code>, function names, directories and environment variables.</li>
+<li><a href="addon-repo.html">Repo add-on</a>: clone, register, list and edit repos, and jump between them.</li>
+<li><a href="troubleshooting.html">Troubleshooting</a>: warnings you may see and what to do about them.</li>
+<li><a href="authoring.html">Add-on authoring</a>: write your own add-on in Go.</li>
+<li><a href="status.html">Status</a>: what works today and what is planned.</li>
+<li><a href="contributing.html">Contributing</a>: build, test and change the project itself.</li>
 </ul>
-<p class="deep-note">The rest of this page is detail for the curious. You can skip it and start with Getting started.</p>
-<h2 id="the-round-trip-in-detail"><a class="anchor" href="#the-round-trip-in-detail">The round trip in detail</a></h2>
-<p>Every add-on function makes the same trip between your shell, the core and the add-on:</p>
+<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
+<h2 id="the-round-trip-in-detail"><a class="anchor" href="#the-round-trip-in-detail">What happens when you run a function</a></h2>
+<p>When something goes wrong, it helps to know each step. Every add-on function takes the same path through your shell, the core and the add-on.</p>
 <ol class="flow">
-<li><strong>Your rc file</strong>One line, <code>eval "$(my-workspace init zsh)"</code>, defines your functions at shell start.</li>
-<li><strong>You type a function</strong>Something like <code>rj prod 7.2</code>. The function calls <code>my-workspace run</code> with a private temporary file.</li>
-<li><strong>The add-on works</strong>It does the job and records what your shell should change as typed directives, never as shell code.</li>
-<li><strong>The core checks</strong>It validates the whole batch and renders it for your shell, or rejects all of it.</li>
-<li><strong>Your shell applies it</strong>The function sources the result, so the <code>cd</code> happens in the shell you are typing in.</li>
+<li><strong>Your shell starts</strong>The rc line <code>eval "$(my-workspace init zsh)"</code> defines your functions.</li>
+<li><strong>You type a function</strong>For example <code>rj prod 7.2</code>. The function calls <code>my-workspace run</code> and gives it a private temporary file.</li>
+<li><strong>The add-on works</strong>It does the job and writes what your shell should change into that file. These are <a href="glossary.html#directive">directives</a>: small typed requests such as "change to this directory", never shell code.</li>
+<li><strong>The core checks</strong>It validates the whole list and turns it into commands for your shell, or rejects all of it.</li>
+<li><strong>Your shell applies it</strong>The function loads the result into your shell, so the <code>cd</code> happens in the shell you are typing in.</li>
 </ol>
-<p>Add-on output goes straight to your terminal, so prompts and pickers work. Directives travel through a file that the core reads after the add-on exits.</p>
-<p>The <code>init</code> command prints only the script on stdout, with warnings on stderr. If your config breaks, the core replays the last good setup, or it registers the entry function alone. See <a href="dev-architecture.html">Architecture</a> for the full picture.</p>
+<p>Anything the add-on shows goes straight to your terminal, so questions and the <a href="glossary.html#picker">picker</a> work. The picker is the list you choose from when a name matches more than one repo.</p>
+<p>At shell start, <code>init</code> prints only the shell script on <a href="glossary.html#stdout-and-stderr">stdout</a> and sends warnings to stderr. If your config is broken, the core replays the <a href="glossary.html#last-good-init">last setup that worked</a>. Without one, it defines only the <a href="glossary.html#entry-function">entry function</a>, so you can still reach the core. <a href="dev-architecture.html">Architecture</a> has the full picture.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
