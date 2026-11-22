@@ -194,6 +194,10 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 		if len(rest) > 0 && rest[0] == "--" {
 			rest = rest[1:]
 		}
+		if h.Run == nil {
+			fmt.Fprintf(os.Stderr, "%s: this add-on has no run handler\n", m.Name)
+			return 2
+		}
 		return h.Run(FromEnv(), args[1], rest)
 	}
 	fmt.Fprintf(os.Stderr, "%s: unknown verb %q\n", m.Name, args[0])

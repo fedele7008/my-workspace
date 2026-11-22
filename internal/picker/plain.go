@@ -40,7 +40,7 @@ func WritePlain(w io.Writer, req protocol.PickRequest) {
 			b.WriteString("  ")
 			b.WriteString(c)
 			if i < len(widths)-1 {
-				b.WriteString(strings.Repeat(" ", wd-lipgloss.Width(c)))
+				b.WriteString(strings.Repeat(" ", max(0, wd-lipgloss.Width(c))))
 			}
 		}
 		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))

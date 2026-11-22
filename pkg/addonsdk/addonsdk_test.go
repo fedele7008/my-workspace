@@ -153,3 +153,14 @@ func TestMainFullQuery(t *testing.T) {
 		t.Errorf("oversize request: rc %d out %q handler ran %q, want rc 2, no stdout, no handler call", rc, out, gotCap)
 	}
 }
+
+// IN-04: Handlers.Run is documented as required; a nil one is a refusal, not a
+// nil dereference.
+func TestMainNilRunHandler(t *testing.T) {
+	rc, out, errOut := capture(t, func() int {
+		return mainArgs([]string{"run", "main", "--", "x"}, testManifest, Handlers{}, nil)
+	})
+	if rc != 2 || out != "" || !strings.Contains(errOut, "no run handler") {
+		t.Errorf("rc %d out %q err %q, want exit 2 naming the missing handler", rc, out, errOut)
+	}
+}

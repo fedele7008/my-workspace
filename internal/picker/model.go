@@ -223,8 +223,8 @@ func (m Model) joinCells(rendered, plain []string) string {
 			b.WriteString("  ")
 		}
 		b.WriteString(r)
-		if i < len(rendered)-1 {
-			b.WriteString(strings.Repeat(" ", m.widths[i]-lipgloss.Width(plain[i])))
+		if i < len(rendered)-1 && i < len(m.widths) && i < len(plain) {
+			b.WriteString(strings.Repeat(" ", max(0, m.widths[i]-lipgloss.Width(plain[i]))))
 		}
 	}
 	return b.String()

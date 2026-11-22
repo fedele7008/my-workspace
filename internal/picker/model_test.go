@@ -559,3 +559,29 @@ func TestCellHighlights(t *testing.T) {
 		t.Errorf("alias equal to dir: got %v", same)
 	}
 }
+
+// IN-04: the exported entry points do not trust their caller to have run
+// Validate first.
+func TestRunRefusesInvalidRequest(t *testing.T) {
+	// The request is refused before the terminal is touched, so a nil tty is fine.
+	for name, req := range map[string]protocol.PickRequest{
+		"no header":      {Items: []protocol.PickItem{{ID: "a", Cells: []string{"a"}}}},
+		"short cells":    {Header: []string{"a", "b"}, Items: []protocol.PickItem{{ID: "a", Cells: []string{"a"}}}},
+		"duplicate id":   {Header: []string{"a"}, Items: []protocol.PickItem{{ID: "a", Cells: []string{"a"}}, {ID: "a", Cells: []string{"b"}}}},
+		"empty id":       {Header: []string{"a"}, Items: []protocol.PickItem{{Cells: []string{"a"}}}},
+		"too many marks": {Header: []string{"a"}, Items: []protocol.PickItem{{ID: "a", Cells: []string{"a"}, Mark: "xy"}}},
+	} {
+		if id, err := Run(req, nil, nil); err == nil || id != "" {
+			t.Errorf("%s: Run = %q, %v, want an error", name, id, err)
+		}
+	}
+}
+
+func TestJoinCellsToleratesRaggedInput(t *testing.T) {
+	m := Model{widths: []int{1}}
+	// More cells than columns and a cell wider than its column must not panic.
+	got := m.joinCells([]string{"wide-cell", "b", "c"}, []string{"wide-cell", "b", "c"})
+	if !strings.Contains(got, "wide-cell") {
+		t.Errorf("joinCells = %q", got)
+	}
+}

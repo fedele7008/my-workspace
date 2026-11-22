@@ -84,7 +84,11 @@ func Sanitized(req protocol.PickRequest) protocol.PickRequest {
 // the terminal the caller opened, and the colour profile comes from that fd (so a
 // captured stdout never decides it) and from environ (NO_COLOR, TERM). The
 // picker renders inline, without the alternate screen, and erases itself on exit.
+// An invalid request (see Validate) is refused before anything is drawn.
 func Run(req protocol.PickRequest, tty *os.File, environ []string) (string, error) {
+	if err := Validate(req); err != nil {
+		return "", err
+	}
 	profile := colorprofile.Detect(tty, environ)
 	p := tea.NewProgram(New(req), tea.WithInput(tty), tea.WithOutput(tty), tea.WithColorProfile(profile))
 	final, err := p.Run()
