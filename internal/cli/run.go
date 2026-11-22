@@ -166,11 +166,14 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	// deliver them twice. A SIGTERM may have been sent to core alone, so core
 	// passes it on and keeps waiting, the way repo clone does for git
 	// (internal/repoaddon/clone.go); a SIGTERM sent to the whole job therefore
-	// reaches the add-on twice, which is harmless for a request to end. The
+	// reaches the add-on twice, which is harmless for a request to end. SIGHUP is
+	// caught for the same reason: on a hangup the kernel sends it to the whole
+	// foreground group, and a SIGHUP sent to core alone must still reach the
+	// add-on; core then outlives the hangup only as long as the add-on does. The
 	// ignored disposition is never used: it survives exec and the add-on would
 	// inherit it.
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+	signal.Notify(sigs, catchSignals(signal.Ignored)...)
 	if err := child.Start(); err != nil {
 		signal.Stop(sigs)
 		return fail(1, "run add-on %s: %v", name, err)
@@ -207,9 +210,28 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	return childCode
 }
 
+// catchSignals returns the signals core run catches while its add-on runs:
+// SIGINT, SIGQUIT, SIGTERM and SIGHUP, in that order, minus every signal for
+// which ignored reports true. A signal the run was started with ignored stays
+// ignored for the add-on: Go keeps an inherited SIG_IGN for SIGHUP and SIGINT
+// and signal.Ignored reports it, but Notify for such a signal installs a
+// handler, and exec resets a caught signal to its default action, so the
+// add-on of a run under nohup (or of a background job of a non-interactive
+// shell, which ignores SIGINT) would lose the ignore and die of the very
+// signal the user asked it to survive.
+func catchSignals(ignored func(os.Signal) bool) []os.Signal {
+	var out []os.Signal
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP} {
+		if !ignored(s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // waitAddon waits for the started add-on and returns its exit status: 128+signo
-// for a death by signal. SIGTERM is passed on to the add-on and the wait goes
-// on; SIGINT and SIGQUIT are discarded (the terminal already delivered them to
+// for a death by signal. SIGTERM and SIGHUP are passed on to the add-on and the
+// wait goes on; SIGINT and SIGQUIT are discarded (the terminal already delivered them to
 // the add-on). A wait error that is not an exit status is returned with status 0.
 func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, error) {
 	done := make(chan error, 1)
@@ -221,7 +243,7 @@ loop:
 		case waitErr = <-done:
 			break loop
 		case s := <-sigs:
-			if s == syscall.SIGTERM {
+			if s == syscall.SIGTERM || s == syscall.SIGHUP {
 				_ = child.Process.Signal(s) // the add-on may already be gone
 			}
 		}

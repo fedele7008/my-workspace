@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -94,5 +95,34 @@ func TestRunAndHandshakeShareProtocolEnv(t *testing.T) {
 	sort.Strings(extra)
 	if strings.Join(extra, ",") != "MW_COMMAND_ID,MW_DIRECTIVES" {
 		t.Errorf("run-only variables = %v, want MW_COMMAND_ID and MW_DIRECTIVES", extra)
+	}
+}
+
+// TestCatchSignalsKeepsInheritedIgnore: a signal the run was started with
+// ignored is left out of the caught set, so its ignore reaches the add-on.
+func TestCatchSignalsKeepsInheritedIgnore(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ignored func(os.Signal) bool
+		want    []os.Signal
+	}{
+		{"none ignored", func(os.Signal) bool { return false },
+			[]os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}},
+		{"hup ignored", func(s os.Signal) bool { return s == syscall.SIGHUP },
+			[]os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM}},
+		{"int ignored", func(s os.Signal) bool { return s == syscall.SIGINT },
+			[]os.Signal{syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := catchSignals(tc.ignored)
+			if len(got) != len(tc.want) {
+				t.Fatalf("catchSignals = %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("catchSignals = %v, want %v", got, tc.want)
+				}
+			}
+		})
 	}
 }

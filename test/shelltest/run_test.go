@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -382,6 +383,12 @@ func TestRunSignalsReachAddon(t *testing.T) {
 		{name: "term-core", kind: "trap", sig: syscall.SIGTERM, want: 143, line: "TERM"},
 		{name: "term-job", kind: "trap", sig: syscall.SIGTERM, job: true, want: 143, line: "TERM"},
 		{name: "term-plain", kind: "plain", sig: syscall.SIGTERM, want: 143},
+		{name: "hup-core", kind: "trap", sig: syscall.SIGHUP, want: 129, line: "HUP"},
+		{name: "hup-job", kind: "trap", sig: syscall.SIGHUP, job: true, want: 129, line: "HUP"},
+		{name: "hup-plain", kind: "plain", sig: syscall.SIGHUP, job: true, want: 129},
+		// Ctrl-C: the terminal signals the whole group; core must not be a second
+		// sender, so the add-on logs INT exactly once.
+		{name: "int-job-once", kind: "trap", sig: syscall.SIGINT, job: true, want: 130, line: "INT", once: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := NewHome(t)
@@ -472,5 +479,73 @@ func waitForFile(t *testing.T, path, msg string) {
 			t.Fatal(msg)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestRunKeepsInheritedHupIgnore: a run started with SIGHUP ignored (nohup)
+// leaves it ignored for the add-on. Catching it would replace the inherited
+// ignore, and exec resets a caught signal to its default action. The "default"
+// subtest is the control: the add-on's shell does not ignore SIGHUP by itself.
+func TestRunKeepsInheritedHupIgnore(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ignored bool
+	}{
+		{"nohup", true},
+		{"default", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHome(t)
+			h.WriteConfig("schema: 1\naddons:\n  probe:\n    enabled: true\n")
+			status := h.Path("probe.status")
+			h.WriteFile("addons/my-workspace-probe", "#!/bin/sh\ncp /proc/$$/status '"+status+"'\n")
+			if err := os.Chmod(h.Path("addons/my-workspace-probe"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"run", "probe", "main", "--"}
+			var cmd *exec.Cmd
+			if tc.ignored {
+				// The shell ignores SIGHUP and execs core with that ignore, as nohup does.
+				cmd = exec.Command("/bin/sh", append([]string{"-c", `trap '' HUP; exec "$0" "$@"`, coreBin}, args...)...)
+			} else {
+				cmd = exec.Command(coreBin, args...)
+			}
+			cmd.Dir = h.Dir
+			cmd.Env = append(h.Env(), "MW_ADDON_DIR="+h.Path("addons"), "MW_SHELL=bash")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("core run: %v", err)
+				}
+			case <-time.After(stepTimeout):
+				t.Fatalf("core run did not finish")
+			}
+			var sigIgn uint64
+			found := false
+			for _, line := range strings.Split(readFile(t, status), "\n") {
+				if v, ok := strings.CutPrefix(line, "SigIgn:"); ok {
+					n, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+					if err != nil {
+						t.Fatalf("parse %q: %v", line, err)
+					}
+					sigIgn, found = n, true
+				}
+			}
+			if !found {
+				t.Fatalf("no SigIgn line in the add-on's /proc status")
+			}
+			// Bit number SIGHUP-1 (mask 0x1).
+			got := sigIgn&(1<<(uint(syscall.SIGHUP)-1)) != 0
+			if got != tc.ignored {
+				t.Fatalf("add-on SigIgn = %#x: SIGHUP ignored = %v, want %v", sigIgn, got, tc.ignored)
+			}
+		})
 	}
 }
