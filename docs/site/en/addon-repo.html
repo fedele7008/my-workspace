@@ -49,29 +49,34 @@
 <div class="content">
 <main id="main">
 <h1>Repo add-on</h1>
-<p>The repo add-on remembers your repository checkouts. One short command moves your shell to any of them.</p>
-<p>It keeps a list of <a href="glossary.html#profile">profiles</a>, one for each checkout. It can clone new checkouts and register existing ones. When a name matches several checkouts, it shows a <a href="glossary.html#picker">picker</a>.</p>
+<p>The repo add-on remembers your repository checkouts, so one short command moves your shell to any of them. This page shows how to turn it on, the commands you will use, how a jump finds the right checkout, and the settings.</p>
+<p>It is an <a href="glossary.html#add-on">add-on</a>, a separate program that plugs into my-workspace. It keeps a list of <a href="glossary.html#profile">profiles</a>, one saved entry per checkout. It also adds two <a href="glossary.html#shell-function">shell functions</a> to your shell: <code>repo</code> and <code>rj</code>.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
 <li><a href="#quick-start">Quick start</a></li>
-<li><a href="#commands">Commands</a></li>
+<li><a href="#commands">Adding checkouts</a></li>
+<li><a href="#looking-after-your-list">Looking after your list</a></li>
 <li><a href="#jumping">Jumping</a></li>
 <li><a href="#the-picker">The picker</a></li>
-<li><a href="#profiles">Profiles</a></li>
+<li><a href="#profiles">The profile file</a></li>
 <li><a href="#settings">Settings</a></li>
 <li><a href="#renaming-the-functions">Renaming the functions</a></li>
+<li><a href="#command-details">Adding checkouts in detail</a></li>
+<li><a href="#list-details">Scan, edit and rm in detail</a></li>
+<li><a href="#jump-details">Jumping and the picker in detail</a></li>
+<li><a href="#file-details">The profile file and settings in detail</a></li>
 <li><a href="#safety-notes">Safety notes</a></li>
 <li><a href="#used-by-other-add-ons">Used by other add-ons</a></li>
 </ul>
 </nav>
 <h2 id="quick-start"><a class="anchor" href="#quick-start">Quick start</a></h2>
-<p>First enable it in <code>config.yaml</code> (see <a href="install.html">Install</a>):</p>
+<p>You turn the add-on on once in <code>config.yaml</code>, and every new shell has its functions from then on. Add these lines (see <a href="configuration.html#config-yaml">Configuration</a>):</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
     enabled: true</code></pre>
-<p>A new shell then has two functions: <code>repo</code>, which manages profiles and also jumps, and <code>rj</code>, which only jumps. Both can be renamed, see <a href="#renaming-the-functions">Renaming the functions</a>.</p>
+<p>Open a new shell. <code>repo</code> manages your list and can also jump, and <code>rj</code> only jumps. You can rename both, see <a href="#renaming-the-functions">Renaming the functions</a>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
@@ -81,58 +86,108 @@ addons:
           prod     7.2      7.2  ~/work/prod-7.2  ssh://git@example.com/acme/prod.git</code></pre>
 
 </figure>
-<p>The commands you will use most:</p>
+<p>The clone reports where it went. The jump prints nothing, because exactly one checkout matched. The commands you will use most:</p>
 <ul>
 <li><code>repo clone URL REF</code> gets a new checkout and moves you into it.</li>
 <li><code>repo add</code> registers a clone you already have.</li>
 <li><code>repo ls</code> lists your profiles.</li>
 <li><code>rj NAME</code> jumps to a profile from anywhere.</li>
 </ul>
-<p>New here? <a href="getting-started.html">Getting started</a> walks through all of this with sample output.</p>
-<h2 id="commands"><a class="anchor" href="#commands">Commands</a></h2>
-<p>Run <code>repo help</code> for the usage text. <code>add</code> is also spelled <code>register</code>, <code>ls</code> is <code>list</code>, and <code>rm</code> is <code>remove</code>.</p>
-<h3 id="repo-add"><a class="anchor" href="#repo-add">repo add</a></h3>
-<p>Registers an existing clone.</p>
-<pre><code>repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]</code></pre>
-<p>With at least one flag, <code>repo add</code> uses flags. <code>--path</code> defaults to the current directory, which must contain a <code>.git</code>. Every field you did not give is read from the checkout with git. The project, remote and ref must end up known. Otherwise it stops with <code>repo add: missing required flag(s): --project, --remote, --ref</code>. The ref type defaults to <code>branch</code>.</p>
-<p>With no flags, on a terminal, it opens a form prefilled from the checkout. With no flags and no terminal it exits 2 and says to use <code>--path</code>, <code>--project</code>, <code>--remote</code> and <code>--ref</code>. <code>--editor</code> opens the entry as YAML in <code>$VISUAL</code>, else <code>$EDITOR</code>. The editor setting is split on whitespace, without quoting and without a shell. Nothing is registered if you quit without changes. Esc or Ctrl-C in the form exits 130 and writes nothing. Ctrl-Z is ignored while a form is open. In the line-by-line form used when <code>TERM=dumb</code> the terminal may still show <code>^Z</code>, but it is not added to your answer.</p>
-<h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone</a></h3>
-<p>Makes a single-branch clone, registers it, and changes your shell into it.</p>
-<pre><code>repo clone &lt;url&gt; &lt;ref&gt; [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]</code></pre>
+<p>New here? <a href="getting-started.html">Getting started</a> walks through all of this step by step.</p>
+<h2 id="commands"><a class="anchor" href="#commands">Adding checkouts</a></h2>
+<p>A checkout needs a profile before you can jump to it. There are three ways to make one, depending on whether the checkout is on your disk yet. <code>repo help</code> prints a summary of every command.</p>
+<h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone: a checkout you don't have yet</a></h3>
+<p>Use <code>repo clone</code> when the repository is not on your disk. It clones one branch or tag, saves a profile and moves your shell into the new checkout.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
+<span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2</code></pre>
+</figure>
+<p>The project name comes from the URL and the version from the ref. The checkout lands in your <a href="glossary.html#work-root">work root</a>, <code>~/work</code> unless you change it, in a folder named after project and version. Options:</p>
 <ul>
-<li>The project defaults to the last path segment of the URL without <code>.git</code>, and the version to the first match of <code>version_regex</code> in the ref.</li>
-<li>The checkout goes into <code>--parent</code>, default the <code>work_root</code> setting, in a directory named by <code>--dir</code> or by the <code>dir_template</code> setting (default <code>{project}-{version}</code>).</li>
-<li>It refuses before touching the network when the target already exists, when the alias is taken, or when the URL or ref starts with <code>-</code> or contains a control character.</li>
-<li>It asks git whether the ref is a branch or a tag (a branch wins if both exist) and records the type. A commit hash cannot be cloned this way.</li>
-<li>The clone is made in a hidden <code>.mw-clone-*</code> directory next to the target and moved into place together with the registration. A failed or interrupted clone (Ctrl-C) leaves no directory and no profile, and an interrupt exits 128 plus the signal number.</li>
-<li>With <code>--no-cd</code> your shell stays where it is. A relative local path as the URL is made absolute first.</li>
-<li>If the project cannot be inferred and you are on a terminal, a small form asks for alias, project and version; without a terminal it stops and asks for <code>--project</code>.</li>
+<li><code>--alias A</code> gives the profile a short name of your own.</li>
+<li><code>--project P</code> and <code>--version V</code> replace the names it works out.</li>
+<li><code>--dir NAME</code> and <code>--parent DIR</code> choose the folder name and where it goes.</li>
+<li><code>--no-cd</code> leaves your shell where it is.</li>
 </ul>
-<h3 id="repo-scan"><a class="anchor" href="#repo-scan">repo scan</a></h3>
-<p>Finds existing clones under a directory and registers the new ones.</p>
-<pre><code>repo scan [DIR] [--depth N] [--yes]</code></pre>
-<p><code>DIR</code> defaults to <code>work_root</code>. A directory containing a <code>.git</code> entry is a clone and is not searched further. Directories whose names start with <code>.</code> and symbolic links are skipped. <code>--depth</code> is how many levels below <code>DIR</code> a clone may sit. It defaults to 2 and must be at least 1. So <code>~/work/prod-7.2</code> is level 1 and <code>~/work/prod/7.10</code> is level 2.</p>
-<p>It prints a table of what it found, with a status of <code>new</code>, <code>registered</code> or <code>skipped: REASON</code> for each clone, then the project, version, ref, ref type, path and remote it inferred. A clone without an <code>origin</code> remote is named after its directory. With <code>--yes</code> it registers every new clone in one locked write. On a terminal without <code>--yes</code> it opens a multi-select with every new clone pre-checked. Esc or Ctrl-C there registers nothing and exits 130, and Ctrl-Z is ignored. Without a terminal and without <code>--yes</code> it registers nothing and tells you to run again with <code>--yes</code>.</p>
-<h3 id="repo-ls"><a class="anchor" href="#repo-ls">repo ls</a></h3>
-<p>Lists every profile as aligned columns on stdout: alias, project, version, ref, path and remote. Recently used profiles come first (newest first), then the rest by project, version (highest first in natural order, so <code>7.10</code> comes before <code>7.9</code>) and path. A <code>✗</code> in the first column marks a profile whose directory is missing.</p>
-<h3 id="repo-edit"><a class="anchor" href="#repo-edit">repo edit</a></h3>
-<p>Changes fields of one profile.</p>
-<pre><code>repo edit &lt;target&gt; [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]</code></pre>
-<p>Only the flags you give are applied. An empty <code>--alias</code> or <code>--version</code> removes that field. The flags <code>--project</code>, <code>--remote</code>, <code>--ref</code>, <code>--ref-type</code> and <code>--path</code> may not be empty. <code>--path</code> re-points the profile to another clone (which needs a <code>.git</code>) and keeps its recent-use history. With no flags on a terminal it opens a form prefilled with the stored values, and <code>--editor</code> opens the entry in your editor (it cannot be combined with field flags).</p>
-<p><code>&lt;target&gt;</code> must identify exactly one profile by alias, directory name, or project and version. A fuzzy-only match is refused ("only matches X approximately; use its alias or exact name"), and several matches print the candidates and exit 2.</p>
-<h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
-<p>Unregisters a profile.</p>
-<pre><code>repo rm &lt;target&gt;</code></pre>
-<p>It removes the profile from <code>repo.yaml</code> and forgets its recent-use entry. It never touches the directory: <code>removed NAME (PATH); the directory was not touched</code>.</p>
+<p>If you press Ctrl-C during the clone, nothing is left behind: no directory and no profile. Edge cases are in <a href="#command-details">Adding checkouts in detail</a>.</p>
+<h3 id="repo-add"><a class="anchor" href="#repo-add">repo add: a clone you already have</a></h3>
+<p>Use <code>repo add</code> for a checkout that is already on your disk, for example one you cloned with plain git. It reads the project, the remote and the branch from git.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo add --path ~/src/tools
+<span class="e">registered tools (~/src/tools)</span></code></pre>
+</figure>
+<p>Without <code>--path</code>, it registers the current directory. In a terminal with no options at all, it opens a short form filled in from the checkout. Options:</p>
+<ul>
+<li><code>--path DIR</code> is the checkout to register.</li>
+<li><code>--alias A</code>, <code>--project P</code> and <code>--version V</code> set the names yourself.</li>
+<li><code>--remote URL</code>, <code>--ref REF</code> and <code>--ref-type branch|tag|commit</code> replace what git reports.</li>
+<li><code>--editor</code> opens the new entry as YAML in your editor.</li>
+</ul>
+<h3 id="repo-scan"><a class="anchor" href="#repo-scan">repo scan: many clones at once</a></h3>
+<p>Use <code>repo scan</code> when you already have a folder full of clones. It searches your work root, or a directory you name, and shows every clone it finds.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo scan --yes
+<span class="e">   status      project  version  ref   ref_type  path               remote</span>
+<span class="e">   registered  prod     7.2      7.2   branch    ~/work/prod-7.2    ssh://git@example.com/acme/prod.git</span>
+<span class="e">   new         tools             main  branch    ~/work/tools-main  ssh://git@example.com/acme/tools.git</span>
+<span class="e">registered 1 new clone(s)</span></code></pre>
+</figure>
+<p><code>new</code> marks a clone without a profile, and <code>registered</code> one you already have. <code>--yes</code> registers every new clone at once. Without it, a terminal shows a checklist, so you can untick clones you don't want. Options:</p>
+<ul>
+<li><code>DIR</code> searches this directory instead of your work root.</li>
+<li><code>--depth N</code> is how many folder levels deep a clone may sit. The default is 2.</li>
+<li><code>--yes</code> registers every new clone without asking.</li>
+</ul>
+<h2 id="looking-after-your-list"><a class="anchor" href="#looking-after-your-list">Looking after your list</a></h2>
+<p>Checkouts move, get new names or go away over time. These three commands keep your list in step. <code>ls</code> is also spelled <code>list</code>, <code>rm</code> is <code>remove</code>, and <code>add</code> is <code>register</code>.</p>
+<h3 id="repo-ls"><a class="anchor" href="#repo-ls">repo ls: see every profile</a></h3>
+<p>Use <code>repo ls</code> to see what you can jump to. It prints one row per profile.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo ls
+   alias  project  version  ref   path               remote
+          prod     7.2      7.2   ~/work/prod-7.2    ssh://git@example.com/acme/prod.git
+          tools             main  ~/src/tools        ssh://git@example.com/acme/tools.git
+          tools             main  ~/work/tools-main  ssh://git@example.com/acme/tools.git</code></pre>
+</figure>
+<p>Profiles you used recently come first, newest first. The rest follow by project, then by version from high to low, so <code>7.10</code> comes before <code>7.9</code>. A <code>✗</code> in the first column means the profile's directory is missing.</p>
+<h3 id="repo-edit"><a class="anchor" href="#repo-edit">repo edit: change a profile</a></h3>
+<p>Use <code>repo edit</code> to give a profile a short <a href="glossary.html#alias">alias</a>, or to fix a field after a checkout moved. Name the profile first, then the fields to change.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo edit prod-7.2 --alias p72
+<span class="e">updated p72</span></code></pre>
+</figure>
+<p>Now <code>rj p72</code> jumps there. Only the fields you name change. In a terminal with no options, you get a form with the stored values. Options:</p>
+<ul>
+<li><code>--alias A</code> and <code>--version V</code> set a field. An empty value removes it.</li>
+<li><code>--project P</code>, <code>--remote URL</code>, <code>--ref REF</code> and <code>--ref-type T</code> fix the other fields.</li>
+<li><code>--path DIR</code> points the profile at a checkout you moved, and keeps its history.</li>
+<li><code>--editor</code> opens the entry in your editor.</li>
+</ul>
+<h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm: forget a profile</a></h3>
+<p>Use <code>repo rm</code> when you no longer want a checkout in your list. It removes the profile only, and the files stay on disk.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo rm tools-main
+<span class="e">removed tools-main (~/work/tools-main); the directory was not touched</span></code></pre>
+</figure>
 <h2 id="jumping"><a class="anchor" href="#jumping">Jumping</a></h2>
-<p><code>repo &lt;target&gt;</code> and <code>rj &lt;target&gt;</code> change your shell's directory to a profile. In the <code>repo</code> function a subcommand word always wins, so use <code>rj</code> for a profile whose alias or name looks like one.</p>
-<h3 id="how-a-target-is-resolved"><a class="anchor" href="#how-a-target-is-resolved">How a target is resolved</a></h3>
-<p>The first tier that has at least one hit decides. Exactly one hit jumps; several hits open the picker.</p>
+<p>Jumping is why the add-on exists: you name a checkout, and your shell moves there. Both <code>rj</code> and <code>repo</code> take a name. In <code>repo</code>, a command word such as <code>ls</code> always wins, so use <code>rj</code> for a profile named like a command.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cd ~
+<span class="p">$ </span>rj prod 7.2
+<span class="p">$ </span>pwd
+/home/you/work/prod-7.2
+<span class="p">$ </span>rj prd
+<span class="e">→ prod-7.2 (~/work/prod-7.2)</span></code></pre>
+</figure>
+<h3 id="how-a-target-is-resolved"><a class="anchor" href="#how-a-target-is-resolved">How a name is matched</a></h3>
+<p>my-workspace tries these rules in order and stops at the first rule that finds a match. One match jumps at once. Several matches open the picker, so you can choose.</p>
 <div class="table-wrap">
 <table>
 <thead>
 <tr>
-<th>Tier</th>
+<th>Rule</th>
 <th>Matches</th>
 <th>Example</th>
 </tr>
@@ -150,12 +205,12 @@ addons:
 </tr>
 <tr>
 <td>3</td>
-<td>Project and version: two arguments, or one token <code>project-version</code>, <code>project_version</code> or <code>projectversion</code>, ignoring case.</td>
+<td>Project and version: two words, or one word such as <code>prod-7.3</code>, <code>prod_7.3</code> or <code>prod7.3</code>. Case does not matter.</td>
 <td><code>rj prod 7.3</code></td>
 </tr>
 <tr>
 <td>4</td>
-<td>A project name alone, when all of its profiles carry the same version.</td>
+<td>A project name alone, when all its profiles have the same version.</td>
 <td><code>rj prod</code></td>
 </tr>
 <tr>
@@ -166,15 +221,18 @@ addons:
 </tbody>
 </table>
 </div>
-<p>Project and version always come from the profile, never from parsing a directory name. More than two arguments, or an argument starting with <code>-</code>, prints <code>repo: usage: rj [&lt;alias|dir|project-version&gt;[/subpath] | &lt;project&gt; &lt;version&gt;]</code> and exits 2. With no match at all it says <code>repo: no profile matches "x"; see: repo ls</code> and exits 1.</p>
+<p>A <a href="glossary.html#fuzzy-match">fuzzy match</a> means the letters you type appear in that order, with gaps allowed. Project and version always come from the profile, never from the directory name.</p>
 <h3 id="what-a-jump-prints"><a class="anchor" href="#what-a-jump-prints">What a jump prints</a></h3>
-<p>Tiers 1 to 4 are silent. A unique fuzzy hit also jumps, and names where it went on stderr so a wrong guess is visible: <code>→ prod-7.3 (~/work/prod-7.3)</code>.</p>
+<p>Rules 1 to 4 print nothing. A fuzzy match jumps too, but it names where it went on stderr, so you notice a wrong guess: <code>→ prod-7.2 (~/work/prod-7.2)</code>.</p>
 <h3 id="subpaths"><a class="anchor" href="#subpaths">Subpaths</a></h3>
-<p>Add a slash to go into a directory inside the repository: <code>rj prod-7.3/src/lib</code> resolves <code>prod-7.3</code> and changes into <code>src/lib</code> below it. A subpath that leaves the repository (<code>rj prod-7.3/../..</code>) is refused with <code>repo: subpath "../.." escapes prod-7.3</code>. A subpath that is not a directory says <code>repo: no directory "x" in NAME (PATH)</code>. Both leave your directory unchanged. When the target is ambiguous the picker opens and the subpath is applied to the profile you choose.</p>
+<p>Add a slash to land in a folder inside the checkout. <code>rj prod-7.3/src/lib</code> finds <code>prod-7.3</code> and moves into <code>src/lib</code> below it. When the picker opens, the subpath applies to the profile you choose. Mistakes are in <a href="#jump-details">Jumping and the picker in detail</a>.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">Missing directories</a></h3>
-<p>If the profile is known but its directory is gone, the jump fails with the command to fix it, for example <code>profile prod-7.3: ~/work/prod-7.3 missing — re-clone with: repo clone ssh://git@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3, or remove it with: repo rm prod-7.3</code>.</p>
+<p>Sometimes a profile is known, but its directory is gone, for example after you deleted the folder. The jump then fails and prints the command that would fix it:</p>
+<pre><code>profile prod-7.3: ~/work/prod-7.3 missing — re-clone with: repo clone ssh://git@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3, or remove it with: repo rm prod-7.3</code></pre>
+<p>Run the suggested <code>repo clone</code> to get it back, or <code>repo rm</code> to forget it.</p>
 <h2 id="the-picker"><a class="anchor" href="#the-picker">The picker</a></h2>
-<p>With no argument, or when a target matches several profiles, the core draws a fuzzy picker on your terminal. An ambiguous target pre-fills the filter. The columns are alias, project, version, ref and path, with recently used profiles first, and a missing directory is dimmed and marked <code>✗</code>. A counter at the bottom shows how many profiles match.</p>
+<p>When a name matches several checkouts, the <a href="glossary.html#picker">picker</a> lets you choose instead of guessing. Run <code>rj</code> with no name to pick from all profiles. A name that matches several opens the picker with that name already typed as the filter.</p>
+<p>The columns are alias, project, version, ref and path. Recently used profiles come first, and a missing directory is dimmed and marked <code>✗</code>. A counter at the bottom shows how many profiles match.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -198,25 +256,33 @@ addons:
 </tr>
 <tr>
 <td>Enter, Ctrl-J</td>
-<td>Jump to the highlighted profile. Ctrl-J counts as Enter because an Enter typed before the picker appears can reach it as that same key.</td>
+<td>Jump to the highlighted profile.</td>
 </tr>
 <tr>
 <td>Esc, Ctrl-C</td>
-<td>Cancel. Your directory is unchanged and the command exits 130.</td>
+<td>Cancel. Your directory stays the same.</td>
 </tr>
 <tr>
 <td>Ctrl-Z</td>
-<td>Ignored on purpose; the picker stays open. Cancel with Esc or Ctrl-C instead.</td>
+<td>Nothing. The picker stays open.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Ctrl-Z cannot suspend the picker because the jump is finished by the shell function that started it, and a stopped and resumed function can no longer change your directory.</p>
-<p>The picker is drawn on <code>/dev/tty</code>, not stdout, so it also works inside command substitution. It erases itself when it finishes.</p>
-<p>When there is no terminal, the matching profiles are listed as plain columns on stderr, your directory is unchanged, and the exit code is <strong>75</strong>. This is deliberately not 2, which is what usage errors and crashes use, so a script can tell "no terminal" apart from a failure.</p>
-<h2 id="profiles"><a class="anchor" href="#profiles">Profiles</a></h2>
-<p>A profile describes one checkout. Profiles live in <code>repo.yaml</code> in your config directory. The add-on writes this file, and you may edit it by hand.</p>
-<p>The add-on changes only what it must. Your comments, the spelling of values such as <code>7.10</code>, and keys it does not know all survive its edits.</p>
+<p>Why Ctrl-Z does nothing: the shell function that opened the picker makes the final move. A function that was stopped and resumed can no longer change your directory. The forms of <code>repo add</code>, <code>repo edit</code> and <code>repo scan</code> ignore Ctrl-Z for the same reason.</p>
+<h2 id="profiles"><a class="anchor" href="#profiles">The profile file</a></h2>
+<p>You rarely need to open <code>repo.yaml</code>, but it helps when you fix a profile by hand. It lives in your config directory, and this is one profile:</p>
+<pre><code class="language-yaml">schema: 1
+profiles:
+  - alias: p73
+    parent: ~/work
+    dir: prod-7.3
+    project: prod
+    version: "7.3"
+    remote: ssh://git@example.com/acme/prod.git
+    ref: "7.3"
+    ref_type: branch</code></pre>
+<p>When the add-on writes the file, it changes only what it must. Your comments, the spelling of values such as <code>7.10</code>, and keys it does not know all stay.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -228,15 +294,15 @@ addons:
 <tbody>
 <tr>
 <td><code>alias</code></td>
-<td>Optional short name. 1 to 64 characters from letters, digits, <code>.</code>, <code>_</code>, <code>+</code> and <code>-</code>, starting with a letter, digit or <code>_</code>. Not a subcommand name (<code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>path</code>, <code>help</code>). Unique.</td>
+<td>Optional short name, unique among your profiles. Rules are in the details below.</td>
 </tr>
 <tr>
 <td><code>parent</code></td>
-<td>The directory that holds the checkout: absolute, or starting with <code>~/</code>. A relative parent or <code>~user/...</code> is refused.</td>
+<td>The directory that holds the checkout: absolute, or starting with <code>~/</code>.</td>
 </tr>
 <tr>
 <td><code>dir</code></td>
-<td>The checkout's directory name inside <code>parent</code>: one path component.</td>
+<td>The checkout's folder name inside <code>parent</code>.</td>
 </tr>
 <tr>
 <td><code>project</code></td>
@@ -256,24 +322,13 @@ addons:
 </tr>
 <tr>
 <td><code>ref_type</code></td>
-<td><code>branch</code>, <code>tag</code> or <code>commit</code>. <code>commit</code> is only written by <code>repo scan</code>, for a detached HEAD that is not at a tag.</td>
+<td><code>branch</code>, <code>tag</code> or <code>commit</code>.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<pre><code class="language-yaml">schema: 1
-profiles:
-  - alias: p73
-    parent: ~/work
-    dir: prod-7.3
-    project: prod
-    version: "7.3"
-    remote: ssh://git@example.com/acme/prod.git
-    ref: "7.3"
-    ref_type: branch</code></pre>
-<p>The checkout's path is <code>parent</code> joined with <code>dir</code>. Two profiles may not point at the same directory. The add-on ignores an entry that is not a mapping, lacks <code>parent</code> or <code>dir</code>, has a relative parent, repeats a key or holds a non-scalar value. It warns and leaves the entry in the file untouched. An unknown key is kept, with a warning.</p>
 <h2 id="settings"><a class="anchor" href="#settings">Settings</a></h2>
-<p>These keys go under <code>addons.repo.settings</code> in <code>config.yaml</code>. A wrong value never blocks a clone: it prints a warning and falls back to the default. An unknown key is warned about and ignored.</p>
+<p>Change these when your clones live somewhere other than <code>~/work</code>, or when you want other folder names. They go under <code>addons.repo.settings</code> in <code>config.yaml</code>. A wrong value never blocks a clone: you get a warning, and the default applies.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -287,22 +342,21 @@ profiles:
 <tr>
 <td><code>work_root</code></td>
 <td><code>~/work</code></td>
-<td>The folder <code>repo clone</code> clones into and <code>repo scan</code> searches by default. Absolute or starting with <code>~</code>.</td>
+<td>The folder <code>repo clone</code> clones into and <code>repo scan</code> searches. Absolute or starting with <code>~</code>.</td>
 </tr>
 <tr>
 <td><code>dir_template</code></td>
 <td><code>{project}-{version}</code></td>
-<td>The checkout's directory name. Placeholders: <code>{project}</code>, <code>{version}</code> and <code>{ref}</code>.</td>
+<td>The checkout's folder name, built from <code>{project}</code>, <code>{version}</code> and <code>{ref}</code>.</td>
 </tr>
 <tr>
 <td><code>version_regex</code></td>
 <td><code>\d+(?:\.\d+)+</code></td>
-<td>A regular expression run on the ref to find the version. The first match is used, or its first capture group if it has one.</td>
+<td>A regular expression that finds the version in the ref. The first match counts, or its first group if it has one.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>An empty version in <code>dir_template</code> becomes the ref. The placeholder <code>{ref}</code> is always the ref with every run of other characters replaced by one <code>-</code>. Letters, digits, <code>.</code>, <code>_</code> and <code>-</code> are kept, so <code>feature/x y</code> becomes <code>feature-x-y</code>. The result must be one path component and must not start with a dot.</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true
@@ -311,22 +365,101 @@ profiles:
       dir_template: "{project}-{version}"
       version_regex: 'release-(\d+\.\d+)'</code></pre>
 <h2 id="renaming-the-functions"><a class="anchor" href="#renaming-the-functions">Renaming the functions</a></h2>
-<p>The add-on has two commands: <code>repo</code> (default function name <code>repo</code>) and <code>jump</code> (default <code>rj</code>). Rename them under <code>commands</code>, mapping the command id to the name you want:</p>
+<p>Rename the functions when <code>repo</code> or <code>rj</code> clashes with a command you already have. The add-on has two commands: <code>repo</code> (default function name <code>repo</code>) and <code>jump</code> (default <code>rj</code>). Map each command to the name you want under <code>commands</code>:</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true
     commands: {repo: r, jump: j}</code></pre>
-<p>The new names follow the rules in <a href="configuration.html#function-names">Configuration</a>.</p>
-<p class="deep-note">The rest of this page is reference detail on safety and on how other add-ons use this one. A newcomer can skip it.</p>
+<p>The new names follow the rules in <a href="configuration.html#function-names">Configuration</a>. Something not working? See <a href="troubleshooting.html">Troubleshooting</a>.</p>
+<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
+<h2 id="command-details"><a class="anchor" href="#command-details">Adding checkouts in detail</a></h2>
+<p>These are the exact rules behind <code>repo clone</code> and <code>repo add</code>, for when something surprises you. This is the full usage that <code>repo help</code> prints:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo help
+usage:
+  repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]
+                          register an existing clone
+  repo clone &lt;url&gt; &lt;ref&gt; [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]
+                          make a single-branch clone, register it and cd into it
+  repo edit &lt;target&gt; [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]
+                          change fields of a profile (an empty --alias or --version removes it)
+  repo ls             list every profile (recently used first), with its remote; ✗ marks a missing directory
+  repo rm &lt;target&gt;    unregister a profile; the directory is never touched
+  repo scan [DIR] [--depth N] [--yes]
+                          find existing clones under DIR (default: work_root) and register the new ones with --yes
+  repo &lt;alias|dir&gt;        jump to a profile
+  rj &lt;alias|dir&gt;          jump to a profile
+  repo help               show this help</code></pre>
+</figure>
+<h3 id="clone-details"><a class="anchor" href="#clone-details">repo clone</a></h3>
+<ul>
+<li>It refuses before touching the network when the target folder exists or the alias is taken. It also refuses a URL or ref that starts with <code>-</code> or contains a control character.</li>
+<li>It asks git whether the ref is a branch or a tag, and a branch wins if both exist. A commit hash cannot be cloned this way.</li>
+<li>The version is the first match of <code>version_regex</code> in the ref. The folder name comes from <code>--dir</code> or from <code>dir_template</code>.</li>
+<li>The clone is made in a hidden <code>.mw-clone-*</code> directory next to the target. It is moved into place together with the profile, so a failed clone leaves nothing behind.</li>
+<li>Ctrl-C leaves no directory and no profile, and the command exits 128 plus the signal number. A clone that was force-killed cannot clean up and may leave a hidden <code>.mw-clone-*</code> directory, which you can delete. <a href="troubleshooting.html#a-command-does-not-stop-at-once-on-ctrl-c">Troubleshooting</a> explains when that happens.</li>
+<li>A relative local path as the URL is made absolute first.</li>
+<li>When the project cannot be worked out, a terminal shows a small form for alias, project and version. Without a terminal, it stops and asks for <code>--project</code>.</li>
+</ul>
+<h3 id="add-details"><a class="anchor" href="#add-details">repo add</a></h3>
+<ul>
+<li>With at least one option, every field you left out is read from the checkout with git. The current directory must contain a <code>.git</code>.</li>
+<li>The project, remote and ref must end up known. Otherwise it stops with <code>repo add: missing required flag(s): --project, --remote, --ref</code>. The ref type defaults to <code>branch</code>.</li>
+<li>With no options and no terminal, it exits 2 and asks for <code>--path</code>, <code>--project</code>, <code>--remote</code> and <code>--ref</code>.</li>
+</ul>
+<h3 id="forms-and-the-editor"><a class="anchor" href="#forms-and-the-editor">Forms and the editor</a></h3>
+<p>Esc or Ctrl-C in a form or checklist writes nothing and exits 130. Ctrl-Z is ignored. In the line-by-line form used when <code>TERM=dumb</code>, the terminal may still show <code>^Z</code>, but it is not added to your answer.</p>
+<p><code>--editor</code> opens the entry as YAML in <code>$VISUAL</code>, else <code>$EDITOR</code>. That value is split on spaces, without quoting and without a shell. If you quit without changes, nothing is saved.</p>
+<h2 id="list-details"><a class="anchor" href="#list-details">Scan, edit and rm in detail</a></h2>
+<p>These rules matter when a scan misses a clone, or when an edit or rm refuses a name.</p>
+<h3 id="scan-details"><a class="anchor" href="#scan-details">repo scan</a></h3>
+<ul>
+<li>A directory with a <code>.git</code> entry is a clone, and the scan does not look inside it. Folders whose names start with <code>.</code> and symbolic links are skipped.</li>
+<li><code>--depth</code> must be at least 1. <code>~/work/prod-7.2</code> sits at level 1 and <code>~/work/prod/7.10</code> at level 2.</li>
+<li>A status of <code>skipped: REASON</code> says why a clone cannot be registered. A clone without an <code>origin</code> remote is named after its folder.</li>
+<li><code>--yes</code> saves all new clones in one locked write. Without a terminal and without <code>--yes</code>, nothing is registered, and the scan tells you to run it again with <code>--yes</code>.</li>
+</ul>
+<h3 id="edit-and-rm-details"><a class="anchor" href="#edit-and-rm-details">repo edit and repo rm</a></h3>
+<ul>
+<li><code>&lt;target&gt;</code> must name exactly one profile by alias, folder name, or project and version.</li>
+<li>A fuzzy-only match is refused with "only matches X approximately; use its alias or exact name". Several matches print the candidates and exit 2.</li>
+<li><code>--project</code>, <code>--remote</code>, <code>--ref</code>, <code>--ref-type</code> and <code>--path</code> may not be empty. The new <code>--path</code> needs a <code>.git</code>.</li>
+<li><code>--editor</code> cannot be combined with field options.</li>
+<li><code>repo rm</code> also forgets when you last used the profile. It never touches the directory.</li>
+</ul>
+<h2 id="jump-details"><a class="anchor" href="#jump-details">Jumping and the picker in detail</a></h2>
+<p>These are the messages and exit codes a jump can end with. Scripts can rely on them.</p>
+<ul>
+<li>More than two words, or a word starting with <code>-</code>, prints <code>repo: usage: rj [&lt;alias|dir|project-version&gt;[/subpath] | &lt;project&gt; &lt;version&gt;]</code> and exits 2.</li>
+<li>No match at all prints <code>repo: no profile matches "x"; see: repo ls</code> and exits 1.</li>
+<li>A subpath that leaves the checkout is refused: <code>rj prod-7.3/../..</code> prints <code>repo: subpath "../.." escapes prod-7.3</code>. A subpath that is not a directory prints <code>repo: no directory "x" in NAME (PATH)</code>. Your directory stays the same.</li>
+<li>Esc or Ctrl-C in the picker exits 130.</li>
+<li>Ctrl-J counts as Enter, because an Enter typed before the picker appears can arrive as that key.</li>
+<li>The <a href="glossary.html#core">core</a> draws the picker on <code>/dev/tty</code>, not stdout, so it works inside command substitution. It erases itself when it finishes.</li>
+</ul>
+<p>Without a terminal, the matching profiles are listed as plain columns on stderr, and the exit code is <strong>75</strong>. Usage errors and crashes use 2, so a script can tell "no terminal" apart from a failure.</p>
+<h2 id="file-details"><a class="anchor" href="#file-details">The profile file and settings in detail</a></h2>
+<p>These rules matter when you edit <code>repo.yaml</code> or the settings by hand.</p>
+<ul>
+<li>An alias has 1 to 64 characters: letters, digits, <code>.</code>, <code>_</code>, <code>+</code> and <code>-</code>. It starts with a letter, a digit or <code>_</code>.</li>
+<li>An alias may not be a command word: <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>path</code>, <code>help</code>.</li>
+<li>A relative <code>parent</code> or <code>~user/...</code> is refused. <code>dir</code> is one path component. Two profiles may not point at the same directory.</li>
+<li><code>ref_type: commit</code> is written only by <code>repo scan</code>, for a detached HEAD that is not at a tag.</li>
+<li>An entry that is not a mapping, lacks <code>parent</code> or <code>dir</code>, has a relative parent, repeats a key or holds a nested value is ignored. The add-on warns and leaves that entry untouched in the file.</li>
+<li>An unknown key in a profile is kept, with a warning. An unknown setting is warned about and ignored.</li>
+<li>In <code>dir_template</code>, an empty version becomes the ref. <code>{ref}</code> keeps letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, and turns every other run into one <code>-</code>: <code>feature/x y</code> becomes <code>feature-x-y</code>.</li>
+<li>The folder name must be one path component and must not start with a dot.</li>
+</ul>
 <h2 id="safety-notes"><a class="anchor" href="#safety-notes">Safety notes</a></h2>
 <ul>
-<li><strong>Credentials.</strong> A password in a remote (<code>https://user:secret@host/...</code>) is shown as <code>user:***@</code>. A token used as the user name on http(s) is shown as <code>***@</code>. Both are hidden in every message, in <code>repo ls</code>, in the scan table and in answers to other add-ons. The file <code>repo.yaml</code> keeps what you stored. The add-on warns when a remote contains a password. Prefer an ssh remote or a git credential helper.</li>
-<li><strong>Terminal output.</strong> Control characters in profile text, directory names and remotes are removed before anything is printed.</li>
-<li><strong>Several terminals.</strong> Every write to <code>repo.yaml</code> happens under a file lock, so registering from two terminals at once never loses or corrupts entries. A lock held for more than 5 seconds gives up with an error.</li>
-<li><strong>Your files.</strong> <code>repo rm</code> never deletes a directory, and a failed clone never leaves one behind.</li>
+<li><strong>Credentials.</strong> A password in a remote (<code>https://user:secret@host/...</code>) is shown as <code>user:***@</code>. A token used as the user name on http(s) is shown as <code>***@</code>.</li>
+<li><strong>Where they are hidden.</strong> Every message, <code>repo ls</code>, the scan table and answers to other add-ons hide them. <code>repo.yaml</code> keeps what you stored. The add-on warns when a remote contains a password, so prefer an ssh remote or a git credential helper.</li>
+<li><strong>Terminal output.</strong> Control characters in profile text, folder names and remotes are removed before anything is printed.</li>
+<li><strong>Several terminals.</strong> Every write to <code>repo.yaml</code> happens under a file lock, so registering from two terminals at once never loses entries. A lock held for more than 5 seconds gives up with an error.</li>
+<li><strong>Your files.</strong> <code>repo rm</code> never deletes a directory.</li>
 </ul>
 <h2 id="used-by-other-add-ons"><a class="anchor" href="#used-by-other-add-ons">Used by other add-ons</a></h2>
-<p>The add-on answers the <code>repo.resolve</code> capability: given an absolute path, it says which registered profile contains it. Other add-ons ask through the core, never by reading <code>repo.yaml</code>. See <a href="authoring.html#capability-queries">Add-on authoring</a>.</p>
+<p>Other add-ons can ask this one which profile contains a given absolute path. They send a <a href="glossary.html#capability-query">capability query</a> named <code>repo.resolve</code> through the core and never read <code>repo.yaml</code> themselves. See <a href="authoring.html#capability-queries">Add-on authoring</a>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
