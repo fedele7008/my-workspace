@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
 )
 
 const okManifest = `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}]}`
@@ -389,4 +390,78 @@ func readAll(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestParseManifestLifecycle(t *testing.T) {
+	m, err := ParseManifest([]byte(`{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}],"lifecycle":["export","import","doctor","bogus"]}`), "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Lifecycle) != 4 {
+		t.Fatalf("Lifecycle = %v, want the four values as listed", m.Lifecycle)
+	}
+	for verb, want := range map[string]bool{protocol.LifecycleExport: true, protocol.LifecycleImport: true, protocol.LifecycleDoctor: true, "bogus": false} {
+		if got := HasLifecycle(m, verb); got != want {
+			t.Errorf("HasLifecycle(%q) = %v, want %v (unknown values are ignored)", verb, got, want)
+		}
+	}
+
+	old, err := ParseManifest([]byte(okManifest), "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(old.Lifecycle) != 0 || HasLifecycle(old, protocol.LifecycleExport) {
+		t.Errorf("a manifest without lifecycle matched: %v", old.Lifecycle)
+	}
+
+	if _, err := ParseManifest([]byte(`{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}],"lifecycle":"export"}`), "example"); err == nil {
+		t.Error("a lifecycle that is not a list was accepted")
+	}
+}
+
+// TestManifestCacheGeneration: an entry written by a core that predates the
+// lifecycle field has no cache key, so it is a miss and the handshake runs
+// again, now picking up what the add-on declares (T-03-04).
+func TestManifestCacheGeneration(t *testing.T) {
+	dirs := paths.Dirs{Cache: t.TempDir()}
+	log := filepath.Join(t.TempDir(), "log")
+	const withLifecycle = `{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}],"lifecycle":["export"]}`
+	exe := loggedAddon(t, t.TempDir(), log, printfManifest(withLifecycle), "gen")
+	cache := filepath.Join(dirs.Cache, "manifests", "x.json")
+
+	if _, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(cache)
+	if err != nil || !strings.Contains(string(b), `"cache":2`) {
+		t.Fatalf("cache entry = %q (%v), want the key to carry cache:2", b, err)
+	}
+
+	// Age the entry: no cache key, and a manifest as an older core stored it.
+	stale := strings.Replace(string(b), `,"cache":2`, "", 1)
+	stale = strings.Replace(stale, `,"lifecycle":["export"]`, "", 1)
+	if stale == string(b) || strings.Contains(stale, "lifecycle") || strings.Contains(stale, `"cache"`) {
+		t.Fatalf("could not age the entry: %s", stale)
+	}
+	if err := os.WriteFile(cache, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := logLines(t, log); n != 2 {
+		t.Fatalf("the add-on ran %d times, want 2: an entry without the cache key must be a miss", n)
+	}
+	if !HasLifecycle(m, protocol.LifecycleExport) {
+		t.Errorf("after the re-handshake Lifecycle = %v, want export", m.Lifecycle)
+	}
+
+	// The entry was rewritten at the current generation: now it is a hit.
+	if _, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if n := logLines(t, log); n != 2 {
+		t.Fatalf("the add-on ran %d times, want 2 (the rewritten entry is a hit)", n)
+	}
 }

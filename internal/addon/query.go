@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os/exec"
 	"regexp"
 	"time"
 
@@ -30,15 +28,7 @@ func RunQuery(exe string, env []string, capability string, req []byte, timeout t
 	}
 	out, err := runHardenedIn(exe, []string{protocol.VerbQuery, capability}, env, req, timeout, protocol.QueryLimit)
 	if err != nil {
-		var over *overflowError
-		var ee *exec.ExitError
-		switch {
-		case errors.As(err, &over):
-			return nil, fmt.Errorf("answer larger than 64 KiB")
-		case errors.As(err, &ee):
-			return nil, fmt.Errorf("exit status %d", ee.ExitCode())
-		}
-		return nil, err
+		return nil, callError(err, "64 KiB")
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	var raw json.RawMessage
