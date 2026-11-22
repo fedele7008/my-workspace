@@ -89,7 +89,9 @@ func parse(data []byte) (*state, error) {
 		return nil, parseError(err)
 	}
 	st := &state{}
-	if n.Kind == 0 || len(n.Content) == 0 {
+	// An empty or comment-only file, a bare "---" and a document that is only
+	// "null" or "~" all mean "no profiles yet" and are bootstrapped on write (WR-07).
+	if n.Kind == 0 || len(n.Content) == 0 || isNullDocument(n) {
 		var comments []string
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimRight(line, " \t\r")
@@ -127,6 +129,12 @@ func parse(data []byte) (*state, error) {
 		}
 	}
 	return st, nil
+}
+
+// isNullDocument reports a document whose only content is a null scalar.
+func isNullDocument(n *yamlio.Node) bool {
+	return n.Kind == yamlio.DocumentNode && len(n.Content) == 1 &&
+		n.Content[0].Kind == yamlio.ScalarNode && n.Content[0].Tag == "!!null"
 }
 
 // scalarOf returns a node's text, "" for null, and ok=false for a non-scalar.

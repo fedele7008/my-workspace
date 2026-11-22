@@ -368,6 +368,25 @@ func TestStoreUnicodeAndEmpty(t *testing.T) {
 			t.Errorf("the comment moved:\n%s", text)
 		}
 	})
+	// WR-07: a lone document marker or a null document is "no profiles yet".
+	for name, body := range map[string]string{
+		"document marker only":     "---\n",
+		"document marker, comment": "---\n# hand written\n",
+		"null document":            "null\n",
+		"tilde document":           "~\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, file := newStore(t, body)
+			ps, warns, err := s.Load()
+			if err != nil || len(ps) != 0 || len(warns) != 0 {
+				t.Fatalf("Load = %v, %v, %v, want no profiles and no error", ps, warns, err)
+			}
+			if _, err := s.Add([]Profile{newProfile("p72", "prod-7.2")}, AddOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			wantAll(t, name+" bootstrap", fileText(t, file), []string{"schema: 1", "alias: p72"})
+		})
+	}
 	t.Run("missing file", func(t *testing.T) {
 		s, file := newStore(t, "")
 		ps, warns, err := s.Load()
