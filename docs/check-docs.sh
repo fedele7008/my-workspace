@@ -51,6 +51,9 @@
 #   S9  every English Markdown file has a Korean twin and the reverse; per
 #       pair: identical fenced blocks, h1-h3 level sequence and backtick spans,
 #       and each file links its twin
+#   S11 every language page has exactly one a.brand link, and it points to
+#       the landing in its language (../index.html for en, ../index.ko.html
+#       for ko)
 #
 # Landing checks (docs/site/index.html and docs/site/index.ko.html):
 #   L1  both landings exist
@@ -542,6 +545,18 @@ for ko in docs/dev/ko/*.md; do
 	[ -e "$ko" ] || continue
 	name=$(basename "$ko")
 	[ -e "docs/dev/$name" ] || note "$ko" "has no English counterpart docs/dev/$name"
+done
+
+# ---- S11 brand links go to the landing in the page's language --------------
+for l in en ko; do
+	if [ "$l" = en ]; then landing=../index.html; else landing=../index.ko.html; fi
+	for f in "$site/$l"/*.html; do
+		[ -e "$f" ] || continue
+		count=$(grep -c -F 'class="brand"' "$f" || true)
+		if [ "$count" != 1 ] || ! grep -F 'class="brand"' "$f" | grep -q -F "href=\"$landing\""; then
+			note "$f" "brand link does not point to the landing in its language (expected one a.brand to $landing)"
+		fi
+	done
 done
 
 # ---- L1-L5 the landing pair ------------------------------------------------

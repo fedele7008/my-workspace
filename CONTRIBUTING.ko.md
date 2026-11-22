@@ -4,7 +4,7 @@
 
 my-workspace는 짧은 명령 하나로 셸을 원하는 저장소 체크아웃으로 옮기는 Go 프로그램이에요. [코어(core)](docs/site/ko/glossary.html#core)가 bash, zsh, fish에 [셸 함수(shell function)](docs/site/ko/glossary.html#shell-function)를 넣고, 실제 일은 별도 [애드온(add-on)](docs/site/ko/glossary.html#add-on)이 해요.
 
-이 페이지는 기여자를 위한 첫 관문이에요. 필요한 도구, 가장 자주 쓰는 명령, 코드가 지키는 규칙, 다음에 읽을 문서를 차례로 안내해요. Go는 안다고 가정하지만, 이 프로젝트에 대해서는 아무것도 몰라도 괜찮아요.
+이 페이지는 기여자를 위한 첫 관문이에요. 필요한 도구, 가장 자주 쓰는 명령, 코드가 지키는 규칙, 다음에 읽을 문서를 차례로 안내해요. Go는 안다고 가정하지만, 이 프로젝트는 처음이어도 괜찮아요.
 
 사용자 문서는 영어와 한국어로 된 정적 사이트예요. [docs/site/index.ko.html](docs/site/index.ko.html)(한국어)이나 [docs/site/index.html](docs/site/index.html)(영어)을 브라우저에서 디스크로 바로 열어 보세요.
 
@@ -24,7 +24,7 @@ my-workspace는 짧은 명령 하나로 셸을 원하는 저장소 체크아웃�
 | 명령 | 쓰임 |
 | --- | --- |
 | `make test` | 호스트에서 `go test ./...`를 실행해요. 어느 머신에서나 안전해요. 셸 테스트는 레인 밖이라는 걸 알아채고 건너뛰어요. |
-| `make test-docker` | 레인(`min`, `fish31`, `latest`)마다 이미지를 빌드하고, 권한을 제한한 non-root 컨테이너에서 셸 테스트를 실행해요. 한 레인이 실패해도 나머지 레인을 모두 돌리고, 하나라도 실패하면 종료 상태 1로 끝나요. |
+| `make test-docker` | 레인(`min`, `fish31`, `latest`)마다 이미지를 빌드하고, 권한을 제한한 non-root 컨테이너에서 셸 테스트를 실행해요. 한 레인이 실패해도 나머지 레인을 모두 돌리고, 하나라도 실패하면 종료 코드 1로 끝나요. |
 | `make sandbox` | 이 저장소의 소스만 담은 일회용 Linux 컨테이너에서 셸을 열어요. 그 안에서 my-workspace를 직접 빌드하고 설치해서 써 볼 수 있어요. |
 | `make docker-clean` | 이 프로젝트가 Docker에 남긴 컨테이너, 이미지, 빌더를 모두 지우고, 그 밖의 것은 건드리지 않아요. |
 | `sh docs/check-docs.sh` | 문서를 검사해요. 문서를 고칠 때마다 실행하세요. 문제가 없으면 `docs check: OK`를 출력해요. |

@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>기여 안내 - my-workspace 문서</title>
-<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서예요.">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
 <div class="shell">
 <header class="site-header">
-<a class="brand" href="index.html">my-workspace</a>
+<a class="brand" href="../index.ko.html">my-workspace</a>
 <a class="lang-switch" href="../en/contributing.html" hreflang="en" lang="en">English</a>
 <input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
 <label for="nav-toggle" class="nav-btn">메뉴</label>
@@ -50,7 +50,7 @@
 <main id="main">
 <h1>my-workspace에 기여하기</h1>
 <p>my-workspace는 짧은 명령 하나로 셸을 원하는 저장소 체크아웃으로 옮기는 Go 프로그램이에요. <a href="glossary.html#core">코어(core)</a>가 bash, zsh, fish에 <a href="glossary.html#shell-function">셸 함수(shell function)</a>를 넣고, 실제 일은 별도 <a href="glossary.html#add-on">애드온(add-on)</a>이 해요.</p>
-<p>이 페이지는 기여자를 위한 첫 관문이에요. 필요한 도구, 가장 자주 쓰는 명령, 코드가 지키는 규칙, 다음에 읽을 문서를 차례로 안내해요. Go는 안다고 가정하지만, 이 프로젝트에 대해서는 아무것도 몰라도 괜찮아요.</p>
+<p>이 페이지는 기여자를 위한 첫 관문이에요. 필요한 도구, 가장 자주 쓰는 명령, 코드가 지키는 규칙, 다음에 읽을 문서를 차례로 안내해요. Go는 안다고 가정하지만, 이 프로젝트는 처음이어도 괜찮아요.</p>
 <p>사용자 문서는 영어와 한국어로 된 정적 사이트예요. <a href="../index.ko.html">docs/site/index.ko.html</a>(한국어)이나 <a href="../index.html">docs/site/index.html</a>(영어)을 브라우저에서 디스크로 바로 열어 보세요.</p>
 <h2 id="prerequisites"><a class="anchor" href="#prerequisites">준비물</a></h2>
 <p>프로그램을 빌드하려면 Go가, 셸 테스트를 내 셸과 분리해서 돌리려면 Docker가 있어야 해요.</p>
@@ -88,7 +88,7 @@
 </tr>
 <tr>
 <td><code>make test-docker</code></td>
-<td>레인(<code>min</code>, <code>fish31</code>, <code>latest</code>)마다 이미지를 빌드하고, 권한을 제한한 non-root 컨테이너에서 셸 테스트를 실행해요. 한 레인이 실패해도 나머지 레인을 모두 돌리고, 하나라도 실패하면 종료 상태 1로 끝나요.</td>
+<td>레인(<code>min</code>, <code>fish31</code>, <code>latest</code>)마다 이미지를 빌드하고, 권한을 제한한 non-root 컨테이너에서 셸 테스트를 실행해요. 한 레인이 실패해도 나머지 레인을 모두 돌리고, 하나라도 실패하면 종료 코드 1로 끝나요.</td>
 </tr>
 <tr>
 <td><code>make sandbox</code></td>
@@ -167,8 +167,8 @@
 <p><code>DOCKER</code>, <code>IMAGE</code>, <code>DOCKER_PLATFORM</code>도 Makefile 변수예요. 테스트 가이드에 전부 정리되어 있어요.</p>
 </main>
 <footer class="site-footer">
-<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
-<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+<p>Linux 셸 도우미 my-workspace의 문서예요. 모든 페이지는 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>
+<p><a href="status.html">제공 중인 기능과 계획 중인 기능</a></p>
 </footer>
 </div>
 </div>

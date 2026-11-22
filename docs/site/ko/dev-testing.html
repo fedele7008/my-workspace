@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>테스트 - my-workspace 문서</title>
-<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서입니다.">
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서예요.">
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
 <div class="shell">
 <header class="site-header">
-<a class="brand" href="index.html">my-workspace</a>
+<a class="brand" href="../index.ko.html">my-workspace</a>
 <a class="lang-switch" href="../en/dev-testing.html" hreflang="en" lang="en">English</a>
 <input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
 <label for="nav-toggle" class="nav-btn">메뉴</label>
@@ -97,7 +97,8 @@
 </tbody>
 </table>
 </div>
-<p>배포되는 바이너리는 <a href="glossary.html#core">코어(core)</a>인 <code>my-workspace</code>와, <code>my-workspace-repo</code>처럼 코어에 끼워 쓰는 별도 프로그램인 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 셸 테스트는 생성된 init 스크립트를 <code>test/shelltest/testdata/golden/</code>에 저장해 둔 사본과도 비교해요. 사본을 갱신하는 방법은 <a href="#golden-init-output">골든 init 출력</a>에 있어요.</p>
+<p>배포되는 바이너리는 <a href="glossary.html#core">코어(core)</a>인 <code>my-workspace</code>와, <code>my-workspace-repo</code>처럼 코어에 끼워 쓰는 별도 프로그램인 <a href="glossary.html#add-on">애드온(add-on)</a>이에요.</p>
+<p>셸 테스트는 생성된 init 스크립트를 <code>test/shelltest/testdata/golden/</code>에 저장해 둔 사본과도 비교해요. 사본을 갱신하는 방법은 <a href="#golden-init-output">골든 init 출력</a>에 있어요.</p>
 <p>셸 테스트와 스크립트는 레인(lane)에서 돌아요. 레인은 bash, zsh, fish 버전을 고정해 둔 Docker 이미지예요. 그래서 테스트를 언제 돌려도 같은 셸을 만나요.</p>
 <h2 id="host-tests"><a class="anchor" href="#host-tests">호스트 테스트</a></h2>
 <p>커밋하기 전에 매번 돌리세요. 빠르고, 어느 컴퓨터에서 돌려도 안전해요.</p>
@@ -315,19 +316,21 @@ make sandbox SANDBOX_NET=1</code></pre>
 <h2 id="details-test-helpers"><a class="anchor" href="#details-test-helpers">자세한 내용: 테스트 도우미</a></h2>
 <p>레인 컨테이너를 어떻게 막아 두는지, <code>test/shelltest</code>에 어떤 도우미가 있는지 설명해요. 셸 테스트를 쓰거나 디버깅할 때 읽어 보세요.</p>
 <h3 id="how-the-containers-are-locked-down"><a class="anchor" href="#how-the-containers-are-locked-down">컨테이너를 잠그는 방법</a></h3>
-<p>컨테이너는 <code>--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges</code>, tmpfs <code>/tmp</code>와 <code>/home/tester</code>, 사용자 1000으로 실행돼요. <code>MW_REQUIRE_CONTAINER=1</code>도 설정해서, 표시 파일이 없으면 건너뛰지 않고 실패하게 해요. 그래서 잘못 띄운 실행이 조용히 통과하는 일은 없어요. 이미지에는 <code>go.mod</code>, <code>go.sum</code>, <code>cmd</code>, <code>pkg</code>, <code>internal</code>, <code>test</code>만 복사하고, <code>docs/</code>와 <code>.planning/</code>은 절대 들어가지 않아요.</p>
+<p>컨테이너는 <code>--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges</code>, tmpfs <code>/tmp</code>와 <code>/home/tester</code>, 사용자 1000으로 실행돼요.</p>
+<p><code>MW_REQUIRE_CONTAINER=1</code>도 설정해서, 표시 파일이 없으면 건너뛰지 않고 실패하게 해요. 그래서 잘못 띄운 실행이 조용히 통과하는 일은 없어요. 이미지에는 <code>go.mod</code>, <code>go.sum</code>, <code>cmd</code>, <code>pkg</code>, <code>internal</code>, <code>test</code>만 복사하고, <code>docs/</code>와 <code>.planning/</code>은 절대 들어가지 않아요.</p>
 <h3 id="the-pty-harness"><a class="anchor" href="#the-pty-harness">pty 하네스</a></h3>
 <p><code>test/shelltest/harness.go</code>는 의사 터미널(pty)로 실제 셸을 조작해요. 테스트는 <code>NewHome</code>으로 격리된 홈을 만들고 <code>config.yaml</code>을 써요. 그런 다음 셸 하나와 모드 하나를 골라 세션을 <code>Start</code>하는데, 이때 rc 파일에는 문서에 나온 init 줄만 들어 있어요.</p>
 <ul>
 <li><strong>모드.</strong> <code>Interactive</code>는 오래 살아 있는 대화형 셸이고, <code>Login</code>(<code>-l -i</code>)은 로그인 시작 파일까지 읽어요. <code>NonInteractive</code>는 단계마다 새 <code>&lt;shell&gt; -c</code>를 띄우고, <code>BASH_ENV</code>, <code>.zshenv</code>, <code>config.fish</code>로 rc를 읽어요. <code>ForEachShellMode</code>는 모든 조합마다 테스트를 <code>&lt;lane&gt;/&lt;shell&gt;/&lt;mode&gt;</code> 하위 테스트로 돌려요.</li>
-<li><strong>조작 방법.</strong> <code>Run</code>은 명령 줄을 보내고 종료 상태와 작업 디렉터리를 돌려줘요. <code>RunEnv</code>는 그 뒤에 지정한 변수도 읽어요. <code>RunKeys</code>는 터미널을 읽는 명령용이에요. <code>Key{WaitFor, Send}</code>마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.</li>
+<li><strong>조작 방법.</strong> <code>Run</code>은 명령 줄을 보내고 종료 코드와 작업 디렉터리를 돌려줘요. <code>RunEnv</code>는 그 뒤에 지정한 변수도 읽어요. <code>RunKeys</code>는 터미널을 읽는 명령용이에요. <code>Key{WaitFor, Send}</code>마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.</li>
 <li><strong>적대적인 rc.</strong> <code>StartOpts.RCPrelude</code>와 <code>RCPostlude</code>가 init 줄을 앞뒤로 감싸요. <code>TestHostileRC</code>는 이것으로 같은 이름의 사용자 명령과 <code>errexit</code>, <code>nounset</code>, <code>ksharrays</code> 옵션을 넣고, 까다로운 환경에서도 init이 동작하는지 증명해요.</li>
 <li><strong>격리.</strong> <code>RequireContainer</code>는 root로 실행되거나 <code>HOME</code>이 <code>/home/tester</code>나 <code>/tmp</code> 밖이면 실행을 거부해요. <code>TestHarnessIsolation</code>은 각 레인 안에서 이 환경이 닫혀 있는지 증명해요. 일반 사용자, 읽기 전용 루트, tmpfs 홈, 루프백만 있는 네트워크, 호스트 마운트 없음을 확인해요.</li>
 <li><strong>인자 기록용 가짜 명령.</strong> <code>test/fixtures/bin/mw-fake-argv</code>가 <code>/opt/mw/fixtures/bin</code> 아래에 <code>kubectl</code>, <code>rbt</code>, <code>git</code>이라는 심볼릭 링크로 걸려 있어요. 자기 이름과 인자를 NUL로 구분해 <code>$MW_FAKE_LOG</code>에 덧붙이고 <code>$MW_FAKE_RC</code>로 종료해요. 기본 <code>PATH</code>에는 없어서, 쓰려는 테스트가 이 디렉터리를 <code>PATH</code> 맨 앞에 넣어야 해요.</li>
 </ul>
 <h3 id="the-testscript-layer"><a class="anchor" href="#the-testscript-layer">testscript 계층</a></h3>
 <p><code>script_test.go</code>는 <code>testdata/script/*.txtar</code>를 내장하고 <code>rogpeppe/go-internal/testscript</code>로 실행해요. 스크립트는 <code>/opt/mw/bin</code>에 있는 배포용 코어를 닫힌 환경에서 <code>exec</code>해요. <code>PATH</code>, <code>HOME</code>, XDG 디렉터리, <code>MW_ADDON_DIR</code>은 모두 스크립트의 <code>$WORK</code> 아래에 있고, 물려받은 <code>MW_*</code> 변수는 전부 버려요.</p>
-<p>git 테스트 저장소는 사용자 정의 명령 두 개로 만들어요. <code>mkremote DIR</code>는 bare 원격 저장소를, <code>mkclones REMOTE ROOT</code>는 스캔할 클론 트리를 만들어요. 셸 상태가 아니라 명령과 출력에 관한 동작은 txtar 스크립트로 쓰세요. <code>repo clone</code>, <code>repo scan</code>, 설정 처리, <a href="glossary.html#picker">피커(picker)</a>의 터미널 없는 대체 동작이 그런 예예요. 피커는 이동 대상이 저장소 여러 개와 맞을 때 하나를 고르는 목록이에요.</p>
+<p>git 테스트 저장소는 사용자 정의 명령 두 개로 만들어요. <code>mkremote DIR</code>는 bare 원격 저장소를, <code>mkclones REMOTE ROOT</code>는 스캔할 클론 트리를 만들어요.</p>
+<p>셸 상태가 아니라 명령과 출력에 관한 동작은 txtar 스크립트로 쓰세요. <code>repo clone</code>, <code>repo scan</code>, 설정 처리, <a href="glossary.html#picker">피커(picker)</a>의 터미널 없는 대체 동작이 그런 예예요. 피커는 이동 대상이 저장소 여러 개와 맞을 때 하나를 고르는 목록이에요.</p>
 <h2 id="details-special-tests"><a class="anchor" href="#details-special-tests">자세한 내용: 특수 테스트</a></h2>
 <p>몇몇 테스트는 특정 출력이나 측정값 하나를 지켜요. 그 값이 바뀔 때는 직접 의도한 단계를 밟아야 해요.</p>
 <h3 id="golden-init-output"><a class="anchor" href="#golden-init-output">골든 init 출력</a></h3>
@@ -342,8 +345,8 @@ make sandbox SANDBOX_NET=1</code></pre>
 <p><code>latency_test.go</code>는 셸마다 <code>init</code>을 20번 실행하고 중앙값을 로그에 남겨요. 중앙값이 20 ms를 넘으면 로그에 표시하지만 실행을 실패시키지는 않아요. 시작 시간 예산은 나중에 다룰 작업이에요.</p>
 </main>
 <footer class="site-footer">
-<p>Linux 셸 도우미 my-workspace의 문서입니다. 모든 페이지가 일반 HTML과 CSS이며, 네트워크에서 불러오는 것은 없습니다.</p>
-<p><a href="status.html">무엇이 제공되고 무엇이 아직인지</a></p>
+<p>Linux 셸 도우미 my-workspace의 문서예요. 모든 페이지는 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>
+<p><a href="status.html">제공 중인 기능과 계획 중인 기능</a></p>
 </footer>
 </div>
 </div>

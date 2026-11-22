@@ -178,7 +178,7 @@ make sandbox SANDBOX_NET=1
 `test/shelltest/harness.go`는 의사 터미널(pty)로 실제 셸을 조작해요. 테스트는 `NewHome`으로 격리된 홈을 만들고 `config.yaml`을 써요. 그런 다음 셸 하나와 모드 하나를 골라 세션을 `Start`하는데, 이때 rc 파일에는 문서에 나온 init 줄만 들어 있어요.
 
 - **모드.** `Interactive`는 오래 살아 있는 대화형 셸이고, `Login`(`-l -i`)은 로그인 시작 파일까지 읽어요. `NonInteractive`는 단계마다 새 `<shell> -c`를 띄우고, `BASH_ENV`, `.zshenv`, `config.fish`로 rc를 읽어요. `ForEachShellMode`는 모든 조합마다 테스트를 `<lane>/<shell>/<mode>` 하위 테스트로 돌려요.
-- **조작 방법.** `Run`은 명령 줄을 보내고 종료 상태와 작업 디렉터리를 돌려줘요. `RunEnv`는 그 뒤에 지정한 변수도 읽어요. `RunKeys`는 터미널을 읽는 명령용이에요. `Key{WaitFor, Send}`마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.
+- **조작 방법.** `Run`은 명령 줄을 보내고 종료 코드와 작업 디렉터리를 돌려줘요. `RunEnv`는 그 뒤에 지정한 변수도 읽어요. `RunKeys`는 터미널을 읽는 명령용이에요. `Key{WaitFor, Send}`마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.
 - **적대적인 rc.** `StartOpts.RCPrelude`와 `RCPostlude`가 init 줄을 앞뒤로 감싸요. `TestHostileRC`는 이것으로 같은 이름의 사용자 명령과 `errexit`, `nounset`, `ksharrays` 옵션을 넣고, 까다로운 환경에서도 init이 동작하는지 증명해요.
 - **격리.** `RequireContainer`는 root로 실행되거나 `HOME`이 `/home/tester`나 `/tmp` 밖이면 실행을 거부해요. `TestHarnessIsolation`은 각 레인 안에서 이 환경이 닫혀 있는지 증명해요. 일반 사용자, 읽기 전용 루트, tmpfs 홈, 루프백만 있는 네트워크, 호스트 마운트 없음을 확인해요.
 - **인자 기록용 가짜 명령.** `test/fixtures/bin/mw-fake-argv`가 `/opt/mw/fixtures/bin` 아래에 `kubectl`, `rbt`, `git`이라는 심볼릭 링크로 걸려 있어요. 자기 이름과 인자를 NUL로 구분해 `$MW_FAKE_LOG`에 덧붙이고 `$MW_FAKE_RC`로 종료해요. 기본 `PATH`에는 없어서, 쓰려는 테스트가 이 디렉터리를 `PATH` 맨 앞에 넣어야 해요.

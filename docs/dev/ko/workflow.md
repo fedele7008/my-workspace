@@ -28,7 +28,7 @@
 
 ### 코드에서 사실 모으기
 
-phase가 추가한 모든 것에 대해 HEAD의 코드를 읽으세요. 그다음 새 명령을 일회용 환경에서 실행해요. 임시 `HOME`, 그리고 임시 `MW_CONFIG_DIR`, `MW_STATE_DIR`, `MW_CACHE_DIR`, `MW_ADDON_DIR`를 쓰고, 실제 [rc 파일](../../site/ko/glossary.html#rc-file), kubeconfig, 저장소는 절대 쓰지 마세요.
+phase가 추가한 것은 모두 HEAD의 코드에서 확인하세요. 그다음 새 명령을 일회용 환경에서 실행해요. 임시 `HOME`, 그리고 임시 `MW_CONFIG_DIR`, `MW_STATE_DIR`, `MW_CACHE_DIR`, `MW_ADDON_DIR`를 쓰고, 실제 [rc 파일](../../site/ko/glossary.html#rc-file), kubeconfig, 저장소는 절대 쓰지 마세요.
 
 명령줄, 플래그, 키 이름, 환경 변수, 종료 코드, 메시지 문구는 코드나 실제 출력에서 그대로 옮겨 와요. 기억이나 계획을 보고 쓰면 안 돼요.
 
