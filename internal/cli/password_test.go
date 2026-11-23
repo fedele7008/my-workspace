@@ -12,9 +12,11 @@ import (
 )
 
 // TestMain keeps every test in this package off the developer's real terminal:
-// the terminal prompt answers "no terminal" unless a test replaces it.
+// the terminal prompts (the bundle password, the hook confirmation) answer "no
+// terminal" unless a test replaces them.
 func TestMain(m *testing.M) {
 	readTerminalPassword = func(string) (string, error) { return "", ttyio.ErrNoTTY }
+	confirmApply = func(string) (bool, bool) { return false, false }
 	os.Exit(m.Run())
 }
 

@@ -13,6 +13,7 @@ import (
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
 	"my-workspace/internal/rchook"
+	"my-workspace/internal/ttyio"
 )
 
 func init() { addCommand(newHookCmd) }
@@ -100,10 +101,9 @@ func hookShells(name string, args []string) ([]dialect.Shell, error) {
 	return nil, usageErrorf("name the shell: hook %s bash|zsh|fish", name)
 }
 
-// confirmApply asks on the terminal whether to go ahead; tests replace it so no
-// unit test prompts. Until the terminal confirmation exists there is no
-// terminal, so --yes is the only way to apply.
-var confirmApply = func(prompt string) (yes, haveTTY bool) { return false, false }
+// confirmApply asks on the terminal whether to go ahead; the cli test package's
+// TestMain replaces it so no unit test prompts on a developer's real terminal.
+var confirmApply = ttyio.Confirm
 
 func runHook(cmd *cobra.Command, name string, remove bool, args []string, yes bool) error {
 	stderr := cmd.ErrOrStderr()

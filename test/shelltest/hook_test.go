@@ -203,3 +203,61 @@ func TestHookHostilePath(t *testing.T) {
 		})
 	}
 }
+
+// TestHookConfirm (D-14.1, D-14.4): on a terminal the exact change is shown and
+// the user decides. The shell under test is zsh (the harness owns z/.zshrc), the
+// file the command targets is ~/.bashrc, so the confirmation is what stands
+// between the command and the file.
+func TestHookConfirm(t *testing.T) {
+	RequireContainer(t)
+
+	t.Run("y-applies", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\n")
+		const orig = "export A=1\n"
+		h.WriteFile(".bashrc", orig)
+		s := Start(t, h, Zsh, Interactive, StartOpts{})
+		r := s.RunKeys("my-workspace hook install bash", Key{"Apply these changes?", "y\r"})
+		if r.RC != 0 {
+			t.Fatalf("rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		tr := s.Transcript()
+		for _, want := range []string{"--- ~/.bashrc", "+ " + rchook.BeginMarker, "Apply these changes? [y/N] ", "hook: installed in " + h.Path(".bashrc")} {
+			if !strings.Contains(tr, want) {
+				t.Errorf("transcript lacks %q:\n%s", want, tr)
+			}
+		}
+		got := readFile(t, h.Path(".bashrc"))
+		if !strings.HasPrefix(got, orig+"\n"+rchook.BeginMarker+"\n") || strings.Count(got, rchook.BeginMarker) != 1 {
+			t.Errorf(".bashrc = %q", got)
+		}
+		if got := hookBackups(t, h); len(got) != 1 {
+			t.Errorf("backup folders = %v, want one", got)
+		}
+	})
+
+	t.Run("n-changes-nothing", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\n")
+		stale := "export A=1\n" + rchook.BeginMarker + "\n" + rchook.ManagedComment + "\n" +
+			"eval \"$(/old/place/my-workspace init bash)\"\n" + rchook.EndMarker + "\nexport B=2\n"
+		h.WriteFile(".bashrc", stale)
+		s := Start(t, h, Zsh, Interactive, StartOpts{})
+		r := s.RunKeys("my-workspace hook install bash", Key{"Apply these changes?", "n\r"})
+		if r.RC != 1 {
+			t.Fatalf("rc = %d, want 1\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		tr := s.Transcript()
+		for _, want := range []string{"--- ~/.bashrc", "- eval \"$(/old/place/my-workspace init bash)\"", "+ eval \"$(my-workspace init bash)\"", "nothing was changed"} {
+			if !strings.Contains(tr, want) {
+				t.Errorf("transcript lacks %q:\n%s", want, tr)
+			}
+		}
+		if got := readFile(t, h.Path(".bashrc")); got != stale {
+			t.Errorf(".bashrc changed after n: %q", got)
+		}
+		if got := hookBackups(t, h); len(got) != 0 {
+			t.Errorf("backup folders = %v, want none", got)
+		}
+	})
+}
