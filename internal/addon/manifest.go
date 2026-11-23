@@ -58,7 +58,11 @@ func supportedList() string {
 // of the form ^[a-z][a-z0-9_-]{0,31}$ and a non-empty default_name, and each
 // wraps entry must be a well-formed, unique command name, and each provides
 // entry a capability name (ValidCapability) whose part before the first dot is
-// the manifest's own name and which is listed once. Fields the core does
+// the manifest's own name and which is listed once. A files entry needs an id of
+// the command id form, unique, and a path relative to the config dir: clean, not
+// absolute, no ".." and not the core's own config.yaml, at most
+// protocol.MaxConfigFiles entries (T-03.2-03). features is kept as given: values
+// the core does not know are ignored by whoever reads it. Fields the core does
 // not know are ignored: that is the forward-compatibility rule (ADDON-03).
 func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 	var m protocol.Manifest
@@ -124,7 +128,53 @@ func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 		}
 		provides[c] = i
 	}
+	if err := checkFiles(m.Files); err != nil {
+		return protocol.Manifest{}, err
+	}
 	return m, nil
+}
+
+// checkFiles validates the manifest's files declaration. The path is later
+// joined onto MW_CONFIG_DIR and opened in an editor, so anything that could leave
+// the config dir or name the core's own file is refused here, once, at parse.
+func checkFiles(files []protocol.ConfigFile) error {
+	ids := map[string]int{}
+	for i, f := range files {
+		if i >= protocol.MaxConfigFiles {
+			return fmt.Errorf("files[%d]: more than %d files declared", i, protocol.MaxConfigFiles)
+		}
+		if !commandIDRule.MatchString(f.ID) {
+			return fmt.Errorf("files[%d].id %q is invalid (must match %s)", i, f.ID, commandIDRule)
+		}
+		if j, dup := ids[f.ID]; dup {
+			return fmt.Errorf("files[%d].id %q is a duplicate of files[%d].id", i, f.ID, j)
+		}
+		ids[f.ID] = i
+		if err := checkFilePath(f.Path); err != nil {
+			return fmt.Errorf("files[%d].path %q %v", i, f.Path, err)
+		}
+	}
+	return nil
+}
+
+// checkFilePath reports why p is not a usable path relative to the config dir,
+// as the tail of a sentence, or nil.
+func checkFilePath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("is empty")
+	case strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return errors.New("contains a control character")
+	case filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`):
+		return errors.New("must be relative to the config dir, not absolute")
+	case slices.Contains(strings.Split(filepath.ToSlash(p), "/"), ".."):
+		return errors.New("must not contain ..")
+	case filepath.Clean(p) != p:
+		return errors.New("must be clean (no ./, // or trailing /)")
+	case p == "config.yaml":
+		return errors.New("is the core's own file, not an add-on's")
+	}
+	return nil
 }
 
 // manifestArgs is the argv of the manifest call.
@@ -168,8 +218,10 @@ type cacheKey struct {
 }
 
 // manifestCacheGen is the current cacheKey.Cache: 1 was the shape without
-// Manifest.Lifecycle (no cache key in the entry), 2 adds it.
-const manifestCacheGen = 2
+// Manifest.Lifecycle (no cache key in the entry), 2 adds it, 3 adds features and
+// files, so an entry cached before Phase 03.2 is a miss and an add-on that now
+// declares them is read again.
+const manifestCacheGen = 3
 
 // cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
 // manifest as compact JSON; a hit parses it again, so an entry written under

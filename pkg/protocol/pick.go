@@ -23,6 +23,10 @@ type PickRequest struct {
 	Query string `json:"query,omitempty"`
 	// Prompt precedes the query on the first line; "> " when empty.
 	Prompt string `json:"prompt,omitempty"`
+	// Title is one optional line drawn above the prompt (and printed first in the
+	// no-terminal listing). The core sanitises it. Add-ons put the user's own
+	// command name in it (Context.CommandName), never the manifest default.
+	Title string `json:"title,omitempty"`
 }
 
 // PickItem is one candidate row.

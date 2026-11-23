@@ -193,3 +193,57 @@ func TestFromEnvDoctorOnline(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandName(t *testing.T) {
+	m := protocol.Manifest{Protocol: 1, Name: "t", Version: "1",
+		Commands: []protocol.Command{{ID: "a", DefaultName: "ta"}, {ID: "b", DefaultName: "tb"}}}
+	t.Setenv(protocol.EnvCommandNames, `{"a":"mine","b":""}`)
+	c := FromEnv().withManifest(m)
+	for id, want := range map[string]string{
+		"a":       "mine", // map hit
+		"b":       "tb",   // empty value: the manifest default
+		"unknown": "unknown",
+	} {
+		if got := c.CommandName(id); got != want {
+			t.Errorf("CommandName(%q) = %q, want %q", id, got, want)
+		}
+	}
+
+	// Not JSON, or a non-string value: ignored as a whole.
+	for _, bad := range []string{`not json`, `{"a":1}`, `["a"]`} {
+		t.Setenv(protocol.EnvCommandNames, bad)
+		c := FromEnv().withManifest(m)
+		if got := c.CommandName("a"); got != "ta" {
+			t.Errorf("MW_COMMAND_NAMES %q: CommandName(a) = %q, want the default ta", bad, got)
+		}
+	}
+
+	// No variable at all (an older core) and no manifest (a bare Context).
+	t.Setenv(protocol.EnvCommandNames, "")
+	if got := FromEnv().withManifest(m).CommandName("b"); got != "tb" {
+		t.Errorf("unset: CommandName(b) = %q, want tb", got)
+	}
+	if got := (Context{}).CommandName("b"); got != "b" {
+		t.Errorf("bare Context: CommandName(b) = %q, want b", got)
+	}
+}
+
+func TestSymbols(t *testing.T) {
+	uni := protocol.Symbols{Arrow: "→", OK: "✓", Warn: "!", Error: "✗"}
+	t.Setenv(protocol.EnvUI, "")
+	if got := FromEnv().Symbols(); got != uni {
+		t.Errorf("absent MW_UI: %+v, want the unicode set", got)
+	}
+	t.Setenv(protocol.EnvUI, `{"symbols":{"arrow":"->","ok":"ok","warn":"!!","error":"x"}}`)
+	if got, want := FromEnv().Symbols(), (protocol.Symbols{Arrow: "->", OK: "ok", Warn: "!!", Error: "x"}); got != want {
+		t.Errorf("ascii set: %+v, want %+v", got, want)
+	}
+	t.Setenv(protocol.EnvUI, `{"symbols":{"arrow":"->"}}`)
+	if got, want := FromEnv().Symbols(), (protocol.Symbols{Arrow: "->", OK: "✓", Warn: "!", Error: "✗"}); got != want {
+		t.Errorf("one field: %+v, want the other three to stay unicode", got)
+	}
+	t.Setenv(protocol.EnvUI, `not json`)
+	if got := FromEnv().Symbols(); got != uni {
+		t.Errorf("invalid MW_UI: %+v, want the unicode set", got)
+	}
+}

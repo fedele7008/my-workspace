@@ -433,12 +433,12 @@ func TestManifestCacheGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(cache)
-	if err != nil || !strings.Contains(string(b), `"cache":2`) {
-		t.Fatalf("cache entry = %q (%v), want the key to carry cache:2", b, err)
+	if err != nil || !strings.Contains(string(b), `"cache":3`) {
+		t.Fatalf("cache entry = %q (%v), want the key to carry cache:3", b, err)
 	}
 
 	// Age the entry: no cache key, and a manifest as an older core stored it.
-	stale := strings.Replace(string(b), `,"cache":2`, "", 1)
+	stale := strings.Replace(string(b), `,"cache":3`, "", 1)
 	stale = strings.Replace(stale, `,"lifecycle":["export"]`, "", 1)
 	if stale == string(b) || strings.Contains(stale, "lifecycle") || strings.Contains(stale, `"cache"`) {
 		t.Fatalf("could not age the entry: %s", stale)
@@ -463,5 +463,82 @@ func TestManifestCacheGeneration(t *testing.T) {
 	}
 	if n := logLines(t, log); n != 2 {
 		t.Fatalf("the add-on ran %d times, want 2 (the rewritten entry is a hit)", n)
+	}
+}
+
+// TestManifestCacheGen2Miss: an entry written under generation 2 (before features
+// and files) is a miss under generation 3, so an add-on that now declares them is
+// asked again instead of being served a manifest without them.
+func TestManifestCacheGen2Miss(t *testing.T) {
+	dirs := paths.Dirs{Cache: t.TempDir()}
+	log := filepath.Join(t.TempDir(), "log")
+	const withFiles = `{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}],"features":["help"],"files":[{"id":"main","path":"x.yaml"}]}`
+	exe := loggedAddon(t, t.TempDir(), log, printfManifest(withFiles), "gen2")
+	cache := filepath.Join(dirs.Cache, "manifests", "x.json")
+
+	if _, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(b), `"cache":3`, `"cache":2`, 1)
+	old = strings.Replace(old, `,"features":["help"],"files":[{"id":"main","path":"x.yaml"}]`, "", 1)
+	if old == string(b) || strings.Contains(old, "features") {
+		t.Fatalf("could not age the entry to generation 2: %s", old)
+	}
+	if err := os.WriteFile(cache, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := logLines(t, log); n != 2 {
+		t.Fatalf("the add-on ran %d times, want 2: a generation 2 entry must be a miss", n)
+	}
+	if len(m.Files) != 1 || len(m.Features) != 1 {
+		t.Errorf("after the re-handshake features = %v, files = %v, want one each", m.Features, m.Files)
+	}
+}
+
+// TestParseManifestFeaturesAndFiles: features are kept as given (unknown values
+// are the reader's to ignore) and a files entry that could leave the config dir
+// or name the core's own file makes the manifest invalid (T-03.2-03).
+func TestParseManifestFeaturesAndFiles(t *testing.T) {
+	head := `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}]`
+	m, err := ParseManifest([]byte(head+`,"features":["help","complete","bogus"],"files":[{"id":"main","path":"example.yaml","summary":"s"},{"id":"sub","path":"dir/x.yaml"}]}`), "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Features) != 3 || m.Features[2] != "bogus" {
+		t.Errorf("Features = %v, want the three values as listed", m.Features)
+	}
+	if len(m.Files) != 2 || m.Files[0].Path != "example.yaml" || m.Files[1].ID != "sub" {
+		t.Errorf("Files = %+v", m.Files)
+	}
+
+	var many []string
+	for i := 0; i < protocol.MaxConfigFiles+1; i++ {
+		many = append(many, `{"id":"f`+strings.Repeat("a", i%5)+string(rune('a'+i))+`","path":"f`+string(rune('a'+i))+`.yaml"}`)
+	}
+	for _, tc := range []struct{ name, files, want string }{
+		{"dotdot", `[{"id":"a","path":"../x"}]`, "files[0].path"},
+		{"dotdot inside", `[{"id":"a","path":"d/../../x"}]`, "files[0].path"},
+		{"absolute", `[{"id":"a","path":"/etc/passwd"}]`, "files[0].path"},
+		{"config.yaml", `[{"id":"a","path":"config.yaml"}]`, "files[0].path"},
+		{"unclean", `[{"id":"a","path":"./x.yaml"}]`, "files[0].path"},
+		{"empty path", `[{"id":"a","path":""}]`, "files[0].path"},
+		{"bad id upper", `[{"id":"Main","path":"x.yaml"}]`, "files[0].id"},
+		{"bad id start", `[{"id":"1a","path":"x.yaml"}]`, "files[0].id"},
+		{"bad id long", `[{"id":"` + strings.Repeat("a", 33) + `","path":"x.yaml"}]`, "files[0].id"},
+		{"duplicate id", `[{"id":"a","path":"x.yaml"},{"id":"a","path":"y.yaml"}]`, "files[1].id"},
+		{"too many", "[" + strings.Join(many, ",") + "]", "files[16]"},
+	} {
+		_, err := ParseManifest([]byte(head+`,"files":`+tc.files+`}`), "example")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to name %s", tc.name, err, tc.want)
+		}
 	}
 }

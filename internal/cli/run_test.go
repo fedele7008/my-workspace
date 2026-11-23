@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"my-workspace/pkg/protocol"
 )
 
 // mwVars parses `env` output into the MW_* variables it holds.
@@ -294,5 +296,38 @@ func TestWaitAddonKillGrace(t *testing.T) {
 				t.Fatalf("log %q holds QUIT %d times, want %d", logged, n, tc.quitLog)
 			}
 		})
+	}
+}
+
+// TestChildEnv: the names and symbols channels belong to the core. A value in the
+// user's own environment is dropped, a value the core sets replaces it, and the
+// shell function's directive file never reaches the add-on (T-03.2-01).
+func TestChildEnv(t *testing.T) {
+	parent := []string{
+		"HOME=/h", "MW_UI=x", "MW_COMMAND_NAMES=y", "MW_DIRECTIVE_FILE=/f", "MW_SHELL=zsh",
+	}
+	got := map[string]string{}
+	for _, kv := range childEnv(parent, map[string]string{"MW_SHELL": "bash"}) {
+		k, v, _ := strings.Cut(kv, "=")
+		got[k] = v
+	}
+	if got["HOME"] != "/h" || got["MW_SHELL"] != "bash" {
+		t.Errorf("ordinary and core-set variables wrong: %v", got)
+	}
+	for _, k := range []string{"MW_UI", "MW_COMMAND_NAMES", "MW_DIRECTIVE_FILE"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("%s from the parent reached the child: %v", k, got)
+		}
+	}
+
+	// When the core sets them, the core's values are the ones the child sees.
+	set := map[string]string{protocol.EnvCommandNames: `{"a":"b"}`, protocol.EnvUI: `{}`}
+	got = map[string]string{}
+	for _, kv := range childEnv(parent, set) {
+		k, v, _ := strings.Cut(kv, "=")
+		got[k] = v
+	}
+	if got["MW_COMMAND_NAMES"] != `{"a":"b"}` || got["MW_UI"] != `{}` {
+		t.Errorf("core-set names/ui lost: %v", got)
 	}
 }

@@ -305,3 +305,36 @@ func TestResolveNamesPathBinary(t *testing.T) {
 		}
 	}
 }
+
+// TestResolvedNames: the names run hands an add-on are the ones init defines.
+func TestResolvedNames(t *testing.T) {
+	m := exampleAddon().Manifest
+	t.Run("default when the key is absent", func(t *testing.T) {
+		got := ResolvedNames(cfgWith(nil), "example", m, dialect.Bash)
+		if !reflect.DeepEqual(got, map[string]string{"go": "bm"}) {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("override wins", func(t *testing.T) {
+		got := ResolvedNames(cfgWith(map[string]string{"go": "go2"}), "example", m, dialect.Fish)
+		if !reflect.DeepEqual(got, map[string]string{"go": "go2"}) {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("a builtin of one shell only", func(t *testing.T) {
+		cfg := cfgWith(map[string]string{"go": "r"})
+		if got := ResolvedNames(cfg, "example", m, dialect.Bash); got["go"] != "r" {
+			t.Errorf("bash: got %v, want r", got)
+		}
+		if got := ResolvedNames(cfg, "example", m, dialect.Zsh); len(got) != 0 {
+			t.Errorf("zsh: got %v, want the zsh builtin r left out", got)
+		}
+	})
+	t.Run("invalid charset is left out in every shell", func(t *testing.T) {
+		for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+			if got := ResolvedNames(cfgWith(map[string]string{"go": "a b"}), "example", m, sh); len(got) != 0 {
+				t.Errorf("%s: got %v, want none", sh, got)
+			}
+		}
+	})
+}
