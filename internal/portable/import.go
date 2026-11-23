@@ -73,8 +73,9 @@ func interrupted(code int) bool {
 //   - open the bundle: a wrong password, a damaged or newer file, and any file
 //     whose checksum does not match the manifest end the import with exit 1
 //     before anything is written (D-06);
-//   - config.yaml is written from the bundle when the target has none, and left
-//     as it is when it exists (the leaf merge is a later plan's);
+//   - config.yaml is written from the bundle when the target has none; when it
+//     has one, the bundle's leaves are merged in with existing-wins after a
+//     backup (MergeConfig), and a run that adds nothing changes nothing (D-13);
 //   - for each add-on in the bundle, in name order, that is enabled in the
 //     resulting config, installed and has an import hook: its files go to its
 //     `__import` call, which runs as an interactive pass-through through o.Run
@@ -130,30 +131,20 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		return Summary{}, fail(exitFailure, "the bundle does not match its checksums; nothing was changed")
 	}
 
-	// config.yaml first: the add-ons that run are the ones it enables.
+	// config.yaml first: the add-ons that run are the ones it enables. The
+	// session is created before it so the config copy lands in the same folder.
+	session := backup.New(dirs.State, now())
 	cfgPath := filepath.Join(dirs.Config, config.FileName)
+	changed := false
 	if bundled, ok := c.Files["core/config.yaml"]; ok {
-		wrote := false
-		if _, err := fsutil.ReadResolved(cfgPath, config.MaxFileBytes); errors.Is(err, os.ErrNotExist) {
-			if err := checkBundledConfig(bundled); err != nil {
-				return Summary{}, err
-			}
-			err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
-				if old != nil {
-					return old, nil
-				}
-				wrote = true
-				return bundled, nil
-			})
-			if err != nil {
-				return Summary{}, fail(exitFailure, "write %s: %v", config.FileName, err)
-			}
+		if err := checkBundledConfig(bundled); err != nil {
+			return Summary{}, err
 		}
-		if wrote {
-			say("config.yaml written from the bundle")
-		} else {
-			say("config.yaml kept (exists)")
+		wrote, err := importConfig(cfgPath, bundled, session, say)
+		if err != nil {
+			return Summary{}, err
 		}
+		changed = wrote
 	}
 	cfg, _, err := config.Load(dirs.Config)
 	if err != nil {
@@ -164,7 +155,6 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		return Summary{}, fail(exitFailure, "%v", err)
 	}
 
-	session := backup.New(dirs.State, now())
 	host, _ := os.Hostname()
 	defer func() {
 		if session.Used() {
@@ -173,6 +163,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		}
 	}()
 
+	added := 0
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
 	pathEnv := getenv("PATH")
@@ -248,7 +239,10 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			sum.Failed++
 			continue
 		}
-		report(say, name, res)
+		added += report(say, name, res)
+	}
+	if !changed && added == 0 && sum.Failed == 0 && !session.Used() {
+		say("nothing to change")
 	}
 	return sum, nil
 }
@@ -267,20 +261,26 @@ func unwrapPathError(err error) string {
 // schema, a broken file), before it is put in the config folder where it would
 // break every shell start.
 func checkBundledConfig(data []byte) error {
+	return checkConfigBytes(data, "config.yaml of the bundle")
+}
+
+// checkConfigBytes is checkBundledConfig for any config.yaml bytes; what names
+// them in the message.
+func checkConfigBytes(data []byte, what string) error {
 	dir, err := os.MkdirTemp("", "mw-import-check-")
 	if err != nil {
-		return fail(exitFailure, "check config.yaml of the bundle: %v", err)
+		return fail(exitFailure, "check %s: %v", what, err)
 	}
 	defer os.RemoveAll(dir)
 	if err := os.WriteFile(filepath.Join(dir, config.FileName), data, 0o600); err != nil {
-		return fail(exitFailure, "check config.yaml of the bundle: %v", err)
+		return fail(exitFailure, "check %s: %v", what, err)
 	}
 	if _, _, err := config.Load(dir); err != nil {
 		var broken *config.BrokenError
 		if errors.As(err, &broken) {
-			return fail(exitBadConfig, "config.yaml of the bundle: %s; nothing was changed", matcher.Sanitize(err.Error()))
+			return fail(exitBadConfig, "%s: %s; nothing was changed", what, matcher.Sanitize(err.Error()))
 		}
-		return fail(exitFailure, "config.yaml of the bundle: %s", matcher.Sanitize(err.Error()))
+		return fail(exitFailure, "%s: %s", what, matcher.Sanitize(err.Error()))
 	}
 	return nil
 }
@@ -322,21 +322,107 @@ var changeWord = map[string]string{
 	"clone": "cloned", "skip": "skipped", "fail": "failed",
 }
 
+// importConfig puts the bundle's config.yaml on this machine and reports it. A
+// target without one gets the bundle's bytes. Otherwise the two are merged with
+// existing-wins (MergeConfig): the old file is copied into the backup session
+// and the merged one is written inside the file lock, from the bytes read under
+// that lock, so a change another process made in between is not lost. A merge
+// that adds nothing touches nothing (no lock file, no backup). It reports
+// whether the file on disk changed.
+func importConfig(cfgPath string, bundled []byte, session *backup.Session, say func(string, ...any)) (bool, error) {
+	existing, err := fsutil.ReadResolved(cfgPath, config.MaxFileBytes)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		existing = nil
+	case err != nil:
+		return false, fail(exitFailure, "read %s: %s", config.FileName, matcher.Sanitize(unwrapPathError(err)))
+	}
+	if existing == nil {
+		wrote := false
+		err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
+			if old != nil {
+				return old, nil
+			}
+			wrote = true
+			return bundled, nil
+		})
+		if err != nil {
+			return false, fail(exitFailure, "write %s: %v", config.FileName, err)
+		}
+		if wrote {
+			say("config.yaml written from the bundle")
+		}
+		return wrote, nil
+	}
+
+	_, rep, err := MergeConfig(existing, bundled)
+	if err != nil {
+		return false, fail(exitBadConfig, "%s; nothing was changed", matcher.Sanitize(err.Error()))
+	}
+	wrote := false
+	if rep.Written {
+		err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
+			merged, r, err := MergeConfig(old, bundled)
+			if err != nil {
+				return nil, err
+			}
+			rep = r
+			if !r.Written {
+				return old, nil
+			}
+			if err := checkConfigBytes(merged, "merged config.yaml"); err != nil {
+				return nil, err
+			}
+			if _, err := session.Save(cfgPath, "core/config.yaml"); err != nil {
+				return nil, fail(exitFailure, "%v", err)
+			}
+			wrote = true
+			return merged, nil
+		})
+		if err != nil {
+			var ee *ExitError
+			if errors.As(err, &ee) {
+				return false, err
+			}
+			return false, fail(exitFailure, "write %s: %s", config.FileName, matcher.Sanitize(err.Error()))
+		}
+	}
+	say("config.yaml: %d added, %d unchanged, %d kept", len(rep.Added), rep.Same, len(rep.Kept))
+	for _, p := range rep.Kept {
+		say("config.yaml: kept your value of %s", matcher.Sanitize(p))
+	}
+	return wrote, nil
+}
+
 // report prints one add-on's result: a summary line, one line per change that is
 // not a plain add or unchanged (or that carries a note), then the warnings.
-// Everything an add-on said is sanitised.
-func report(say func(string, ...any), name string, res protocol.ImportResult) {
+// Everything an add-on said is sanitised. It returns the number of changes the
+// add-on reported as added.
+func report(say func(string, ...any), name string, res protocol.ImportResult) int {
 	name = matcher.Sanitize(name)
-	var added, same int
+	var added, same, kept, skipped, failed int
 	for _, ch := range res.Changes {
 		switch ch.Action {
 		case "add":
 			added++
 		case "same":
 			same++
+		case "keep":
+			kept++
+		case "skip":
+			skipped++
+		case "fail":
+			failed++
 		}
 	}
-	say("%s: %d added, %d unchanged", name, added, same)
+	summary := fmt.Sprintf("%s: %d added, %d unchanged, %d kept", name, added, same, kept)
+	if skipped > 0 {
+		summary += fmt.Sprintf(", %d skipped", skipped)
+	}
+	if failed > 0 {
+		summary += fmt.Sprintf(", %d failed", failed)
+	}
+	say("%s", summary)
 	for _, ch := range res.Changes {
 		plain := ch.Action == "add" || ch.Action == "same"
 		if plain && ch.Note == "" {
@@ -355,6 +441,7 @@ func report(say func(string, ...any), name string, res protocol.ImportResult) {
 	for _, w := range res.Warnings {
 		say("%s: %s", name, matcher.Sanitize(w))
 	}
+	return added
 }
 
 // collapseHome writes a path under home as ~/..., for output.

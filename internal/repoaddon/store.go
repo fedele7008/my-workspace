@@ -463,6 +463,142 @@ func (s *Store) Add(ps []Profile, o AddOptions) ([]Profile, error) {
 	return added, nil
 }
 
+// MergeOptions tunes Store.Merge.
+type MergeOptions struct {
+	// DryRun classifies the profiles and writes nothing; Backup is not called.
+	DryRun bool
+	// Backup runs inside the file lock, before the write, and only when something
+	// will be written. Its error aborts the write.
+	Backup func() error
+}
+
+// KeptProfile is a bundle profile whose path is registered here with other
+// field values: the registered entry stays as it is. Fields names the
+// differing keys, in repo.yaml order.
+type KeptProfile struct {
+	Profile Profile
+	Fields  []string
+}
+
+// SkippedProfile is a bundle profile that was not usable (it fails the checks
+// every profile passes before it is stored); Reason is the error text.
+type SkippedProfile struct {
+	Profile Profile
+	Reason  string
+}
+
+// AliasLoss says which alias an AliasDropped profile gave up and who holds it.
+type AliasLoss struct{ Alias, UsedBy string }
+
+// MergeResult classifies the bundle's profiles. A profile is in exactly one of
+// Added, Same, Kept, AliasDropped and Skipped. AliasDropped holds the copies that
+// were added without their alias, and AliasLost the same number of entries in the
+// same order, naming the alias and the directory name of the entry that has it.
+type MergeResult struct {
+	Added, Same  []Profile
+	Kept         []KeptProfile
+	AliasDropped []Profile
+	AliasLost    []AliasLoss
+	Skipped      []SkippedProfile
+}
+
+// Merge applies bundle profiles to repo.yaml with existing-wins (D-13), in one
+// locked write. A profile that fails validateProfile is Skipped. One whose path
+// is already registered is Same when every field is equal (parent compared after
+// "~/" is expanded) and Kept, naming the differing fields, otherwise; the
+// registered entry is never changed. One whose path is new is Added, or, when its
+// alias is taken by another entry (registered or added earlier in this call),
+// added without the alias and listed in AliasDropped: losing a nickname is better
+// than losing a registration. Nothing to append means no write and no Backup;
+// otherwise Backup runs before the write, and with DryRun neither happens.
+func (s *Store) Merge(ps []Profile, o MergeOptions) (MergeResult, error) {
+	var res MergeResult
+	err := s.edit(func(st *state, es []entry) (bool, error) {
+		res = MergeResult{}
+		byID := map[string]Profile{}
+		aliases := map[string]Profile{}
+		for _, e := range es {
+			if !e.ok {
+				continue
+			}
+			byID[s.identity(e.p)] = e.p
+			if e.p.Alias != "" {
+				aliases[e.p.Alias] = e.p
+			}
+		}
+		var fresh []Profile
+		for _, p := range ps {
+			if err := validateProfile(p, s.Home); err != nil {
+				res.Skipped = append(res.Skipped, SkippedProfile{Profile: p, Reason: matcher.Sanitize(err.Error())})
+				continue
+			}
+			id := s.identity(p)
+			if cur, ok := byID[id]; ok {
+				if fields := s.differing(cur, p); len(fields) > 0 {
+					res.Kept = append(res.Kept, KeptProfile{Profile: p, Fields: fields})
+				} else {
+					res.Same = append(res.Same, p)
+				}
+				continue
+			}
+			add := p
+			if holder, taken := aliases[p.Alias]; p.Alias != "" && taken {
+				add.Alias = ""
+				res.AliasDropped = append(res.AliasDropped, add)
+				res.AliasLost = append(res.AliasLost, AliasLoss{Alias: p.Alias, UsedBy: holder.Dir})
+			} else {
+				res.Added = append(res.Added, p)
+			}
+			byID[id] = add
+			if add.Alias != "" {
+				aliases[add.Alias] = add
+			}
+			fresh = append(fresh, add)
+		}
+		if len(fresh) == 0 || o.DryRun {
+			return false, nil
+		}
+		if o.Backup != nil {
+			if err := o.Backup(); err != nil {
+				return false, err
+			}
+		}
+		st.ensureSeq()
+		for _, p := range fresh {
+			yamlio.SeqAppend(st.seq, profileNode(p))
+		}
+		return true, nil
+	})
+	if err != nil {
+		return MergeResult{}, err
+	}
+	return res, nil
+}
+
+// differing names the fields in which two profiles of the same checkout differ,
+// in repo.yaml order. Parents are compared with "~/" expanded.
+func (s *Store) differing(a, b Profile) []string {
+	var out []string
+	for _, f := range []struct {
+		key  string
+		a, b string
+	}{
+		{"alias", a.Alias, b.Alias},
+		{"parent", ExpandHome(a.Parent, s.Home), ExpandHome(b.Parent, s.Home)},
+		{"dir", a.Dir, b.Dir},
+		{"project", a.Project, b.Project},
+		{"version", a.Version, b.Version},
+		{"remote", a.Remote, b.Remote},
+		{"ref", a.Ref, b.Ref},
+		{"ref_type", a.RefType, b.RefType},
+	} {
+		if f.a != f.b {
+			out = append(out, f.key)
+		}
+	}
+	return out
+}
+
 // findOne returns the index of the single usable entry match selects.
 func findOne(es []entry, match func(Profile) bool) (int, error) {
 	idx := -1

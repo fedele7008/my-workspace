@@ -1,9 +1,13 @@
 package shelltest
 
 import (
+	"crypto/sha256"
 	"embed"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -50,6 +54,7 @@ func TestScript(t *testing.T) {
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 			"mkremote": cmdMkremote,
 			"mkclones": cmdMkclones,
+			"treehash": cmdTreehash,
 		},
 	})
 }
@@ -92,6 +97,72 @@ func cmdMkclones(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if err := buildScanTree(ts.MkAbs(args[0]), ts.MkAbs(args[1]), env); err != nil {
 		ts.Fatalf("mkclones: %v", err)
+	}
+}
+
+// cmdTreehash implements `treehash <out> <dir>...`: it writes to <out> one line
+// per entry under each <dir> (all relative to the script's $WORK), sorted:
+// `<path> <mode octal> <sha256 of the content | dir | link -> target>`. A <dir>
+// that does not exist gives the line `<dir> absent`. Two runs that print the same
+// file prove nothing under the directories changed: no file added or removed, no
+// content or mode changed. Modification times are not part of the line. <out>
+// must live outside the hashed directories.
+func cmdTreehash(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("unsupported: ! treehash")
+	}
+	if len(args) < 2 {
+		ts.Fatalf("usage: treehash <out> <dir>...")
+	}
+	work := ts.MkAbs(".")
+	var lines []string
+	for _, dir := range args[1:] {
+		root := ts.MkAbs(dir)
+		if _, err := os.Lstat(root); err != nil {
+			lines = append(lines, dir+" absent")
+			continue
+		}
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(work, path)
+			if err != nil {
+				return err
+			}
+			var what string
+			switch {
+			case info.Mode()&os.ModeSymlink != 0:
+				target, err := os.Readlink(path)
+				if err != nil {
+					return err
+				}
+				what = "link -> " + target
+			case info.IsDir():
+				what = "dir"
+			case info.Mode().IsRegular():
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				what = fmt.Sprintf("%x", sha256.Sum256(data))
+			default:
+				what = "other"
+			}
+			lines = append(lines, fmt.Sprintf("%s %o %s", rel, info.Mode().Perm(), what))
+			return nil
+		})
+		if err != nil {
+			ts.Fatalf("treehash: %v", err)
+		}
+	}
+	sort.Strings(lines)
+	if err := os.WriteFile(ts.MkAbs(args[0]), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		ts.Fatalf("treehash: %v", err)
 	}
 }
 

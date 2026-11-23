@@ -1,0 +1,90 @@
+# MIG-04, SC3, D-13 (as amended 2026-11-22): the same import run a second time
+# changes nothing. A tree hash (relative path, mode, sha256 of the content) of
+# the whole of home B, which holds HOME and the XDG config, state and cache dirs,
+# is identical before and after, the summary says `nothing to change`, and no
+# second backups folder appears. B holds a checkout directory for every profile
+# in the bundle and in its own repo.yaml, so nothing is left undone after the
+# first import (repos that are still missing are offered again by a later plan).
+#
+# Prohibition covered here (D-13): already-imported data is never touched again,
+# not even to rewrite it with the same bytes or to take a new backup.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+mkdir xdg/config/my-workspace
+mkdir home/work/prod-7.2/.git
+mkdir home/work/web/.git
+cp cfg/a-config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export $WORK/a.mwbundle
+
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+mkdir b/work/prod-7.2/.git
+mkdir b/work/web/.git
+mkdir b/work/other/.git
+cp cfg/b-config.yaml b/.config/my-workspace/config.yaml
+cp cfg/b-repo.yaml b/.config/my-workspace/repo.yaml
+
+# First import: it changes things and makes one backups folder.
+exec my-workspace import $WORK/a.mwbundle
+stderr 'import: config\.yaml: 1 added'
+stderr 'import: repo: 1 added'
+stderr 'import: backups in '
+! stderr 'nothing to change'
+treehash h1 b
+
+# Second import: nothing to change, nothing on disk differs.
+exec my-workspace import $WORK/a.mwbundle
+stderr 'import: nothing to change'
+! stderr 'import: backups in '
+! stderr ' 1 added'
+treehash h2 b
+cmp h1 h2
+
+-- cfg/a-config.yaml --
+schema: 1
+core:
+  addon_timeout: 3s
+addons:
+  repo:
+    enabled: true
+    settings:
+      dir_template: "{project}_{version}"
+-- cfg/a-repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    ref: release/7.2
+  - alias: w
+    parent: ~/work
+    dir: web
+    project: web
+    ref: main
+-- cfg/b-config.yaml --
+# my head comment
+schema: 1
+core:
+  addon_timeout: 5s
+addons:
+  repo:
+    enabled: true
+-- cfg/b-repo.yaml --
+schema: 1
+profiles:
+  - alias: w
+    parent: ~/work
+    dir: web
+    project: web
+    ref: develop
+  - alias: p72
+    parent: ~/work
+    dir: other
+    project: other

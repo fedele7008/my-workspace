@@ -10,18 +10,20 @@ import (
 	"my-workspace/pkg/protocol"
 )
 
-// Import is the add-on's `__import` handler: it registers the bundle's profiles
-// in this machine's repo.yaml. A profile whose checkout path is already
-// registered is reported as unchanged; the others are added. Before repo.yaml is
+// Import is the add-on's `__import` handler: it merges the bundle's profiles
+// into this machine's repo.yaml with existing-wins (Store.Merge, D-13). A profile
+// whose checkout path is already registered is unchanged when it is equal and
+// kept as the user has it when it differs (the differing fields are named); a new
+// path is added, without its alias when another profile has that alias; one that
+// fails the profile checks is skipped with the reason. Before repo.yaml is
 // changed it is copied into the backup folder the core handed over, so a profile
-// list that was already there can be put back by hand. An import that adds
+// list that was already there can be put back by hand (D-16). An import that adds
 // nothing touches nothing and makes no backup.
 //
 // Paths travel as the bundle holds them: `~/work` resolves against this
 // machine's home, so profiles keep working under another $HOME. A parent that is
 // an absolute path outside this home is kept as written and warned about. A
-// profile whose alias another registered profile already uses fails the import
-// (the merge rules are a later plan's).
+// profile is never lost to an alias clash.
 func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportResult, error) {
 	res := protocol.ImportResult{Schema: 1, Changes: []protocol.Change{}}
 	var data []byte
@@ -56,50 +58,53 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	}
 
 	store := &Store{Path: ctx.AddonConfig, Home: home}
-	current, _, err := store.Load()
+	merged, err := store.Merge(bundled, MergeOptions{
+		DryRun: req.DryRun,
+		Backup: func() error {
+			resolved, err := fsutil.ResolveForWrite(store.Path)
+			if err != nil {
+				return err
+			}
+			backedUp, err := addonsdk.BackupFile(req.BackupDir, resolved, "repo.yaml")
+			if err != nil {
+				return err
+			}
+			if backedUp {
+				res.BackedUp = append(res.BackedUp, "repo.yaml")
+			}
+			return nil
+		},
+	})
 	if err != nil {
 		return res, err
 	}
-	registered := make(map[string]bool, len(current))
-	for _, p := range current {
-		registered[store.identity(p)] = true
-	}
-	var fresh []Profile
-	for _, p := range bundled {
+
+	// One change per checkout, in the bundle's order: a path listed twice in the
+	// bundle is reported once, by the first listing.
+	byID := map[string]protocol.Change{}
+	put := func(p Profile, ch protocol.Change) {
 		id := store.identity(p)
-		if registered[id] {
-			continue
-		}
-		registered[id] = true // a path listed twice in the bundle is added once
-		fresh = append(fresh, p)
-	}
-
-	added := map[string]bool{}
-	if len(fresh) > 0 && !req.DryRun {
-		resolved, err := fsutil.ResolveForWrite(store.Path)
-		if err != nil {
-			return res, err
-		}
-		backedUp, err := addonsdk.BackupFile(req.BackupDir, resolved, "repo.yaml")
-		if err != nil {
-			return res, err
-		}
-		if backedUp {
-			res.BackedUp = append(res.BackedUp, "repo.yaml")
-		}
-		done, err := store.Add(fresh, AddOptions{SkipRegistered: true})
-		if err != nil {
-			return res, err
-		}
-		for _, p := range done {
-			added[store.identity(p)] = true
-		}
-	} else if req.DryRun {
-		for _, p := range fresh {
-			added[store.identity(p)] = true
+		if _, dup := byID[id]; !dup {
+			ch.Kind, ch.Subject = "profile", p.Name()
+			byID[id] = ch
 		}
 	}
-
+	for _, p := range merged.Added {
+		put(p, protocol.Change{Action: "add"})
+	}
+	for i, p := range merged.AliasDropped {
+		lost := merged.AliasLost[i]
+		put(p, protocol.Change{Action: "add", Note: "alias " + lost.Alias + " is used by " + lost.UsedBy + "; added without an alias"})
+	}
+	for _, p := range merged.Same {
+		put(p, protocol.Change{Action: "same"})
+	}
+	for _, k := range merged.Kept {
+		put(k.Profile, protocol.Change{Action: "keep", Note: "kept your profile; differs in " + strings.Join(k.Fields, ", ")})
+	}
+	for _, sk := range merged.Skipped {
+		put(sk.Profile, protocol.Change{Action: "skip", Note: sk.Reason})
+	}
 	seen := map[string]bool{}
 	for _, p := range bundled {
 		id := store.identity(p)
@@ -107,11 +112,9 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 			continue
 		}
 		seen[id] = true
-		action := "same"
-		if added[id] {
-			action = "add"
+		if ch, ok := byID[id]; ok {
+			res.Changes = append(res.Changes, ch)
 		}
-		res.Changes = append(res.Changes, protocol.Change{Action: action, Kind: "profile", Subject: p.Name()})
 	}
 	return res, nil
 }

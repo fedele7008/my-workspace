@@ -250,14 +250,19 @@ func TestRepoImport(t *testing.T) {
 		}
 	})
 
-	t.Run("alias-collision-is-an-error", func(t *testing.T) {
-		s, file := newStore(t, "schema: 1\nprofiles:\n  - alias: p72\n    parent: ~/work\n    dir: somewhere-else\n")
-		before := fileText(t, file)
-		if _, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile)); err == nil {
-			t.Fatalf("an alias used by another profile was imported")
+	t.Run("alias-collision-adds-without-the-alias", func(t *testing.T) {
+		s, file := newStore(t, "schema: 1\nprofiles:\n  - alias: p72\n    parent: ~/work\n    dir: somewhere-else\n    project: other\n")
+		res, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile))
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got := fileText(t, file); got != before {
-			t.Errorf("repo.yaml changed:\n%s", got)
+		if len(res.Changes) != 1 || res.Changes[0].Action != "add" ||
+			res.Changes[0].Note != "alias p72 is used by somewhere-else; added without an alias" {
+			t.Errorf("changes = %+v, want one add noting the lost alias", res.Changes)
+		}
+		got := fileText(t, file)
+		if strings.Count(got, "alias: p72") != 1 || !strings.Contains(got, "somewhere-else") {
+			t.Errorf("repo.yaml:\n%s\nwant the registered profile to keep p72 and the new one to have no alias", got)
 		}
 	})
 

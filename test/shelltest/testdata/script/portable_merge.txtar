@@ -1,0 +1,101 @@
+# MIG-04, D-13, D-16: `my-workspace import` onto a machine that already has its
+# own config.yaml and repo profiles merges with existing-wins, backs up the files
+# it changes, and names what it kept by key path or profile only.
+#
+# Prohibition covered here (D-13): nothing the target machine already has is
+# overwritten, reordered or removed. B's addon_timeout stays 5s although the
+# bundle says 3s, B's `web` profile keeps its own ref, B's comment survives, and
+# the bundle's alias p72 does not take the alias away from B's `other` profile.
+# (D-16: the backups folder is created and never emptied; the unit tests read its
+# content.)
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the workspace that is exported.
+mkdir xdg/config/my-workspace
+mkdir home/work/prod-7.2/.git
+mkdir home/work/web/.git
+cp cfg/a-config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export $WORK/a.mwbundle
+
+# Home B: its own config, its own profiles, and nothing of A's.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+mkdir b/work/web/.git
+mkdir b/work/other/.git
+cp cfg/b-config.yaml b/.config/my-workspace/config.yaml
+cp cfg/b-repo.yaml b/.config/my-workspace/repo.yaml
+! exists b/.local/state/my-workspace/backups
+
+exec my-workspace import $WORK/a.mwbundle
+stderr 'import: config\.yaml: 1 added, [0-9]+ unchanged, 1 kept'
+stderr 'import: config\.yaml: kept your value of core\.addon_timeout'
+! stderr '3s'
+stderr 'import: repo: 1 added, 0 unchanged, 1 kept'
+stderr 'import: repo: prod-7\.2: added: alias p72 is used by other; added without an alias'
+stderr 'import: repo: w: kept: kept your profile; differs in ref'
+stderr 'import: backups in '
+! stderr 'nothing to change'
+
+# B's config keeps its comment and its own value, and gains the bundle's section.
+grep '^# my head comment' b/.config/my-workspace/config.yaml
+grep 'addon_timeout: 5s' b/.config/my-workspace/config.yaml
+! grep 'addon_timeout: 3s' b/.config/my-workspace/config.yaml
+grep 'dir_template' b/.config/my-workspace/config.yaml
+
+# B's profiles: web keeps its ref, other keeps its alias, p72 is there without one.
+grep 'ref: develop' b/.config/my-workspace/repo.yaml
+! grep 'ref: main' b/.config/my-workspace/repo.yaml
+grep -count=1 'alias: p72' b/.config/my-workspace/repo.yaml
+grep 'dir: prod-7.2' b/.config/my-workspace/repo.yaml
+
+# The old files went to a backups folder before they were changed.
+exists b/.local/state/my-workspace/backups
+
+-- cfg/a-config.yaml --
+schema: 1
+core:
+  addon_timeout: 3s
+addons:
+  repo:
+    enabled: true
+    settings:
+      dir_template: "{project}_{version}"
+-- cfg/a-repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    ref: release/7.2
+  - alias: w
+    parent: ~/work
+    dir: web
+    project: web
+    ref: main
+-- cfg/b-config.yaml --
+# my head comment
+schema: 1
+core:
+  addon_timeout: 5s
+addons:
+  repo:
+    enabled: true
+-- cfg/b-repo.yaml --
+schema: 1
+profiles:
+  - alias: w
+    parent: ~/work
+    dir: web
+    project: web
+    ref: develop
+  - alias: p72
+    parent: ~/work
+    dir: other
+    project: other

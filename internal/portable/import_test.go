@@ -57,6 +57,25 @@ func (h *importHome) install(t *testing.T, name string) {
 
 func (h *importHome) path(rel string) string { return filepath.Join(h.dir, rel) }
 
+func (h *importHome) write(t *testing.T, rel, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(h.path(rel)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.path(rel), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *importHome) read(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(h.path(rel))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(b)
+}
+
 func (h *importHome) exists(rel string) bool {
 	_, err := os.Lstat(h.path(rel))
 	return err == nil
@@ -240,7 +259,7 @@ func TestImportReport(t *testing.T) {
 	for _, want := range []string{
 		"import: config.yaml written from the bundle\n",
 		"import: a: failed: exit status 1\n",
-		"import: b: 2 added, 1 unchanged\n",
+		"import: b: 2 added, 1 unchanged, 1 kept, 1 skipped, 1 failed\n",
 		"import: b: p2: added: a note\n",
 		"import: b: p4: kept\n",
 		"import: b: p5: cloned: from remote\n",
@@ -294,38 +313,82 @@ func TestImportInterrupted(t *testing.T) {
 	}
 }
 
-// TestImportKeepsExistingConfig (D-13 tracer part): a config.yaml already on the
-// target is left byte-identical and reported as kept, and it decides which
-// add-ons run.
+// TestImportKeepsExistingConfig (D-13): a config.yaml already on the target wins.
+// A key it does not have is added after a backup (its comment stays); a key it
+// has with another value stays as the user wrote it and is reported by key path
+// only; and the merged file decides which add-ons run.
 func TestImportKeepsExistingConfig(t *testing.T) {
-	h := newImportHome(t)
-	h.install(t, "a")
-	const mine = "# mine\nschema: 1\n"
-	if err := os.MkdirAll(h.path(".config/my-workspace"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(h.path(".config/my-workspace/config.yaml"), []byte(mine), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	path := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n", "a")
-	var stderr bytes.Buffer
-	var ran []string
-	if _, err := Import(ImportOptions{
-		Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
-		Run: fakeRun(t, h, nil, nil, &ran),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(h.path(".config/my-workspace/config.yaml"))
-	if err != nil || string(got) != mine {
-		t.Errorf("config.yaml = %q (%v), want it untouched", got, err)
-	}
-	if !strings.Contains(stderr.String(), "import: config.yaml kept (exists)") {
-		t.Errorf("report lacks the kept line:\n%s", stderr.String())
-	}
-	if len(ran) != 0 || !strings.Contains(stderr.String(), "add-on a: not enabled in config.yaml") {
-		t.Errorf("ran %v; the target's config does not enable a, so it must be skipped:\n%s", ran, stderr.String())
-	}
+	t.Run("absent leaves are added", func(t *testing.T) {
+		h := newImportHome(t)
+		h.install(t, "a")
+		const mine = "# mine\nschema: 1\n"
+		h.write(t, ".config/my-workspace/config.yaml", mine)
+		path := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n", "a")
+		var stderr bytes.Buffer
+		var ran []string
+		if _, err := Import(ImportOptions{
+			Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+			Run: fakeRun(t, h, nil, map[string]string{"a": `{"schema":1,"changes":[]}`}, &ran),
+		}); err != nil {
+			t.Fatalf("Import: %v\n%s", err, stderr.String())
+		}
+		got := h.read(t, ".config/my-workspace/config.yaml")
+		if !strings.HasPrefix(got, "# mine\nschema: 1\n") || !strings.Contains(got, "addons:") || !strings.Contains(got, "enabled: true") {
+			t.Errorf("config.yaml = %q, want the user's comment and line kept and the add-on added", got)
+		}
+		if saved := h.read(t, ".local/state/my-workspace/backups/20261122T100000Z/core/config.yaml"); saved != mine {
+			t.Errorf("backup of config.yaml = %q, want the old file %q", saved, mine)
+		}
+		out := stderr.String()
+		if !strings.Contains(out, "import: config.yaml: 1 added, 1 unchanged, 0 kept\n") {
+			t.Errorf("report lacks the config summary:\n%s", out)
+		}
+		if strings.Join(ran, ",") != "a" {
+			t.Errorf("ran %v, want a (the merged config enables it)", ran)
+		}
+	})
+
+	t.Run("a different value is kept and named by path", func(t *testing.T) {
+		h := newImportHome(t)
+		h.install(t, "a")
+		const mine = "# mine\nschema: 1\naddons:\n  a:\n    enabled: false\n    settings:\n      token: hunter2\n"
+		h.write(t, ".config/my-workspace/config.yaml", mine)
+		path := goodBundle(t, "schema: 1\naddons:\n  a:\n    enabled: true\n    settings:\n      token: other-secret\n", "a")
+		var stderr bytes.Buffer
+		var ran []string
+		if _, err := Import(ImportOptions{
+			Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+			Run: fakeRun(t, h, nil, nil, &ran),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.read(t, ".config/my-workspace/config.yaml"); got != mine {
+			t.Errorf("config.yaml = %q, want it untouched", got)
+		}
+		out := stderr.String()
+		for _, want := range []string{
+			"import: config.yaml: 0 added, 1 unchanged, 2 kept\n",
+			"import: config.yaml: kept your value of addons.a.enabled\n",
+			"import: config.yaml: kept your value of addons.a.settings.token\n",
+			"import: add-on a: not enabled in config.yaml",
+			"import: nothing to change\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("report lacks %q:\n%s", want, out)
+			}
+		}
+		for _, secret := range []string{"hunter2", "other-secret"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("report names a value (%q), only key paths may be printed:\n%s", secret, out)
+			}
+		}
+		if len(ran) != 0 {
+			t.Errorf("ran %v; the target's config does not enable a", ran)
+		}
+		if h.exists(".local/state/my-workspace/backups") {
+			t.Errorf("an import that changed nothing made a backups folder")
+		}
+	})
 }
 
 // TestImportRefusesNewerConfig: a bundled config.yaml this core cannot read is
