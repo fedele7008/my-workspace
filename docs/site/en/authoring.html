@@ -425,7 +425,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
-<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P and Down/Ctrl-N move, Enter or Ctrl-J chooses, and Esc or Ctrl-C cancels.</p>
+<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P/Ctrl-K move up, Down/Ctrl-N/Ctrl-J move down, Enter chooses, and Esc or Ctrl-C cancels. Ctrl-J moves down and never chooses, but an Enter the user typed before the picker appeared still chooses.</p>
 <p>Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the function waiting for it. The exit codes are 0 chosen, <strong>75</strong> no terminal, <strong>130</strong> cancelled, and 1 for an invalid request or an empty list. With no terminal, the matching items are listed as plain columns on stderr.</p>
 <h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></h2>
 <p>Users move to new machines, and your add-on's data should come along. The core's <code>export</code> and <code>import</code> commands carry a whole workspace in one encrypted <a href="glossary.html#bundle">bundle</a>. Three optional <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> let your add-on take part: <code>__export</code>, <code>__import</code> and <code>__doctor</code>.</p>
@@ -538,13 +538,14 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 </ul>
 <p>If your add-on is not installed or not enabled, or has no <code>import</code>, the core does not lose its data. It keeps it as encrypted <a href="glossary.html#pending-add-on-data">pending add-on data</a>, and <code>my-workspace import --resume</code> applies it later.</p>
 <h3 id="doctor-report-your-own-health"><a class="anchor" href="#doctor-report-your-own-health">__doctor: report your own health</a></h3>
-<p>When the user runs <code>my-workspace doctor</code>, the core runs <code>my-workspace-NAME __doctor</code> for each enabled add-on that lists <code>doctor</code>. There is no request. You answer with one JSON value on stdout, and each check is shown under your add-on's name.</p>
+<p>When the user runs <code>my-workspace doctor</code>, the core runs <code>my-workspace-NAME __doctor</code> for each enabled add-on that lists <code>doctor</code>. There is still no request on stdin. You answer with one JSON value on stdout, and each check is shown under your add-on's name.</p>
 <pre><code>{"checks": [
   {"status": "warn", "message": "notes.yaml line 4: unknown key, ignored", "fix": "edit ~/.config/my-workspace/notes.yaml"},
   {"status": "ok", "message": "1 note, all files present"}
 ]}</code></pre>
 <p>The <code>status</code> is <code>ok</code>, <code>warn</code> or <code>error</code>. For a warning or an error, give a <code>fix</code>: the command or the edit that solves it. Without one, the user sees <code>run my-workspace addons to check add-on NAME</code>, which helps less.</p>
-<p>A doctor check only looks. It must never change, clone or delete anything. If your add-on has no <code>doctor</code>, the user sees a line saying it has no checks. If your call fails or times out, the user sees <code>__doctor failed</code> with the reason.</p>
+<p>Under <code>my-workspace doctor --online</code>, the call has <code>MW_DOCTOR_ONLINE=1</code> in its environment. In the Go SDK that is <code>Context.DoctorOnline</code>. It means your add-on may use the network for its checks, for example to ask a remote. Without <code>--online</code> the variable is not set, and your checks should stay on the disk. Never prompt for a password: the user cannot answer.</p>
+<p>A doctor check only looks, online or not. It must never change, clone or delete anything. If your add-on has no <code>doctor</code>, the user sees a line saying it has no checks. If your call fails or times out, the user sees <code>__doctor failed</code> with the reason.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">The Go SDK</a></h2>
 <p>The SDK handles the verbs, the environment and the directive file for you, so your code only does the real work. These are the pieces you use most:</p>
 <div class="table-wrap">
@@ -641,7 +642,7 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <li><code>__import</code>: the request is at most 40 MiB, and the result at most 1 MiB. A result that is empty, too large or not one JSON value is an error.</li>
 <li><code>__doctor</code>: the answer is at most 64 KiB, with at most 200 checks. A message or a fix is cut at 500 characters. An unknown status counts as <code>error</code>.</li>
 </ul>
-<p>The timeouts differ. <code>__export</code> gets 30 seconds, whatever <code>core.addon_timeout</code> says, because it reads a whole add-on's state. <code>__doctor</code> follows <code>core.addon_timeout</code>. <code>__import</code> has none.</p>
+<p>The timeouts differ. <code>__export</code> gets 30 seconds, whatever <code>core.addon_timeout</code> says, because it reads a whole add-on's state. <code>__doctor</code> follows <code>core.addon_timeout</code>, and under <code>--online</code> it gets the larger of <code>core.addon_timeout</code> and 60 seconds. <code>__import</code> has none.</p>
 <p>The limits fit together. Whatever one <code>__export</code> answer may carry fits in the <code>__import</code> request built from it, and the core never writes a bundle it could not read back. <a href="dev-addon-protocol.html#limits-that-compose">Add-on protocol and SDK</a> has the full table.</p>
 <p>An <code>__export</code> that fails stops the whole export, because a bundle with a hole in it would look complete. Make your <code>__export</code> fail loudly when it cannot read your data.</p>
 <h3 id="the-environment-of-lifecycle-calls"><a class="anchor" href="#the-environment-of-lifecycle-calls">The environment of lifecycle calls</a></h3>

@@ -157,7 +157,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">8. Get your first repo</a></h2>
 <p>Before you can jump anywhere, the repo add-on needs to know your checkouts. It keeps a list, and each entry is a <a href="glossary.html#profile">profile</a>: a saved record of one checkout's directory, project and version. There are two ways to fill the list. Use either one, or both.</p>
 <h3 id="clone-a-new-repo"><a class="anchor" href="#clone-a-new-repo">Clone a new repo</a></h3>
-<p>Use this when the repository is not on your disk yet. <code>repo clone</code> takes a URL and a branch or tag. It clones, registers the checkout and moves your shell into it:</p>
+<p>Use this when the repository is not on your disk yet. <code>repo clone</code> takes a URL and, optionally, a branch or tag. It clones, registers the checkout and moves your shell into it:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
@@ -165,6 +165,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 /home/you/work/prod-7.2</code></pre>
 <figcaption>Dimmed lines are the add-on's messages on stderr. Git's own progress lines are left out.</figcaption>
 </figure>
+<p>Leave the branch or tag out and, in a terminal, a list opens with the remote's <a href="glossary.html#default-branch">default branch</a> first, so Enter takes it. In a script, with no terminal, the default branch is cloned.</p>
 <p>The checkout went into <code>~/work</code>, named after the project and version: <code>prod-7.2</code>. You can change both rules in the repo add-on's <a href="addon-repo.html#settings">settings</a>.</p>
 <h3 id="register-an-existing-clone"><a class="anchor" href="#register-an-existing-clone">Or register a clone you already have</a></h3>
 <p>Use this for a clone that is already on your disk, say in <code>~/src/tools</code>. <code>repo add</code> registers it without touching the files. It reads the project, remote and branch from git.</p>

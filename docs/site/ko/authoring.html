@@ -425,7 +425,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
-<p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려져요. 그래서 애드온의 stdout이 캡처되고 있어도 동작해요. 한 번에 최대 10줄이 보여요. 키는 정해져 있어요. 글자를 치면 필터링하고, Up/Ctrl-P와 Down/Ctrl-N으로 움직이고, Enter나 Ctrl-J로 고르고, Esc나 Ctrl-C로 취소해요.</p>
+<p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려져요. 그래서 애드온의 stdout이 캡처되고 있어도 동작해요. 한 번에 최대 10줄이 보여요. 키는 정해져 있어요. 글자를 치면 필터링하고, Up/Ctrl-P/Ctrl-K로 위로, Down/Ctrl-N/Ctrl-J로 아래로 움직이고, Enter로 고르고, Esc나 Ctrl-C로 취소해요. Ctrl-J는 아래로 움직일 뿐 고르지 않아요. 다만 피커가 뜨기 전에 사용자가 미리 눌러 둔 Enter는 그대로 고르기로 처리해요.</p>
 <p>Ctrl-Z는 무시해요. 일시 중지된 피커는 기다리고 있는 함수에 선택을 넘겨줄 수 없기 때문이에요. 종료 코드는 0 선택, <strong>75</strong> 터미널 없음, <strong>130</strong> 취소이고, 잘못된 요청이나 빈 목록이면 1이에요. 터미널이 없을 때는 맞는 항목을 stderr에 평범한 열로 나열해요.</p>
 <h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a></h2>
 <p>사용자는 새 컴퓨터로 옮겨 가고, 애드온의 데이터도 함께 따라가야 해요. 코어의 <code>export</code>와 <code>import</code> 명령은 워크스페이스 전체를 암호화된 <a href="glossary.html#bundle">번들(bundle)</a> 하나에 담아 옮겨요. 선택 사항인 <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a> 세 가지로 애드온도 여기에 참여할 수 있어요. <code>__export</code>, <code>__import</code>, <code>__doctor</code>예요.</p>
@@ -538,13 +538,14 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 </ul>
 <p>애드온이 설치돼 있지 않거나 켜져 있지 않거나 <code>import</code>가 없어도, 코어는 그 데이터를 잃지 않아요. 암호화된 <a href="glossary.html#pending-add-on-data">보류 중인 애드온 데이터(pending add-on data)</a>로 보관하고, 나중에 <code>my-workspace import --resume</code>이 적용해요.</p>
 <h3 id="doctor-report-your-own-health"><a class="anchor" href="#doctor-report-your-own-health">__doctor: 스스로 건강 보고하기</a></h3>
-<p>사용자가 <code>my-workspace doctor</code>를 실행하면, 코어는 <code>doctor</code>를 나열한 켜진 애드온마다 <code>my-workspace-NAME __doctor</code>를 실행해요. 요청은 없어요. 애드온은 stdout에 JSON 값 하나로 답하고, 점검 결과는 애드온 이름 아래에 보여 줘요.</p>
+<p>사용자가 <code>my-workspace doctor</code>를 실행하면, 코어는 <code>doctor</code>를 나열한 켜진 애드온마다 <code>my-workspace-NAME __doctor</code>를 실행해요. stdin으로 오는 요청은 여전히 없어요. 애드온은 stdout에 JSON 값 하나로 답하고, 점검 결과는 애드온 이름 아래에 보여 줘요.</p>
 <pre><code>{"checks": [
   {"status": "warn", "message": "notes.yaml line 4: unknown key, ignored", "fix": "edit ~/.config/my-workspace/notes.yaml"},
   {"status": "ok", "message": "1 note, all files present"}
 ]}</code></pre>
 <p><code>status</code>는 <code>ok</code>, <code>warn</code>, <code>error</code> 중 하나예요. 경고나 오류에는 <code>fix</code>를 넣으세요. 문제를 해결하는 명령이나 수정 방법이에요. 없으면 사용자는 <code>run my-workspace addons to check add-on NAME</code>이라는 덜 도움이 되는 안내를 봐요.</p>
-<p>doctor 점검은 살펴보기만 해요. 무엇도 바꾸거나 클론하거나 지우면 안 돼요. 애드온에 <code>doctor</code>가 없으면 사용자는 점검이 없다는 줄을 봐요. 호출이 실패하거나 시간이 초과되면 이유와 함께 <code>__doctor failed</code>가 보여요.</p>
+<p><code>my-workspace doctor --online</code>으로 실행하면 호출의 환경에 <code>MW_DOCTOR_ONLINE=1</code>이 들어 있어요. Go SDK에서는 <code>Context.DoctorOnline</code>이에요. 점검에서 네트워크를 써도 된다는 뜻이에요. 예를 들어 리모트에 물어볼 수 있어요. <code>--online</code>이 없으면 이 변수는 없으니, 점검은 디스크 안에서만 하세요. 비밀번호를 묻는 것도 안 돼요. 사용자가 답할 수 없어요.</p>
+<p>온라인이든 아니든 doctor 점검은 살펴보기만 해요. 무엇도 바꾸거나 클론하거나 지우면 안 돼요. 애드온에 <code>doctor</code>가 없으면 사용자는 점검이 없다는 줄을 봐요. 호출이 실패하거나 시간이 초과되면 이유와 함께 <code>__doctor failed</code>가 보여요.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">Go SDK</a></h2>
 <p>SDK가 동사, 환경 변수, 디렉티브 파일을 대신 처리해 주니 애드온 코드는 실제 일에만 집중하면 돼요. 가장 자주 쓰는 것들이에요.</p>
 <div class="table-wrap">
@@ -641,7 +642,7 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <li><code>__import</code>: 요청은 최대 40 MiB이고 결과는 최대 1 MiB예요. 비어 있거나, 너무 크거나, JSON 값 하나가 아닌 결과는 오류예요.</li>
 <li><code>__doctor</code>: 응답은 최대 64 KiB이고 점검은 최대 200개예요. 메시지나 해결 방법은 500자에서 잘라요. 모르는 status는 <code>error</code>로 봐요.</li>
 </ul>
-<p>시간 제한은 동사마다 달라요. <code>__export</code>는 <code>core.addon_timeout</code>과 상관없이 30초를 받아요. 애드온의 상태 전체를 읽는 일이기 때문이에요. <code>__doctor</code>는 <code>core.addon_timeout</code>을 따라요. <code>__import</code>는 제한이 없어요.</p>
+<p>시간 제한은 동사마다 달라요. <code>__export</code>는 <code>core.addon_timeout</code>과 상관없이 30초를 받아요. 애드온의 상태 전체를 읽는 일이기 때문이에요. <code>__doctor</code>는 <code>core.addon_timeout</code>을 따르고, <code>--online</code>일 때는 <code>core.addon_timeout</code>과 60초 중 더 큰 값을 받아요. <code>__import</code>는 제한이 없어요.</p>
 <p>한도는 서로 맞물려요. <code>__export</code> 응답 하나가 담을 수 있는 내용은 그것으로 만든 <code>__import</code> 요청에도 들어가고, 코어는 다시 읽지 못할 번들을 쓰지 않아요. 전체 표는 <a href="dev-addon-protocol.html#limits-that-compose">애드온 프로토콜과 SDK</a>에 있어요.</p>
 <p><code>__export</code>가 실패하면 export 전체가 멈춰요. 구멍 난 번들도 완전해 보일 수 있기 때문이에요. 데이터를 읽지 못할 때는 <code>__export</code>가 분명하게 실패하도록 만드세요.</p>
 <h3 id="the-environment-of-lifecycle-calls"><a class="anchor" href="#the-environment-of-lifecycle-calls">생명주기 호출의 환경 변수</a></h3>

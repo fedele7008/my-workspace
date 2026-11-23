@@ -86,6 +86,10 @@
 <dd>Finding a name from a few of its letters, typed in order, even when you skip the rest. For example, the text <code>prd</code> finds <code>prod-7.2</code>. See <a href="addon-repo.html#how-a-target-is-resolved">Repo add-on</a>.</dd>
 <dt id="work-root">Work root</dt>
 <dd>The directory where <code>repo clone</code> puts new checkouts and where <code>repo scan</code> looks for them. It is the <code>work_root</code> setting, and it is <code>~/work</code> unless you change it. See <a href="addon-repo.html#settings">Repo add-on</a>.</dd>
+<dt id="default-branch">Default branch</dt>
+<dd>The default branch is the branch a remote checks out when you give no branch, often <code>main</code>. <code>repo clone URL</code> without a ref uses it when there is no terminal. See <a href="addon-repo.html#repo-clone">Repo add-on</a>.</dd>
+<dt id="full-branch-clone">Full-branch clone</dt>
+<dd>A clone that fetches every branch of the remote, so you can switch branches later with git. <code>repo clone</code> makes one unless you ask for <code>--single-branch</code>, which fetches only one. See <a href="addon-repo.html#repo-clone">Repo add-on</a>.</dd>
 <dt id="bundle">Bundle</dt>
 <dd>One encrypted file, ending in <code>.mwbundle</code>, that holds your settings and the saved data of your add-ons. <code>my-workspace export</code> writes it, and <code>my-workspace import</code> reads it on another machine. Only the password opens it. See <a href="install.html#move-to-a-new-machine">Install and shell setup</a>.</dd>
 <dt id="backup-folder">Backup folder</dt>

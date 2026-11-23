@@ -157,7 +157,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">8. 첫 저장소 가져오기</a></h2>
 <p>이동하려면 먼저 repo 애드온이 체크아웃 위치를 알아야 해요. 애드온은 체크아웃 목록을 관리하고, 목록의 항목 하나하나를 <a href="glossary.html#profile">프로필(profile)</a>이라고 해요. 체크아웃 하나의 디렉터리, 프로젝트, 버전을 적어 둔 기록이에요. 목록을 채우는 방법은 두 가지이고, 하나만 써도 둘 다 써도 돼요.</p>
 <h3 id="clone-a-new-repo"><a class="anchor" href="#clone-a-new-repo">새 저장소 클론하기</a></h3>
-<p>아직 디스크에 없는 저장소라면 이 방법을 쓰세요. <code>repo clone</code>에 URL과 브랜치 또는 태그를 주면, 클론하고 체크아웃을 등록한 다음 셸을 그 안으로 옮겨 줘요.</p>
+<p>아직 디스크에 없는 저장소라면 이 방법을 쓰세요. <code>repo clone</code>에 URL을 주고, 원하면 브랜치나 태그도 주세요. 그러면 클론하고 체크아웃을 등록한 다음 셸을 그 안으로 옮겨 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
@@ -165,6 +165,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 /home/you/work/prod-7.2</code></pre>
 <figcaption>흐린 줄은 애드온이 stderr로 보낸 메시지예요. git 자체의 진행 표시 줄은 뺐어요.</figcaption>
 </figure>
+<p>브랜치나 태그를 생략하면, 터미널에서는 리모트의 <a href="glossary.html#default-branch">기본 브랜치(default branch)</a>가 맨 위에 있는 목록이 열려서 Enter만 눌러도 돼요. 터미널이 없는 스크립트에서는 기본 브랜치를 클론해요.</p>
 <p>체크아웃은 <code>~/work</code> 아래에 프로젝트와 버전을 딴 이름 <code>prod-7.2</code>로 만들어졌어요. 두 규칙 모두 repo 애드온의 <a href="addon-repo.html#settings">설정</a>에서 바꿀 수 있어요.</p>
 <h3 id="register-an-existing-clone"><a class="anchor" href="#register-an-existing-clone">이미 있는 클론 등록하기</a></h3>
 <p>이미 디스크에 클론해 둔 저장소라면 이 방법을 쓰세요. 예를 들어 <code>~/src/tools</code>에 있다고 해 볼게요. <code>repo add</code>는 파일을 건드리지 않고 등록만 해요. 프로젝트, 원격, 브랜치는 git에서 읽어 와요.</p>
