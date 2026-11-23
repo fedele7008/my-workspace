@@ -159,6 +159,10 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	if names, ok := commandNames(cfg, name, exe, core, dirs); ok {
 		contract[protocol.EnvCommandNames] = names
 	}
+	// The symbols the user chose (ui.symbols and the locale), so add-on messages
+	// look like the core's (D-24). A snapshot decoded from an older last-good
+	// file has no ui section: WithDefaults fills it.
+	contract[protocol.EnvUI] = addon.UIEnv(config.ResolveSymbols(cfg.UI.WithDefaults().Symbols, os.Getenv))
 	child.Env = childEnv(os.Environ(), contract)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Core must never end before its add-on: the shell function takes the

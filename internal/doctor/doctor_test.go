@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/rchook"
 )
@@ -171,6 +172,43 @@ func TestRenderText(t *testing.T) {
 	}
 	if strings.Contains(b.String(), "\x1b[32mbash") {
 		t.Errorf("only the mark may be coloured")
+	}
+}
+
+// TestRenderTextWith: the marks come from the set the caller resolved (D-24),
+// and with colour the SGR wraps only the mark.
+func TestRenderTextWith(t *testing.T) {
+	cs := []Check{
+		{Section: "S", Status: OK, Message: "msg"},
+		{Section: "S", Status: Warn, Message: "msg", Fix: "f"},
+		{Section: "S", Status: Error, Message: "msg", Fix: "f"},
+	}
+	ascii := MarksFrom(config.ResolveSymbols(config.SymbolsASCII, func(string) string { return "" }))
+	var b bytes.Buffer
+	RenderTextWith(&b, cs, false, ascii)
+	for _, want := range []string{"  ok msg\n", "  ! msg\n", "  x msg\n"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("ascii report lacks %q:\n%s", want, b.String())
+		}
+	}
+	if strings.ContainsAny(b.String(), "✓✗") {
+		t.Errorf("ascii report holds a unicode mark:\n%s", b.String())
+	}
+
+	b.Reset()
+	RenderTextWith(&b, cs, true, ascii)
+	for _, want := range []string{"\x1b[32mok\x1b[0m msg", "\x1b[33m!\x1b[0m msg", "\x1b[31mx\x1b[0m msg"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("coloured ascii report lacks %q:\n%q", want, b.String())
+		}
+	}
+
+	// RenderText keeps the unicode marks for existing callers.
+	var plain, with bytes.Buffer
+	RenderText(&plain, cs, false)
+	RenderTextWith(&with, cs, false, MarksFrom(config.ResolveSymbols(config.SymbolsUnicode, func(string) string { return "" })))
+	if plain.String() != with.String() {
+		t.Errorf("RenderText differs from the unicode set:\n%q\n%q", plain.String(), with.String())
 	}
 }
 

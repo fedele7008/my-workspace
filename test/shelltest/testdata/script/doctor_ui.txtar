@@ -8,6 +8,9 @@
 #   - ui.picker.max_rows: 0 is a warning naming the key path and the line (exit 1,
 #     not 3), and init keeps working with the default for that one option
 #
+# The same set reaches add-ons: `run` hands them MW_UI, and a value the user
+# exported is never passed through (T-03.2-28).
+#
 # The exact exit status is asserted through `sh -c '...; echo rc=$?'` because
 # testscript's `!` only knows non-zero.
 env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
@@ -60,6 +63,53 @@ stdout '^rc=1$'
 grep '^  ! line 4: ui\.picker\.max_rows' out-bad.txt
 grep 'fix: edit .*config\.yaml line 4' out-bad.txt
 
+# (f) MW_UI to an add-on. The fake add-on prints the MW_UI it received. Under a
+# POSIX locale and ui.symbols auto the set is ASCII; a forged MW_UI in the user's
+# environment is replaced by the core's value.
+env MW_ADDON_DIR=$WORK/addons
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df1
+chmod 755 addons/my-workspace-uisee
+cp cfg/uisee.yaml xdg/config/my-workspace/config.yaml
+env LC_ALL=C
+exec my-workspace run uisee show --
+stdout '"arrow":"->"'
+stdout '"ok":"ok"'
+env MW_UI=forged
+exec my-workspace run uisee show --
+stdout '"arrow":"->"'
+! stdout 'forged'
+env MW_UI=
+
+# ui.symbols unicode wins over the locale, for the add-on too.
+cp cfg/uisee-unicode.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run uisee show --
+stdout '"arrow":"→"'
+stdout '"error":"✗"'
+
+-- df1 --
+-- addons/my-workspace-uisee --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"uisee","version":"0.1.0","commands":[{"id":"show","default_name":"uishow"}]}'
+    ;;
+  run)
+    printf '%s\n' "$MW_UI"
+    ;;
+esac
+-- cfg/uisee.yaml --
+schema: 1
+addons:
+  uisee:
+    enabled: true
+-- cfg/uisee-unicode.yaml --
+schema: 1
+ui:
+  symbols: unicode
+addons:
+  uisee:
+    enabled: true
 -- cfg/auto.yaml --
 schema: 1
 -- cfg/ascii.yaml --

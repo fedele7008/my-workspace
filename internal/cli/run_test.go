@@ -97,13 +97,72 @@ func TestRunAndHandshakeShareProtocolEnv(t *testing.T) {
 		}
 	}
 	sort.Strings(extra)
-	if strings.Join(extra, ",") != "MW_COMMAND_ID,MW_COMMAND_NAMES,MW_DIRECTIVES" {
-		t.Errorf("run-only variables = %v, want MW_COMMAND_ID, MW_COMMAND_NAMES and MW_DIRECTIVES", extra)
+	if strings.Join(extra, ",") != "MW_COMMAND_ID,MW_COMMAND_NAMES,MW_DIRECTIVES,MW_UI" {
+		t.Errorf("run-only variables = %v, want MW_COMMAND_ID, MW_COMMAND_NAMES, MW_DIRECTIVES and MW_UI", extra)
 	}
 	// The handshake carries no names (the manifest cache is keyed by stat); run
 	// resolves them from the manifest default.
 	if want := `{"go":"probe-go"}`; run["MW_COMMAND_NAMES"] != want {
 		t.Errorf("MW_COMMAND_NAMES = %q, want %q", run["MW_COMMAND_NAMES"], want)
+	}
+}
+
+// runUIProbe runs a fake add-on that records its environment under the given
+// ui section and locale, with the user's own MW_UI set to forged, and returns
+// the MW_UI the add-on saw.
+func runUIProbe(t *testing.T, uiYAML, locale string) string {
+	t.Helper()
+	isolateEnv(t)
+	home := os.Getenv("HOME")
+	addons := os.Getenv("MW_ADDON_DIR")
+	out := filepath.Join(home, "ui.env")
+	body := "#!/bin/sh\n" +
+		"if [ \"$1\" = __manifest ]; then\n" +
+		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"probe\",\"version\":\"1\",\"commands\":[{\"id\":\"go\",\"default_name\":\"probe-go\"}]}'\n" +
+		"  exit 0\nfi\n" +
+		"/usr/bin/env > '" + out + "'\n"
+	writeExe(t, addons, "my-workspace-probe", body)
+	cfgDir := os.Getenv("MW_CONFIG_DIR")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "schema: 1\naddons:\n  probe:\n    enabled: true\n" + uiYAML
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MW_SHELL", "bash")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("LC_ALL", locale)
+	t.Setenv("LC_CTYPE", "")
+	t.Setenv("LANG", "")
+	t.Setenv(protocol.EnvUI, "forged")
+	var stdout, stderr bytes.Buffer
+	if rc := Run([]string{"run", "probe", "go", "--"}, &stdout, &stderr); rc != 0 {
+		t.Fatalf("run rc = %d, stderr = %q", rc, stderr.String())
+	}
+	return mwVars(t, out)[protocol.EnvUI]
+}
+
+// TestRunAddonUI: run hands the add-on the resolved symbols in MW_UI, from
+// ui.symbols and the locale, and replaces any value the user exported (D-24,
+// T-03.2-28).
+func TestRunAddonUI(t *testing.T) {
+	const ascii = `{"symbols":{"arrow":"->","ok":"ok","warn":"!","error":"x"}}`
+	const unicode = `{"symbols":{"arrow":"→","ok":"✓","warn":"!","error":"✗"}}`
+	for _, tc := range []struct {
+		name, ui, locale, want string
+	}{
+		{"ascii setting", "ui:\n  symbols: ascii\n", "C.UTF-8", ascii},
+		{"auto under a POSIX locale", "", "C", ascii},
+		{"auto under a UTF-8 locale", "", "en_US.UTF-8", unicode},
+		{"unicode setting under a POSIX locale", "ui:\n  symbols: unicode\n", "C", unicode},
+		{"an invalid ui value keeps the default", "ui:\n  symbols: bogus\n", "C", ascii},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runUIProbe(t, tc.ui, tc.locale); got != tc.want {
+				t.Errorf("MW_UI = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
