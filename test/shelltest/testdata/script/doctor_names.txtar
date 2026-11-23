@@ -1,0 +1,61 @@
+# D-23, A7, A8: the Names section of `my-workspace doctor`, and the login-bash
+# part of the Shell hook section (RESEARCH Pitfall 3). A function name that is
+# also an executable on PATH, an alias in the shell's rc file, a name init
+# dropped (builtin, reserved, duplicate, invalid) and a wrap target missing from
+# PATH are warnings, each with the config key that renames it; a login bash that
+# would not load ~/.bashrc is a warning with the line to add.
+#
+# Prohibition covered here (T-03-30, A7): aliases are found by reading the rc
+# file as text; no shell is started and nothing is sourced. The report says that
+# aliases defined elsewhere are not seen.
+env PATH=/opt/mw/bin:$WORK/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=$WORK/addons
+chmod 755 bin/rj
+chmod 755 addons/my-workspace-wrapper
+
+exec my-workspace hook install bash --yes
+
+# Warnings only: bash has the hook, so nothing is an error.
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'rj shadows .*/bin/rj on PATH' out.txt
+grep 'fix: rename it in config.yaml \(addons\.wrapper\.commands\.go\)' out.txt
+grep 'rj is also an alias in ~/\.bashrc line [0-9]+' out.txt
+grep 'fix: remove the alias, or rename the function in config.yaml' out.txt
+grep 'cd: .*the function is not defined' out.txt
+grep 'fix: choose another name at addons\.wrapper\.commands\.jump in config\.yaml' out.txt
+grep 'wrapper wraps mw-missing-tool, which is not on PATH' out.txt
+grep 'fix: install mw-missing-tool, or disable add-on wrapper' out.txt
+grep 'aliases checked in your rc files only' out.txt
+grep 'login bash shells read no profile file' out.txt
+grep 'fix: add to ~/\.bash_profile: \[ -f ~/\.bashrc \] && \. ~/\.bashrc' out.txt
+
+# A profile file that loads .bashrc silences the login warning.
+cp cfg/bash_profile home/.bash_profile
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+! grep 'login bash shells' out.txt
+grep 'rj shadows' out.txt
+
+-- bin/rj --
+#!/bin/sh
+echo rj
+-- addons/my-workspace-wrapper --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"wrapper","version":"0.1.0","commands":[{"id":"go","default_name":"rj"},{"id":"jump","default_name":"jj"}],"wraps":[{"command":"mw-missing-tool"}]}'
+    ;;
+esac
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  wrapper:
+    enabled: true
+    commands:
+      jump: cd
+-- home/.bashrc --
+# my rc
+alias rj='echo hi'
+-- cfg/bash_profile --
+[ -f ~/.bashrc ] && . ~/.bashrc

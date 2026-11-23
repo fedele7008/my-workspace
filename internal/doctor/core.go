@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/rchook"
 )
@@ -97,9 +99,46 @@ func shellHookSection(env Env, st *State) []Check {
 		}
 	}
 	for _, sh := range hooked {
+		if sh == dialect.Bash {
+			out = append(out, loginBash(env)...)
+		}
+	}
+	for _, sh := range hooked {
 		out = append(out, initFreshness(env, st, sh))
 	}
 	return out
+}
+
+// loginBash checks that a login bash would load ~/.bashrc (Pitfall 3): a login
+// shell reads the first of ~/.bash_profile, ~/.bash_login and ~/.profile and
+// never ~/.bashrc by itself, so that file must mention .bashrc. Static reading
+// only; doctor never edits a profile file.
+func loginBash(env Env) []Check {
+	home := env.Getenv("HOME")
+	var profile string
+	for _, n := range []string{".bash_profile", ".bash_login", ".profile"} {
+		p := filepath.Join(home, n)
+		if _, err := os.Stat(p); err == nil {
+			profile = p
+			break
+		}
+	}
+	if profile != "" {
+		data, err := fsutil.ReadResolved(profile, maxRCRead)
+		if err != nil || strings.Contains(string(data), ".bashrc") {
+			return nil // loads it, or cannot be read: nothing to say
+		}
+	}
+	read, target := "no profile file", "~/.bash_profile"
+	if profile != "" {
+		read = tilde(profile, home)
+		target = read
+	}
+	return []Check{{
+		ID: "hook.login-bash", Status: Warn,
+		Message: fmt.Sprintf("login bash shells read %s and will not load ~/.bashrc", read),
+		Fix:     fmt.Sprintf("add to %s: [ -f ~/.bashrc ] && . ~/.bashrc", target),
+	}}
 }
 
 // initFreshness compares the init a new shell would run now with the snapshot
