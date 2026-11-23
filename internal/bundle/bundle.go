@@ -368,6 +368,26 @@ const streamBound = MaxTotalBytes + MaxEntries*(2048+512) + 4096
 // so nothing is trusted that was not authenticated and listed in the manifest. A
 // file whose bytes differ from the manifest is returned in Contents.Bad.
 func Read(r io.Reader, password string) (*Contents, error) {
+	c, err := read(r, password)
+	if err != nil && errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrDamaged) {
+		// A bundle past the caps cannot be read, which is what ErrDamaged says to a
+		// caller that does not care why; ErrTooLarge stays matchable for the one
+		// that does.
+		return nil, &both{err: err, also: ErrDamaged}
+	}
+	return c, err
+}
+
+// both is an error that matches a second sentinel as well as the one it wraps.
+type both struct {
+	err  error
+	also error
+}
+
+func (e *both) Error() string   { return e.err.Error() }
+func (e *both) Unwrap() []error { return []error{e.err, e.also} }
+
+func read(r io.Reader, password string) (*Contents, error) {
 	id, err := age.NewScryptIdentity(password)
 	if err != nil {
 		return nil, ErrWrongPassword
@@ -381,6 +401,11 @@ func Read(r io.Reader, password string) (*Contents, error) {
 		var nm *age.NoIdentityMatchError
 		if errors.As(err, &nm) {
 			return nil, ErrWrongPassword
+		}
+		// age compares the header's work factor with the maximum before it derives
+		// any key, so refusing here costs nothing (T-03-12).
+		if strings.Contains(err.Error(), "work factor") {
+			return nil, detailed(ErrDamaged, "bundle asks for a key-derivation cost above the limit; refused")
 		}
 		return nil, detailed(ErrDamaged, "cannot decrypt")
 	}

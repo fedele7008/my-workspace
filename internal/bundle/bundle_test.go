@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -86,7 +87,9 @@ func rawBundle(t *testing.T, password string, entries []rawEntry) []byte {
 			size = e.size
 		}
 		hdr := &tar.Header{Typeflag: typ, Name: e.name, Mode: 0o600, Size: size, ModTime: time.Unix(0, 0)}
-		if typ != tar.TypeReg {
+		if typ == tar.TypeXGlobalHeader {
+			hdr = &tar.Header{Typeflag: typ, PAXRecords: map[string]string{"comment": "hostile"}}
+		} else if typ != tar.TypeReg {
 			hdr.Size = 0
 			hdr.Linkname = "/etc/passwd"
 		}
@@ -450,5 +453,219 @@ func TestBundleReadCaps(t *testing.T) {
 		{name: "core/config.yaml", data: make([]byte, MaxDataFileBytes+1)}}
 	if _, err := Read(bytes.NewReader(rawBundle(t, testPassword, huge)), testPassword); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a data file over its cap: %v, want ErrTooLarge", err)
+	}
+}
+
+// hostileManifest is the manifest a hand-made bundle lists: the given files.
+func hostileManifest(t *testing.T, files ...rawEntry) rawEntry {
+	t.Helper()
+	m := sampleManifest()
+	m.Files = listing(files...)
+	return rawEntry{name: "manifest.json", data: manifestJSON(t, m)}
+}
+
+// TestBundleHostile (T-03-13): every structure Read must not accept, built by hand
+// with the correct password, is refused as damaged: the bytes are authentic and
+// still not a bundle.
+func TestBundleHostile(t *testing.T) {
+	cfg := rawEntry{name: "core/config.yaml", data: []byte("schema: 1\n")}
+	repo := rawEntry{name: "addons/repo/repo.yaml", data: []byte("x")}
+	mj := func(files ...rawEntry) rawEntry { return hostileManifest(t, files...) }
+
+	many := []rawEntry{}
+	var manyFiles []rawEntry
+	for i := 0; i < MaxEntries; i++ { // MaxEntries files plus manifest.json: one too many
+		manyFiles = append(manyFiles, rawEntry{name: fmt.Sprintf("addons/repo/f%03d", i), data: []byte("x")})
+	}
+	many = append(append(many, mj(manyFiles...)), manyFiles...)
+
+	cases := []struct {
+		name    string
+		entries []rawEntry
+	}{
+		{"symlink entry", []rawEntry{mj(), {name: "addons/repo/link", typ: tar.TypeSymlink}}},
+		{"hardlink entry", []rawEntry{mj(), {name: "addons/repo/link", typ: tar.TypeLink}}},
+		{"directory entry", []rawEntry{mj(), {name: "addons/repo/dir", typ: tar.TypeDir}}},
+		{"pax global header", []rawEntry{mj(), {name: "pax_global_header", typ: tar.TypeXGlobalHeader}}},
+		{"parent component", []rawEntry{mj(), {name: "../x", data: []byte("x")}}},
+		{"parent component inside", []rawEntry{mj(), {name: "addons/repo/../x", data: []byte("x")}}},
+		{"dot component", []rawEntry{mj(), {name: "addons/repo/./x", data: []byte("x")}}},
+		{"upper-case add-on name", []rawEntry{mj(), {name: "addons/REPO/x", data: []byte("x")}}},
+		{"unknown top-level directory", []rawEntry{mj(), {name: "etc/passwd", data: []byte("x")}}},
+		{"absolute name", []rawEntry{mj(), {name: "/etc/passwd", data: []byte("x")}}},
+		{"backslash in a name", []rawEntry{mj(), {name: `addons/repo/a\b`, data: []byte("x")}}},
+		{"double slash", []rawEntry{mj(), {name: "addons/repo//x", data: []byte("x")}}},
+		{"unknown program name", []rawEntry{mj(), {name: "bin/sh", data: []byte("x")}}},
+		{"duplicate entry", []rawEntry{mj(cfg), cfg, cfg}},
+		{"manifest twice", []rawEntry{mj(cfg), mj(cfg), cfg}},
+		{"manifest second", []rawEntry{cfg, mj(cfg)}},
+		{"entry not listed in the manifest", []rawEntry{mj(cfg), cfg, repo}},
+		{"listed file missing", []rawEntry{mj(cfg, repo), cfg}},
+		{"manifest lists a traversal", []rawEntry{{name: "manifest.json", data: manifestJSON(t, func() Manifest {
+			m := sampleManifest()
+			m.Files = []File{{Path: "../x", Size: 1, SHA256: hexSum("x")}}
+			return m
+		}())}}},
+		{"manifest lists itself", []rawEntry{{name: "manifest.json", data: manifestJSON(t, func() Manifest {
+			m := sampleManifest()
+			m.Files = []File{{Path: "manifest.json", Size: 1, SHA256: hexSum("x")}}
+			return m
+		}())}}},
+		{"257 entries", many},
+		{"one 9 MiB data file", []rawEntry{mj(), {name: "addons/repo/big", data: make([]byte, 9<<20)}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Read(bytes.NewReader(rawBundle(t, testPassword, tc.entries)), testPassword)
+			if !errors.Is(err, ErrDamaged) {
+				t.Fatalf("err = %v, want ErrDamaged", err)
+			}
+			if c != nil {
+				t.Error("Read returned contents together with an error")
+			}
+			if errors.Is(err, ErrWrongPassword) {
+				t.Errorf("a damaged bundle was called a wrong password: %v", err)
+			}
+			if strings.ContainsAny(err.Error(), "\x00\x1b\n") {
+				t.Errorf("error text carries control bytes: %q", err)
+			}
+		})
+	}
+}
+
+// TestBundleErrorClasses: the two failures a user acts on differently are never
+// mixed up.
+func TestBundleErrorClasses(t *testing.T) {
+	raw := writeBytes(t, testPassword, sampleManifest(), sampleEntries())
+	_, err := Read(bytes.NewReader(raw), "another password")
+	if !errors.Is(err, ErrWrongPassword) || errors.Is(err, ErrDamaged) {
+		t.Errorf("a wrong password: %v, want ErrWrongPassword and not ErrDamaged", err)
+	}
+	_, err = Read(bytes.NewReader(raw[:len(raw)-5]), testPassword)
+	if !errors.Is(err, ErrDamaged) || errors.Is(err, ErrWrongPassword) {
+		t.Errorf("a 5-byte truncation: %v, want ErrDamaged and not ErrWrongPassword", err)
+	}
+	// A cap refusal is a refusal of a bundle that cannot be read, and still tells
+	// the caller (errors.Is) that it was a size.
+	big := []rawEntry{hostileManifest(t), {name: "addons/repo/big", data: make([]byte, MaxDataFileBytes+1)}}
+	_, err = Read(bytes.NewReader(rawBundle(t, testPassword, big)), testPassword)
+	if !errors.Is(err, ErrTooLarge) || !errors.Is(err, ErrDamaged) {
+		t.Errorf("an oversize entry: %v, want ErrTooLarge and ErrDamaged", err)
+	}
+}
+
+// ageHeaderWithWorkFactor is an age scrypt file written by hand whose stanza asks
+// for work factor logN, with a plausible body, a MAC line and junk payload: all
+// that age looks at before it runs scrypt.
+func ageHeaderWithWorkFactor(logN int) []byte {
+	enc := base64.RawStdEncoding.EncodeToString
+	var b bytes.Buffer
+	b.WriteString("age-encryption.org/v1\n")
+	fmt.Fprintf(&b, "-> scrypt %s %d\n", enc(make([]byte, 16)), logN)
+	b.WriteString(enc(make([]byte, 32)) + "\n")
+	b.WriteString("--- " + enc(make([]byte, 32)) + "\n")
+	b.Write(bytes.Repeat([]byte{0xA5}, 64))
+	return b.Bytes()
+}
+
+// TestBundleWorkFactorCap (T-03-12): a header that asks for more scrypt work than
+// MaxWorkFactor is refused before any key derivation, so opening a hostile file
+// costs nothing. Work factor 22 would take about 4 GiB of memory and many seconds.
+func TestBundleWorkFactorCap(t *testing.T) {
+	for _, logN := range []int{MaxWorkFactor + 1, 22, 40, 1 << 30} {
+		start := time.Now()
+		c, err := Read(bytes.NewReader(ageHeaderWithWorkFactor(logN)), testPassword)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("work factor %d: Read took %v, want a refusal in under 2 s", logN, took)
+		}
+		if c != nil || err == nil || errors.Is(err, ErrWrongPassword) {
+			t.Errorf("work factor %d: err = %v, want a refusal that is not ErrWrongPassword", logN, err)
+			continue
+		}
+		if !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), "key-derivation cost above the limit") {
+			t.Errorf("work factor %d: err = %q, want ErrDamaged naming the key-derivation limit", logN, err)
+		}
+	}
+	// The same header at the allowed maximum is read as far as the password: it
+	// is a wrong-password/damage verdict, not the cost refusal.
+	if _, err := Read(bytes.NewReader(ageHeaderWithWorkFactor(5)), testPassword); err == nil || strings.Contains(err.Error(), "key-derivation") {
+		t.Errorf("work factor 5: err = %v, want an ordinary failure", err)
+	}
+}
+
+// countingZeros is an endless stream of zero bytes that counts what was read.
+type countingZeros struct{ n int64 }
+
+func (z *countingZeros) Read(p []byte) (int, error) {
+	clear(p)
+	z.n += int64(len(p))
+	return len(p), nil
+}
+
+// TestBundleStreamCap: the stream limit stops a bomb at the cap, not after it:
+// Read of an endless stream consumes at most cap+1 bytes.
+func TestBundleStreamCap(t *testing.T) {
+	src := &countingZeros{}
+	c := &capped{r: src, left: 1000}
+	_, err := io.ReadAll(c)
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+	if src.n > 1000+1 {
+		t.Errorf("the capped reader consumed %d bytes of the source, want at most cap+1 = 1001", src.n)
+	}
+	// A stream of exactly the cap ends cleanly.
+	data, err := io.ReadAll(&capped{r: io.LimitReader(&countingZeros{}, 1000), left: 1000})
+	if err != nil || len(data) != 1000 {
+		t.Errorf("a stream of exactly the cap: %d bytes, err %v", len(data), err)
+	}
+}
+
+// TestBundleDecompressionBomb: a valid small bundle followed by a gzip stream that
+// inflates far past the total cap is refused, with bounded memory and time.
+func TestBundleDecompressionBomb(t *testing.T) {
+	if testing.Short() {
+		t.Skip("inflates half a gigabyte of zeros")
+	}
+	var buf bytes.Buffer
+	rec, err := age.NewScryptRecipient(testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SetWorkFactor(WorkFactor)
+	enc, err := age.Encrypt(&buf, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, _ := gzip.NewWriterLevel(enc, gzip.BestSpeed)
+	tw := tar.NewWriter(gz)
+	cfg := rawEntry{name: "core/config.yaml", data: []byte("schema: 1\n")}
+	for _, e := range []rawEntry{hostileManifest(t, cfg), cfg} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: e.name, Mode: 0o600, Size: int64(len(e.data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Past the tar end blocks: more zeros than a valid bundle can ever inflate to.
+	if _, err := io.CopyN(gz, &countingZeros{}, streamBound+(64<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() > 16<<20 {
+		t.Fatalf("the bomb is %d bytes on the wire; the test means a small file that inflates", buf.Len())
+	}
+	_, err = Read(bytes.NewReader(buf.Bytes()), testPassword)
+	if !errors.Is(err, ErrTooLarge) || !errors.Is(err, ErrDamaged) {
+		t.Errorf("a decompression bomb: %v, want ErrTooLarge and ErrDamaged", err)
 	}
 }
