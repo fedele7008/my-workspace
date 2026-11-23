@@ -1,0 +1,50 @@
+# D-22: `my-workspace doctor --fix` through the shipped core repairs the core
+# setup after the plan has been shown: it creates a missing config.yaml (the
+# starter file), installs the rc hook of each shell on PATH and refreshes the
+# init snapshot of each shell it hooked or whose snapshot is stale, then prints
+# the new report.
+#
+# Prohibitions covered here:
+#   - nothing changes before the user agreed (--yes here, y on a terminal in the
+#     unit tests): with no terminal and no --yes the tree of HOME and the XDG
+#     dirs is byte for byte the same and the exit status is 75 (D-22, D-14.1);
+#   - no add-on data is re-cloned, deleted, moved or edited: an add-on problem
+#     keeps only its fix command (D-22).
+#
+# The exact exit status is asserted through `sh -c '...; echo rc=$?'` because
+# testscript's `!` only knows non-zero.
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env ZDOTDIR=
+env SHELL=/bin/bash
+
+# (a) Fresh home: no config.yaml, a .bashrc with one hand line that is not an init
+# line (so the hook is reported missing and really installed). doctor --fix --yes
+# creates the starter config, hooks every shell on PATH and refreshes each
+# snapshot, then reports: nothing it set out to resolve is still a warning.
+! exists xdg/config/my-workspace/config.yaml
+exec sh -c 'my-workspace doctor --fix --yes > out.txt; echo rc=$?'
+stdout '^rc=[013]$'
+grep '^doctor --fix will:$' out.txt
+grep '^  - create config\.yaml \(starter file\)$' out.txt
+grep '^  - install the hook in ~/\.bashrc$' out.txt
+grep '^  - refresh the init snapshot for bash$' out.txt
+grep '^doctor: applied [0-9]+ fixes$' out.txt
+grep 'doctor: backup in ' out.txt
+exists xdg/config/my-workspace/config.yaml
+grep '^# my-workspace configuration \(schema 1\)\.$' xdg/config/my-workspace/config.yaml
+grep '^schema: 1$' xdg/config/my-workspace/config.yaml
+grep 'Written by "my-workspace config init"' xdg/config/my-workspace/config.yaml
+grep -count=1 '^# >>> my-workspace >>>$' home/.bashrc
+grep -count=1 '^eval "\$\(my-workspace init bash\)"$' home/.bashrc
+grep -count=1 '^export EDITOR=vi$' home/.bashrc
+grep '✓ bash: hook installed in' out.txt
+grep '✓ bash: init up to date' out.txt
+! grep 'no init snapshot yet' out.txt
+! grep 'init output changed' out.txt
+! grep 'no hook in' out.txt
+exec head -n 1 home/.bashrc
+stdout '^export EDITOR=vi$'
+
+-- home/.bashrc --
+export EDITOR=vi

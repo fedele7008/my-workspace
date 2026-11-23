@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -45,24 +44,13 @@ func newConfigInitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := os.MkdirAll(dirs.Config, 0o700); err != nil {
-				return fmt.Errorf("create config dir: %w", err)
-			}
-			path := filepath.Join(dirs.Config, config.FileName)
-			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			path, err := config.WriteStarter(dirs.Config)
 			if err != nil {
 				if errors.Is(err, os.ErrExist) {
 					fmt.Fprintf(cmd.ErrOrStderr(), "my-workspace: %s already exists; not overwritten\n", path)
 					return &exitError{code: 1, msg: "config.yaml already exists"}
 				}
-				return fmt.Errorf("create %s: %w", path, err)
-			}
-			_, werr := f.WriteString(config.StarterYAML)
-			if cerr := f.Close(); werr == nil {
-				werr = cerr
-			}
-			if werr != nil {
-				return fmt.Errorf("write %s: %w", path, werr)
+				return err
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), path)
 			return err

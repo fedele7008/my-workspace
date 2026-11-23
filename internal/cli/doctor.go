@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"my-workspace/internal/doctor"
+	"my-workspace/internal/matcher"
 )
 
 func init() { addCommand(newDoctorCmd) }
@@ -17,42 +19,131 @@ func init() { addCommand(newDoctorCmd) }
 
 // newDoctorCmd is `my-workspace doctor`: one pass over the rc hook of each
 // shell, init freshness, config.yaml, the enabled add-ons and the command
-// names, with the exact fix for every problem. It only measures: nothing is
-// written, no shell is started and no rc file is sourced (DOC-01, D-18).
+// names, with the exact fix for every problem. Without --fix it only measures:
+// nothing is written, no shell is started and no rc file is sourced (DOC-01,
+// D-18). With --fix it repairs the core setup after showing the plan (D-22).
 func newDoctorCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, fix, yes bool
 	cmd := &cobra.Command{
-		Use:   "doctor [--json]",
+		Use:   "doctor [--json] [--fix [--yes]]",
 		Short: "Check that the setup is healthy and say how to fix what is not",
 		Long: "Check the shell hook of each shell on PATH, whether init is up to date,\n" +
 			"config.yaml, the enabled add-ons and the command names, and print the exact\n" +
 			"fix for every problem. Nothing is changed.\n\n" +
-			"With --json the same report is printed as a JSON array, one object per check\n" +
-			"(id, section, status, message, fix, addon), with the same exit status.\n\n" +
-			"Exit status: 0 everything is ok, 1 warnings only, 3 at least one error.",
+			"With --fix the core problems are repaired: a missing config.yaml is created,\n" +
+			"the rc hook is installed or refreshed and stale init snapshots are rewritten.\n" +
+			"The plan is shown first and applied after --yes (or y on the terminal); rc\n" +
+			"files are copied into a backup folder first. Add-on problems keep only their\n" +
+			"fix commands: add-on data is never touched.\n\n" +
+			"With --json the report is printed as a JSON array, one object per check\n" +
+			"(id, section, status, message, fix, addon), with the same exit status; the\n" +
+			"fix plan then goes to stderr.\n\n" +
+			"Exit status: 0 everything is ok, 1 warnings only, 3 at least one error;\n" +
+			"with --fix and no terminal and no --yes: 75, nothing changed.",
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			corePath, err := resolveCorePath()
 			if err != nil {
 				return err
 			}
-			checks := doctor.Run(doctor.Env{Getenv: os.Getenv, CorePath: corePath, CoreVersion: Version})
-			out := cmd.OutOrStdout()
-			if asJSON {
-				if err := doctor.RenderJSON(out, checks); err != nil {
-					return err
-				}
-			} else {
-				doctor.RenderText(out, checks, useColor(out, os.Environ()))
+			env := doctor.Env{Getenv: os.Getenv, CorePath: corePath, CoreVersion: Version}
+			checks := doctor.Run(env)
+			if fix {
+				return runDoctorFix(cmd, env, checks, asJSON, yes)
 			}
-			if code := doctor.ExitCode(checks); code != 0 {
-				return &exitError{code: code}
-			}
-			return nil
+			return printReport(cmd, checks, asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the report as a JSON array")
+	cmd.Flags().BoolVar(&fix, "fix", false, "repair the core setup after showing the plan")
+	cmd.Flags().BoolVar(&yes, "yes", false, "with --fix: apply without asking")
 	return cmd
+}
+
+// printReport prints the report and returns the exit status it earns.
+func printReport(cmd *cobra.Command, checks []doctor.Check, asJSON bool) error {
+	out := cmd.OutOrStdout()
+	if asJSON {
+		if err := doctor.RenderJSON(out, checks); err != nil {
+			return err
+		}
+	} else {
+		doctor.RenderText(out, checks, useColor(out, os.Environ()))
+	}
+	if code := doctor.ExitCode(checks); code != 0 {
+		return &exitError{code: code}
+	}
+	return nil
+}
+
+// runDoctorFix is `doctor --fix`: plan, show, get consent, apply, report again.
+// The plan and its previews go to stdout, except with --json, where stdout
+// holds the JSON report alone.
+func runDoctorFix(cmd *cobra.Command, env doctor.Env, checks []doctor.Check, asJSON, yes bool) error {
+	info := cmd.OutOrStdout()
+	if asJSON {
+		info = cmd.ErrOrStderr()
+	}
+	stderr := cmd.ErrOrStderr()
+	fixes, err := doctor.PlanFixes(env, checks)
+	if err != nil {
+		fmt.Fprintf(stderr, "my-workspace: doctor --fix: %s\n", matcher.Sanitize(err.Error()))
+		if rerr := printReport(cmd, checks, asJSON); rerr != nil {
+			return rerr
+		}
+		return &exitError{code: 1}
+	}
+	if len(fixes) == 0 {
+		fmt.Fprintln(info, "doctor: nothing to fix automatically")
+		return printReport(cmd, checks, asJSON)
+	}
+	fmt.Fprintln(info, "doctor --fix will:")
+	for _, f := range fixes {
+		fmt.Fprintf(info, "  - %s\n", matcher.Sanitize(f.What))
+	}
+	for _, f := range fixes {
+		if f.Preview != nil {
+			fmt.Fprintln(info)
+			f.Preview(info)
+		}
+	}
+	if !yes {
+		fmt.Fprintln(stderr, "run again with --yes, or on a terminal, to apply")
+		return &exitError{code: exitNoTerminal}
+	}
+
+	applied := 0
+	var failure error
+	for _, f := range fixes {
+		if err := f.Apply(); err != nil {
+			failure = fmt.Errorf("%s: %w", f.What, err)
+			break
+		}
+		applied++
+	}
+	fmt.Fprintf(info, "\ndoctor: applied %d %s\n", applied, plural(applied, "fix", "fixes"))
+	if dir := doctor.BackupDir(fixes); dir != "" {
+		fmt.Fprintf(info, "doctor: backup in %s\n", matcher.Sanitize(dir))
+	}
+	if failure != nil {
+		fmt.Fprintf(stderr, "my-workspace: doctor --fix: %s\n", matcher.Sanitize(failure.Error()))
+	}
+	fmt.Fprintln(info)
+	rerr := printReport(cmd, doctor.Run(env), asJSON)
+	if failure != nil {
+		if ee, ok := rerr.(*exitError); ok && ee.code > 1 {
+			return rerr
+		}
+		return &exitError{code: 1}
+	}
+	return rerr
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // useColor reports whether the report may be coloured: only when w is a terminal

@@ -474,3 +474,27 @@ addons: {}
 #    # Add-on specific settings, passed to the add-on as-is. Do not put secrets here.
 #    settings: {label: hi}
 `
+
+// WriteStarter writes StarterYAML as dir/config.yaml and returns that path. The
+// directory is created 0700 when missing and the file 0600; O_EXCL makes an
+// existing file (or a symlink in its place) an error that wraps os.ErrExist, so
+// nothing the user wrote is ever overwritten. `config init` and `doctor --fix`
+// share it (D-09, D-22).
+func WriteStarter(dir string) (string, error) {
+	path := filepath.Join(dir, FileName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return path, fmt.Errorf("create config dir: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return path, fmt.Errorf("create %s: %w", path, err)
+	}
+	_, werr := f.WriteString(StarterYAML)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return path, fmt.Errorf("write %s: %w", path, werr)
+	}
+	return path, nil
+}
