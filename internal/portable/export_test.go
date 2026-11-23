@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"my-workspace/internal/bundle"
@@ -72,5 +73,19 @@ func TestWriteBundleLeavesNothingBehind(t *testing.T) {
 	}
 	if got := names(t, dir); len(got) != 1 {
 		t.Errorf("a temporary file was left behind after --force: %v", got)
+	}
+}
+
+// TestExportEmptyPassword (MIG-02 empty): an empty bundle password is refused
+// before anything is looked at or written.
+func TestExportEmptyPassword(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "x.mwbundle")
+	_, err := Export(ExportOptions{Out: out, Password: ""})
+	var xe *ExitError
+	if !errors.As(err, &xe) || xe.Code != 1 || !strings.Contains(xe.Msg, "password is empty") {
+		t.Fatalf("err = %v, want ExitError{1} naming the empty password", err)
+	}
+	if _, serr := os.Lstat(out); serr == nil {
+		t.Error("a bundle was written without a password")
 	}
 }

@@ -173,6 +173,11 @@ func TestBundleRoundTrip(t *testing.T) {
 	if len(c.Bad) != 0 {
 		t.Errorf("Bad = %v, want none", c.Bad)
 	}
+	// ManifestRaw is the sealed manifest.json; with no secrets it states so with an
+	// empty object rather than leaving the key out.
+	if !bytes.Contains(c.ManifestRaw, []byte(`"kinds": {}`)) || !bytes.Contains(c.ManifestRaw, []byte(`"format": 1`)) {
+		t.Errorf("ManifestRaw = %q, want the sealed manifest with an empty kinds object", c.ManifestRaw)
+	}
 	if got, want := c.Manifest.Source, sampleManifest().Source; got != want {
 		t.Errorf("source = %+v, want %+v", got, want)
 	}

@@ -137,7 +137,7 @@ type File struct {
 // Secrets is the report of where credentials sit in the bundle: how many of each
 // kind, and one item per credential. It never holds a secret value.
 type Secrets struct {
-	Kinds map[string]int `json:"kinds,omitempty"`
+	Kinds map[string]int `json:"kinds"`
 	Items []SecretItem   `json:"items,omitempty"`
 }
 
@@ -274,6 +274,9 @@ func Write(w io.Writer, password string, m Manifest, entries []Entry) error {
 	}
 	m.Created = m.Created.UTC().Truncate(time.Second)
 	m.Files = files
+	if m.Secrets.Kinds == nil {
+		m.Secrets.Kinds = map[string]int{} // encoded as {}: "no secrets" is a statement, not an absence
+	}
 	if m.Addons == nil {
 		m.Addons = []Addon{}
 	}
@@ -431,6 +434,7 @@ func Read(r io.Reader, password string) (*Contents, error) {
 			if err := checkManifest(out.Manifest); err != nil {
 				return nil, err
 			}
+			out.ManifestRaw = data
 			continue
 		}
 		out.Files[hdr.Name] = data

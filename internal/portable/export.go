@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
+	"my-workspace/internal/secrets"
 	"my-workspace/pkg/protocol"
 )
 
@@ -99,6 +101,10 @@ func Export(o ExportOptions) (string, error) {
 		stderr = io.Discard
 	}
 
+	if o.Password == "" {
+		return "", fail(exitFailure, "export: the bundle password is empty; nothing written")
+	}
+
 	dirs, _, err := paths.Resolve(getenv)
 	if err != nil {
 		return "", fail(exitFailure, "%v", err)
@@ -135,6 +141,7 @@ func Export(o ExportOptions) (string, error) {
 	}
 
 	entries := []bundle.Entry{{Path: "core/config.yaml", Data: cfgBytes}}
+	sources := []secretSource{{Addon: "core", Files: []bundle.Entry{{Path: "config.yaml", Data: cfgBytes}}}}
 	var manifestAddons []bundle.Addon
 	pathEnv := getenv("PATH")
 
@@ -175,10 +182,13 @@ func Export(o ExportOptions) (string, error) {
 			fmt.Fprintf(stderr, "export: %s: %s\n", name, matcher.Sanitize(w))
 		}
 		files := make([]string, 0, len(res.Files))
+		src := secretSource{Addon: name, Refs: res.Secrets}
 		for _, f := range res.Files {
 			entries = append(entries, bundle.Entry{Path: path.Join("addons", name, f.Path), Data: f.Data})
+			src.Files = append(src.Files, bundle.Entry{Path: f.Path, Data: f.Data})
 			files = append(files, f.Path)
 		}
+		sources = append(sources, src)
 		sort.Strings(files)
 		manifestAddons = append(manifestAddons, bundle.Addon{
 			Name:          name,
@@ -219,7 +229,8 @@ func Export(o ExportOptions) (string, error) {
 			OS:   runtime.GOOS,
 			Arch: runtime.GOARCH,
 		},
-		Addons: manifestAddons,
+		Addons:  manifestAddons,
+		Secrets: collectSecrets(sources),
 	}
 	if err := writeBundle(out, o.Force, o.Password, m, entries); err != nil {
 		var xe *ExitError
@@ -233,7 +244,102 @@ func Export(o ExportOptions) (string, error) {
 	}
 	fmt.Fprintln(stdout, out)
 	fmt.Fprintf(stderr, "export: wrote %s (%d add-ons, %d files)\n", out, len(manifestAddons), len(entries))
+	reportSecrets(stderr, m.Secrets)
 	return out, nil
+}
+
+// secretSource is one add-on's (or the core's) part of the bundle as the secret
+// scan sees it: the files with their paths relative to the add-on's own folder,
+// the bytes that are really bundled, and the references the add-on declared.
+type secretSource struct {
+	Addon string
+	Files []bundle.Entry
+	Refs  []protocol.SecretRef
+}
+
+// collectSecrets answers "which secrets does this bundle carry, and where" (D-07,
+// D-08). Every file is scanned by the core's own scanner, and each add-on's
+// declared references are merged with what the scan found: a reference whose
+// `line N` is a line of a file with a finding is that finding (the add-on's
+// subject and kind win, and the secret is counted once); a finding no reference
+// claims is reported on its own, named `<file> line <n>`; a reference nothing
+// confirms is still reported, because the add-on said so. Two references to one
+// line (two profiles sharing a credential) are two items.
+//
+// The items are in the order add-on, subject, file, where, so equal state gives
+// equal reports. No item holds a value.
+func collectSecrets(sources []secretSource) bundle.Secrets {
+	items := []bundle.SecretItem{}
+	for _, src := range sources {
+		byLine := map[string]map[int]int{} // file -> line -> references that claimed it
+		for _, ref := range src.Refs {
+			items = append(items, bundle.SecretItem{Addon: src.Addon, Subject: ref.Subject, Kind: ref.Kind, File: ref.File, Where: ref.Where})
+			if n, ok := lineOfWhere(ref.Where); ok {
+				if byLine[ref.File] == nil {
+					byLine[ref.File] = map[int]int{}
+				}
+				byLine[ref.File][n]++
+			}
+		}
+		for _, f := range src.Files {
+			claimed := byLine[f.Path]
+			for _, found := range secrets.Scan(f.Path, f.Data) {
+				if claimed[found.Line] > 0 {
+					claimed[found.Line]-- // one finding is one declared reference
+					continue
+				}
+				items = append(items, bundle.SecretItem{
+					Addon:   src.Addon,
+					Subject: fmt.Sprintf("%s line %d", f.Path, found.Line),
+					Kind:    found.Kind,
+					File:    f.Path,
+					Where:   fmt.Sprintf("line %d", found.Line),
+				})
+			}
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		switch {
+		case a.Addon != b.Addon:
+			return a.Addon < b.Addon
+		case a.Subject != b.Subject:
+			return a.Subject < b.Subject
+		case a.File != b.File:
+			return a.File < b.File
+		}
+		return a.Where < b.Where
+	})
+	kinds := map[string]int{}
+	for _, it := range items {
+		kinds[it.Kind]++
+	}
+	return bundle.Secrets{Kinds: kinds, Items: items}
+}
+
+// lineOfWhere reads the N of a `line N` location.
+func lineOfWhere(where string) (int, bool) {
+	rest, ok := strings.CutPrefix(where, "line ")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	return n, err == nil && n > 0
+}
+
+// reportSecrets tells the user, on w, which secrets the bundle carries: a summary
+// line, then one line per item naming kind and place. It prints kinds, subjects
+// and places only, never a value (MIG-02).
+func reportSecrets(w io.Writer, s bundle.Secrets) {
+	safe := func(text string) string { return matcher.Sanitize(secrets.Mask(text)) }
+	if len(s.Items) == 0 {
+		fmt.Fprintln(w, "export: bundle contains no secrets")
+		return
+	}
+	fmt.Fprintf(w, "export: bundle contains %d secrets (%s)\n", len(s.Items), safe(subjectsLine(s.Items)))
+	for _, it := range s.Items {
+		fmt.Fprintf(w, "export:   %s in %s/%s %s (%s)\n", safe(it.Kind), safe(it.Addon), safe(it.File), safe(it.Where), safe(it.Subject))
+	}
 }
 
 // outputPath is the absolute path of the bundle: out when given, else the default
