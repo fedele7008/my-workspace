@@ -24,10 +24,10 @@ func init() { addCommand(newImportCmd) }
 // the user on the terminal, it has no timeout, and when the call ends or is
 // cancelled nothing it started outlives it.
 func newImportCmd() *cobra.Command {
-	var dryRun, yes, noClone bool
+	var dryRun, yes, noClone, resume bool
 	var workRoot, shellList string
 	cmd := &cobra.Command{
-		Use:   "import FILE",
+		Use:   "import FILE | --resume",
 		Short: "Restore a workspace from a bundle written by export",
 		Long: "Open FILE (a bundle written by `my-workspace export`), write config.yaml\n" +
 			"when this machine has none, and let every add-on that is enabled here take\n" +
@@ -43,9 +43,19 @@ func newImportCmd() *cobra.Command {
 			"never written into.\n\n" +
 			"With --dry-run nothing is changed: the report shows what an import would do,\n" +
 			"and no file, folder or backup is created.\n\n" +
+			"An add-on whose data cannot be imported yet (not installed, disabled in\n" +
+			"config.yaml, or without an import hook) has its data kept aside, encrypted,\n" +
+			"in the state directory. Once you have installed and enabled it, run\n" +
+			"`my-workspace import --resume` (no FILE) to apply the kept data; it takes the\n" +
+			"same flags as import.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
 			"(or a terminal prompt); it is never taken as an argument.",
-		Args: exactArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if (resume && len(args) != 0) || (!resume && len(args) != 1) {
+				return usageErrorf("import takes one bundle FILE, or --resume without one")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stderr := cmd.ErrOrStderr()
 			root, err := expandWorkRoot(workRoot, os.Getenv("HOME"))
@@ -56,17 +66,26 @@ func newImportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			password, err := bundlePassword(stderr, false)
-			if err != nil {
-				return reportExit(stderr, err)
-			}
 			corePath, err := resolveCorePath()
 			if err != nil {
 				return err
 			}
+			var path, password string
+			var askPassword func() (string, error)
+			if resume {
+				// Asked only when something is pending.
+				askPassword = func() (string, error) { return bundlePassword(stderr, false) }
+			} else {
+				path = args[0]
+				if password, err = bundlePassword(stderr, false); err != nil {
+					return reportExit(stderr, err)
+				}
+			}
 			sum, err := portable.Import(portable.ImportOptions{
-				Path:        args[0],
+				Path:        path,
 				Password:    password,
+				Resume:      resume,
+				AskPassword: askPassword,
 				Getenv:      os.Getenv,
 				CorePath:    corePath,
 				CoreVersion: Version,
@@ -88,7 +107,7 @@ func newImportCmd() *cobra.Command {
 				if errors.As(err, &xe) {
 					return reportExit(stderr, &exitError{code: xe.Code, msg: xe.Msg})
 				}
-				return err
+				return reportExit(stderr, err)
 			}
 			if sum.Failed > 0 {
 				return reportExit(stderr, &exitError{code: 1, msg: fmt.Sprintf("import: %d add-on(s) failed", sum.Failed)})
@@ -101,6 +120,7 @@ func newImportCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change the import would make, and change nothing")
 	cmd.Flags().BoolVar(&yes, "yes", false, "clone every missing repository and install the shell hook without asking")
+	cmd.Flags().BoolVar(&resume, "resume", false, "apply the data earlier imports kept aside for add-ons that are now installed and enabled (takes no FILE)")
 	cmd.Flags().BoolVar(&noClone, "no-clone", false, "register the profiles without cloning the missing repositories")
 	cmd.Flags().StringVar(&shellList, "shell", "", "install the hook for these shells (`LIST` of bash, zsh, fish, comma-separated) instead of the ones the bundle recorded")
 	cmd.Flags().StringVar(&workRoot, "work-root", "", "put imported profiles that were under the bundle's work root under `DIR` (absolute, or starting with ~) instead of this machine's work_root; the work_root setting itself is not changed")

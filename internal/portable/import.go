@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"my-workspace/internal/addon"
 	"my-workspace/internal/backup"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/config"
@@ -69,6 +68,11 @@ type ImportOptions struct {
 	// Confirm asks one yes/no question on the terminal; haveTTY is false when
 	// there is none. Nil means no terminal.
 	Confirm func(prompt string) (yes, haveTTY bool)
+	// Resume applies the data earlier imports kept aside instead of opening Path
+	// (see Resume). AskPassword supplies Password when it is empty, and is called
+	// only once something is pending.
+	Resume      bool
+	AskPassword func() (string, error)
 }
 
 // Summary is the outcome of an import that ran to the end. BackupDir is the
@@ -114,6 +118,9 @@ func interrupted(code int) bool {
 // signal's exit status; what earlier add-ons already did stays done and is
 // reported.
 func Import(o ImportOptions) (sum Summary, err error) {
+	if o.Resume {
+		return Resume(o)
+	}
 	getenv := o.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -244,94 +251,34 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	}
 
 	var counts reportCounts
+	kept := 0 // add-ons whose data was set aside for `import --resume`
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
-	pathEnv := getenv("PATH")
+	step := &addonStep{
+		o: o, say: say, dirs: dirs, manifestDirs: manifestDirs, cfg: cfg,
+		getenv: getenv, home: home, host: host, pathEnv: getenv("PATH"), session: session,
+	}
 	for _, ba := range addons {
 		name := ba.Name
-		skip := func(reason string) {
-			say("add-on %s: %s; its data was not imported", matcher.Sanitize(name), reason)
-		}
-		a, enabled := cfg.Addons[name]
-		if !enabled || !a.Enabled {
-			skip("not enabled in config.yaml")
-			continue
-		}
-		exe, err := addon.Resolve(name, dirs, pathEnv)
-		if err != nil {
-			skip("not installed")
-			continue
-		}
-		env := addon.LifecycleEnv(name, dirs, o.CorePath, o.CoreVersion, a.Settings, getenv)
-		m, err := addon.LoadManifest(name, exe, manifestDirs, env, cfg.Core.Timeout())
-		if err != nil {
-			skip(matcher.Sanitize(err.Error()))
-			continue
-		}
-		if !addon.HasLifecycle(m, protocol.LifecycleImport) {
-			skip("has no import hook")
-			continue
-		}
-
-		files, err := addonFiles(c.Files, name)
-		if err != nil {
-			say("%s: failed: %s", matcher.Sanitize(name), err)
-			sum.Failed++
-			continue
-		}
-		req := protocol.ImportRequest{
-			Schema:        1,
-			PayloadSchema: ba.PayloadSchema,
-			Source: protocol.Party{
-				Home: c.Manifest.Source.Home,
-				User: c.Manifest.Source.User,
-				Host: c.Manifest.Source.Host,
-			},
-			Target:           protocol.Party{Home: home, User: getenv("USER"), Host: host},
-			DryRun:           o.DryRun,
-			Yes:              o.Yes,
-			NoClone:          o.NoClone,
-			Interactive:      o.Interactive,
-			WorkRootOverride: o.WorkRoot,
-			BackupDir:        session.AddonDir(name),
-			Files:            files,
-		}
-		call, err := addon.PrepareImport(exe, env, req)
-		if err != nil {
-			say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(err.Error()))
-			sum.Failed++
-			continue
-		}
-		code, err := o.Run(call.Cmd, call.AfterStart)
-		if err != nil {
-			call.Close()
-			say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(err.Error()))
-			sum.Failed++
-			continue
-		}
-		res, rerr := call.Result()
-		if interrupted(code) {
-			// An add-on that ended itself (cancelled in its own form) hands over a
-			// result first: what it did before stopping is reported.
-			if rerr == nil {
-				counts.add(report(say, name, res))
+		exe, env, why := step.ready(name)
+		if why != "" {
+			kept++
+			if !step.keep(raw, c, name, why, now()) {
+				sum.Failures++
 			}
-			say("%s: interrupted", matcher.Sanitize(name))
-			sum.Failures += counts.failures
-			return sum, fail(code, "import interrupted during add-on %s", matcher.Sanitize(name))
+			continue
 		}
+		r := step.run(name, ba, c, exe, env)
+		counts.add(r.counts)
 		switch {
-		case code != 0:
-			say("%s: failed: exit status %d", matcher.Sanitize(name), code)
-			sum.Failed++
-			continue
-		case rerr != nil:
-			say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(rerr.Error()))
+		case r.interrupted != 0:
+			sum.Failures += counts.failures
+			return sum, fail(r.interrupted, "import interrupted during add-on %s", matcher.Sanitize(name))
+		case r.failed:
 			sum.Failed++
 			continue
 		}
-		counts.add(report(say, name, res))
-		if o.DryRun && len(res.BackedUp) > 0 {
+		if r.backedUp {
 			wouldBackup = true
 		}
 	}
@@ -358,7 +305,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if len(counts.failedNames) > 0 {
 		say("failed: %s", strings.Join(counts.failedNames, ", "))
 	}
-	if !changed && installed == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
+	if !changed && installed == 0 && kept == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
 		sum.Failed == 0 && !session.Used() && !hook.pending && hook.failed == 0 {
 		say("nothing to change")
 	}

@@ -1,0 +1,182 @@
+package portable
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"my-workspace/internal/addon"
+	"my-workspace/internal/backup"
+	"my-workspace/internal/bundle"
+	"my-workspace/internal/config"
+	"my-workspace/internal/matcher"
+	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
+)
+
+// The reasons an add-on cannot take its data now. They are what the pending
+// index stores and what `import --resume` and doctor print.
+const (
+	reasonNotInstalled = "not installed"
+	reasonDisabled     = "disabled in config.yaml"
+	reasonNoHook       = "has no import hook"
+	reasonCannotLoad   = "cannot be loaded"
+)
+
+// maxReasonRunes bounds the detail an add-on's own error adds to a reason.
+const maxReasonRunes = 200
+
+// reasonIs is the reason as a predicate of the add-on: "is not installed", "has
+// no import hook".
+func reasonIs(reason string) string {
+	if strings.HasPrefix(reason, "has ") || strings.HasPrefix(reason, reasonCannotLoad) {
+		return reason
+	}
+	return "is " + reason
+}
+
+// reasonTodo is what the user does about a reason before running resume.
+func reasonTodo(reason string) string {
+	switch {
+	case reason == reasonNotInstalled:
+		return "install it"
+	case reason == reasonDisabled:
+		return "enable it in config.yaml"
+	case reason == reasonNoHook:
+		return "update it"
+	}
+	return "fix it (my-workspace addons shows why)"
+}
+
+// addonStep is the per-add-on part of an import, shared by Import and Resume:
+// whether an add-on can take its data now, and the interactive __import call that
+// hands it over.
+type addonStep struct {
+	o                  ImportOptions
+	say                func(string, ...any)
+	dirs, manifestDirs paths.Dirs
+	cfg                config.Config
+	getenv             func(string) string
+	home, host         string
+	pathEnv            string
+	session            *backup.Session
+}
+
+// ready finds out whether name can take its data: it is enabled in the config,
+// installed, loads, and has an import hook. When it cannot, why is the reason
+// (one of the reason constants, `cannot be loaded` with what the add-on said).
+func (s *addonStep) ready(name string) (exe string, env []string, why string) {
+	a, enabled := s.cfg.Addons[name]
+	if !enabled || !a.Enabled {
+		return "", nil, reasonDisabled
+	}
+	exe, err := addon.Resolve(name, s.dirs, s.pathEnv)
+	if err != nil {
+		return "", nil, reasonNotInstalled
+	}
+	env = addon.LifecycleEnv(name, s.dirs, s.o.CorePath, s.o.CoreVersion, a.Settings, s.getenv)
+	m, err := addon.LoadManifest(name, exe, s.manifestDirs, env, s.cfg.Core.Timeout())
+	if err != nil {
+		detail := []rune(matcher.Sanitize(err.Error()))
+		if len(detail) > maxReasonRunes {
+			detail = append(detail[:maxReasonRunes], '.', '.', '.')
+		}
+		return "", nil, reasonCannotLoad + ": " + string(detail)
+	}
+	if !addon.HasLifecycle(m, protocol.LifecycleImport) {
+		return "", nil, reasonNoHook
+	}
+	return exe, env, ""
+}
+
+// stepResult is what one add-on's __import call came to. counts holds what its
+// result added up to (empty when it gave none); failed is true when the call
+// failed as a whole; interrupted is the exit status of a call that was ended from
+// outside (the whole import then stops); backedUp is true when a dry run was told
+// the add-on would copy files into the backup folder.
+type stepResult struct {
+	counts      reportCounts
+	failed      bool
+	interrupted int
+	backedUp    bool
+}
+
+// run hands the add-on its part of c and reports what it answered.
+func (s *addonStep) run(name string, ba bundle.Addon, c *bundle.Contents, exe string, env []string) stepResult {
+	say, o := s.say, s.o
+	files, err := addonFiles(c.Files, name)
+	if err != nil {
+		say("%s: failed: %s", matcher.Sanitize(name), err)
+		return stepResult{failed: true}
+	}
+	req := protocol.ImportRequest{
+		Schema:        1,
+		PayloadSchema: ba.PayloadSchema,
+		Source: protocol.Party{
+			Home: c.Manifest.Source.Home,
+			User: c.Manifest.Source.User,
+			Host: c.Manifest.Source.Host,
+		},
+		Target:           protocol.Party{Home: s.home, User: s.getenv("USER"), Host: s.host},
+		DryRun:           o.DryRun,
+		Yes:              o.Yes,
+		NoClone:          o.NoClone,
+		Interactive:      o.Interactive,
+		WorkRootOverride: o.WorkRoot,
+		BackupDir:        s.session.AddonDir(name),
+		Files:            files,
+	}
+	call, err := addon.PrepareImport(exe, env, req)
+	if err != nil {
+		say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(err.Error()))
+		return stepResult{failed: true}
+	}
+	code, err := o.Run(call.Cmd, call.AfterStart)
+	if err != nil {
+		call.Close()
+		say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(err.Error()))
+		return stepResult{failed: true}
+	}
+	res, rerr := call.Result()
+	if interrupted(code) {
+		// An add-on that ended itself (cancelled in its own form) hands over a
+		// result first: what it did before stopping is reported.
+		var out stepResult
+		if rerr == nil {
+			out.counts = report(say, name, res)
+		}
+		say("%s: interrupted", matcher.Sanitize(name))
+		out.interrupted = code
+		return out
+	}
+	switch {
+	case code != 0:
+		say("%s: failed: exit status %d", matcher.Sanitize(name), code)
+		return stepResult{failed: true}
+	case rerr != nil:
+		say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(rerr.Error()))
+		return stepResult{failed: true}
+	}
+	return stepResult{counts: report(say, name, res), backedUp: o.DryRun && len(res.BackedUp) > 0}
+}
+
+// keep sets the data of an add-on that cannot take it now aside for
+// `import --resume` (D-17): the bundle is copied encrypted and the index names
+// the add-on and the reason, never a value. A dry run only says what would be
+// kept. It reports false when the data could not be kept.
+func (s *addonStep) keep(raw []byte, c *bundle.Contents, name, why string, now time.Time) bool {
+	phrase := fmt.Sprintf("add-on %s %s; its data is kept for later: %s, then run my-workspace import --resume",
+		matcher.Sanitize(name), reasonIs(why), reasonTodo(why))
+	if s.o.DryRun {
+		s.say("%s", strings.Replace(phrase, "is kept for later", "would be kept for later", 1))
+		return true
+	}
+	src := matcher.Sanitize(c.Manifest.Source.User) + "@" + matcher.Sanitize(c.Manifest.Source.Host)
+	err := addPending(s.dirs.State, raw, PendingEntry{Addon: name, Created: now, Source: src, Reason: why})
+	if err != nil {
+		s.say("add-on %s: its data could not be kept for later: %s", matcher.Sanitize(name), matcher.Sanitize(err.Error()))
+		return false
+	}
+	s.say("%s", phrase)
+	return true
+}

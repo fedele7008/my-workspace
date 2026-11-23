@@ -266,8 +266,8 @@ func TestImportReport(t *testing.T) {
 		"import: b: p6: skipped\n",
 		"import: b: p7: failed: boom\n",
 		"import: b: heads up[31m\n", // the escape character is stripped
-		"import: add-on d: not enabled in config.yaml; its data was not imported\n",
-		"import: add-on g: not enabled in config.yaml; its data was not imported\n",
+		"import: add-on d is disabled in config.yaml; its data is kept for later: enable it in config.yaml, then run my-workspace import --resume\n",
+		"import: add-on g is disabled in config.yaml; its data is kept for later: enable it in config.yaml, then run my-workspace import --resume\n",
 		"import: backups in ~/.local/state/my-workspace/backups/20261122T100000Z\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -370,8 +370,7 @@ func TestImportKeepsExistingConfig(t *testing.T) {
 			"import: config.yaml: 0 added, 1 unchanged, 2 kept\n",
 			"import: config.yaml: kept your value of addons.a.enabled\n",
 			"import: config.yaml: kept your value of addons.a.settings.token\n",
-			"import: add-on a: not enabled in config.yaml",
-			"import: nothing to change\n",
+			"import: add-on a is disabled in config.yaml; its data is kept for later",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("report lacks %q:\n%s", want, out)
@@ -384,6 +383,9 @@ func TestImportKeepsExistingConfig(t *testing.T) {
 		}
 		if len(ran) != 0 {
 			t.Errorf("ran %v; the target's config does not enable a", ran)
+		}
+		if strings.Contains(out, "nothing to change") {
+			t.Errorf("data was kept for later, which is not `nothing to change`:\n%s", out)
 		}
 		if h.exists(".local/state/my-workspace/backups") {
 			t.Errorf("an import that changed nothing made a backups folder")

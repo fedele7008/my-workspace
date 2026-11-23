@@ -1,0 +1,127 @@
+# D-17, A3, Plan 03-13 second prohibition: the data of an add-on that cannot take
+# it yet (here: not installed on the new machine) is kept aside by the import,
+# encrypted, with an index that never holds a value; doctor reminds the user, and
+# `import --resume` applies it once the add-on is installed.
+#
+# Prohibition covered here: pending data is never kept unencrypted. The index
+# names the add-on and the reason and does not hold the add-on's data (`hello`,
+# or its base64 form), and the kept bundle is the encrypted file the user already
+# had.
+#
+# Argument rule (I-1): `import` takes one FILE, or --resume and no FILE; the two
+# wrong forms are usage errors (exit 2).
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the repo add-on (a copy of the shipped one) and a small `notes` add-on
+# written in sh, both enabled; notes exports one file.
+mkdir a-addons
+cp /opt/mw/addons/my-workspace-repo a-addons/my-workspace-repo
+chmod 755 a-addons/my-workspace-repo
+chmod 755 a-addons/my-workspace-notes
+env MW_ADDON_DIR=$WORK/a-addons
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export $WORK/a.mwbundle
+
+# Home B: only repo is installed. The import keeps the notes data for later.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+env MW_ADDON_DIR=$WORK/b-addons
+mkdir b-addons
+cp a-addons/my-workspace-repo b-addons/my-workspace-repo
+mkdir b/work/x/.git
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'add-on notes is not installed; its data is kept for later: install it, then run my-workspace import --resume'
+stderr 'repo: 1 added'
+! stderr 'nothing to change'
+exists b/.local/state/my-workspace/pending/pending.json
+grep '"addon": "notes"' b/.local/state/my-workspace/pending/pending.json
+grep '"reason": "not installed"' b/.local/state/my-workspace/pending/pending.json
+! grep hello b/.local/state/my-workspace/pending/pending.json
+! grep aGVsbG8= b/.local/state/my-workspace/pending/pending.json
+! exists b/.local/state/my-workspace/notes-imported
+# The kept bundle is the encrypted file itself, in a private folder.
+exec sh -c 'head -c 21 "$WORK"/b/.local/state/my-workspace/pending/*.mwbundle'
+stdout 'age-encryption\.org/v1'
+exec sh -c 'stat -c %a "$WORK/b/.local/state/my-workspace/pending"'
+stdout '^700$'
+exec sh -c 'stat -c %a "$WORK"/b/.local/state/my-workspace/pending/*.mwbundle'
+stdout '^600$'
+
+# The same bundle again keeps one entry, not two.
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'add-on notes is not installed'
+grep -count=1 '"addon": "notes"' b/.local/state/my-workspace/pending/pending.json
+
+# Doctor reminds the user, with the fix.
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+grep '! pending data for add-on notes from the import on [0-9]{4}-[0-9]{2}-[0-9]{2} \(not installed\)' out.txt
+grep 'fix: install and enable my-workspace-notes, then run: my-workspace import --resume' out.txt
+
+# Still not installed: resume says so and keeps the entry.
+exec my-workspace import --resume
+stderr 'still pending: notes \(not installed\)'
+grep -count=1 '"addon": "notes"' b/.local/state/my-workspace/pending/pending.json
+! exists b/.local/state/my-workspace/notes-imported
+
+# Install notes, then resume applies the kept data and clears the entry.
+cp a-addons/my-workspace-notes b-addons/my-workspace-notes
+chmod 755 b-addons/my-workspace-notes
+exec my-workspace import --resume
+stderr 'notes: 1 added'
+exists b/.local/state/my-workspace/notes-imported
+grep 'aGVsbG8=' b/.local/state/my-workspace/notes-request.json
+! grep '"addon": "notes"' b/.local/state/my-workspace/pending/pending.json
+exec sh -c 'my-workspace doctor > out2.txt; echo rc=$?'
+! grep 'pending data for add-on notes' out2.txt
+
+# Nothing left.
+exec my-workspace import --resume
+stderr 'nothing pending'
+
+# The argument rule: FILE without --resume, no FILE with it.
+exec /bin/sh -c 'my-workspace import; echo rc=$?'
+stdout '^rc=2$'
+stderr 'import takes one bundle FILE, or --resume without one'
+exec /bin/sh -c 'my-workspace import --resume "$WORK/a.mwbundle"; echo rc=$?'
+stdout '^rc=2$'
+stderr 'import takes one bundle FILE, or --resume without one'
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  notes:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: x
+    parent: ~/work
+    dir: x
+    project: px
+-- a-addons/my-workspace-notes --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"notes","version":"0.0.1","commands":[{"id":"n","default_name":"nn"}],"lifecycle":["export","import"]}'
+    ;;
+  __export)
+    printf '%s\n' '{"schema":1,"payload_schema":1,"summary":"1 note","files":[{"path":"notes.txt","data":"aGVsbG8="}]}'
+    ;;
+  __import)
+    mkdir -p "$MW_STATE_DIR"
+    cat <&3 > "$MW_STATE_DIR/notes-request.json"
+    : > "$MW_STATE_DIR/notes-imported"
+    printf '%s\n' '{"schema":1,"changes":[{"action":"add","kind":"note","subject":"notes.txt"}]}' >&4
+    exit 0
+    ;;
+  *)
+    exit 2
+    ;;
+esac
