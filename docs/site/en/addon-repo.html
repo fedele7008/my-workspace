@@ -82,12 +82,13 @@ addons:
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
 <span class="p">$ </span>cd ~ &amp;&amp; rj prod 7.2
+<span class="e">→ prod-7.2 (~/work/prod-7.2)</span>
 <span class="p">$ </span>repo ls
    alias  project  version  ref  path             remote
           prod     7.2      7.2  ~/work/prod-7.2  ssh://git@example.com/acme/prod.git</code></pre>
 
 </figure>
-<p>The clone reports where it went. The jump prints nothing, because exactly one checkout matched. The commands you will use most:</p>
+<p>The clone and the jump both say where they went. The commands you will use most:</p>
 <ul>
 <li><code>repo clone URL [REF]</code> gets a new checkout and moves you into it. Leave out <code>REF</code> to pick one from a list.</li>
 <li><code>repo add</code> registers a clone you already have.</li>
@@ -176,6 +177,13 @@ addons:
 <li><code>--path DIR</code> points the profile at a checkout you moved, and keeps its history.</li>
 <li><code>--editor</code> opens the entry in your editor.</li>
 </ul>
+<p>In the form, these keys work:</p>
+<ul>
+<li>Down, Ctrl-N and Ctrl-J go to the next field. Up, Ctrl-P and Ctrl-K go to the previous one.</li>
+<li>Enter saves from any field. If a field has an error, Enter does not save: it jumps to the first field with an error and shows the message.</li>
+<li>Esc cancels, and nothing is saved.</li>
+</ul>
+<p>The Remote URL field may stay empty, for a checkout that has no remote. The <code>repo add</code> form uses the same keys.</p>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm: forget a profile</a></h3>
 <p>Use <code>repo rm</code> when you no longer want a checkout in your list. It removes the profile only, and the files stay on disk.</p>
 <figure class="term" data-ui>
@@ -187,6 +195,7 @@ addons:
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cd ~
 <span class="p">$ </span>rj prod 7.2
+<span class="e">→ prod-7.2 (~/work/prod-7.2)</span>
 <span class="p">$ </span>pwd
 /home/you/work/prod-7.2
 <span class="p">$ </span>rj prd
@@ -234,13 +243,19 @@ addons:
 </div>
 <p>A <a href="glossary.html#fuzzy-match">fuzzy match</a> means the letters you type appear in that order, with gaps allowed. Project and version always come from the profile, never from the directory name.</p>
 <h3 id="what-a-jump-prints"><a class="anchor" href="#what-a-jump-prints">What a jump prints</a></h3>
-<p>Rules 1 to 4 print nothing. A fuzzy match jumps too, but it names where it went on stderr, so you notice a wrong guess: <code>→ prod-7.2 (~/work/prod-7.2)</code>.</p>
+<p>Every jump says where it went on stderr, in the form <code>→ prod-7.2 (~/work/prod-7.2)</code>. The path is the folder you actually landed in, so after a jump with a subpath it names the sub-folder. A fuzzy match gets the same line, which helps you notice a wrong guess. If the line is noise for you, set <code>quiet_jump: true</code> in the <a href="#settings">settings</a> and it goes away. Errors and warnings are still printed.</p>
 <h3 id="subpaths"><a class="anchor" href="#subpaths">Subpaths</a></h3>
-<p>Add a slash to land in a folder inside the checkout. <code>rj prod-7.3/src/lib</code> finds <code>prod-7.3</code> and moves into <code>src/lib</code> below it. When the picker opens, the subpath applies to the profile you choose. Mistakes are in <a href="#jump-details">Jumping and the picker in detail</a>.</p>
+<p>Add a slash to land in a folder inside the checkout. <code>rj prod-7.3/src/lib</code> finds <code>prod-7.3</code> and moves into <code>src/lib</code> below it. When the picker opens, the subpath applies to the profile you choose.</p>
+<p>A sub-folder that does not exist is not an error. The jump goes as deep as the folders exist, then stops and tells you where:</p>
+<pre><code>repo: warning: no "lib" in src; stopped at src
+repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
+<p>A path that leaves the checkout, such as <code>rj prod-7.3/../..</code>, is still refused, see <a href="#jump-details">Jumping and the picker in detail</a>. Tab completion of sub-folders is planned for a later release.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">Missing directories</a></h3>
 <p>Sometimes a profile is known, but its directory is gone, for example after you deleted the folder. The jump then fails and prints the command that would fix it:</p>
 <pre><code>profile prod-7.3: ~/work/prod-7.3 missing — re-clone with: repo clone ssh://git@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3, or remove it with: repo rm prod-7.3</code></pre>
 <p>Run the suggested <code>repo clone</code> to get it back, or <code>repo rm</code> to forget it.</p>
+<p>A profile with no remote has nothing to clone from, so the message says that instead:</p>
+<pre><code>profile tools: ~/src/tools missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm tools</code></pre>
 <h2 id="the-picker"><a class="anchor" href="#the-picker">The picker</a></h2>
 <p>When a name matches several checkouts, the <a href="glossary.html#picker">picker</a> lets you choose instead of guessing. Run <code>rj</code> with no name to pick from all profiles. A name that matches several opens the picker with that name already typed as the filter.</p>
 <p>The columns are alias, project, version, ref and path. Recently used profiles come first, and a missing directory is dimmed and marked <code>✗</code>. A counter at the bottom shows how many profiles match.</p>
@@ -258,15 +273,15 @@ addons:
 <td>Filter the list. Backspace edits the filter, and you can paste.</td>
 </tr>
 <tr>
-<td>Up, Ctrl-P</td>
+<td>Up, Ctrl-P, Ctrl-K</td>
 <td>Move the cursor up.</td>
 </tr>
 <tr>
-<td>Down, Ctrl-N</td>
+<td>Down, Ctrl-N, Ctrl-J</td>
 <td>Move the cursor down.</td>
 </tr>
 <tr>
-<td>Enter, Ctrl-J</td>
+<td>Enter</td>
 <td>Jump to the highlighted profile.</td>
 </tr>
 <tr>
@@ -280,6 +295,7 @@ addons:
 </tbody>
 </table>
 </div>
+<p>Ctrl-J and Ctrl-K move the cursor like Down and Up, so your hands can stay on the home row. An Enter you typed before the picker appeared still selects the highlighted profile.</p>
 <p>Why Ctrl-Z does nothing: the shell function that opened the picker makes the final move. A function that was stopped and resumed can no longer change your directory. The forms of <code>repo add</code>, <code>repo edit</code> and <code>repo scan</code> ignore Ctrl-Z for the same reason.</p>
 <h2 id="profiles"><a class="anchor" href="#profiles">The profile file</a></h2>
 <p>You rarely need to open <code>repo.yaml</code>, but it helps when you fix a profile by hand. It lives in your config directory, and this is one profile:</p>
@@ -365,6 +381,16 @@ profiles:
 <td><code>\d+(?:\.\d+)+</code></td>
 <td>A regular expression that finds the version in the ref. The first match counts, or its first group if it has one.</td>
 </tr>
+<tr>
+<td><code>single_branch</code></td>
+<td><code>false</code></td>
+<td>When <code>true</code>, every clone fetches only the ref it checks out, and so do the clones that import makes. Otherwise a clone fetches all branches. <code>--single-branch</code> on one command wins over the setting.</td>
+</tr>
+<tr>
+<td><code>quiet_jump</code></td>
+<td><code>false</code></td>
+<td>When <code>true</code>, a jump does not print the <code>→</code> line that names where it went.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -374,7 +400,9 @@ profiles:
     settings:
       work_root: ~/src
       dir_template: "{project}-{version}"
-      version_regex: 'release-(\d+\.\d+)'</code></pre>
+      version_regex: 'release-(\d+\.\d+)'
+      single_branch: true
+      quiet_jump: true</code></pre>
 <h2 id="renaming-the-functions"><a class="anchor" href="#renaming-the-functions">Renaming the functions</a></h2>
 <p>Rename the functions when <code>repo</code> or <code>rj</code> clashes with a command you already have. The add-on has two commands: <code>repo</code> (default function name <code>repo</code>) and <code>jump</code> (default <code>rj</code>). Map each command to the name you want under <code>commands</code>:</p>
 <pre><code class="language-yaml">addons:
@@ -441,6 +469,25 @@ repo
 <li>A remote that holds a password. The report hides the password. The fix is <code>repo edit</code> with an ssh remote, or a git credential helper.</li>
 <li>A file it cannot use. A <code>repo.yaml</code> that cannot be read is one error, and nothing else is checked. An entry it ignores, or an unreadable jump history, is a warning.</li>
 </ul>
+<p>Doctor also compares each checkout that exists with its profile, using read-only git commands. A checkout that no longer matches its profile has drifted, and doctor reports:</p>
+<ul>
+<li>The profile's branch or tag is gone from the checkout, for example because it was deleted upstream.</li>
+<li>The remote URL of the checkout is not the profile's any more. A trailing <code>.git</code> or <code>/</code>, or a password, does not count as a difference.</li>
+<li>The ref type is wrong: the profile says branch but the name is now a tag, or the other way round.</li>
+<li>A checkout that was registered without a remote has gained one.</li>
+</ul>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+repo
+  ! prod-7.2: 7.2 is not on origin (no refs/remotes/origin/7.2; deleted upstream, or a local branch only?)
+    fix: repo edit prod-7.2 --ref &lt;branch or tag&gt; (ask the remote with: my-workspace doctor --online)
+  ! tools-main: remote URL changed: profile ssh://git@example.com/acme/tools.git, checkout ssh://git@example.com/acme/tools2.git
+    fix: repo edit tools-main --remote ssh://git@example.com/acme/tools2.git
+  ✓ tools-main: on fix-login (remote-tracking: origin/fix-login; profile ref main)</code></pre>
+<figcaption>A deleted branch and a changed remote, and a neutral line.</figcaption>
+</figure>
+<p>A checkout that sits on a branch of your own, or on a detached HEAD, is not drift. Doctor shows one neutral line with a <code>✓</code>, like the last line above, and never counts it as a problem. Drift is only a warning, so it makes doctor exit 1, and doctor never edits your profiles: the <code>fix:</code> line is for you to run.</p>
+<p>Plain doctor looks only at your disk. <code>my-workspace doctor --online</code> also asks each profile's remote, with <code>git ls-remote</code>, whether the branch or tag still exists and what type it is. It asks every profile that has a remote and a branch or tag, even when its folder is missing. It takes longer, up to about a minute when remotes are slow. It never prompts for a password: a remote it cannot reach, for example because it needs one, is a warning.</p>
 <p>When all is well, the section says <code>2 profiles, all directories present</code>. The fix lines use the default command name <code>repo</code>, because the core does not know the names you chose.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="command-details"><a class="anchor" href="#command-details">Adding checkouts in detail</a></h2>
@@ -491,6 +538,7 @@ usage:
 </ul>
 <h3 id="forms-and-the-editor"><a class="anchor" href="#forms-and-the-editor">Forms and the editor</a></h3>
 <p>Esc or Ctrl-C in a form or checklist writes nothing and exits 130. Ctrl-Z is ignored. In the line-by-line form used when <code>TERM=dumb</code>, the terminal may still show <code>^Z</code>, but it is not added to your answer.</p>
+<p>An Enter, or any other key, typed before the form appears is ignored, in every shell, so a form never saves values you have not seen. Wait until the form is on screen, then press Enter. The picker works the other way on purpose: an Enter typed before the picker appears still selects. The keys of the forms are listed under <a href="#repo-edit">repo edit</a>.</p>
 <p><code>--editor</code> opens the entry as YAML in <code>$VISUAL</code>, else <code>$EDITOR</code>. That value is split on spaces, without quoting and without a shell. If you quit without changes, nothing is saved.</p>
 <h2 id="list-details"><a class="anchor" href="#list-details">Scan, edit and rm in detail</a></h2>
 <p>These rules matter when a scan misses a clone, or when an edit or rm refuses a name.</p>
@@ -514,9 +562,11 @@ usage:
 <ul>
 <li>More than two words, or a word starting with <code>-</code>, prints <code>repo: usage: rj [&lt;alias|dir|project-version&gt;[/subpath] | &lt;project&gt; &lt;version&gt;]</code> and exits 2.</li>
 <li>No match at all prints <code>repo: no profile matches "x"; see: repo ls</code> and exits 1.</li>
-<li>A subpath that leaves the checkout is refused: <code>rj prod-7.3/../..</code> prints <code>repo: subpath "../.." escapes prod-7.3</code>. A subpath that is not a directory prints <code>repo: no directory "x" in NAME (PATH)</code>. Your directory stays the same.</li>
+<li>A subpath that leaves the checkout is refused: <code>rj prod-7.3/../..</code> prints <code>repo: subpath "../.." escapes prod-7.3</code>, and your directory stays the same.</li>
+<li>A subpath that does not exist is not refused: the jump goes to the deepest folder that exists, prints the warning shown in <a href="#subpaths">Subpaths</a> and exits 0.</li>
+<li>Every jump prints <code>→ NAME (PATH)</code> on stderr, unless <code>quiet_jump</code> is on.</li>
 <li>Esc or Ctrl-C in the picker exits 130.</li>
-<li>Ctrl-J counts as Enter, because an Enter typed before the picker appears can arrive as that key.</li>
+<li>An Enter typed before the picker appears still selects the highlighted profile. Ctrl-J and Ctrl-K only move the cursor.</li>
 <li>The <a href="glossary.html#core">core</a> draws the picker on <code>/dev/tty</code>, not stdout, so it works inside command substitution. It erases itself when it finishes.</li>
 </ul>
 <p>Without a terminal, the matching profiles are listed as plain columns on stderr, and the exit code is <strong>75</strong>. Usage errors and crashes use 2, so a script can tell "no terminal" apart from a failure.</p>

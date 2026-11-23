@@ -157,7 +157,7 @@ addons:
 </table>
 </div>
 <p>An add-on name uses lower-case letters, digits and hyphens, starts with a letter and has at most 32 characters. The name <code>config</code> is reserved, because that add-on's own file would be <code>config.yaml</code>. A name that breaks these rules is skipped with a warning.</p>
-<p>The repo add-on's settings (<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>) are described in the <a href="addon-repo.html#settings">repo add-on guide</a>.</p>
+<p>The repo add-on's settings (<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>, <code>single_branch</code> and <code>quiet_jump</code>) are described in the <a href="addon-repo.html#settings">repo add-on guide</a>.</p>
 <h2 id="function-names"><a class="anchor" href="#function-names">Function names</a></h2>
 <p>Rename a function when you want a shorter name, or when the default clashes with something you already use. The entry name and each add-on command become <a href="glossary.html#shell-function">shell functions</a>, and you name them all in <code>config.yaml</code>.</p>
 <p>Every name, yours or the add-on's default, must pass these checks in order. A name that fails one is skipped with a warning that names the config key. Your other functions still load.</p>
