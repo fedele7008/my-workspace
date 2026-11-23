@@ -24,6 +24,53 @@ cmp $XDG_CONFIG_HOME/my-workspace/config.yaml expected-enabled.yaml
 ! exec my-workspace addons enable nosuch --yes
 stderr 'not found'
 
+# disable sets enabled: false and the add-on's functions go away at the next init.
+exec my-workspace addons disable repo
+stdout 'functions stay defined in open shells until you open a new one'
+grep '^    enabled: false$' xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+! stdout 'function rj '
+
+# enable with --name on a fresh home (no config.yaml: the starter is written first).
+rm xdg/config/my-workspace/config.yaml
+exec my-workspace addons enable repo --yes --name repo=rp --name jump=go2
+stdout 'to get: rp, go2'
+grep '^    enabled: true$' xdg/config/my-workspace/config.yaml
+grep '^      repo: rp$' xdg/config/my-workspace/config.yaml
+grep '^      jump: go2$' xdg/config/my-workspace/config.yaml
+grep '^# Add-ons are opt-in' xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+stdout 'function rp '
+stdout 'function go2 '
+
+# disable keeps the commands; a later enable restores the names.
+exec my-workspace addons disable repo
+grep '^    enabled: false$' xdg/config/my-workspace/config.yaml
+grep '^    commands:$' xdg/config/my-workspace/config.yaml
+grep '^      jump: go2$' xdg/config/my-workspace/config.yaml
+exec my-workspace addons enable repo --yes
+exec my-workspace init bash
+stdout 'function rp '
+stdout 'function go2 '
+
+# rename changes one function name.
+exec my-workspace addons rename repo jump=jj
+stdout 'to get: rp, jj'
+grep '^      jump: jj$' xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+stdout 'function jj '
+! stdout 'function go2 '
+
+# An unknown command id is a usage error that lists the ids.
+! exec my-workspace addons rename repo nope=x
+stderr 'commands: repo, jump'
+
+# Without a terminal and without --yes, enable refuses and names --yes.
+exec my-workspace addons disable repo
+! exec my-workspace addons enable repo
+stderr '--yes'
+grep '^    enabled: false$' xdg/config/my-workspace/config.yaml
+
 -- expected-enabled.yaml --
 # my-workspace configuration (schema 1).
 # Written by "my-workspace config init". Edit freely: unknown keys only warn.
