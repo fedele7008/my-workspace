@@ -1,12 +1,62 @@
 # REPO-02 through the shipped binary and a real git: `repo clone` types the ref
 # exactly (D-19), infers project, version and directory (D-15..D-18), cds through
 # the directive channel (D-20), and every failure leaves no directory and no
-# profile behind.
+# profile behind. The ref is optional (D-08 as amended in Phase 03.1: positional,
+# --ref, or none: the remote's default branch without a terminal, the picker on
+# one, see TestRepoClonePicker) and every clone fetches all branches (D-07).
 env MW_ADDON_DIR=/opt/mw/addons
 env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
 env MW_SHELL=bash
 mkremote remotes/prod.git
 chmod 755 bin/git
+
+# No ref and no terminal: the remote's default branch, said on stderr, as a full
+# clone (every branch under refs/remotes/origin), registered, directive file empty.
+env MW_DIRECTIVE_FILE=$WORK/df0
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git --no-cd
+stderr 'repo: note: no ref given and no terminal; cloning the default branch main'
+stderr 'cloned main \(branch\) into ~/work/prod-main'
+exists home/work/prod-main/BRANCH
+grep '^main$' home/work/prod-main/BRANCH
+grep 'ref: main\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+exec git -C home/work/prod-main config --get-all remote.origin.fetch
+stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'
+exec git -C home/work/prod-main branch -r
+stdout 'origin/release/7\.10'
+stdout 'origin/release/7\.2'
+! grep . df0
+
+# The ref once, positionally or with --ref; both is a usage error that touches nothing.
+! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main --ref main --dir bothref
+stderr 'repo clone: give the ref once: as an argument or with --ref'
+! exists home/work/bothref
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git --ref release/7.2 --dir viaflag --no-cd
+stderr 'cloned release/7\.2 \(branch\)'
+grep '^release/7\.2$' home/work/viaflag/BRANCH
+! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git --ref '' --dir emptyref
+stderr 'the ref is empty'
+! exists home/work/emptyref
+
+# A tag clone is a full clone too, with the tag checked out detached.
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git v7.2.1 --dir tagfull --no-cd
+exec git -C home/work/tagfull branch -r
+stdout 'origin/release/7\.10'
+exec git -C home/work/tagfull rev-parse --abbrev-ref HEAD
+stdout '^HEAD$'
+
+# A remote with no branches or tags, and one whose HEAD points nowhere, are refused
+# before anything is created.
+exec git init -q --bare remotes/empty.git
+! exec my-workspace run repo repo -- clone $WORK/remotes/empty.git
+stderr 'has no branches or tags; nothing was cloned'
+! exists home/work/empty-main
+exec cp -R remotes/prod.git remotes/nohead.git
+exec git -C remotes/nohead.git symbolic-ref HEAD refs/heads/gone
+! exec my-workspace run repo repo -- clone $WORK/remotes/nohead.git
+stderr 'has no default branch; pass a ref: repo clone <url> <ref>'
+exec ls -A home/work
+! stdout 'mw-clone'
+! stdout 'nohead'
 
 # A lightweight tag: ref_type tag, dir from the version in the tag name, and
 # --no-cd leaves the directive file empty.
@@ -43,9 +93,9 @@ grep 'remote: /.*/remotes/prod\.git' xdg/config/my-workspace/repo.yaml
 
 # No version in the ref: the ref's slug fills the template; the cd goes to the clone.
 env MW_DIRECTIVE_FILE=$WORK/df4
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main
-grep '^main$' home/work/prod-main/BRANCH
-grep 'cd -- ''.*/home/work/prod-main''$' df4
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main --parent $WORK/p4
+grep '^main$' p4/prod-main/BRANCH
+grep 'cd -- ''.*/p4/prod-main''$' df4
 
 # release/7.2 is the branch of that name, not feature/release/7.2.
 env MW_DIRECTIVE_FILE=$WORK/df5
@@ -57,7 +107,7 @@ grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2\n    ref_type: branch
 env MW_DIRECTIVE_FILE=$WORK/df6
 ! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git nope
 stderr 'neither a branch nor a tag'
-stderr 'a commit SHA cannot be cloned with --single-branch'
+stderr 'a commit cannot be cloned directly'
 ! exists home/work/prod-nope
 ! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release
 stderr 'neither a branch nor a tag'
@@ -119,8 +169,9 @@ stderr 'clone failed'
 exec ls -A home/work
 ! stdout 'mw-clone'
 ! grep 'dir: failed' xdg/config/my-workspace/repo.yaml
-grep 'ls-remote --heads --tags -- .*prod\.git refs/heads/release/7\.10 refs/tags/release/7\.10' git.log
-grep 'clone --single-branch --branch=release/7\.10 -- .*prod\.git repo$' git.log
+grep 'ls-remote --symref -- .*prod\.git$' git.log
+grep 'clone --branch=release/7\.10 -- .*prod\.git repo$' git.log
+! grep 'single-branch' git.log
 env GITLOG=
 env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
 
@@ -143,6 +194,7 @@ stderr 'addons\.repo\.settings\.dir_template: unknown placeholder \{bogus\}'
 stderr 'addons\.repo\.settings\.version_regex: invalid regular expression, using the default'
 exists home/work/prod-7.10/BRANCH
 
+-- df0 --
 -- df1 --
 -- df2 --
 -- df3 --

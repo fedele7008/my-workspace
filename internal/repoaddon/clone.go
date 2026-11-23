@@ -15,12 +15,14 @@ import (
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
 	register(subcommand{
 		names: []string{"clone"},
-		usage: "repo clone <url> <ref> [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]\n" +
+		usage: "repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]\n" +
 			"                        make a single-branch clone, register it and cd into it",
 		run: (*App).clone,
 	})
@@ -64,7 +66,7 @@ func importGitEnv() []string {
 	return append(env, "GIT_ALLOW_PROTOCOL="+allowedProtocols)
 }
 
-// cloneInto makes a single-branch clone of ref from url in a hidden temporary
+// cloneInto makes a full-branch clone (D-07) checked out at ref from url in a hidden temporary
 // directory inside parent (created 0755 when missing), then hands the finished
 // checkout to commit, which moves it into place. git's output goes to stderr's
 // writer of the caller's choice. SIGINT and SIGTERM, which reach the whole
@@ -162,8 +164,11 @@ func killedBy(err error) os.Signal {
 	return ws.Signal()
 }
 
-// clone is REPO-02: a single-branch clone of ref into the work folder,
-// registered with its ref type, then a cd into it (D-15..D-20). The clone is
+// clone is REPO-02: a full-branch clone checked out at ref (a tag detached) into
+// the work folder, registered with its ref type, then a cd into it (D-07,
+// D-15..D-20). The ref is optional (D-08): on a terminal the core picker offers
+// the remote's branches and tags (D-09), without one the remote's default branch
+// is cloned. The clone is
 // made in a hidden temporary directory and moved into place only together with
 // the registration, under the repo.yaml lock, so a failed clone leaves neither
 // a directory nor a profile.
@@ -176,6 +181,7 @@ func (a *App) clone(args []string) int {
 	alias := fs.String("alias", "", "short name")
 	project := fs.String("project", "", "project name (default: from the remote URL)")
 	version := fs.String("version", "", "project version (default: from the ref)")
+	refFlag := fs.String("ref", "", "branch or tag to check out (default: pick one, or the remote's default branch)")
 	parentFlag := fs.String("parent", "", "parent directory (default: settings work_root)")
 	noCd := fs.Bool("no-cd", false, "do not cd into the clone")
 	if err := fs.Parse(args); err != nil {
@@ -186,12 +192,21 @@ func (a *App) clone(args []string) int {
 		a.errf("repo clone: %v\n", err)
 		return 2
 	}
-	if fs.NArg() != 2 {
-		fmt.Fprintln(a.Stderr, "repo clone: usage: repo clone <url> <ref> [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]")
+	const usage = "repo clone: usage: repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]"
+	if fs.NArg() != 1 && fs.NArg() != 2 {
+		fmt.Fprintln(a.Stderr, usage)
 		return 2
 	}
-	url, ref := fs.Arg(0), fs.Arg(1)
-	if code := a.checkCloneArgs(url, ref, *alias, *dirFlag, *project, *version); code != 0 {
+	url, ref := fs.Arg(0), *refFlag
+	refGiven := fs.Changed("ref")
+	if fs.NArg() == 2 {
+		if refGiven {
+			fmt.Fprintln(a.Stderr, "repo clone: give the ref once: as an argument or with --ref")
+			return 2
+		}
+		ref, refGiven = fs.Arg(1), true
+	}
+	if code := a.checkCloneArgs(url, ref, refGiven, *alias, *dirFlag, *project, *version); code != 0 {
 		return code
 	}
 
@@ -202,6 +217,17 @@ func (a *App) clone(args []string) int {
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
 		a.errf("repo: %s\n", w)
+	}
+
+	// With no ref the remote is asked first (one ls-remote call), because the
+	// directory name, the version and the registration all depend on the ref.
+	var refType string
+	if !refGiven {
+		var code int
+		ref, refType, code = a.chooseRef(url)
+		if code != 0 {
+			return code
+		}
 	}
 	proj := *project
 	if proj == "" {
@@ -287,14 +313,21 @@ func (a *App) clone(args []string) int {
 		a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", profile.Name())
 	}
 
-	refType, err := LsRemoteType(url, ref)
-	if errors.Is(err, ErrUnknownRef) {
-		a.errf("repo: ref %q is neither a branch nor a tag on %s (a commit SHA cannot be cloned with --single-branch)\n", ref, RedactURL(url))
-		return 1
-	}
-	if err != nil {
-		a.errf("repo: %v\n", err)
-		return 1
+	if refGiven {
+		rr, err := ListRemoteRefs(url)
+		if err != nil {
+			a.errf("repo: %v\n", err)
+			return 1
+		}
+		refType, err = typeFromLsRemote(rr.Raw, ref)
+		if errors.Is(err, ErrUnknownRef) {
+			a.errf("repo: ref %q is neither a branch nor a tag on %s; a commit cannot be cloned directly: clone a branch or tag, then check out the commit\n", matcher.Sanitize(ref), RedactURL(url))
+			return 1
+		}
+		if err != nil {
+			a.errf("repo: %v\n", err)
+			return 1
+		}
 	}
 	profile.RefType = refType
 
@@ -339,15 +372,83 @@ func (a *App) clone(args []string) int {
 	return 0
 }
 
+// chooseRef is D-08 and D-09: with no ref given it asks the remote for its
+// branches and tags once, then on a terminal lets the user pick one with the
+// core picker (the default branch first, Enter takes it), and without a terminal
+// takes the default branch and says so. It returns the ref, its type and a
+// non-zero exit code after printing why not.
+func (a *App) chooseRef(url string) (ref, refType string, code int) {
+	shown := RedactURL(url)
+	// The core opens its own terminal for the picker; this only probes for one.
+	tty, terr := openTTY()
+	if terr == nil {
+		_ = tty.Close()
+	}
+	rr, err := ListRemoteRefs(url)
+	if err != nil {
+		a.errf("repo: %v\n", err)
+		return "", "", 1
+	}
+	if terr != nil {
+		if len(rr.Refs) == 0 {
+			a.errf("repo clone: %s has no branches or tags; nothing was cloned\n", shown)
+			return "", "", 1
+		}
+		if !safeRef(rr.Default) {
+			a.errf("repo clone: %s has no default branch; pass a ref: repo clone <url> <ref>\n", shown)
+			return "", "", 2
+		}
+		ref = rr.Default
+		a.errf("repo: note: no ref given and no terminal; cloning the default branch %s\n", matcher.Sanitize(ref))
+	} else {
+		req, dropped := refPickRequest(rr)
+		if len(req.Items) == 0 {
+			a.errf("repo clone: %s has no branches or tags; nothing was cloned\n", shown)
+			return "", "", 1
+		}
+		if dropped > 0 {
+			a.errf("repo: note: the picker shows %d of %d refs; pass the ref to clone one that is not shown\n", len(req.Items), len(req.Items)+dropped)
+		}
+		id, perr := a.Ctx.Pick(req)
+		switch {
+		case errors.Is(perr, addonsdk.ErrCancelled):
+			fmt.Fprintln(a.Stderr, "repo clone: cancelled; nothing was cloned")
+			return "", "", exitCancelled
+		case errors.Is(perr, addonsdk.ErrNoTTY):
+			return "", "", protocol.PickExitNoTTY
+		case perr != nil:
+			a.errf("repo: %v\n", perr)
+			return "", "", 1
+		}
+		ref = strings.TrimPrefix(strings.TrimPrefix(id, "refs/heads/"), "refs/tags/")
+		if !safeRef(ref) {
+			fmt.Fprintln(a.Stderr, "repo: the picker returned an unusable ref")
+			return "", "", 1
+		}
+	}
+	// A name that is both a branch and a tag is a branch, which is what
+	// `git clone --branch` checks out.
+	refType, err = typeFromLsRemote(rr.Raw, ref)
+	if err != nil {
+		a.errf("repo: ref %q is neither a branch nor a tag on %s\n", matcher.Sanitize(ref), shown)
+		return "", "", 1
+	}
+	return ref, refType, 0
+}
+
 // checkCloneArgs rejects arguments that must never reach git or the file system
 // (T-02-19, T-02-20): an option-looking url or ref, control characters, a bad
 // alias, a --dir that is not one visible path component.
-func (a *App) checkCloneArgs(url, ref, alias, dir, project, version string) int {
+func (a *App) checkCloneArgs(url, ref string, refGiven bool, alias, dir, project, version string) int {
 	bad := func(format string, args ...any) int {
 		a.errf("repo clone: "+format+"\n", args...)
 		return 2
 	}
-	for _, v := range []struct{ name, val string }{{"url", url}, {"ref", ref}} {
+	checks := []struct{ name, val string }{{"url", url}}
+	if refGiven {
+		checks = append(checks, struct{ name, val string }{"ref", ref})
+	}
+	for _, v := range checks {
 		switch {
 		case v.val == "":
 			return bad("the %s is empty", v.name)
