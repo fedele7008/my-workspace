@@ -131,7 +131,11 @@ func runDoctorFix(cmd *cobra.Command, env doctor.Env, checks []doctor.Check, asJ
 		}
 		applied++
 	}
-	fmt.Fprintf(info, "\ndoctor: applied %d %s\n", applied, plural(applied, "fix", "fixes"))
+	suffix := "es"
+	if applied == 1 {
+		suffix = ""
+	}
+	fmt.Fprintf(info, "\ndoctor: applied %d fix%s\n", applied, suffix)
 	if dir := doctor.BackupDir(fixes); dir != "" {
 		fmt.Fprintf(info, "doctor: backup in %s\n", matcher.Sanitize(dir))
 	}
@@ -147,13 +151,6 @@ func runDoctorFix(cmd *cobra.Command, env doctor.Env, checks []doctor.Check, asJ
 		return &exitError{code: 1}
 	}
 	return rerr
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }
 
 // useColor reports whether the report may be coloured: only when w is a terminal
