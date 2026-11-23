@@ -18,7 +18,29 @@ env MW_ADDON_DIR=/opt/mw/addons
 env ZDOTDIR=
 env SHELL=/bin/bash
 
-# (a) Fresh home: no config.yaml, a .bashrc with one hand line that is not an init
+# (a) No terminal and no --yes: the plan is printed, the exit status is 75 and the
+# tree of HOME and the XDG dirs is byte for byte what it was (D-22, D-14.1).
+treehash before home xdg
+exec sh -c 'my-workspace doctor --fix > out0.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '^doctor --fix will:$' out0.txt
+grep 'create config\.yaml' out0.txt
+grep 'install the hook in ~/\.bashrc' out0.txt
+grep 'refresh the init snapshot for bash' out0.txt
+! grep 'doctor: applied' out0.txt
+treehash after home xdg
+cmp before after
+! exists xdg/config/my-workspace/config.yaml
+
+# --yes alone, without --fix, is a usage error (exit 2) and changes nothing.
+exec sh -c 'my-workspace doctor --yes > out1.txt 2> err1.txt; echo rc=$?'
+stdout '^rc=2$'
+! grep . out1.txt
+grep 'only goes with --fix' err1.txt
+treehash after2 home xdg
+cmp before after2
+
+# (b) Fresh home: no config.yaml, a .bashrc with one hand line that is not an init
 # line (so the hook is reported missing and really installed). doctor --fix --yes
 # creates the starter config, hooks every shell on PATH and refreshes each
 # snapshot, then reports: nothing it set out to resolve is still a warning.
@@ -46,5 +68,45 @@ grep '✓ bash: init up to date' out.txt
 exec head -n 1 home/.bashrc
 stdout '^export EDITOR=vi$'
 
+# (c) Add-on problems stay the user's call (D-22). The repo add-on is enabled over
+# the starter file, with one profile whose directory is missing. The config change
+# makes the saved snapshots stale, so only snapshot refreshes remain to be done
+# for the core; the repo finding keeps its fix command and nothing is re-cloned.
+cp cfg/enable-repo.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+exec sh -c 'my-workspace doctor --fix --yes > out2.txt; echo rc=$?'
+stdout '^rc=1$'
+! grep 'create config\.yaml' out2.txt
+! grep 'install the hook' out2.txt
+grep 'refresh the init snapshot for bash' out2.txt
+grep '! gone: ~/work/gone is missing' out2.txt
+grep 'fix: repo clone git@example\.com:team/gone\.git main --parent ~/work --dir gone \(or forget it: repo rm gone\)' out2.txt
+! exists home/work/gone
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+
+# Again: the core has nothing left to fix, and the repo finding is still only a fix command.
+exec sh -c 'my-workspace doctor --fix --yes > out3.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '^doctor: nothing to fix automatically$' out3.txt
+! grep 'doctor: applied' out3.txt
+grep '! gone: ~/work/gone is missing' out3.txt
+! exists home/work/gone
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+
 -- home/.bashrc --
 export EDITOR=vi
+-- cfg/enable-repo.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: gone
+    parent: ~/work
+    dir: gone
+    project: gone
+    version: "1.0"
+    remote: git@example.com:team/gone.git
+    ref: main

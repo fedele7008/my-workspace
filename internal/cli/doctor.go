@@ -42,6 +42,9 @@ func newDoctorCmd() *cobra.Command {
 			"with --fix and no terminal and no --yes: 75, nothing changed.",
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if yes && !fix {
+				return usageErrorf("--yes only goes with --fix")
+			}
 			corePath, err := resolveCorePath()
 			if err != nil {
 				return err
@@ -108,8 +111,15 @@ func runDoctorFix(cmd *cobra.Command, env doctor.Env, checks []doctor.Check, asJ
 		}
 	}
 	if !yes {
-		fmt.Fprintln(stderr, "run again with --yes, or on a terminal, to apply")
-		return &exitError{code: exitNoTerminal}
+		ok, haveTTY := confirmApply("Apply these fixes? [y/N] ")
+		switch {
+		case !haveTTY:
+			fmt.Fprintln(stderr, "run again with --yes, or on a terminal, to apply")
+			return &exitError{code: exitNoTerminal}
+		case !ok:
+			fmt.Fprintln(stderr, "nothing was changed")
+			return &exitError{code: 1}
+		}
 	}
 
 	applied := 0
