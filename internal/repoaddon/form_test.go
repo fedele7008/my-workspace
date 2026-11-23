@@ -3,17 +3,16 @@ package repoaddon
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"charm.land/huh/v2"
+
+	"my-workspace/internal/formrun"
 )
 
 func fullProfile() Profile {
@@ -165,37 +164,6 @@ func TestInferInto(t *testing.T) {
 	}
 }
 
-// chunkReader returns its chunks one per Read call, then io.EOF.
-type chunkReader struct{ chunks []string }
-
-func (c *chunkReader) Read(b []byte) (int, error) {
-	if len(c.chunks) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(b, c.chunks[0])
-	c.chunks = c.chunks[1:]
-	return n, nil
-}
-
-func TestDropSuspend(t *testing.T) {
-	got, err := io.ReadAll(dropSuspend{strings.NewReader("p\x1a72\n")})
-	if err != nil || string(got) != "p72\n" {
-		t.Errorf("ReadAll = %q, %v, want \"p72\\n\"", got, err)
-	}
-
-	// A chunk that is only Ctrl-Z is never returned as 0 bytes with a nil error.
-	buf := make([]byte, 16)
-	n, err := dropSuspend{&chunkReader{[]string{"\x1a", "x\n"}}}.Read(buf)
-	if err != nil || string(buf[:n]) != "x\n" {
-		t.Errorf("first Read = %q, %v, want \"x\\n\", nil", buf[:n], err)
-	}
-
-	n, err = dropSuspend{&chunkReader{[]string{"\x1a"}}}.Read(buf)
-	if n != 0 || err != io.EOF {
-		t.Errorf("Ctrl-Z then end of input: Read = %d, %v, want 0, EOF", n, err)
-	}
-}
-
 // formEvents is the ordered log of what a line-mode runForm did to the terminal
 // and its signal catch, written by the recorders formRecorders installs.
 type formEvents struct {
@@ -228,20 +196,20 @@ func (e *formEvents) count(ev string) int {
 	return n
 }
 
-// formRecorders replaces notifyForm, holdSuspendKey and exitForSignal with
-// recorders (no termios is touched, no signal is sent to the test process,
+// formRecorders replaces formrun.NotifyForm, formrun.HoldSuspendKey and
+// exitForSignal with recorders (no termios is touched, no signal is sent to the test process,
 // nothing exits) and restores them at cleanup. The returned channel is the one
 // the form catches signals on; hold fails with holdErr when it is not nil.
 func formRecorders(t *testing.T, holdErr error) (*formEvents, chan os.Signal) {
 	t.Helper()
 	ev := &formEvents{held: make(chan struct{})}
 	sigs := make(chan os.Signal, 4)
-	oldNotify, oldHold, oldExit := notifyForm, holdSuspendKey, exitForSignal
-	t.Cleanup(func() { notifyForm, holdSuspendKey, exitForSignal = oldNotify, oldHold, oldExit })
-	notifyForm = func() (<-chan os.Signal, func()) {
+	oldNotify, oldHold, oldExit := formrun.NotifyForm, formrun.HoldSuspendKey, exitForSignal
+	t.Cleanup(func() { formrun.NotifyForm, formrun.HoldSuspendKey, exitForSignal = oldNotify, oldHold, oldExit })
+	formrun.NotifyForm = func() (<-chan os.Signal, func()) {
 		return sigs, func() { ev.add("stop") }
 	}
-	holdSuspendKey = func(tty *os.File) (func(), error) {
+	formrun.HoldSuspendKey = func(tty *os.File) (func(), error) {
 		ev.add("hold")
 		ev.tty = tty
 		ev.once.Do(func() { close(ev.held) })
@@ -314,161 +282,59 @@ func TestLineModeHoldsSuspend(t *testing.T) {
 	})
 }
 
-// oneInputForm is a form of one Alias input bound to v.
-func oneInputForm(v *string, validate func(string) error) *huh.Form {
-	in := huh.NewInput().Title("Alias").Value(v)
-	if validate != nil {
-		in.Validate(validate)
-	}
-	return huh.NewForm(huh.NewGroup(in))
-}
-
-func TestLineModeRestoresOnSignal(t *testing.T) {
+// TestLineModeSignalsExit: a signal that ends a line-mode form other than SIGINT
+// reaches the add-on as the interrupted line and the exit (formrun returns it as
+// an *InterruptedError once the terminal is restored); SIGINT is a cancellation.
+func TestLineModeSignalsExit(t *testing.T) {
 	for _, c := range []struct {
 		sig  syscall.Signal
-		name string
 		want []string
 	}{
-		{syscall.SIGINT, "SIGINT", []string{"hold", "restore", "stop"}},
-		{syscall.SIGQUIT, "SIGQUIT", []string{"hold", "restore", "exit:131", "stop"}},
-		{syscall.SIGTERM, "SIGTERM", []string{"hold", "restore", "exit:143", "stop"}},
-		{syscall.SIGHUP, "SIGHUP", []string{"hold", "restore", "exit:129", "stop"}},
+		{syscall.SIGINT, []string{"hold", "restore", "stop"}},
+		{syscall.SIGQUIT, []string{"hold", "restore", "stop", "exit:131"}},
+		{syscall.SIGTERM, []string{"hold", "restore", "stop", "exit:143"}},
+		{syscall.SIGHUP, []string{"hold", "restore", "stop", "exit:129"}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			for _, when := range []string{"queued", "after-hold"} {
-				t.Run(when, func(t *testing.T) {
-					fakeTTY(t)
-					tty, _ := openTTY()
-					ev, sigs := formRecorders(t, nil)
-					if when == "queued" {
-						sigs <- c.sig // arrived between the catch and the hold
-					}
-					var v string
-					res := make(chan error, 1)
-					go func() { res <- runForm(tty, oneInputForm(&v, nil), nil) }()
-					if when == "after-hold" {
-						select {
-						case <-ev.held:
-						case <-time.After(5 * time.Second):
-							t.Fatal("the terminal was never held")
-						}
-						sigs <- c.sig
-					}
-					select {
-					case err := <-res:
-						if !errors.Is(err, ErrFormCancelled) {
-							t.Errorf("runForm = %v, want ErrFormCancelled", err)
-						}
-					case <-time.After(5 * time.Second):
-						t.Fatal("runForm did not return after the signal")
-					}
-					if got := ev.events(); !slices.Equal(got, c.want) {
-						t.Errorf("events = %v, want %v", got, c.want)
-					}
-				})
+		t.Run(c.sig.String(), func(t *testing.T) {
+			fakeTTY(t)
+			tty, _ := openTTY()
+			ev, sigs := formRecorders(t, nil)
+			sigs <- c.sig
+			var v string
+			in := huh.NewInput().Title("Alias").Value(&v)
+			err := runForm(tty, huh.NewForm(huh.NewGroup(in)), nil)
+			if !errors.Is(err, ErrFormCancelled) {
+				t.Errorf("runForm = %v, want ErrFormCancelled", err)
+			}
+			if got := ev.events(); !slices.Equal(got, c.want) {
+				t.Errorf("events = %v, want %v", got, c.want)
 			}
 		})
 	}
 }
 
-func TestLineModeRestoresOnPanic(t *testing.T) {
-	master := fakeTTY(t)
-	tty, _ := openTTY()
-	ev, _ := formRecorders(t, nil)
-	if _, err := master.WriteString("x\n"); err != nil {
-		t.Fatal(err)
-	}
-	var v string
-	var recovered any
-	func() {
-		defer func() { recovered = recover() }()
-		_ = runForm(tty, oneInputForm(&v, func(string) error { panic("boom") }), nil)
-	}()
-	if s := fmt.Sprint(recovered); !strings.Contains(s, "boom") {
-		t.Errorf("recovered %q, want a value naming the panic \"boom\"", s)
-	}
-	if got := ev.events(); !slices.Equal(got, []string{"hold", "restore", "stop"}) {
-		t.Errorf("events = %v, want [hold restore stop]", got)
-	}
-}
-
 // TestFormTypeAheadDiscard (user decision 2026-11-23, "Ignore typed-ahead Enter"):
-// the profile-form runner throws the queued input away before the form reads
-// anything, fails closed when it cannot, and the multi-selects never discard.
-// No terminal is used: a pipe end stands in for the tty and TERM=dumb selects line
-// mode; the form's first validation proves it has read, and the discard must come
-// first.
+// the profile-form runner fails closed when the discard fails, so no field is asked
+// and the profile stays as it was. (The ordering and the multi-select rule are
+// pinned in internal/formrun.) A pipe end stands in for the tty and TERM=dumb
+// selects line mode.
 func TestFormTypeAheadDiscard(t *testing.T) {
 	t.Setenv("TERM", "dumb")
-	// tty returns the read end of a pipe that holds content; the write end stays
-	// open, so the form never sees end of input. Nothing but reads is done on it.
-	tty := func(t *testing.T, content string) *os.File {
-		t.Helper()
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { r.Close(); w.Close() })
-		if _, err := w.WriteString(content); err != nil {
-			t.Fatal(err)
-		}
-		return r
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	stub := func(t *testing.T, fn func(*os.File) error) {
-		t.Helper()
-		old := discardTypeAhead
-		discardTypeAhead = fn
-		t.Cleanup(func() { discardTypeAhead = old })
+	t.Cleanup(func() { r.Close(); w.Close() })
+	boom := errors.New("boom")
+	old := formrun.DiscardTypeAhead
+	formrun.DiscardTypeAhead = func(*os.File) error { return boom }
+	t.Cleanup(func() { formrun.DiscardTypeAhead = old })
+	p := fullProfile()
+	err = profileForm(r, "Register", &p, allFields)
+	if !errors.Is(err, boom) || errors.Is(err, ErrFormCancelled) {
+		t.Errorf("err = %v, want one wrapping the discard error", err)
 	}
-	oneInput := func(v *string) *huh.Form {
-		return huh.NewForm(huh.NewGroup(huh.NewInput().Title("x").Value(v)))
+	if p != fullProfile() {
+		t.Errorf("profile changed to %+v", p)
 	}
-
-	t.Run("runFormWith discards once, before the form reads", func(t *testing.T) {
-		f := tty(t, "x\n")
-		var mu sync.Mutex
-		var order []string
-		note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
-		var gotTTY *os.File
-		stub(t, func(tt *os.File) error {
-			note("discard")
-			gotTTY = tt
-			return nil
-		})
-		var v string
-		in := huh.NewInput().Title("x").Value(&v).Validate(func(string) error { note("read"); return nil })
-		if err := runFormWith(f, huh.NewForm(huh.NewGroup(in)), nil); err != nil {
-			t.Fatal(err)
-		}
-		if gotTTY != f || !slices.Equal(order, []string{"discard", "read"}) {
-			t.Errorf("order = %v, tty is the form's: %v; want [discard read] with the form's tty", order, gotTTY == f)
-		}
-	})
-	t.Run("a failed discard stops profileForm", func(t *testing.T) {
-		f := tty(t, "")
-		boom := errors.New("boom")
-		stub(t, func(*os.File) error { return boom })
-		p := fullProfile()
-		err := profileForm(f, "Register", &p, allFields)
-		if !errors.Is(err, boom) || errors.Is(err, ErrFormCancelled) {
-			t.Errorf("err = %v, want one wrapping the discard error", err)
-		}
-		if p != fullProfile() {
-			t.Errorf("profile changed to %+v", p)
-		}
-		if out, _ := os.ReadFile(f.Name()); strings.Contains(string(out), "Alias") {
-			t.Errorf("a field was asked after the discard failed:\n%s", out)
-		}
-	})
-	t.Run("runForm never discards", func(t *testing.T) {
-		var calls int
-		stub(t, func(*os.File) error { calls++; return nil })
-		var v string
-		if err := runForm(tty(t, "x\n"), oneInput(&v), nil); err != nil {
-			t.Fatal(err)
-		}
-		if calls != 0 {
-			t.Errorf("runForm called the discard %d times, want 0 (the multi-selects keep the input)", calls)
-		}
-	})
 }

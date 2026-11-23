@@ -1,6 +1,6 @@
 //go:build linux
 
-package repoaddon
+package formrun
 
 import (
 	"io"
@@ -59,10 +59,10 @@ func openPty(t *testing.T) (master, slave *os.File) {
 	return m, s
 }
 
-// TestDisableSuspendKeyClearsAndRestoresVSUSP: the suspend character of a pty
+// TestSuspendKeyClearsAndRestoresVSUSP: the suspend character of a pty
 // slave is switched off while the form holds it, and the returned func puts the
 // original byte back.
-func TestDisableSuspendKeyClearsAndRestoresVSUSP(t *testing.T) {
+func TestSuspendKeyClearsAndRestoresVSUSP(t *testing.T) {
 	_, slave := openPty(t)
 	before := ttyTermios(t, slave)
 	if before.Cc[unix.VSUSP] == 0 {
@@ -88,10 +88,10 @@ func TestDisableSuspendKeyClearsAndRestoresVSUSP(t *testing.T) {
 	}
 }
 
-// TestDisableSuspendKeyRestoreTouchesOnlyVSUSP: a setting changed between hold
+// TestSuspendKeyRestoreTouchesOnlyVSUSP: a setting changed between hold
 // and restore (here ECHO and VINTR, changed by someone else) survives the restore.
 // The restore must re-read the current settings, not write back a snapshot.
-func TestDisableSuspendKeyRestoreTouchesOnlyVSUSP(t *testing.T) {
+func TestSuspendKeyRestoreTouchesOnlyVSUSP(t *testing.T) {
 	_, slave := openPty(t)
 	restore, err := disableSuspendKey(slave)
 	if err != nil {
@@ -116,9 +116,9 @@ func TestDisableSuspendKeyRestoreTouchesOnlyVSUSP(t *testing.T) {
 	}
 }
 
-// TestDisableSuspendKeyAlreadyDisabled: a suspend character that is already 0
+// TestSuspendKeyAlreadyDisabled: a suspend character that is already 0
 // is left alone: a non-nil no-op restore, nil error, settings unchanged.
-func TestDisableSuspendKeyAlreadyDisabled(t *testing.T) {
+func TestSuspendKeyAlreadyDisabled(t *testing.T) {
 	_, slave := openPty(t)
 	tio := ttyTermios(t, slave)
 	tio.Cc[unix.VSUSP] = 0
@@ -138,10 +138,10 @@ func TestDisableSuspendKeyAlreadyDisabled(t *testing.T) {
 	}
 }
 
-// TestDisableSuspendKeyNotATerminal: a regular file and a pipe are not
+// TestSuspendKeyNotATerminal: a regular file and a pipe are not
 // terminals. The call must not panic, must return a usable func and nil error,
 // and must not change the file.
-func TestDisableSuspendKeyNotATerminal(t *testing.T) {
+func TestSuspendKeyNotATerminal(t *testing.T) {
 	f, err := os.CreateTemp(t.TempDir(), "notatty")
 	if err != nil {
 		t.Fatal(err)
@@ -176,10 +176,10 @@ func TestDisableSuspendKeyNotATerminal(t *testing.T) {
 	}
 }
 
-// TestDisableSuspendKeyKeepsTypeAhead: input typed before the call is still
+// TestSuspendKeyKeepsTypeAhead: input typed before the call is still
 // readable afterwards (TCSETS applies at once and keeps pending input; TCSETSF
 // would flush it, and a flushed Enter would be lost from a line-mode form).
-func TestDisableSuspendKeyKeepsTypeAhead(t *testing.T) {
+func TestSuspendKeyKeepsTypeAhead(t *testing.T) {
 	master, slave := openPty(t)
 	if _, err := master.WriteString("abc\n"); err != nil {
 		t.Fatal(err)

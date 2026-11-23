@@ -10,6 +10,14 @@ import (
 	"my-workspace/internal/config"
 )
 
+// init keeps the enable and rename tests off the developer's real terminal (like
+// TestMain does for the other prompts): there is no terminal to open and nobody to
+// ask about a shadow unless a test installs its own.
+func init() {
+	openEnableTTY = func() (*os.File, error) { return nil, os.ErrNotExist }
+	confirmShadow = func(string) (bool, bool) { return false, false }
+}
+
 // demoAddon is a POSIX sh add-on whose __manifest declares two commands.
 const demoAddon = "#!/bin/sh\n" +
 	"if [ \"$1\" = __manifest ]; then\n" +

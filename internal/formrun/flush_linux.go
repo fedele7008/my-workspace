@@ -1,6 +1,6 @@
 //go:build linux
 
-package repoaddon
+package formrun
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func init() { discardTypeAhead = flushTypeAhead }
+func init() { DiscardTypeAhead = flushTypeAhead }
 
 // flushTypeAhead throws away the input already queued on the terminal tty, so a
 // key typed before a profile form appeared (the Enter of a quick `repo add⏎⏎`)

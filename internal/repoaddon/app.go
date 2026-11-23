@@ -103,6 +103,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 		fmt.Fprintf(stderr, "%s: %v\n", ctx.CommandName(cmdID), err)
 		return 1
 	}
+	interruptName = a.name(cmdID) // D-04: an interrupted form names the user's command
 	if cmdID == "repo" && len(args) > 0 {
 		if sc, ok := findSubcommand(args[0]); ok {
 			return sc.run(a, args[1:])

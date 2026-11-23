@@ -1,6 +1,6 @@
 //go:build linux
 
-package repoaddon
+package formrun
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func init() { holdSuspendKey = disableSuspendKey }
+func init() { HoldSuspendKey = disableSuspendKey }
 
 // disableSuspendKey switches the suspend character (VSUSP) of the terminal tty
 // off, so Ctrl-Z reaches a line-mode form as an ordinary byte instead of the

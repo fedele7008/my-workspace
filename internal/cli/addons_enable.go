@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,12 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
 
 	"my-workspace/internal/addon"
 	"my-workspace/internal/backup"
 	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/matcher"
@@ -31,6 +34,22 @@ import (
 // confirmEnable asks the y/N question of `addons enable` on the terminal. Tests
 // replace it.
 var confirmEnable = ttyio.Confirm
+
+// confirmShadow asks the y/N question for a name that would hide a PATH command,
+// an alias or a fish function (D-12 refined, D-13): yes accepts the shadow on
+// purpose. Tests replace it. haveTTY false means there is nobody to ask.
+var confirmShadow = ttyio.Confirm
+
+// openEnableTTY opens the terminal the enable form is drawn on; a terminal exists
+// exactly when it succeeds. Tests replace it so a host `go test` never grabs a
+// developer's terminal.
+var openEnableTTY = func() (*os.File, error) { return openTTY() }
+
+// runEnableForm is enableForm behind a seam: tests replace it with scripted names.
+var runEnableForm = enableForm
+
+// maxFormRounds bounds how often the enable form reopens after a refused name.
+const maxFormRounds = 5
 
 // patchTamper, when set, rewrites the bytes patchConfig is about to verify. It
 // exists for tests that prove the verify step refuses a patch which changed more
@@ -277,6 +296,27 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 		fmt.Fprintf(out, "  %s  %s  (command %s)\n", matcher.Sanitize(names[i]), matcher.Sanitize(c.Summary), matcher.Sanitize(c.ID))
 	}
 
+	// On a terminal, without --yes, a fresh enable is guided (D-11): y/N, then a
+	// form with the names prefilled. The names are checked after the form, where a
+	// refused name reopens it; nothing is written before that.
+	if !enabled && !yes {
+		if tty, terr := openEnableTTY(); terr == nil && tty != nil {
+			defer tty.Close()
+			ok, haveTTY := confirmEnable(fmt.Sprintf("enable add-on %s? [y/N] ", name))
+			if !haveTTY {
+				return s.fail(1, "run again with --yes to enable without a terminal")
+			}
+			if !ok {
+				return s.fail(1, "not enabled; nothing changed")
+			}
+			final, err := s.guidedNames(tty, name, m, names, allowed)
+			if err != nil {
+				return err
+			}
+			return s.finishEnable(out, name, m, final)
+		}
+	}
+
 	// A fresh enable checks every name it will define; on an enabled add-on only
 	// the renamed ones are new. Nothing is asked or written while a clash stands.
 	toCheck := map[string]string{}
@@ -288,7 +328,7 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	for _, p := range picked {
 		toCheck[p.id] = p.value
 	}
-	if err := s.refuseClashes(name, m, names, toCheck, allowed, "--name"); err != nil {
+	if err := s.refuseClashes(name, m, names, toCheck, allowed, "--name", !yes); err != nil {
 		return err
 	}
 
@@ -316,6 +356,122 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	}
 	fmt.Fprintf(out, "open a new shell or run 'exec $SHELL' to get: %s\n", matcher.Sanitize(strings.Join(names, ", ")))
 	return nil
+}
+
+// guidedNames runs the enable form until every name works: a hard clash is
+// printed and reopens the form with what was typed; a soft clash is put to the
+// user as a y/N, and a no reopens the form. After maxFormRounds refusals it gives
+// up with nothing written. Esc leaves with nothing changed.
+func (s *addonSession) guidedNames(tty *os.File, addon string, m protocol.Manifest, start []string, allowed map[string]bool) ([]string, error) {
+	names := map[string]string{}
+	for i, c := range m.Commands {
+		names[c.ID] = start[i]
+	}
+	errw := s.cmd.ErrOrStderr()
+	for round := 0; round < maxFormRounds; round++ {
+		typed, err := runEnableForm(tty, m.Commands, names)
+		if errors.Is(err, formrun.ErrFormCancelled) {
+			return nil, s.fail(1, "not enabled; nothing changed")
+		}
+		if err != nil {
+			return nil, s.fail(1, "enable form: %v", err)
+		}
+		names = typed
+		full := make([]string, len(m.Commands))
+		for i, c := range m.Commands {
+			full[i] = names[c.ID]
+		}
+		hard, soft := s.findClashes(addon, m, full, names, allowed)
+		for _, c := range hard {
+			fmt.Fprintf(errw, "my-workspace: command %s: %s\n", matcher.Sanitize(c.ID), matcher.Sanitize(c.Msg))
+		}
+		if len(hard) > 0 {
+			continue
+		}
+		declined := false
+		for _, c := range soft {
+			ok, haveTTY := confirmShadow(fmt.Sprintf("%q shadows %s; use it anyway? [y/N] ", c.Name, c.What))
+			if !haveTTY {
+				return nil, s.fail(1, "%s; no terminal to ask on; nothing was written", c.Msg)
+			}
+			if !ok {
+				declined = true
+				break
+			}
+		}
+		if !declined {
+			return full, nil
+		}
+	}
+	return nil, s.fail(1, "no usable names after %d tries; nothing was written", maxFormRounds)
+}
+
+// finishEnable writes the enable of a guided run: the flag, plus an override for
+// every name that differs from what config.yaml already resolves to. A name equal
+// to the manifest default is written only when it replaces another override.
+func (s *addonSession) finishEnable(out io.Writer, name string, m protocol.Manifest, final []string) error {
+	edits := []configEdit{enabledEdit(name, true)}
+	have := s.cfg.Addons[name].Commands
+	for i, c := range m.Commands {
+		cur, has := have[c.ID]
+		if final[i] == c.DefaultName {
+			if has && cur != final[i] {
+				edits = append(edits, commandEdit(name, c.ID, final[i]))
+			}
+			continue
+		}
+		if !has || cur != final[i] {
+			edits = append(edits, commandEdit(name, c.ID, final[i]))
+		}
+	}
+	if err := s.write(edits); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "open a new shell or run 'exec $SHELL' to get: %s\n", matcher.Sanitize(strings.Join(final, ", ")))
+	return nil
+}
+
+// enableForm asks for the function name of every command of an add-on on tty:
+// one input per command titled "<summary> (command <id>)", prefilled with the name
+// it would get, so Enter keeps it. Each answer must fit the init charset (T-03.2-34;
+// the clash check follows in the caller). It returns id to name, and
+// formrun.ErrFormCancelled when the user pressed Esc.
+func enableForm(tty *os.File, cmds []protocol.Command, names map[string]string) (map[string]string, error) {
+	accessible := formrun.IsAccessible()
+	vals := make([]string, len(cmds))
+	var inputs []huh.Field
+	for i, c := range cmds {
+		vals[i] = names[c.ID]
+		cur := &vals[i]
+		in := huh.NewInput().
+			Title(fmt.Sprintf("%s (command %s)", matcher.Sanitize(c.Summary), matcher.Sanitize(c.ID))).
+			Value(cur).
+			Validate(func(v string) error {
+				v = strings.TrimSpace(v)
+				// Line mode judges the raw line before an empty one becomes the default.
+				if v == "" && accessible {
+					v = *cur
+				}
+				if !functionName.MatchString(v) || strings.EqualFold(v, "null") {
+					return errors.New("letters, digits, - and _, a letter first, at most 32")
+				}
+				return nil
+			})
+		inputs = append(inputs, in)
+	}
+	title := "Function names (Enter keeps a name, Esc cancels)"
+	if accessible {
+		fmt.Fprintln(tty, title)
+	}
+	form := huh.NewForm(huh.NewGroup(inputs...).Title(title))
+	if err := formrun.RunFormWith(tty, form, formrun.FormFilter(nil)); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(cmds))
+	for i, c := range cmds {
+		out[c.ID] = strings.TrimSpace(vals[i])
+	}
+	return out, nil
 }
 
 func runAddonsDisable(cmd *cobra.Command, name string) error {
@@ -364,7 +520,7 @@ func runAddonsRename(cmd *cobra.Command, name, pair string, rawShadows []string)
 		return err
 	}
 	toCheck := map[string]string{picked[0].id: picked[0].value}
-	if err := s.refuseClashes(name, m, namesToUse(s.cfg, name, m, picked), toCheck, allowed, "rename"); err != nil {
+	if err := s.refuseClashes(name, m, namesToUse(s.cfg, name, m, picked), toCheck, allowed, "rename", true); err != nil {
 		return err
 	}
 	if err := s.write([]configEdit{commandEdit(name, picked[0].id, picked[0].value)}); err != nil {
@@ -552,7 +708,9 @@ func parseShadows(raw []string, m protocol.Manifest, name string) (map[string]bo
 // function) never can.
 type clash struct {
 	ID, Name, Msg string
-	Soft          bool
+	// What is what a soft clash would hide, phrased for "shadows <what>".
+	What string
+	Soft bool
 }
 
 // clashShells are the shells every name is checked for: config.yaml is shared, so
@@ -595,7 +753,7 @@ func clashes(cfg config.Config, others []initgen.LoadedAddon, addon string, name
 			continue // a name that cannot work needs no second reason
 		}
 		if p, ok := namecheck.PathCommand(getenv("PATH"), name, 500*time.Millisecond); ok {
-			out = append(out, clash{ID: id, Name: name, Soft: true,
+			out = append(out, clash{ID: id, Name: name, Soft: true, What: "the PATH command " + p,
 				Msg: fmt.Sprintf("%q is already a PATH command %s", name, p)})
 		}
 		out = append(out, aliasClashes(id, name, getenv)...)
@@ -617,12 +775,14 @@ func aliasClashes(id, name string, getenv func(string) string) []clash {
 		seen[f.Path] = true
 		if line, ok := namecheck.FindAlias(f, name, namecheck.MaxRCRead); ok {
 			out = append(out, clash{ID: id, Name: name, Soft: true,
-				Msg: fmt.Sprintf("%q is an alias in %s line %d", name, tildePath(f.Path, home), line)})
+				What: fmt.Sprintf("the alias in %s line %d", tildePath(f.Path, home), line),
+				Msg:  fmt.Sprintf("%q is an alias in %s line %d", name, tildePath(f.Path, home), line)})
 		}
 	}
 	if p, ok := namecheck.FishFunctionFile(getenv, name); ok {
 		out = append(out, clash{ID: id, Name: name, Soft: true,
-			Msg: fmt.Sprintf("%q is a fish function file %s", name, tildePath(p, home))})
+			What: "the fish function file " + tildePath(p, home),
+			Msg:  fmt.Sprintf("%q is a fish function file %s", name, tildePath(p, home))})
 	}
 	return out
 }
@@ -665,12 +825,10 @@ func (s *addonSession) loadOthers(skip string) []initgen.LoadedAddon {
 	return out
 }
 
-// refuseClashes runs clashes for the ids in toCheck (full is every command's name
-// after the change) and, if any clash stands, prints one line each and fails with
-// the way out; nothing is written then. allowed are the ids whose soft clashes
-// were accepted with --allow-shadow. via is "--name" for enable and "rename" for
-// the rename command: it decides how the hint names the fix.
-func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []string, toCheck map[string]string, allowed map[string]bool, via string) error {
+// findClashes runs clashes for the ids in toCheck (full is every command's name
+// after the change) and returns the hard clashes and the soft ones not accepted
+// with --allow-shadow (allowed are the ids that were).
+func (s *addonSession) findClashes(addon string, m protocol.Manifest, full []string, toCheck map[string]string, allowed map[string]bool) (hard, soft []clash) {
 	cfg := s.cfg
 	cfg.Addons = make(map[string]config.Addon, len(s.cfg.Addons)+1)
 	for k, v := range s.cfg.Addons {
@@ -684,7 +842,6 @@ func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []s
 	a.Commands = cm
 	cfg.Addons[addon] = a
 
-	var hard, soft []clash
 	for _, c := range clashes(cfg, s.loadOthers(addon), addon, toCheck, os.Getenv) {
 		switch {
 		case !c.Soft:
@@ -692,6 +849,27 @@ func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []s
 		case !allowed[c.ID]:
 			soft = append(soft, c)
 		}
+	}
+	return hard, soft
+}
+
+// refuseClashes checks the names in toCheck and, if any clash stands, prints one
+// line each and fails with the way out; nothing is written then. A soft clash is
+// put to the user as a y/N first when ask is true and a terminal is there (D-12
+// refined, D-13): yes accepts it on purpose, no or no terminal leaves it standing,
+// so a script still needs --allow-shadow. via is "--name" for enable and "rename"
+// for the rename command: it decides how the hint names the fix.
+func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []string, toCheck map[string]string, allowed map[string]bool, via string, ask bool) error {
+	hard, soft := s.findClashes(addon, m, full, toCheck, allowed)
+	if len(hard) == 0 && len(soft) > 0 && ask {
+		var standing []clash
+		for _, c := range soft {
+			ok, haveTTY := confirmShadow(fmt.Sprintf("%q shadows %s; use it anyway? [y/N] ", c.Name, c.What))
+			if !haveTTY || !ok {
+				standing = append(standing, c)
+			}
+		}
+		soft = standing
 	}
 	if len(hard) == 0 && len(soft) == 0 {
 		return nil
