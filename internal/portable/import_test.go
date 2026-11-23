@@ -8,16 +8,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"filippo.io/age"
 
 	"my-workspace/internal/bundle"
+	"my-workspace/pkg/protocol"
 )
 
 const importPassword = "correct-horse-battery"
@@ -439,4 +442,198 @@ func TestImportRefusesNewerConfig(t *testing.T) {
 	if h.exists(".config/my-workspace/config.yaml") {
 		t.Errorf("config.yaml was written")
 	}
+}
+
+// treeRun is a Runner for an add-on that answers with the given result and whose
+// request is kept in req.
+func treeRun(t *testing.T, answer string, req *protocol.ImportRequest) Runner {
+	return func(child *exec.Cmd, afterStart func()) (int, error) {
+		fd, err := syscall.Dup(int(child.ExtraFiles[0].Fd()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := os.NewFile(uintptr(fd), "request")
+		defer in.Close()
+		if _, err := child.ExtraFiles[1].WriteString(answer); err != nil {
+			t.Fatal(err)
+		}
+		afterStart()
+		body, err := io.ReadAll(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(body, req); err != nil {
+			t.Fatalf("request: %v\n%s", err, body)
+		}
+		return 0, nil
+	}
+}
+
+// targetAnswer is an __import answer that places the tree id at path.
+func targetAnswer(id, path string) string {
+	b, _ := json.Marshal(protocol.ImportResult{Schema: 1, Changes: []protocol.Change{}, Trees: []protocol.TreeTarget{{ID: id, Path: path}}})
+	return string(b)
+}
+
+// TestImportTrees (D-21): the add-on is told which trees the bundle carries, the
+// core restores each where the add-on says, an existing folder is left alone, a
+// dry run writes nothing, and a second import is a no-op.
+func TestImportTrees(t *testing.T) {
+	good := tarOf(t, dirEnt("src/", 0o755), fileEnt("src/a.txt", 0o644, "from the bundle"))
+	run := func(t *testing.T, h *importHome, path string, mod func(*ImportOptions), answer string, req *protocol.ImportRequest) (Summary, string, error) {
+		t.Helper()
+		var stderr bytes.Buffer
+		o := ImportOptions{
+			Path: path, Password: importPassword, Getenv: h.getenv, Stderr: &stderr, Now: func() time.Time { return importNow },
+			Yes: true, Run: treeRun(t, answer, req),
+		}
+		if mod != nil {
+			mod(&o)
+		}
+		sum, err := Import(o)
+		return sum, stderr.String(), err
+	}
+
+	t.Run("restore-then-second-import-is-a-no-op", func(t *testing.T) {
+		h := newImportHome(t)
+		h.install(t, "repo")
+		path, _ := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		answer := targetAnswer("solo", h.path("work/solo"))
+		var req protocol.ImportRequest
+		sum, out, err := run(t, h, path, nil, answer, &req)
+		if err != nil || sum.Failures != 0 || sum.Failed != 0 {
+			t.Fatalf("Import = %+v, %v\n%s", sum, err, out)
+		}
+		if len(req.Trees) != 1 || req.Trees[0] != "solo" {
+			t.Errorf("request trees = %v, want [solo]", req.Trees)
+		}
+		if !strings.Contains(out, "import: tree solo: restored to ~/work/solo\n") || strings.Contains(out, "nothing to change") {
+			t.Errorf("report:\n%s", out)
+		}
+		if got := h.read(t, "work/solo/src/a.txt"); got != "from the bundle" {
+			t.Errorf("restored file = %q", got)
+		}
+		h.write(t, "work/solo/mine.txt", "added by the user after the import")
+		before := dirText(t, h.path("work/solo"))
+
+		req = protocol.ImportRequest{}
+		_, out, err = run(t, h, path, nil, answer, &req)
+		if err != nil {
+			t.Fatalf("second Import: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "tree solo: ~/work/solo: folder exists — tree not restored") || !strings.Contains(out, "import: nothing to change") {
+			t.Errorf("second import report:\n%s", out)
+		}
+		if dirText(t, h.path("work/solo")) != before {
+			t.Errorf("the second import changed the folder")
+		}
+		if l := leftovers(t, h.path("work")); len(l) != 0 {
+			t.Errorf("hidden folders left behind: %v", l)
+		}
+	})
+
+	t.Run("dry-run-writes-nothing", func(t *testing.T) {
+		h := newImportHome(t)
+		h.install(t, "repo")
+		path, _ := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		var req protocol.ImportRequest
+		_, out, err := run(t, h, path, func(o *ImportOptions) { o.DryRun = true }, targetAnswer("solo", h.path("work/solo")), &req)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		if !req.DryRun || len(req.Trees) != 1 {
+			t.Errorf("request = %+v, want a dry run naming the tree", req)
+		}
+		if !strings.Contains(out, "import (dry run): tree solo: would restore to ~/work/solo") || strings.Contains(out, "nothing to change") {
+			t.Errorf("report:\n%s", out)
+		}
+		if h.exists("work") {
+			t.Errorf("a dry run created the work folder")
+		}
+	})
+
+	t.Run("a-target-the-core-did-not-ask-for-or-a-relative-one-is-dropped", func(t *testing.T) {
+		h := newImportHome(t)
+		h.install(t, "repo")
+		path, _ := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		var req protocol.ImportRequest
+		answer := `{"schema":1,"changes":[],"trees":[{"id":"other","path":"` + h.path("work/other") + `"},{"id":"solo","path":"work/../solo"}]}`
+		_, out, err := run(t, h, path, nil, answer, &req)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		for _, want := range []string{"tree other: the add-on named a folder for a tree it was not asked about", "not an absolute, clean path", "tree solo: not restored: add-on repo named no folder for it"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("report lacks %q:\n%s", want, out)
+			}
+		}
+		if h.exists("work") || h.exists("solo") {
+			t.Errorf("a tree was restored from a target that was not valid")
+		}
+		if strings.Contains(out, "nothing to change") {
+			t.Errorf("an import that left a tree undone said nothing changed:\n%s", out)
+		}
+	})
+
+	t.Run("a-hostile-tree-fails-and-is-counted", func(t *testing.T) {
+		h := newImportHome(t)
+		h.install(t, "repo")
+		evil := tarOf(t, fileEnt("../escaped", 0o644, "evil"))
+		path, _ := treeBundle(t, []string{"evil"}, map[string][]byte{"evil": evil})
+		var req protocol.ImportRequest
+		sum, out, err := run(t, h, path, nil, targetAnswer("evil", h.path("work/evil")), &req)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		if sum.Failures != 1 || !strings.Contains(out, "tree evil: ~/work/evil: failed: ") || !strings.Contains(out, "failed: tree evil") {
+			t.Errorf("summary %+v, report:\n%s", sum, out)
+		}
+		if h.exists("work/evil") || h.exists("work/escaped") {
+			t.Errorf("hostile entries reached the disk")
+		}
+	})
+
+	t.Run("add-on-that-cannot-take-its-data-keeps-a-slim-copy", func(t *testing.T) {
+		h := newImportHome(t) // the repo add-on is not installed
+		path, _ := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		var req protocol.ImportRequest
+		_, out, err := run(t, h, path, nil, "", &req)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		for _, want := range []string{
+			"add-on repo is not installed; its data is kept for later",
+			"tree solo: not restored: add-on repo did not take its data; import the bundle again once it does",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("report lacks %q:\n%s", want, out)
+			}
+		}
+		state := h.path(".local/state/my-workspace")
+		list, err := ListPending(state)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("pending = %+v, %v", list, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(PendingDir(state), list[0].Bundle))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept, err := bundle.Read(bytes.NewReader(raw), importPassword)
+		if err != nil || len(kept.Bad) != 0 || kept.Manifest.Format != 1 || len(kept.Manifest.Trees) != 0 {
+			t.Fatalf("kept copy: %v, %+v, want a format 1 bundle without trees", err, kept)
+		}
+		if h.exists("work") {
+			t.Errorf("a tree was restored although its add-on did not run")
+		}
+
+		// The kept copy still applies once the add-on is installed.
+		h.install(t, "repo")
+		var ran []string
+		var resumed bytes.Buffer
+		opts := resumeOpts(t, h, &ran)
+		opts.Stderr = &resumed
+		if _, err := Resume(opts); err != nil || len(ran) == 0 {
+			t.Fatalf("Resume = %v, ran %v\n%s", err, ran, resumed.String())
+		}
+	})
 }

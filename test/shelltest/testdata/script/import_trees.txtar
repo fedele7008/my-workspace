@@ -49,6 +49,61 @@ grep 'project: solo' b/.config/my-workspace/repo.yaml
 exec sh -c 'ls -A "$WORK/b/work" | grep -c "^\.mw-tree-" || true'
 ! stdout '^[1-9]'
 
+# The same import again changes nothing (MIG-04): the folder exists, so the tree is
+# skipped and said so, and a tree hash of the whole home is equal before and after.
+treehash h1 b
+exec my-workspace import $WORK/b.mwbundle --yes
+stderr 'folder exists — tree not restored'
+stderr 'import: nothing to change'
+! stderr 'restored to'
+! stderr 'backups in '
+treehash h2 b
+cmp h1 h2
+
+# Home C: a dry run lists the tree and writes nothing.
+mkdir c
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+treehash c1 c
+exec my-workspace import --dry-run $WORK/b.mwbundle
+stderr 'import \(dry run\): tree solo: would restore to ~/work/solo'
+! stderr 'nothing to change'
+! exists c/work
+treehash c2 c
+cmp c1 c2
+
+# Home D: a folder is already there. Without a terminal (and with --yes) nothing in
+# it is touched and the summary says so (D-21; there is no overwrite on this path).
+env HOME=$WORK/d
+env XDG_CONFIG_HOME=$WORK/d/.config
+env XDG_STATE_HOME=$WORK/d/.local/state
+env XDG_CACHE_HOME=$WORK/d/.cache
+mkdir d/work/solo
+cp home/work/solo/tracked.txt d/work/solo/mine.txt
+treehash d1 d/work/solo
+exec my-workspace import $WORK/b.mwbundle --yes
+stderr 'tree solo: ~/work/solo: folder exists — tree not restored'
+! stderr 'restored to'
+treehash d2 d/work/solo
+cmp d1 d2
+! exists d/work/solo/.git
+grep 'project: solo' d/.config/my-workspace/repo.yaml
+
+# Home E: no --yes and no terminal behaves the same for an existing folder.
+env HOME=$WORK/e
+env XDG_CONFIG_HOME=$WORK/e/.config
+env XDG_STATE_HOME=$WORK/e/.local/state
+env XDG_CACHE_HOME=$WORK/e/.cache
+mkdir e/work/solo
+cp home/work/solo/tracked.txt e/work/solo/mine.txt
+treehash e1 e/work/solo
+exec my-workspace import $WORK/b.mwbundle
+stderr 'folder exists — tree not restored'
+treehash e2 e/work/solo
+cmp e1 e2
+
 -- home/work/solo/tracked.txt --
 committed
 -- home/work/solo/untracked.txt --

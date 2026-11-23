@@ -324,6 +324,106 @@ func TestRepoImport(t *testing.T) {
 	})
 }
 
+// TestRepoImportTrees (D-21): a profile whose working tree travelled in the bundle
+// (req.Trees names it) is never cloned and gets no clone or skip line; the add-on
+// reports where it lives, whether or not the folder exists, and the core decides.
+// A profile that is not named still follows the clone and skip rules.
+func TestRepoImportTrees(t *testing.T) {
+	const noRemote = "schema: 1\nprofiles:\n  - alias: solo\n    parent: ~/work\n    dir: solo\n    project: solo\n"
+	const withRemote = "schema: 1\nprofiles:\n  - alias: solo\n    parent: ~/work\n    dir: solo\n    project: solo\n    remote: file:///nonexistent/solo.git\n    ref: main\n"
+	repoChanges := func(res protocol.ImportResult) []protocol.Change {
+		var out []protocol.Change
+		for _, ch := range res.Changes {
+			if ch.Kind == "repo" {
+				out = append(out, ch)
+			}
+		}
+		return out
+	}
+
+	t.Run("named-and-missing-is-not-cloned-or-skipped", func(t *testing.T) {
+		for name, yaml := range map[string]string{"no remote": noRemote, "with remote": withRemote} {
+			s, file := newStore(t, "")
+			req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), yaml)
+			req.Trees = []string{"solo"}
+			req.Yes = true // a clone of a missing folder would be tried
+			res, err := Import(exportCtx(file), req)
+			if err != nil {
+				t.Fatalf("%s: Import: %v", name, err)
+			}
+			if got := repoChanges(res); len(got) != 0 {
+				t.Errorf("%s: repo changes = %+v, want none for a restored tree", name, got)
+			}
+			want := filepath.Join(s.Home, "work", "solo")
+			if len(res.Trees) != 1 || res.Trees[0].ID != "solo" || res.Trees[0].Path != want {
+				t.Errorf("%s: trees = %+v, want solo at %s", name, res.Trees, want)
+			}
+			if got := changeFor(res, "solo"); got.Action != "add" {
+				t.Errorf("%s: profile change = %+v, want the add line to stay", name, got)
+			}
+			if _, err := os.Lstat(want); err == nil {
+				t.Errorf("%s: the add-on made %s", name, want)
+			}
+		}
+	})
+
+	t.Run("named-and-existing-is-reported-and-left-alone", func(t *testing.T) {
+		s, file := newStore(t, "")
+		folder := filepath.Join(s.Home, "work", "solo")
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), withRemote)
+		req.Trees = []string{"solo"}
+		res, err := Import(exportCtx(file), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Trees) != 1 || res.Trees[0].Path != folder {
+			t.Errorf("trees = %+v, want solo at %s", res.Trees, folder)
+		}
+		got := repoChanges(res)
+		if len(got) != 1 || got[0].Action != "same" || got[0].Note != "directory exists; kept" {
+			t.Errorf("repo changes = %+v, want the existing-folder line", got)
+		}
+	})
+
+	t.Run("dry-run-still-reports-the-target", func(t *testing.T) {
+		s, file := newStore(t, "")
+		req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), noRemote)
+		req.Trees, req.DryRun = []string{"solo"}, true
+		res, err := Import(exportCtx(file), req)
+		if err != nil || len(res.Trees) != 1 || len(repoChanges(res)) != 0 {
+			t.Fatalf("Import = %+v, %v", res, err)
+		}
+	})
+
+	t.Run("not-named-follows-the-clone-and-skip-rules", func(t *testing.T) {
+		s, file := newStore(t, "")
+		req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), noRemote)
+		req.Trees = []string{"another"}
+		res, err := Import(exportCtx(file), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := repoChanges(res)
+		if len(got) != 1 || got[0].Action != "skip" || got[0].Note != "no remote — copy the folder yourself" {
+			t.Errorf("repo changes = %+v, want the no-remote skip", got)
+		}
+		if len(res.Trees) != 0 {
+			t.Errorf("trees = %+v, want none for a tree nobody asked about", res.Trees)
+		}
+	})
+
+	t.Run("no-trees-requested-changes-nothing", func(t *testing.T) {
+		s, file := newStore(t, "")
+		res, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), noRemote))
+		if err != nil || len(res.Trees) != 0 {
+			t.Fatalf("Import = %+v, %v", res, err)
+		}
+	})
+}
+
 // portableCtx is an add-on context with the given addons.repo.settings JSON and a
 // state directory.
 func portableCtx(file, stateDir, settings string) addonsdk.Context {

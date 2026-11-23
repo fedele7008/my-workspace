@@ -290,14 +290,14 @@ func extractToTemp(ctx context.Context, r io.Reader, target string) (tmp string,
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", fmt.Errorf("create %s: %s", filepath.Dir(target), unwrapPathError(err))
 	}
-	tmp, rootMode, err := newTempDir(filepath.Dir(target))
+	dir, rootMode, err := newTempDir(filepath.Dir(target))
 	if err != nil {
 		return "", fmt.Errorf("create a temporary folder: %s", unwrapPathError(err))
 	}
+	tmp = dir
 	defer func() {
 		if err != nil {
-			forceRemove(tmp)
-			tmp = ""
+			forceRemove(dir) // not tmp: a return of "" has already cleared it
 		}
 	}()
 	root, err := os.OpenRoot(tmp)
@@ -307,7 +307,12 @@ func extractToTemp(ctx context.Context, r io.Reader, target string) (tmp string,
 	defer root.Close()
 
 	var dirs []dirFix
-	tr := tar.NewReader(ctxReader{ctx, r})
+	// A sparse file (PAX 1.0) is read back as zeros that were never in the stream:
+	// a few bytes of archive would grow into any size on disk. The bytes a file
+	// claims must have been read from the stream, or the entry is refused.
+	src := &countReader{r: ctxReader{ctx, r}}
+	var claimed int64
+	tr := tar.NewReader(src)
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -345,6 +350,9 @@ func extractToTemp(ctx context.Context, r io.Reader, target string) (tmp string,
 			if err := writeRegular(root, name, mode, hdr, tr); err != nil {
 				return "", err
 			}
+			if claimed += hdr.Size; src.n < claimed {
+				return "", fmt.Errorf("entry %q is a sparse file, which is not accepted", matcher.Sanitize(hdr.Name))
+			}
 		case tar.TypeSymlink:
 			if err := ensureParent(root, name); err != nil {
 				return "", err
@@ -372,6 +380,18 @@ func extractToTemp(ctx context.Context, r io.Reader, target string) (tmp string,
 		return "", err
 	}
 	return tmp, nil
+}
+
+// countReader counts the bytes read through it.
+type countReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // ensureParent creates the folders above name inside root, readable by everyone
