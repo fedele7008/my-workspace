@@ -196,6 +196,10 @@ lane latest: PASS</code></pre>
 </tbody>
 </table>
 </div>
+<p>A <code>$</code> in <code>SHELLTEST_RUN</code> needs care. <code>make</code> reads <code>$</code> as the start of its own variable, so the dollar sign vanishes or swallows the next character. The pattern then matches more tests than you meant, or none. A lane that runs no test still prints <code>PASS</code>, so you would not notice. Write <code>$$</code> instead:</p>
+<pre><code>make test-docker LANES=latest SHELLTEST_RUN='^TestHookTracer$$'
+make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^portable_export$$'</code></pre>
+<p>When a run finishes suspiciously fast, look for the <code>=== RUN</code> lines of the tests you expected in the lane's output.</p>
 <h3 id="the-amd64-pass"><a class="anchor" href="#the-amd64-pass">The amd64 pass</a></h3>
 <p>Company hosts are amd64, while a developer's Docker engine is often arm64. <code>make test-docker-amd64</code> runs the <code>latest</code> lane once with <code>DOCKER_PLATFORM=linux/amd64</code> to catch problems that only show up on amd64. It runs under emulation, so it is slow, and Docker Desktop needs amd64 emulation turned on.</p>
 <h2 id="keeping-docker-tidy"><a class="anchor" href="#keeping-docker-tidy">Keeping Docker tidy</a></h2>
@@ -303,6 +307,21 @@ make sandbox SANDBOX_NET=1</code></pre>
 </table>
 </div>
 <p><code>make docker-clean</code> removes the sandbox images and containers too.</p>
+<h3 id="trying-a-move-by-hand"><a class="anchor" href="#trying-a-move-by-hand">Trying a move by hand</a></h3>
+<p>The lanes prove a move with scripts and a pty. A person should still do it once with a real terminal, because typing a password and answering a checklist feel different from a test. Use the oldest lane, and a second home folder as the new machine, because the sandbox user has no sudo and cannot add a user.</p>
+<ol>
+<li>Start the sandbox with <code>make sandbox SANDBOX_LANE=min</code>, then build and install as in the steps above. Enable the repo add-on and register the local demo repository from the sandbox README.</li>
+<li>Run <code>my-workspace export ~/old.mwbundle</code>. Type the password twice and read the secrets line.</li>
+<li>Make a new home and run the import against it:</li>
+</ol>
+<pre><code>OLD=$HOME
+mkdir -p $OLD/newhome
+HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace import --dry-run $OLD/old.mwbundle
+HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace import $OLD/old.mwbundle</code></pre>
+<ol>
+<li>Answer the checklist and the hook question, then start <code>HOME=$OLD/newhome bash</code> and run <code>rj</code> with your <a href="glossary.html#alias">alias</a>.</li>
+<li>Leave the sandbox and run <code>make docker-clean</code> to remove what the check left in Docker.</li>
+</ol>
 <h2 id="how-to-add-a-test"><a class="anchor" href="#how-to-add-a-test">How to add a test</a></h2>
 <p>Pick the layer first, because it decides both where the file goes and which command runs it.</p>
 <ol>
@@ -321,13 +340,15 @@ make sandbox SANDBOX_NET=1</code></pre>
 <ul>
 <li><strong>Modes:</strong> <code>Interactive</code> is a long-lived interactive shell, and <code>Login</code> (<code>-l -i</code>) also reads the login startup files. <code>NonInteractive</code> runs a fresh <code>&lt;shell&gt; -c</code> per step that reads the rc through <code>BASH_ENV</code>, <code>.zshenv</code> or <code>config.fish</code>. <code>ForEachShellMode</code> runs a test as the subtest <code>&lt;lane&gt;/&lt;shell&gt;/&lt;mode&gt;</code> for every combination.</li>
 <li><strong>Driving it:</strong> <code>Run</code> sends a command line and returns its status and working directory. <code>RunEnv</code> also reads named variables afterwards. <code>RunKeys</code> is for commands that read the terminal: each <code>Key{WaitFor, Send}</code> waits for text in the transcript, then sends keys.</li>
+<li><strong>Existing rc:</strong> <code>StartOpts.KeepRC</code> starts the shell from the rc file the home already holds, and the harness writes no rc file of its own. Use it to start a shell from the file that an import or <code>doctor --fix</code> just wrote.</li>
 <li><strong>Hostile rc:</strong> <code>StartOpts.RCPrelude</code> and <code>RCPostlude</code> wrap the init line. <code>TestHostileRC</code> uses them to add same-named user commands and the <code>errexit</code>, <code>nounset</code> and <code>ksharrays</code> options, proving init still works in an unfriendly setup.</li>
 <li><strong>Isolation:</strong> <code>RequireContainer</code> refuses to run as root or with a <code>HOME</code> outside <code>/home/tester</code> or <code>/tmp</code>. <code>TestHarnessIsolation</code> proves from inside each lane that the box is sealed: non-root, read-only root, tmpfs home, loopback only, no host mounts.</li>
 <li><strong>Argv fakes:</strong> <code>test/fixtures/bin/mw-fake-argv</code> is symlinked as <code>kubectl</code>, <code>rbt</code> and <code>git</code> under <code>/opt/mw/fixtures/bin</code>. It appends its name and arguments, NUL separated, to <code>$MW_FAKE_LOG</code> and exits <code>$MW_FAKE_RC</code>. The fakes are not on the default <code>PATH</code>; a test opts in by putting the directory first.</li>
 </ul>
 <h3 id="the-testscript-layer"><a class="anchor" href="#the-testscript-layer">The testscript layer</a></h3>
 <p><code>script_test.go</code> embeds <code>testdata/script/*.txtar</code> and runs them with <code>rogpeppe/go-internal/testscript</code>. A script <code>exec</code>s the shipped core from <code>/opt/mw/bin</code> in a closed world. <code>PATH</code>, <code>HOME</code>, the XDG directories and <code>MW_ADDON_DIR</code> all live under the script's <code>$WORK</code>, and every inherited <code>MW_*</code> variable is dropped.</p>
-<p>Two custom commands build git test repositories: <code>mkremote DIR</code> makes the bare remote and <code>mkclones REMOTE ROOT</code> lays out a tree of clones to scan. Use a txtar script for behavior about commands and output rather than shell state. Examples are <code>repo clone</code>, <code>repo scan</code>, config handling and the no-terminal fallback of the <a href="glossary.html#picker">picker</a>. The picker is the list you choose from when a jump matches more than one repository.</p>
+<p>Two custom commands build git test repositories: <code>mkremote DIR</code> makes the bare remote and <code>mkclones REMOTE ROOT</code> lays out a tree of clones to scan. A third, <code>treehash OUT DIR...</code>, proves that nothing changed. <a href="#moving-a-workspace-and-checking-it">Moving a workspace</a> shows it in use.</p>
+<p>Use a txtar script for behavior about commands and output rather than shell state. Examples are <code>repo clone</code>, <code>repo scan</code>, config handling and the no-terminal fallback of the <a href="glossary.html#picker">picker</a>. The picker is the list you choose from when a jump matches more than one repository.</p>
 <h2 id="details-special-tests"><a class="anchor" href="#details-special-tests">Details: special tests</a></h2>
 <p>A few tests guard one specific output or measurement. Each one needs a deliberate step from you when it changes.</p>
 <h3 id="golden-init-output"><a class="anchor" href="#golden-init-output">Golden init output</a></h3>
@@ -335,6 +356,118 @@ make sandbox SANDBOX_NET=1</code></pre>
 <pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
 <h3 id="pickers-and-forms"><a class="anchor" href="#pickers-and-forms">Pickers and forms</a></h3>
 <p>The picker model is unit-tested in <code>internal/picker</code>. The real thing is driven through a pty with <code>RunKeys</code> in <code>picker_test.go</code>: filtering, ambiguous targets, subpaths, cancel, color and a clean stdout. The repo forms (<code>repo add</code>, <code>repo edit</code>, the clone form, the scan multi-select and their cancellation) are covered the same way in <code>forms_test.go</code>.</p>
+<h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">Moving a workspace and checking it</a></h3>
+<p>Export, import, the shell hook and <code>doctor</code> change files in the user's home, so their tests use real files in throwaway homes. Most of them are txtar scripts, and each script has one question to answer. A script that exports or imports sets the password in the environment and checks the result with <code>grep</code> and <code>cmp</code>:</p>
+<pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery
+exec my-workspace export out.mwbundle
+stderr 'export: wrote'
+grep '^age-encryption\.org/v1' out.mwbundle</code></pre>
+<p><code>MW_BUNDLE_PASSWORD</code> must be at least 12 characters, because export refuses a shorter one. It must also have no spaces, because a txtar <code>env</code> line splits on them. Use a made-up password such as <code>correct-horse-battery</code>, and never a real one.</p>
+<p>The command <code>treehash OUT DIR...</code> writes one line for every entry under each directory: its path, mode and a checksum of its content. Run it before and after a command and compare the two files. If they are equal, the command added, removed and changed nothing. The output file must live outside the hashed directories.</p>
+<pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery
+treehash before.txt home
+exec my-workspace import --dry-run old.mwbundle
+treehash after.txt home
+cmp before.txt after.txt</code></pre>
+<p>These scripts are in <code>test/shelltest/testdata/script</code>:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>portable_export</code></td>
+<td>Export writes one encrypted file, refuses before writing when it cannot do that safely, and never replaces a file without <code>--force</code>.</td>
+</tr>
+<tr>
+<td><code>portable_secrets</code></td>
+<td>Export reports the kind and the place of each secret, and no value appears anywhere.</td>
+</tr>
+<tr>
+<td><code>portable_inspect</code></td>
+<td><code>inspect</code> shows what is inside with secrets masked, and writes only with <code>--extract</code>.</td>
+</tr>
+<tr>
+<td><code>portable_merge</code></td>
+<td>Import onto a machine with its own config and <a href="glossary.html#profile">profiles</a> keeps what is there and backs up what it changes.</td>
+</tr>
+<tr>
+<td><code>portable_idempotent</code>, <code>portable_reimport</code></td>
+<td>A second import changes nothing, and a repository that is still missing is offered again.</td>
+</tr>
+<tr>
+<td><code>portable_dryrun</code></td>
+<td>A dry run writes no file, no folder and no lock.</td>
+</tr>
+<tr>
+<td><code>portable_workroot</code></td>
+<td>Profiles, the <a href="glossary.html#work-root">work root</a> and the jump history move without carrying a path of the old home.</td>
+</tr>
+<tr>
+<td><code>portable_clone</code></td>
+<td>Missing repositories are cloned again with a real git. A kept, a failed and a commit-pinned one are each reported.</td>
+</tr>
+<tr>
+<td><code>portable_notty</code></td>
+<td>Without a terminal, import does only the safe part and leaves every rc file as it was.</td>
+</tr>
+<tr>
+<td><code>portable_binaries</code></td>
+<td><code>--with-binaries</code> carries the programs and never replaces an installed one.</td>
+</tr>
+<tr>
+<td><code>portable_pending</code></td>
+<td>Data for an add-on that is not installed yet is kept encrypted and applied by <code>import --resume</code>.</td>
+</tr>
+<tr>
+<td><code>hook_install</code></td>
+<td>The hook block goes in after a preview and a backup, and no byte outside it changes.</td>
+</tr>
+<tr>
+<td><code>doctor_core</code>, <code>doctor_names</code>, <code>doctor_addons</code>, <code>doctor_fix</code></td>
+<td>The report, its exit codes, the names section, the add-ons' own checks and <code>--fix</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The scripts run the real binaries, but a few things need a terminal. Those are Go tests in <code>test/shelltest</code> that drive a pty:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestBundlePasswordPrompt</code>, <code>TestBundlePasswordRetries</code>, <code>TestBundlePasswordCtrlC</code></td>
+<td>The password is typed twice for export, never echoed, retried, and a Ctrl-C leaves the terminal as it was.</td>
+</tr>
+<tr>
+<td><code>TestHookConfirm</code></td>
+<td>The hook change is shown first and applied only after a <code>y</code>.</td>
+</tr>
+<tr>
+<td><code>TestImportChecklist</code></td>
+<td>Import offers the missing repositories in a checklist, clones only the selected ones and asks before the hook.</td>
+</tr>
+<tr>
+<td><code>TestImportPassthrough</code></td>
+<td>The add-on runs in its own foreground group, Ctrl-Z is ignored, Ctrl-C and SIGTERM end it and its children, and the terminal comes back.</td>
+</tr>
+<tr>
+<td><code>TestImportThenShell</code>, <code>TestPortableTracer</code></td>
+<td>A workspace exported from one home is imported into another, and a live shell there jumps into the clone.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Unit tests sit next to the code too. Those of <code>internal/bundle</code> cover damage and hostile input. Those of <code>internal/rchook</code> cover every rc file shape. Those of <code>internal/doctor</code> cover the checks and the fixes. <code>make test</code> runs them on your machine.</p>
 <h3 id="shell-name-lists-and-the-drift-gate"><a class="anchor" href="#shell-name-lists-and-the-drift-gate">Shell-name lists and the drift gate</a></h3>
 <p>The builtin and reserved-word lists in <code>internal/dialect/shellnames</code> come from the real shells. <code>make gen-shell-names</code> builds every lane and runs <code>TestDumpShellNames</code> there with <code>MW_DUMP_NAMES=1</code>. It pipes the output into <code>tools/shellnames-gen</code>, which refuses to write anything unless it saw all 18 lists. Run it on purpose and commit the result. <code>TestShellNamesDrift</code> is the read-only check that fails a lane whose shells no longer match the committed lists.</p>
 <h3 id="latency"><a class="anchor" href="#latency">Latency</a></h3>

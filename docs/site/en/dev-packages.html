@@ -56,6 +56,7 @@
 <ul>
 <li><a href="#commands">Commands</a></li>
 <li><a href="#core-packages">Core packages</a></li>
+<li><a href="#moving-and-checking-a-workspace">Moving and checking a workspace</a></li>
 <li><a href="#the-repo-add-on">The repo add-on</a></li>
 <li><a href="#public-surface-for-add-on-authors">Public surface for add-on authors</a></li>
 <li><a href="#tests-and-tools">Tests and tools</a></li>
@@ -122,12 +123,12 @@
 <tr>
 <td><code>internal/initgen</code></td>
 <td>Generates the init script that defines the <a href="glossary.html#shell-function">shell functions</a>.</td>
-<td><code>Generate</code>, <code>ReadLastGood</code>, <code>HandshakeEnv</code></td>
+<td><code>Generate</code>, <code>Check</code>, <code>ReadLastGood</code>, <code>HandshakeEnv</code></td>
 </tr>
 <tr>
 <td><code>internal/addon</code></td>
 <td>Finds add-ons and runs the calls the core makes to them.</td>
-<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code></td>
+<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code>, <code>RunExport</code>, <code>PrepareImport</code>, <code>RunDoctor</code></td>
 </tr>
 <tr>
 <td><code>internal/directive</code></td>
@@ -179,11 +180,11 @@
 </div>
 <p>Notes:</p>
 <ul>
-<li><strong><code>internal/cli</code></strong> has the public <code>init</code>, <code>config init</code>, <code>addons</code> and <code>version</code>, and the hidden <code>run</code>, <code>query</code> and <code>pick</code> that generated code calls. Failures map to exit codes 2 (usage), 65, 70, 78, and 127 for <code>run</code>.</li>
+<li><strong><code>internal/cli</code></strong> has the public <code>init</code>, <code>config init</code>, <code>addons</code>, <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code> and <code>version</code>, and the hidden <code>run</code>, <code>query</code> and <code>pick</code> that generated code calls. Failures map to exit codes 2 (usage), 65, 70, 78, and 127 for <code>run</code>. The new commands also use 75 when they need a password or an answer and there is no terminal.</li>
 <li><strong><code>internal/config</code></strong> covers declared and unknown keys, duplicate keys, add-on settings and the starter file text.</li>
 <li><strong><code>internal/paths</code></strong> reads the environment through an injected lookup and never uses <code>os/user</code> or <code>os.UserConfigDir</code>.</li>
-<li><strong><code>internal/initgen</code></strong> decides function names, renders the script and replays the last good snapshot when needed.</li>
-<li><strong><code>internal/addon</code></strong> runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details.</li>
+<li><strong><code>internal/initgen</code></strong> decides function names, renders the script and replays the last good snapshot when needed. <code>Check</code> does the same work as <code>Generate</code> but writes nothing, so <code>doctor</code> can look at a setup without changing it.</li>
+<li><strong><code>internal/addon</code></strong> runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details. <code>lifecycle.go</code> holds the export and import calls and the environment they get, and <code>doctor.go</code> holds the <code>__doctor</code> call.</li>
 <li><strong><code>internal/directive</code></strong> handles <a href="glossary.html#directive">directives</a>, the changes an add-on asks the shell to make. Validation is all or nothing, and it owns the denied names and the safe write into the shell's temporary file.</li>
 <li><strong><code>internal/dialect</code></strong> is the only place that quotes values or splices a function name into code.</li>
 <li><strong><code>internal/dialect/shellnames</code></strong> holds 18 lists named <code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> or <code>-reserved</code>. Regenerate them with <code>make gen-shell-names</code>, never by hand.</li>
@@ -191,6 +192,66 @@
 <li><strong><code>internal/yamlio</code></strong> is the only non-test package that imports the YAML library, and it can edit YAML without losing comments.</li>
 <li><strong><code>internal/matcher</code></strong> holds the <a href="glossary.html#fuzzy-match">fuzzy matching</a> shared by the repo add-on's jump and the picker. <code>Sanitize</code> strips control and bidirectional characters.</li>
 <li><strong><code>internal/picker</code></strong> is the core's <a href="glossary.html#picker">picker</a>, built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on <code>/dev/tty</code>.</li>
+</ul>
+<h2 id="moving-and-checking-a-workspace"><a class="anchor" href="#moving-and-checking-a-workspace">Moving and checking a workspace</a></h2>
+<p>These packages carry a workspace to another machine and check that the setup is healthy. <a href="dev-architecture.html#exporting-a-workspace">Architecture</a> follows the flows step by step. This table tells you where each part lives.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>What it is for</th>
+<th>Start with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/portable</code></td>
+<td>The export, import and inspect flows, and the config merge between them.</td>
+<td><code>Export</code>, <code>Import</code>, <code>Resume</code>, <code>Inspect</code>, <code>MergeConfig</code></td>
+</tr>
+<tr>
+<td><code>internal/bundle</code></td>
+<td>The bundle file: its format, password envelope and size limits.</td>
+<td><code>Write</code>, <code>Read</code>, <code>Manifest</code>, <code>Contents</code></td>
+</tr>
+<tr>
+<td><code>internal/backup</code></td>
+<td>The timestamped folder that holds the old copy of every file an import changes.</td>
+<td><code>New</code>, <code>Session.Save</code></td>
+</tr>
+<tr>
+<td><code>internal/secrets</code></td>
+<td>Finds secrets in text and masks them.</td>
+<td><code>Scan</code>, <code>Mask</code></td>
+</tr>
+<tr>
+<td><code>internal/rchook</code></td>
+<td>The only code that edits a user's <a href="glossary.html#rc-file">rc file</a>.</td>
+<td><code>PlanInstall</code>, <code>PlanRemove</code>, <code>Compute</code>, <code>Preview</code>, <code>Apply</code>, <code>Detect</code></td>
+</tr>
+<tr>
+<td><code>internal/ttyio</code></td>
+<td>Questions and password prompts on <code>/dev/tty</code>.</td>
+<td><code>Confirm</code>, <code>ReadPassword</code></td>
+</tr>
+<tr>
+<td><code>internal/doctor</code></td>
+<td>The checks of <code>doctor</code> and the repairs of <code>doctor --fix</code>.</td>
+<td><code>Run</code>, <code>Register</code>, <code>PlanFixes</code>, <code>ExitCode</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Notes:</p>
+<ul>
+<li><strong><code>internal/portable</code></strong> speaks to add-ons only through the lifecycle calls in <code>internal/addon</code>. The bundle is reached only through <code>internal/bundle</code>. The files <code>export.go</code>, <code>import.go</code> and <code>inspect.go</code> are the three commands. The config is handled in <code>merge.go</code> and <code>configpaths.go</code>, the programs inside a bundle in <code>binaries.go</code>, and the data that waits for <code>import --resume</code> in <code>pending.go</code> and <code>step.go</code>.</li>
+<li><strong><code>internal/bundle</code></strong> reads and writes with the same limits, so a bundle that <code>Write</code> makes is always one <code>Read</code> accepts. <code>Read</code> refuses a wrong password and a damaged or newer file, and it stops a decompression bomb at the size cap. It lists files whose checksum does not match instead of failing.</li>
+<li><strong><code>internal/backup</code></strong> creates nothing until the first copy, never deletes anything, and keeps the first copy of a file when the same import saves it twice.</li>
+<li><strong><code>internal/secrets</code></strong> is the core's own scanner. It finds passwords in URLs, keys named like secrets and PEM private keys. A clean scan means nothing it knows, not nothing secret.</li>
+<li><strong><code>internal/rchook</code></strong> owns every byte the core writes into an rc file. <code>Compute</code> and <code>ComputeRemove</code> are pure functions on the file's text, and <code>Apply</code> writes the result atomically after saving the old file.</li>
+<li><strong><code>internal/ttyio</code></strong> never touches stdin or stdout, because a shell function may be capturing stdout and a pipeline may feed stdin. <code>ReadPassword</code> restores the terminal on Ctrl-C and ignores Ctrl-Z.</li>
+<li><strong><code>internal/doctor</code></strong> has one section per area, each added with <code>Register</code>. The core's checks are in <code>core.go</code>, <code>names.go</code>, <code>pathscan.go</code> and <code>pending.go</code>. <code>addons.go</code> runs the add-ons' own checks in parallel, and <code>fix.go</code> plans the repairs. <code>render.go</code> prints the text and JSON reports.</li>
 </ul>
 <h2 id="the-repo-add-on"><a class="anchor" href="#the-repo-add-on">The repo add-on</a></h2>
 <p>The repo add-on keeps your repository list and moves your shell to a checkout.</p>
@@ -218,6 +279,7 @@
 <li><code>jump.go</code> holds the jump and the picker flow, and <code>resolvepath.go</code> the <code>repo.resolve</code> answer.</li>
 <li><code>store.go</code> holds the locked, comment-preserving store, <code>settings.go</code> the settings and <code>recent.go</code> the recent-use state.</li>
 <li><code>infer.go</code> guesses project and version and hides secrets in URLs, and <code>gitx.go</code> makes the git calls.</li>
+<li><code>export.go</code>, <code>import.go</code> and <code>doctor.go</code> answer the three lifecycle verbs. Export writes <code>repo.yaml</code> and the recent history with portable paths and lists the secrets in it. Import merges profiles with <code>Store.Merge</code>, asks which missing repositories to clone again and clones them with the code of <code>repo clone</code>. Doctor only reads and reports missing checkouts.</li>
 </ul>
 <h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">Public surface for add-on authors</a></h2>
 <p>The public surface is the set of packages that add-on authors may import. Treat every exported name here as a promise to existing add-ons.</p>
@@ -239,13 +301,13 @@
 <tr>
 <td><code>pkg/addonsdk</code></td>
 <td>The Go SDK that add-ons are built with.</td>
-<td><code>Main</code>, <code>MainWithInit</code>, <code>MainFull</code>, <code>FromEnv</code>, <code>Context</code>, <code>DecodeSettings</code></td>
+<td><code>Main</code>, <code>MainWithInit</code>, <code>MainFull</code>, <code>FromEnv</code>, <code>Context</code>, <code>DecodeSettings</code>, <code>PortablePaths</code>, <code>BackupFile</code>, <code>ExitCode</code></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code>pkg/protocol</code> holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. Changes follow the compatibility policy in <a href="dev-addon-protocol.html#compatibility-policy">Add-on protocol and SDK</a>.</p>
-<p><code>pkg/addonsdk</code> reads the environment, appends directives and dispatches <code>__manifest</code>, <code>__init</code>, <code>run</code> and <code>__query</code>. It also offers <code>Pick</code>, <code>Query</code> and <code>DecodeSettings</code>.</p>
+<p><code>pkg/protocol</code> holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. <code>lifecycle.go</code> has the export, import and doctor types and the limits that fit together. Changes follow the compatibility policy in <a href="dev-addon-protocol.html#compatibility-policy">Add-on protocol and SDK</a>.</p>
+<p><code>pkg/addonsdk</code> reads the environment, appends directives and dispatches <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>, <code>__export</code>, <code>__import</code> and <code>__doctor</code>. It also offers <code>Pick</code>, <code>Query</code> and <code>DecodeSettings</code>. <code>PortablePaths</code> and <code>BackupFile</code> in <code>lifecycle.go</code> help an add-on move its paths and back up its files.</p>
 <h2 id="tests-and-tools"><a class="anchor" href="#tests-and-tools">Tests and tools</a></h2>
 <p>These directories hold the tests that need a real shell, the Docker images they run in, and a developer tool.</p>
 <div class="table-wrap">
@@ -293,7 +355,7 @@
 </div>
 <p>More about each:</p>
 <ul>
-<li><code>test/shelltest</code> holds the pty-driven shell in each Docker image and every test that needs one. That covers conformance, startup faults, the picker, forms, the txtar scripts, golden init output and the shell-name drift check.</li>
+<li><code>test/shelltest</code> holds the pty-driven shell in each Docker image and every test that needs one. That covers conformance, startup faults, the picker, forms, the txtar scripts, golden init output and the shell-name drift check. It also covers the password prompts, the hook, import with a terminal and moving a workspace between two homes.</li>
 <li><code>test/shelltest/testdata</code> has <code>golden/</code> (rendered init text per shell) and <code>script/</code> (txtar CLI scripts).</li>
 <li><code>test/docker</code> builds the binaries in one stage and the <code>latest</code>, <code>min</code> and <code>fish31</code> lane images. A lane is a Docker image with pinned shell versions.</li>
 <li><code>test/sandbox</code> builds the <code>latest</code> and <code>min</code> sandbox images (source only, no <code>.git</code>), and its README walks you through them. See <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">Testing</a>.</li>

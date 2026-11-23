@@ -197,6 +197,10 @@ lane latest: PASS</code></pre>
 </tbody>
 </table>
 </div>
+<p><code>SHELLTEST_RUN</code>에 <code>$</code>를 넣을 때는 조심해야 해요. <code>make</code>는 <code>$</code>를 자기 변수의 시작으로 읽어서, 달러 기호가 사라지거나 다음 글자를 삼켜요. 그러면 패턴이 의도보다 많은 테스트와 맞거나 하나도 맞지 않아요. 테스트를 하나도 돌리지 않은 레인도 <code>PASS</code>를 출력해서 알아채기 어려워요. 대신 <code>$$</code>를 쓰세요.</p>
+<pre><code>make test-docker LANES=latest SHELLTEST_RUN='^TestHookTracer$$'
+make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^portable_export$$'</code></pre>
+<p>실행이 수상하게 빨리 끝나면, 레인 출력에서 기대한 테스트의 <code>=== RUN</code> 줄이 있는지 확인하세요.</p>
 <h3 id="the-amd64-pass"><a class="anchor" href="#the-amd64-pass">amd64 실행</a></h3>
 <p>회사 서버는 amd64인데, 개발자의 Docker 엔진은 arm64인 경우가 많아요. <code>make test-docker-amd64</code>는 <code>latest</code> 레인을 <code>DOCKER_PLATFORM=linux/amd64</code>로 한 번 더 돌려서, amd64에서만 생기는 문제를 잡아내요. 에뮬레이션으로 돌아서 느리고, Docker Desktop에서는 amd64 에뮬레이션을 켜 둬야 해요.</p>
 <h2 id="keeping-docker-tidy"><a class="anchor" href="#keeping-docker-tidy">Docker를 깔끔하게 유지하기</a></h2>
@@ -304,6 +308,21 @@ make sandbox SANDBOX_NET=1</code></pre>
 </table>
 </div>
 <p>샌드박스 이미지와 컨테이너는 <code>make docker-clean</code>으로도 지워져요.</p>
+<h3 id="trying-a-move-by-hand"><a class="anchor" href="#trying-a-move-by-hand">옮기기를 직접 해 보기</a></h3>
+<p>레인은 스크립트와 pty로 옮기기를 증명해요. 그래도 사람이 실제 터미널로 한 번은 해 봐야 해요. 비밀번호를 입력하고 체크리스트에 답하는 느낌은 테스트와 다르기 때문이에요. 가장 오래된 레인을 쓰고, 새 컴퓨터는 두 번째 홈 폴더로 대신해요. 샌드박스 사용자에게는 sudo가 없어서 사용자를 추가할 수 없어요.</p>
+<ol>
+<li><code>make sandbox SANDBOX_LANE=min</code>으로 샌드박스를 시작하고, 위 단계대로 빌드하고 설치해요. repo 애드온을 켜고, 샌드박스 README의 로컬 데모 저장소를 등록해요.</li>
+<li><code>my-workspace export ~/old.mwbundle</code>을 실행해요. 비밀번호를 두 번 입력하고 비밀 정보 줄을 읽어 봐요.</li>
+<li>새 홈을 만들고 그 홈을 대상으로 import해요.</li>
+</ol>
+<pre><code>OLD=$HOME
+mkdir -p $OLD/newhome
+HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace import --dry-run $OLD/old.mwbundle
+HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace import $OLD/old.mwbundle</code></pre>
+<ol>
+<li>체크리스트와 훅 질문에 답한 다음, <code>HOME=$OLD/newhome bash</code>를 시작하고 내 <a href="glossary.html#alias">별칭(alias)</a>으로 <code>rj</code>를 실행해요.</li>
+<li>샌드박스를 나와서 <code>make docker-clean</code>을 실행하면 이 확인이 Docker에 남긴 것이 지워져요.</li>
+</ol>
 <h2 id="how-to-add-a-test"><a class="anchor" href="#how-to-add-a-test">테스트를 추가하는 방법</a></h2>
 <p>계층부터 고르세요. 계층에 따라 파일 위치와 실행 명령이 정해져요.</p>
 <ol>
@@ -323,13 +342,14 @@ make sandbox SANDBOX_NET=1</code></pre>
 <ul>
 <li><strong>모드.</strong> <code>Interactive</code>는 오래 살아 있는 대화형 셸이고, <code>Login</code>(<code>-l -i</code>)은 로그인 시작 파일까지 읽어요. <code>NonInteractive</code>는 단계마다 새 <code>&lt;shell&gt; -c</code>를 띄우고, <code>BASH_ENV</code>, <code>.zshenv</code>, <code>config.fish</code>로 rc를 읽어요. <code>ForEachShellMode</code>는 모든 조합마다 테스트를 <code>&lt;lane&gt;/&lt;shell&gt;/&lt;mode&gt;</code> 하위 테스트로 돌려요.</li>
 <li><strong>조작 방법.</strong> <code>Run</code>은 명령 줄을 보내고 종료 코드와 작업 디렉터리를 돌려줘요. <code>RunEnv</code>는 그 뒤에 지정한 변수도 읽어요. <code>RunKeys</code>는 터미널을 읽는 명령용이에요. <code>Key{WaitFor, Send}</code>마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.</li>
+<li><strong>기존 rc.</strong> <code>StartOpts.KeepRC</code>는 홈에 이미 있는 rc 파일로 셸을 시작하고, 하네스는 자기 rc 파일을 쓰지 않아요. import나 <code>doctor --fix</code>가 방금 쓴 파일로 셸을 시작할 때 쓰세요.</li>
 <li><strong>적대적인 rc.</strong> <code>StartOpts.RCPrelude</code>와 <code>RCPostlude</code>가 init 줄을 앞뒤로 감싸요. <code>TestHostileRC</code>는 이것으로 같은 이름의 사용자 명령과 <code>errexit</code>, <code>nounset</code>, <code>ksharrays</code> 옵션을 넣고, 까다로운 환경에서도 init이 동작하는지 증명해요.</li>
 <li><strong>격리.</strong> <code>RequireContainer</code>는 root로 실행되거나 <code>HOME</code>이 <code>/home/tester</code>나 <code>/tmp</code> 밖이면 실행을 거부해요. <code>TestHarnessIsolation</code>은 각 레인 안에서 이 환경이 닫혀 있는지 증명해요. 일반 사용자, 읽기 전용 루트, tmpfs 홈, 루프백만 있는 네트워크, 호스트 마운트 없음을 확인해요.</li>
 <li><strong>인자 기록용 가짜 명령.</strong> <code>test/fixtures/bin/mw-fake-argv</code>가 <code>/opt/mw/fixtures/bin</code> 아래에 <code>kubectl</code>, <code>rbt</code>, <code>git</code>이라는 심볼릭 링크로 걸려 있어요. 자기 이름과 인자를 NUL로 구분해 <code>$MW_FAKE_LOG</code>에 덧붙이고 <code>$MW_FAKE_RC</code>로 종료해요. 기본 <code>PATH</code>에는 없어서, 쓰려는 테스트가 이 디렉터리를 <code>PATH</code> 맨 앞에 넣어야 해요.</li>
 </ul>
 <h3 id="the-testscript-layer"><a class="anchor" href="#the-testscript-layer">testscript 계층</a></h3>
 <p><code>script_test.go</code>는 <code>testdata/script/*.txtar</code>를 내장하고 <code>rogpeppe/go-internal/testscript</code>로 실행해요. 스크립트는 <code>/opt/mw/bin</code>에 있는 배포용 코어를 닫힌 환경에서 <code>exec</code>해요. <code>PATH</code>, <code>HOME</code>, XDG 디렉터리, <code>MW_ADDON_DIR</code>은 모두 스크립트의 <code>$WORK</code> 아래에 있고, 물려받은 <code>MW_*</code> 변수는 전부 버려요.</p>
-<p>git 테스트 저장소는 사용자 정의 명령 두 개로 만들어요. <code>mkremote DIR</code>는 bare 원격 저장소를, <code>mkclones REMOTE ROOT</code>는 스캔할 클론 트리를 만들어요.</p>
+<p>git 테스트 저장소는 사용자 정의 명령 두 개로 만들어요. <code>mkremote DIR</code>는 bare 원격 저장소를, <code>mkclones REMOTE ROOT</code>는 스캔할 클론 트리를 만들어요. 세 번째 명령 <code>treehash OUT DIR...</code>는 아무것도 바뀌지 않았음을 증명해요. 사용하는 모습은 <a href="#moving-a-workspace-and-checking-it">워크스페이스 옮기기</a>에 있어요.</p>
 <p>셸 상태가 아니라 명령과 출력에 관한 동작은 txtar 스크립트로 쓰세요. <code>repo clone</code>, <code>repo scan</code>, 설정 처리, <a href="glossary.html#picker">피커(picker)</a>의 터미널 없는 대체 동작이 그런 예예요. 피커는 이동 대상이 저장소 여러 개와 맞을 때 하나를 고르는 목록이에요.</p>
 <h2 id="details-special-tests"><a class="anchor" href="#details-special-tests">자세한 내용: 특수 테스트</a></h2>
 <p>몇몇 테스트는 특정 출력이나 측정값 하나를 지켜요. 그 값이 바뀔 때는 직접 의도한 단계를 밟아야 해요.</p>
@@ -338,6 +358,118 @@ make sandbox SANDBOX_NET=1</code></pre>
 <pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
 <h3 id="pickers-and-forms"><a class="anchor" href="#pickers-and-forms">피커와 폼</a></h3>
 <p>피커 모델은 <code>internal/picker</code>에서 단위 테스트해요. 실제 피커는 <code>picker_test.go</code>에서 <code>RunKeys</code>로 pty를 통해 조작해요. 필터링, 모호한 대상, 하위 경로, 취소, 색, 깨끗한 stdout을 확인해요. repo 폼(<code>repo add</code>, <code>repo edit</code>, 클론 폼, 스캔 다중 선택과 각각의 취소)도 <code>forms_test.go</code>에서 같은 방식으로 다뤄요.</p>
+<h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">워크스페이스 옮기기와 점검하기</a></h3>
+<p>export, import, 셸 훅, <code>doctor</code>는 사용자 홈의 파일을 바꾸기 때문에, 이들의 테스트는 쓰고 버리는 홈의 실제 파일을 써요. 대부분 txtar 스크립트이고, 스크립트마다 답할 질문이 하나씩 있어요. export나 import를 하는 스크립트는 환경 변수로 비밀번호를 정하고, <code>grep</code>과 <code>cmp</code>로 결과를 확인해요.</p>
+<pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery
+exec my-workspace export out.mwbundle
+stderr 'export: wrote'
+grep '^age-encryption\.org/v1' out.mwbundle</code></pre>
+<p><code>MW_BUNDLE_PASSWORD</code>는 12자 이상이어야 해요. export가 더 짧은 비밀번호를 거부하기 때문이에요. 공백도 없어야 해요. txtar의 <code>env</code> 줄이 공백으로 나뉘기 때문이에요. <code>correct-horse-battery</code> 같은 지어낸 비밀번호를 쓰고, 진짜 비밀번호는 절대 쓰지 마세요.</p>
+<p>명령 <code>treehash OUT DIR...</code>는 각 디렉터리 아래의 모든 항목마다 한 줄을 써요. 경로, 모드, 내용의 체크섬이에요. 명령 전과 후에 한 번씩 실행해서 두 파일을 비교하세요. 같다면 그 명령은 아무것도 더하거나 지우거나 바꾸지 않은 거예요. 출력 파일은 해시하는 디렉터리 밖에 있어야 해요.</p>
+<pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery
+treehash before.txt home
+exec my-workspace import --dry-run old.mwbundle
+treehash after.txt home
+cmp before.txt after.txt</code></pre>
+<p>이 스크립트들은 <code>test/shelltest/testdata/script</code>에 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>스크립트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>portable_export</code></td>
+<td>export는 암호화된 파일 하나를 쓰고, 안전하게 할 수 없으면 쓰기 전에 거부하고, <code>--force</code> 없이는 파일을 덮어쓰지 않아요.</td>
+</tr>
+<tr>
+<td><code>portable_secrets</code></td>
+<td>export는 비밀마다 종류와 위치를 알려 주고, 값은 어디에도 나타나지 않아요.</td>
+</tr>
+<tr>
+<td><code>portable_inspect</code></td>
+<td><code>inspect</code>는 비밀을 가린 채 안에 든 것을 보여 주고, <code>--extract</code>일 때만 써요.</td>
+</tr>
+<tr>
+<td><code>portable_merge</code></td>
+<td>자기 설정과 <a href="glossary.html#profile">프로필(profile)</a>이 있는 컴퓨터에 import하면 있던 것을 지키고, 바꾸는 파일은 백업해요.</td>
+</tr>
+<tr>
+<td><code>portable_idempotent</code>, <code>portable_reimport</code></td>
+<td>두 번째 import는 아무것도 바꾸지 않고, 아직 없는 저장소는 다시 제안해요.</td>
+</tr>
+<tr>
+<td><code>portable_dryrun</code></td>
+<td>드라이 런은 파일도 폴더도 잠금 파일도 만들지 않아요.</td>
+</tr>
+<tr>
+<td><code>portable_workroot</code></td>
+<td>프로필, <a href="glossary.html#work-root">작업 루트(work_root)</a>, 이동 기록이 옛 홈의 경로를 담지 않고 옮겨 가요.</td>
+</tr>
+<tr>
+<td><code>portable_clone</code></td>
+<td>없는 저장소를 진짜 git으로 다시 클론해요. 그대로 둔 것, 실패한 것, 커밋에 고정된 것을 각각 알려 줘요.</td>
+</tr>
+<tr>
+<td><code>portable_notty</code></td>
+<td>터미널이 없으면 import는 안전한 부분만 하고 모든 rc 파일을 그대로 둬요.</td>
+</tr>
+<tr>
+<td><code>portable_binaries</code></td>
+<td><code>--with-binaries</code>는 프로그램을 함께 옮기고, 이미 설치된 프로그램은 바꾸지 않아요.</td>
+</tr>
+<tr>
+<td><code>portable_pending</code></td>
+<td>아직 설치하지 않은 애드온의 데이터는 암호화해서 보관하고, <code>import --resume</code>이 적용해요.</td>
+</tr>
+<tr>
+<td><code>hook_install</code></td>
+<td>미리보기와 백업을 거쳐 훅 블록이 들어가고, 블록 밖의 바이트는 하나도 바뀌지 않아요.</td>
+</tr>
+<tr>
+<td><code>doctor_core</code>, <code>doctor_names</code>, <code>doctor_addons</code>, <code>doctor_fix</code></td>
+<td>보고서와 종료 코드, 이름 섹션, 애드온 자체 점검, <code>--fix</code>예요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>스크립트는 실제 바이너리를 돌리지만, 몇 가지는 터미널이 있어야 해요. 그런 것은 pty를 조작하는 <code>test/shelltest</code>의 Go 테스트가 맡아요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>테스트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestBundlePasswordPrompt</code>, <code>TestBundlePasswordRetries</code>, <code>TestBundlePasswordCtrlC</code></td>
+<td>export는 비밀번호를 두 번 입력받고, 화면에 보이지 않고, 다시 묻고, Ctrl-C가 와도 터미널을 그대로 돌려 놔요.</td>
+</tr>
+<tr>
+<td><code>TestHookConfirm</code></td>
+<td>훅 변경을 먼저 보여 주고 <code>y</code>를 받은 뒤에만 적용해요.</td>
+</tr>
+<tr>
+<td><code>TestImportChecklist</code></td>
+<td>import는 없는 저장소를 체크리스트로 제안하고, 고른 것만 클론하고, 훅은 먼저 물어봐요.</td>
+</tr>
+<tr>
+<td><code>TestImportPassthrough</code></td>
+<td>애드온은 자기 포그라운드 그룹에서 돌고, Ctrl-Z는 무시되고, Ctrl-C와 SIGTERM이 애드온과 그 자식을 끝내고, 터미널이 돌아와요.</td>
+</tr>
+<tr>
+<td><code>TestImportThenShell</code>, <code>TestPortableTracer</code></td>
+<td>한 홈에서 export한 워크스페이스를 다른 홈에 import하고, 거기서 살아 있는 셸이 클론으로 이동해요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>단위 테스트도 코드 옆에 있어요. <code>internal/bundle</code>의 테스트는 손상과 악의적인 입력을, <code>internal/rchook</code>의 테스트는 rc 파일의 모든 모양을, <code>internal/doctor</code>의 테스트는 점검과 수리를 시험해요. <code>make test</code>가 내 컴퓨터에서 이것들을 돌려요.</p>
 <h3 id="shell-name-lists-and-the-drift-gate"><a class="anchor" href="#shell-name-lists-and-the-drift-gate">셸 이름 목록과 드리프트 게이트</a></h3>
 <p><code>internal/dialect/shellnames</code>의 내장 명령과 예약어 목록은 실제 셸에서 뽑아 와요. <code>make gen-shell-names</code>는 모든 레인을 빌드하고 그 안에서 <code>MW_DUMP_NAMES=1</code>로 <code>TestDumpShellNames</code>를 돌려요. 출력은 <code>tools/shellnames-gen</code>으로 넘어가는데, 이 도구는 목록 18개를 모두 받지 못하면 아무것도 쓰지 않아요. 필요할 때 일부러 돌리고 결과를 커밋하세요.</p>
 <p><code>TestShellNamesDrift</code>는 읽기만 하는 검사예요. 레인의 셸이 커밋된 목록과 더 이상 맞지 않으면 그 레인을 실패시켜요.</p>

@@ -129,7 +129,9 @@ SIGKILL은 잡을 수 없어서 애드온이 그 뒤에 터미널을 복원할 �
 
 사용자는 export 한 번과 import 한 번으로 워크스페이스 전체를 새 컴퓨터로 옮길 수 있어요.
 
-일은 다른 곳과 같게 나눠요. 코어는 [번들(bundle)](../../site/ko/glossary.html#bundle) 파일, 비밀번호, rc 파일을 맡고, 애드온은 자기 데이터를 맡아요. 흐름은 `internal/portable`에 있고, 거기서 쓰는 부분은 [패키지 구성](packages.md)에 정리돼 있어요. 사용자 입장의 설명은 [새 컴퓨터로 옮기기](../../site/ko/install.html#move-to-a-new-machine)에 있어요.
+일은 다른 곳과 같게 나눠요. 코어는 [번들(bundle)](../../site/ko/glossary.html#bundle) 파일, 비밀번호, rc 파일을 맡고, 애드온은 자기 데이터를 맡아요.
+
+흐름은 `internal/portable`에 있고, 거기서 쓰는 부분은 [패키지 구성](packages.md#moving-and-checking-a-workspace)에 정리돼 있어요. 사용자 입장의 설명은 [새 컴퓨터로 옮기기](../../site/ko/install.html#move-to-a-new-machine)에 있어요.
 
 `my-workspace export`(`internal/cli/export.go`, 이어서 `portable.Export`)는 홈 디렉터리를 암호화된 파일 하나로 만들어요. 일곱 단계로 동작해요.
 

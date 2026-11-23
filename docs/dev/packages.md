@@ -27,8 +27,8 @@ These packages make up the core: commands, config, init and the calls to add-ons
 | `internal/cli` | The core's commands, built with cobra. | `NewRoot`, `Run`, `Main` |
 | `internal/config` | Loads and checks `config.yaml`. | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError` |
 | `internal/paths` | Works out where the config, state, cache and add-on directories are. | `Resolve`, `Dirs` |
-| `internal/initgen` | Generates the init script that defines the [shell functions](../site/en/glossary.html#shell-function). | `Generate`, `ReadLastGood`, `HandshakeEnv` |
-| `internal/addon` | Finds add-ons and runs the calls the core makes to them. | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv` |
+| `internal/initgen` | Generates the init script that defines the [shell functions](../site/en/glossary.html#shell-function). | `Generate`, `Check`, `ReadLastGood`, `HandshakeEnv` |
+| `internal/addon` | Finds add-ons and runs the calls the core makes to them. | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv`, `RunExport`, `PrepareImport`, `RunDoctor` |
 | `internal/directive` | Checks the changes add-ons ask for and turns them into shell code. | `Parse`, `Validate`, `RenderAllFor`, `Finalize` |
 | `internal/dialect` | Writes code for each shell, including all quoting. | `Parse`, `Shell` and its `Render*` methods, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
 | `internal/dialect/templates` | The bash, zsh and fish templates for the generated functions. | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
@@ -41,11 +41,11 @@ These packages make up the core: commands, config, init and the calls to add-ons
 
 Notes:
 
-- **`internal/cli`** has the public `init`, `config init`, `addons` and `version`, and the hidden `run`, `query` and `pick` that generated code calls. Failures map to exit codes 2 (usage), 65, 70, 78, and 127 for `run`.
+- **`internal/cli`** has the public `init`, `config init`, `addons`, `export`, `import`, `inspect`, `hook`, `doctor` and `version`, and the hidden `run`, `query` and `pick` that generated code calls. Failures map to exit codes 2 (usage), 65, 70, 78, and 127 for `run`. The new commands also use 75 when they need a password or an answer and there is no terminal.
 - **`internal/config`** covers declared and unknown keys, duplicate keys, add-on settings and the starter file text.
 - **`internal/paths`** reads the environment through an injected lookup and never uses `os/user` or `os.UserConfigDir`.
-- **`internal/initgen`** decides function names, renders the script and replays the last good snapshot when needed.
-- **`internal/addon`** runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details.
+- **`internal/initgen`** decides function names, renders the script and replays the last good snapshot when needed. `Check` does the same work as `Generate` but writes nothing, so `doctor` can look at a setup without changing it.
+- **`internal/addon`** runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details. `lifecycle.go` holds the export and import calls and the environment they get, and `doctor.go` holds the `__doctor` call.
 - **`internal/directive`** handles [directives](../site/en/glossary.html#directive), the changes an add-on asks the shell to make. Validation is all or nothing, and it owns the denied names and the safe write into the shell's temporary file.
 - **`internal/dialect`** is the only place that quotes values or splices a function name into code.
 - **`internal/dialect/shellnames`** holds 18 lists named `<lane>-<shell>-builtins` or `-reserved`. Regenerate them with `make gen-shell-names`, never by hand.
@@ -53,6 +53,30 @@ Notes:
 - **`internal/yamlio`** is the only non-test package that imports the YAML library, and it can edit YAML without losing comments.
 - **`internal/matcher`** holds the [fuzzy matching](../site/en/glossary.html#fuzzy-match) shared by the repo add-on's jump and the picker. `Sanitize` strips control and bidirectional characters.
 - **`internal/picker`** is the core's [picker](../site/en/glossary.html#picker), built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on `/dev/tty`.
+
+## Moving and checking a workspace
+
+These packages carry a workspace to another machine and check that the setup is healthy. [Architecture](architecture.md#exporting-a-workspace) follows the flows step by step. This table tells you where each part lives.
+
+| Directory | What it is for | Start with |
+| --- | --- | --- |
+| `internal/portable` | The export, import and inspect flows, and the config merge between them. | `Export`, `Import`, `Resume`, `Inspect`, `MergeConfig` |
+| `internal/bundle` | The bundle file: its format, password envelope and size limits. | `Write`, `Read`, `Manifest`, `Contents` |
+| `internal/backup` | The timestamped folder that holds the old copy of every file an import changes. | `New`, `Session.Save` |
+| `internal/secrets` | Finds secrets in text and masks them. | `Scan`, `Mask` |
+| `internal/rchook` | The only code that edits a user's [rc file](../site/en/glossary.html#rc-file). | `PlanInstall`, `PlanRemove`, `Compute`, `Preview`, `Apply`, `Detect` |
+| `internal/ttyio` | Questions and password prompts on `/dev/tty`. | `Confirm`, `ReadPassword` |
+| `internal/doctor` | The checks of `doctor` and the repairs of `doctor --fix`. | `Run`, `Register`, `PlanFixes`, `ExitCode` |
+
+Notes:
+
+- **`internal/portable`** speaks to add-ons only through the lifecycle calls in `internal/addon`. The bundle is reached only through `internal/bundle`. The files `export.go`, `import.go` and `inspect.go` are the three commands. The config is handled in `merge.go` and `configpaths.go`, the programs inside a bundle in `binaries.go`, and the data that waits for `import --resume` in `pending.go` and `step.go`.
+- **`internal/bundle`** reads and writes with the same limits, so a bundle that `Write` makes is always one `Read` accepts. `Read` refuses a wrong password and a damaged or newer file, and it stops a decompression bomb at the size cap. It lists files whose checksum does not match instead of failing.
+- **`internal/backup`** creates nothing until the first copy, never deletes anything, and keeps the first copy of a file when the same import saves it twice.
+- **`internal/secrets`** is the core's own scanner. It finds passwords in URLs, keys named like secrets and PEM private keys. A clean scan means nothing it knows, not nothing secret.
+- **`internal/rchook`** owns every byte the core writes into an rc file. `Compute` and `ComputeRemove` are pure functions on the file's text, and `Apply` writes the result atomically after saving the old file.
+- **`internal/ttyio`** never touches stdin or stdout, because a shell function may be capturing stdout and a pipeline may feed stdin. `ReadPassword` restores the terminal on Ctrl-C and ignores Ctrl-Z.
+- **`internal/doctor`** has one section per area, each added with `Register`. The core's checks are in `core.go`, `names.go`, `pathscan.go` and `pending.go`. `addons.go` runs the add-ons' own checks in parallel, and `fix.go` plans the repairs. `render.go` prints the text and JSON reports.
 
 ## The repo add-on
 
@@ -68,6 +92,7 @@ A profile is one saved entry for a repository checkout. The package has one file
 - `jump.go` holds the jump and the picker flow, and `resolvepath.go` the `repo.resolve` answer.
 - `store.go` holds the locked, comment-preserving store, `settings.go` the settings and `recent.go` the recent-use state.
 - `infer.go` guesses project and version and hides secrets in URLs, and `gitx.go` makes the git calls.
+- `export.go`, `import.go` and `doctor.go` answer the three lifecycle verbs. Export writes `repo.yaml` and the recent history with portable paths and lists the secrets in it. Import merges profiles with `Store.Merge`, asks which missing repositories to clone again and clones them with the code of `repo clone`. Doctor only reads and reports missing checkouts.
 
 ## Public surface for add-on authors
 
@@ -76,11 +101,11 @@ The public surface is the set of packages that add-on authors may import. Treat 
 | Directory | What it is for | Start with |
 | --- | --- | --- |
 | `pkg/protocol` | The shared rules between the core and add-ons. | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest` |
-| `pkg/addonsdk` | The Go SDK that add-ons are built with. | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `DecodeSettings` |
+| `pkg/addonsdk` | The Go SDK that add-ons are built with. | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `DecodeSettings`, `PortablePaths`, `BackupFile`, `ExitCode` |
 
-`pkg/protocol` holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. Changes follow the compatibility policy in [Add-on protocol and SDK](addon-protocol.md#compatibility-policy).
+`pkg/protocol` holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. `lifecycle.go` has the export, import and doctor types and the limits that fit together. Changes follow the compatibility policy in [Add-on protocol and SDK](addon-protocol.md#compatibility-policy).
 
-`pkg/addonsdk` reads the environment, appends directives and dispatches `__manifest`, `__init`, `run` and `__query`. It also offers `Pick`, `Query` and `DecodeSettings`.
+`pkg/addonsdk` reads the environment, appends directives and dispatches `__manifest`, `__init`, `run`, `__query`, `__export`, `__import` and `__doctor`. It also offers `Pick`, `Query` and `DecodeSettings`. `PortablePaths` and `BackupFile` in `lifecycle.go` help an add-on move its paths and back up its files.
 
 ## Tests and tools
 
@@ -97,7 +122,7 @@ These directories hold the tests that need a real shell, the Docker images they 
 
 More about each:
 
-- `test/shelltest` holds the pty-driven shell in each Docker image and every test that needs one. That covers conformance, startup faults, the picker, forms, the txtar scripts, golden init output and the shell-name drift check.
+- `test/shelltest` holds the pty-driven shell in each Docker image and every test that needs one. That covers conformance, startup faults, the picker, forms, the txtar scripts, golden init output and the shell-name drift check. It also covers the password prompts, the hook, import with a terminal and moving a workspace between two homes.
 - `test/shelltest/testdata` has `golden/` (rendered init text per shell) and `script/` (txtar CLI scripts).
 - `test/docker` builds the binaries in one stage and the `latest`, `min` and `fish31` lane images. A lane is a Docker image with pinned shell versions.
 - `test/sandbox` builds the `latest` and `min` sandbox images (source only, no `.git`), and its README walks you through them. See [Testing](testing.md#trying-my-workspace-by-hand-in-a-sandbox).

@@ -121,7 +121,7 @@ A normal exit is left alone. With no controlling terminal, or when core is not i
 
 ## Exporting a workspace
 
-A user can carry the whole workspace to a new machine with one export and one import. The work is split the same way as everywhere else. The core owns the [bundle](../site/en/glossary.html#bundle) file, the password and the rc files, and each add-on owns its own data. The flows live in `internal/portable`, and the [package map](packages.md) lists the parts they use. The user's side is in [Move to a new machine](../site/en/install.html#move-to-a-new-machine).
+A user can carry the whole workspace to a new machine with one export and one import. The work is split the same way as everywhere else. The core owns the [bundle](../site/en/glossary.html#bundle) file, the password and the rc files, and each add-on owns its own data. The flows live in `internal/portable`, and the [package map](packages.md#moving-and-checking-a-workspace) lists the parts they use. The user's side is in [Move to a new machine](../site/en/install.html#move-to-a-new-machine).
 
 `my-workspace export` (`internal/cli/export.go`, then `portable.Export`) turns a home into one encrypted file. It works in seven steps:
 

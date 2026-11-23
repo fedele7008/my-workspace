@@ -56,6 +56,7 @@
 <ul>
 <li><a href="#commands">명령</a></li>
 <li><a href="#core-packages">코어 패키지</a></li>
+<li><a href="#moving-and-checking-a-workspace">워크스페이스 옮기기와 점검하기</a></li>
 <li><a href="#the-repo-add-on">repo 애드온</a></li>
 <li><a href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></li>
 <li><a href="#tests-and-tools">테스트와 도구</a></li>
@@ -123,12 +124,12 @@
 <tr>
 <td><code>internal/initgen</code></td>
 <td><a href="glossary.html#shell-function">셸 함수(shell function)</a>를 정의하는 init 스크립트 생성</td>
-<td><code>Generate</code>, <code>ReadLastGood</code>, <code>HandshakeEnv</code></td>
+<td><code>Generate</code>, <code>Check</code>, <code>ReadLastGood</code>, <code>HandshakeEnv</code></td>
 </tr>
 <tr>
 <td><code>internal/addon</code></td>
 <td>애드온 찾기와 코어가 애드온에 거는 호출 실행</td>
-<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code></td>
+<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code>, <code>RunExport</code>, <code>PrepareImport</code>, <code>RunDoctor</code></td>
 </tr>
 <tr>
 <td><code>internal/directive</code></td>
@@ -180,11 +181,11 @@
 </div>
 <p>메모:</p>
 <ul>
-<li><strong><code>internal/cli</code></strong>에는 공개 명령 <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code>과, 생성된 코드가 부르는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, <code>run</code>은 127로도 바꿔요.</li>
+<li><strong><code>internal/cli</code></strong>에는 공개 명령 <code>init</code>, <code>config init</code>, <code>addons</code>, <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>version</code>과, 생성된 코드가 부르는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, <code>run</code>은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요.</li>
 <li><strong><code>internal/config</code></strong>는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요.</li>
 <li><strong><code>internal/paths</code></strong>는 주입받은 조회 함수로 환경 변수를 읽고, <code>os/user</code>나 <code>os.UserConfigDir</code>은 절대 쓰지 않아요.</li>
-<li><strong><code>internal/initgen</code></strong>은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요.</li>
-<li><strong><code>internal/addon</code></strong>은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요.</li>
+<li><strong><code>internal/initgen</code></strong>은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. <code>Check</code>는 <code>Generate</code>와 같은 일을 하지만 아무것도 쓰지 않아서, <code>doctor</code>가 설정을 바꾸지 않고 살펴볼 수 있어요.</li>
+<li><strong><code>internal/addon</code></strong>은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요. <code>lifecycle.go</code>에는 export, import 호출과 그 호출이 받는 환경이, <code>doctor.go</code>에는 <code>__doctor</code> 호출이 있어요.</li>
 <li><strong><code>internal/directive</code></strong>는 애드온이 셸에 요청하는 변경인 <a href="glossary.html#directive">디렉티브(directive)</a>를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.</li>
 <li><strong><code>internal/dialect</code></strong>는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요.</li>
 <li><strong><code>internal/dialect/shellnames</code></strong>에는 <code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> 또는 <code>-reserved</code>라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 <code>make gen-shell-names</code>로 다시 만드세요.</li>
@@ -192,6 +193,66 @@
 <li><strong><code>internal/yamlio</code></strong>는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요.</li>
 <li><strong><code>internal/matcher</code></strong>에는 repo 애드온의 이동과 피커가 함께 쓰는 <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>이 있어요. <code>Sanitize</code>는 제어 문자와 양방향 문자를 없애요.</li>
 <li><strong><code>internal/picker</code></strong>는 Bubble Tea로 만든 코어의 <a href="glossary.html#picker">피커(picker)</a>와 일반 텍스트 대체 출력이에요. 피커는 코어만, <code>/dev/tty</code>에만 그려요.</li>
+</ul>
+<h2 id="moving-and-checking-a-workspace"><a class="anchor" href="#moving-and-checking-a-workspace">워크스페이스 옮기기와 점검하기</a></h2>
+<p>이 패키지들은 워크스페이스를 다른 컴퓨터로 옮기고, 설정이 건강한지 점검해요. 흐름은 <a href="dev-architecture.html#exporting-a-workspace">아키텍처</a>에서 단계별로 따라가고, 이 표는 각 부분이 어디에 있는지 알려 줘요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>용도</th>
+<th>읽기 시작할 곳</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/portable</code></td>
+<td>export, import, inspect 흐름과 그 사이의 설정 합치기</td>
+<td><code>Export</code>, <code>Import</code>, <code>Resume</code>, <code>Inspect</code>, <code>MergeConfig</code></td>
+</tr>
+<tr>
+<td><code>internal/bundle</code></td>
+<td>번들 파일의 형식, 비밀번호 봉투, 크기 한도</td>
+<td><code>Write</code>, <code>Read</code>, <code>Manifest</code>, <code>Contents</code></td>
+</tr>
+<tr>
+<td><code>internal/backup</code></td>
+<td>import가 바꾸는 모든 파일의 옛 사본을 담는 타임스탬프 폴더</td>
+<td><code>New</code>, <code>Session.Save</code></td>
+</tr>
+<tr>
+<td><code>internal/secrets</code></td>
+<td>텍스트에서 비밀을 찾고 가리기</td>
+<td><code>Scan</code>, <code>Mask</code></td>
+</tr>
+<tr>
+<td><code>internal/rchook</code></td>
+<td>사용자의 <a href="glossary.html#rc-file">rc 파일</a>을 고치는 유일한 코드</td>
+<td><code>PlanInstall</code>, <code>PlanRemove</code>, <code>Compute</code>, <code>Preview</code>, <code>Apply</code>, <code>Detect</code></td>
+</tr>
+<tr>
+<td><code>internal/ttyio</code></td>
+<td><code>/dev/tty</code>에서 묻는 질문과 비밀번호 입력</td>
+<td><code>Confirm</code>, <code>ReadPassword</code></td>
+</tr>
+<tr>
+<td><code>internal/doctor</code></td>
+<td><code>doctor</code>의 점검과 <code>doctor --fix</code>의 수리</td>
+<td><code>Run</code>, <code>Register</code>, <code>PlanFixes</code>, <code>ExitCode</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>메모:</p>
+<ul>
+<li><strong><code>internal/portable</code></strong>은 애드온과는 <code>internal/addon</code>의 생명주기 호출로만, 번들과는 <code>internal/bundle</code>로만 이야기해요. <code>export.go</code>, <code>import.go</code>, <code>inspect.go</code>가 세 명령이에요. <code>merge.go</code>와 <code>configpaths.go</code>는 설정을, <code>binaries.go</code>는 번들 속 프로그램을, <code>pending.go</code>와 <code>step.go</code>는 <code>import --resume</code>을 기다리는 데이터를 다뤄요.</li>
+<li><strong><code>internal/bundle</code></strong>은 읽을 때와 쓸 때 같은 한도를 써요. 그래서 <code>Write</code>가 만든 번들은 언제나 <code>Read</code>가 받아들여요. <code>Read</code>는 틀린 비밀번호와 손상되거나 더 새로운 파일을 거부하고, 압축 폭탄은 크기 한도에서 멈춰요. 체크섬이 맞지 않는 파일은 실패하는 대신 목록으로 알려 줘요.</li>
+<li><strong><code>internal/backup</code></strong>은 첫 복사 전에는 아무것도 만들지 않고, 아무것도 지우지 않아요. 같은 import가 한 파일을 두 번 저장하려 하면 첫 사본을 지켜요.</li>
+<li><strong><code>internal/secrets</code></strong>는 코어의 자체 스캐너예요. URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 깨끗하게 나왔다는 말은 스캐너가 아는 것이 없다는 뜻이지, 비밀이 없다는 뜻이 아니에요.</li>
+<li><strong><code>internal/rchook</code></strong>은 코어가 rc 파일에 쓰는 모든 바이트를 책임져요. <code>Compute</code>와 <code>ComputeRemove</code>는 파일 텍스트에 대한 순수 함수이고, <code>Apply</code>는 옛 파일을 저장한 뒤 결과를 원자적으로 써요.</li>
+<li><strong><code>internal/ttyio</code></strong>는 stdin과 stdout을 절대 건드리지 않아요. 셸 함수가 stdout을 캡처하고 있을 수 있고, 파이프라인이 stdin을 채우고 있을 수 있기 때문이에요. <code>ReadPassword</code>는 Ctrl-C가 오면 터미널을 복원하고, Ctrl-Z는 무시해요.</li>
+<li><strong><code>internal/doctor</code></strong>는 영역마다 섹션 하나를 두고, 섹션은 <code>Register</code>로 추가해요. <code>core.go</code>, <code>names.go</code>, <code>pathscan.go</code>, <code>pending.go</code>에 코어의 점검이, <code>addons.go</code>에는 애드온 자체 점검을 병렬로 돌리는 코드가, <code>fix.go</code>에는 수리 계획이 있어요. <code>render.go</code>는 텍스트와 JSON 보고서를 출력해요.</li>
 </ul>
 <h2 id="the-repo-add-on"><a class="anchor" href="#the-repo-add-on">repo 애드온</a></h2>
 <p>repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 옮겨 줘요.</p>
@@ -219,6 +280,7 @@
 <li><code>jump.go</code>에는 이동과 피커 흐름이, <code>resolvepath.go</code>에는 <code>repo.resolve</code> 응답이 있어요.</li>
 <li><code>store.go</code>에는 잠금을 걸고 주석을 보존하는 저장소가, <code>settings.go</code>에는 설정이, <code>recent.go</code>에는 최근 사용 기록이 있어요.</li>
 <li><code>infer.go</code>는 프로젝트와 버전을 추측하고 URL 속 비밀 정보를 가려요. <code>gitx.go</code>는 git을 호출해요.</li>
+<li><code>export.go</code>, <code>import.go</code>, <code>doctor.go</code>는 생명주기 동사 세 개에 답해요. export는 <code>repo.yaml</code>과 최근 기록을 이동 가능한 경로로 써서 보내고, 그 안의 비밀을 나열해요. import는 프로필을 <code>Store.Merge</code>로 합치고, 없는 저장소 가운데 다시 클론할 것을 묻고, <code>repo clone</code>의 코드로 클론해요. doctor는 읽기만 하고 없는 체크아웃을 알려 줘요.</li>
 </ul>
 <h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></h2>
 <p>공개 표면(public surface)은 애드온 작성자가 import해도 되는 패키지 묶음이에요. 여기서 export한 이름은 모두 기존 애드온과의 약속으로 여기세요.</p>
@@ -240,13 +302,13 @@
 <tr>
 <td><code>pkg/addonsdk</code></td>
 <td>애드온을 만들 때 쓰는 Go SDK</td>
-<td><code>Main</code>, <code>MainWithInit</code>, <code>MainFull</code>, <code>FromEnv</code>, <code>Context</code>, <code>DecodeSettings</code></td>
+<td><code>Main</code>, <code>MainWithInit</code>, <code>MainFull</code>, <code>FromEnv</code>, <code>Context</code>, <code>DecodeSettings</code>, <code>PortablePaths</code>, <code>BackupFile</code>, <code>ExitCode</code></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code>pkg/protocol</code>에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. 바꿀 때는 <a href="dev-addon-protocol.html#compatibility-policy">애드온 프로토콜과 SDK</a>의 호환성 정책을 따르세요.</p>
-<p><code>pkg/addonsdk</code>는 환경 변수를 읽고, 디렉티브를 덧붙이고, <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>로 분기해요. <code>Pick</code>, <code>Query</code>, <code>DecodeSettings</code>도 제공해요.</p>
+<p><code>pkg/protocol</code>에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. <code>lifecycle.go</code>에는 export, import, doctor 타입과 서로 맞물리는 한도가 있어요. 바꿀 때는 <a href="dev-addon-protocol.html#compatibility-policy">애드온 프로토콜과 SDK</a>의 호환성 정책을 따르세요.</p>
+<p><code>pkg/addonsdk</code>는 환경 변수를 읽고, 디렉티브를 덧붙이고, <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>, <code>__export</code>, <code>__import</code>, <code>__doctor</code>로 분기해요. <code>Pick</code>, <code>Query</code>, <code>DecodeSettings</code>도 제공해요. <code>lifecycle.go</code>의 <code>PortablePaths</code>와 <code>BackupFile</code>은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.</p>
 <h2 id="tests-and-tools"><a class="anchor" href="#tests-and-tools">테스트와 도구</a></h2>
 <p>실제 셸이 필요한 테스트, 그 테스트가 도는 Docker 이미지, 개발자 도구가 여기에 있어요.</p>
 <div class="table-wrap">
@@ -294,7 +356,7 @@
 </div>
 <p>조금 더 자세히:</p>
 <ul>
-<li><code>test/shelltest</code>에는 Docker 이미지마다 pty로 조작하는 셸과, 그 셸이 필요한 모든 테스트가 있어요. 적합성, 시작 오류, 피커, 폼, txtar 스크립트, 골든 init 출력, 셸 이름 드리프트 검사가 여기에 들어가요.</li>
+<li><code>test/shelltest</code>에는 Docker 이미지마다 pty로 조작하는 셸과, 그 셸이 필요한 모든 테스트가 있어요. 적합성, 시작 오류, 피커, 폼, txtar 스크립트, 골든 init 출력, 셸 이름 드리프트 검사가 여기에 들어가요. 비밀번호 입력, 훅, 터미널이 있는 import, 두 홈 사이의 워크스페이스 이동도 여기서 시험해요.</li>
 <li><code>test/shelltest/testdata</code>에는 <code>golden/</code>(셸별로 렌더링한 init 텍스트)과 <code>script/</code>(txtar CLI 스크립트)가 있어요.</li>
 <li><code>test/docker</code>는 한 단계에서 바이너리를 빌드하고, <code>latest</code>, <code>min</code>, <code>fish31</code> 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요.</li>
 <li><code>test/sandbox</code>는 <code>latest</code>와 <code>min</code> 샌드박스 이미지(소스만, <code>.git</code> 없음)를 만들고, README가 사용법을 단계별로 안내해요. <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">테스트</a>를 보세요.</li>
