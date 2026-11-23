@@ -56,6 +56,10 @@ type Env struct {
 	CoreVersion string
 	// StatTimeout bounds the look at one PATH directory (default 2 s).
 	StatTimeout time.Duration
+	// Online is `doctor --online`: every add-on's __doctor call gets
+	// MW_DOCTOR_ONLINE=1 (it may check against the network) and the longer online
+	// timeout. It is only ever set by that flag.
+	Online bool
 
 	// statDir is the test seam of the PATH scan: the path of an executable
 	// regular file dir/name, or false.

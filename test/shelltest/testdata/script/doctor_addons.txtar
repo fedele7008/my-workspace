@@ -65,6 +65,45 @@ grep '(?s)^fine\n.*^garbage\n.*^hang\n' out.txt
 ! grep '^off$' out.txt
 ! exists off-ran
 
+# (c) FB-15, D-15: `doctor --online` tells the add-on it may use the network and
+# gives it time to. `probe` answers its own view of MW_DOCTOR_ONLINE and, when it
+# is 1, sleeps 2 s first: that fits the 60 s online timeout but not the 1 s
+# core.addon_timeout, so a missing timeout rule shows as "timed out". Every other
+# section is made clean first (all shells hooked, a login profile, fresh init
+# snapshots), so rc=0 means the probe's section alone decided the status.
+#  - plain doctor passes no variable, and a MW_DOCTOR_ONLINE set in the user's own
+#    shell never reaches the add-on (only the flag sets it).
+#  - --online combines with --json and gives the same exit status.
+chmod 755 addons/my-workspace-probe
+cp cfg/config-c.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace hook install bash --yes
+exec my-workspace hook install zsh --yes
+exec my-workspace hook install fish --yes
+cp cfg/bash_profile home/.bash_profile
+exec my-workspace init bash
+exec my-workspace init zsh
+exec my-workspace init fish
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+grep '^probe$' out.txt
+grep '✓ online=$' out.txt
+! grep 'timed out' out.txt
+exec sh -c 'my-workspace doctor --online > out.txt; echo rc=$?'
+stdout '^rc=0$'
+grep '✓ online=1$' out.txt
+! grep 'timed out' out.txt
+# A variable of the user's own shell is not passed on without the flag.
+env MW_DOCTOR_ONLINE=1
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+grep '✓ online=$' out.txt
+! grep 'online=1' out.txt
+env MW_DOCTOR_ONLINE=
+# --json carries the same answer and the same exit status.
+exec sh -c 'my-workspace doctor --online --json > out.json; echo rc=$?'
+stdout '^rc=0$'
+grep '"message": ?"online=1"' out.json
+
 -- cfg/config-a.yaml --
 schema: 1
 addons:
@@ -102,6 +141,26 @@ addons:
     enabled: true
   off:
     enabled: false
+-- cfg/config-c.yaml --
+schema: 1
+core:
+  addon_timeout: 1s
+addons:
+  probe:
+    enabled: true
+-- cfg/bash_profile --
+[ -f ~/.bashrc ] && . ~/.bashrc
+-- addons/my-workspace-probe --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"probe","version":"0.1.0","commands":[{"id":"go","default_name":"probego"}],"lifecycle":["doctor"]}'
+    ;;
+  __doctor)
+    if [ "$MW_DOCTOR_ONLINE" = 1 ]; then /bin/sleep 2; fi
+    printf '{"checks":[{"status":"ok","message":"online=%s"}]}\n' "$MW_DOCTOR_ONLINE"
+    ;;
+esac
 -- addons/my-workspace-hang --
 #!/bin/sh
 case "$1" in

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"my-workspace/internal/addon"
 	"my-workspace/internal/config"
@@ -16,6 +17,10 @@ import (
 func init() {
 	Register(Section{Name: "add-ons' own checks", Order: 100, Run: addonChecksSection})
 }
+
+// onlineTimeout is the time one __doctor call may take under `doctor --online`
+// when core.addon_timeout is shorter (a package variable so a test can shorten it).
+var onlineTimeout = 60 * time.Second
 
 // addonFix is the fix of a problem an add-on reported without one, and of a
 // failed __doctor call: the `addons` command is where a user sees what the core
@@ -35,6 +40,10 @@ type addonAnswer struct {
 // timeout in all and one line in the report. Only add-ons in the init Report are
 // asked: that is, only those enabled in config.yaml whose manifest loaded. An
 // add-on that did not load is already reported by the Add-ons section.
+// With env.Online (`doctor --online`) each call also gets MW_DOCTOR_ONLINE=1 and
+// the larger of core.addon_timeout and onlineTimeout. The variable is appended
+// here, after LifecycleEnv built the explicit environment, and is never read from
+// the user's shell: only the flag sets it.
 // It only asks; nothing an add-on answers makes doctor change anything (D-22).
 func addonChecksSection(env Env, st *State) []Check {
 	if st.DirsErr != nil {
@@ -51,6 +60,10 @@ func addonChecksSection(env Env, st *State) []Check {
 	addons := append([]initgen.LoadedAddon(nil), rep.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
 
+	timeout := rep.Config.Core.Timeout()
+	if env.Online && onlineTimeout > timeout {
+		timeout = onlineTimeout
+	}
 	answers := make([]addonAnswer, len(addons))
 	var wg sync.WaitGroup
 	for i, a := range addons {
@@ -61,7 +74,10 @@ func addonChecksSection(env Env, st *State) []Check {
 		go func() {
 			defer wg.Done()
 			cenv := addon.LifecycleEnv(a.Name, st.Dirs, env.CorePath, env.CoreVersion, rep.Config.Addons[a.Name].Settings, env.Getenv)
-			answers[i].checks, answers[i].err = addon.RunDoctor(a.Exe, cenv, rep.Config.Core.Timeout())
+			if env.Online {
+				cenv = append(cenv, protocol.EnvDoctorOnline+"=1")
+			}
+			answers[i].checks, answers[i].err = addon.RunDoctor(a.Exe, cenv, timeout)
 		}()
 	}
 	wg.Wait()

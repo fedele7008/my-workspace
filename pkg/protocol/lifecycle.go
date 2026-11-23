@@ -49,6 +49,12 @@ const (
 	// non-interactively. The core reads it once and unsets it; it is never passed
 	// to an add-on or to git.
 	EnvBundlePassword = "MW_BUNDLE_PASSWORD"
+	// EnvDoctorOnline is set to "1" by `my-workspace doctor --online` on __doctor
+	// calls only, and is absent otherwise: the add-on may then use the network for
+	// its checks. An add-on that does not know it ignores it. The core then allows
+	// the call the larger of core.addon_timeout and 60 seconds. It is never copied
+	// from the user's own environment, and an add-on cannot export or unset it.
+	EnvDoctorOnline = "MW_DOCTOR_ONLINE"
 )
 
 // WorkRootToken stands for the user's work root in a portable path: an add-on

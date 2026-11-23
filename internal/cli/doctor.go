@@ -23,9 +23,9 @@ func init() { addCommand(newDoctorCmd) }
 // nothing is written, no shell is started and no rc file is sourced (DOC-01,
 // D-18). With --fix it repairs the core setup after showing the plan (D-22).
 func newDoctorCmd() *cobra.Command {
-	var asJSON, fix, yes bool
+	var asJSON, fix, yes, online bool
 	cmd := &cobra.Command{
-		Use:   "doctor [--json] [--fix [--yes]]",
+		Use:   "doctor [--json] [--online] [--fix [--yes]]",
 		Short: "Check that the setup is healthy and say how to fix what is not",
 		Long: "Check the shell hook of each shell on PATH, whether init is up to date,\n" +
 			"config.yaml, the enabled add-ons and the command names, and print the exact\n" +
@@ -35,6 +35,9 @@ func newDoctorCmd() *cobra.Command {
 			"The plan is shown first and applied after --yes (or y on the terminal); rc\n" +
 			"files are copied into a backup folder first. Add-on problems keep only their\n" +
 			"fix commands: add-on data is never touched.\n\n" +
+			"With --online the add-ons may also check against the network (the repo\n" +
+			"add-on asks each remote with git ls-remote). That is slower: an add-on may\n" +
+			"take up to a minute, and several add-ons are asked at the same time.\n\n" +
 			"With --json the report is printed as a JSON array, one object per check\n" +
 			"(id, section, status, message, fix, addon), with the same exit status; the\n" +
 			"fix plan then goes to stderr.\n\n" +
@@ -49,7 +52,7 @@ func newDoctorCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			env := doctor.Env{Getenv: os.Getenv, CorePath: corePath, CoreVersion: Version}
+			env := doctor.Env{Getenv: os.Getenv, CorePath: corePath, CoreVersion: Version, Online: online}
 			checks := doctor.Run(env)
 			if fix {
 				return runDoctorFix(cmd, env, checks, asJSON, yes)
@@ -58,6 +61,7 @@ func newDoctorCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the report as a JSON array")
+	cmd.Flags().BoolVar(&online, "online", false, "also let add-ons check against the network (slower; repo runs git ls-remote per profile)")
 	cmd.Flags().BoolVar(&fix, "fix", false, "repair the core setup after showing the plan")
 	cmd.Flags().BoolVar(&yes, "yes", false, "with --fix: apply without asking")
 	return cmd
