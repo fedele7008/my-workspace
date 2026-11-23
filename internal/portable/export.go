@@ -128,6 +128,14 @@ func Export(o ExportOptions) (string, error) {
 		return "", fail(exitFailure, "%v", err)
 	}
 
+	// The bundled copy of config.yaml carries a work_root setting under HOME in `~`
+	// form, so no absolute path of this home reaches the other machine (W-3). The
+	// user's own file is never written; the secret scan, the checksums and the
+	// bundle all see these bytes.
+	if cfgBytes, err = EncodeConfigPaths(cfgBytes, home); err != nil {
+		return "", fail(exitBadConfig, "%s", matcher.Sanitize(err.Error()))
+	}
+
 	out, err := outputPath(o.Out, now)
 	if err != nil {
 		return "", fail(exitFailure, "%v", err)

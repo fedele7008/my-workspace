@@ -46,6 +46,10 @@ type ImportOptions struct {
 	Run Runner
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// WorkRoot, when set (absolute, `~` already expanded), is where the imported
+	// profiles that travelled as `{work_root}/...` land, instead of this machine's
+	// work_root setting. It never changes the setting itself (D-26).
+	WorkRoot string
 	// DryRun plans the import and writes nothing: no file is created or changed,
 	// no backup folder is made, and the add-ons are asked to plan too (MIG-04).
 	DryRun bool
@@ -148,6 +152,12 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	var effective []byte
 	wouldBackup := false
 	if bundled, ok := c.Files["core/config.yaml"]; ok {
+		// A path of the old home in the bundle's config is re-rooted under this
+		// home before anything is merged, so an existing value still wins (W-3).
+		bundled, notes, err := RerootConfigPaths(bundled, c.Manifest.Source.Home, home)
+		if err != nil {
+			return Summary{}, fail(exitBadConfig, "%s; nothing was changed", matcher.Sanitize(err.Error()))
+		}
 		if err := checkBundledConfig(bundled); err != nil {
 			return Summary{}, err
 		}
@@ -158,6 +168,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		changed = out.Changed
 		effective = out.Effective
 		wouldBackup = out.WouldBackup
+		reportConfigPaths(say, notes, out)
 	}
 	var cfg config.Config
 	if effective != nil {
@@ -235,10 +246,11 @@ func Import(o ImportOptions) (sum Summary, err error) {
 				User: c.Manifest.Source.User,
 				Host: c.Manifest.Source.Host,
 			},
-			Target:    protocol.Party{Home: home, User: getenv("USER"), Host: host},
-			DryRun:    o.DryRun,
-			BackupDir: session.AddonDir(name),
-			Files:     files,
+			Target:           protocol.Party{Home: home, User: getenv("USER"), Host: host},
+			DryRun:           o.DryRun,
+			WorkRootOverride: o.WorkRoot,
+			BackupDir:        session.AddonDir(name),
+			Files:            files,
 		}
 		call, err := addon.PrepareImport(exe, env, req)
 		if err != nil {
@@ -362,6 +374,10 @@ type configOutcome struct {
 	Changed     bool
 	Effective   []byte
 	WouldBackup bool
+	// Fresh is true when this machine had no config.yaml, so every key of the
+	// bundle's is new; otherwise Added lists the key paths the merge added.
+	Fresh bool
+	Added []string
 }
 
 // importConfig puts the bundle's config.yaml on this machine and reports it. A
@@ -383,7 +399,7 @@ func importConfig(cfgPath string, bundled []byte, session *backup.Session, say f
 	if existing == nil {
 		if dryRun {
 			say("config.yaml would be written from the bundle")
-			return configOutcome{Changed: true, Effective: bundled}, nil
+			return configOutcome{Changed: true, Effective: bundled, Fresh: true}, nil
 		}
 		wrote := false
 		err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
@@ -399,7 +415,7 @@ func importConfig(cfgPath string, bundled []byte, session *backup.Session, say f
 		if wrote {
 			say("config.yaml written from the bundle")
 		}
-		return configOutcome{Changed: wrote}, nil
+		return configOutcome{Changed: wrote, Fresh: true}, nil
 	}
 
 	merged, rep, err := MergeConfig(existing, bundled)
@@ -447,7 +463,38 @@ func importConfig(cfgPath string, bundled []byte, session *backup.Session, say f
 	for _, p := range rep.Kept {
 		say("config.yaml: kept your value of %s", matcher.Sanitize(p))
 	}
+	out.Added = rep.Added
 	return out, nil
+}
+
+// reportConfigPaths prints what RerootConfigPaths did to the bundle's config.yaml,
+// by key path only (never a value), for the keys this import actually put in
+// config.yaml: a key the target kept, or already had equal, was not touched, so a
+// note about it would mislead.
+func reportConfigPaths(say func(string, ...any), notes []ConfigPathNote, out configOutcome) {
+	covered := func(key string) bool {
+		if out.Fresh {
+			return true
+		}
+		for _, a := range out.Added {
+			if key == a || strings.HasPrefix(key, a+".") || strings.HasPrefix(key, a+"[") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range notes {
+		if !covered(n.Key) {
+			continue
+		}
+		key := matcher.Sanitize(n.Key)
+		switch n.Kind {
+		case notedMoved:
+			say("config.yaml: %s: path moved from the old home into yours", key)
+		case notedOutside:
+			say("config.yaml: %s points outside your home; check that the folder exists here", key)
+		}
+	}
 }
 
 // loadConfigBytes is config.Load for config.yaml bytes that are not on disk (a

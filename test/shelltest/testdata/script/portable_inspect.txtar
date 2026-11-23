@@ -6,6 +6,10 @@
 #
 # Prohibition covered here (MIG-02, D-08): no secret value reaches stdout or
 # stderr unless --show-secrets was given.
+#
+# The bundled repo.yaml holds the profile parents in portable form ({work_root}/...,
+# Plan 03-08), so it is checked for that form rather than compared with the user's
+# own file, which is never rewritten and is still compared.
 env MW_ADDON_DIR=/opt/mw/addons
 env MW_BUNDLE_PASSWORD=correct-horse-battery
 mkdir xdg/config/my-workspace
@@ -44,13 +48,13 @@ exists x/manifest.json
 exists x/core/config.yaml
 exists x/addons/repo/repo.yaml
 grep s3cr3tpass x/addons/repo/repo.yaml
-cmp x/addons/repo/repo.yaml $WORK/before-repo.yaml
+grep -count=2 '{work_root}' x/addons/repo/repo.yaml
 stderr 'extracted 3 files'
 ! stdout s3cr3tpass
 ! stderr s3cr3tpass
 ! exec my-workspace inspect --extract $WORK/x $WORK/ws.mwbundle
 stderr 'not empty'
-cmp x/addons/repo/repo.yaml $WORK/before-repo.yaml
+grep -count=2 '{work_root}' x/addons/repo/repo.yaml
 cmp xdg/config/my-workspace/repo.yaml $WORK/before-repo.yaml
 
 # (d) A wrong password: nothing on stdout, and the reason on stderr.

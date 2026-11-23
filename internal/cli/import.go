@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/portable"
 )
 
@@ -21,6 +24,7 @@ func init() { addCommand(newImportCmd) }
 // cancelled nothing it started outlives it.
 func newImportCmd() *cobra.Command {
 	var dryRun bool
+	var workRoot string
 	cmd := &cobra.Command{
 		Use:   "import FILE",
 		Short: "Restore a workspace from a bundle written by export",
@@ -35,6 +39,10 @@ func newImportCmd() *cobra.Command {
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stderr := cmd.ErrOrStderr()
+			root, err := expandWorkRoot(workRoot, os.Getenv("HOME"))
+			if err != nil {
+				return err
+			}
 			password, err := bundlePassword(stderr, false)
 			if err != nil {
 				return reportExit(stderr, err)
@@ -50,6 +58,7 @@ func newImportCmd() *cobra.Command {
 				CorePath:    corePath,
 				CoreVersion: Version,
 				DryRun:      dryRun,
+				WorkRoot:    root,
 				Stdout:      cmd.OutOrStdout(),
 				Stderr:      stderr,
 				Run: func(child *exec.Cmd, afterStart func()) (int, error) {
@@ -70,5 +79,27 @@ func newImportCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change the import would make, and change nothing")
+	cmd.Flags().StringVar(&workRoot, "work-root", "", "put imported profiles that were under the bundle's work root under `DIR` (absolute, or starting with ~) instead of this machine's work_root; the work_root setting itself is not changed")
 	return cmd
+}
+
+// expandWorkRoot is the --work-root value ready for the import: a leading ~ is
+// expanded against home, and the result must be an absolute path (it is a place
+// profiles will point at, so a relative one would mean something new in every
+// shell). An empty value is no override.
+func expandWorkRoot(value, home string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	dir := value
+	switch {
+	case dir == "~":
+		dir = home
+	case strings.HasPrefix(dir, "~/"):
+		dir = filepath.Join(home, dir[2:])
+	}
+	if !filepath.IsAbs(dir) {
+		return "", usageErrorf("import: --work-root %q must be an absolute path or start with ~", matcher.Sanitize(value))
+	}
+	return filepath.Clean(dir), nil
 }

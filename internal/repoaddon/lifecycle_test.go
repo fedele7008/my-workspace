@@ -42,8 +42,13 @@ func TestRepoExportSecretRefs(t *testing.T) {
 	if len(res.Files) != 1 || res.Files[0].Path != "repo.yaml" || res.Files[0].Mode != 0o600 {
 		t.Fatalf("files = %+v, want repo.yaml with mode 0600", res.Files)
 	}
-	if got := fileText(t, s.Path); string(res.Files[0].Data) != got {
-		t.Errorf("payload differs from repo.yaml:\n%s\n--- file\n%s", res.Files[0].Data, got)
+	// The payload carries the parents in portable form; the user's own file is
+	// never rewritten (D-01, D-11).
+	if got := string(res.Files[0].Data); strings.Contains(got, "~/work") || strings.Count(got, "parent: '{work_root}'") != 2 {
+		t.Errorf("payload parents are not in work-root form:\n%s", got)
+	}
+	if got := fileText(t, s.Path); strings.Contains(got, "{work_root}") {
+		t.Errorf("the user's repo.yaml was rewritten:\n%s", got)
 	}
 	for _, text := range append([]string{res.Summary, ref.Where, ref.Subject}, res.Warnings...) {
 		if strings.Contains(text, "s3cr3tpass") {
@@ -228,8 +233,11 @@ func TestRepoImport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(res.Warnings) != 1 || res.Warnings[0] != "absolute path kept: /srv/code" {
-			t.Errorf("warnings = %v, want only `absolute path kept: /srv/code`", res.Warnings)
+		if len(res.Warnings) != 0 {
+			t.Errorf("warnings = %v, want none", res.Warnings)
+		}
+		if len(res.Changes) < 1 || res.Changes[0].Subject != "srv" || res.Changes[0].Note != "absolute path kept: /srv/code/tool" {
+			t.Errorf("changes = %+v, want the srv change to carry `absolute path kept: /srv/code/tool`", res.Changes)
 		}
 		if got := fileText(t, file); !strings.Contains(got, "parent: /srv/code") {
 			t.Errorf("the absolute parent was rewritten:\n%s", got)

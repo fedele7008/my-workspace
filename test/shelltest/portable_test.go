@@ -82,6 +82,11 @@ func TestPortableExport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if path == "addons/repo/repo.yaml" {
+			// The payload holds the profile parent in portable form (D-11); the
+			// rest of the file is the user's bytes.
+			want = bytes.Replace(want, []byte("parent: ~/work"), []byte("parent: '{work_root}'"), 1)
+		}
 		if got, ok := c.Files[path]; !ok || !bytes.Equal(got, want) {
 			t.Errorf("%s = %q (present %v), want the bytes of %s", path, got, ok, src)
 		}

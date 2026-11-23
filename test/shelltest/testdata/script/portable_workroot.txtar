@@ -1,0 +1,157 @@
+# D-11, D-26, D-03, W-3, MIG-02: profiles, the recent-jump history and the work_root
+# setting move between homes without carrying a path of the old one.
+#
+# Home A (alice) has its work root at ~/src: a profile under it, one outside HOME
+# and the work root, a credential in a remote written below a blank line and a
+# comment, a disabled add-on setting that holds another absolute path of A's home,
+# and a jump history. Home B (bob) has no work_root yet, home C already has its own
+# (~/code) and a history entry for the same checkout, home D has its own and is
+# imported with --work-root (D-26).
+#
+# Prohibitions covered here: no absolute path of A's home reaches B's config.yaml
+# (W-3, D-11); an existing work_root is never overridden, by the merge or by
+# --work-root (D-26); an existing recent-jump entry keeps its own timestamp
+# (D-13); the user's own repo.yaml and config.yaml are not rewritten by export
+# (D-01); the credential is still reported once, at its place in the bundled
+# repo.yaml, after the payload was rewritten (MIG-02, the secret count).
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A.
+env HOME=$WORK/a
+env USER=alice
+env XDG_CONFIG_HOME=$WORK/a/.config
+env XDG_STATE_HOME=$WORK/a/.local/state
+env XDG_CACHE_HOME=$WORK/a/.cache
+mkdir a/.config/my-workspace
+mkdir a/.local/state/my-workspace/repo
+exec /bin/sh -c 'printf "schema: 1\naddons:\n  repo:\n    enabled: true\n    settings:\n      work_root: %s/src\n  notes:\n    enabled: false\n    settings:\n      dir: %s/notes\n" "$0" "$0" > "$0/.config/my-workspace/config.yaml"' $WORK/a
+exec /bin/sh -c 'printf "{\"version\":1,\"last_used\":{\"%s/src/prod-7.2\":\"2026-05-01T10:00:00Z\"}}\n" "$0" > "$0/.local/state/my-workspace/repo/recent.json"' $WORK/a
+cp cfg/a-repo.yaml a/.config/my-workspace/repo.yaml
+cp a/.config/my-workspace/repo.yaml before-a-repo.yaml
+cp a/.config/my-workspace/config.yaml before-a-config.yaml
+
+# (a) Export: the outside path is warned about, the credential is counted once and
+# no value is printed.
+exec my-workspace export $WORK/a.mwbundle
+stderr 'outside HOME and the work root'
+stderr 'bundle contains 1 secrets'
+stderr 'url-credential in repo/repo\.yaml line [0-9]+ \('
+! stderr s3cr3tpass
+! stdout s3cr3tpass
+
+# (b) The user's own files are as they were, and the bundle holds the portable form.
+cmp a/.config/my-workspace/repo.yaml before-a-repo.yaml
+cmp a/.config/my-workspace/config.yaml before-a-config.yaml
+grep 'work_root: '$WORK'/a/src' a/.config/my-workspace/config.yaml
+exec my-workspace inspect $WORK/a.mwbundle
+stdout 'work_root: ~/src'
+! stdout $WORK/a/src
+exec my-workspace inspect --extract $WORK/x $WORK/a.mwbundle
+grep -count=2 'parent:' x/addons/repo/repo.yaml
+grep '{work_root}' x/addons/repo/repo.yaml
+grep 'parent: /opt/shared' x/addons/repo/repo.yaml
+grep '{work_root}/prod-7.2' x/addons/repo/recent.json
+! grep $WORK/a/ x/addons/repo/recent.json
+
+# (c) Home B: no work_root setting. The merge adds the bundle's `~/src`, the profile
+# lands under it, the outside path stays absolute and is named, the old-home path
+# of the disabled add-on is re-rooted and no path of A's home is in B's config.
+env HOME=$WORK/b
+env USER=bob
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+cp cfg/b-config.yaml b/.config/my-workspace/config.yaml
+exec my-workspace import $WORK/a.mwbundle
+stderr 'config\.yaml: addons\.notes\.settings\.dir: path moved from the old home into yours'
+stderr 'absolute path kept: /opt/shared/tool'
+stderr 'placed under ~/src'
+stderr 'import: repo: recent history: added: 1 entries'
+! stderr $WORK/a/notes
+! stderr s3cr3tpass
+grep 'work_root: ~/src' b/.config/my-workspace/config.yaml
+grep 'dir: '$WORK'/b/notes' b/.config/my-workspace/config.yaml
+! grep $WORK/a/ b/.config/my-workspace/config.yaml
+grep 'parent: ~/src' b/.config/my-workspace/repo.yaml
+grep 'parent: /opt/shared' b/.config/my-workspace/repo.yaml
+! grep '{work_root}' b/.config/my-workspace/repo.yaml
+grep $WORK'/b/src/prod-7.2' b/.local/state/my-workspace/repo/recent.json
+! grep $WORK/a/ b/.local/state/my-workspace/repo/recent.json
+
+# (d) Home C: its own work_root wins, and the profile follows it; its own history
+# entry for the checkout keeps its timestamp.
+env HOME=$WORK/c
+env USER=carol
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+mkdir c/.config/my-workspace
+mkdir c/.local/state/my-workspace/repo
+cp cfg/c-config.yaml c/.config/my-workspace/config.yaml
+exec /bin/sh -c 'printf "{\"version\":1,\"last_used\":{\"%s/code/prod-7.2\":\"2020-01-01T00:00:00Z\"}}\n" "$0" > "$0/.local/state/my-workspace/repo/recent.json"' $WORK/c
+exec my-workspace import $WORK/a.mwbundle
+stderr 'kept your value of addons\.repo\.settings\.work_root'
+stderr 'placed under ~/code'
+grep 'work_root: ~/code' c/.config/my-workspace/config.yaml
+grep 'parent: ~/code' c/.config/my-workspace/repo.yaml
+grep 2020-01-01T00:00:00Z c/.local/state/my-workspace/repo/recent.json
+! grep 2026-05-01 c/.local/state/my-workspace/repo/recent.json
+! stderr 'recent history: added'
+
+# (e) Home D: --work-root places the imported profile there, and changes neither the
+# work_root setting nor the history entries D already had; the old history file is
+# backed up before the new entry is added.
+env HOME=$WORK/d
+env USER=dave
+env XDG_CONFIG_HOME=$WORK/d/.config
+env XDG_STATE_HOME=$WORK/d/.local/state
+env XDG_CACHE_HOME=$WORK/d/.cache
+mkdir d/.config/my-workspace
+mkdir d/.local/state/my-workspace/repo
+cp cfg/c-config.yaml d/.config/my-workspace/config.yaml
+exec /bin/sh -c 'printf "{\"version\":1,\"last_used\":{\"%s/else/tool\":\"2020-02-02T00:00:00Z\"}}\n" "$0" > "$0/.local/state/my-workspace/repo/recent.json"' $WORK/d
+exec my-workspace import --work-root '~/elsewhere' $WORK/a.mwbundle
+stderr 'kept your value of addons\.repo\.settings\.work_root'
+stderr 'placed under ~/elsewhere'
+grep 'work_root: ~/code' d/.config/my-workspace/config.yaml
+! grep 'work_root: ~/elsewhere' d/.config/my-workspace/config.yaml
+grep 'parent: ~/elsewhere' d/.config/my-workspace/repo.yaml
+! grep 'parent: ~/code' d/.config/my-workspace/repo.yaml
+grep 2020-02-02T00:00:00Z d/.local/state/my-workspace/repo/recent.json
+grep $WORK'/d/elsewhere/prod-7.2' d/.local/state/my-workspace/repo/recent.json
+exec /bin/sh -c 'for f in "$0"/.local/state/my-workspace/backups/*/repo/recent.json; do if test -f "$f"; then echo found-recent-backup; fi; done' $WORK/d
+stdout found-recent-backup
+
+# (f) A work root that is not absolute is a usage error before anything is read.
+! exec my-workspace import --work-root relative/dir $WORK/a.mwbundle
+stderr 'must be an absolute path'
+
+-- cfg/a-repo.yaml --
+schema: 1
+profiles:
+
+  # the production checkout
+  - alias: p72
+    parent: ~/src
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: https://bob:s3cr3tpass@example.com/prod.git
+  - alias: tool
+    parent: /opt/shared
+    dir: tool
+    project: tools
+-- cfg/b-config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/c-config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      work_root: ~/code

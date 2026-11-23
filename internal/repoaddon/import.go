@@ -2,11 +2,14 @@ package repoaddon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"my-workspace/internal/fsutil"
+	"my-workspace/internal/yamlio"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -21,10 +24,19 @@ import (
 // list that was already there can be put back by hand (D-16). An import that adds
 // nothing touches nothing and makes no backup.
 //
-// Paths travel as the bundle holds them: `~/work` resolves against this
-// machine's home, so profiles keep working under another $HOME. A parent that is
-// an absolute path outside this home is kept as written and warned about. A
-// profile is never lost to an alias clash.
+// Paths are decoded against this machine (D-11, D-26): a parent that travelled as
+// `{work_root}/...` lands under the work root here (req.WorkRootOverride when the
+// user named one, else the work_root setting of the merged config, default
+// ~/work), `~/...` under this home, and an absolute parent stays as written and is
+// named on the profile's line as `absolute path kept` when it is outside this
+// home and the work root. A parent in any other form is skipped with its own
+// line, never guessed at. The override only decides where imported profiles
+// land; it never changes the work_root setting. A profile is never lost to an
+// alias clash.
+//
+// recent.json, when the bundle has one, is merged into this machine's
+// recent-jump history with existing entries winning (D-03): only paths that have
+// no entry yet are added, after repo/recent.json is copied into the backup folder.
 func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportResult, error) {
 	res := protocol.ImportResult{Schema: 1, Changes: []protocol.Change{}}
 	var data []byte
@@ -49,16 +61,27 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	if err != nil {
 		return res, err
 	}
+	settings, _ := LoadSettings(ctx, home)
+	root := settings.WorkRoot
+	if o := req.WorkRootOverride; o != "" && filepath.IsAbs(o) {
+		root = filepath.Clean(o)
+	}
+	pp := addonsdk.PortablePaths{Home: home, WorkRoot: root}
+	undecodable, usedToken := decodeParents(st, pp, home)
 	es, warns := st.entries(home)
 	res.Warnings = append(res.Warnings, warns...)
+	if usedToken {
+		res.Warnings = append(res.Warnings, "profiles from the bundle's work root were placed under "+CollapseHome(root, home))
+	}
 	bundled := profilesOf(es)
+	outside := map[string]string{}
+	store := &Store{Path: ctx.AddonConfig, Home: home}
 	for _, p := range bundled {
-		if filepath.IsAbs(p.Parent) && !underDir(p.Parent, home) {
-			res.Warnings = append(res.Warnings, "absolute path kept: "+p.Parent)
+		if abs := p.Path(home); filepath.IsAbs(p.Parent) && !underDir(p.Parent, home) && !underDir(p.Parent, root) {
+			outside[store.identity(p)] = "absolute path kept: " + abs
 		}
 	}
 
-	store := &Store{Path: ctx.AddonConfig, Home: home}
 	merged, err := store.Merge(bundled, MergeOptions{
 		DryRun: req.DryRun,
 		Backup: func() error {
@@ -93,6 +116,9 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 		id := store.identity(p)
 		if _, dup := byID[id]; !dup {
 			ch.Kind, ch.Subject = "profile", p.Name()
+			if n := outside[id]; n != "" && ch.Action != "same" && ch.Action != "skip" {
+				ch.Note = joinNote(ch.Note, n)
+			}
 			byID[id] = ch
 		}
 	}
@@ -123,7 +149,147 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 			res.Changes = append(res.Changes, ch)
 		}
 	}
+	res.Changes = append(res.Changes, undecodable...)
+
+	if err := importRecent(ctx, req, pp, &res); err != nil {
+		return res, err
+	}
 	return res, nil
+}
+
+// joinNote appends a second note to a first with "; ".
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
+}
+
+// decodeParents rewrites, in the parsed bundle (never written anywhere), each
+// profile's parent from its portable form to this machine's: `{work_root}/...`
+// and `~/...` are expanded through pp.Decode and stored with this home collapsed
+// to `~`, an absolute parent is left as it is. A profile whose parent is in a
+// form pp cannot decode (a relative path, a token this version does not know, a
+// `..` that climbs out of its root) is dropped from the tree and returned as a
+// skip change that names the form, so it is never guessed at (T-03-28). usedToken
+// reports whether any parent travelled under the work root token.
+func decodeParents(st *state, pp addonsdk.PortablePaths, home string) (skipped []protocol.Change, usedToken bool) {
+	if st.seq == nil {
+		return nil, false
+	}
+	kept := st.seq.Content[:0:0]
+	for i, item := range st.seq.Content {
+		if item.Kind != yamlio.MappingNode {
+			kept = append(kept, item)
+			continue
+		}
+		_, v, idx := yamlio.MapLookup(item, "parent")
+		parent, ok := "", false
+		if idx >= 0 {
+			parent, ok = scalarOf(v)
+		}
+		if !ok || parent == "" {
+			kept = append(kept, item) // entries() says what is wrong with it
+			continue
+		}
+		abs, decoded := pp.Decode(parent)
+		if !decoded {
+			skipped = append(skipped, protocol.Change{
+				Action: "skip", Kind: "profile", Subject: profileSubject(item, i),
+				Note: "unknown path form " + parent,
+			})
+			continue
+		}
+		if parent == protocol.WorkRootToken || strings.HasPrefix(parent, protocol.WorkRootToken+"/") {
+			usedToken = true
+		}
+		yamlio.MapSetScalar(item, "parent", CollapseHome(abs, home))
+		kept = append(kept, item)
+	}
+	st.seq.Content = kept
+	return skipped, usedToken
+}
+
+// importRecent merges the bundle's recent.json into this machine's history:
+// keys are decoded against this home and work root, a path that already has an
+// entry keeps its timestamp (D-13), and only absent paths are added, after
+// repo/recent.json is copied into the backup folder. A dry run only counts.
+// Nothing is touched when there is no new path.
+func importRecent(ctx addonsdk.Context, req protocol.ImportRequest, pp addonsdk.PortablePaths, res *protocol.ImportResult) error {
+	var body []byte
+	for _, f := range req.Files {
+		if f.Path == "recent.json" {
+			body = f.Data
+		}
+	}
+	if body == nil {
+		return nil
+	}
+	in, err := parseRecent(body)
+	if err != nil {
+		res.Warnings = append(res.Warnings, "the bundle's recent-jump history was not imported: "+err.Error())
+		return nil
+	}
+	incoming := map[string]time.Time{}
+	for key, at := range in.LastUsed {
+		if abs, ok := pp.Decode(key); ok {
+			incoming[abs] = at
+		}
+	}
+	if ctx.StateDir == "" {
+		res.Warnings = append(res.Warnings, "the bundle's recent-jump history was not imported: MW_STATE_DIR is unset")
+		return nil
+	}
+	have, _ := LoadRecent(ctx.StateDir)
+	var fresh []string
+	for abs := range incoming {
+		if _, exists := have.LastUsed[abs]; !exists {
+			fresh = append(fresh, abs)
+		}
+	}
+	if len(incoming) == 0 {
+		return nil
+	}
+	if len(fresh) == 0 {
+		res.Changes = append(res.Changes, protocol.Change{Action: "same", Kind: "recent", Subject: "recent history"})
+		return nil
+	}
+	note := fmt.Sprintf("%d entries", len(fresh))
+	if req.DryRun {
+		if _, err := os.Lstat(recentPath(ctx.StateDir)); err == nil {
+			res.BackedUp = append(res.BackedUp, "recent.json")
+		}
+	} else {
+		resolved, err := fsutil.ResolveForWrite(recentPath(ctx.StateDir))
+		if err != nil {
+			return err
+		}
+		backedUp, err := addonsdk.BackupFile(req.BackupDir, resolved, "recent.json")
+		if err != nil {
+			return err
+		}
+		if backedUp {
+			res.BackedUp = append(res.BackedUp, "recent.json")
+		}
+		err = updateRecent(ctx.StateDir, func(r *Recent) bool {
+			added := false
+			for _, abs := range fresh {
+				if _, exists := r.LastUsed[abs]; !exists {
+					r.LastUsed[abs] = incoming[abs]
+					added = true
+				}
+			}
+			return added
+		})
+		if err != nil {
+			// The history is a convenience (a newer file is left alone): say so, and
+			// do not fail the import of the profiles that already went in.
+			res.Warnings = append(res.Warnings, "the bundle's recent-jump history was not imported: "+err.Error())
+			return nil
+		}
+	}
+	res.Changes = append(res.Changes, protocol.Change{Action: "add", Kind: "recent", Subject: "recent history", Note: note})
+	return nil
 }
 
 // underDir reports whether path is dir or below it.
