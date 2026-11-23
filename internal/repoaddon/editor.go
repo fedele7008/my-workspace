@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/yamlio"
 )
 
@@ -34,7 +32,7 @@ type editDoc struct {
 }
 
 // errNoEditor is returned when neither $VISUAL nor $EDITOR names an editor.
-var errNoEditor = errors.New("no editor: set $VISUAL or $EDITOR")
+var errNoEditor = formrun.ErrNoEditor
 
 // rejectedError is an edited entry that failed validation.
 type rejectedError struct{ err error }
@@ -44,37 +42,21 @@ func (e *rejectedError) Unwrap() error { return e.err }
 
 // errEditorInterrupted reports a Ctrl-C or SIGTERM that arrived while the editor
 // ran.
-var errEditorInterrupted = errors.New("interrupted")
+var errEditorInterrupted = formrun.ErrInterrupted
 
-// editorArgv splits an editor setting into the program and its arguments on
-// whitespace, no shell, no quoting. One case is tried first (IN-05): a setting
-// that contains a slash and whitespace and names an executable file as a whole,
-// such as VISUAL="/opt/My Editor/ed", is one program with no arguments. A setting
-// with arguments in a directory with a space cannot be expressed: wrap it in a
-// script.
-func editorArgv(editor string) []string {
-	whole := strings.TrimSpace(editor)
-	if strings.ContainsAny(whole, " \t") && strings.Contains(whole, "/") {
-		if p, err := exec.LookPath(whole); err == nil {
-			return []string{p}
-		}
-	}
-	return strings.Fields(editor)
-}
+// editorArgv is the shared launcher's whitespace split (IN-05), kept under its
+// old name for the tests.
+var editorArgv = formrun.EditorArgv
 
 // editProfile lets the user edit p as a YAML entry in $VISUAL (else $EDITOR)
 // and returns the validated result and whether it differs from p. The editor
-// value is split on whitespace (see editorArgv) and run directly, never through a shell, with the
+// value is split on whitespace (see formrun.EditorArgv) and run directly, never through a shell, with the
 // file as its last argument and tty (or this process's own streams when tty is
 // nil) as its terminal. The file is 0600 in a private 0700 directory that is
 // removed on every path (T-02-35, T-02-36, T-02-37). Nothing here writes
 // repo.yaml: the caller does that only on (changed, nil).
 func editProfile(p Profile, getenv func(string) string, tty *os.File) (Profile, bool, error) {
-	editor := getenv("VISUAL")
-	if strings.TrimSpace(editor) == "" {
-		editor = getenv("EDITOR")
-	}
-	argv := editorArgv(editor)
+	argv := formrun.ChooseEditor(getenv, "")
 	if len(argv) == 0 {
 		return p, false, errNoEditor
 	}
@@ -109,30 +91,10 @@ func editProfile(p Profile, getenv func(string) string, tty *os.File) (Profile, 
 		return p, false, err
 	}
 
-	// Ctrl-C reaches the editor's whole process group. Catch it so this process
-	// outlives the editor and the temporary directory is removed.
-	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigs)
-
-	cmd := exec.Command(argv[0], append(argv[1:], file)...)
-	if tty != nil {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
-	} else {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	}
-	runErr := cmd.Run()
-	select {
-	case <-sigs:
-		return p, false, errEditorInterrupted
-	default:
-	}
-	if runErr != nil {
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) {
-			return p, false, fmt.Errorf("editor %s exited with status %d", argv[0], ee.ExitCode())
-		}
-		return p, false, fmt.Errorf("cannot run editor %s: %w", argv[0], runErr)
+	// The shared launcher catches Ctrl-C so this process outlives the editor and
+	// the temporary directory is removed.
+	if err := formrun.RunEditor(argv, file, 0, tty); err != nil {
+		return p, false, err
 	}
 
 	saved, err := os.ReadFile(file)

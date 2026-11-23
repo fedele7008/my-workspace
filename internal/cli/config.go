@@ -22,10 +22,10 @@ func newConfigCmd() *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return usageErrorf("a subcommand is required (config init)")
+			return usageErrorf("a subcommand is required (config init | config edit)")
 		},
 	}
-	cmd.AddCommand(newConfigInitCmd())
+	cmd.AddCommand(newConfigInitCmd(), newConfigEditCmd())
 	return cmd
 }
 

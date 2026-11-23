@@ -1,0 +1,82 @@
+//go:build linux
+
+package shelltest
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// editorScript writes an executable sh editor into the home and returns its
+// path. The script gets the file to edit as its last argument.
+func editorScript(t *testing.T, h *Home, name, body string) string {
+	t.Helper()
+	rel := "bin/" + name
+	h.WriteFile(rel, "#!/bin/sh\n"+body)
+	if err := os.Chmod(h.Path(rel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return h.Path(rel)
+}
+
+// editBackups lists the backup session folders under the home's state dir.
+func editBackups(t *testing.T, h *Home) []string {
+	t.Helper()
+	ents, err := os.ReadDir(h.Path(".local/state/my-workspace/backups"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+const editStart = "schema: 1\ncore:\n  entry_name: mw\n"
+
+// TestConfigEditTTY (FB-08, D-15, D-16): `config edit` on a real terminal opens
+// config.yaml in $EDITOR, checks it afterwards and, for a broken edit, lets the
+// user choose.
+func TestConfigEditTTY(t *testing.T) {
+	RequireContainer(t)
+
+	t.Run("saved", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig(editStart)
+		ed := editorScript(t, h, "append", "for f; do :; done\nprintf '# edited\\n' >> \"$f\"\n")
+		code, tr := ptyRun(t, h, []string{"EDITOR=" + ed}, []string{"config", "edit"}, nil)
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, tr)
+		}
+		got, err := os.ReadFile(h.Path(".config/my-workspace/config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(string(got), "# edited\n") {
+			t.Errorf("config.yaml = %q, want it to end with the edit", got)
+		}
+		if !strings.Contains(tr, "checked: ok") {
+			t.Errorf("transcript lacks `checked: ok`:\n%s", tr)
+		}
+	})
+
+	t.Run("unchanged", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig(editStart)
+		code, tr := ptyRun(t, h, []string{"EDITOR=true"}, []string{"config", "edit"}, nil)
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, tr)
+		}
+		if !strings.Contains(tr, "no changes") {
+			t.Errorf("transcript lacks `no changes`:\n%s", tr)
+		}
+		if b := editBackups(t, h); len(b) != 0 {
+			t.Errorf("backup folders left behind: %v", b)
+		}
+	})
+}
