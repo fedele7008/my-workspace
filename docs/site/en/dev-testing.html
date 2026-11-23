@@ -226,16 +226,17 @@ make docker-clean</code></pre>
 <ul>
 <li>A persistent container named <code>mw-sandbox-LANE</code>. Its home and files survive between sessions.</li>
 <li>Built from your working tree, uncommitted changes included. It holds the source only: no <code>.git</code>, no <code>.planning</code>, no <code>.claude</code> and no top-level dotfiles.</li>
-<li>Locked down: no network by default, no host mounts, all capabilities dropped, <code>no-new-privileges</code>, and a non-root user <code>dev</code> without sudo.</li>
-<li>Ready to build: the source is in <code>/home/dev/my-workspace</code>, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed.</li>
+<li>Locked down: no host mounts, all capabilities dropped, <code>no-new-privileges</code>, and a non-root user <code>dev</code> without sudo. The network is on, and <code>SANDBOX_NET=0</code> turns it off. Your SSH agent is shared only with <code>SANDBOX_SSH=1</code>.</li>
+<li>Ready to build: the source is in <code>/home/dev/my-workspace</code>, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed. Everyday tools such as <code>ssh</code>, <code>rg</code>, <code>jq</code> and <code>locate</code> are there too.</li>
 </ul>
 <h3 id="starting-the-sandbox"><a class="anchor" href="#starting-the-sandbox">Starting the sandbox</a></h3>
 <p>Run one of these from the repository root on your machine:</p>
 <pre><code>make sandbox
 make sandbox SANDBOX_SHELL=zsh
 make sandbox SANDBOX_LANE=min
-make sandbox SANDBOX_NET=1</code></pre>
-<p>The first command builds the image, starts the container and opens a bash shell in it. The other three open zsh, use the oldest supported distribution, or switch the network on.</p>
+make sandbox SANDBOX_NET=0
+make sandbox SANDBOX_SSH=1</code></pre>
+<p>The first command builds the image, starts the container and opens a bash shell in it. The other four open zsh, use the oldest supported distribution, run with no network, or share your SSH agent.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -258,8 +259,13 @@ make sandbox SANDBOX_NET=1</code></pre>
 </tr>
 <tr>
 <td><code>SANDBOX_NET</code></td>
-<td><code>1</code></td>
-<td>Turns the network on. It applies when the container is created, so switch it later with <code>make sandbox-reset SANDBOX_NET=1</code>.</td>
+<td><code>1</code> (default), <code>0</code></td>
+<td><code>0</code> turns the network off. It applies when the container is created, so switch it later with <code>make sandbox-reset SANDBOX_NET=0</code>.</td>
+</tr>
+<tr>
+<td><code>SANDBOX_SSH</code></td>
+<td><code>0</code> (default), <code>1</code></td>
+<td><code>1</code> shares the SSH agent of Docker Desktop, so SSH clones work. It applies when the container is created.</td>
 </tr>
 </tbody>
 </table>
@@ -273,6 +279,8 @@ make sandbox SANDBOX_NET=1</code></pre>
 <li>Check with <code>mw version</code> and <code>mw addons</code>, then try the offline demo: <code>repo clone</code> a local repository and jump to it with <code>rj</code>.</li>
 </ol>
 <p><a href="../../../test/sandbox/README.md">The sandbox README</a> lists every command, including the local demo repository.</p>
+<h3 id="cloning-from-github"><a class="anchor" href="#cloning-from-github">Cloning from GitHub</a></h3>
+<p>HTTPS clones work as they are. For <code>git@github.com:</code> URLs, first load a key into your agent on the Mac. Then run <code>make sandbox-reset SANDBOX_SSH=1</code>. GitHub's host keys are already trusted, so the first clone asks nothing. Programs in the sandbox can use your keys but not copy them, and the sandbox joins the root group to open the agent socket. The sandbox README has the details.</p>
 <h3 id="sandbox-commands"><a class="anchor" href="#sandbox-commands">Sandbox commands</a></h3>
 <div class="table-wrap">
 <table>
@@ -285,7 +293,7 @@ make sandbox SANDBOX_NET=1</code></pre>
 <tbody>
 <tr>
 <td><code>make sandbox</code></td>
-<td>Builds the image, starts or reuses the container and opens a shell. It warns when the container was created from older source.</td>
+<td>Builds the image, starts or reuses the container and opens a shell. It warns when the container was created from older source or with other <code>SANDBOX_NET</code> or <code>SANDBOX_SSH</code> values.</td>
 </tr>
 <tr>
 <td><code>make sandbox-up</code></td>

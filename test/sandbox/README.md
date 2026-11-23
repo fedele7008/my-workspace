@@ -3,10 +3,13 @@
 A persistent Linux container for trying my-workspace by hand, the way a newcomer
 would: build it, install it, configure it, and use it in bash, zsh or fish. It holds
 only this repository's source, copied from your working tree (uncommitted changes
-included, but without `.git` and other top-level dotfiles). There are no host mounts,
-no network by default, all capabilities are dropped, and you work as the non-root
-user `dev` (no sudo). Go 1.26 lives at `/usr/local/go` and a read-only module cache
-makes builds work offline. `~/.local/bin` and `/usr/local/go/bin` are already on PATH.
+included, but without `.git` and other top-level dotfiles).
+
+The network is on by default, so you can clone from GitHub. `SANDBOX_NET=0` gives an
+offline sandbox, where a read-only module cache still builds everything. There are no
+host mounts unless you ask for your SSH agent with `SANDBOX_SSH=1`. All capabilities are
+dropped and you work as the non-root user `dev` (no sudo). Go 1.26 lives at
+`/usr/local/go`, and `~/.local/bin` and `/usr/local/go/bin` are already on PATH.
 
 This is for manual exploration. The automated test lanes are `make test-docker`.
 
@@ -18,6 +21,8 @@ From the repo root on the host:
 make sandbox                      # bash, Debian trixie: bash 5.2, zsh 5.9, fish 4.9.3
 make sandbox SANDBOX_SHELL=zsh    # or SANDBOX_SHELL=fish
 make sandbox SANDBOX_LANE=min     # Rocky Linux 8: bash 4.4.20, zsh 5.5.1, fish 3.3.1
+make sandbox SANDBOX_NET=0        # offline: no network at all
+make sandbox SANDBOX_SSH=1        # share your SSH agent (Docker Desktop only)
 ```
 
 The shell is a normal interactive, non-login shell, like a terminal emulator starts.
@@ -73,6 +78,48 @@ mw addons
 repo help
 ```
 
+## Clone from GitHub
+
+HTTPS URLs work as they are:
+
+```sh
+repo clone https://github.com/OWNER/REPO.git 1.0
+```
+
+For an SSH URL such as `git@github.com:OWNER/REPO.git`, the sandbox needs your SSH agent.
+First check on your Mac that the agent holds a key:
+
+```sh
+ssh-add -l
+```
+
+Then recreate the sandbox with forwarding on. Inside it, `ssh-add -l` lists the same key,
+and the clone works:
+
+```sh
+make sandbox-reset SANDBOX_SSH=1
+repo clone git@github.com:OWNER/REPO.git 1.0
+```
+
+GitHub's published host keys are preinstalled in `/etc/ssh/ssh_known_hosts`, so the first
+connection to github.com asks nothing. Other hosts still ask as usual.
+
+A note on safety:
+
+- While forwarding is on, programs in the sandbox can ask your agent to sign, but they
+  cannot read or copy your keys.
+- Docker Desktop's socket belongs to root with mode 0660. So `SANDBOX_SSH=1` also gives
+  the container the root group (gid 0). `dev` keeps uid 1000 and gets no capabilities.
+- The feature needs Docker Desktop, which provides `/run/host-services/ssh-auth.sock`.
+
+## Tools
+
+Besides bash, zsh, fish, tmux and vim, the sandbox has everyday tools: `ssh`, `rg`, `fd`,
+`jq`, `tree`, `htop`, `dig`, `ip`, `ping`, `strace`, `lsof`, `rsync`, `wget`, `zip` and
+`unzip`. Man pages and bash completion work too.
+
+`locate` uses an index built with the image, so it does not know files you create later.
+
 ## Try it offline with a local demo repository
 
 ```sh
@@ -100,7 +147,8 @@ picker. tmux is available if you want to try several shells side by side.
 State persists across `make sandbox` sessions and container restarts.
 
 - `make sandbox` starts or reuses the container and opens a shell. It warns when your
-  source changed since the container was created.
+  source changed since the container was created, or when it was created with other
+  `SANDBOX_NET` or `SANDBOX_SSH` values.
 - `make sandbox-shell` opens another shell in the running sandbox.
 - `make sandbox-reset` discards the container (and its home) and starts a fresh one built
   from the current source.
@@ -114,7 +162,8 @@ State persists across `make sandbox` sessions and container restarts.
 |---|---|---|
 | `SANDBOX_LANE` | `latest` (default), `min` | Which distribution to use. |
 | `SANDBOX_SHELL` | `bash` (default), `zsh`, `fish` | Which shell `make sandbox` opens. |
-| `SANDBOX_NET` | `1` | Enable networking. Takes effect when the container is created; switch with `make sandbox-reset SANDBOX_NET=1`. |
+| `SANDBOX_NET` | `1` (default), `0` | `0` creates an offline container. Takes effect when the container is created; switch with `make sandbox-reset SANDBOX_NET=0`. |
+| `SANDBOX_SSH` | `0` (default), `1` | `1` shares your SSH agent from Docker Desktop. Takes effect when the container is created; switch with `make sandbox-reset SANDBOX_SSH=1`. |
 | `MW_BUILDER` | name, or empty | Project buildx builder (default `mw-builder`); empty means plain `docker build`. |
 | `KEEP_IMAGES` | `1` | Test lanes only: keep the lane images a run built. |
 

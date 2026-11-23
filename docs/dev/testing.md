@@ -114,8 +114,8 @@ The sandbox is a long-lived Linux container that holds only this repository's so
 
 - A persistent container named `mw-sandbox-LANE`. Its home and files survive between sessions.
 - Built from your working tree, uncommitted changes included. It holds the source only: no `.git`, no `.planning`, no `.claude` and no top-level dotfiles.
-- Locked down: no network by default, no host mounts, all capabilities dropped, `no-new-privileges`, and a non-root user `dev` without sudo.
-- Ready to build: the source is in `/home/dev/my-workspace`, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed.
+- Locked down: no host mounts, all capabilities dropped, `no-new-privileges`, and a non-root user `dev` without sudo. The network is on, and `SANDBOX_NET=0` turns it off. Your SSH agent is shared only with `SANDBOX_SSH=1`.
+- Ready to build: the source is in `/home/dev/my-workspace`, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed. Everyday tools such as `ssh`, `rg`, `jq` and `locate` are there too.
 
 ### Starting the sandbox
 
@@ -125,16 +125,18 @@ Run one of these from the repository root on your machine:
 make sandbox
 make sandbox SANDBOX_SHELL=zsh
 make sandbox SANDBOX_LANE=min
-make sandbox SANDBOX_NET=1
+make sandbox SANDBOX_NET=0
+make sandbox SANDBOX_SSH=1
 ```
 
-The first command builds the image, starts the container and opens a bash shell in it. The other three open zsh, use the oldest supported distribution, or switch the network on.
+The first command builds the image, starts the container and opens a bash shell in it. The other four open zsh, use the oldest supported distribution, run with no network, or share your SSH agent.
 
 | Variable | Values | Meaning |
 | --- | --- | --- |
 | `SANDBOX_SHELL` | `bash` (default), `zsh`, `fish` | Which shell `make sandbox` opens. |
 | `SANDBOX_LANE` | `latest` (default), `min` | Which distribution to use, with the same base image and shells as the lane of that name. |
-| `SANDBOX_NET` | `1` | Turns the network on. It applies when the container is created, so switch it later with `make sandbox-reset SANDBOX_NET=1`. |
+| `SANDBOX_NET` | `1` (default), `0` | `0` turns the network off. It applies when the container is created, so switch it later with `make sandbox-reset SANDBOX_NET=0`. |
+| `SANDBOX_SSH` | `0` (default), `1` | `1` shares the SSH agent of Docker Desktop, so SSH clones work. It applies when the container is created. |
 
 ### Using it like a newcomer
 
@@ -147,11 +149,15 @@ Inside the sandbox, follow the same steps a new user follows:
 
 [The sandbox README](../../test/sandbox/README.md) lists every command, including the local demo repository.
 
+### Cloning from GitHub
+
+HTTPS clones work as they are. For `git@github.com:` URLs, first load a key into your agent on the Mac. Then run `make sandbox-reset SANDBOX_SSH=1`. GitHub's host keys are already trusted, so the first clone asks nothing. Programs in the sandbox can use your keys but not copy them, and the sandbox joins the root group to open the agent socket. The sandbox README has the details.
+
 ### Sandbox commands
 
 | Target | What it does |
 | --- | --- |
-| `make sandbox` | Builds the image, starts or reuses the container and opens a shell. It warns when the container was created from older source. |
+| `make sandbox` | Builds the image, starts or reuses the container and opens a shell. It warns when the container was created from older source or with other `SANDBOX_NET` or `SANDBOX_SSH` values. |
 | `make sandbox-up` | The same, without opening a shell. |
 | `make sandbox-shell` | Opens another shell in the running sandbox, for example from a second terminal. |
 | `make sandbox-reset` | Discards the container and its home, then starts a fresh one from the current source. Use it after you change the source. |

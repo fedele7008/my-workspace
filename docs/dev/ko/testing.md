@@ -116,8 +116,8 @@ make docker-clean
 
 - 이름이 `mw-sandbox-LANE`인 지속 컨테이너. 홈과 파일이 세션이 바뀌어도 남아요.
 - 커밋하지 않은 변경까지 포함한 작업 트리로 빌드. 소스만 들어 있고 `.git`, `.planning`, `.claude`, 최상위 dotfile은 없어요.
-- 잠긴 환경. 기본으로 네트워크가 없고, 호스트 마운트도 없고, 모든 capability를 빼고 `no-new-privileges`를 걸며, sudo가 없는 일반 사용자 `dev`로 실행돼요.
-- 바로 빌드할 수 있는 상태. 소스는 `/home/dev/my-workspace`에 있고, Go 모듈을 미리 받아 둬서 오프라인에서도 빌드돼요. tmux와 vim도 설치돼 있어요.
+- 잠긴 환경. 호스트 마운트가 없고, 모든 capability를 빼고 `no-new-privileges`를 걸며, sudo가 없는 일반 사용자 `dev`로 실행돼요. 네트워크는 켜져 있고 `SANDBOX_NET=0`으로 끌 수 있어요. SSH 에이전트는 `SANDBOX_SSH=1`일 때만 공유해요.
+- 바로 빌드할 수 있는 상태. 소스는 `/home/dev/my-workspace`에 있고, Go 모듈을 미리 받아 둬서 오프라인에서도 빌드돼요. tmux와 vim도 설치돼 있어요. `ssh`, `rg`, `jq`, `locate` 같은 일상 도구도 있어요.
 
 ### 샌드박스 시작하기
 
@@ -127,16 +127,18 @@ make docker-clean
 make sandbox
 make sandbox SANDBOX_SHELL=zsh
 make sandbox SANDBOX_LANE=min
-make sandbox SANDBOX_NET=1
+make sandbox SANDBOX_NET=0
+make sandbox SANDBOX_SSH=1
 ```
 
-첫 명령은 이미지를 빌드하고 컨테이너를 띄운 뒤 그 안에서 bash를 열어요. 나머지 셋은 각각 zsh를 열거나, 지원하는 가장 오래된 배포판을 쓰거나, 네트워크를 켜요.
+첫 명령은 이미지를 빌드하고 컨테이너를 띄운 뒤 그 안에서 bash를 열어요. 나머지 넷은 각각 zsh를 열거나, 지원하는 가장 오래된 배포판을 쓰거나, 네트워크 없이 실행하거나, SSH 에이전트를 공유해요.
 
 | 변수 | 값 | 의미 |
 | --- | --- | --- |
 | `SANDBOX_SHELL` | `bash`(기본), `zsh`, `fish` | `make sandbox`가 여는 셸 |
 | `SANDBOX_LANE` | `latest`(기본), `min` | 쓸 배포판. 같은 이름의 레인과 베이스 이미지와 셸이 같아요. |
-| `SANDBOX_NET` | `1` | 네트워크 켜기. 컨테이너를 만들 때 적용되기 때문에, 나중에 바꾸려면 `make sandbox-reset SANDBOX_NET=1`을 쓰세요. |
+| `SANDBOX_NET` | `1`(기본), `0` | `0`이면 네트워크를 꺼요. 컨테이너를 만들 때 적용되기 때문에, 나중에 바꾸려면 `make sandbox-reset SANDBOX_NET=0`을 쓰세요. |
+| `SANDBOX_SSH` | `0`(기본), `1` | `1`이면 Docker Desktop의 SSH 에이전트를 공유해서 SSH 클론이 돼요. 컨테이너를 만들 때 적용돼요. |
 
 ### 처음 쓰는 사람처럼 써 보기
 
@@ -149,11 +151,15 @@ make sandbox SANDBOX_NET=1
 
 [샌드박스 README](../../../test/sandbox/README.md)에 로컬 데모 저장소를 포함한 모든 명령이 나와 있어요.
 
+### GitHub에서 클론하기
+
+HTTPS 클론은 그대로 돼요. `git@github.com:` 주소는 먼저 Mac의 에이전트에 키를 불러온 다음 `make sandbox-reset SANDBOX_SSH=1`을 실행하세요. GitHub의 호스트 키는 이미 신뢰하고 있어서 첫 클론에서도 아무것도 묻지 않아요. 샌드박스 안의 프로그램은 키를 쓸 수는 있어도 복사할 수는 없고, 에이전트 소켓을 열려고 root 그룹에 들어가요. 자세한 내용은 샌드박스 README에 있어요.
+
 ### 샌드박스 명령
 
 | 타깃 | 하는 일 |
 | --- | --- |
-| `make sandbox` | 이미지를 빌드하고, 컨테이너를 시작하거나 다시 쓰고, 셸을 열어요. 컨테이너가 예전 소스로 만들어졌으면 경고해요. |
+| `make sandbox` | 이미지를 빌드하고, 컨테이너를 시작하거나 다시 쓰고, 셸을 열어요. 컨테이너가 예전 소스나 다른 `SANDBOX_NET`, `SANDBOX_SSH` 값으로 만들어졌으면 경고해요. |
 | `make sandbox-up` | 같은 일을 하되 셸은 열지 않아요. |
 | `make sandbox-shell` | 실행 중인 샌드박스에 셸을 하나 더 열어요. 두 번째 터미널에서 쓸 때 좋아요. |
 | `make sandbox-reset` | 컨테이너와 그 홈을 버리고 현재 소스로 새로 시작해요. 소스를 바꾼 뒤에 쓰세요. |
