@@ -12,9 +12,11 @@ Each part has one job, and most safety rules live at the borders between them.
 
 ### The core binary
 
-`my-workspace` (entry point `cmd/my-workspace`, command tree in `internal/cli`) is a static Go binary. Its public commands are `init`, `config init`, `addons`, `version` and cobra's `completion`. Three hidden commands, `run`, `query` and `pick`, are called by generated functions and add-ons and are never typed by hand.
+`my-workspace` (entry point `cmd/my-workspace`, command tree in `internal/cli`) is a static Go binary. Its public commands are `init`, `config init`, `addons`, `export`, `import`, `inspect`, `hook`, `doctor`, `version` and cobra's `completion`. Three hidden commands, `run`, `query` and `pick`, are called by generated functions and add-ons and are never typed by hand.
 
 The core loads the configuration, finds add-ons, reads each one's [manifest](../site/en/glossary.html#manifest) and generates the init script. It also validates directives, passes [capability queries](../site/en/glossary.html#capability-query) between add-ons and draws the [picker](../site/en/glossary.html#picker). It never changes shell state itself.
+
+The core also owns the workspace bundle and the `doctor` report. It also owns the shell hook in the user's [rc files](../site/en/glossary.html#rc-file). [Exporting a workspace](#exporting-a-workspace), [Importing a workspace](#importing-a-workspace) and [Checking the setup](#checking-the-setup) follow those paths.
 
 ### Add-on executables
 
@@ -117,6 +119,81 @@ A SIGKILL cannot be caught, so the add-on cannot restore the terminal after it. 
 
 A normal exit is left alone. With no controlling terminal, or when core is not in the terminal's foreground process group, nothing is touched. Only when core itself is killed outright does the terminal stay as it was. Then `stty susp ^Z` puts Ctrl-Z back, as the [troubleshooting page](../site/en/troubleshooting.html) explains.
 
+## Exporting a workspace
+
+A user can carry the whole workspace to a new machine with one export and one import. The work is split the same way as everywhere else. The core owns the [bundle](../site/en/glossary.html#bundle) file, the password and the rc files, and each add-on owns its own data. The flows live in `internal/portable`, and the [package map](packages.md) lists the parts they use. The user's side is in [Move to a new machine](../site/en/install.html#move-to-a-new-machine).
+
+`my-workspace export` (`internal/cli/export.go`, then `portable.Export`) turns a home into one encrypted file. It works in seven steps:
+
+1. It gets the bundle password. `MW_BUNDLE_PASSWORD` is read once and removed from the process environment, so nothing started later can inherit it. Without it, the core asks twice on `/dev/tty` through `internal/ttyio`. A password needs at least 12 characters, and with no variable and no terminal the command exits 75.
+2. It reads `config.yaml`. A missing file is exit 1 and a broken one is exit 78. In the copy that goes into the bundle, a `work_root` setting under the home is written as `~/...`. The user's own file is never changed.
+3. It refuses to replace an existing output file unless `--force` is given. This check comes before any add-on call, so a refusal costs nothing.
+4. For each enabled add-on, in name order, it loads the manifest. If the manifest lists `export` among its [lifecycle verbs](../site/en/glossary.html#lifecycle-verbs), the core runs `__export` with the request on stdin (`RunExport` in `internal/addon/lifecycle.go`). The call gets its own process group, an answer cap of 32 MiB and a fixed 30-second deadline that ignores `core.addon_timeout`.
+5. One failing add-on fails the whole export, because a bundle that silently lacks an add-on's state is worse than none. An add-on with no export hook, or one that is installed but disabled, is only named on stderr and never run.
+6. It scans every bundled file with its own scanner, `internal/secrets`. The scanner finds passwords in URLs, keys named like secrets and PEM private keys. The core merges its findings with the secret references the add-ons declared and prints the kind and the place of each, never the value.
+7. It writes the bundle with `internal/bundle`: an age passphrase envelope around a gzip-compressed tar whose first entry is `manifest.json`. The file is first written as a 0600 temporary file next to the target. Then it is linked into place, or renamed over the target with `--force`, so the target never holds a partial or unencrypted file.
+
+With `--with-binaries`, the running core and the programs of the exported add-ons go into the bundle too, for this machine's operating system and CPU.
+
+Add-ons never see the password. The environment of every lifecycle call comes from an allow-list (`addon.LifecycleEnv`) and is not copied from the user's shell.
+
+## Importing a workspace
+
+`my-workspace import FILE` (`internal/cli/import.go`, then `portable.Import`) is the longest flow, because it changes the user's files. Everything that can fail cheaply is checked before the first write. It works in these steps:
+
+1. It gets the password, asking once on the terminal, and opens the bundle. A wrong password, a damaged, newer or oversize file, and any file that does not match its checksums end the import with exit 1. Nothing has been written at that point.
+2. It merges `config.yaml`. When this machine has none, the bundle's copy is written as it is. Otherwise `MergeConfig` adds only the keys that are missing and keeps the user's value for every other key, which the report names. The result must pass the normal config loader before it is written, so an import cannot leave a config that breaks shell start.
+3. It installs the programs the bundle carries, if any. A program for another operating system or CPU is refused. Each file's size and checksum are checked right before it is written. An installed program is never replaced, and no bundled program is ever run.
+4. For each add-on in the bundle, in name order, it asks whether the add-on can take its data now. It must be enabled, installed, loadable and have an `import` hook. If not, the data is set aside as [pending add-on data](../site/en/glossary.html#pending-add-on-data) and the report says what to do. This check is `addonStep` in `internal/portable/step.go`, shared with `import --resume`.
+5. Every other add-on gets `__import`, run as a pass-through: the user's terminal is handed over and there is no deadline. The request travels on descriptor 3 and the result comes back on descriptor 4, so the add-on can use the terminal to talk to the user. The call also carries the flags (`--dry-run`, `--yes`, `--no-clone`) and a backup folder to copy every changed file into. The details are in [The import call](addon-protocol.md#the-import-call).
+6. It puts the shell hook back for the shells the bundle recorded, or the ones named with `--shell`, that exist on this machine. The core plans each change and shows the exact preview first. It applies a change only after `--yes` or a `y` on the terminal. [The shell hook in rc files](#the-shell-hook-in-rc-files) describes how.
+7. It reports what happened, one line per add-on and per change. Without a terminal and without `--yes`, it does only the safe part and says in one line what it skipped. An import that changes nothing prints `import: nothing to change`.
+
+Step 5 is the one place where the core gives the terminal away. `runPassthrough` in `internal/cli/run.go` starts the add-on in a process group of its own. On a terminal, that group becomes the foreground group. The suspend key is switched off for the call, so Ctrl-Z cannot stop the add-on. Signals sent to the core are passed on to the whole group.
+
+When the add-on ends, for any reason, the core sends SIGKILL to what is left of its group, so a `git clone` that it started cannot outlive the call. Then the core takes the terminal back and puts the settings it saved before the call. If it cannot take the terminal back, it prints `import: could not take the terminal back`. The `run` command keeps the shared group described in [Signals and the bounded wait](#signals-and-the-bounded-wait).
+
+The repo add-on does the real work for step 5 (`internal/repoaddon/import.go`). It merges the bundle's profiles with `Store.Merge`, backs up `repo.yaml` once before the first change, and clones the repositories that are missing. The clone code is the same `cloneInto` that `repo clone` uses, with `GIT_ALLOW_PROTOCOL` limited to `file:git:http:https:ssh`. A directory that already exists is never written into, and a repository that is still missing is offered again by the next import.
+
+An import ends with one of these exit codes:
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Everything done, or skipped for lack of a terminal. |
+| `1` | A wrong password, a bad bundle, or at least one add-on, clone or hook step failed. |
+| `2` | A usage problem, such as `import` with no `FILE` and no `--resume`. |
+| `75` | A password is needed and there is no terminal and no `MW_BUNDLE_PASSWORD`. |
+| `78` | The bundle's or this machine's `config.yaml` cannot be used. |
+| `128` plus a signal | The user or a signal ended the import. Earlier steps stay done and are reported. |
+
+## The shell hook in rc files
+
+`internal/rchook` is the only code that edits a user's rc file, and the core owns every byte it writes there. Add-ons never touch rc files. The hook is one block between two marker lines, `# >>> my-workspace >>>` and `# <<< my-workspace <<<`. The block holds the documented init line. `hook install`, `hook remove`, `import` and `doctor --fix` all go through it. A change takes three steps:
+
+1. `PlanInstall` reads the file (at most 1 MiB) and computes the new text with the pure function `Compute`, which copies every byte outside the block unchanged. It reports a hand-written init line, or a marker without its partner, instead of guessing.
+2. `Preview` prints the exact change. The user decides with `--yes` or with `y` on `/dev/tty` through `ttyio.Confirm`. Anything but `y` or `yes` counts as no, and no terminal without `--yes` is exit 75.
+3. `Apply` copies the old file into the [backup folder](../site/en/glossary.html#backup-folder) and replaces the rc file atomically at its resolved path. A symlinked dotfile therefore stays a link, and no lock or temporary file is left beside it.
+
+The block calls the bare `my-workspace` only when the first `my-workspace` on an absolute `PATH` entry is the running core. Otherwise it calls the core by its absolute path, quoted by `dialect.Shell.Quote`, so quoting stays in one place like everywhere else.
+
+## Checking the setup
+
+`my-workspace doctor` answers "is my setup healthy?" (`internal/cli/doctor.go`, with the checks in `internal/doctor`). The user's side is in [Check your setup](../site/en/troubleshooting.html#check-your-setup). It only reads, unless the user adds `--fix`. A run works in five steps:
+
+1. `doctor.Run` resolves the directories, loads `config.yaml` and finds the installed shells once. The shells are found by scanning `PATH`, with one goroutine per directory and one shared deadline, so a dead network mount cannot hang it. Every section then shares that result.
+2. The core sections run in a fixed order: Shell hook, Config, Add-ons and Names. Each one is a function added with `Register`. They get the init result from `initgen.Check`, which builds the script the way `Generate` does but writes nothing: no snapshot, no manifest cache and no output.
+3. The add-ons' own checks come next. Each enabled, loaded add-on that lists `doctor` gets a `__doctor` call. The calls run in parallel, each under `core.addon_timeout`, so one hanging add-on costs about one timeout in all. An answer must be one JSON value of at most 64 KiB with at most 200 checks, and each text is cut at 500 characters. It is shown under the add-on's name, in name order.
+4. Every string is cleaned of control characters. A problem without a fix text gets a fallback fix, so no problem line ends without a next step.
+5. The report prints as text, or as a JSON array with `--json`. The exit code is 3 when any check is an error, 1 when any is a warning and 0 otherwise. Exit 2 is reserved for usage errors.
+
+An add-on's answer never makes the core change anything. The repo add-on's `__doctor` (`internal/repoaddon/doctor.go`) only reads.
+
+`doctor --fix` (`runDoctorFix` in `internal/cli/doctor.go`) repairs the core setup and nothing else. `PlanFixes` in `internal/doctor/fix.go` looks only at the Config and Shell hook checks. It plans three kinds of fix, in this order: the starter `config.yaml`, the hook of each shell, and a fresh init snapshot for each hooked shell.
+
+The command prints the plan and every preview, then asks for `--yes` or a `y`. It applies the fixes, prints how many it applied and the backup folder, and runs the checks again.
+
+A `--fix` without a terminal and without `--yes` is exit 75, and an `n` is exit 1 with `nothing was changed`. `--yes` without `--fix` is a usage error. Add-on checks never produce a fix, so an add-on's data is never touched.
+
 ## State and cache files
 
 When you debug a report or write a test, this table tells you which file holds what.
@@ -129,8 +206,10 @@ When you debug a report or write a test, this table tells you which file holds w
 | `repo/recent.json` | state | When each repo profile was last used, for ordering (with its own `.recent.json.lock`). |
 | `init-last-good-<shell>.json` | cache | The last good init script and effective config for one shell. |
 | `manifests/<name>.json` | cache | The cached manifest or deterministic failure of one add-on executable. |
+| `backups/<timestamp>/` | state | Old copies of every file that an import or `doctor --fix` changed: `core/`, one folder per add-on and `rc/<shell>/`. It is created by the first copy and never deleted by the tool. |
+| `pending/` | state | Data of add-ons that could not take it at import time. It holds one encrypted copy of each bundle, `<hash>.mwbundle`, and an index, `pending.json`, with no values in it. `import --resume` applies it. |
 
-Only regenerable data lives in the cache directory.
+Only regenerable data lives in the cache directory. Backups and pending data are the user's safety net, so they live in the state directory and nothing deletes them automatically.
 
 ## Safety principles
 
@@ -143,6 +222,8 @@ These principles hold everywhere in the code. A change that bends one needs extr
 - Everything printed from files the user might have pasted from elsewhere is stripped of control characters, and credentials in remote URLs are shown redacted.
 - Protocol calls are bounded in time, size and input. The interactive `run` is the one deliberate exception, bounded by its directive file caps instead.
 - User files are read through guards: regular file, owned by the user, size capped. Writes are atomic or locked.
+- Import and `doctor --fix` never overwrite what the user already has. Each file is copied into a backup folder before it changes, existing values win a merge, and a second run changes nothing.
+- No secret value is printed. Reports name the kind and the place of a secret, and the bundle password comes only from `MW_BUNDLE_PASSWORD` or the terminal, never from an argument.
 
 ## Related pages
 

@@ -60,6 +60,10 @@
 <li><a href="#capability-queries">기능 질의</a></li>
 <li><a href="#the-picker">피커</a></li>
 <li><a href="#signals-and-the-bounded-wait">시그널과 제한된 대기</a></li>
+<li><a href="#exporting-a-workspace">워크스페이스 내보내기</a></li>
+<li><a href="#importing-a-workspace">워크스페이스 가져오기</a></li>
+<li><a href="#the-shell-hook-in-rc-files">rc 파일 속 셸 훅</a></li>
+<li><a href="#checking-the-setup">설정 점검하기</a></li>
 <li><a href="#state-and-cache-files">상태 파일과 캐시 파일</a></li>
 <li><a href="#safety-principles">안전 원칙</a></li>
 <li><a href="#related-pages">관련 문서</a></li>
@@ -68,9 +72,11 @@
 <h2 id="components"><a class="anchor" href="#components">구성 요소</a></h2>
 <p>각 부분은 맡은 일이 하나씩이고, 안전 규칙은 대부분 부분과 부분 사이의 경계에 있어요.</p>
 <h3 id="the-core-binary"><a class="anchor" href="#the-core-binary">코어 바이너리</a></h3>
-<p><code>my-workspace</code>(진입점 <code>cmd/my-workspace</code>, 명령 트리 <code>internal/cli</code>)는 정적 Go 바이너리예요. 공개 명령은 <code>init</code>, <code>config init</code>, <code>addons</code>, <code>version</code>, 그리고 cobra가 제공하는 <code>completion</code>이에요. 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>은 생성된 함수와 애드온이 부르고, 사람이 직접 입력하는 일은 없어요.</p>
+<p><code>my-workspace</code>(진입점 <code>cmd/my-workspace</code>, 명령 트리 <code>internal/cli</code>)는 정적 Go 바이너리예요.</p>
+<p>공개 명령은 <code>init</code>, <code>config init</code>, <code>addons</code>, <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>version</code>, 그리고 cobra가 제공하는 <code>completion</code>이에요. 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>은 생성된 함수와 애드온이 부르고, 사람이 직접 입력하는 일은 없어요.</p>
 <p>코어는 설정을 읽고, 애드온을 찾아 각각의 <a href="glossary.html#manifest">매니페스트(manifest)</a>를 읽고, init 스크립트를 만들어요.</p>
 <p>디렉티브를 검증하고, 애드온 사이의 <a href="glossary.html#capability-query">기능 질의(capability query)</a>를 전달하고, <a href="glossary.html#picker">피커(picker)</a>도 그려요. 셸 상태를 직접 바꾸는 일은 없어요.</p>
+<p>코어는 워크스페이스 번들, 사용자의 <a href="glossary.html#rc-file">rc 파일</a>에 들어가는 셸 훅, <code>doctor</code> 보고서도 맡아요. <a href="#exporting-a-workspace">워크스페이스 내보내기</a>, <a href="#importing-a-workspace">워크스페이스 가져오기</a>, <a href="#checking-the-setup">설정 점검하기</a>에서 그 길을 따라가요.</p>
 <h3 id="add-on-executables"><a class="anchor" href="#add-on-executables">애드온 실행 파일</a></h3>
 <p>애드온은 이름이 <code>my-workspace-NAME</code>이고, 코어와 애드온 사이의 약속인 <a href="glossary.html#protocol">프로토콜</a> 1을 따르는 실행 파일이에요. 코어는 애드온 디렉터리를 먼저 보고 그다음 <code>PATH</code>에서 찾으며, <code>config.yaml</code>에서 켠 애드온만 실행해요.</p>
 <p>이 저장소에는 애드온 두 개가 들어 있어요. <code>my-workspace-repo</code>는 저장소 <a href="glossary.html#profile">프로필(profile)</a>을 관리해요. <code>my-workspace-example</code>은 작은 북마크 이동 도구이고, 프로토콜 적합성 테스트도 이 애드온을 대상으로 돌아요.</p>
@@ -164,6 +170,94 @@
 <p>코어에게만 보낸 SIGINT나 SIGQUIT(예: <code>kill -INT</code>)는 터미널이 보낸 것과 구별되지 않아요. 코어와 애드온이 같은 프로세스 그룹에 있기 때문이에요. 코어는 이 시그널을 넘기지 않으므로, 이때 애드온은 한도 끝의 SIGKILL로만 끝나요.</p>
 <p>SIGKILL은 잡을 수 없어서 애드온이 그 뒤에 터미널을 복원할 수 없어요. 그래서 코어는 애드온을 시작하기 전에 제어 터미널(<code>/dev/tty</code>, <code>internal/cli/tty_linux.go</code>)의 설정을 저장해 둬요. 애드온이 시그널로 끝나면 코어가 직접 보낸 SIGKILL까지 포함해서 그 설정을 되돌려요.</p>
 <p>정상 종료일 때는 건드리지 않아요. 제어 터미널이 없거나, 코어가 터미널의 포그라운드 프로세스 그룹에 있지 않을 때도 아무것도 건드리지 않아요. 터미널이 그대로 남는 건 코어 자신이 강제로 종료됐을 때뿐이에요. 이때는 <code>stty susp ^Z</code>로 Ctrl-Z를 되돌릴 수 있어요. 자세한 내용은 <a href="troubleshooting.html">문제 해결 페이지</a>에 있어요.</p>
+<h2 id="exporting-a-workspace"><a class="anchor" href="#exporting-a-workspace">워크스페이스 내보내기</a></h2>
+<p>사용자는 export 한 번과 import 한 번으로 워크스페이스 전체를 새 컴퓨터로 옮길 수 있어요.</p>
+<p>일은 다른 곳과 같게 나눠요. 코어는 <a href="glossary.html#bundle">번들(bundle)</a> 파일, 비밀번호, rc 파일을 맡고, 애드온은 자기 데이터를 맡아요. 흐름은 <code>internal/portable</code>에 있고, 거기서 쓰는 부분은 <a href="dev-packages.html">패키지 구성</a>에 정리돼 있어요. 사용자 입장의 설명은 <a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>에 있어요.</p>
+<p><code>my-workspace export</code>(<code>internal/cli/export.go</code>, 이어서 <code>portable.Export</code>)는 홈 디렉터리를 암호화된 파일 하나로 만들어요. 일곱 단계로 동작해요.</p>
+<ol>
+<li>번들 비밀번호를 받아요. <code>MW_BUNDLE_PASSWORD</code>는 한 번 읽고 프로세스 환경에서 지워요. 그래서 나중에 시작한 프로세스가 물려받을 수 없어요. 변수가 없으면 코어가 <code>internal/ttyio</code>를 통해 <code>/dev/tty</code>에서 두 번 물어요. 비밀번호는 12자 이상이어야 하고, 변수도 터미널도 없으면 종료 코드 75로 끝나요.</li>
+<li><code>config.yaml</code>을 읽어요. 파일이 없으면 종료 코드 1이고, 깨졌으면 78이에요. 번들에 들어가는 사본에서는 홈 아래의 <code>work_root</code> 설정을 <code>~/...</code> 형태로 써요. 사용자의 원래 파일은 바뀌지 않아요.</li>
+<li>출력 파일이 이미 있으면 <code>--force</code>가 없는 한 덮어쓰지 않아요. 이 검사는 애드온을 부르기 전에 하므로, 거부되어도 비용이 들지 않아요.</li>
+<li>켜 둔 애드온마다 이름순으로 매니페스트를 읽어요. 매니페스트가 <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a>에 <code>export</code>를 나열했다면, 코어는 요청을 stdin으로 넘겨 <code>__export</code>를 실행해요(<code>internal/addon/lifecycle.go</code>의 <code>RunExport</code>). 이 호출은 별도 프로세스 그룹에서 돌고, 응답은 32 MiB까지, 기한은 <code>core.addon_timeout</code>과 상관없이 30초로 고정이에요.</li>
+<li>애드온 하나가 실패하면 export 전체가 실패해요. 애드온의 상태가 슬그머니 빠진 번들은 번들이 없는 것보다 나쁘기 때문이에요. export 훅이 없는 애드온이나 설치돼 있지만 꺼 둔 애드온은 stderr에 이름만 알리고 실행하지 않아요.</li>
+<li>번들에 들어가는 모든 파일을 코어의 자체 스캐너 <code>internal/secrets</code>로 검사해요. 스캐너는 URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 코어는 찾은 것을 애드온이 신고한 비밀 참조와 합쳐서, 값은 빼고 종류와 위치만 출력해요.</li>
+<li><code>internal/bundle</code>로 번들을 써요. age 비밀번호 봉투 안에 gzip으로 압축한 tar가 들어 있고, 첫 항목이 <code>manifest.json</code>이에요. 파일은 먼저 대상 옆에 0600 임시 파일로 쓰고, 그다음 제자리에 링크하거나 <code>--force</code>일 때는 대상 위로 이름을 바꿔요. 그래서 대상에는 일부만 쓰였거나 암호화되지 않은 파일이 놓이는 일이 없어요.</li>
+</ol>
+<p><code>--with-binaries</code>를 주면 지금 실행 중인 코어와 export한 애드온의 프로그램도 번들에 들어가요. 이 컴퓨터의 운영체제와 CPU용이에요.</p>
+<p>애드온은 비밀번호를 볼 수 없어요. 생명주기 호출의 환경은 허용 목록(<code>addon.LifecycleEnv</code>)에서 만들고, 사용자의 셸에서 그대로 복사하지 않아요.</p>
+<h2 id="importing-a-workspace"><a class="anchor" href="#importing-a-workspace">워크스페이스 가져오기</a></h2>
+<p><code>my-workspace import FILE</code>(<code>internal/cli/import.go</code>, 이어서 <code>portable.Import</code>)은 사용자의 파일을 바꾸기 때문에 가장 긴 흐름이에요. 값싸게 실패할 수 있는 것은 모두 첫 쓰기 전에 검사해요. 단계는 이래요.</p>
+<ol>
+<li>비밀번호를 터미널에서 한 번 받아 번들을 열어요. 비밀번호가 틀렸거나, 파일이 손상됐거나 더 새롭거나 너무 크거나, 체크섬이 맞지 않으면 종료 코드 1로 끝나요. 이 시점에는 아무것도 쓰지 않은 상태예요.</li>
+<li><code>config.yaml</code>을 합쳐요. 이 컴퓨터에 파일이 없으면 번들의 사본을 그대로 써요. 있으면 <code>MergeConfig</code>가 없는 키만 더하고 나머지 키는 사용자의 값을 지켜요. 지킨 키는 보고서에 이름이 나와요. 합친 결과는 쓰기 전에 일반 설정 로더를 통과해야 해요. 그래서 import가 셸 시작을 깨뜨리는 설정을 남길 수 없어요.</li>
+<li>번들에 프로그램이 들어 있으면 설치해요. 다른 운영체제나 CPU용 프로그램은 거부하고, 각 파일의 크기와 체크섬은 쓰기 직전에 확인해요. 이미 설치된 프로그램은 바꾸지 않고, 번들의 프로그램은 절대 실행하지 않아요.</li>
+<li>번들의 애드온마다 이름순으로 지금 데이터를 받을 수 있는지 물어요. 켜져 있고, 설치돼 있고, 불러올 수 있고, <code>import</code> 훅이 있어야 해요. 아니라면 데이터를 <a href="glossary.html#pending-add-on-data">보류 중인 애드온 데이터(pending add-on data)</a>로 따로 보관하고, 보고서가 할 일을 알려 줘요. 이 검사는 <code>internal/portable/step.go</code>의 <code>addonStep</code>이고, <code>import --resume</code>과 함께 써요.</li>
+<li>나머지 애드온에는 <code>__import</code>를 터미널을 그대로 이어 주는 호출로 실행해요. 사용자의 터미널을 넘겨 주고 기한은 없어요. 요청은 디스크립터 3으로 가고 결과는 디스크립터 4로 돌아와요. 그래서 애드온이 터미널로 사용자와 이야기할 수 있어요. 호출에는 플래그(<code>--dry-run</code>, <code>--yes</code>, <code>--no-clone</code>)와, 바꾸는 파일을 모두 복사해 둘 백업 폴더도 들어 있어요. 자세한 내용은 <a href="dev-addon-protocol.html#the-import-call">import 호출</a>에 있어요.</li>
+<li>번들에 기록된 셸, 또는 <code>--shell</code>로 고른 셸 가운데 이 컴퓨터에 있는 셸의 훅을 되돌려 놓아요. 코어는 변경마다 계획을 세우고 정확한 미리보기를 먼저 보여 줘요. <code>--yes</code>나 터미널의 <code>y</code>가 있어야 적용해요. 방법은 <a href="#the-shell-hook-in-rc-files">rc 파일 속 셸 훅</a>에서 설명해요.</li>
+<li>한 일을 애드온마다, 변경마다 한 줄씩 보고해요. 터미널도 <code>--yes</code>도 없으면 안전한 부분만 하고, 건너뛴 것을 한 줄로 알려 줘요. 아무것도 바꾸지 않은 import는 <code>import: nothing to change</code>를 출력해요.</li>
+</ol>
+<p>5단계는 코어가 터미널을 넘겨 주는 유일한 곳이에요. <code>internal/cli/run.go</code>의 <code>runPassthrough</code>가 애드온을 자기 프로세스 그룹으로 시작하고, 터미널이 있으면 그 그룹이 포그라운드 그룹이 돼요. 호출하는 동안 일시 중지 키는 꺼 두므로 Ctrl-Z로 애드온을 멈출 수 없어요. 코어가 받은 시그널은 그룹 전체에 넘겨요.</p>
+<p>애드온이 어떤 이유로든 끝나면 코어는 그 그룹에 남은 것에 SIGKILL을 보내요. 애드온이 시작한 <code>git clone</code>이 호출보다 오래 살아남을 수 없어요. 그다음 코어는 터미널을 되찾고, 호출 전에 저장해 둔 설정을 되돌려요. 터미널을 되찾지 못하면 <code>import: could not take the terminal back</code>을 출력해요. <code>run</code> 명령은 <a href="#signals-and-the-bounded-wait">시그널과 제한된 대기</a>에서 설명한 공유 그룹을 그대로 써요.</p>
+<p>5단계의 실제 작업은 repo 애드온이 해요(<code>internal/repoaddon/import.go</code>). 번들의 프로필을 <code>Store.Merge</code>로 합치고, 첫 변경 전에 <code>repo.yaml</code>을 한 번 백업하고, 없는 저장소를 클론해요.</p>
+<p>클론 코드는 <code>repo clone</code>과 같은 <code>cloneInto</code>이고, <code>GIT_ALLOW_PROTOCOL</code>은 <code>file:git:http:https:ssh</code>로 제한해요. 이미 있는 디렉터리에는 쓰지 않고, 아직 없는 저장소는 다음 import가 다시 제안해요.</p>
+<p>import는 이 종료 코드 중 하나로 끝나요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>종료 코드</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code></td>
+<td>모두 끝났거나, 터미널이 없어서 건너뜀</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>비밀번호가 틀림, 번들이 잘못됨, 또는 애드온, 클론, 훅 단계가 하나 이상 실패함</td>
+</tr>
+<tr>
+<td><code>2</code></td>
+<td>사용법 문제. 예를 들어 <code>FILE</code>도 <code>--resume</code>도 없는 <code>import</code></td>
+</tr>
+<tr>
+<td><code>75</code></td>
+<td>비밀번호가 필요한데 터미널도 <code>MW_BUNDLE_PASSWORD</code>도 없음</td>
+</tr>
+<tr>
+<td><code>78</code></td>
+<td>번들이나 이 컴퓨터의 <code>config.yaml</code>을 쓸 수 없음</td>
+</tr>
+<tr>
+<td><code>128</code> 더하기 시그널</td>
+<td>사용자나 시그널이 import를 끝냄. 앞 단계는 그대로 남고 보고돼요</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="the-shell-hook-in-rc-files"><a class="anchor" href="#the-shell-hook-in-rc-files">rc 파일 속 셸 훅</a></h2>
+<p><code>internal/rchook</code>은 사용자의 rc 파일을 고치는 유일한 코드이고, 코어는 거기에 쓰는 모든 바이트를 책임져요. 애드온은 rc 파일을 건드리지 않아요. 훅은 두 마커 줄 <code># &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</code>와 <code># &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</code> 사이의 블록 하나이고, 블록 안에는 문서에 나온 init 줄이 있어요. <code>hook install</code>, <code>hook remove</code>, <code>import</code>, <code>doctor --fix</code>가 모두 이 코드를 거쳐요. 변경은 세 단계로 이뤄져요.</p>
+<ol>
+<li><code>PlanInstall</code>이 파일을 읽고(최대 1 MiB) 순수 함수 <code>Compute</code>로 새 내용을 계산해요. <code>Compute</code>는 블록 밖의 모든 바이트를 그대로 복사해요. 직접 쓴 init 줄이나 짝이 없는 마커는 추측하지 않고 알려 줘요.</li>
+<li><code>Preview</code>가 정확한 변경 내용을 출력해요. 사용자는 <code>--yes</code>나 <code>ttyio.Confirm</code>을 거친 <code>/dev/tty</code>의 <code>y</code>로 결정해요. <code>y</code>나 <code>yes</code>가 아니면 모두 아니요로 보고, <code>--yes</code> 없이 터미널도 없으면 종료 코드 75예요.</li>
+<li><code>Apply</code>가 옛 파일을 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에 복사하고, 풀어 낸 실제 경로에서 rc 파일을 원자적으로 교체해요. 그래서 심볼릭 링크로 된 점 파일은 링크로 남고, 옆에 잠금 파일이나 임시 파일도 남지 않아요.</li>
+</ol>
+<p>블록은 절대 경로 <code>PATH</code> 항목에서 처음 찾은 <code>my-workspace</code>가 지금 실행 중인 코어일 때만 이름만 쓴 <code>my-workspace</code>를 불러요. 아니면 <code>dialect.Shell.Quote</code>로 인용한 절대 경로로 코어를 불러요. 인용은 다른 곳처럼 한곳에만 있어요.</p>
+<h2 id="checking-the-setup"><a class="anchor" href="#checking-the-setup">설정 점검하기</a></h2>
+<p><code>my-workspace doctor</code>는 "내 설정이 건강한가?"에 답해요(<code>internal/cli/doctor.go</code>, 점검 코드는 <code>internal/doctor</code>). 사용자 입장의 설명은 <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>에 있어요. <code>--fix</code>를 붙이지 않는 한 읽기만 해요. 실행은 다섯 단계예요.</p>
+<ol>
+<li><code>doctor.Run</code>이 디렉터리를 정하고, <code>config.yaml</code>을 읽고, 설치된 셸을 한 번 찾아요. 셸은 <code>PATH</code>를 훑어서 찾는데, 디렉터리마다 고루틴 하나와 공유 기한 하나를 써요. 끊어진 네트워크 마운트가 있어도 멈추지 않아요. 이후 모든 섹션이 이 결과를 함께 써요.</li>
+<li>코어 섹션이 정해진 순서로 실행돼요. 셸 훅, 설정, 애드온, 이름 순이에요. 섹션은 각각 <code>Register</code>로 추가한 함수예요. init 결과는 <code>initgen.Check</code>에서 받는데, 이 함수는 <code>Generate</code>처럼 스크립트를 만들지만 아무것도 쓰지 않아요. 스냅숏도, 매니페스트 캐시도, 출력도 없어요.</li>
+<li>다음은 애드온 자체 점검이에요. 켜져 있고 불러온 애드온 가운데 <code>doctor</code>를 나열한 곳마다 <code>__doctor</code>를 불러요. 호출은 병렬로, 각각 <code>core.addon_timeout</code> 안에서 돌아요. 애드온 하나가 멈춰도 전체로는 기한 하나쯤만 늘어나요. 응답은 JSON 값 하나, 64 KiB 이하, 점검 200개 이하여야 하고 각 문구는 500자에서 잘라요. 결과는 애드온 이름 아래에 이름순으로 보여요.</li>
+<li>모든 문자열에서 제어 문자를 지워요. 해결 방법이 없는 문제에는 대체 해결 문구를 붙여서, 다음에 할 일 없이 끝나는 문제 줄이 없게 해요.</li>
+<li>보고서는 텍스트로, <code>--json</code>이면 JSON 배열로 출력해요. 종료 코드는 오류가 하나라도 있으면 3, 경고가 하나라도 있으면 1, 아니면 0이에요. 2는 사용법 오류 전용이에요.</li>
+</ol>
+<p>애드온의 응답으로 코어가 무언가를 바꾸는 일은 없어요. repo 애드온의 <code>__doctor</code>(<code>internal/repoaddon/doctor.go</code>)도 읽기만 해요.</p>
+<p><code>doctor --fix</code>(<code>internal/cli/doctor.go</code>의 <code>runDoctorFix</code>)는 코어 설정만 고쳐요. <code>internal/doctor/fix.go</code>의 <code>PlanFixes</code>는 설정과 셸 훅 점검만 보고 세 종류의 수정을 이 순서로 계획해요. 시작용 <code>config.yaml</code>, 셸마다의 훅, 훅이 있는 셸마다 새 init 스냅숏이에요.</p>
+<p>명령은 계획과 모든 미리보기를 출력한 뒤 <code>--yes</code>나 <code>y</code>를 물어요. 수정을 적용하고, 적용한 개수와 백업 폴더를 출력하고, 점검을 다시 실행해요.</p>
+<p>터미널도 <code>--yes</code>도 없는 <code>--fix</code>는 종료 코드 75이고, <code>n</code>이면 <code>nothing was changed</code>와 함께 종료 코드 1이에요. <code>--fix</code> 없는 <code>--yes</code>는 사용법 오류예요. 애드온 점검은 수정을 만들지 않아서, 애드온의 데이터는 건드리지 않아요.</p>
 <h2 id="state-and-cache-files"><a class="anchor" href="#state-and-cache-files">상태 파일과 캐시 파일</a></h2>
 <p>사용자 보고를 디버깅하거나 테스트를 쓸 때, 어느 파일에 무엇이 있는지 이 표에서 찾을 수 있어요.</p>
 <div class="table-wrap">
@@ -206,10 +300,20 @@
 <td>cache</td>
 <td>애드온 실행 파일 하나의 캐시된 매니페스트, 또는 결정적인 실패 결과</td>
 </tr>
+<tr>
+<td><code>backups/&lt;timestamp&gt;/</code></td>
+<td>state</td>
+<td>import나 <code>doctor --fix</code>가 바꾼 모든 파일의 옛 사본: <code>core/</code>, 애드온마다 폴더 하나, <code>rc/&lt;shell&gt;/</code>. 첫 복사 때 만들어지고, 도구가 지우지는 않아요.</td>
+</tr>
+<tr>
+<td><code>pending/</code></td>
+<td>state</td>
+<td>import 때 데이터를 받지 못한 애드온의 데이터. 번들마다 암호화된 사본 <code>&lt;hash&gt;.mwbundle</code> 하나와, 애드온, 날짜, 출처, 이유를 적었지만 값은 담지 않은 색인 <code>pending.json</code>이 있어요. <code>import --resume</code>이 이를 적용해요.</td>
+</tr>
 </tbody>
 </table>
 </div>
-<p>캐시 디렉터리에는 다시 만들 수 있는 데이터만 둬요.</p>
+<p>캐시 디렉터리에는 다시 만들 수 있는 데이터만 둬요. 백업과 보류 중인 애드온 데이터는 사용자의 안전망이라서 상태 디렉터리에 두고, 자동으로 지우는 것은 없어요.</p>
 <h2 id="safety-principles"><a class="anchor" href="#safety-principles">안전 원칙</a></h2>
 <p>이 원칙들은 코드 어디에서나 지켜져요. 하나라도 비트는 변경이라면 리뷰에서 더 꼼꼼히 봐야 해요.</p>
 <ul>
@@ -220,6 +324,8 @@
 <li>사용자가 다른 곳에서 붙여 넣었을 수 있는 파일의 내용을 출력할 때는 제어 문자를 모두 지우고, 원격 URL 속 자격 증명은 가려서 보여 줘요.</li>
 <li>프로토콜 호출에는 시간, 크기, 입력 제한이 있어요. 대화형 <code>run</code>만 의도된 예외이고, 대신 디렉티브 파일 상한으로 묶여 있어요.</li>
 <li>사용자 파일은 가드를 거쳐 읽어요. 일반 파일이고, 사용자 소유이고, 크기 상한 안이어야 해요. 쓰기는 원자적으로 하거나 잠금을 걸어요.</li>
+<li>import와 <code>doctor --fix</code>는 사용자가 이미 가진 것을 덮어쓰지 않아요. 바꾸기 전에 파일을 백업 폴더에 복사하고, 합칠 때는 기존 값이 이기고, 두 번째 실행은 아무것도 바꾸지 않아요.</li>
+<li>비밀 값은 출력하지 않아요. 보고서에는 비밀의 종류와 위치만 나오고, 번들 비밀번호는 <code>MW_BUNDLE_PASSWORD</code>나 터미널로만 받고 인자로는 받지 않아요.</li>
 </ul>
 <h2 id="related-pages"><a class="anchor" href="#related-pages">관련 문서</a></h2>
 <p>패키지별 설명은 <a href="dev-packages.html">패키지 구성</a>에 있어요. 애드온과의 약속은 <a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a>에, 작성자 입장의 설명은 <a href="authoring.html">애드온 만들기</a>에 있어요.</p>
