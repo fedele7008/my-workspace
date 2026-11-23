@@ -226,7 +226,7 @@ Apply these fixes? [y/N] y
 doctor: applied 4 fixes</code></pre>
 <figcaption>The plan comes first, then the question. The report runs again afterwards.</figcaption>
 </figure>
-<p>Before an rc file changes, it is copied into a , and doctor says <code>doctor: backup in</code> followed by the folder. Shells that are already open need a new shell to pick up the refreshed setup.</p>
+<p>Before an rc file changes, it is copied into a <a href="glossary.html#backup-folder">backup folder</a>, and doctor says <code>doctor: backup in</code> followed by the folder. Shells that are already open need a new shell to pick up the refreshed setup.</p>
 <p>With no terminal and no <code>--yes</code>, the exit code is 75 and nothing changes.</p>
 <p>Add-on problems are never repaired. Doctor only shows their fix commands. The data of your add-ons, such as your repo list, is never touched.</p>
 <h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">What doctor cannot see</a></h3>

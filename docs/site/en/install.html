@@ -98,7 +98,24 @@ addons:
     enabled: true</code></pre>
 <p>The repo add-on then defines two functions, <code>repo</code> and <code>rj</code>. You can rename them in the same file, together with the entry function <code>mw</code>. See <a href="configuration.html">Configuration</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">Add one line to your rc file</a></h2>
-<p>This line connects my-workspace to your shell. Put it at the end of the <a href="glossary.html#rc-file">rc file</a> of the shell you use, after anything that sets up your <code>PATH</code>.</p>
+<p>This line connects my-workspace to your shell. The easiest way is to let my-workspace add it for you. Run the command for your shell. It shows the change and asks before it writes anything.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace hook install bash
+<span class="e">--- ~/.bashrc</span>
+<span class="e">+ </span>
+<span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">+ eval "$(my-workspace init bash)"</span>
+<span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
+Apply these changes? [y/N] y
+<span class="e">hook: installed in /home/alice/.bashrc</span>
+<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
+<figcaption>The change is shown first. When the file already exists, the old one is copied into a backup folder.</figcaption>
+</figure>
+<p>The command adds a small <a href="glossary.html#marker-block">marker block</a> at the end of your <a href="glossary.html#rc-file">rc file</a>, so it comes after anything that sets up your <code>PATH</code>. Leave the shell out and it uses the one in <code>$SHELL</code>. You can name several shells, as in <code>my-workspace hook install bash zsh</code>.</p>
+<p>Answer <code>y</code> to apply the change, or add <code>--yes</code> to skip the question. With no terminal and no <code>--yes</code>, nothing changes and the exit code is 75. Before it edits an existing file, the command copies it into a <a href="glossary.html#backup-folder">backup folder</a>.</p>
+<p>Running it again changes nothing. It also recognises a line you wrote yourself and says <code>already hooked by line 2 of ~/.bashrc (not managed by hook install)</code>.</p>
+<p>If you prefer to write the line by hand, put it at the end of the rc file of the shell you use, after anything that sets up your <code>PATH</code>.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -155,7 +172,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <p>A new computer should not mean setting everything up again by hand. Two commands do the move. <code>my-workspace export</code> on the old machine writes one file, and <code>my-workspace import</code> on the new machine reads it.</p>
 <pre><code>my-workspace export alice.mwbundle
 my-workspace import alice.mwbundle</code></pre>
-<p>That file is a : one encrypted file with your settings and your repo list. The steps below explain what is inside, how the password works and what each command prints.</p>
+<p>That file is a <a href="glossary.html#bundle">bundle</a>: one encrypted file with your settings and your repo list. The steps below explain what is inside, how the password works and what each command prints.</p>
 <h3 id="what-travels-in-a-bundle"><a class="anchor" href="#what-travels-in-a-bundle">What travels in a bundle</a></h3>
 <p>A bundle holds your <code>config.yaml</code> and the saved data of every enabled <a href="glossary.html#add-on">add-on</a> that can export. For the repo add-on, that is your list of <a href="glossary.html#profile">profiles</a>.</p>
 <ul>
@@ -193,8 +210,8 @@ my-workspace export alice.mwbundle</code></pre>
 <p>Some copies are not encrypted, so know where they are:</p>
 <ul>
 <li><code>inspect --show-secrets</code> prints credentials on your screen. <code>inspect --extract</code> writes them to files in plain text.</li>
-<li>A  holds plain copies of the files an import changed. They can contain secrets.</li>
-<li> stays in your state directory. It is encrypted, and anyone who knows the bundle password can open it.</li>
+<li>A <a href="glossary.html#backup-folder">backup folder</a> holds plain copies of the files an import changed. They can contain secrets.</li>
+<li><a href="glossary.html#pending-add-on-data">Pending add-on data</a> stays in your state directory. It is encrypted, and anyone who knows the bundle password can open it.</li>
 </ul>
 <p>All of these sit under your own state directory, which only you can read. Delete what you no longer need.</p>
 <h3 id="look-inside-a-bundle"><a class="anchor" href="#look-inside-a-bundle">Look inside a bundle</a></h3>
@@ -320,7 +337,7 @@ Bundle password:
 </figure>
 <p>Run import again with <code>--yes</code>, or on a terminal, to finish the job. Without a password and without a terminal, the command stops with exit code 75.</p>
 <h3 id="add-ons-that-are-not-installed-yet"><a class="anchor" href="#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a></h3>
-<p>Sometimes the bundle holds data for an add-on this machine cannot use yet. It may not be installed, or be switched off in <code>config.yaml</code>, or have no import step, one of its . Import does not lose that data.</p>
+<p>Sometimes the bundle holds data for an add-on this machine cannot use yet. It may not be installed, or be switched off in <code>config.yaml</code>, or have no import step, one of its <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a>. Import does not lose that data.</p>
 <p>It keeps the data as pending add-on data in your state directory, encrypted, and tells you what to do.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --no-clone
@@ -380,7 +397,8 @@ Bundle password:
 </table>
 </div>
 <h2 id="uninstall"><a class="anchor" href="#uninstall">Uninstall</a></h2>
-<p>Remove the rc line and delete the programs. If you also want your settings gone, delete the config, state and cache directories. By default the last two are <code>~/.local/state/my-workspace</code> and <code>~/.cache/my-workspace</code>.</p>
+<p>If you added the rc line with <code>my-workspace hook install</code>, remove it with <code>my-workspace hook remove bash</code>, or name zsh or fish instead. The command shows the change and asks first. A line you wrote by hand is left alone, so delete that one yourself. Then delete the programs.</p>
+<p>If you also want your settings gone, delete the config, state and cache directories. By default the last two are <code>~/.local/state/my-workspace</code> and <code>~/.cache/my-workspace</code>.</p>
 <p>The config directory also holds your repo list, <code>repo.yaml</code>, so copy it first if you may want it back. Your checkouts stay where they are: the repo add-on never deletes them.</p>
 </main>
 <footer class="site-footer">

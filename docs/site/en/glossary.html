@@ -86,6 +86,14 @@
 <dd>Finding a name from a few of its letters, typed in order, even when you skip the rest. For example, the text <code>prd</code> finds <code>prod-7.2</code>. See <a href="addon-repo.html#how-a-target-is-resolved">Repo add-on</a>.</dd>
 <dt id="work-root">Work root</dt>
 <dd>The directory where <code>repo clone</code> puts new checkouts and where <code>repo scan</code> looks for them. It is the <code>work_root</code> setting, and it is <code>~/work</code> unless you change it. See <a href="addon-repo.html#settings">Repo add-on</a>.</dd>
+<dt id="bundle">Bundle</dt>
+<dd>One encrypted file, ending in <code>.mwbundle</code>, that holds your settings and the saved data of your add-ons. <code>my-workspace export</code> writes it, and <code>my-workspace import</code> reads it on another machine. Only the password opens it. See <a href="install.html#move-to-a-new-machine">Install and shell setup</a>.</dd>
+<dt id="backup-folder">Backup folder</dt>
+<dd>A folder where my-workspace copies a file before it changes it, so you can get the old version back. It sits in your state directory under <code>backups</code>, in a subfolder named after the time. Nothing deletes it for you. See <a href="install.html#when-something-is-already-there">Install and shell setup</a>.</dd>
+<dt id="marker-block">Marker block</dt>
+<dd>The few lines that <code>my-workspace hook install</code> puts in your rc file, between a line that starts with <code># &gt;&gt;&gt; my-workspace</code> and one that starts with <code># &lt;&lt;&lt; my-workspace</code>. The markers let the command find, refresh and remove exactly those lines. Edits inside the block are replaced. See <a href="install.html#add-one-line-to-your-rc-file">Install and shell setup</a>.</dd>
+<dt id="pending-add-on-data">Pending add-on data</dt>
+<dd>The part of a bundle that belongs to an add-on that could not take it yet, because it was not installed, not enabled or had no import step. Import keeps it, encrypted, in your state directory. <code>my-workspace import --resume</code> applies it later. See <a href="install.html#add-ons-that-are-not-installed-yet">Install and shell setup</a>.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
 <p>You meet these words when you read a warning, fix a problem or write your own add-on.</p>
@@ -106,6 +114,8 @@
 <dd>The number a command returns when it finishes. 0 means success, and any other number says what went wrong. For example, <code>rj</code> exits with 75 when it needs the picker and there is no terminal. See <a href="authoring.html#output-exit-codes-and-timeouts">Add-on authoring</a>.</dd>
 <dt id="stdout-and-stderr">stdout and stderr</dt>
 <dd>The two output streams every program has. stdout carries data that other programs read, and stderr carries messages for people. my-workspace sends its warnings and messages to stderr. See <a href="dev-architecture.html#shell-start">Architecture</a>.</dd>
+<dt id="lifecycle-verbs">Lifecycle verbs</dt>
+<dd>The three requests the core can send an add-on besides running its commands: <code>__export</code>, <code>__import</code> and <code>__doctor</code>. They ask it to hand over its data, take data in, or check itself. An add-on without a verb is skipped for that job. See <a href="authoring.html">Add-on authoring</a>.</dd>
 </dl>
 </main>
 <footer class="site-footer">

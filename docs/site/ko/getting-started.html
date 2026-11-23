@@ -97,7 +97,22 @@ my-workspace-repo</code></pre>
     enabled: true</code></pre>
 <p>이제 repo 애드온이 명령 두 개를 만들어 줘요. 저장소 목록을 관리하는 <code>repo</code>와, 이동만 하는 <code>rj</code>예요. 두 이름 모두 나중에 <a href="configuration.html#function-names">설정</a>에서 바꿀 수 있어요.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. rc 파일에 한 줄 추가하기</a></h2>
-<p>my-workspace와 셸을 이어 주는 줄이에요. 쓰는 셸의 rc 파일 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 넣으세요.</p>
+<p>my-workspace와 셸을 이어 주는 줄이에요. 가장 쉬운 방법은 my-workspace가 직접 넣게 하는 거예요. 쓰는 셸에 맞는 명령을 실행하세요. 바뀌는 내용을 먼저 보여 주고, 파일에 쓰기 전에 물어봐요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace hook install bash
+<span class="e">--- ~/.bashrc</span>
+<span class="e">+ </span>
+<span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">+ eval "$(my-workspace init bash)"</span>
+<span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
+Apply these changes? [y/N] y
+<span class="e">hook: installed in /home/alice/.bashrc</span>
+<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
+<figcaption>바뀌는 내용을 먼저 보여 줘요. 파일이 이미 있으면 원래 파일을 백업 폴더에 복사해 둬요.</figcaption>
+</figure>
+<p>이 명령은 쓰는 셸의 rc 파일 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 작은 <a href="glossary.html#marker-block">마커 블록(marker block)</a>을 넣어요. <code>y</code>로 답하면 적용되고, 질문을 건너뛰려면 <code>--yes</code>를 붙여요. 다시 실행해도 아무것도 바뀌지 않아요.</p>
+<p>줄을 직접 입력하고 싶다면 아래 표의 줄을 쓰세요. 나중에 <code>my-workspace hook install</code>이 그 줄을 알아보고 그대로 둬요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -193,6 +208,8 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <li><a href="addon-repo.html#the-picker">피커</a>: 쓰는 키와 목록을 거르는 방식</li>
 <li><a href="configuration.html#function-names">함수 이름</a>: <code>rj</code> 대신 <code>j</code>나 원하는 이름 쓰기</li>
 <li><a href="addon-repo.html">repo 애드온</a>: 수정, 삭제, 스캔과 여러 가지 이동 방법</li>
+<li><a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>: 설정을 내보내서 다른 컴퓨터로 가져오기</li>
+<li><a href="troubleshooting.html#check-your-setup">설정 점검하기</a>: <code>my-workspace doctor</code>로 문제를 찾고 해결 방법 보기</li>
 <li><a href="troubleshooting.html">문제 해결</a>: 셸이 시작할 때 나오는 경고의 의미</li>
 <li><a href="glossary.html">용어집</a>: 이 페이지에 나온 용어의 쉬운 설명</li>
 </ul>

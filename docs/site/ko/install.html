@@ -98,7 +98,24 @@ addons:
     enabled: true</code></pre>
 <p>그러면 repo 애드온이 <code>repo</code>와 <code>rj</code> 함수 두 개를 정의해요. 이 두 함수와 진입 함수 <code>mw</code>의 이름은 같은 파일에서 바꿀 수 있어요. <a href="configuration.html">설정</a>을 보세요.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">rc 파일에 한 줄 추가하기</a></h2>
-<p>my-workspace와 셸을 이어 주는 줄이에요. 쓰는 셸의 <a href="glossary.html#rc-file">rc 파일</a> 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 넣으세요.</p>
+<p>my-workspace와 셸을 이어 주는 줄이에요. 가장 쉬운 방법은 my-workspace가 직접 넣게 하는 거예요. 쓰는 셸에 맞는 명령을 실행하세요. 바뀌는 내용을 먼저 보여 주고, 파일에 쓰기 전에 물어봐요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace hook install bash
+<span class="e">--- ~/.bashrc</span>
+<span class="e">+ </span>
+<span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">+ eval "$(my-workspace init bash)"</span>
+<span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
+Apply these changes? [y/N] y
+<span class="e">hook: installed in /home/alice/.bashrc</span>
+<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
+<figcaption>바뀌는 내용을 먼저 보여 줘요. 파일이 이미 있으면 원래 파일을 백업 폴더에 복사해 둬요.</figcaption>
+</figure>
+<p>이 명령은 쓰는 셸의 <a href="glossary.html#rc-file">rc 파일</a> 맨 끝에 작은 <a href="glossary.html#marker-block">마커 블록(marker block)</a>을 넣어요. 그래서 <code>PATH</code>를 설정하는 내용보다 뒤에 놓여요. 셸을 생략하면 <code>$SHELL</code>의 셸을 써요. <code>my-workspace hook install bash zsh</code>처럼 셸을 여러 개 적을 수도 있어요.</p>
+<p><code>y</code>로 답하면 적용돼요. 질문을 건너뛰려면 <code>--yes</code>를 붙이세요. 터미널도 없고 <code>--yes</code>도 없으면 아무것도 바뀌지 않고 종료 코드는 75예요. 파일이 이미 있으면 고치기 전에 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에 복사해 둬요.</p>
+<p>다시 실행해도 아무것도 바뀌지 않아요. 직접 쓴 줄도 알아봐서 <code>already hooked by line 2 of ~/.bashrc (not managed by hook install)</code>이라고 알려 줘요.</p>
+<p>줄을 직접 쓰고 싶다면 쓰는 셸의 rc 파일 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 넣으세요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -155,7 +172,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <p>컴퓨터를 바꿀 때 모든 설정을 손으로 다시 할 필요는 없어요. 명령 두 개면 옮길 수 있어요. 예전 컴퓨터에서 <code>my-workspace export</code>로 파일 하나를 만들고, 새 컴퓨터에서 <code>my-workspace import</code>로 그 파일을 읽어요.</p>
 <pre><code>my-workspace export alice.mwbundle
 my-workspace import alice.mwbundle</code></pre>
-<p>이 파일이 이에요. 설정과 저장소 목록이 들어 있는 암호화된 파일 하나예요. 아래에서 안에 무엇이 들어 있는지, 비밀번호는 어떻게 쓰는지, 각 명령이 무엇을 출력하는지 차례로 설명해요.</p>
+<p>이 파일이 <a href="glossary.html#bundle">번들(bundle)</a>이에요. 설정과 저장소 목록이 들어 있는 암호화된 파일 하나예요. 아래에서 안에 무엇이 들어 있는지, 비밀번호는 어떻게 쓰는지, 각 명령이 무엇을 출력하는지 차례로 설명해요.</p>
 <h3 id="what-travels-in-a-bundle"><a class="anchor" href="#what-travels-in-a-bundle">번들에 들어가는 것</a></h3>
 <p>번들에는 <code>config.yaml</code>과, 내보낼 수 있는 모든 켜진 <a href="glossary.html#add-on">애드온(add-on)</a>의 저장 데이터가 들어가요. repo 애드온이라면 <a href="glossary.html#profile">프로필(profile)</a> 목록이 그 데이터예요.</p>
 <ul>
@@ -193,8 +210,8 @@ my-workspace export alice.mwbundle</code></pre>
 <p>암호화되지 않은 사본도 있으니 어디에 있는지 알아 두세요.</p>
 <ul>
 <li><code>inspect --show-secrets</code>는 자격 증명을 화면에 출력해요. <code>inspect --extract</code>는 자격 증명을 일반 텍스트 파일로 써요.</li>
-<li>에는 가져오기가 바꾼 파일의 원본이 그대로 들어 있어요. 비밀 정보가 있을 수 있어요.</li>
-<li>는 상태 디렉터리에 남아요. 암호화되어 있지만, 번들 비밀번호를 아는 사람은 열 수 있어요.</li>
+<li><a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에는 가져오기가 바꾼 파일의 원본이 그대로 들어 있어요. 비밀 정보가 있을 수 있어요.</li>
+<li><a href="glossary.html#pending-add-on-data">보류 중인 애드온 데이터(pending add-on data)</a>는 상태 디렉터리에 남아요. 암호화되어 있지만, 번들 비밀번호를 아는 사람은 열 수 있어요.</li>
 </ul>
 <p>이 파일들은 모두 나만 읽을 수 있는 상태 디렉터리 안에 있어요. 더 필요 없으면 지우세요.</p>
 <h3 id="look-inside-a-bundle"><a class="anchor" href="#look-inside-a-bundle">번들 안 살펴보기</a></h3>
@@ -320,7 +337,7 @@ Bundle password:
 </figure>
 <p>나머지 일을 마치려면 <code>--yes</code>를 붙여 다시 실행하거나 터미널에서 실행하세요. 비밀번호도 없고 터미널도 없으면 종료 코드 75로 멈춰요.</p>
 <h3 id="add-ons-that-are-not-installed-yet"><a class="anchor" href="#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a></h3>
-<p>번들에 이 컴퓨터가 아직 쓸 수 없는 애드온의 데이터가 있을 때가 있어요. 설치되지 않았거나, <code>config.yaml</code>에서 꺼져 있거나,  중 하나인 가져오기 단계가 없는 경우예요. 그래도 데이터는 잃지 않아요.</p>
+<p>번들에 이 컴퓨터가 아직 쓸 수 없는 애드온의 데이터가 있을 때가 있어요. 설치되지 않았거나, <code>config.yaml</code>에서 꺼져 있거나, <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a> 중 하나인 가져오기 단계가 없는 경우예요. 그래도 데이터는 잃지 않아요.</p>
 <p>가져오기는 그 데이터를 보류 중인 애드온 데이터로 상태 디렉터리에 암호화해서 보관하고, 무엇을 하면 되는지 알려 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --no-clone
@@ -380,7 +397,8 @@ Bundle password:
 </table>
 </div>
 <h2 id="uninstall"><a class="anchor" href="#uninstall">제거하기</a></h2>
-<p>rc 파일의 줄을 지우고 프로그램을 삭제하세요. 설정까지 지우고 싶다면 설정, 상태, 캐시 디렉터리도 삭제하세요. 상태와 캐시 디렉터리의 기본 위치는 <code>~/.local/state/my-workspace</code>와 <code>~/.cache/my-workspace</code>예요.</p>
+<p><code>my-workspace hook install</code>로 rc 줄을 넣었다면 <code>my-workspace hook remove bash</code>로 지우세요. zsh나 fish도 같은 방식이에요. 바뀌는 내용을 보여 주고 먼저 물어봐요. 직접 쓴 줄은 건드리지 않으니 그 줄은 직접 지우세요. 그다음 프로그램을 삭제하세요.</p>
+<p>설정까지 지우고 싶다면 설정, 상태, 캐시 디렉터리도 삭제하세요. 상태와 캐시 디렉터리의 기본 위치는 <code>~/.local/state/my-workspace</code>와 <code>~/.cache/my-workspace</code>예요.</p>
 <p>설정 디렉터리에는 저장소 목록인 <code>repo.yaml</code>도 들어 있어요. 나중에 다시 쓸 수도 있다면 먼저 복사해 두세요. 체크아웃은 그대로 남아요. repo 애드온은 체크아웃을 절대 지우지 않아요.</p>
 </main>
 <footer class="site-footer">

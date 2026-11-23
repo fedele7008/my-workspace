@@ -97,7 +97,22 @@ my-workspace-repo</code></pre>
     enabled: true</code></pre>
 <p>Now the repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. You can rename both later in <a href="configuration.html#function-names">Configuration</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. Add one line to your rc file</a></h2>
-<p>This line is what connects my-workspace to your shell. Put it at the end of the rc file of the shell you use, after anything that sets up your <code>PATH</code>.</p>
+<p>This line is what connects my-workspace to your shell. The easiest way is to let my-workspace add it for you. Run the command for your shell. It shows the change and asks before it writes anything.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace hook install bash
+<span class="e">--- ~/.bashrc</span>
+<span class="e">+ </span>
+<span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">+ eval "$(my-workspace init bash)"</span>
+<span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
+Apply these changes? [y/N] y
+<span class="e">hook: installed in /home/alice/.bashrc</span>
+<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
+<figcaption>The change is shown first. When the file already exists, the old one is copied into a backup folder.</figcaption>
+</figure>
+<p>The command adds a small <a href="glossary.html#marker-block">marker block</a> at the end of your rc file, after anything that sets up your <code>PATH</code>. Answer <code>y</code> to apply it, or add <code>--yes</code> to skip the question. Running it again changes nothing.</p>
+<p>If you prefer to type the line yourself, use the one in this table. Later, <code>my-workspace hook install</code> recognises it and leaves it alone.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -193,6 +208,8 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <li><a href="addon-repo.html#the-picker">The picker</a>: its keys and how it filters.</li>
 <li><a href="configuration.html#function-names">Function names</a>: use <code>j</code> instead of <code>rj</code>, or any name you like.</li>
 <li><a href="addon-repo.html">Repo add-on</a>: edit, remove and scan, and every way to jump.</li>
+<li><a href="install.html#move-to-a-new-machine">Move to a new machine</a>: export your settings and import them on another computer.</li>
+<li><a href="troubleshooting.html#check-your-setup">Check your setup</a>: let <code>my-workspace doctor</code> find problems and print the fix.</li>
 <li><a href="troubleshooting.html">Troubleshooting</a>: what a warning at shell start means.</li>
 <li><a href="glossary.html">Glossary</a>: plain definitions of the terms on this page.</li>
 </ul>
