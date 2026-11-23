@@ -3,6 +3,7 @@ package repoaddon
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -95,5 +96,89 @@ func TestCloneGitKilledBySignal(t *testing.T) {
 				t.Errorf("repo.yaml registers the abandoned clone:\n%s", data)
 			}
 		})
+	}
+}
+
+// TestCloneTargets (D-05): the candidate folders, in order and de-duplicated.
+func TestCloneTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name                                  string
+		tmpl, project, version, ref, aliasDir string
+		want                                  []string
+		wantErr                               bool
+	}{
+		{"version then ref", "{project}-{version}", "proj", "1.0.0", "1.0.0-temp", "", []string{"proj-1.0.0", "proj-1.0.0-temp"}, false},
+		{"de-duplicated", "{project}-{version}", "proj", "", "main", "", []string{"proj-main"}, false},
+		{"alias folder first", "{project}-{version}", "proj", "1.0.0", "1.0.0-temp", "proj-second", []string{"proj-second", "proj-1.0.0", "proj-1.0.0-temp"}, false},
+		{"template error", "{project}/{version}", "proj", "1.0.0", "main", "", nil, true},
+		{"hidden template", ".{project}", "proj", "1.0.0", "main", "", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := cloneTargets(tc.tmpl, tc.project, tc.version, tc.ref, tc.aliasDir)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDuplicateOf (D-06 with D-16): the same remote is the same after
+// NormalizeRemote, and the ref must match too.
+func TestDuplicateOf(t *testing.T) {
+	ps := []Profile{
+		{Alias: "none", Dir: "local", Ref: "1.0.0"},
+		{Alias: "first", Dir: "proj-1.0.0", Remote: "/srv/proj.git", Ref: "1.0.0"},
+		{Alias: "ssh", Dir: "x", Remote: "git@h:proj.git", Ref: "main"},
+	}
+	for _, tc := range []struct {
+		name, url, ref string
+		want           string
+	}{
+		{"same", "/srv/proj.git", "1.0.0", "first"},
+		{"trailing slash", "/srv/proj.git/", "1.0.0", "first"},
+		{"no .git", "/srv/proj", "1.0.0", "first"},
+		{"other ref", "/srv/proj.git", "1.0.0-temp", ""},
+		{"https vs ssh", "https://h/proj.git", "main", ""},
+		{"ssh same", "git@h:proj", "main", "ssh"},
+		{"empty remote never matches", "", "1.0.0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, ok := duplicateOf(ps, tc.url, tc.ref)
+			if ok != (tc.want != "") || p.Alias != tc.want {
+				t.Errorf("duplicateOf(%q, %q) = %q, %v; want %q", tc.url, tc.ref, p.Alias, ok, tc.want)
+			}
+		})
+	}
+}
+
+// TestAliasSuggestion: the prefilled alias is the first free <name>-N from 2.
+func TestAliasSuggestion(t *testing.T) {
+	ps := []Profile{
+		{Dir: "proj-1.0.0"},
+		{Alias: "proj-1.0.0-2", Dir: "other"},
+	}
+	if got := suggestAlias(ps, "proj-1.0.0"); got != "proj-1.0.0-3" {
+		t.Errorf("suggestAlias = %q, want proj-1.0.0-3", got)
+	}
+	if got := suggestAlias(nil, "a"); got != "a-2" {
+		t.Errorf("suggestAlias(nil) = %q, want a-2", got)
+	}
+}
+
+// TestAliasDir: a duplicate's folder is {project}-{alias}, or the alias itself
+// when it already starts with {project}-.
+func TestAliasDir(t *testing.T) {
+	for _, tc := range []struct{ project, alias, want string }{
+		{"proj", "second", "proj-second"},
+		{"proj", "proj-1.0.0-2", "proj-1.0.0-2"},
+		{"proj", "projx", "proj-projx"},
+		{"proj", "", ""},
+	} {
+		if got := aliasDir(tc.project, tc.alias); got != tc.want {
+			t.Errorf("aliasDir(%q, %q) = %q, want %q", tc.project, tc.alias, got, tc.want)
+		}
 	}
 }
