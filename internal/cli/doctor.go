@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -40,3 +41,6 @@ func newDoctorCmd() *cobra.Command {
 		},
 	}
 }
+
+// useColor is not implemented yet (RED stub).
+func useColor(w io.Writer, environ []string) bool { return false }

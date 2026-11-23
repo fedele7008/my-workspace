@@ -73,3 +73,6 @@ func RenderText(w io.Writer, cs []Check, color bool) {
 	}
 	fmt.Fprintf(w, "%d ok, %d %s, %d %s\n", ok, warn, plural(warn, "warning", "warnings"), errs, plural(errs, "error", "errors"))
 }
+
+// RenderJSON is not implemented yet (RED stub).
+func RenderJSON(w io.Writer, cs []Check) error { return fmt.Errorf("not implemented") }
