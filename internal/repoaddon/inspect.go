@@ -32,12 +32,18 @@ type gitResult struct {
 	stderr string // first line of git's stderr
 }
 
-// runGit runs `git -C dir args...` with stdin closed, no terminal prompt and a
-// timeout. It returns an error only when git could not run or timed out; a
+// runGit runs `git -C dir args...` with stdin closed, no terminal prompt and the
+// gitTimeout. It returns an error only when git could not run or timed out; a
 // non-zero exit is reported in the result.
 func runGit(dir string, args ...string) (gitResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
+	return runGitCtx(ctx, dir, args...)
+}
+
+// runGitCtx is runGit under a context of the caller's choosing: doctor gives each
+// call its own short limit inside one overall deadline.
+func runGitCtx(ctx context.Context, dir string, args ...string) (gitResult, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdin = nil
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
@@ -45,7 +51,7 @@ func runGit(dir string, args ...string) (gitResult, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return gitResult{}, fmt.Errorf("git %s timed out after %s", args[0], gitTimeout)
+		return gitResult{}, fmt.Errorf("git %s timed out", args[0])
 	}
 	res := gitResult{out: strings.TrimRight(stdout.String(), "\r\n")}
 	res.stderr, _, _ = strings.Cut(strings.TrimSpace(stderr.String()), "\n")

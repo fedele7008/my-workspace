@@ -1,6 +1,7 @@
 package repoaddon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -52,8 +53,14 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		add("warn", w, "edit "+store.Path)
 	}
 
+	// Local drift needs a checkout: only profiles whose directory is present and
+	// holds a .git (a worktree's .git is a file) are looked at (FB-15). The
+	// facts are addressable by profile position, so a later check that visits
+	// every profile (doctor --online) can use the same loop.
+	facts := gatherAll(profiles, home)
+
 	problems := 0
-	for _, p := range profiles {
+	for i, p := range profiles {
 		name := p.Name()
 		if Missing(p, home) {
 			problems++
@@ -63,6 +70,14 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 			problems++
 			add("warn", fmt.Sprintf("%s: the remote contains a password (%s)", name, RedactURL(p.Remote)),
 				fmt.Sprintf("repo edit %s --remote <an ssh URL>, or use a git credential helper", name))
+		}
+		if facts[i] != nil {
+			for _, c := range driftChecks(p, home, *facts[i]) {
+				if c.Status != "ok" {
+					problems++
+				}
+				add(c.Status, c.Message, c.Fix)
+			}
 		}
 	}
 	switch {
@@ -76,6 +91,27 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		add("warn", "recent.json: "+err.Error(), fmt.Sprintf("remove %s; it only holds the jump order", recentPath(ctx.StateDir)))
 	}
 	return out, nil
+}
+
+// gatherAll gathers the git facts of every profile that has a checkout with a
+// .git, in profile order; the other positions stay nil. All of it runs under one
+// deadline of doctorDeadline.
+func gatherAll(profiles []Profile, home string) []*gitFacts {
+	facts := make([]*gitFacts, len(profiles))
+	ctx, cancel := context.WithTimeout(context.Background(), doctorDeadline)
+	defer cancel()
+	for i, p := range profiles {
+		dir := p.Path(home)
+		if Missing(p, home) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			continue
+		}
+		f := factsFn(ctx, dir, p)
+		facts[i] = &f
+	}
+	return facts
 }
 
 // missingFix is the command that brings a missing checkout back, with the way to

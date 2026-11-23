@@ -151,3 +151,20 @@ func RedactURL(remote string) string {
 	}
 	return remote[:i] + user + ":***" + remote[i+len(ui):]
 }
+
+// NormalizeRemote is the form of a remote URL that decides whether two remotes
+// are "the same" (D-16): a secret userinfo (a password, or any userinfo on
+// http(s)) is dropped, then a trailing "/", a trailing ".git" and a further
+// trailing "/" are cut. A lone ssh login (`ssh://git@host`, `git@host:team/x`)
+// stays. Scheme and host are untouched, so the https and the ssh form of one
+// repository stay different on purpose. It does not use net/url, for the reason
+// given at HasPassword.
+func NormalizeRemote(remote string) string {
+	if ui, ok := userinfoOf(remote); ok && isSecretUserinfo(remote, ui) {
+		i := strings.Index(remote, "://") + 3
+		remote = remote[:i] + remote[i+len(ui)+1:]
+	}
+	remote = strings.TrimSuffix(remote, "/")
+	remote = strings.TrimSuffix(remote, ".git")
+	return strings.TrimSuffix(remote, "/")
+}

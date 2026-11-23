@@ -1,0 +1,76 @@
+# FB-15 (offline half), D-15..D-19 and FB-01 / D-04 through the shipped binary and
+# a real git: `my-workspace doctor` notices when a checkout no longer matches its
+# profile. Every finding is a `!` warning with a fix (drift alone exits 1, never
+# 3, D-18); a checkout on a local work branch is never drift (D-19).
+#
+# Prohibitions covered here:
+#  - doctor MUST NOT change, fetch, clone or delete anything in a checkout or in
+#    repo.yaml: after each run repo.yaml is byte-identical to the archive copy and
+#    the checkout still has its local branches (D-18, Phase 3 D-22).
+#  - doctor MUST NOT run git commands that read the index or start hooks inside a
+#    checkout: the offline checks are config, symbolic-ref and for-each-ref only
+#    (T-03.1-14); the unit tests grep drift.go for the three verbs.
+#
+# The offline checks never touch the network, so a profile can name a fixed URL
+# while the checkout's origin points at the local bare fixture remote or at
+# another URL entirely.
+#
+# The exact exit status is asserted through `sh -c '...; echo rc=$?'`.
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+# Make every section other than repo clean, so the exit status is the repo
+# section's alone: all three shells hooked, a login profile that reads ~/.bashrc,
+# and an init snapshot for each shell.
+exec my-workspace hook install bash --yes
+exec my-workspace hook install zsh --yes
+exec my-workspace hook install fish --yes
+cp cfg/bash_profile home/.bash_profile
+exec my-workspace init bash
+exec my-workspace init zsh
+exec my-workspace init fish
+
+# Tracer: a branch profile whose checkout matches it is fine ...
+mkremote remotes/prod.git
+exec git clone -q $WORK/remotes/prod.git home/work/p72
+exec git -C home/work/p72 checkout -q release/7.2
+exec git -C home/work/p72 remote set-url origin git@example.com:team/prod.git
+exec git -C home/work/p72 update-ref refs/remotes/origin/release/7.2 refs/heads/release/7.2
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+grep '✓ 1 profiles, all directories present' out.txt
+! grep 'p72:' out.txt
+
+# ... and when its remote-tracking ref disappears (deleted or renamed upstream) the
+# profile is reported with the command that fixes it and the way to ask the remote.
+exec git -C home/work/p72 update-ref -d refs/remotes/origin/release/7.2
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! p72: release/7\.2 is not on origin' out.txt
+grep 'fix: repo edit p72 --ref <branch or tag> \(ask the remote with: my-workspace doctor --online\)' out.txt
+! grep '✗' out.txt
+# Nothing was rewritten: repo.yaml is untouched and the local branch is still there.
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+exec git -C home/work/p72 rev-parse --verify -q refs/heads/release/7.2
+
+-- cfg/bash_profile --
+[ -f ~/.bashrc ] && . ~/.bashrc
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: p72
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+    ref_type: branch
