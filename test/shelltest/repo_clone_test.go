@@ -36,10 +36,23 @@ func TestLaneGit(t *testing.T) {
 		t.Fatalf("lane git is %s.%s, want >= 2.25", m[1], m[2])
 	}
 	t.Logf("lane %s: %s", Lane(), strings.TrimSpace(string(out)))
+
+	// `repo clone` with no ref reads the remote's default branch from
+	// `git ls-remote --symref` (D-08): every lane's git must print the HEAD symref.
+	remote := makeRemote(t, h)
+	ls := exec.Command("git", "ls-remote", "--symref", "--", remote)
+	ls.Env = h.Env()
+	lsOut, err := ls.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git ls-remote --symref: %v\n%s", err, lsOut)
+	}
+	if !strings.Contains(string(lsOut), "ref: refs/heads/main\tHEAD\n") {
+		t.Fatalf("git ls-remote --symref lacks the HEAD symref line:\n%s", lsOut)
+	}
 }
 
 // TestRepoClone (SC1, REPO-02): in a live shell `repo clone ~/remotes/prod.git
-// release/7.10` makes a single-branch clone in ~/work/prod-7.10, registers it
+// release/7.10` makes a full-branch clone in ~/work/prod-7.10, registers it
 // and cds the shell into it.
 func TestRepoClone(t *testing.T) {
 	for _, sh := range []Shell{Bash, Zsh, Fish} {
@@ -167,5 +180,73 @@ func TestRepoCloneInterrupted(t *testing.T) {
 	}
 	if pids := sleepersOwnedByUs(t, "31"); len(pids) != 0 {
 		t.Errorf("stray sleepers left behind: %v", pids)
+	}
+}
+
+// TestRepoClonePicker (FB-07, D-08, D-09): `repo clone <url>` with no ref, in a
+// live shell, opens the core picker over the remote's branches and tags with the
+// default branch on the first row. Enter on the empty query takes it, typing
+// narrows to another ref, and Esc cancels with exit 130 and nothing cloned.
+func TestRepoClonePicker(t *testing.T) {
+	for _, sh := range pickerShells {
+		t.Run(string(sh), func(t *testing.T) {
+			t.Run("default", func(t *testing.T) {
+				RequireContainer(t)
+				h := NewHome(t)
+				makeRemote(t, h)
+				enableRepo(h)
+				s := Start(t, h, sh, Interactive, StartOpts{})
+
+				r := s.RunKeys("repo clone ~/remotes/prod.git", Key{WaitFor: "(default)", Send: "\r"})
+				if r.RC != 0 {
+					t.Fatalf("repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if want := h.Path("work/prod-main"); r.PWD != want {
+					t.Fatalf("PWD = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+				}
+				yaml := readFile(t, h.Path(".config/my-workspace/repo.yaml"))
+				for _, w := range []string{"ref: main", "ref_type: branch"} {
+					if !strings.Contains(yaml, w) {
+						t.Errorf("repo.yaml lacks %q:\n%s", w, yaml)
+					}
+				}
+			})
+			t.Run("typed", func(t *testing.T) {
+				RequireContainer(t)
+				h := NewHome(t)
+				makeRemote(t, h)
+				enableRepo(h)
+				s := Start(t, h, sh, Interactive, StartOpts{})
+
+				r := s.RunKeys("repo clone ~/remotes/prod.git", Key{WaitFor: "(default)", Send: "7.10\r"})
+				if r.RC != 0 {
+					t.Fatalf("repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if want := h.Path("work/prod-7.10"); r.PWD != want {
+					t.Fatalf("PWD = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+				}
+				if yaml := readFile(t, h.Path(".config/my-workspace/repo.yaml")); !strings.Contains(yaml, "ref: release/7.10") {
+					t.Errorf("repo.yaml lacks ref: release/7.10:\n%s", yaml)
+				}
+			})
+			t.Run("cancel", func(t *testing.T) {
+				RequireContainer(t)
+				h := NewHome(t)
+				makeRemote(t, h)
+				enableRepo(h)
+				s := Start(t, h, sh, Interactive, StartOpts{})
+
+				r := s.RunKeys("repo clone ~/remotes/prod.git", Key{WaitFor: "(default)", Send: "\x1b"})
+				if r.RC != 130 {
+					t.Fatalf("repo clone rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if _, err := os.Stat(h.Path("work/prod-main")); err == nil {
+					t.Errorf("work/prod-main exists after a cancelled picker")
+				}
+				if data, err := os.ReadFile(h.Path(".config/my-workspace/repo.yaml")); err == nil && strings.Contains(string(data), "prod-main") {
+					t.Errorf("repo.yaml registers the cancelled clone:\n%s", data)
+				}
+			})
+		})
 	}
 }
