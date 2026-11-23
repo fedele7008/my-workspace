@@ -191,7 +191,7 @@
 <li><strong><code>internal/fsutil</code></strong> offers atomic writes, reads that trust only your own regular files, and the locked read-modify-write <code>UpdateFile</code>.</li>
 <li><strong><code>internal/yamlio</code></strong> is the only non-test package that imports the YAML library, and it can edit YAML without losing comments.</li>
 <li><strong><code>internal/matcher</code></strong> holds the <a href="glossary.html#fuzzy-match">fuzzy matching</a> shared by the repo add-on's jump and the picker. <code>Sanitize</code> strips control and bidirectional characters.</li>
-<li><strong><code>internal/picker</code></strong> is the core's <a href="glossary.html#picker">picker</a>, built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on <code>/dev/tty</code>.</li>
+<li><strong><code>internal/picker</code></strong> is the core's <a href="glossary.html#picker">picker</a>, built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on <code>/dev/tty</code>. Three small files handle an Enter typed before the picker appeared. <code>typeahead.go</code> holds <code>pendingReader</code>, which turns that queued Enter into a selection on every system. <code>typeahead_linux.go</code> switches the terminal to raw mode itself and counts the bytes already queued with <code>TIOCINQ</code>. <code>typeahead_other.go</code> is the stub for other systems, which counts none.</li>
 </ul>
 <h2 id="moving-and-checking-a-workspace"><a class="anchor" href="#moving-and-checking-a-workspace">Moving and checking a workspace</a></h2>
 <p>These packages carry a workspace to another machine and check that the setup is healthy. <a href="dev-architecture.html#exporting-a-workspace">Architecture</a> follows the flows step by step. This table tells you where each part lives.</p>
@@ -276,10 +276,13 @@
 <p>A profile is one saved entry for a repository checkout. The package has one file per subcommand: <code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code> and <code>rm.go</code>. Then:</p>
 <ul>
 <li><code>resolve.go</code> holds the matching rules a jump tries in order.</li>
-<li><code>jump.go</code> holds the jump and the picker flow, and <code>resolvepath.go</code> the <code>repo.resolve</code> answer.</li>
-<li><code>store.go</code> holds the locked, comment-preserving store, <code>settings.go</code> the settings and <code>recent.go</code> the recent-use state.</li>
+<li><code>jump.go</code> holds the jump and the picker flow, and <code>resolvepath.go</code> the <code>repo.resolve</code> answer. A sub-folder that does not exist no longer fails the jump: it stops at the deepest folder that does exist and warns. A jump also prints one <code>→ alias (folder)</code> line unless <code>quiet_jump</code> is set.</li>
+<li><code>clone.go</code> also covers the optional ref (<code>chooseRef</code> opens the core's picker over the remote's branches and tags), the fallback folder when the usual one is taken (<code>cloneTargets</code>) and the alias it asks for when a remote and ref are cloned a second time (<code>duplicateAlias</code>).</li>
+<li><code>store.go</code> holds the locked, comment-preserving store, <code>settings.go</code> the settings (including <code>single_branch</code> and <code>quiet_jump</code>) and <code>recent.go</code> the recent-use state.</li>
 <li><code>infer.go</code> guesses project and version and hides secrets in URLs, and <code>gitx.go</code> makes the git calls.</li>
 <li><code>export.go</code>, <code>import.go</code> and <code>doctor.go</code> answer the three lifecycle verbs. Export writes <code>repo.yaml</code> and the recent history with portable paths and lists the secrets in it. Import merges profiles with <code>Store.Merge</code>, asks which missing repositories to clone again and clones them with the code of <code>repo clone</code>. Doctor only reads and reports missing checkouts.</li>
+<li><code>drift.go</code> is doctor's check for git drift. Three read-only git calls gather the facts of a checkout (<code>gatherFacts</code>), and <code>driftChecks</code> decides from them without running git. With <code>doctor --online</code> it also asks the remote with <code>git ls-remote</code>.</li>
+<li><code>form.go</code> and <code>formflush_linux.go</code> hold the profile form's keys and the flush of an Enter typed before the form appeared.</li>
 </ul>
 <h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">Public surface for add-on authors</a></h2>
 <p>The public surface is the set of packages that add-on authors may import. Treat every exported name here as a promise to existing add-ons.</p>
@@ -307,7 +310,7 @@
 </table>
 </div>
 <p><code>pkg/protocol</code> holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. <code>lifecycle.go</code> has the export, import and doctor types and the limits that fit together. Changes follow the compatibility policy in <a href="dev-addon-protocol.html#compatibility-policy">Add-on protocol and SDK</a>.</p>
-<p><code>pkg/addonsdk</code> reads the environment, appends directives and dispatches <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>, <code>__export</code>, <code>__import</code> and <code>__doctor</code>. It also offers <code>Pick</code>, <code>Query</code> and <code>DecodeSettings</code>. <code>PortablePaths</code> and <code>BackupFile</code> in <code>lifecycle.go</code> help an add-on move its paths and back up its files.</p>
+<p><code>pkg/addonsdk</code> reads the environment, including <code>Context.DoctorOnline</code>, which is true when <code>doctor --online</code> made the call (the core sets <code>protocol.EnvDoctorOnline</code> for it). It appends directives and dispatches <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>, <code>__export</code>, <code>__import</code> and <code>__doctor</code>. It also offers <code>Pick</code>, <code>Query</code> and <code>DecodeSettings</code>. <code>PortablePaths</code> and <code>BackupFile</code> in <code>lifecycle.go</code> help an add-on move its paths and back up its files.</p>
 <h2 id="tests-and-tools"><a class="anchor" href="#tests-and-tools">Tests and tools</a></h2>
 <p>These directories hold the tests that need a real shell, the Docker images they run in, and a developer tool.</p>
 <div class="table-wrap">
@@ -357,6 +360,7 @@
 <ul>
 <li><code>test/shelltest</code> holds the pty-driven shell in each Docker image and every test that needs one. That covers conformance, startup faults, the picker, forms, the txtar scripts, golden init output and the shell-name drift check. It also covers the password prompts, the hook, import with a terminal and moving a workspace between two homes.</li>
 <li><code>test/shelltest/testdata</code> has <code>golden/</code> (rendered init text per shell) and <code>script/</code> (txtar CLI scripts).</li>
+<li><code>test/shelltest/gitfixture.go</code> builds the git remotes the tests clone from. <code>buildRemote</code> makes the shared one, and <code>buildVersionRemote</code> makes a second one with the branches <code>main</code>, <code>1.0.0</code> and <code>1.0.0-temp</code>. The testscript command <code>mkremote2</code> calls it. <a href="dev-testing.html#the-testscript-layer">Testing</a> explains why it is separate.</li>
 <li><code>test/docker</code> builds the binaries in one stage and the <code>latest</code>, <code>min</code> and <code>fish31</code> lane images. A lane is a Docker image with pinned shell versions.</li>
 <li><code>test/sandbox</code> builds the <code>latest</code> and <code>min</code> sandbox images (source only, no <code>.git</code>), and its README walks you through them. See <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">Testing</a>.</li>
 <li><code>bin/mw-fake-argv</code> stands in for external commands and records the arguments it was called with.</li>

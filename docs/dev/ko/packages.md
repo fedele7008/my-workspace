@@ -54,7 +54,7 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 - **`internal/fsutil`**은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 `UpdateFile`을 제공해요.
 - **`internal/yamlio`**는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요.
 - **`internal/matcher`**에는 repo 애드온의 이동과 피커가 함께 쓰는 [퍼지 매칭(fuzzy matching)](../../site/ko/glossary.html#fuzzy-match)이 있어요. `Sanitize`는 제어 문자와 양방향 문자를 없애요.
-- **`internal/picker`**는 Bubble Tea로 만든 코어의 [피커(picker)](../../site/ko/glossary.html#picker)와 일반 텍스트 대체 출력이에요. 피커는 코어만, `/dev/tty`에만 그려요.
+- **`internal/picker`**는 Bubble Tea로 만든 코어의 [피커(picker)](../../site/ko/glossary.html#picker)와 일반 텍스트 대체 출력이에요. 피커는 코어만, `/dev/tty`에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. `typeahead.go`의 `pendingReader`는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. `typeahead_linux.go`는 터미널을 직접 raw 모드로 바꾸고 `TIOCINQ`로 이미 큐에 있는 바이트 수를 세요. `typeahead_other.go`는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요.
 
 ## 워크스페이스 옮기기와 점검하기
 
@@ -91,10 +91,13 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 프로필은 저장소 체크아웃 하나를 저장해 둔 항목이에요. 이 패키지는 하위 명령마다 파일이 하나씩 있어요. `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `rm.go`예요. 그 밖에는 다음과 같아요.
 
 - `resolve.go`에는 이동할 때 차례로 시도하는 매칭 규칙이 있어요.
-- `jump.go`에는 이동과 피커 흐름이, `resolvepath.go`에는 `repo.resolve` 응답이 있어요.
-- `store.go`에는 잠금을 걸고 주석을 보존하는 저장소가, `settings.go`에는 설정이, `recent.go`에는 최근 사용 기록이 있어요.
+- `jump.go`에는 이동과 피커 흐름이, `resolvepath.go`에는 `repo.resolve` 응답이 있어요. 없는 하위 폴더도 이동을 실패시키지 않아요. 실제로 있는 가장 깊은 폴더에서 멈추고 경고해요. 이동할 때는 `quiet_jump`를 켜지 않은 한 `→ alias (folder)` 한 줄도 출력해요.
+- `clone.go`에는 선택 사항인 ref(`chooseRef`가 원격의 브랜치와 태그 위에 코어의 피커를 열어요), 평소 폴더가 이미 있을 때 쓰는 대체 폴더(`cloneTargets`), 같은 원격과 ref를 두 번째로 클론할 때 묻는 별칭(`duplicateAlias`)도 있어요.
+- `store.go`에는 잠금을 걸고 주석을 보존하는 저장소가, `settings.go`에는 설정(`single_branch`와 `quiet_jump` 포함)이, `recent.go`에는 최근 사용 기록이 있어요.
 - `infer.go`는 프로젝트와 버전을 추측하고 URL 속 비밀 정보를 가려요. `gitx.go`는 git을 호출해요.
 - `export.go`, `import.go`, `doctor.go`는 생명주기 동사 세 개에 답해요. export는 `repo.yaml`과 최근 기록을 이동 가능한 경로로 써서 보내고, 그 안의 비밀을 나열해요. import는 프로필을 `Store.Merge`로 합치고, 없는 저장소 가운데 다시 클론할 것을 묻고, `repo clone`의 코드로 클론해요. doctor는 읽기만 하고 없는 체크아웃을 알려 줘요.
+- `drift.go`는 doctor의 git 드리프트 검사예요. 읽기 전용 git 호출 세 개로 체크아웃의 사실을 모으고(`gatherFacts`), `driftChecks`가 git을 돌리지 않고 그 사실만으로 판단해요. `doctor --online`일 때는 `git ls-remote`로 원격에도 물어봐요.
+- `form.go`와 `formflush_linux.go`에는 프로필 폼의 키 처리와, 폼이 뜨기 전에 미리 친 Enter를 비우는 코드가 있어요.
 
 ## 애드온 작성자를 위한 공개 표면
 
@@ -107,7 +110,7 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 
 `pkg/protocol`에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. `lifecycle.go`에는 export, import, doctor 타입과 서로 맞물리는 한도가 있어요. 바꿀 때는 [애드온 프로토콜과 SDK](addon-protocol.md#compatibility-policy)의 호환성 정책을 따르세요.
 
-`pkg/addonsdk`는 환경 변수를 읽고, 디렉티브를 덧붙이고, `__manifest`, `__init`, `run`, `__query`, `__export`, `__import`, `__doctor`로 분기해요. `Pick`, `Query`, `DecodeSettings`도 제공해요. `lifecycle.go`의 `PortablePaths`와 `BackupFile`은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.
+`pkg/addonsdk`는 환경 변수를 읽어요. 여기에는 `doctor --online`이 호출했을 때 true인 `Context.DoctorOnline`도 있어요(코어가 이를 위해 `protocol.EnvDoctorOnline`을 설정해요). 또 디렉티브를 덧붙이고, `__manifest`, `__init`, `run`, `__query`, `__export`, `__import`, `__doctor`로 분기해요. `Pick`, `Query`, `DecodeSettings`도 제공해요. `lifecycle.go`의 `PortablePaths`와 `BackupFile`은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.
 
 ## 테스트와 도구
 
@@ -126,6 +129,7 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 
 - `test/shelltest`에는 Docker 이미지마다 pty로 조작하는 셸과, 그 셸이 필요한 모든 테스트가 있어요. 적합성, 시작 오류, 피커, 폼, txtar 스크립트, 골든 init 출력, 셸 이름 드리프트 검사가 여기에 들어가요. 비밀번호 입력, 훅, 터미널이 있는 import, 두 홈 사이의 워크스페이스 이동도 여기서 시험해요.
 - `test/shelltest/testdata`에는 `golden/`(셸별로 렌더링한 init 텍스트)과 `script/`(txtar CLI 스크립트)가 있어요.
+- `test/shelltest/gitfixture.go`는 테스트가 클론해 오는 git 원격을 만들어요. `buildRemote`는 공유 원격을, `buildVersionRemote`는 브랜치 `main`, `1.0.0`, `1.0.0-temp`가 있는 두 번째 원격을 만들어요. testscript 명령 `mkremote2`가 이 함수를 불러요. 따로 둔 이유는 [테스트](testing.md#the-testscript-layer)에서 설명해요.
 - `test/docker`는 한 단계에서 바이너리를 빌드하고, `latest`, `min`, `fish31` 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요.
 - `test/sandbox`는 `latest`와 `min` 샌드박스 이미지(소스만, `.git` 없음)를 만들고, README가 사용법을 단계별로 안내해요. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요.
 - `bin/mw-fake-argv`는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요.

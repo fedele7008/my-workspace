@@ -52,7 +52,7 @@ Notes:
 - **`internal/fsutil`** offers atomic writes, reads that trust only your own regular files, and the locked read-modify-write `UpdateFile`.
 - **`internal/yamlio`** is the only non-test package that imports the YAML library, and it can edit YAML without losing comments.
 - **`internal/matcher`** holds the [fuzzy matching](../site/en/glossary.html#fuzzy-match) shared by the repo add-on's jump and the picker. `Sanitize` strips control and bidirectional characters.
-- **`internal/picker`** is the core's [picker](../site/en/glossary.html#picker), built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on `/dev/tty`.
+- **`internal/picker`** is the core's [picker](../site/en/glossary.html#picker), built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on `/dev/tty`. Three small files handle an Enter typed before the picker appeared. `typeahead.go` holds `pendingReader`, which turns that queued Enter into a selection on every system. `typeahead_linux.go` switches the terminal to raw mode itself and counts the bytes already queued with `TIOCINQ`. `typeahead_other.go` is the stub for other systems, which counts none.
 
 ## Moving and checking a workspace
 
@@ -89,10 +89,13 @@ The repo add-on keeps your repository list and moves your shell to a checkout.
 A profile is one saved entry for a repository checkout. The package has one file per subcommand: `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go` and `rm.go`. Then:
 
 - `resolve.go` holds the matching rules a jump tries in order.
-- `jump.go` holds the jump and the picker flow, and `resolvepath.go` the `repo.resolve` answer.
-- `store.go` holds the locked, comment-preserving store, `settings.go` the settings and `recent.go` the recent-use state.
+- `jump.go` holds the jump and the picker flow, and `resolvepath.go` the `repo.resolve` answer. A sub-folder that does not exist no longer fails the jump: it stops at the deepest folder that does exist and warns. A jump also prints one `→ alias (folder)` line unless `quiet_jump` is set.
+- `clone.go` also covers the optional ref (`chooseRef` opens the core's picker over the remote's branches and tags), the fallback folder when the usual one is taken (`cloneTargets`) and the alias it asks for when a remote and ref are cloned a second time (`duplicateAlias`).
+- `store.go` holds the locked, comment-preserving store, `settings.go` the settings (including `single_branch` and `quiet_jump`) and `recent.go` the recent-use state.
 - `infer.go` guesses project and version and hides secrets in URLs, and `gitx.go` makes the git calls.
 - `export.go`, `import.go` and `doctor.go` answer the three lifecycle verbs. Export writes `repo.yaml` and the recent history with portable paths and lists the secrets in it. Import merges profiles with `Store.Merge`, asks which missing repositories to clone again and clones them with the code of `repo clone`. Doctor only reads and reports missing checkouts.
+- `drift.go` is doctor's check for git drift. Three read-only git calls gather the facts of a checkout (`gatherFacts`), and `driftChecks` decides from them without running git. With `doctor --online` it also asks the remote with `git ls-remote`.
+- `form.go` and `formflush_linux.go` hold the profile form's keys and the flush of an Enter typed before the form appeared.
 
 ## Public surface for add-on authors
 
@@ -105,7 +108,7 @@ The public surface is the set of packages that add-on authors may import. Treat 
 
 `pkg/protocol` holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. `lifecycle.go` has the export, import and doctor types and the limits that fit together. Changes follow the compatibility policy in [Add-on protocol and SDK](addon-protocol.md#compatibility-policy).
 
-`pkg/addonsdk` reads the environment, appends directives and dispatches `__manifest`, `__init`, `run`, `__query`, `__export`, `__import` and `__doctor`. It also offers `Pick`, `Query` and `DecodeSettings`. `PortablePaths` and `BackupFile` in `lifecycle.go` help an add-on move its paths and back up its files.
+`pkg/addonsdk` reads the environment, including `Context.DoctorOnline`, which is true when `doctor --online` made the call (the core sets `protocol.EnvDoctorOnline` for it). It appends directives and dispatches `__manifest`, `__init`, `run`, `__query`, `__export`, `__import` and `__doctor`. It also offers `Pick`, `Query` and `DecodeSettings`. `PortablePaths` and `BackupFile` in `lifecycle.go` help an add-on move its paths and back up its files.
 
 ## Tests and tools
 
@@ -124,6 +127,7 @@ More about each:
 
 - `test/shelltest` holds the pty-driven shell in each Docker image and every test that needs one. That covers conformance, startup faults, the picker, forms, the txtar scripts, golden init output and the shell-name drift check. It also covers the password prompts, the hook, import with a terminal and moving a workspace between two homes.
 - `test/shelltest/testdata` has `golden/` (rendered init text per shell) and `script/` (txtar CLI scripts).
+- `test/shelltest/gitfixture.go` builds the git remotes the tests clone from. `buildRemote` makes the shared one, and `buildVersionRemote` makes a second one with the branches `main`, `1.0.0` and `1.0.0-temp`. The testscript command `mkremote2` calls it. [Testing](testing.md#the-testscript-layer) explains why it is separate.
 - `test/docker` builds the binaries in one stage and the `latest`, `min` and `fish31` lane images. A lane is a Docker image with pinned shell versions.
 - `test/sandbox` builds the `latest` and `min` sandbox images (source only, no `.git`), and its README walks you through them. See [Testing](testing.md#trying-my-workspace-by-hand-in-a-sandbox).
 - `bin/mw-fake-argv` stands in for external commands and records the arguments it was called with.
