@@ -120,11 +120,14 @@ exec ls -A home/work
 
 # An existing target is refused before any network call: the remote does not exist,
 # yet the error is the target's, and the directory is left untouched.
-mkdir home/work/missing-7.2
+# D-05: both the {project}-{version} folder and the {project}-{ref} fallback exist.
+mkdir home/work/missing-7.2 home/work/missing-release-7.2
 ! exec my-workspace run repo repo -- clone $WORK/remotes/missing.git release/7.2
-stderr 'repo: target ~/work/missing-7\.2 already exists; nothing was cloned'
+stderr 'repo: target ~/work/missing-7\.2 already exists, and so does ~/work/missing-release-7\.2; nothing was cloned'
 ! stderr 'does not appear'
 exec ls -A home/work/missing-7.2
+! stdout .
+exec ls -A home/work/missing-release-7.2
 ! stdout .
 
 # A transport failure shows git's own message and creates nothing.

@@ -1,0 +1,45 @@
+# FB-05 through the shipped binary and a real git: several branches of one
+# version clone side by side. The user's example: proj-1.0.0 is on disk, then
+# `repo clone <url> 1.0.0-temp` (version 1.0.0 again) lands in proj-1.0.0-temp
+# with a note and keeps version 1.0.0 (D-05). When both folders exist it stops
+# before any network call (Phase 2 D-16), and an explicit --dir never falls back.
+# A true second copy of one remote and ref (equal after NormalizeRemote, D-16)
+# needs its own alias (D-06).
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df0
+mkremote2 remotes/proj.git
+
+# Both candidate folders exist: refused before the network (the remote does not
+# even exist), nothing created or overwritten.
+mkdir home/work/proj-1.0.0 home/work/proj-1.0.0-temp
+! exec my-workspace run repo repo -- clone $WORK/remotes/missing.git 1.0.0-temp --project proj
+stderr 'repo: target ~/work/proj-1\.0\.0 already exists, and so does ~/work/proj-1\.0\.0-temp; nothing was cloned'
+! stderr 'does not appear'
+exec ls -A home/work/proj-1.0.0
+! stdout .
+exec ls -A home/work/proj-1.0.0-temp
+! stdout .
+rm home/work/proj-1.0.0 home/work/proj-1.0.0-temp
+
+# The first branch takes proj-1.0.0; the second would collide and takes
+# proj-1.0.0-temp with a note, keeping version 1.0.0.
+exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --no-cd
+exists home/work/proj-1.0.0/BRANCH
+grep '^1\.0\.0$' home/work/proj-1.0.0/BRANCH
+exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0-temp --no-cd
+stderr 'repo: note: ~/work/proj-1\.0\.0 already exists; cloning into ~/work/proj-1\.0\.0-temp instead'
+grep '^1\.0\.0-temp$' home/work/proj-1.0.0-temp/BRANCH
+grep 'dir: proj-1\.0\.0-temp\n(    [^\n]+\n)*    version: 1\.0\.0\n(    [^\n]+\n)*    ref: 1\.0\.0-temp' xdg/config/my-workspace/repo.yaml
+
+# An explicit --dir never falls back: an existing target is refused as before.
+! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git main --alias viadir --dir proj-1.0.0
+stderr 'repo: target ~/work/proj-1\.0\.0 already exists; nothing was cloned'
+! stderr 'cloning into'
+-- df0 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true

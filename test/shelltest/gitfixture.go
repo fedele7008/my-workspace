@@ -86,6 +86,53 @@ func buildRemote(dir string, env []string) error {
 	return nil
 }
 
+// buildVersionRemote creates a second bare remote at dir, for the clone-collision
+// cases (D-05, D-06): HEAD -> main and branches main, 1.0.0 and 1.0.0-temp, one
+// commit each writing its branch name to BRANCH. It is separate from buildRemote
+// so the shared fixture's ref list never changes under the other tests.
+func buildVersionRemote(dir string, env []string) error {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp(parent, ".fixture-work-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+
+	commit := func(branch string) error {
+		if err := os.WriteFile(filepath.Join(work, "BRANCH"), []byte(branch+"\n"), 0o644); err != nil {
+			return err
+		}
+		if err := gitIn(work, env, "add", "BRANCH"); err != nil {
+			return err
+		}
+		return gitIn(work, env, "commit", "-q", "-m", "on "+branch)
+	}
+	steps := []func() error{
+		func() error { return gitIn(work, env, "init", "-q", ".") },
+		func() error { return gitIn(work, env, "symbolic-ref", "HEAD", "refs/heads/main") },
+		func() error { return commit("main") },
+	}
+	for _, b := range []string{"1.0.0", "1.0.0-temp"} {
+		steps = append(steps,
+			func() error { return gitIn(work, env, "checkout", "-q", "-b", b, "refs/heads/main") },
+			func() error { return commit(b) },
+		)
+	}
+	steps = append(steps,
+		func() error { return gitIn(work, env, "checkout", "-q", "main") },
+		func() error { return gitIn(work, env, "clone", "-q", "--bare", ".", dir) },
+	)
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // makeRemote builds the fixture remote at <home>/remotes/prod.git.
 func makeRemote(t *testing.T, h *Home) string {
 	t.Helper()

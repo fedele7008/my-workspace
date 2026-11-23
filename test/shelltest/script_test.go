@@ -52,9 +52,10 @@ func TestScript(t *testing.T) {
 		Dir:   dir,
 		Setup: pinScriptEnv,
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			"mkremote": cmdMkremote,
-			"mkclones": cmdMkclones,
-			"treehash": cmdTreehash,
+			"mkremote":  cmdMkremote,
+			"mkremote2": cmdMkremote2,
+			"mkclones":  cmdMkclones,
+			"treehash":  cmdTreehash,
 		},
 	})
 }
@@ -77,6 +78,26 @@ func cmdMkremote(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if err := buildRemote(ts.MkAbs(args[0]), env); err != nil {
 		ts.Fatalf("mkremote: %v", err)
+	}
+}
+
+// cmdMkremote2 implements `mkremote2 <dir>`: the version fixture remote
+// (buildVersionRemote: main, 1.0.0, 1.0.0-temp) at <dir>, with mkremote's
+// environment handling.
+func cmdMkremote2(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("unsupported: ! mkremote2")
+	}
+	if len(args) != 1 {
+		ts.Fatalf("usage: mkremote2 <dir>")
+	}
+	env := []string{
+		"HOME=" + ts.Getenv("HOME"),
+		"PATH=" + ts.Getenv("PATH") + ":/usr/bin:/bin",
+		"LANG=C.UTF-8",
+	}
+	if err := buildVersionRemote(ts.MkAbs(args[0]), env); err != nil {
+		ts.Fatalf("mkremote2: %v", err)
 	}
 }
 

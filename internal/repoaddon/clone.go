@@ -274,26 +274,22 @@ func (a *App) clone(args []string) int {
 		a.errf("repo: %v\n", err)
 		return 1
 	}
-	dir := *dirFlag
-	if dir == "" {
-		dir, err = DirName(st.DirTemplate, proj, ver, ref)
+	// D-05: the folder is the first free candidate; an explicit --dir is the one
+	// candidate and never falls back.
+	candidates := []string{*dirFlag}
+	if *dirFlag == "" {
+		candidates, err = cloneTargets(st.DirTemplate, proj, ver, ref, "")
 		if err != nil {
 			a.errf("repo clone: %v (pass --dir or fix dir_template)\n", err)
 			return 2
 		}
 	}
-	final := filepath.Join(parent, dir)
+	dir, final, code := a.freeTarget(parent, candidates)
+	if code != 0 {
+		return code
+	}
 	shown := CollapseHome(final, a.Home)
 
-	// Everything that can be refused is refused before the network is touched
-	// and before anything is created.
-	if _, err := os.Lstat(final); err == nil {
-		a.errf("repo: target %s already exists; nothing was cloned\n", shown)
-		return 1
-	} else if !errors.Is(err, os.ErrNotExist) {
-		a.errf("repo: %v\n", err)
-		return 1
-	}
 	profile := Profile{
 		Alias:   *alias,
 		Parent:  CollapseHome(parent, a.Home),
@@ -377,6 +373,66 @@ func (a *App) clone(args []string) int {
 	}
 	a.errf("cloned %s (%s) into %s; registered as %s\n", ref, refType, shown, profile.Name())
 	return 0
+}
+
+// cloneTargets lists the folder names a clone may use, in the order they are
+// tried (D-05), without duplicates: aliasDir when not empty (a second copy named
+// by its alias), the dir_template name, then {project}-{ref slug}, which tells
+// branches of one version apart. A template that does not give a valid name is
+// an error; the last fallback is skipped silently when it is not valid.
+func cloneTargets(tmpl, project, version, ref, aliasDir string) ([]string, error) {
+	var out []string
+	add := func(name string) {
+		if name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	if aliasDir != "" {
+		if err := ValidateDir(aliasDir); err != nil {
+			return nil, err
+		}
+		add(aliasDir)
+	}
+	name, err := DirName(tmpl, project, version, ref)
+	if err != nil {
+		return nil, err
+	}
+	add(name)
+	if byRef, err := DirName("{project}-{ref}", project, version, ref); err == nil {
+		add(byRef)
+	}
+	return out, nil
+}
+
+// freeTarget picks the first candidate folder inside parent that does not exist
+// (D-05) and returns its name and absolute path. When it had to pass over the
+// first, it says so; when none is free it prints the refusal and returns the
+// exit code. It runs before any network call and creates nothing.
+func (a *App) freeTarget(parent string, candidates []string) (dir, final string, code int) {
+	paths := make([]string, len(candidates))
+	for i, c := range candidates {
+		paths[i] = filepath.Join(parent, c)
+	}
+	for i, p := range paths {
+		_, err := os.Lstat(p)
+		switch {
+		case err == nil:
+			continue
+		case !errors.Is(err, os.ErrNotExist):
+			a.errf("repo: %v\n", err)
+			return "", "", 1
+		}
+		if i > 0 {
+			a.errf("repo: note: %s already exists; cloning into %s instead\n", CollapseHome(paths[0], a.Home), CollapseHome(p, a.Home))
+		}
+		return candidates[i], p, 0
+	}
+	if len(paths) == 1 {
+		a.errf("repo: target %s already exists; nothing was cloned\n", CollapseHome(paths[0], a.Home))
+		return "", "", 1
+	}
+	a.errf("repo: target %s already exists, and so does %s; nothing was cloned\n", CollapseHome(paths[0], a.Home), CollapseHome(paths[1], a.Home))
+	return "", "", 1
 }
 
 // chooseRef is D-08 and D-09: with no ref given it asks the remote for its
