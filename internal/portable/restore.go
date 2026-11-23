@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"my-workspace/internal/backup"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
@@ -50,11 +51,22 @@ const (
 type treeOutcome struct {
 	ID, Target, Action, Note string
 	// Via says how a restored tree met an existing folder: viaBeside when it was
-	// restored next to it (Target is then the new folder), empty otherwise.
-	Via string
+	// restored next to it (Target is then the new folder), viaOverwrite when the old
+	// folder was moved to Backup first, empty when there was none.
+	Via, Backup string
 }
 
-const viaBeside = "beside"
+const (
+	viaBeside    = "beside"
+	viaOverwrite = "overwrite"
+)
+
+// treeBackup is the part of a backup session an overwrite needs: moving the old
+// folder in. *backup.Session is one; tests supply their own. A nil treeBackup means
+// there is no backup folder to move into, so an overwrite is not offered.
+type treeBackup interface {
+	MoveIn(src, rel string) (string, error)
+}
 
 // line is the report line of an outcome; home collapses to ~.
 func (o treeOutcome) line(home string) string {
@@ -64,6 +76,9 @@ func (o treeOutcome) line(home string) string {
 	case "restored":
 		if o.Via == viaBeside {
 			return fmt.Sprintf("tree %s: restored next to it as %s", id, where)
+		}
+		if o.Via == viaOverwrite {
+			return fmt.Sprintf("tree %s: restored; the old folder is in %s", id, matcher.Sanitize(collapseHome(o.Backup, home)))
 		}
 		return fmt.Sprintf("tree %s: restored to %s", id, where)
 	case "would-restore":
@@ -81,8 +96,10 @@ func (o treeOutcome) line(home string) string {
 // add-ons answered) say. For each tree of c.Manifest.Trees: no target means the
 // add-on named no folder for it (skipped); a target that exists, whatever it is,
 // is left untouched (skipped, `folder exists — tree not restored`) unless a terminal
-// import asks (o.AskTree) and the user chooses to restore next to it; an absent
-// target is, with a dry run, only announced and otherwise restored. The outcomes
+// import asks (o.AskTree) and the user chooses to restore next to it or, with a
+// backup session sess, to overwrite it: the old folder is then moved into sess as
+// trees/<id> (after the stream verified, never deleted) and the tree takes its
+// place. An absent target is, with a dry run, only announced and otherwise restored. The outcomes
 // are returned in bundle order and printed through say, one line each.
 //
 // The bundle is read a second time for the extraction (the first read, in Import,
@@ -90,7 +107,7 @@ func (o treeOutcome) line(home string) string {
 // place only after that second read verified too, so a bundle that changed between
 // the two reads, or any failure of the stream, restores nothing. A cancelled ctx
 // (Ctrl-C) removes what was unpacked and ends with exit 130.
-func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targets map[string]protocol.TreeTarget, say func(string, ...any)) ([]treeOutcome, error) {
+func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targets map[string]protocol.TreeTarget, sess treeBackup, say func(string, ...any)) ([]treeOutcome, error) {
 	getenv := o.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -112,16 +129,21 @@ func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targ
 			if !o.DryRun && !o.Yes && o.AskTree != nil {
 				choice, asked = o.AskTree(t.ID, tg.Path)
 			}
-			if !asked || choice != TreeBeside {
+			switch {
+			case asked && choice == TreeBeside:
+				alt, ok := besideTarget(tg.Path)
+				if !ok {
+					outcomes[t.ID] = treeOutcome{ID: t.ID, Action: "skipped", Note: "no free name next to " + collapseHome(tg.Path, home)}
+					break
+				}
+				want[t.ID] = wantTree{target: alt, via: viaBeside}
+			case asked && choice == TreeOverwrite && sess == nil:
+				outcomes[t.ID] = treeOutcome{ID: t.ID, Action: "skipped", Note: "no backup folder to move " + collapseHome(tg.Path, home) + " into"}
+			case asked && choice == TreeOverwrite:
+				want[t.ID] = wantTree{target: tg.Path, via: viaOverwrite}
+			default:
 				outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "skipped", Note: noteFolderExists}
-				break
 			}
-			alt, ok := besideTarget(tg.Path)
-			if !ok {
-				outcomes[t.ID] = treeOutcome{ID: t.ID, Action: "skipped", Note: "no free name next to " + collapseHome(tg.Path, home)}
-				break
-			}
-			want[t.ID] = wantTree{target: alt, via: viaBeside}
 		case !errors.Is(err, os.ErrNotExist):
 			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "failed", Note: unwrapPathError(err)}
 		case o.DryRun:
@@ -133,7 +155,7 @@ func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targ
 
 	var runErr error
 	if len(want) > 0 {
-		runErr = extractWanted(ctx, o, want, outcomes)
+		runErr = extractWanted(ctx, o, want, sess, home, outcomes)
 	}
 
 	list := make([]treeOutcome, 0, len(c.Manifest.Trees))
@@ -172,7 +194,7 @@ func besideTarget(dir string) (string, bool) {
 // extractWanted reads the bundle once more and unpacks the trees in want, then
 // renames them into place; it records each tree's outcome in outcomes. A returned
 // error (an *ExitError) ends the import.
-func extractWanted(ctx context.Context, o ImportOptions, want map[string]wantTree, outcomes map[string]treeOutcome) error {
+func extractWanted(ctx context.Context, o ImportOptions, want map[string]wantTree, sess treeBackup, home string, outcomes map[string]treeOutcome) error {
 	f, err := fsutil.OpenResolved(o.Path)
 	if err != nil {
 		return fail(exitFailure, "read %s: %s", o.Path, matcher.Sanitize(unwrapPathError(err)))
@@ -217,13 +239,32 @@ func extractWanted(ctx context.Context, o ImportOptions, want map[string]wantTre
 		return fail(exitFailure, "the bundle changed while it was read; no tree was restored")
 	}
 	for _, s := range pending {
+		var saved string
+		if s.via == viaOverwrite {
+			// Only now, with the bundle verified and the tree unpacked: the old
+			// folder moves into the backup (one rename, nothing deleted).
+			var err error
+			saved, err = sess.MoveIn(s.target, "trees/"+s.id)
+			switch {
+			case errors.Is(err, backup.ErrCrossDevice):
+				forceRemove(s.tmp)
+				outcomes[s.id] = treeOutcome{ID: s.id, Action: "skipped", Note: "cannot move " + collapseHome(s.target, home) + " into the backup (different file system)"}
+				continue
+			case err != nil:
+				forceRemove(s.tmp)
+				outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "failed", Note: "cannot move the old folder into the backup: " + err.Error()}
+				continue
+			}
+		}
 		switch err := placeTree(s.tmp, s.target); {
+		case saved != "" && err != nil:
+			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "failed", Note: err.Error() + "; " + putBack(saved, s.target, home)}
 		case errors.Is(err, errAppeared):
 			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "skipped", Note: noteAppeared}
 		case err != nil:
 			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "failed", Note: err.Error()}
 		default:
-			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "restored", Via: s.via}
+			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "restored", Via: s.via, Backup: saved}
 		}
 	}
 	pending = nil
@@ -231,6 +272,18 @@ func extractWanted(ctx context.Context, o ImportOptions, want map[string]wantTre
 }
 
 var errAppeared = errors.New(noteAppeared)
+
+// putBack undoes an overwrite whose new folder could not be put in place: the old
+// folder moves back from the backup when its place is still free. It returns the
+// sentence that says where the old folder is.
+func putBack(saved, target, home string) string {
+	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(saved, target); err == nil {
+			return "the old folder is back in place"
+		}
+	}
+	return "the old folder is in " + collapseHome(saved, home)
+}
 
 // extractTree unpacks the tar in r into a new hidden folder next to target and
 // renames it to target, which must not exist when the rename happens. On any

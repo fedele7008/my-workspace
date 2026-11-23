@@ -332,7 +332,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	}
 	sum.Failures += counts.failures
 
-	treeChanges, terr := importTrees(o, c, took, targets, say, &sum, &counts)
+	treeChanges, terr := importTrees(o, c, took, targets, session, say, &sum, &counts)
 	if terr != nil {
 		return sum, terr
 	}
@@ -372,7 +372,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 // added to sum and counts. A tree outcome that is not a plain `folder exists`
 // counts as something left undone.
 func importTrees(o ImportOptions, c *bundle.Contents, took map[string]bool, targets map[string]protocol.TreeTarget,
-	say func(string, ...any), sum *Summary, counts *reportCounts) (int, error) {
+	session *backup.Session, say func(string, ...any), sum *Summary, counts *reportCounts) (int, error) {
 	if len(c.Manifest.Trees) == 0 {
 		return 0, nil
 	}
@@ -390,7 +390,11 @@ func importTrees(o ImportOptions, c *bundle.Contents, took map[string]bool, targ
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	outcomes, err := restoreTrees(ctx, o, &cc, targets, say)
+	var bk treeBackup
+	if session != nil {
+		bk = session
+	}
+	outcomes, err := restoreTrees(ctx, o, &cc, targets, bk, say)
 	changes := 0
 	for _, oc := range outcomes {
 		switch {

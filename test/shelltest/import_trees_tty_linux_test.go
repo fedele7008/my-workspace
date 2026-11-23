@@ -96,4 +96,56 @@ func TestImportTreesAsk(t *testing.T) {
 			t.Errorf("no outcome line:\n%s", r.Transcript)
 		}
 	})
+
+	// overwrite: the answer o moves the old folder into the import's backup session
+	// (the folder is named at the end of the report) and puts the tree in its place.
+	t.Run("overwrite", func(t *testing.T) {
+		h, bundle, original := treesAskSetup(t)
+		before := treeSnapshot(t, h.Path("work/solo"))
+		r := ptyRunFull(t, h, env, []string{"import", bundle}, []Key{
+			{WaitFor: "already exists", Send: "o\r"},
+		})
+		if r.Code != 0 {
+			t.Fatalf("import exit = %d\n%s", r.Code, r.Transcript)
+		}
+		if got := treeSnapshot(t, h.Path("work/solo")); got != original {
+			t.Errorf("work/solo is not the bundle's tree:\n got  %q\n want %q", got, original)
+		}
+		if _, err := os.Lstat(h.Path("work/solo.imported")); err == nil {
+			t.Errorf("work/solo.imported was made for an overwrite")
+		}
+		var dir string
+		for _, l := range strings.Split(r.Transcript, "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(l), "import: backups in ~/"); ok {
+				dir = h.Path(strings.TrimSpace(rest))
+			}
+		}
+		if dir == "" {
+			t.Fatalf("the report names no backup folder:\n%s", r.Transcript)
+		}
+		if got := treeSnapshot(t, filepath.Join(dir, "trees", "solo")); got != before {
+			t.Errorf("the old folder is not in the backup byte for byte:\n got  %q\n want %q", got, before)
+		}
+		if !strings.Contains(r.Transcript, "restored; the old folder is in ~/") {
+			t.Errorf("no outcome line:\n%s", r.Transcript)
+		}
+	})
+
+	// skip: an empty answer leaves everything as it was.
+	t.Run("skip", func(t *testing.T) {
+		h, bundle, _ := treesAskSetup(t)
+		before := treeSnapshot(t, h.Path("work"))
+		r := ptyRunFull(t, h, env, []string{"import", bundle}, []Key{
+			{WaitFor: "already exists", Send: "\r"},
+		})
+		if r.Code != 0 {
+			t.Fatalf("import exit = %d\n%s", r.Code, r.Transcript)
+		}
+		if got := treeSnapshot(t, h.Path("work")); got != before {
+			t.Errorf("work changed:\n got  %q\n want %q", got, before)
+		}
+		if !strings.Contains(r.Transcript, "folder exists — tree not restored") {
+			t.Errorf("no skip line:\n%s", r.Transcript)
+		}
+	})
 }

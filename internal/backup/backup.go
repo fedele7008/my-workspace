@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"my-workspace/internal/fsutil"
@@ -25,6 +26,15 @@ const maxFile = 64 << 20
 // stampLayout is the folder name of a session: the UTC time, sortable, with no
 // character a shell or a file manager treats specially.
 const stampLayout = "20060102T150405Z"
+
+// ErrCrossDevice is what MoveIn returns when src and the session folder are on
+// different file systems: a rename cannot move the folder there and nothing is
+// copied instead (a working tree can be huge, and a copy-then-delete is exactly the
+// in-place deletion the import avoids). Nothing has been changed.
+var ErrCrossDevice = errors.New("the folder is on a different file system than the backup folder")
+
+// rename is os.Rename; tests replace it to simulate a rename across file systems.
+var rename = os.Rename
 
 // Session is one backup folder, named for the time the import started.
 type Session struct {
@@ -93,6 +103,54 @@ func (s *Session) Save(src, rel string) (bool, error) {
 		return false, fmt.Errorf("back up %s: %w", src, err)
 	}
 	return true, nil
+}
+
+// MoveIn moves src (a folder, or whatever stands there) into the session at the
+// relative path rel with one rename, and returns its new path. It is how an
+// overwrite keeps the old folder: nothing is copied and nothing is deleted. rel is
+// held to the rules of Save and must not exist yet (nothing is replaced). A src on
+// another file system is ErrCrossDevice. A refused or failed move changes nothing,
+// and leaves no session folder behind that it created itself.
+func (s *Session) MoveIn(src, rel string) (string, error) {
+	if rel == "" || filepath.IsAbs(rel) || rel != filepath.Clean(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("backup path %q is not a clean relative path", rel)
+	}
+	if _, err := os.Lstat(src); err != nil {
+		return "", fmt.Errorf("back up %s: %w", src, err)
+	}
+	dst := filepath.Join(s.root, rel)
+	if _, err := os.Lstat(dst); err == nil {
+		return "", fmt.Errorf("back up %s: %s is already in the backup", src, dst)
+	}
+	// Remember which folders of the way to dst are new, to take them away again
+	// when the rename does not happen.
+	var made []string
+	for d := filepath.Dir(dst); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil {
+			break
+		}
+		made = append(made, d)
+		if d == filepath.Dir(d) {
+			break
+		}
+	}
+	undo := func() {
+		for _, d := range made { // deepest first; only empty folders go
+			_ = os.Remove(d)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		undo()
+		return "", fmt.Errorf("back up %s: %w", src, err)
+	}
+	if err := rename(src, dst); err != nil {
+		undo()
+		if errors.Is(err, syscall.EXDEV) {
+			return "", ErrCrossDevice
+		}
+		return "", fmt.Errorf("back up %s: %w", src, err)
+	}
+	return dst, nil
 }
 
 // Used reports whether the session folder exists, that is, whether the core or an

@@ -1,9 +1,11 @@
 package backup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -155,4 +157,109 @@ func TestSessionNameCollision(t *testing.T) {
 	if got := filepath.Base(New(t.TempDir(), time.Date(2026, 11, 23, 8, 30, 5, 0, zone)).Dir()); got != "20261122T233005Z" {
 		t.Errorf("name for a +09:00 time = %q, want the UTC stamp", got)
 	}
+}
+
+// TestMoveIn (D-21): a folder is renamed into <session>/<rel>, parents are 0700,
+// the new path is returned and the bytes are the original's; a refused rel, a
+// missing source and a taken destination change nothing; a rename that crosses a
+// file system is ErrCrossDevice and leaves the source, and the session, untouched.
+func TestMoveIn(t *testing.T) {
+	mkSrc := func(t *testing.T) string {
+		src := filepath.Join(t.TempDir(), "work", "solo")
+		write(t, filepath.Join(src, "a.txt"), "alpha\n")
+		write(t, filepath.Join(src, "sub", "b.txt"), "beta\n")
+		return src
+	}
+
+	t.Run("moves-a-folder", func(t *testing.T) {
+		state := t.TempDir()
+		s := New(state, at)
+		src := mkSrc(t)
+		got, err := s.MoveIn(src, "trees/solo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(s.Dir(), "trees", "solo"); got != want {
+			t.Errorf("MoveIn = %q, want %q", got, want)
+		}
+		if _, err := os.Lstat(src); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the source is still there: %v", err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(got, "sub", "b.txt")); string(b) != "beta\n" {
+			t.Errorf("moved content = %q", b)
+		}
+		for _, d := range []string{s.Dir(), filepath.Join(s.Dir(), "trees")} {
+			if m := mode(t, d); m != 0o700 {
+				t.Errorf("%s mode = %v, want 0700", d, m)
+			}
+		}
+		if !s.Used() {
+			t.Errorf("Used is false after a move")
+		}
+	})
+
+	t.Run("moves-a-file", func(t *testing.T) {
+		s := New(t.TempDir(), at)
+		src := filepath.Join(t.TempDir(), "solo")
+		write(t, src, "i am a file\n")
+		got, err := s.MoveIn(src, "trees/solo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(got); string(b) != "i am a file\n" {
+			t.Errorf("moved file = %q", b)
+		}
+	})
+
+	t.Run("refusals-change-nothing", func(t *testing.T) {
+		s := New(t.TempDir(), at)
+		src := mkSrc(t)
+		for _, rel := range []string{"", "/abs", "../up", "a/../b", ".."} {
+			if _, err := s.MoveIn(src, rel); err == nil {
+				t.Errorf("MoveIn(%q) was accepted", rel)
+			}
+		}
+		if _, err := s.MoveIn(filepath.Join(t.TempDir(), "missing"), "trees/x"); err == nil {
+			t.Errorf("a missing source was accepted")
+		}
+		if s.Used() {
+			t.Errorf("a refused move created the session folder")
+		}
+		if b, _ := os.ReadFile(filepath.Join(src, "a.txt")); string(b) != "alpha\n" {
+			t.Errorf("the source changed")
+		}
+	})
+
+	t.Run("a-taken-destination-is-never-replaced", func(t *testing.T) {
+		s := New(t.TempDir(), at)
+		write(t, filepath.Join(s.Dir(), "trees", "solo", "keep.txt"), "first\n")
+		src := mkSrc(t)
+		if _, err := s.MoveIn(src, "trees/solo"); err == nil {
+			t.Fatal("a taken destination was accepted")
+		}
+		if b, _ := os.ReadFile(filepath.Join(s.Dir(), "trees", "solo", "keep.txt")); string(b) != "first\n" {
+			t.Errorf("the earlier backup changed")
+		}
+		if b, _ := os.ReadFile(filepath.Join(src, "a.txt")); string(b) != "alpha\n" {
+			t.Errorf("the source changed")
+		}
+	})
+
+	t.Run("cross-device", func(t *testing.T) {
+		old := rename
+		rename = func(a, b string) error { return &os.LinkError{Op: "rename", Old: a, New: b, Err: syscall.EXDEV} }
+		t.Cleanup(func() { rename = old })
+		s := New(t.TempDir(), at)
+		src := mkSrc(t)
+		_, err := s.MoveIn(src, "trees/solo")
+		if !errors.Is(err, ErrCrossDevice) {
+			t.Fatalf("MoveIn err = %v, want ErrCrossDevice", err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(src, "a.txt")); string(b) != "alpha\n" {
+			t.Errorf("the source changed")
+		}
+		if s.Used() {
+			t.Errorf("a failed move left the session folder behind")
+		}
+	})
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"my-workspace/internal/backup"
 	"my-workspace/internal/bundle"
 	"my-workspace/pkg/protocol"
 )
@@ -431,7 +432,7 @@ func TestRestoreTrees(t *testing.T) {
 		}
 		before := dirText(t, targets["dir"].Path)
 		var lines []string
-		got, err := restoreTrees(context.Background(), restoreOpts(path, home), c, targets, say(&lines))
+		got, err := restoreTrees(context.Background(), restoreOpts(path, home), c, targets, nil, say(&lines))
 		if err != nil {
 			t.Fatalf("restoreTrees: %v", err)
 		}
@@ -474,7 +475,7 @@ func TestRestoreTrees(t *testing.T) {
 		var lines []string
 		o := restoreOpts(path, home)
 		o.DryRun = true
-		got, err := restoreTrees(context.Background(), o, c, targets, say(&lines))
+		got, err := restoreTrees(context.Background(), o, c, targets, nil, say(&lines))
 		if err != nil || len(got) != 1 || got[0].Action != "would-restore" {
 			t.Fatalf("restoreTrees = %+v, %v", got, err)
 		}
@@ -490,7 +491,7 @@ func TestRestoreTrees(t *testing.T) {
 		home := t.TempDir()
 		path, c := treeBundle(t, []string{"new"}, map[string][]byte{"new": good})
 		var lines []string
-		got, err := restoreTrees(context.Background(), restoreOpts(path, home), c, nil, say(&lines))
+		got, err := restoreTrees(context.Background(), restoreOpts(path, home), c, nil, nil, say(&lines))
 		if err != nil || len(got) != 1 || got[0].Action != "skipped" || !strings.Contains(strings.Join(lines, ""), "tree new: not restored: add-on repo named no folder for it") {
 			t.Fatalf("restoreTrees = %+v, %v, %v", got, err, lines)
 		}
@@ -505,7 +506,7 @@ func TestRestoreTrees(t *testing.T) {
 			"fine": {ID: "fine", Path: filepath.Join(home, "work", "fine")},
 		}
 		var lines []string
-		got, err := restoreTrees(context.Background(), restoreOpts(path, home), c, targets, say(&lines))
+		got, err := restoreTrees(context.Background(), restoreOpts(path, home), c, targets, nil, say(&lines))
 		if err != nil {
 			t.Fatalf("restoreTrees: %v", err)
 		}
@@ -529,7 +530,7 @@ func TestRestoreTrees(t *testing.T) {
 		targets := map[string]protocol.TreeTarget{"new": {ID: "new", Path: filepath.Join(home, "work", "new")}}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := restoreTrees(ctx, restoreOpts(path, home), c, targets, func(string, ...any) {})
+		_, err := restoreTrees(ctx, restoreOpts(path, home), c, targets, nil, func(string, ...any) {})
 		if exitCode(err) != 130 {
 			t.Fatalf("restoreTrees err = %v, want exit 130", err)
 		}
@@ -574,4 +575,339 @@ func TestSlimBundle(t *testing.T) {
 	if _, err := bundle.Read(bytes.NewReader(raw), "another password"); err == nil {
 		t.Errorf("the slim copy opens with another password")
 	}
+}
+
+// askOpts is restoreOpts with an AskTree seam that answers with choice and counts
+// its calls.
+func askOpts(path, home string, choice TreeChoice, haveTTY bool, calls *[]string) ImportOptions {
+	o := restoreOpts(path, home)
+	o.AskTree = func(id, target string) (TreeChoice, bool) {
+		*calls = append(*calls, id+" "+target)
+		return choice, haveTTY
+	}
+	return o
+}
+
+func lineSink(out *[]string) func(string, ...any) {
+	return func(f string, a ...any) {
+		*out = append(*out, strings.TrimSpace(strings.ReplaceAll(fmt.Sprintf(f, a...), "\n", " ")))
+	}
+}
+
+// existingFolder makes <home>/work/<name> with one file of the user's own and
+// returns its path.
+func existingFolder(t *testing.T, home, name string) string {
+	t.Helper()
+	dir := filepath.Join(home, "work", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mine.txt"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestRestoreTreesAsk (D-21): the terminal question for a tree whose folder
+// exists. beside restores as <dir>.imported (.imported.2 to .9 when taken, else a
+// skip) and never touches the folder; skip, no terminal and an absent target
+// behave as before; --yes and --dry-run never ask.
+func TestRestoreTreesAsk(t *testing.T) {
+	good := tarOf(t, dirEnt("src/", 0o755), fileEnt("src/a.txt", 0o644, "from the bundle"))
+
+	t.Run("beside", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		before := dirText(t, dir)
+		var calls, lines []string
+		o := askOpts(path, home, TreeBeside, true, &calls)
+		got, err := restoreTrees(context.Background(), o, c, map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, nil, lineSink(&lines))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := treeOutcome{ID: "solo", Target: dir + ".imported", Action: "restored", Via: viaBeside}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("outcomes = %+v, want %+v", got, want)
+		}
+		if len(calls) != 1 || calls[0] != "solo "+dir {
+			t.Errorf("AskTree calls = %v", calls)
+		}
+		if dirText(t, dir) != before {
+			t.Errorf("the existing folder changed")
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir+".imported", "src", "a.txt")); string(b) != "from the bundle" {
+			t.Errorf("restored file = %q", b)
+		}
+		if got := strings.Join(lines, "\n"); !strings.Contains(got, "tree solo: restored next to it as ~/work/solo.imported") {
+			t.Errorf("output = %q", got)
+		}
+		if l := leftovers(t, filepath.Join(home, "work")); len(l) != 0 {
+			t.Errorf("hidden folders left behind: %v", l)
+		}
+	})
+
+	t.Run("beside-never-replaces-a-taken-name", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		if err := os.MkdirAll(dir+".imported", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+".imported.2", []byte("a file"), 0o600); err != nil { // a taken name of any kind
+			t.Fatal(err)
+		}
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeBeside, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, nil, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Target != dir+".imported.3" || got[0].Action != "restored" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir+".imported", "src")); err == nil {
+			t.Errorf("the tree went into the taken .imported folder")
+		}
+		if b, _ := os.ReadFile(dir + ".imported.2"); string(b) != "a file" {
+			t.Errorf("the taken .imported.2 changed")
+		}
+	})
+
+	t.Run("beside-no-free-name-skips", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		for _, suf := range []string{".imported", ".imported.2", ".imported.3", ".imported.4", ".imported.5", ".imported.6", ".imported.7", ".imported.8", ".imported.9"} {
+			if err := os.MkdirAll(dir+suf, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := dirText(t, filepath.Join(home, "work"))
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeBeside, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, nil, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "skipped" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if got := strings.Join(lines, "\n"); !strings.Contains(got, "tree solo: not restored: no free name next to ~/work/solo") {
+			t.Errorf("output = %q", got)
+		}
+		if dirText(t, filepath.Join(home, "work")) != before {
+			t.Errorf("something was written")
+		}
+	})
+
+	t.Run("skip-and-no-terminal-leave-the-folder", func(t *testing.T) {
+		for name, ask := range map[string]struct {
+			choice  TreeChoice
+			haveTTY bool
+		}{"skip": {TreeSkip, true}, "no-terminal": {TreeBeside, false}} {
+			t.Run(name, func(t *testing.T) {
+				home := t.TempDir()
+				path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+				dir := existingFolder(t, home, "solo")
+				before := dirText(t, filepath.Join(home, "work"))
+				var calls, lines []string
+				got, err := restoreTrees(context.Background(), askOpts(path, home, ask.choice, ask.haveTTY, &calls), c,
+					map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, nil, lineSink(&lines))
+				if err != nil || len(got) != 1 || got[0].Action != "skipped" || got[0].Note != noteFolderExists {
+					t.Fatalf("restoreTrees = %+v, %v", got, err)
+				}
+				if dirText(t, filepath.Join(home, "work")) != before {
+					t.Errorf("something was written")
+				}
+			})
+		}
+	})
+
+	t.Run("yes-and-dry-run-never-ask", func(t *testing.T) {
+		for name, set := range map[string]func(*ImportOptions){
+			"yes":     func(o *ImportOptions) { o.Yes = true },
+			"dry-run": func(o *ImportOptions) { o.DryRun = true },
+		} {
+			t.Run(name, func(t *testing.T) {
+				home := t.TempDir()
+				path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+				dir := existingFolder(t, home, "solo")
+				before := dirText(t, filepath.Join(home, "work"))
+				var calls, lines []string
+				o := askOpts(path, home, TreeOverwrite, true, &calls)
+				set(&o)
+				got, err := restoreTrees(context.Background(), o, c, map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, nil, lineSink(&lines))
+				if err != nil || len(got) != 1 || got[0].Note != noteFolderExists {
+					t.Fatalf("restoreTrees = %+v, %v", got, err)
+				}
+				if len(calls) != 0 {
+					t.Errorf("AskTree was called: %v", calls)
+				}
+				if dirText(t, filepath.Join(home, "work")) != before {
+					t.Errorf("something was written")
+				}
+			})
+		}
+	})
+
+	t.Run("absent-target-is-not-asked", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeSkip, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: filepath.Join(home, "work", "solo")}}, nil, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "restored" || len(calls) != 0 {
+			t.Fatalf("restoreTrees = %+v, %v, calls %v", got, err, calls)
+		}
+	})
+}
+
+// fakeBackup is a treeBackup that records its calls and fails with err, or moves
+// for real through a backup session when err is nil.
+type fakeBackup struct {
+	real  *backup.Session
+	err   error
+	calls []string
+}
+
+func (f *fakeBackup) MoveIn(src, rel string) (string, error) {
+	f.calls = append(f.calls, src+" -> "+rel)
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.real.MoveIn(src, rel)
+}
+
+// TestRestoreTreesOverwrite (D-21, T-03.2-49): overwrite moves the old folder into
+// the import's backup first and then restores the tree; nothing is deleted. A move
+// that cannot happen, a hostile tree and a missing backup leave the old folder where
+// it was.
+func TestRestoreTreesOverwrite(t *testing.T) {
+	good := tarOf(t, dirEnt("src/", 0o755), fileEnt("src/a.txt", 0o644, "from the bundle"))
+
+	t.Run("moves-the-old-folder-into-the-backup", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		old := dirText(t, dir)
+		sess := backup.New(filepath.Join(home, "state"), importNow)
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeOverwrite, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, sess, lineSink(&lines))
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := filepath.Join(sess.Dir(), "trees", "solo")
+		want := treeOutcome{ID: "solo", Target: dir, Action: "restored", Via: viaOverwrite, Backup: saved}
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("outcomes = %+v, want %+v", got, want)
+		}
+		if dirText(t, saved) != old {
+			t.Errorf("the backup is not byte-identical to the old folder:\n got  %q\n want %q", dirText(t, saved), old)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "src", "a.txt")); string(b) != "from the bundle" {
+			t.Errorf("restored file = %q", b)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "mine.txt")); err == nil {
+			t.Errorf("the old file is still in the restored folder")
+		}
+		out := strings.Join(lines, "\n")
+		if !strings.Contains(out, "tree solo: restored; the old folder is in ") || !strings.Contains(out, "trees/solo") {
+			t.Errorf("output names no backup path: %q", out)
+		}
+		if l := leftovers(t, filepath.Join(home, "work")); len(l) != 0 {
+			t.Errorf("hidden folders left behind: %v", l)
+		}
+	})
+
+	t.Run("a-file-in-the-way-is-backed-up-too", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := filepath.Join(home, "work", "solo")
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir, []byte("a file stands here"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sess := backup.New(filepath.Join(home, "state"), importNow)
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeOverwrite, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, sess, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "restored" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(sess.Dir(), "trees", "solo")); string(b) != "a file stands here" {
+			t.Errorf("backup = %q", b)
+		}
+	})
+
+	t.Run("cross-device-skips-and-leaves-the-folder", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		before := dirText(t, filepath.Join(home, "work"))
+		fb := &fakeBackup{err: fmt.Errorf("move: %w", backup.ErrCrossDevice)}
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeOverwrite, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, fb, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "skipped" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if out := strings.Join(lines, "\n"); !strings.Contains(out, "cannot move ~/work/solo into the backup (different file system)") {
+			t.Errorf("output = %q", out)
+		}
+		if dirText(t, filepath.Join(home, "work")) != before {
+			t.Errorf("the folder or its neighbourhood changed (hidden unpack folder left?)")
+		}
+	})
+
+	t.Run("another-move-error-fails-and-leaves-the-folder", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		before := dirText(t, filepath.Join(home, "work"))
+		fb := &fakeBackup{err: fmt.Errorf("permission denied")}
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeOverwrite, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, fb, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "failed" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if dirText(t, filepath.Join(home, "work")) != before {
+			t.Errorf("the folder or its neighbourhood changed")
+		}
+	})
+
+	t.Run("hostile-tree-never-moves-the-old-folder", func(t *testing.T) {
+		home := t.TempDir()
+		evil := tarOf(t, fileEnt("../escaped", 0o644, "evil"))
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": evil})
+		dir := existingFolder(t, home, "solo")
+		before := dirText(t, filepath.Join(home, "work"))
+		fb := &fakeBackup{real: backup.New(filepath.Join(home, "state"), importNow)}
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeOverwrite, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, fb, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "failed" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if len(fb.calls) != 0 {
+			t.Errorf("the old folder was moved for a tree that did not extract: %v", fb.calls)
+		}
+		if dirText(t, filepath.Join(home, "work")) != before {
+			t.Errorf("the folder or its neighbourhood changed")
+		}
+	})
+
+	t.Run("no-backup-session-skips", func(t *testing.T) {
+		home := t.TempDir()
+		path, c := treeBundle(t, []string{"solo"}, map[string][]byte{"solo": good})
+		dir := existingFolder(t, home, "solo")
+		before := dirText(t, filepath.Join(home, "work"))
+		var calls, lines []string
+		got, err := restoreTrees(context.Background(), askOpts(path, home, TreeOverwrite, true, &calls), c,
+			map[string]protocol.TreeTarget{"solo": {ID: "solo", Path: dir}}, nil, lineSink(&lines))
+		if err != nil || len(got) != 1 || got[0].Action != "skipped" {
+			t.Fatalf("restoreTrees = %+v, %v", got, err)
+		}
+		if dirText(t, filepath.Join(home, "work")) != before {
+			t.Errorf("something was written")
+		}
+	})
 }
