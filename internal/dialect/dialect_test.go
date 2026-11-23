@@ -409,42 +409,87 @@ func TestQuoteCorpusProperties(t *testing.T) {
 	}
 }
 
-// TestRenderComplete (D-07, T-03.2-24): only bash has completer templates yet; the
-// name is validated, and the core path, add-on and command id are quoted.
+// TestRenderComplete (D-07, T-03.2-24): every shell has completer templates; the
+// name is validated, and the core path, add-on and command id are quoted with the
+// rules of that shell (a core path with spaces and quotes stays one word).
 func TestRenderComplete(t *testing.T) {
-	for _, sh := range []Shell{Zsh, Fish} {
-		if sh.HasCompletion() {
-			t.Errorf("%s.HasCompletion() = true before Plan 03.2-14", sh)
-		}
-		if _, err := sh.RenderCompletePrelude(); err == nil {
-			t.Errorf("%s.RenderCompletePrelude: want an error", sh)
-		}
-		if _, err := sh.RenderComplete("/c", FunctionSpec{Name: "rj", Addon: "repo", CommandID: "jump"}); err == nil {
-			t.Errorf("%s.RenderComplete: want an error", sh)
-		}
+	if Shell("tcsh").HasCompletion() {
+		t.Error("an unknown shell has no completer templates")
 	}
-	if !Bash.HasCompletion() {
-		t.Fatal("bash has completer templates")
+	if _, err := Shell("tcsh").RenderCompletePrelude(); err == nil {
+		t.Error("tcsh.RenderCompletePrelude: want an error")
 	}
-	if _, err := Bash.RenderComplete("/c", FunctionSpec{Name: "r j; touch x", Addon: "repo", CommandID: "jump"}); err == nil {
-		t.Error("a name that fails the charset must be refused")
-	}
-	got, err := Bash.RenderComplete("/o'dd/core", FunctionSpec{Name: "rj", Addon: "re'po", CommandID: "ju$mp"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `__mw_c_rj() { __mw_complete '/o'\''dd/core' __complete-fn 're'\''po' 'ju$mp'; }` + "\n" +
-		`\builtin complete -F __mw_c_rj -- rj 2>/dev/null || :` + "\n"
-	if got != want {
-		t.Errorf("RenderComplete = %q, want %q", got, want)
-	}
-	pre, err := Bash.RenderCompletePrelude()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, need := range []string{"__mw_complete()", `printf '%q'`, "compopt -o nospace", "2>/dev/null"} {
-		if !strings.Contains(pre, need) {
-			t.Errorf("the prelude lacks %q:\n%s", need, pre)
-		}
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			if !sh.HasCompletion() {
+				t.Fatalf("%s has completer templates", sh)
+			}
+			for _, bad := range []string{"r j; touch x", "", "1rj", "rj$(x)", "r'j"} {
+				if _, err := sh.RenderComplete("/c", FunctionSpec{Name: bad, Addon: "repo", CommandID: "jump"}); err == nil {
+					t.Errorf("name %q fails the charset and must be refused", bad)
+				}
+			}
+			core, addon, cmd := "/o'dd/co re", "re'po", "ju$mp"
+			got, err := sh.RenderComplete(core, FunctionSpec{Name: "rj", Addon: addon, CommandID: cmd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			qc, _ := sh.Quote(core)
+			qa, _ := sh.Quote(addon)
+			qm, _ := sh.Quote(cmd)
+			if want := qc + " __complete-fn " + qa + " " + qm; !strings.Contains(got, want) {
+				t.Errorf("RenderComplete lacks the quoted words %q:\n%s", want, got)
+			}
+			if strings.Contains(got, core) || strings.Contains(got, addon) {
+				t.Errorf("an unquoted core path or add-on name reached the stub:\n%s", got)
+			}
+			pre, err := sh.RenderCompletePrelude()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(pre, "__mw_complete") || !strings.Contains(pre, "2>/dev/null") {
+				t.Errorf("the prelude lacks __mw_complete or silences nothing:\n%s", pre)
+			}
+			switch sh {
+			case Bash:
+				want := `__mw_c_rj() { __mw_complete '/o'\''dd/co re' __complete-fn 're'\''po' 'ju$mp'; }` + "\n" +
+					`\builtin complete -F __mw_c_rj -- rj 2>/dev/null || :` + "\n"
+				if got != want {
+					t.Errorf("RenderComplete = %q, want %q", got, want)
+				}
+				for _, need := range []string{"__mw_complete()", `printf '%q'`, "compopt -o nospace"} {
+					if !strings.Contains(pre, need) {
+						t.Errorf("the prelude lacks %q:\n%s", need, pre)
+					}
+				}
+			case Zsh:
+				for _, need := range []string{"__mw_register rj", "__mw_c_rj()"} {
+					if !strings.Contains(got, need) {
+						t.Errorf("RenderComplete lacks %q:\n%s", need, got)
+					}
+				}
+				// compinit belongs to the user: init must never call it (Pitfall 3).
+				if strings.Contains(pre+got, "compinit") {
+					t.Errorf("the zsh completer mentions compinit:\n%s%s", pre, got)
+				}
+				for _, need := range []string{"emulate -L zsh", "compadd -l", "__mw_complete_late", "precmd_functions"} {
+					if !strings.Contains(pre, need) {
+						t.Errorf("the prelude lacks %q:\n%s", need, pre)
+					}
+				}
+				if strings.Contains(pre, "compadd -Q") || strings.Contains(pre, " -Q ") {
+					t.Errorf("compadd must not be given -Q, so zsh quotes the candidates:\n%s", pre)
+				}
+			case Fish:
+				for _, need := range []string{"complete -c rj -e", "complete -c rj -f -a '(__mw_c_rj)'", "function __mw_c_rj"} {
+					if !strings.Contains(got, need) {
+						t.Errorf("RenderComplete lacks %q:\n%s", need, got)
+					}
+				}
+				if !strings.Contains(pre, "commandline -opc") || !strings.Contains(pre, "commandline -ct") {
+					t.Errorf("the prelude must read the words with commandline -opc and -ct:\n%s", pre)
+				}
+			}
+		})
 	}
 }

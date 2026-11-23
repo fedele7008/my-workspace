@@ -145,9 +145,9 @@ func (s Shell) RenderFunction(corePath string, f FunctionSpec) (string, error) {
 	})
 }
 
-// HasCompletion reports whether the shell has completer templates yet. bash does
-// (Plan 03.2-09); zsh and fish follow in Plan 03.2-14.
-func (s Shell) HasCompletion() bool { return s == Bash }
+// HasCompletion reports whether the shell has completer templates. bash does
+// (Plan 03.2-09), zsh and fish do (Plan 03.2-14), so every shell completes.
+func (s Shell) HasCompletion() bool { return s == Bash || s == Zsh || s == Fish }
 
 // RenderCompletePrelude renders the completer shared by every function: the shell
 // function `__mw_complete <core> <args...>` that asks the core for candidates and

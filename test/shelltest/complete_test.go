@@ -65,6 +65,43 @@ func TestCompleteBash(t *testing.T) {
 	}
 }
 
+// zshCompinit is the rc prelude of a zsh user who runs compinit before the init
+// line: -u skips the insecure-directories prompt and -D the dump file.
+const zshCompinit = "autoload -Uz compinit && compinit -u -D"
+
+// completeJump checks the tracer's promise on a live shell of any kind: `rj no`
+// plus Tab becomes `rj notes` and Enter jumps there.
+func completeJump(t *testing.T, h *Home, s *Session) {
+	t.Helper()
+	r := s.RunTab("rj no", "notes")
+	if r.RC != 0 {
+		t.Fatalf("rj no<Tab> rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+	}
+	if want := h.Path("work/notes"); r.PWD != want {
+		t.Fatalf("PWD after `rj no<Tab>` = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+	}
+}
+
+// TestCompleteZsh (FB-03, SHELL-09, D-07): in a live zsh with compinit run before
+// the init line, `rj no<Tab>` completes the alias and Enter jumps there, through
+// the same __complete-fn protocol as bash.
+func TestCompleteZsh(t *testing.T) {
+	RequireContainer(t)
+	h := NewHome(t)
+	seedCompleteHome(h)
+	s := Start(t, h, Zsh, Interactive, StartOpts{RCPrelude: zshCompinit})
+	completeJump(t, h, s)
+}
+
+// TestCompleteFish (FB-03, SHELL-09, D-07): the same in a live fish.
+func TestCompleteFish(t *testing.T) {
+	RequireContainer(t)
+	h := NewHome(t)
+	seedCompleteHome(h)
+	s := Start(t, h, Fish, Interactive, StartOpts{})
+	completeJump(t, h, s)
+}
+
 // faultAddon writes the POSIX sh add-on my-workspace-<name> into <home>/addons: it
 // answers __manifest (complete feature, one command id go with the default name
 // fn), touches <home>/addons/called-<name> when it is asked to complete, then runs

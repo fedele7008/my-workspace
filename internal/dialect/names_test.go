@@ -23,6 +23,18 @@ func generatedText(t *testing.T, sh Shell) string {
 		t.Fatalf("RenderFunction: %v", err)
 	}
 	b.WriteString(entry + fn)
+	if sh.HasCompletion() {
+		// The completer is generated code too: the shared prelude and one stub.
+		pre, err := sh.RenderCompletePrelude()
+		if err != nil {
+			t.Fatalf("RenderCompletePrelude: %v", err)
+		}
+		comp, err := sh.RenderComplete("/opt/mw/bin/my-workspace", FunctionSpec{Name: "bm", Addon: "example", CommandID: "go"})
+		if err != nil {
+			t.Fatalf("RenderComplete: %v", err)
+		}
+		b.WriteString(pre + comp)
+	}
 	for _, render := range []func() (string, error){
 		func() (string, error) { return sh.RenderPathPrepend("/x") },
 		func() (string, error) { return sh.RenderExport("A", "b") },
@@ -44,7 +56,7 @@ func generatedText(t *testing.T, sh Shell) string {
 func TestTemplateWords(t *testing.T) {
 	required := map[Shell][]string{
 		Bash: {"[", "break", "builtin", "command", "continue", "export", "for", "function", "if", "return"},
-		Zsh:  {"[", "break", "builtin", "command", "continue", "emulate", "export", "for", "function", "local", "return"},
+		Zsh:  {"[", "break", "builtin", "command", "compadd", "compdef", "continue", "emulate", "export", "for", "function", "local", "return"},
 		Fish: {"break", "builtin", "command", "contains", "continue", "end", "for", "function", "if", "return", "set", "source", "test"},
 	}
 	for _, sh := range allShells {
