@@ -55,6 +55,7 @@
 <p>On this page</p>
 <ul>
 <li><a href="#start-with-a-quick-check">Start with a quick check</a></li>
+<li><a href="#check-your-setup">Check your setup</a></li>
 <li><a href="#functions-are-missing">Your functions are missing</a></li>
 <li><a href="#startup-warnings">Warnings when a shell starts</a></li>
 <li><a href="#config-and-environment-warnings">Warnings about settings and the environment</a></li>
@@ -66,7 +67,30 @@
 </ul>
 </nav>
 <h2 id="start-with-a-quick-check"><a class="anchor" href="#start-with-a-quick-check">Start with a quick check</a></h2>
-<p>Most problems announce themselves with a warning at the top of a new terminal. So before you search this page, open a new terminal, read any warnings, and list your add-ons:</p>
+<p>Run <code>my-workspace doctor</code> first. It checks your whole setup in one go and prints the exact fix for every problem. It changes nothing.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Shell hook
+  ✓ bash: hook installed in ~/.bashrc
+  ✓ bash: init up to date
+
+Config
+  ✓ config.yaml valid (schema 1)
+
+Add-ons
+  ✓ repo 0.1.0: protocol 1
+
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+
+repo
+  ✓ 2 profiles, all directories present
+
+6 ok, 0 warnings, 0 errors</code></pre>
+<figcaption>A healthy setup: every line has a check mark, and the last line counts them.</figcaption>
+</figure>
+<p>If a line starts with <code>!</code> or <code>✗</code>, the line below it begins with <code>fix:</code> and gives the command to run. <a href="#check-your-setup">Check your setup</a> explains each part of the report.</p>
+<p>Doctor also covers what a new terminal tells you. Open one, read any warnings at the top, and list your add-ons:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
 NAME  STATE    PATH                                                        STATUS
@@ -74,6 +98,140 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <figcaption>A healthy setup: the repo add-on is turned on and answered correctly.</figcaption>
 </figure>
 <p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, a short name for the <a href="glossary.html#core">core</a> program, so <code>my-workspace addons</code> prints the same table. It lists every <a href="glossary.html#add-on">add-on</a> the core can see. <code>enabled</code> means you turned it on, and <code>ok</code> means it loaded. Then find the warning or symptom below.</p>
+<h2 id="check-your-setup"><a class="anchor" href="#check-your-setup">Check your setup</a></h2>
+<p>Use <code>my-workspace doctor</code> after an install, after a move to a new machine or whenever something feels off. It looks at the parts that most often break and says what to do next. A plain run only reads, so you can run it as often as you like.</p>
+<h3 id="reading-the-report"><a class="anchor" href="#reading-the-report">Reading the report</a></h3>
+<p>The report is split into sections. Here is a setup with two problems:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Shell hook
+  ✗ bash: no hook in ~/.bashrc
+    fix: my-workspace hook install bash
+  ✗ zsh: no hook in ~/.zshrc
+    fix: my-workspace hook install zsh
+
+Config
+  ✓ config.yaml valid (schema 1)
+
+Add-ons
+  ✓ repo 0.1.0: protocol 1
+
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+
+repo
+  ! prod: the remote contains a password (https://alice:***@example.com/acme/prod.git)
+    fix: repo edit prod --remote &lt;an ssh URL&gt;, or use a git credential helper
+
+3 ok, 1 warning, 2 errors
+<span class="p">$ </span>echo $?
+3</code></pre>
+<figcaption>Two shells have no hook yet, and one profile has a password in its remote.</figcaption>
+</figure>
+<ul>
+<li><strong>Shell hook:</strong> for each shell found on your <code>PATH</code>, whether its <a href="glossary.html#rc-file">rc file</a> has the hook, and whether the saved copy of the shell setup is up to date.</li>
+<li><strong>Config:</strong> whether <code>config.yaml</code> can be read and has a schema this version supports.</li>
+<li><strong>Add-ons:</strong> whether each enabled add-on answers, and whether pending data waits for an add-on.</li>
+<li><strong>Names:</strong> whether a function name was rejected, hides a program on your <code>PATH</code> or matches an alias in your rc files.</li>
+<li>One more section per add-on, named after it, holds that add-on's own checks. The repo add-on looks for missing directories and for passwords in remotes.</li>
+</ul>
+<p>The marks tell you how much each line matters. <code>✓</code> means fine. <code>!</code> means a warning: it works, but look at it. <code>✗</code> means an error: something is broken. Each warning and error is followed by a <code>fix:</code> line with the exact command or edit.</p>
+<p>The last line counts the marks. It says <code>1 warning</code> or <code>2 errors</code> in the singular or plural as needed.</p>
+<p>Fix hints for add-ons use the default command names, such as <code>repo</code>, because the core does not know the names you chose. An add-on that does not answer in time shows <code>__doctor failed: timed out after</code> and the time limit from <code>core.addon_timeout</code>. Pending data is explained under <a href="install.html#add-ons-that-are-not-installed-yet">add-ons that are not installed yet</a>.</p>
+<h3 id="doctor-exit-codes"><a class="anchor" href="#doctor-exit-codes">Exit codes</a></h3>
+<p>The <a href="glossary.html#exit-code">exit code</a> sums up the report, so a script can react to it.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Everything is fine.</td>
+</tr>
+<tr>
+<td>1</td>
+<td>There are warnings and no errors.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>There is at least one error.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>You used the command wrongly, for example <code>--yes</code> without <code>--fix</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3 id="doctor-for-scripts"><a class="anchor" href="#doctor-for-scripts">For scripts: --json</a></h3>
+<p>With <code>--json</code>, doctor prints the report as a JSON array, one object per check, and ends with the same exit code. Here are the first two objects of a longer array:</p>
+<figure class="term" data-ui>
+<pre><code>my-workspace doctor --json
+[
+  {
+    "id": "hook.bash",
+    "section": "Shell hook",
+    "status": "error",
+    "message": "bash: no hook in ~/.bashrc",
+    "fix": "my-workspace hook install bash"
+  },
+  {
+    "id": "addons.loaded",
+    "section": "Add-ons",
+    "addon": "repo",
+    "status": "ok",
+    "message": "repo 0.1.0: protocol 1"
+  }
+]</code></pre>
+<figcaption>The output is shortened. Every real run prints one object per check.</figcaption>
+</figure>
+<ul>
+<li><code>id</code> names the check, for example <code>hook.bash</code>.</li>
+<li><code>section</code> is the heading the check appears under.</li>
+<li><code>status</code> is <code>ok</code>, <code>warn</code> or <code>error</code>.</li>
+<li><code>message</code> says what doctor found.</li>
+<li><code>fix</code> gives the command or edit, and is missing when there is nothing to fix.</li>
+<li><code>addon</code> names the add-on, and is present only for checks that belong to one.</li>
+</ul>
+<h3 id="let-doctor-fix-the-core-setup"><a class="anchor" href="#let-doctor-fix-the-core-setup">Let doctor fix the core setup</a></h3>
+<p>Add <code>--fix</code> and doctor repairs the core's own setup. It creates a missing <code>config.yaml</code>, installs or refreshes the hook in your rc files, and rewrites saved shell setups that are out of date.</p>
+<p>It shows the plan first and changes nothing until you agree. On a terminal you answer <code>Apply these fixes? [y/N]</code>. Add <code>--yes</code> to apply without asking. That flag only works together with <code>--fix</code>.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor --fix
+doctor --fix will:
+  - create config.yaml (starter file)
+  - install the hook in ~/.zshrc
+  - refresh the init snapshot for bash
+  - refresh the init snapshot for zsh
+
+--- ~/.config/my-workspace/config.yaml
++ a commented starter config (schema 1, no add-ons enabled)
+
+--- ~/.zshrc
++ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;
++ # Managed by "my-workspace hook install"; edits inside this block are replaced.
++ eval "$(my-workspace init zsh)"
++ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;
+
+the saved init for bash in ~/.cache/my-workspace is rewritten from the current configuration
+
+the saved init for zsh in ~/.cache/my-workspace is rewritten from the current configuration
+Apply these fixes? [y/N] y
+
+doctor: applied 4 fixes</code></pre>
+<figcaption>The plan comes first, then the question. The report runs again afterwards.</figcaption>
+</figure>
+<p>Before an rc file changes, it is copied into a , and doctor says <code>doctor: backup in</code> followed by the folder. Shells that are already open need a new shell to pick up the refreshed setup.</p>
+<p>With no terminal and no <code>--yes</code>, the exit code is 75 and nothing changes.</p>
+<p>Add-on problems are never repaired. Doctor only shows their fix commands. The data of your add-ons, such as your repo list, is never touched.</p>
+<h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">What doctor cannot see</a></h3>
+<p>Doctor looks for clashes between your function names and your aliases by reading your rc files as text. It never starts your shell. Aliases created by a framework or by a file your rc file loads in an unusual way are not seen, and the report says so in the Names section.</p>
+<p>If a function you defined does not behave, ask your shell directly. Run <code>type rj</code> to see what the shell will run for that name.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Your functions are missing</a></h2>
 <p>Read this section when a command such as <code>rj</code> or <code>mw</code> doesn't exist in your shell. The <a href="glossary.html#shell-function">shell functions</a> of my-workspace are defined once, when a shell starts. So most fixes end with opening a new shell.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function is not found after you edited your rc file</a></h3>

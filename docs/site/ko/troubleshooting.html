@@ -55,6 +55,7 @@
 <p>이 페이지의 내용</p>
 <ul>
 <li><a href="#start-with-a-quick-check">먼저 해 볼 간단한 점검</a></li>
+<li><a href="#check-your-setup">설정 점검하기</a></li>
 <li><a href="#functions-are-missing">함수가 없을 때</a></li>
 <li><a href="#startup-warnings">셸을 시작할 때 나오는 경고</a></li>
 <li><a href="#config-and-environment-warnings">설정 값과 환경에 관한 경고</a></li>
@@ -66,7 +67,30 @@
 </ul>
 </nav>
 <h2 id="start-with-a-quick-check"><a class="anchor" href="#start-with-a-quick-check">먼저 해 볼 간단한 점검</a></h2>
-<p>문제가 있으면 대개 새 터미널 맨 위에 경고가 떠요. 그러니 이 페이지를 뒤지기 전에 새 터미널을 열어 경고부터 읽고, 애드온 목록을 확인해 보세요.</p>
+<p>먼저 <code>my-workspace doctor</code>를 실행하세요. 설정 전체를 한 번에 점검하고, 문제마다 정확한 해결 방법을 알려 줘요. 아무것도 바꾸지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Shell hook
+  ✓ bash: hook installed in ~/.bashrc
+  ✓ bash: init up to date
+
+Config
+  ✓ config.yaml valid (schema 1)
+
+Add-ons
+  ✓ repo 0.1.0: protocol 1
+
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+
+repo
+  ✓ 2 profiles, all directories present
+
+6 ok, 0 warnings, 0 errors</code></pre>
+<figcaption>정상 상태예요. 모든 줄에 체크 표시가 있고, 마지막 줄이 개수를 세어 줘요.</figcaption>
+</figure>
+<p>줄이 <code>!</code>나 <code>✗</code>로 시작하면 그 아래 줄이 <code>fix:</code>로 시작하고, 실행할 명령이 나와요. 보고서의 각 부분은 <a href="#check-your-setup">설정 점검하기</a>에서 설명해요.</p>
+<p>새 터미널이 알려 주는 내용도 doctor가 함께 다뤄요. 새 터미널을 열어 맨 위의 경고를 읽고, 애드온 목록을 확인해 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
 NAME  STATE    PATH                                                        STATUS
@@ -74,6 +98,140 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <figcaption>정상 상태예요. repo 애드온이 켜져 있고 질문에 제대로 답했어요.</figcaption>
 </figure>
 <p><code>mw</code>는 <a href="glossary.html#core">코어(core)</a> 프로그램을 짧게 부르는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>라서 <code>my-workspace addons</code>도 같은 표를 보여 줘요. 이 표에는 코어가 찾은 <a href="glossary.html#add-on">애드온(add-on)</a>이 모두 나와요. <code>enabled</code>는 직접 켜 둔 애드온이고, <code>ok</code>는 문제없이 불러왔다는 표시예요. 그다음 아래에서 해당하는 경고나 증상을 찾아보세요.</p>
+<h2 id="check-your-setup"><a class="anchor" href="#check-your-setup">설정 점검하기</a></h2>
+<p>설치한 뒤, 새 컴퓨터로 옮긴 뒤, 뭔가 이상할 때마다 <code>my-workspace doctor</code>를 실행하세요. 가장 자주 깨지는 부분을 살펴보고 다음에 할 일을 알려 줘요. 그냥 실행하면 읽기만 해서 몇 번이든 실행해도 돼요.</p>
+<h3 id="reading-the-report"><a class="anchor" href="#reading-the-report">보고서 읽는 법</a></h3>
+<p>보고서는 여러 절로 나뉘어요. 문제가 두 가지 있는 설정을 보세요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Shell hook
+  ✗ bash: no hook in ~/.bashrc
+    fix: my-workspace hook install bash
+  ✗ zsh: no hook in ~/.zshrc
+    fix: my-workspace hook install zsh
+
+Config
+  ✓ config.yaml valid (schema 1)
+
+Add-ons
+  ✓ repo 0.1.0: protocol 1
+
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+
+repo
+  ! prod: the remote contains a password (https://alice:***@example.com/acme/prod.git)
+    fix: repo edit prod --remote &lt;an ssh URL&gt;, or use a git credential helper
+
+3 ok, 1 warning, 2 errors
+<span class="p">$ </span>echo $?
+3</code></pre>
+<figcaption>셸 두 개에 아직 훅이 없고, 프로필 하나의 원격에 비밀번호가 들어 있어요.</figcaption>
+</figure>
+<ul>
+<li><strong>Shell hook:</strong> <code>PATH</code>에서 찾은 셸마다 <a href="glossary.html#rc-file">rc 파일</a>에 훅이 있는지, 저장해 둔 셸 설정이 최신인지 봐요.</li>
+<li><strong>Config:</strong> <code>config.yaml</code>을 읽을 수 있는지, 이 버전이 지원하는 스키마인지 봐요.</li>
+<li><strong>Add-ons:</strong> 켜진 애드온이 각각 응답하는지, 애드온을 기다리는 보류 데이터가 있는지 봐요.</li>
+<li><strong>Names:</strong> 거부된 함수 이름이 있는지, <code>PATH</code>의 프로그램을 가리는지, rc 파일의 별칭과 겹치는지 봐요.</li>
+<li>애드온마다 그 이름의 절이 하나 더 있고, 그 애드온 고유의 점검이 들어 있어요. repo 애드온은 없어진 디렉터리와 원격에 든 비밀번호를 찾아요.</li>
+</ul>
+<p>표시는 각 줄이 얼마나 중요한지 알려 줘요. <code>✓</code>는 괜찮다는 뜻이에요. <code>!</code>는 경고예요. 동작은 하지만 살펴보세요. <code>✗</code>는 오류예요. 뭔가 깨져 있어요. 경고와 오류 아래에는 정확한 명령이나 수정 방법이 적힌 <code>fix:</code> 줄이 따라와요.</p>
+<p>마지막 줄은 표시의 개수를 세어 줘요. 개수에 따라 <code>1 warning</code>이나 <code>2 errors</code>처럼 단수와 복수로 써요.</p>
+<p>애드온의 해결 안내에는 <code>repo</code>처럼 기본 명령 이름이 쓰여요. 코어는 내가 고른 이름을 모르기 때문이에요. 제시간에 응답하지 않은 애드온은 <code>__doctor failed: timed out after</code>와 <code>core.addon_timeout</code>의 제한 시간이 나와요. 보류 데이터는 <a href="install.html#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a>에서 설명해요.</p>
+<h3 id="doctor-exit-codes"><a class="anchor" href="#doctor-exit-codes">종료 코드</a></h3>
+<p><a href="glossary.html#exit-code">종료 코드(exit code)</a>는 보고서를 한 숫자로 요약해요. 그래서 스크립트가 그에 맞게 반응할 수 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>코드</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>모두 정상이에요.</td>
+</tr>
+<tr>
+<td>1</td>
+<td>경고만 있고 오류는 없어요.</td>
+</tr>
+<tr>
+<td>3</td>
+<td>오류가 하나 이상 있어요.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>명령을 잘못 썼어요. 예를 들어 <code>--fix</code> 없이 <code>--yes</code>를 썼어요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3 id="doctor-for-scripts"><a class="anchor" href="#doctor-for-scripts">스크립트용: --json</a></h3>
+<p><code>--json</code>을 붙이면 doctor가 보고서를 JSON 배열로 출력해요. 점검 하나가 객체 하나이고, 종료 코드는 똑같아요. 아래는 긴 배열의 앞쪽 객체 두 개예요.</p>
+<figure class="term" data-ui>
+<pre><code>my-workspace doctor --json
+[
+  {
+    "id": "hook.bash",
+    "section": "Shell hook",
+    "status": "error",
+    "message": "bash: no hook in ~/.bashrc",
+    "fix": "my-workspace hook install bash"
+  },
+  {
+    "id": "addons.loaded",
+    "section": "Add-ons",
+    "addon": "repo",
+    "status": "ok",
+    "message": "repo 0.1.0: protocol 1"
+  }
+]</code></pre>
+<figcaption>출력을 줄였어요. 실제로는 점검마다 객체 하나가 나와요.</figcaption>
+</figure>
+<ul>
+<li><code>id</code>는 <code>hook.bash</code>처럼 점검의 이름이에요.</li>
+<li><code>section</code>은 그 점검이 속한 제목이에요.</li>
+<li><code>status</code>는 <code>ok</code>, <code>warn</code>, <code>error</code> 중 하나예요.</li>
+<li><code>message</code>는 doctor가 찾은 내용이에요.</li>
+<li><code>fix</code>는 명령이나 수정 방법이에요. 고칠 것이 없으면 이 키는 없어요.</li>
+<li><code>addon</code>은 애드온의 이름이에요. 애드온에 속한 점검에만 들어 있어요.</li>
+</ul>
+<h3 id="let-doctor-fix-the-core-setup"><a class="anchor" href="#let-doctor-fix-the-core-setup">doctor가 코어 설정을 고치게 하기</a></h3>
+<p><code>--fix</code>를 붙이면 doctor가 코어 자신의 설정을 고쳐요. 없는 <code>config.yaml</code>을 만들고, rc 파일의 훅을 설치하거나 새로 고치고, 오래된 저장 셸 설정을 다시 써요.</p>
+<p>먼저 계획을 보여 주고, 동의하기 전에는 아무것도 바꾸지 않아요. 터미널에서는 <code>Apply these fixes? [y/N]</code>에 답해요. 묻지 않고 적용하려면 <code>--yes</code>를 붙여요. 이 플래그는 <code>--fix</code>와 함께만 쓸 수 있어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor --fix
+doctor --fix will:
+  - create config.yaml (starter file)
+  - install the hook in ~/.zshrc
+  - refresh the init snapshot for bash
+  - refresh the init snapshot for zsh
+
+--- ~/.config/my-workspace/config.yaml
++ a commented starter config (schema 1, no add-ons enabled)
+
+--- ~/.zshrc
++ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;
++ # Managed by "my-workspace hook install"; edits inside this block are replaced.
++ eval "$(my-workspace init zsh)"
++ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;
+
+the saved init for bash in ~/.cache/my-workspace is rewritten from the current configuration
+
+the saved init for zsh in ~/.cache/my-workspace is rewritten from the current configuration
+Apply these fixes? [y/N] y
+
+doctor: applied 4 fixes</code></pre>
+<figcaption>계획이 먼저 나오고 질문이 이어져요. 그다음에 보고서가 다시 실행돼요.</figcaption>
+</figure>
+<p>rc 파일을 바꾸기 전에는 에 복사해 두고, <code>doctor: backup in</code> 뒤에 폴더를 알려 줘요. 이미 열려 있는 셸은 새 셸을 열어야 새 설정이 적용돼요.</p>
+<p>터미널도 없고 <code>--yes</code>도 없으면 종료 코드는 75이고 아무것도 바뀌지 않아요.</p>
+<p>애드온의 문제는 절대 고치지 않아요. doctor는 해결 명령만 보여 줘요. repo 목록 같은 애드온의 데이터도 건드리지 않아요.</p>
+<h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">doctor가 볼 수 없는 것</a></h3>
+<p>doctor는 rc 파일을 텍스트로 읽어서 함수 이름과 별칭이 겹치는지 찾아요. 셸을 직접 실행하지는 않아요. 프레임워크가 만든 별칭이나 rc 파일이 특이한 방식으로 불러오는 파일의 별칭은 보지 못해요. 보고서의 Names 절에도 그렇게 적혀 있어요.</p>
+<p>정의한 함수가 이상하게 동작하면 셸에 직접 물어보세요. <code>type rj</code>를 실행하면 그 이름으로 셸이 무엇을 실행할지 알 수 있어요.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">함수가 없을 때</a></h2>
 <p><code>rj</code>나 <code>mw</code> 같은 명령이 셸에 없다고 나오면 이 절을 보세요. my-workspace의 <a href="glossary.html#shell-function">셸 함수(shell function)</a>는 셸이 시작될 때 한 번만 정의돼요. 그래서 해결책은 대부분 새 셸을 여는 것으로 끝나요.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">rc 파일을 고친 뒤에도 함수가 없을 때</a></h3>

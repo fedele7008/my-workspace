@@ -50,7 +50,7 @@
 <main id="main">
 <h1>Install and shell setup</h1>
 <p>This page is the full reference for installing my-workspace: where each program goes, which line goes in which file, and how to switch it off or remove it. Come here when you set up a second machine or need a detail that <a href="getting-started.html">Getting started</a> skips.</p>
-<p>If this is your first install, follow Getting started instead. It walks through the same steps with sample output. Either way, nothing outside your home directory changes.</p>
+<p>If this is your first install, follow Getting started instead. It walks through the same steps with sample output. Either way, nothing outside your home directory changes. To carry your setup to a second machine, see <a href="#move-to-a-new-machine">Move to a new machine</a>.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
@@ -63,6 +63,7 @@
 <li><a href="#the-kill-switch">The kill switch</a></li>
 <li><a href="#tab-completion">Tab completion</a></li>
 <li><a href="#rebuilding-or-moving-the-core">Rebuilding or moving the core</a></li>
+<li><a href="#move-to-a-new-machine">Move to a new machine</a></li>
 <li><a href="#uninstall">Uninstall</a></li>
 </ul>
 </nav>
@@ -150,6 +151,234 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <h2 id="rebuilding-or-moving-the-core"><a class="anchor" href="#rebuilding-or-moving-the-core">Rebuilding or moving the core</a></h2>
 <p>Your functions call the core by its full path, with symlinks resolved. A shell that started before you moved the core keeps calling the old path, so open a new shell after a move.</p>
 <p>A plain build reports its version as <code>dev</code>. A release build can set the version with <code>-ldflags "-X main.version=..."</code>.</p>
+<h2 id="move-to-a-new-machine"><a class="anchor" href="#move-to-a-new-machine">Move to a new machine</a></h2>
+<p>A new computer should not mean setting everything up again by hand. Two commands do the move. <code>my-workspace export</code> on the old machine writes one file, and <code>my-workspace import</code> on the new machine reads it.</p>
+<pre><code>my-workspace export alice.mwbundle
+my-workspace import alice.mwbundle</code></pre>
+<p>That file is a : one encrypted file with your settings and your repo list. The steps below explain what is inside, how the password works and what each command prints.</p>
+<h3 id="what-travels-in-a-bundle"><a class="anchor" href="#what-travels-in-a-bundle">What travels in a bundle</a></h3>
+<p>A bundle holds your <code>config.yaml</code> and the saved data of every enabled <a href="glossary.html#add-on">add-on</a> that can export. For the repo add-on, that is your list of <a href="glossary.html#profile">profiles</a>.</p>
+<ul>
+<li>It carries <code>config.yaml</code>, each profile with its remote and branch, and the names of the shells where you installed the hook.</li>
+<li>It does not carry the files inside your checkouts. Import clones them again from the remote.</li>
+<li>It does not carry your rc files, ssh keys or git credentials, and it carries no programs unless you ask for <code>--with-binaries</code>.</li>
+</ul>
+<p>So install my-workspace on the new machine the usual way first. Import brings your settings, not the programs.</p>
+<h3 id="export-your-workspace"><a class="anchor" href="#export-your-workspace">Export your workspace</a></h3>
+<p>Run export on the old machine. Give it a file name, or leave the name out and you get <code>my-workspace-&lt;date&gt;-&lt;time&gt;.mwbundle</code> in the current directory. It asks for a password twice, as the next section explains.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export alice.mwbundle
+Bundle password:
+Repeat password:
+/home/alice/alice.mwbundle
+<span class="e">export: wrote /home/alice/alice.mwbundle (1 add-ons, 2 files)</span>
+<span class="e">export: bundle contains 1 secrets (repo: prod)</span>
+<span class="e">export:   url-credential in repo/repo.yaml line 13 (prod)</span></code></pre>
+<figcaption>Dimmed lines go to stderr. The line before them is the file's full path, printed on stdout.</figcaption>
+</figure>
+<p>After the two passwords, the command prints the full path of the file, so a script can use it. The dimmed lines are a report. It counts the add-ons and files. Then it lists the secrets inside the bundle.</p>
+<p>Here the secret is a password written inside the remote address of the profile <code>prod</code>. The report names the secret and says where it sits. It never prints the value. When nothing secret is found, it says <code>export: bundle contains no secrets</code>.</p>
+<p>An existing file is never replaced unless you add <code>--force</code>. An add-on that is switched off, or that cannot export, is named in the report and left out. A password inside a remote address is better replaced by an ssh remote or a git credential helper.</p>
+<h3 id="the-bundle-password"><a class="anchor" href="#the-bundle-password">The bundle password</a></h3>
+<p>Export asks for the password on your terminal, twice, and it must have at least 12 characters. Import and inspect ask once. Nothing you type is shown.</p>
+<p>In a script, set <code>MW_BUNDLE_PASSWORD</code> instead. The program reads it once and removes it from its own environment, so nothing it starts can see it. Export applies the same 12-character minimum to it. These lines work in bash:</p>
+<pre><code>read -rs -p "Bundle password: " MW_BUNDLE_PASSWORD
+export MW_BUNDLE_PASSWORD
+my-workspace export alice.mwbundle</code></pre>
+<p>There is no password option, on purpose. An argument shows up in process lists and in your shell history. For the same reason, don't type the password straight into the command line. A phrase such as <code>correct-horse-battery</code> is long enough. Use your own.</p>
+<p>With no terminal and no <code>MW_BUNDLE_PASSWORD</code>, the command stops with exit code 75 and writes nothing. A wrong password gives <code>my-workspace: wrong password, or not a my-workspace bundle</code>.</p>
+<h3 id="how-safe-is-a-bundle"><a class="anchor" href="#how-safe-is-a-bundle">How safe is a bundle</a></h3>
+<p>A bundle is always encrypted, and your secrets are only ever inside that encryption. Without the password, the file is unreadable. But it is only as safe as its password: anyone who gets the file can keep guessing offline.</p>
+<p>The password is stretched with a slow method called scrypt, so every guess costs time. A short or common password can still fall. Use a long phrase, and delete the bundle when the move is done.</p>
+<p>Some copies are not encrypted, so know where they are:</p>
+<ul>
+<li><code>inspect --show-secrets</code> prints credentials on your screen. <code>inspect --extract</code> writes them to files in plain text.</li>
+<li>A  holds plain copies of the files an import changed. They can contain secrets.</li>
+<li> stays in your state directory. It is encrypted, and anyone who knows the bundle password can open it.</li>
+</ul>
+<p>All of these sit under your own state directory, which only you can read. Delete what you no longer need.</p>
+<h3 id="look-inside-a-bundle"><a class="anchor" href="#look-inside-a-bundle">Look inside a bundle</a></h3>
+<p>You can look inside a bundle before you trust it. <code>my-workspace inspect</code> asks for the password, prints what the bundle holds and changes nothing on your machine.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace inspect alice.mwbundle
+Bundle password:
+bundle:    alice.mwbundle
+created:   2026-11-22T09:30:12Z by alice@laptop (home /home/alice)
+tool:      my-workspace dev (protocol 1), format 1
+add-ons:   repo 0.1.0 (2 profiles)
+checksums: OK (2 files)
+secrets:   1 url-credential (repo: prod)
+shells:    bash
+
+== core/config.yaml ==
+schema: 1
+addons:
+  repo:
+    enabled: true
+
+== repo: 2 profiles ==
+alias  project  version  ref     path         remote
+       tools             master  ~/src/tools  ssh://git@example.com/acme/tools.git
+       prod     7.2      master  ~/src/prod   https://alice:***@example.com/acme/prod.git</code></pre>
+<figcaption>The top block is a summary. The config text and one table per add-on follow.</figcaption>
+</figure>
+<p>The summary says who made the bundle and when, which add-ons it holds, whether every file matches its checksum, which secrets it carries and which shells it recorded.</p>
+<p>Credentials show as <code>***</code>. Add <code>--show-secrets</code> to print them. With <code>--extract DIR</code>, inspect writes the decrypted files into a folder instead. That folder must not exist, or must be empty. The files hold secrets in plain text, so delete the folder when you are done.</p>
+<h3 id="import-on-the-new-machine"><a class="anchor" href="#import-on-the-new-machine">Import on the new machine</a></h3>
+<p>Install my-workspace and your add-ons on the new machine, then import. Start with a dry run. It shows every change and makes none.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --dry-run
+Bundle password:
+<span class="e">import (dry run): config.yaml would be written from the bundle</span>
+<span class="e">import (dry run): repo: 2 added, 0 unchanged, 0 kept, 2 cloned</span>
+<span class="e">import (dry run): repo: tools: cloned: would clone master from ssh://git@example.com/acme/tools.git</span>
+<span class="e">import (dry run): repo: prod: cloned: would clone master from https://alice:***@example.com/acme/prod.git</span>
+<span class="e">import (dry run): --- ~/.bashrc</span>
+<span class="e">import (dry run): + # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">import (dry run): + # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">import (dry run): + eval "$(my-workspace init bash)"</span>
+<span class="e">import (dry run): + # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span></code></pre>
+<figcaption>A dry run creates no file, folder or backup. Nothing is cloned.</figcaption>
+</figure>
+<p>A real import does these things in order. It writes <code>config.yaml</code>, or merges into the one you have. It gives each enabled add-on its part, and the repo add-on registers the profiles.</p>
+<p>Then it clones the repositories whose folder is missing, using the remote and branch in the profile. Last, it offers to put the hook back for the shells the bundle recorded.</p>
+<p>On a terminal, you tick the repositories to clone in a list headed <code>Clone these repositories?</code>. Then you answer <code>Install the shell hook in these files? [y/N]</code>. A folder that already exists is never written into.</p>
+<p>Paths written with <code>~</code> follow your new home directory. When a path moved, import says <code>path moved from the old home into yours</code>. For a path outside your home it says <code>points outside your home</code>, so check that the folder exists here.</p>
+<p>These flags change what import does:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--dry-run</code></td>
+<td>Shows every change and makes none. No file, folder or backup is created.</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Clones every missing repository and installs the hook without asking.</td>
+</tr>
+<tr>
+<td><code>--no-clone</code></td>
+<td>Registers the profiles and clones nothing.</td>
+</tr>
+<tr>
+<td><code>--shell LIST</code></td>
+<td>Hooks the shells you name instead of the recorded ones. Write them comma-separated: bash, zsh, fish.</td>
+</tr>
+<tr>
+<td><code>--work-root DIR</code></td>
+<td>Puts profiles that were under the bundle's <a href="glossary.html#work-root">work root</a> under DIR, an absolute path or one starting with <code>~</code>. The <code>work_root</code> setting itself stays as it is.</td>
+</tr>
+<tr>
+<td><code>--resume</code></td>
+<td>Applies data kept for add-ons that are ready now. It takes no file name. See below.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3 id="when-something-is-already-there"><a class="anchor" href="#when-something-is-already-there">When something is already there</a></h3>
+<p>The rule is simple: your data wins. Import only adds what this machine is missing. A value you already have stays, and the report says <code>kept</code>.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --no-clone
+Bundle password:
+<span class="e">import: config.yaml: 0 added, 2 unchanged, 1 kept</span>
+<span class="e">import: config.yaml: kept your value of core.addon_timeout</span>
+<span class="e">import: repo: 2 added, 1 unchanged, 0 kept, 1 skipped</span>
+<span class="e">import: repo: tools: unchanged: directory exists; kept</span>
+<span class="e">import: repo: prod: skipped: not cloned (--no-clone)</span></code></pre>
+<figcaption>Here the new machine already had its own core.addon_timeout and a checkout of tools.</figcaption>
+</figure>
+<p>In each count, added means new here, unchanged means already identical, and kept means different, so your version stayed.</p>
+<p>Before import changes a file you already have, it copies the old file into a backup folder. It then says <code>import: backups in ~/.local/state/my-workspace/backups/20261122T093000Z</code>. Inside are <code>core/config.yaml</code>, <code>repo/repo.yaml</code> and your rc files, in folders by shell.</p>
+<p>Nothing deletes a backup folder for you. Remove it yourself when you no longer need it.</p>
+<h3 id="running-import-again"><a class="anchor" href="#running-import-again">Running import again</a></h3>
+<p>Running import again is safe. Anything imported earlier is not touched a second time. Repositories that are still missing are offered again, for example after you skipped them or a clone failed.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
+Bundle password:
+<span class="e">import: config.yaml: 0 added, 2 unchanged, 0 kept</span>
+<span class="e">import: repo: 0 added, 2 unchanged, 0 kept</span>
+<span class="e">import: nothing to change</span></code></pre>
+<figcaption>Everything was already in place, so there was nothing to do.</figcaption>
+</figure>
+<p>When nothing is left to do, import ends with <code>import: nothing to change</code>. An import that kept add-on data for later never says that, because something is still waiting.</p>
+<h3 id="without-a-terminal"><a class="anchor" href="#without-a-terminal">Without a terminal</a></h3>
+<p>Import also works over <code>ssh</code> without a terminal, or in a script. It then imports only profiles and settings. It clones nothing and leaves your rc files alone, because a question needs someone to answer it.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
+<span class="e">import: config.yaml written from the bundle</span>
+<span class="e">import: repo: 2 added, 0 unchanged, 0 kept, 2 skipped</span>
+<span class="e">import: repo: tools: skipped: not cloned: no terminal</span>
+<span class="e">import: repo: prod: skipped: not cloned: no terminal</span>
+<span class="e">import: skipped without a terminal: cloning 2 repositories, installing the shell hook; run again with --yes, or on a terminal</span></code></pre>
+<figcaption>The password came from MW_BUNDLE_PASSWORD. The last line says what was skipped.</figcaption>
+</figure>
+<p>Run import again with <code>--yes</code>, or on a terminal, to finish the job. Without a password and without a terminal, the command stops with exit code 75.</p>
+<h3 id="add-ons-that-are-not-installed-yet"><a class="anchor" href="#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a></h3>
+<p>Sometimes the bundle holds data for an add-on this machine cannot use yet. It may not be installed, or be switched off in <code>config.yaml</code>, or have no import step, one of its . Import does not lose that data.</p>
+<p>It keeps the data as pending add-on data in your state directory, encrypted, and tells you what to do.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --no-clone
+Bundle password:
+<span class="e">import: config.yaml: 0 added, 2 unchanged, 0 kept</span>
+<span class="e">import: add-on repo is not installed; its data is kept for later: install it, then run my-workspace import --resume</span>
+<span class="p">$ </span>my-workspace import --resume
+<span class="e">import --resume: still pending: repo (not installed)</span></code></pre>
+<figcaption>The data waits in the state directory until the add-on is ready.</figcaption>
+</figure>
+<p>Install and enable the add-on, then run <code>my-workspace import --resume</code>. It asks for the password again and applies the kept data by the same rules as import. It takes the same flags, but no file name.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import --resume --no-clone
+Bundle password:
+<span class="e">import --resume: repo: 2 added, 1 unchanged, 0 kept, 1 skipped</span>
+<span class="e">import --resume: repo: tools: unchanged: directory exists; kept</span>
+<span class="e">import --resume: repo: prod: skipped: not cloned (--no-clone)</span>
+<span class="p">$ </span>my-workspace import --resume
+<span class="e">import --resume: nothing pending</span></code></pre>
+<figcaption>After the add-on is installed, resume applies the kept data once.</figcaption>
+</figure>
+<p>With nothing left it says <code>import --resume: nothing pending</code>. <code>my-workspace doctor</code> also shows pending data, as a warning with the command that fixes it.</p>
+<p>To bring the programs along, export with <code>--with-binaries</code>. The bundle then also holds <code>my-workspace</code> and the add-ons it exported. Import installs the ones that are missing before it imports any data. Each one gets a line such as <code>program my-workspace-repo: install</code>.</p>
+<p>This works only between machines with the same operating system and CPU type. Otherwise import refuses and says so. It never replaces a program you already have, and it never runs one.</p>
+<h3 id="export-and-import-exit-codes"><a class="anchor" href="#export-and-import-exit-codes">Exit codes</a></h3>
+<p>Export, inspect and import share these <a href="glossary.html#exit-code">exit codes</a>.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Done. An import that skipped cloning for lack of a terminal also ends with 0.</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Something failed: a wrong password, a damaged bundle, a file that already exists or a step that went wrong.</td>
+</tr>
+<tr>
+<td>75</td>
+<td>No password was given and there is no terminal to ask on.</td>
+</tr>
+<tr>
+<td>78</td>
+<td>A <code>config.yaml</code> that cannot be used, for example one with a newer schema than this version supports.</td>
+</tr>
+<tr>
+<td>130</td>
+<td>You pressed Ctrl-C.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h2 id="uninstall"><a class="anchor" href="#uninstall">Uninstall</a></h2>
 <p>Remove the rc line and delete the programs. If you also want your settings gone, delete the config, state and cache directories. By default the last two are <code>~/.local/state/my-workspace</code> and <code>~/.cache/my-workspace</code>.</p>
 <p>The config directory also holds your repo list, <code>repo.yaml</code>, so copy it first if you may want it back. Your checkouts stay where they are: the repo add-on never deletes them.</p>
