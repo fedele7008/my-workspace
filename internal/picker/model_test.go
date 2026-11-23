@@ -208,29 +208,33 @@ func TestKeys(t *testing.T) {
 		t.Errorf("down past the bottom chose %q, want old", got)
 	}
 
-	// Ctrl-J selects like Enter (an Enter typed on a cooked terminal arrives as LF).
+	// D-14 (Phase 03.1): Ctrl-J moves down and Ctrl-K moves up; neither selects.
 	j := send(t, m, keyCtrlN, keyCtrlJ)
-	if id, cancelled := j.Result(); id != "p72" || cancelled {
-		t.Errorf("ctrl+n, ctrl+j: Result = (%q, %v), want (p72, false)", id, cancelled)
+	if id, cancelled := j.Result(); id != "" || cancelled || j.done {
+		t.Errorf("ctrl+n, ctrl+j: Result = (%q, %v), done %v, want the picker open", id, cancelled, j.done)
+	}
+	if got := chosen(t, j); got != "old" {
+		t.Errorf("ctrl+n, ctrl+j then Enter chose %q, want old (the third row)", got)
 	}
 	empty := send(t, m, typed("zzzz")...)
-	for _, sel := range []tea.KeyPressMsg{keyEnter, keyCtrlJ} {
-		e := send(t, empty, sel)
-		if id, cancelled := e.Result(); id != "" || cancelled || e.done {
-			t.Errorf("%s with no rows shown: Result = (%q, %v), done %v, want the picker open", sel.String(), id, cancelled, e.done)
-		}
+	e := send(t, empty, keyEnter)
+	if id, cancelled := e.Result(); id != "" || cancelled || e.done {
+		t.Errorf("Enter with no rows shown: Result = (%q, %v), done %v, want the picker open", id, cancelled, e.done)
 	}
 
-	// Ctrl-K is unbound: no move, no edit of the filter.
+	// Ctrl-K moves back up and leaves the filter text alone.
 	k := send(t, m, typed("p")...)
-	k = send(t, k, keyCtrlN)
-	before := cursorRow(t, k)
+	k = send(t, k, keyCtrlN, keyCtrlN)
+	third := cursorRow(t, k)
 	k = send(t, k, keyCtrlK)
 	if got := prompt(k); got != "> p" {
 		t.Errorf("prompt after ctrl+k = %q, want %q", got, "> p")
 	}
-	if got := cursorRow(t, k); got != before {
-		t.Errorf("cursor row after ctrl+k = %q, want unchanged %q", got, before)
+	if got := cursorRow(t, k); got == third || !strings.Contains(got, "p72") {
+		t.Errorf("cursor row after ctrl+k = %q, want the second row (p72), was %q", got, third)
+	}
+	if got := chosen(t, k); got != "p72" {
+		t.Errorf("ctrl+k then Enter chose %q, want p72", got)
 	}
 
 	// Ctrl-Z is ignored on purpose: a nil command, so neither tea.Suspend nor tea.Quit.

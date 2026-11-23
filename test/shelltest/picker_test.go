@@ -153,10 +153,10 @@ func rankedDirs(query string) []string {
 // pickerShells are the shells the picker tests run in.
 var pickerShells = []Shell{Bash, Zsh, Fish}
 
-// TestRepoPickerAmbiguous (D-07, D-14 as amended 2026-11-22): `rj prod` matches
-// three profiles, so the core picker opens with `prod` already typed. Down moves
-// with Ctrl-N and Up with Ctrl-P; Enter and Ctrl-J (0x0A) both select; Ctrl-K is
-// unbound; Ctrl-Z is ignored and the picker keeps reading keys. Each case has its
+// TestRepoPickerAmbiguous (D-07, D-14 as amended in Phase 03.1, FB-12): `rj prod`
+// matches three profiles, so the core picker opens with `prod` already typed.
+// Down moves with Ctrl-N and Ctrl-J (0x0A), Up with Ctrl-P and Ctrl-K; Enter
+// selects; Ctrl-Z is ignored and the picker keeps reading keys. Each case has its
 // own home because a jump records recent use, which would reorder the ranking
 // rankedDirs assumes (never used).
 func TestRepoPickerAmbiguous(t *testing.T) {
@@ -166,8 +166,8 @@ func TestRepoPickerAmbiguous(t *testing.T) {
 	}{
 		{"ctrl-n-enter", "\x0e\r", 1},
 		{"ctrl-p-up", "\x0e\x0e\x10\r", 1},
-		{"ctrl-j-selects", "\n", 0},
-		{"ctrl-k-unbound", "\x0e\x0b\r", 1},
+		{"ctrl-j-down", "\n\r", 1},
+		{"ctrl-k-up", "\x0e\x0e\x0b\r", 1},
 		{"ctrl-z-ignored", "\x1a\x0e\r", 1},
 	}
 	for _, sh := range pickerShells {
@@ -196,13 +196,14 @@ func TestRepoPickerAmbiguous(t *testing.T) {
 	}
 }
 
-// TestRepoPickerTypeAhead (UAT G-02-1): an Enter typed before the picker starts
-// used to move the cursor in zsh instead of selecting. "same-burst" writes the
-// command line and the Enter in one pty write: zsh's line editor keeps ICRNL on
-// and stores the Enter as LF (ctrl+j), bash and fish keep CR. "after-start"
+// TestRepoPickerTypeAhead (UAT G-02-1, D-14 as amended in Phase 03.1): an Enter
+// typed before the picker starts must select the first ranked row. "same-burst"
+// writes the command line and the Enter in one pty write: zsh's line editor keeps
+// ICRNL on and stores the Enter as LF, bash and fish keep CR. "after-start"
 // writes the Enter while rj is starting, on the cooked terminal, so it reaches
-// the picker as LF in every shell (or as CR if the picker is already raw). Either
-// byte must select the first ranked row.
+// the picker as LF in every shell (or as CR if the picker is already raw). The
+// picker's own reader (pendingReader) turns an LF that was already queued when
+// raw mode began into Enter instead of ctrl+j selecting.
 func TestRepoPickerTypeAhead(t *testing.T) {
 	cases := []struct {
 		name string

@@ -85,12 +85,25 @@ func Sanitized(req protocol.PickRequest) protocol.PickRequest {
 // captured stdout never decides it) and from environ (NO_COLOR, TERM). The
 // picker renders inline, without the alternate screen, and erases itself on exit.
 // An invalid request (see Validate) is refused before anything is drawn.
+//
+// Before Bubble Tea starts, Run switches tty to raw mode itself and counts the
+// bytes already queued (rawPending), so the input wrapper (pendingReader) can
+// turn an LF typed ahead, while the terminal was cooked, into Enter; an LF that
+// arrives later is Ctrl-J. Bubble Tea then saves and restores our raw state, and
+// the deferred restore puts the original mode back last. If the count cannot be
+// read the picker still works and every LF is Ctrl-J.
 func Run(req protocol.PickRequest, tty *os.File, environ []string) (string, error) {
 	if err := Validate(req); err != nil {
 		return "", err
 	}
 	profile := colorprofile.Detect(tty, environ)
-	p := tea.NewProgram(New(req), tea.WithInput(tty), tea.WithOutput(tty), tea.WithColorProfile(profile))
+	restore, pending, err := rawPending(tty)
+	if err != nil {
+		return "", fmt.Errorf("picker: %w", err)
+	}
+	defer restore()
+	in := &pendingReader{f: tty, left: pending}
+	p := tea.NewProgram(New(req), tea.WithInput(in), tea.WithOutput(tty), tea.WithColorProfile(profile))
 	final, err := p.Run()
 	if err != nil {
 		return "", fmt.Errorf("picker: %w", err)

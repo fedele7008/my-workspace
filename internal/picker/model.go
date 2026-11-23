@@ -140,17 +140,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// key handles the D-14 keys (as amended): Enter and Ctrl-J select, Esc and
-// Ctrl-C cancel, Up/Ctrl-P and Down/Ctrl-N move, Backspace and printable text
-// edit the filter. Ctrl-C arrives as a key, not SIGINT, because the terminal is
-// in raw mode. Raw mode also tells LF from CR, but LF is what an Enter becomes
-// when it is typed while the terminal is still cooked with ICRNL (zsh's line
-// editor keeps ICRNL on at the prompt), so ctrl+j selects like Enter. Ctrl-K is
-// unbound: it falls through to the default branch, which drops Ctrl-modified
-// keys.
+// key handles the D-14 keys (amended in Phase 03.1, FB-12): Enter selects, Esc
+// and Ctrl-C cancel, Up/Ctrl-P/Ctrl-K move up, Down/Ctrl-N/Ctrl-J move down,
+// Backspace and printable text edit the filter. Ctrl-C arrives as a key, not
+// SIGINT, because the terminal is in raw mode. Ctrl-J moves down (this amends
+// 02-14, where it selected). An Enter typed ahead while the terminal was still
+// cooked can be queued as LF (zsh's line editor keeps ICRNL on at the prompt);
+// pendingReader in picker.go turns exactly those already-queued LF bytes into
+// CR, so only an LF typed after raw mode reaches the model as ctrl+j.
 func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "enter", "ctrl+j":
+	case "enter":
 		if len(m.shown) == 0 {
 			return m, nil
 		}
@@ -169,9 +169,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// with the function and delete its directive file, zsh runs the rest in a
 		// subshell). See docs/dev/architecture.md, "The picker".
 		return m, nil
-	case "up", "ctrl+p":
+	case "up", "ctrl+p", "ctrl+k":
 		return m.move(-1), nil
-	case "down", "ctrl+n":
+	case "down", "ctrl+n", "ctrl+j":
 		return m.move(1), nil
 	case "backspace":
 		if m.query == "" {
