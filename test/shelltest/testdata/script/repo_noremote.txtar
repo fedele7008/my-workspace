@@ -1,0 +1,33 @@
+# FB-01 through the shipped binary and a real git (D-01, D-02): a checkout that
+# was never pushed anywhere is registered without a remote and jumped to like any
+# other. `repo add` needs no extra flag or confirmation; it only says on stderr that
+# the checkout cannot be re-cloned after a move. The ref comes from git the way
+# `repo scan` reads it.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df1
+
+# Tracer: a one-commit checkout with no origin.
+exec git -c init.defaultBranch=main init -q home/work/solo
+exec git -C home/work/solo symbolic-ref HEAD refs/heads/main
+exec git -C home/work/solo -c user.name=mw -c user.email=mw@test -c commit.gpgsign=false commit -q --allow-empty -m one
+exec my-workspace run repo repo -- add --path $WORK/home/work/solo
+stderr 'repo: note: solo has no remote; it cannot be re-cloned after a move'
+stderr 'registered solo'
+grep 'dir: solo' xdg/config/my-workspace/repo.yaml
+grep 'project: solo' xdg/config/my-workspace/repo.yaml
+grep 'ref: main' xdg/config/my-workspace/repo.yaml
+grep 'ref_type: branch' xdg/config/my-workspace/repo.yaml
+! grep 'remote:' xdg/config/my-workspace/repo.yaml
+
+# The registered checkout is a jump target like any other.
+exec my-workspace run repo jump -- solo
+grep 'cd -- ''.*/home/work/solo''$' df1
+
+-- df1 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true

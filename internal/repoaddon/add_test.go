@@ -54,7 +54,7 @@ func TestAddNoFlagsNoTerminal(t *testing.T) {
 	if code := a.add(nil); code != 2 {
 		t.Errorf("rc = %d, want 2", code)
 	}
-	if !strings.Contains(errb.String(), "--path, --project, --remote and --ref") {
+	if !strings.Contains(errb.String(), "--path, --project and --ref (optionally --remote") {
 		t.Errorf("stderr = %q", errb.String())
 	}
 	if _, err := os.Stat(file); err == nil {
@@ -102,10 +102,13 @@ func TestAddMissingFieldNamesFlag(t *testing.T) {
 	if code := a.add([]string{"--path", dir, "--alias", "p72"}); code != 2 {
 		t.Errorf("rc = %d, want 2", code)
 	}
-	for _, w := range []string{"--project", "--remote", "--ref"} {
+	for _, w := range []string{"--project", "--ref"} {
 		if !strings.Contains(errb.String(), w) {
 			t.Errorf("stderr %q does not name %s", errb.String(), w)
 		}
+	}
+	if strings.Contains(errb.String(), "--remote") {
+		t.Errorf("stderr %q names --remote, which is optional", errb.String())
 	}
 	if _, err := os.Stat(file); err == nil {
 		t.Error("repo.yaml was created")

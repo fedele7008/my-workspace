@@ -19,7 +19,7 @@ func init() {
 	})
 }
 
-const addNoFlags = "repo add: no flags given and no terminal for the form; use --path, --project, --remote and --ref (optionally --alias, --version, --ref-type)"
+const addNoFlags = "repo add: no flags given and no terminal for the form; use --path, --project and --ref (optionally --remote, --alias, --version, --ref-type)"
 
 // add registers an existing clone (REPO-03). With flags it takes them and fills
 // every one it was not given from the checkout; with no flags on a terminal it
@@ -137,7 +137,7 @@ func (a *App) add(args []string) int {
 	}
 
 	var missing []string
-	for _, m := range []struct{ flag, value string }{{"--project", p.Project}, {"--remote", p.Remote}, {"--ref", p.Ref}} {
+	for _, m := range []struct{ flag, value string }{{"--project", p.Project}, {"--ref", p.Ref}} {
 		if m.value == "" {
 			missing = append(missing, m.flag)
 		}
@@ -156,6 +156,9 @@ func (a *App) add(args []string) int {
 	}
 	if HasPassword(p.Remote) {
 		a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", p.Name())
+	}
+	if p.Remote == "" {
+		a.errf("repo: note: %s has no remote; it cannot be re-cloned after a move\n", p.Name())
 	}
 	a.errf("registered %s (%s)\n", p.Name(), CollapseHome(dir, a.Home))
 	return 0

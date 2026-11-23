@@ -15,10 +15,12 @@ grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
 grep 'dir: other' xdg/config/my-workspace/repo.yaml
 ! grep 'alias: other' xdg/config/my-workspace/repo.yaml
 
-# A missing --remote or --ref exits 2 and names every missing flag, before any path
-# or store check (the path is already registered).
+# A missing --ref exits 2 and names every missing flag, before any path or store
+# check (the path is already registered). A remote is optional since Phase 03.1
+# (D-01, D-02), so --remote is never named.
 ! exec my-workspace run repo repo -- add --path $WORK/home/work/other --project other
-stderr 'missing required flag\(s\): --remote, --ref'
+stderr 'missing required flag\(s\): --ref$'
+! stderr 'missing required flag.*--remote'
 
 # A repo.yaml that does not parse is reported with its line and stays byte-identical.
 cp bad.yaml xdg/config/my-workspace/repo.yaml
@@ -28,7 +30,7 @@ cmp xdg/config/my-workspace/repo.yaml bad.yaml
 
 # D-03: no flags and no terminal exits 2 and names the flags to use.
 ! exec my-workspace run repo repo -- add
-stderr '--path, --project, --remote and --ref'
+stderr '--path, --project and --ref \(optionally --remote'
 
 -- bad.yaml --
 schema: 1
