@@ -81,6 +81,7 @@ func NewRoot() *cobra.Command {
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return &usageError{msg: err.Error()}
 	})
+	root.SetHelpFunc(rootHelp)
 	root.AddCommand(newVersionCmd(), newInitCmd(), newRunCmd(), newConfigCmd(), newAddonsCmd(), newQueryCmd(), newPickCmd())
 	for _, f := range extraCommands {
 		root.AddCommand(f())
@@ -149,6 +150,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // tests can feed a command a request without touching os.Stdin.
 func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := NewRoot()
+	// Usage, help and every CommandPath-based message show the name the user
+	// types, not the binary's (D-04).
+	root.Use = entryName(os.Getenv)
 	if stdin != nil {
 		root.SetIn(stdin)
 	}

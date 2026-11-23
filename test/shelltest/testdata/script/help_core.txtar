@@ -1,0 +1,55 @@
+# FB-02 and FB-14 through the shipped binary: `help` and `-h` list the core's
+# commands and every enabled add-on's functions under the user's own names, and
+# the usage text names the entry the user typed (ws), never the binary (D-03,
+# D-04). rp and go2 are valid function names in bash, zsh and fish.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+
+exec my-workspace help
+stdout 'Usage:'
+stdout 'ws \[command\]'
+stdout 'Add-on functions:'
+stdout 'rp  +manage repo profiles or jump to one +\(repo\)'
+stdout 'go2 +jump to a repo profile +\(repo\)'
+! stdout 'rj'
+! stderr .
+
+exec my-workspace -h
+stdout 'ws \[command\]'
+stdout 'Add-on functions:'
+stdout 'rp '
+stdout 'go2 '
+! stderr .
+
+# A usage mistake names the entry the user types.
+! exec my-workspace nosuch
+stderr 'ws \[command\]'
+! stdout .
+
+# Disabled add-on: its functions are not listed, and help still exits 0.
+exec my-workspace addons disable repo
+exec my-workspace help
+stdout 'Add-on functions:'
+stdout 'none enabled'
+! stdout 'go2'
+! stderr .
+
+# A broken config makes help fall back to the binary name, still exit 0.
+cp broken.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace help
+stdout 'my-workspace \[command\]'
+stdout 'Add-on functions:'
+
+-- broken.yaml --
+schema: 1
+core: [this is not a mapping
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+core:
+  entry_name: ws
+addons:
+  repo:
+    enabled: true
+    commands:
+      repo: rp
+      jump: go2
