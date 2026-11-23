@@ -265,10 +265,11 @@ func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
 // adds the form keys the user asked for:
 //
 //   - Down, Ctrl-J and Ctrl-N go to the next field, Up, Ctrl-K and Ctrl-P to the
-//     previous one. They are turned into huh's own Tab and Shift-Tab, so the
-//     text input never sees Ctrl-K and cannot kill the rest of a prefilled value
-//     (movement wins over kill-line). Down on the last field and Up on the first
-//     do nothing: huh would submit on a Tab at the end.
+//     previous one. The text input never sees them, so Ctrl-K cannot kill the
+//     rest of a prefilled value (movement wins over kill-line). Leaving a field
+//     downward is checked like huh's Tab: an invalid field keeps the focus and
+//     shows its error. Down on the last field and Up on the first do nothing:
+//     huh would submit on a Tab at the end.
 //   - Enter submits from any field, but only when every field passes its rule;
 //     otherwise focus goes to the first invalid field and its error is shown, and
 //     nothing is submitted.
@@ -296,15 +297,24 @@ func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(
 		}
 		switch k.String() {
 		case "up", "ctrl+k", "ctrl+p":
-			if focused() == 0 {
+			cur := focused()
+			if cur == 0 {
 				return nil
 			}
-			return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+			if cur < 0 {
+				return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+			}
+			return moveFocus(f.PrevField)
 		case "down", "ctrl+j", "ctrl+n":
-			if focused() == len(fields)-1 {
+			cur := focused()
+			if cur == len(fields)-1 {
 				return nil
 			}
-			return tea.KeyPressMsg{Code: tea.KeyTab}
+			if cur < 0 || specs[cur].Validate(*specs[cur].Value) != nil {
+				// huh's own Tab: it checks the field it leaves and shows the error.
+				return tea.KeyPressMsg{Code: tea.KeyTab}
+			}
+			return moveFocus(f.NextField)
 		case "enter":
 			first := -1
 			for i, s := range specs {
@@ -338,6 +348,16 @@ func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(
 		}
 		return msg
 	}
+}
+
+// moveFocus moves the focus of a form with step, which is f.NextField or f.PrevField,
+// at once, and returns the message that gets the commands step produced run and
+// the form drawn. The move is made here, on the event loop, and not by queueing
+// a Tab: a queued Tab moves focus only when huh's follow-up message arrives, so
+// a key typed right after it would still land in the field that was left.
+func moveFocus(step func() tea.Cmd) tea.Msg {
+	redraw := func() tea.Msg { return formRedrawn{} }
+	return tea.BatchMsg{step(), redraw}
 }
 
 // formRedrawn is a message that changes nothing: it makes the event loop draw

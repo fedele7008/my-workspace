@@ -23,6 +23,19 @@ func cloneFixture(t *testing.T, h *Home) string {
 	return dest
 }
 
+// fullScreenCmd wraps cmdline so it runs with TERM=xterm-256color, which makes huh
+// draw its full-screen form (the harness default TERM=dumb is its line mode), for
+// that one command only. The session itself keeps TERM=dumb: fish 4 asks a
+// terminal that is not dumb for its capabilities at startup and waits for an
+// answer a pty harness never sends, so a session started with xterm TERM would
+// stall in the latest lane before its first command.
+func fullScreenCmd(sh Shell, cmdline string) string {
+	if sh == Fish {
+		return "begin; set -lx TERM xterm-256color; " + cmdline + "; end"
+	}
+	return "TERM=xterm-256color " + cmdline
+}
+
 // wantYAML fails the test for every fragment repo.yaml lacks.
 func wantYAML(t *testing.T, h *Home, fragments ...string) {
 	t.Helper()
@@ -34,10 +47,12 @@ func wantYAML(t *testing.T, h *Home, fragments ...string) {
 	}
 }
 
-// TestRepoAddForm (REPO-03, D-03): `repo add` with no flags inside a clone opens
-// the form on the terminal, prefilled from the checkout; an alias and Enter for
-// every other field register the profile and `rj p72` jumps to it. TERM=dumb makes
-// huh use its line mode, which a pty test can drive line by line.
+// TestRepoAddForm (REPO-03, D-03, D-13): `repo add` with no flags inside a clone
+// opens the full-screen form on the terminal, prefilled from the checkout; an
+// alias and one Enter register the profile (Enter submits from the first field
+// when every field is valid) and `rj p72` jumps to it. The harness default
+// TERM=dumb is huh's line mode, which has no D-13 keys, so the session sets
+// TERM=xterm-256color; line mode has its own proof in TestRepoFormTypeAhead.
 func TestRepoAddForm(t *testing.T) {
 	for _, sh := range []Shell{Bash} {
 		t.Run(string(sh), func(t *testing.T) {
@@ -45,18 +60,12 @@ func TestRepoAddForm(t *testing.T) {
 			h := NewHome(t)
 			enableRepo(h)
 			dest := cloneFixture(t, h)
-			s := Start(t, h, sh, Interactive, StartOpts{})
+			s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{"TERM=xterm-256color"}})
 
 			if r := s.Run("cd ~/work/prod-7.2"); r.RC != 0 || r.PWD != dest {
 				t.Fatalf("cd rc = %d, PWD = %q\ntranscript:\n%s", r.RC, r.PWD, s.Transcript())
 			}
-			r := s.RunKeys("repo add",
-				Key{"Alias", "p72\r"},
-				Key{"Project", "\r"},
-				Key{"Version", "\r"},
-				Key{"Remote URL", "\r"},
-				Key{"Branch or tag", "\r"},
-				Key{"Ref type", "\r"})
+			r := s.RunKeys("repo add", Key{"Alias", "p72\r"})
 			if r.RC != 0 {
 				t.Fatalf("repo add rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
 			}
@@ -153,6 +162,29 @@ func TestRepoEditForm(t *testing.T) {
 	}
 }
 
+// TestRepoEditFormKeys (D-13): Ctrl-N three times reaches Remote URL, Ctrl-A puts
+// the cursor at the start of its text, and Ctrl-K moves up to Version instead of
+// deleting the text (a kill-line there would empty the remote). One Enter then
+// submits: the stored remote and version are unchanged. The keys go out in one
+// write; the form handles a move before it reads the next key.
+func TestRepoEditFormKeys(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			seedEditHome(h)
+			s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{"TERM=xterm-256color"}})
+
+			r := s.RunKeys("repo edit p72", Key{"Alias", "\x0e\x0e\x0e\x01\x0b\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			wantYAML(t, h, "remote: git@example.com:team/prod.git", `version: "7.2"`,
+				"alias: p72", "project: prod", "ref: release/7.2", "notes: keep me")
+		})
+	}
+}
+
 // TestRepoEditEditor (D-03 --editor): `repo edit p72 --editor` runs $VISUAL on
 // the entry and stores what the editor saved.
 func TestRepoEditEditor(t *testing.T) {
@@ -199,9 +231,11 @@ func TestRepoAddFormCancel(t *testing.T) {
 	}
 }
 
-// TestRepoCloneForm (D-15, REPO-02): a remote whose project cannot be inferred
-// (its path ends in `/.git`) makes `repo clone` ask for Alias, Project and
-// Version on the terminal, then clone into the directory built from the answers.
+// TestRepoCloneForm (D-15, REPO-02, D-13): a remote whose project cannot be
+// inferred (its path ends in `/.git`) makes `repo clone` ask for Alias, Project
+// and Version in the full-screen form (TERM=xterm-256color; line mode has no
+// D-13 keys), then clone into the directory built from the answers. Ctrl-N moves
+// from Alias to Project, the project is typed and one Enter submits from there.
 func TestRepoCloneForm(t *testing.T) {
 	for _, sh := range []Shell{Bash, Zsh, Fish} {
 		t.Run(string(sh), func(t *testing.T) {
@@ -213,10 +247,8 @@ func TestRepoCloneForm(t *testing.T) {
 			}
 			s := Start(t, h, sh, Interactive, StartOpts{})
 
-			r := s.RunKeys("repo clone ~/remotes/x/.git release/7.2",
-				Key{"Alias", "\r"},
-				Key{"Project", "prodx\r"},
-				Key{"Version", "\r"})
+			r := s.RunKeys(fullScreenCmd(sh, "repo clone ~/remotes/x/.git release/7.2"),
+				Key{"Alias", "\x0eprodx\r"})
 			if r.RC != 0 {
 				t.Fatalf("repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
 			}
