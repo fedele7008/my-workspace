@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +42,10 @@ func newImportCmd() *cobra.Command {
 			"profiles without cloning, and --shell bash,zsh,fish names the shells to\n" +
 			"hook instead of the recorded ones. Without a terminal and without --yes\n" +
 			"only profiles and settings are imported. A folder that already exists is\n" +
-			"never written into.\n\n" +
+			"never written into silently: on a terminal, a repository whose working tree\n" +
+			"is in the bundle asks you to skip it, restore next to it as DIR.imported, or\n" +
+			"overwrite (the old folder is first moved into the backup folder); without a\n" +
+			"terminal, and with --yes, it is skipped and reported.\n\n" +
 			"With --dry-run nothing is changed: the report shows what an import would do,\n" +
 			"and no file, folder or backup is created.\n\n" +
 			"An add-on whose data cannot be imported yet (not installed, disabled in\n" +
@@ -81,6 +86,11 @@ func newImportCmd() *cobra.Command {
 					return reportExit(stderr, err)
 				}
 			}
+			terminal := haveTerminal()
+			var ask func(id, target string) (portable.TreeChoice, bool)
+			if terminal && !yes && !dryRun {
+				ask = askTree
+			}
 			sum, err := portable.Import(portable.ImportOptions{
 				Path:        path,
 				Password:    password,
@@ -94,8 +104,9 @@ func newImportCmd() *cobra.Command {
 				Yes:         yes,
 				NoClone:     noClone,
 				Shells:      shells,
-				Interactive: haveTerminal(),
+				Interactive: terminal,
 				Confirm:     confirmApply,
+				AskTree:     ask,
 				Stdout:      cmd.OutOrStdout(),
 				Stderr:      stderr,
 				Run: func(child *exec.Cmd, afterStart func()) (int, error) {
@@ -157,6 +168,52 @@ func haveTerminal() bool {
 	}
 	_ = tty.Close()
 	return true
+}
+
+// askTreeTries is how many times askTree asks before it takes the safe answer.
+const askTreeTries = 3
+
+// askTree is the per-tree question of a terminal import (D-21): the tree's folder
+// already exists, so the user skips it, restores next to it as <dir>.imported, or
+// overwrites it (the core moves the old folder into the backup first). It writes
+// the question on /dev/tty and reads one line from it, in the terminal's normal
+// line mode, like ttyio.Confirm. An empty answer is skip; an answer that is none of
+// the three is asked again, and after askTreeTries the answer is skip. Only `o` or
+// `overwrite` overwrites. haveTTY is false when there is no terminal.
+func askTree(id, target string) (portable.TreeChoice, bool) {
+	tty, err := openTTY()
+	if err != nil {
+		return portable.TreeSkip, false
+	}
+	defer tty.Close()
+	return askTreeOn(tty, id, target, os.Getenv("HOME"))
+}
+
+// askTreeOn is askTree on an already open terminal.
+func askTreeOn(tty io.ReadWriter, id, target, home string) (portable.TreeChoice, bool) {
+	where := matcher.Sanitize(tildePath(target, home))
+	prompt := fmt.Sprintf("tree %s: %s already exists. [s]kip, restore [n]ext to it as %s.imported, or [o]verwrite (the old folder moves to the backup)? [s] ",
+		matcher.Sanitize(id), where, matcher.Sanitize(filepath.Base(target)))
+	r := bufio.NewReaderSize(tty, 4<<10)
+	for range askTreeTries {
+		if _, err := io.WriteString(tty, prompt); err != nil {
+			return portable.TreeSkip, false
+		}
+		line, err := r.ReadSlice('\n')
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) && len(line) == 0 {
+			return portable.TreeSkip, true
+		}
+		switch strings.ToLower(strings.TrimSpace(string(line))) {
+		case "", "s", "skip":
+			return portable.TreeSkip, true
+		case "n", "next":
+			return portable.TreeBeside, true
+		case "o", "overwrite":
+			return portable.TreeOverwrite, true
+		}
+		_, _ = io.WriteString(tty, "please answer s, n or o\n")
+	}
+	return portable.TreeSkip, true
 }
 
 // parseShellList is the --shell value as shell names: comma-separated, each one

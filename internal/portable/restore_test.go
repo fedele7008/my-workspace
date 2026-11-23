@@ -436,9 +436,9 @@ func TestRestoreTrees(t *testing.T) {
 			t.Fatalf("restoreTrees: %v", err)
 		}
 		want := []treeOutcome{
-			{"new", targets["new"].Path, "restored", ""},
-			{"dir", targets["dir"].Path, "skipped", noteFolderExists},
-			{"file", targets["file"].Path, "skipped", noteFolderExists},
+			{ID: "new", Target: targets["new"].Path, Action: "restored"},
+			{ID: "dir", Target: targets["dir"].Path, Action: "skipped", Note: noteFolderExists},
+			{ID: "file", Target: targets["file"].Path, Action: "skipped", Note: noteFolderExists},
 		}
 		if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 			t.Fatalf("outcomes = %+v, want %+v", got, want)

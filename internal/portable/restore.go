@@ -6,7 +6,8 @@ package portable
 // os.Root: the tar is unpacked into a fresh hidden folder next to the target, no
 // entry can leave that folder, and the folder is renamed into place only when the
 // whole stream verified and the target is still absent. A folder that already
-// exists is never written into (this plan has no overwrite path).
+// exists is never written into: on a terminal the user chooses per tree to skip it,
+// to restore next to it as <dir>.imported, or to overwrite (D-21, see AskTree).
 
 import (
 	"archive/tar"
@@ -48,7 +49,12 @@ const (
 // others.
 type treeOutcome struct {
 	ID, Target, Action, Note string
+	// Via says how a restored tree met an existing folder: viaBeside when it was
+	// restored next to it (Target is then the new folder), empty otherwise.
+	Via string
 }
+
+const viaBeside = "beside"
 
 // line is the report line of an outcome; home collapses to ~.
 func (o treeOutcome) line(home string) string {
@@ -56,6 +62,9 @@ func (o treeOutcome) line(home string) string {
 	where := matcher.Sanitize(collapseHome(o.Target, home))
 	switch o.Action {
 	case "restored":
+		if o.Via == viaBeside {
+			return fmt.Sprintf("tree %s: restored next to it as %s", id, where)
+		}
 		return fmt.Sprintf("tree %s: restored to %s", id, where)
 	case "would-restore":
 		return fmt.Sprintf("tree %s: would restore to %s", id, where)
@@ -71,7 +80,8 @@ func (o treeOutcome) line(home string) string {
 // restoreTrees puts the bundle's trees where targets (tree id -> folder, as the
 // add-ons answered) say. For each tree of c.Manifest.Trees: no target means the
 // add-on named no folder for it (skipped); a target that exists, whatever it is,
-// is left untouched (skipped, `folder exists — tree not restored`); an absent
+// is left untouched (skipped, `folder exists — tree not restored`) unless a terminal
+// import asks (o.AskTree) and the user chooses to restore next to it; an absent
 // target is, with a dry run, only announced and otherwise restored. The outcomes
 // are returned in bundle order and printed through say, one line each.
 //
@@ -88,7 +98,7 @@ func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targ
 	home := getenv("HOME")
 
 	outcomes := map[string]treeOutcome{}
-	want := map[string]string{} // id -> target of the trees to extract
+	want := map[string]wantTree{} // id -> where the tree is extracted to
 	for _, t := range c.Manifest.Trees {
 		tg, ok := targets[t.ID]
 		if !ok {
@@ -98,13 +108,26 @@ func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targ
 		_, err := os.Lstat(tg.Path)
 		switch {
 		case err == nil:
-			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "skipped", Note: noteFolderExists}
+			choice, asked := TreeSkip, false
+			if !o.DryRun && !o.Yes && o.AskTree != nil {
+				choice, asked = o.AskTree(t.ID, tg.Path)
+			}
+			if !asked || choice != TreeBeside {
+				outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "skipped", Note: noteFolderExists}
+				break
+			}
+			alt, ok := besideTarget(tg.Path)
+			if !ok {
+				outcomes[t.ID] = treeOutcome{ID: t.ID, Action: "skipped", Note: "no free name next to " + collapseHome(tg.Path, home)}
+				break
+			}
+			want[t.ID] = wantTree{target: alt, via: viaBeside}
 		case !errors.Is(err, os.ErrNotExist):
 			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "failed", Note: unwrapPathError(err)}
 		case o.DryRun:
 			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "would-restore"}
 		default:
-			want[t.ID] = tg.Path
+			want[t.ID] = wantTree{target: tg.Path}
 		}
 	}
 
@@ -123,13 +146,33 @@ func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targ
 	return list, runErr
 }
 
+// wantTree is a tree to extract: the folder it ends up in and, when that is not
+// the folder the add-on named, how it got there.
+type wantTree struct{ target, via string }
+
 // staged is a tree that was unpacked and waits for the stream to verify.
-type staged struct{ id, tmp, target string }
+type staged struct{ id, tmp, target, via string }
+
+// besideTarget is the first free name next to dir for a tree that must not replace
+// it: dir.imported, then dir.imported.2 up to dir.imported.9. Nothing is ever
+// replaced, so a taken name (of any kind) is skipped; false when all are taken.
+func besideTarget(dir string) (string, bool) {
+	for n := 1; n <= 9; n++ {
+		cand := dir + ".imported"
+		if n > 1 {
+			cand = fmt.Sprintf("%s.imported.%d", dir, n)
+		}
+		if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {
+			return cand, true
+		}
+	}
+	return "", false
+}
 
 // extractWanted reads the bundle once more and unpacks the trees in want, then
 // renames them into place; it records each tree's outcome in outcomes. A returned
 // error (an *ExitError) ends the import.
-func extractWanted(ctx context.Context, o ImportOptions, want map[string]string, outcomes map[string]treeOutcome) error {
+func extractWanted(ctx context.Context, o ImportOptions, want map[string]wantTree, outcomes map[string]treeOutcome) error {
 	f, err := fsutil.OpenResolved(o.Path)
 	if err != nil {
 		return fail(exitFailure, "read %s: %s", o.Path, matcher.Sanitize(unwrapPathError(err)))
@@ -146,10 +189,11 @@ func extractWanted(ctx context.Context, o ImportOptions, want map[string]string,
 	defer discard()
 
 	c2, err := bundle.ReadStream(f, o.Password, func(t bundle.TreeEntry, r io.Reader) error {
-		target, ok := want[t.ID]
+		w, ok := want[t.ID]
 		if !ok {
 			return nil
 		}
+		target := w.target
 		tmp, err := extractToTemp(ctx, r, target)
 		switch {
 		case ctx.Err() != nil:
@@ -157,7 +201,7 @@ func extractWanted(ctx context.Context, o ImportOptions, want map[string]string,
 		case err != nil:
 			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: target, Action: "failed", Note: err.Error()}
 		default:
-			pending = append(pending, staged{t.ID, tmp, target})
+			pending = append(pending, staged{t.ID, tmp, target, w.via})
 		}
 		return nil
 	})
@@ -179,7 +223,7 @@ func extractWanted(ctx context.Context, o ImportOptions, want map[string]string,
 		case err != nil:
 			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "failed", Note: err.Error()}
 		default:
-			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "restored"}
+			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "restored", Via: s.via}
 		}
 	}
 	pending = nil

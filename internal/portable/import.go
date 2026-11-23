@@ -71,12 +71,31 @@ type ImportOptions struct {
 	// Confirm asks one yes/no question on the terminal; haveTTY is false when
 	// there is none. Nil means no terminal.
 	Confirm func(prompt string) (yes, haveTTY bool)
+	// AskTree asks, for one working tree whose target folder already exists, what
+	// to do with it (D-21). haveTTY is false when there is no terminal to ask on,
+	// which is the same as TreeSkip. Nil means never ask. It is not called with
+	// DryRun or Yes: a script, and a plan, never get a question.
+	AskTree func(id, target string) (choice TreeChoice, haveTTY bool)
 	// Resume applies the data earlier imports kept aside instead of opening Path
 	// (see Resume). AskPassword supplies Password when it is empty, and is called
 	// only once something is pending.
 	Resume      bool
 	AskPassword func() (string, error)
 }
+
+// TreeChoice is the answer to the per-tree question of a terminal import: what to
+// do with a bundle tree whose folder already exists on this machine.
+type TreeChoice int
+
+const (
+	// TreeSkip leaves the folder alone and does not restore the tree.
+	TreeSkip TreeChoice = iota
+	// TreeBeside restores the tree next to the folder as <dir>.imported.
+	TreeBeside
+	// TreeOverwrite moves the existing folder into the import's backup and then
+	// restores the tree in its place.
+	TreeOverwrite
+)
 
 // Summary is the outcome of an import that ran to the end. BackupDir is the
 // folder that holds the old copies, empty when nothing was backed up; Failed is
