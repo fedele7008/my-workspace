@@ -293,6 +293,8 @@ func TestValidateCoreNamesDeniedForOverlappingAddon(t *testing.T) {
 		{"query", "MW_QUERY_DEPTH"},
 		// The lifecycle contract names (Phase 3).
 		{"request", "MW_REQUEST_FD"}, {"result", "MW_RESULT_FD"}, {"bundle", "MW_BUNDLE_PASSWORD"},
+		// `doctor --online` (Phase 3.1): an add-on named doctor owns MW_DOCTOR_.
+		{"doctor", "MW_DOCTOR_ONLINE"},
 	}
 	for _, c := range cases {
 		if err := Validate([]protocol.Directive{exportMW(c.name, "v")}, ContextRun, c.addon); !errors.Is(err, ErrRejected) {

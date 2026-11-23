@@ -105,10 +105,11 @@ var coreNames = map[string]bool{
 	// The query depth guard: an add-on named query owns MW_QUERY_ and must still
 	// not clear it (T-02-17).
 	protocol.EnvQueryDepth: true,
-	// The lifecycle contract's descriptors and the bundle password: an add-on
-	// named request, result or bundle owns the matching MW_ prefix and must still
-	// not export or unset them.
+	// The lifecycle contract's descriptors, the bundle password and the doctor
+	// online flag: an add-on named request, result, bundle or doctor owns the
+	// matching MW_ prefix and must still not export or unset them.
 	protocol.EnvRequestFD: true, protocol.EnvResultFD: true, protocol.EnvBundlePassword: true,
+	protocol.EnvDoctorOnline: true,
 }
 
 var deniedPrefixes = []string{"BASH_", "fish_", "__mw_"}

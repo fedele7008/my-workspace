@@ -231,3 +231,101 @@ func TestAddonSectionsParallel(t *testing.T) {
 		}
 	}
 }
+
+// echoOnline is the __doctor body that reports its own view of MW_DOCTOR_ONLINE.
+const echoOnline = `printf '{"checks":[{"status":"ok","message":"online=%s"}]}\n' "$MW_DOCTOR_ONLINE"`
+
+// TestAddonSectionsOnline (FB-15, D-15, T-03.1-17): `doctor --online` hands every
+// add-on MW_DOCTOR_ONLINE=1 and, when core.addon_timeout is shorter, the longer
+// online timeout; without the flag nothing is passed, whatever the user's own
+// environment holds.
+func TestAddonSectionsOnline(t *testing.T) {
+	message := func(t *testing.T, cs []Check, name string) string {
+		t.Helper()
+		got := addonChecks(cs, name)
+		if len(got) != 1 {
+			t.Fatalf("%s: checks = %+v, want one", name, got)
+		}
+		return got[0].Message
+	}
+
+	t.Run("the flag sets the variable", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("probe", true, echoOnline)
+		f.config("schema: 1\naddons:\n  probe:\n    enabled: true\n")
+		env := f.env()
+		env.Online = true
+		if got := message(t, Run(env), "probe"); got != "online=1" {
+			t.Errorf("message = %q, want online=1", got)
+		}
+	})
+
+	t.Run("without the flag the variable is absent", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("probe", true, echoOnline)
+		f.config("schema: 1\naddons:\n  probe:\n    enabled: true\n")
+		if got := message(t, f.run(), "probe"); got != "online=" {
+			t.Errorf("message = %q, want online=", got)
+		}
+	})
+
+	t.Run("the user's own environment never leaks in", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("probe", true, echoOnline)
+		f.config("schema: 1\naddons:\n  probe:\n    enabled: true\n")
+		f.vars["MW_DOCTOR_ONLINE"] = "1"
+		if got := message(t, f.run(), "probe"); got != "online=" {
+			t.Errorf("message = %q, want online= (the variable of the user's shell must not reach the add-on)", got)
+		}
+	})
+
+	t.Run("every add-on gets the variable", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("one", true, echoOnline)
+		f.doctorAddon("two", true, echoOnline)
+		f.config("schema: 1\naddons:\n  one:\n    enabled: true\n  two:\n    enabled: true\n")
+		env := f.env()
+		env.Online = true
+		cs := Run(env)
+		for _, n := range []string{"one", "two"} {
+			if got := message(t, cs, n); got != "online=1" {
+				t.Errorf("%s: message = %q, want online=1", n, got)
+			}
+		}
+	})
+
+	slow := "/bin/sleep 0.9\n" + echoOnline
+	setTimeout := func(t *testing.T, d time.Duration) {
+		t.Helper()
+		old := onlineTimeout
+		onlineTimeout = d
+		t.Cleanup(func() { onlineTimeout = old })
+	}
+
+	t.Run("the online timeout outlasts a short core.addon_timeout", func(t *testing.T) {
+		setTimeout(t, 4*time.Second)
+		f := newFixture(t)
+		f.doctorAddon("slow", true, slow)
+		f.config("schema: 1\ncore:\n  addon_timeout: 400ms\naddons:\n  slow:\n    enabled: true\n")
+		if got := message(t, f.run(), "slow"); !strings.Contains(got, "timed out") {
+			t.Errorf("offline message = %q, want a timeout", got)
+		}
+		env := f.env()
+		env.Online = true
+		if got := message(t, Run(env), "slow"); got != "online=1" {
+			t.Errorf("online message = %q, want online=1", got)
+		}
+	})
+
+	t.Run("a core.addon_timeout above the online timeout is kept", func(t *testing.T) {
+		setTimeout(t, 300*time.Millisecond)
+		f := newFixture(t)
+		f.doctorAddon("slow", true, slow)
+		f.config("schema: 1\ncore:\n  addon_timeout: 4s\naddons:\n  slow:\n    enabled: true\n")
+		env := f.env()
+		env.Online = true
+		if got := message(t, Run(env), "slow"); got != "online=1" {
+			t.Errorf("message = %q, want online=1 (the larger core value applies)", got)
+		}
+	})
+}

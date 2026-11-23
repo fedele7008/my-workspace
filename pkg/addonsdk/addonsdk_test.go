@@ -164,3 +164,32 @@ func TestMainNilRunHandler(t *testing.T) {
 		t.Errorf("rc %d out %q err %q, want exit 2 naming the missing handler", rc, out, errOut)
 	}
 }
+
+// TestFromEnvDoctorOnline: only the exact value 1 of MW_DOCTOR_ONLINE (set by
+// `my-workspace doctor --online`) means the checks may use the network.
+func TestFromEnvDoctorOnline(t *testing.T) {
+	for _, tc := range []struct {
+		set  bool
+		val  string
+		want bool
+	}{
+		{true, "1", true},
+		{false, "", false},
+		{true, "", false},
+		{true, "0", false},
+		{true, "true", false},
+		{true, "yes", false},
+	} {
+		if tc.set {
+			t.Setenv(protocol.EnvDoctorOnline, tc.val)
+		} else {
+			if old, ok := os.LookupEnv(protocol.EnvDoctorOnline); ok {
+				t.Setenv(protocol.EnvDoctorOnline, old)
+			}
+			os.Unsetenv(protocol.EnvDoctorOnline)
+		}
+		if got := FromEnv().DoctorOnline; got != tc.want {
+			t.Errorf("set=%v value=%q: DoctorOnline = %v, want %v", tc.set, tc.val, got, tc.want)
+		}
+	}
+}

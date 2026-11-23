@@ -22,6 +22,10 @@ type Context struct {
 	// Settings is the add-on's addons.<name>.settings as a JSON object, from
 	// MW_ADDON_SETTINGS; "{}" when unset or empty. Decode it with DecodeSettings.
 	Settings json.RawMessage
+	// DoctorOnline is true when `my-workspace doctor --online` made the call
+	// (MW_DOCTOR_ONLINE=1): a __doctor handler may then use the network for its
+	// checks. It is false in every other call and for an older core.
+	DoctorOnline bool
 }
 
 // FromEnv reads the protocol environment.
@@ -43,6 +47,8 @@ func FromEnv() Context {
 		Directives:  os.Getenv(protocol.EnvDirectives),
 		Core:        os.Getenv(protocol.EnvCore),
 		Protocol:    p,
+
+		DoctorOnline: os.Getenv(protocol.EnvDoctorOnline) == "1",
 	}
 }
 
