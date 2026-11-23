@@ -86,7 +86,13 @@ The picker is the list the user sees when a name matches several profiles. The c
 
 The chosen item comes back as `{"id": "..."}` on stdout. Esc and Ctrl-C exit 130. With no controlling terminal, the candidates that match the query are listed as plain columns on stderr, and the exit code is 75. Every drawn string has its control characters stripped first.
 
-Typing filters, Up/Ctrl-P and Down/Ctrl-N move, Enter and Ctrl-J select, Esc and Ctrl-C cancel, and Ctrl-K is unbound. Ctrl-J selects because an Enter typed while the terminal is still cooked with ICRNL arrives as LF. In zsh the line editor keeps ICRNL on at the prompt, and a type-ahead Enter must jump instead of moving the cursor.
+Typing filters. Up, Ctrl-P and Ctrl-K move up, Down, Ctrl-N and Ctrl-J move down, Enter selects, and Esc and Ctrl-C cancel. Ctrl-J and Ctrl-K are plain cursor keys like the others, so the user's hands can stay on the home row.
+
+An Enter typed ahead must still select, though. The user may type the name and press Enter before the picker is up. While the terminal is still cooked, that Enter is queued as CR, or as LF when ICRNL has already translated it. zsh keeps ICRNL on at the prompt, so LF is the usual case there. Once the terminal is raw, an LF is a real Ctrl-J. The two cannot be told apart by their byte, only by when they arrived.
+
+So `picker.Run` switches the tty to raw mode itself before Bubble Tea starts (`rawPending`). In the same step it reads the number of bytes already queued with the `TIOCINQ` ioctl. In non-canonical mode that count includes bytes received while the terminal was still canonical. The tty is then wrapped in `pendingReader`, which turns LF into CR only within that many bytes, so a typed-ahead Enter reaches the model as Enter. Every later byte passes through unchanged: an LF typed after the picker appeared is a real Ctrl-J and moves the cursor down.
+
+Because our raw switch runs first, Bubble Tea saves our raw state and restores to it, and our deferred restore runs last and puts the original mode back. The Linux-only code is in `typeahead_linux.go`. Elsewhere `typeahead.go` holds a portable default that counts 0 bytes, so every LF is Ctrl-J. The same fallback applies when the ioctl fails: the picker still works, and a typed-ahead Enter then acts as Ctrl-J.
 
 ### Forms and Ctrl-Z
 
@@ -104,6 +110,8 @@ So while a line-mode form is open, the add-on switches the terminal's suspend ch
 - the quit key (`Ctrl-\`, SIGQUIT), SIGTERM or SIGHUP, which restore and then exit 128 plus the signal number.
 
 The code is in `internal/repoaddon/suspend_linux.go` and `runForm` in `form.go`. The add-on starts catching those signals before it switches the character off, so no signal can find it off with nothing to put it back.
+
+The profile forms (add, edit, the clone questions and the second-copy alias prompt) add the keys the user asked for with `profileFormFilter` in the same file. It runs on the event loop before huh's text input sees a key. Up, Ctrl-K and Ctrl-P go to the previous field and Down, Ctrl-J and Ctrl-N to the next one, the same moves as shift+tab and tab. The filter makes the move itself and drops the key, so Ctrl-K never kills the rest of a prefilled value. Leaving a field downward is checked like huh's own Tab: an invalid field keeps the focus and shows its error. Enter submits from any field, but only after every field has passed its rule. Otherwise focus goes to the first invalid field, and nothing is submitted. This key filter is separate from the multi-selects of scan and import, which keep `formFilter` and huh's own keys, because they have no text input to protect.
 
 ## Signals and the bounded wait
 
@@ -187,6 +195,12 @@ The block calls the bare `my-workspace` only when the first `my-workspace` on an
 5. The report prints as text, or as a JSON array with `--json`. The exit code is 3 when any check is an error, 1 when any is a warning and 0 otherwise. Exit 2 is reserved for usage errors.
 
 An add-on's answer never makes the core change anything. The repo add-on's `__doctor` (`internal/repoaddon/doctor.go`) only reads.
+
+The repo add-on's `__doctor` also compares each checkout with its profile. This is the drift check (`internal/repoaddon/drift.go`). For every profile whose folder holds a `.git`, it runs three read-only plumbing calls: `config --get-regexp` for the remotes, `symbolic-ref -q HEAD` for the branch and `for-each-ref` for the wanted refs. None of them reads the index or the working tree, so a hook or filter set by the checkout cannot start. The decision itself is a pure function, `driftChecks`, over the facts those calls returned, so every case is table-tested without running git. It says when the remote URL changed, when the checkout has no remote but the profile has one (or the other way round), and when the profile's branch or tag is gone or is now the other kind. A local work branch is never drift. Drift is always a warning, never an error, so by itself it exits 1.
+
+Eight workers (`doctorWorkers`) look at the checkouts at the same time. Each git call gets 1 second, and the whole gather has a deadline of 1.5 seconds, inside the default 2-second add-on timeout of the core. One stuck checkout therefore cannot make the add-on lose its whole answer: late results are dropped, and one warning names the profiles that did not finish.
+
+`doctor --online` asks one more question per profile: what does the remote say about the profile's ref? The core sets `MW_DOCTOR_ONLINE=1` on the `__doctor` call (see [Variables and the coreNames rule](addon-protocol.md#variables-and-the-corenames-rule)) and gives the call at least 60 seconds. The add-on then runs `git ls-remote` for each profile that has a remote and a branch or tag ref. It runs it from a neutral directory, the temp dir and never the checkout, so the checkout's own config cannot apply, and in a new session with no controlling terminal, so nothing can prompt. One remote gets 10 seconds (`onlineGitTimeout`) and all of them together 50 seconds (`onlineDeadline`). The remote's answer replaces the local ref lines, because a local remote-tracking ref may be stale. Profiles with no remote and commit profiles are never asked.
 
 `doctor --fix` (`runDoctorFix` in `internal/cli/doctor.go`) repairs the core setup and nothing else. `PlanFixes` in `internal/doctor/fix.go` looks only at the Config and Shell hook checks. It plans three kinds of fix, in this order: the starter `config.yaml`, the hook of each shell, and a fresh init snapshot for each hooked shell.
 
