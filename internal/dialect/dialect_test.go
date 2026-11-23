@@ -408,3 +408,43 @@ func TestQuoteCorpusProperties(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderComplete (D-07, T-03.2-24): only bash has completer templates yet; the
+// name is validated, and the core path, add-on and command id are quoted.
+func TestRenderComplete(t *testing.T) {
+	for _, sh := range []Shell{Zsh, Fish} {
+		if sh.HasCompletion() {
+			t.Errorf("%s.HasCompletion() = true before Plan 03.2-14", sh)
+		}
+		if _, err := sh.RenderCompletePrelude(); err == nil {
+			t.Errorf("%s.RenderCompletePrelude: want an error", sh)
+		}
+		if _, err := sh.RenderComplete("/c", FunctionSpec{Name: "rj", Addon: "repo", CommandID: "jump"}); err == nil {
+			t.Errorf("%s.RenderComplete: want an error", sh)
+		}
+	}
+	if !Bash.HasCompletion() {
+		t.Fatal("bash has completer templates")
+	}
+	if _, err := Bash.RenderComplete("/c", FunctionSpec{Name: "r j; touch x", Addon: "repo", CommandID: "jump"}); err == nil {
+		t.Error("a name that fails the charset must be refused")
+	}
+	got, err := Bash.RenderComplete("/o'dd/core", FunctionSpec{Name: "rj", Addon: "re'po", CommandID: "ju$mp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `__mw_c_rj() { __mw_complete '/o'\''dd/core' __complete-fn 're'\''po' 'ju$mp'; }` + "\n" +
+		`\builtin complete -F __mw_c_rj -- rj 2>/dev/null || :` + "\n"
+	if got != want {
+		t.Errorf("RenderComplete = %q, want %q", got, want)
+	}
+	pre, err := Bash.RenderCompletePrelude()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, need := range []string{"__mw_complete()", `printf '%q'`, "compopt -o nospace", "2>/dev/null"} {
+		if !strings.Contains(pre, need) {
+			t.Errorf("the prelude lacks %q:\n%s", need, pre)
+		}
+	}
+}

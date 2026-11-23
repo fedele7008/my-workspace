@@ -247,3 +247,106 @@ func TestSymbols(t *testing.T) {
 		t.Errorf("invalid MW_UI: %+v, want the unicode set", got)
 	}
 }
+
+// TestMainArgsComplete (D-10): __complete <cmd-id> -- words reaches the handler
+// with the separator stripped, the answer is one JSON line (a nil list is []), a
+// handler error exits 1 and a missing handler exits 2.
+func TestMainArgsComplete(t *testing.T) {
+	var gotID string
+	var gotWords []string
+	h := Handlers{Run: noRun, Complete: func(_ Context, id string, words []string) (protocol.CompleteAnswer, error) {
+		gotID, gotWords = id, words
+		return protocol.CompleteAnswer{
+			Candidates: []protocol.CompleteCandidate{{Value: "p72", Description: "prod"}},
+			NoSpace:    true,
+		}, nil
+	}}
+	rc, out, _ := capture(t, func() int {
+		return mainArgs([]string{"__complete", "jump", "--", "a b", "p"}, testManifest, h, nil)
+	})
+	if rc != 0 || out != `{"candidates":[{"value":"p72","description":"prod"}],"no_space":true}`+"\n" {
+		t.Errorf("rc %d out %q", rc, out)
+	}
+	if gotID != "jump" || len(gotWords) != 2 || gotWords[0] != "a b" || gotWords[1] != "p" {
+		t.Errorf("handler saw id %q words %q", gotID, gotWords)
+	}
+
+	// Without the separator the words are passed as they are; with none, nil is fine.
+	capture(t, func() int { return mainArgs([]string{"__complete", "jump", "x"}, testManifest, h, nil) })
+	if len(gotWords) != 1 || gotWords[0] != "x" {
+		t.Errorf("words without a separator = %q", gotWords)
+	}
+
+	// A nil candidate list is an empty list, never null.
+	none := Handlers{Run: noRun, Complete: func(Context, string, []string) (protocol.CompleteAnswer, error) {
+		return protocol.CompleteAnswer{}, nil
+	}}
+	rc, out, _ = capture(t, func() int { return mainArgs([]string{"__complete", "jump", "--"}, testManifest, none, nil) })
+	if rc != 0 || out != `{"candidates":[]}`+"\n" {
+		t.Errorf("empty answer: rc %d out %q", rc, out)
+	}
+
+	// A handler error is exit 1 with the message on stderr and nothing on stdout.
+	bad := Handlers{Run: noRun, Complete: func(Context, string, []string) (protocol.CompleteAnswer, error) {
+		return protocol.CompleteAnswer{}, errors.New("boom")
+	}}
+	rc, out, errOut := capture(t, func() int { return mainArgs([]string{"__complete", "jump", "--"}, testManifest, bad, nil) })
+	if rc != 1 || out != "" || !strings.Contains(errOut, "boom") {
+		t.Errorf("error: rc %d out %q err %q", rc, out, errOut)
+	}
+
+	// No command id is a usage error.
+	rc, _, _ = capture(t, func() int { return mainArgs([]string{"__complete"}, testManifest, h, nil) })
+	if rc != 2 {
+		t.Errorf("no command id: rc %d, want 2", rc)
+	}
+
+	// No handler: exit 2, like the other optional verbs.
+	rc, out, errOut = capture(t, func() int {
+		return mainArgs([]string{"__complete", "jump", "--"}, testManifest, Handlers{Run: noRun}, nil)
+	})
+	if rc != 2 || out != "" || !strings.Contains(errOut, "not supported") {
+		t.Errorf("no handler: rc %d out %q err %q", rc, out, errOut)
+	}
+}
+
+// TestManifestFeatures: a Complete handler makes __manifest list the "complete"
+// feature, exactly once, next to the features the add-on declared; without a
+// handler the manifest is printed as given.
+func TestManifestFeatures(t *testing.T) {
+	features := func(m protocol.Manifest, h Handlers) []string {
+		t.Helper()
+		rc, out, _ := capture(t, func() int { return mainArgs([]string{"__manifest"}, m, h, nil) })
+		if rc != 0 {
+			t.Fatalf("rc %d", rc)
+		}
+		var got protocol.Manifest
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("manifest %q: %v", out, err)
+		}
+		return got.Features
+	}
+	complete := func(Context, string, []string) (protocol.CompleteAnswer, error) {
+		return protocol.CompleteAnswer{}, nil
+	}
+
+	if got := features(testManifest, Handlers{Run: noRun}); len(got) != 0 {
+		t.Errorf("without a handler: features = %q, want none", got)
+	}
+	if got := features(testManifest, Handlers{Run: noRun, Complete: complete}); len(got) != 1 || got[0] != protocol.FeatureComplete {
+		t.Errorf("with a handler: features = %q, want [complete]", got)
+	}
+	withHelp := testManifest
+	withHelp.Features = []string{protocol.FeatureHelp}
+	if got := features(withHelp, Handlers{Run: noRun, Complete: complete}); len(got) != 2 || got[0] != protocol.FeatureHelp || got[1] != protocol.FeatureComplete {
+		t.Errorf("with help declared: features = %q, want [help complete]", got)
+	}
+	both := testManifest
+	both.Features = []string{protocol.FeatureComplete}
+	if got := features(both, Handlers{Run: noRun, Complete: complete}); len(got) != 1 {
+		t.Errorf("already declared: features = %q, want it listed once", got)
+	}
+	if len(withHelp.Features) != 1 {
+		t.Errorf("the caller's manifest was changed: %q", withHelp.Features)
+	}
+}
