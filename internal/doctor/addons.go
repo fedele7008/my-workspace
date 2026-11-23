@@ -1,0 +1,99 @@
+package doctor
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
+	"my-workspace/internal/addon"
+	"my-workspace/internal/config"
+	"my-workspace/internal/initgen"
+	"my-workspace/pkg/protocol"
+)
+
+func init() {
+	Register(Section{Name: "add-ons' own checks", Order: 100, Run: addonChecksSection})
+}
+
+// addonFix is the fix of a problem an add-on reported without one, and of a
+// failed __doctor call: the `addons` command is where a user sees what the core
+// could not get out of the add-on (D-18: every problem line has a fix).
+func addonFix(name string) string { return "run my-workspace addons to check add-on " + name }
+
+// addonAnswer is what one __doctor call returned.
+type addonAnswer struct {
+	checks []protocol.DoctorCheck
+	err    error
+}
+
+// addonChecksSection asks each enabled, loaded add-on that lists `doctor` in its
+// manifest lifecycle for its own checks and reports them under a heading of the
+// add-on's name, in add-on name order. The calls run concurrently, each under the
+// hardened runner with core.addon_timeout, so a hanging add-on costs about one
+// timeout in all and one line in the report. Only add-ons in the init Report are
+// asked: that is, only those enabled in config.yaml whose manifest loaded. An
+// add-on that did not load is already reported by the Add-ons section.
+// It only asks; nothing an add-on answers makes doctor change anything (D-22).
+func addonChecksSection(env Env, st *State) []Check {
+	if st.DirsErr != nil {
+		return nil
+	}
+	var broken *config.BrokenError
+	if errors.As(st.ConfigErr, &broken) {
+		return nil
+	}
+	rep := st.Report(env, st.firstShell())
+	if rep.Panic != "" || len(rep.Addons) == 0 {
+		return nil
+	}
+	addons := append([]initgen.LoadedAddon(nil), rep.Addons...)
+	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
+
+	answers := make([]addonAnswer, len(addons))
+	var wg sync.WaitGroup
+	for i, a := range addons {
+		if !addon.HasLifecycle(a.Manifest, protocol.LifecycleDoctor) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cenv := addon.LifecycleEnv(a.Name, st.Dirs, env.CorePath, env.CoreVersion, rep.Config.Addons[a.Name].Settings, env.Getenv)
+			answers[i].checks, answers[i].err = addon.RunDoctor(a.Exe, cenv, rep.Config.Core.Timeout())
+		}()
+	}
+	wg.Wait()
+
+	var out []Check
+	for i, a := range addons {
+		out = append(out, addonCheckLines(a, answers[i])...)
+	}
+	return out
+}
+
+// addonCheckLines turns one add-on's answer into checks of its own section.
+func addonCheckLines(a initgen.LoadedAddon, ans addonAnswer) []Check {
+	mk := func(idx int, s Status, msg, fix string) Check {
+		return Check{ID: fmt.Sprintf("%s.%d", a.Name, idx), Section: a.Name, Addon: a.Name, Status: s, Message: msg, Fix: fix}
+	}
+	switch {
+	case !addon.HasLifecycle(a.Manifest, protocol.LifecycleDoctor):
+		return []Check{mk(0, OK, "no doctor checks (this add-on has no __doctor)", "")}
+	case ans.err != nil:
+		return []Check{mk(0, Error, "__doctor failed: "+ans.err.Error(), addonFix(a.Name))}
+	case len(ans.checks) == 0:
+		return []Check{mk(0, OK, "no problems reported", "")}
+	}
+	out := make([]Check, 0, len(ans.checks))
+	for i, c := range ans.checks {
+		s := Status(c.Status)
+		fix := c.Fix
+		if s != OK && strings.TrimSpace(fix) == "" {
+			fix = addonFix(a.Name)
+		}
+		out = append(out, mk(i, s, c.Message, fix))
+	}
+	return out
+}

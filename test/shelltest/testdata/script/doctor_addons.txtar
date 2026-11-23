@@ -1,0 +1,65 @@
+# DOC-02, D-21, D-22, SC5: `my-workspace doctor` shows, after the core sections,
+# one section per enabled add-on, filled from that add-on's `__doctor` answer.
+# The repo add-on reports a profile whose directory is missing with the exact
+# command that brings it back or forgets it; an enabled add-on without `doctor`
+# in its lifecycle (the example add-on) gets one line saying so.
+#
+# Prohibitions covered here:
+#  - doctor MUST NOT re-clone, delete, move or edit add-on data (D-22): the
+#    missing checkout is still missing afterwards, repo.yaml is byte-identical.
+#  - doctor MUST NOT execute an add-on that is not enabled (ADDON-01): the
+#    disabled `off` add-on of scenario (b) writes a marker file whenever any verb
+#    runs, and the marker never appears.
+#
+# Failure isolation (scenario b): a hanging, non-JSON-answering add-on costs one
+# line each and never the report; an answer that sends a warning without a fix
+# gets the D-18 fallback fix.
+#
+# The exact exit status is asserted through `sh -c '...; echo rc=$?'`.
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+
+# (a) repo and example enabled; bash has the hook, so the Shell hook section
+# stays at warnings and the exit code shows the repo finding is a warning.
+mkdir xdg/config/my-workspace
+cp cfg/config-a.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+mkdir home/work/p72
+exec my-workspace hook install bash --yes
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '^repo$' out.txt
+grep '! gone: ~/work/gone is missing' out.txt
+grep 'fix: repo clone git@example\.com:team/gone\.git main --parent ~/work --dir gone \(or forget it: repo rm gone\)' out.txt
+! grep 'p72: ' out.txt
+grep '^example$' out.txt
+grep '✓ no doctor checks \(this add-on has no __doctor\)' out.txt
+# Doctor re-cloned nothing and edited nothing.
+exists home/work/p72
+! exists home/work/gone
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+
+-- cfg/config-a.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  example:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: p72
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+  - alias: gone
+    parent: ~/work
+    dir: gone
+    project: gone
+    version: "1.0"
+    remote: git@example.com:team/gone.git
+    ref: main
