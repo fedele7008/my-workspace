@@ -78,3 +78,74 @@ func TestImportThenShell(t *testing.T) {
 		})
 	}
 }
+
+// TestImportChecklist (D-12, D-14.1): on a terminal and without --yes, import
+// offers the missing repositories in a multi-select with every row pre-selected,
+// clones only the ones left selected, and installs the hook only after its
+// preview and a `y`. Ctrl-C in the checklist clones nothing, keeps the profiles
+// and exits 130.
+func TestImportChecklist(t *testing.T) {
+	RequireContainer(t)
+	clones := [][2]string{{"release/7.2", "p72"}, {"release/7.10", "p710"}}
+	_, raw := exportClonedHome(t, Bash, clones)
+	// newB is a fresh home with the bundle in it and the bundle password in the
+	// shell's environment, started as a zsh (which owns its rc file, so the
+	// bundle's bash rc file stays absent).
+	newB := func(t *testing.T) (*Home, *Session) {
+		h := NewHome(t)
+		h.WriteFile("a.mwbundle", raw)
+		return h, Start(t, h, Zsh, Interactive, StartOpts{ExtraEnv: []string{"MW_BUNDLE_PASSWORD=" + importPassword}})
+	}
+
+	t.Run("deselect-one-and-decline-the-hook", func(t *testing.T) {
+		h, s := newB(t)
+		r := s.RunKeys("my-workspace import ~/a.mwbundle",
+			Key{"Clone these repositories?", ""},
+			Key{"Enter a number", "1\r"},
+			Key{"Enter a number", "0\r"},
+			Key{"Install the shell hook", "n\r"})
+		if r.RC != 0 {
+			t.Fatalf("import rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		_, e72 := os.Stat(h.Path("work/prod-7.2"))
+		_, e710 := os.Stat(h.Path("work/prod-7.10"))
+		if (e72 == nil) == (e710 == nil) {
+			t.Errorf("want exactly one clone, got prod-7.2 present=%v, prod-7.10 present=%v\ntranscript:\n%s", e72 == nil, e710 == nil, s.Transcript())
+		}
+		tr := s.Transcript()
+		for _, want := range []string{"not cloned (deselected)", "hook not installed"} {
+			if !strings.Contains(tr, want) {
+				t.Errorf("transcript lacks %q:\n%s", want, tr)
+			}
+		}
+		if _, err := os.Stat(h.Path(".bashrc")); err == nil {
+			t.Errorf("~/.bashrc exists after the hook was declined:\n%s", readFile(t, h.Path(".bashrc")))
+		}
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		h, s := newB(t)
+		r := s.RunKeys("my-workspace import ~/a.mwbundle", Key{"Clone these repositories?", "\x03"})
+		if r.RC != 130 {
+			t.Fatalf("import after Ctrl-C rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		for _, d := range []string{"work/prod-7.2", "work/prod-7.10"} {
+			if _, err := os.Stat(h.Path(d)); err == nil {
+				t.Errorf("%s exists after the checklist was cancelled", d)
+			}
+		}
+		yaml := readFile(t, h.Path(".config/my-workspace/repo.yaml"))
+		for _, want := range []string{"alias: p72", "alias: p710"} {
+			if !strings.Contains(yaml, want) {
+				t.Errorf("repo.yaml lacks %q after the cancel:\n%s", want, yaml)
+			}
+		}
+		if left, _ := os.ReadDir(h.Path("work")); len(left) != 0 {
+			var names []string
+			for _, e := range left {
+				names = append(names, e.Name())
+			}
+			t.Errorf("work/ holds %v after the cancel, want nothing (no .mw-clone-*)", names)
+		}
+	})
+}

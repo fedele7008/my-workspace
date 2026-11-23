@@ -148,24 +148,33 @@ const cloneSelectTitle = "Register these clones?"
 // the form use one theme value instead of assuming the default.
 var cloneSelectTheme huh.Theme = huh.ThemeFunc(huh.ThemeCharm)
 
-// cloneSelectTitleLines is the number of lines huh v2.0.3 draws for the title in
-// a MultiSelect width columns wide: it wraps the title at the width minus the
-// horizontal frame (border and padding) of the active style, with the breakpoints
-// ",.-; ". The frame is the same for the dark and light variants and for the
-// blurred style, only colours differ. An unknown width (0 or less) or a wrap limit
-// below 1 counts the title as one line.
-func cloneSelectTitleLines(width int) int {
+// titleLines is the number of lines huh v2.0.3 draws for title in a MultiSelect
+// width columns wide: it wraps the title at the width minus the horizontal frame
+// (border and padding) of the active style, with the breakpoints ",.-; ". The
+// frame is the same for the dark and light variants and for the blurred style,
+// only colours differ. An unknown width (0 or less) or a wrap limit below 1
+// counts the title as one line.
+func titleLines(title string, width int) int {
 	limit := width - cloneSelectTheme.Theme(false).Focused.Base.GetHorizontalFrameSize()
 	if width <= 0 || limit < 1 {
-		return lipgloss.Height(cloneSelectTitle)
+		return lipgloss.Height(title)
 	}
-	return lipgloss.Height(lipgloss.Wrap(cloneSelectTitle, limit, ",.-; "))
+	return lipgloss.Height(lipgloss.Wrap(title, limit, ",.-; "))
 }
 
+// cloneSelectTitleLines is titleLines for the title of `repo scan`.
+func cloneSelectTitleLines(width int) int { return titleLines(cloneSelectTitle, width) }
+
 // cloneSelectForm builds the form of selectClones: a multi-select with every row
-// pre-selected, bound to chosen. The returned func gives the field its explicit
-// total height (the options plus the title's lines at that width); runForm calls
-// it on every resize.
+// pre-selected, bound to chosen.
+func cloneSelectForm(rows []scanRow, home string, chosen *[]string) (*huh.Form, func(width int)) {
+	return checklistForm(cloneSelectTitle, rows, home, chosen)
+}
+
+// checklistForm builds a multi-select titled title with every row pre-selected,
+// bound to chosen (the rows' paths). The returned func gives the field its
+// explicit total height (the options plus the title's lines at that width);
+// runForm calls it on every resize.
 //
 // The height is explicit because huh v2.0.3 MultiSelect.updateViewportSize
 // subtracts the title height from an options-only height when none is set, so N
@@ -175,14 +184,14 @@ func cloneSelectTitleLines(width int) int {
 // recomputed on every resize because the title wraps on a narrow terminal and
 // because huh's group only ever shrinks a field, so a field shrunk on a short
 // terminal needs its full height back on the next resize.
-func cloneSelectForm(rows []scanRow, home string, chosen *[]string) (*huh.Form, func(width int)) {
+func checklistForm(title string, rows []scanRow, home string, chosen *[]string) (*huh.Form, func(width int)) {
 	opts := make([]huh.Option[string], len(rows))
 	for i, r := range rows {
 		key := strings.TrimSpace(r.Project + " " + r.Version + " " + CollapseHome(r.Path, home))
 		opts[i] = huh.NewOption(matcher.Sanitize(key), r.Path).Selected(true)
 	}
-	field := huh.NewMultiSelect[string]().Title(cloneSelectTitle).Options(opts...).Value(chosen)
-	fit := func(width int) { field.Height(len(opts) + cloneSelectTitleLines(width)) }
+	field := huh.NewMultiSelect[string]().Title(title).Options(opts...).Value(chosen)
+	fit := func(width int) { field.Height(len(opts) + titleLines(title, width)) }
 	fit(0)
 	return huh.NewForm(huh.NewGroup(field)).WithTheme(cloneSelectTheme), fit
 }

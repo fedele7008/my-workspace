@@ -228,6 +228,41 @@ func TestMainImportErrors(t *testing.T) {
 	}
 }
 
+// TestMainImportExitCode: a handler that returns a result together with an
+// ExitCode ends the add-on with that code after the result is written; any other
+// error still writes no result.
+func TestMainImportExitCode(t *testing.T) {
+	old := openFD
+	defer func() { openFD = old }()
+	t.Setenv(protocol.EnvRequestFD, "3")
+	t.Setenv(protocol.EnvResultFD, "4")
+	reqR, reqW, _ := os.Pipe()
+	resR, resW, _ := os.Pipe()
+	defer reqR.Close()
+	defer resR.Close()
+	openFD = func(fd int, _ string) *os.File {
+		if fd == 3 {
+			return reqR
+		}
+		return resW
+	}
+	go func() { _, _ = reqW.WriteString(`{}`); _ = reqW.Close() }()
+	h := Handlers{Run: noRun, Import: func(Context, protocol.ImportRequest) (protocol.ImportResult, error) {
+		return protocol.ImportResult{Changes: []protocol.Change{{Action: "skip", Kind: "repo", Subject: "p"}}}, ExitCode(130)
+	}}
+	rc, _, errOut := capture(t, func() int { return mainArgs([]string{"__import"}, testManifest, h, nil) })
+	if rc != 130 || errOut != "" {
+		t.Fatalf("rc %d err %q, want 130 and no message", rc, errOut)
+	}
+	res, _ := io.ReadAll(resR)
+	if string(res) != `{"schema":1,"changes":[{"action":"skip","kind":"repo","subject":"p"}]}`+"\n" {
+		t.Errorf("result on the descriptor = %q", res)
+	}
+	if got := ExitCode(130).Error(); got != "exit 130" {
+		t.Errorf("Error() = %q", got)
+	}
+}
+
 func TestPortablePaths(t *testing.T) {
 	p := PortablePaths{Home: "/home/alice", WorkRoot: "/home/alice/work"}
 	encode := []struct {

@@ -199,6 +199,25 @@ func redactErr(err error, remote string) string {
 	return text
 }
 
+// cloneChecklistTitle heads the checklist of the repositories import offers.
+const cloneChecklistTitle = "Clone these repositories?"
+
+// chooseClones asks on the terminal which of the rows to clone, every row
+// pre-selected, and returns the chosen paths.
+func chooseClones(rows []scanRow, home string) ([]string, error) {
+	tty, err := openTTY()
+	if err != nil {
+		return nil, err
+	}
+	defer tty.Close()
+	var chosen []string
+	form, fit := checklistForm(cloneChecklistTitle, rows, home, &chosen)
+	if err := runForm(tty, form, fit); err != nil {
+		return nil, err
+	}
+	return chosen, nil
+}
+
 // restore brings back the checkouts of the registered bundle profiles whose
 // directory is missing (MIG-03, D-12). A profile that cannot be cloned again (no
 // remote, no ref, a bare commit, an option-looking value) is registered and
@@ -265,9 +284,41 @@ func restore(req protocol.ImportRequest, home string, cands []Profile, fresh fun
 	case req.NoClone:
 		stop(0, "not cloned (--no-clone)")
 		return res, nil
-	case !req.Yes:
+	case !req.Yes && !req.Interactive:
 		stop(0, "not cloned: no terminal")
 		return res, nil
+	}
+
+	if !req.Yes {
+		// On a terminal the user picks (D-12): every row starts selected, and what
+		// is deselected is left alone.
+		rows := make([]scanRow, len(jobs))
+		for i, j := range jobs {
+			rows[i] = scanRow{Checkout: Checkout{Path: j.final}, Project: j.p.Project, Version: j.p.Version}
+		}
+		chosen, err := chooseClones(rows, home)
+		if errors.Is(err, ErrFormCancelled) {
+			stop(0, "not cloned: cancelled")
+			return res, addonsdk.ExitCode(exitCancelled)
+		}
+		if err != nil {
+			stop(0, "not cloned: no terminal")
+			res.Warnings = append(res.Warnings, "could not ask which repositories to clone: "+err.Error())
+			return res, nil
+		}
+		picked := map[string]bool{}
+		for _, c := range chosen {
+			picked[c] = true
+		}
+		var keep []job
+		for _, j := range jobs {
+			if picked[j.final] {
+				keep = append(keep, j)
+			} else {
+				change("skip", j.p.Name(), "not cloned (deselected)")
+			}
+		}
+		jobs = keep
 	}
 
 	for i, j := range jobs {
