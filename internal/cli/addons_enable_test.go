@@ -2,12 +2,19 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/creack/pty"
+
 	"my-workspace/internal/config"
+	"my-workspace/internal/formrun"
+	"my-workspace/pkg/protocol"
 )
 
 // init keeps the enable and rename tests off the developer's real terminal (like
@@ -587,4 +594,356 @@ func TestAddonsRenameClash(t *testing.T) {
 	if a := loadAddon(t, "demo"); a.Commands["open"] != "shadowme" {
 		t.Errorf("demo: %+v", a)
 	}
+}
+
+// formScript replaces the terminal of the enable form: openEnableTTY returns a
+// file that is not a terminal, and the form is a function that answers with the
+// next scripted set of names (id to name; an entry missing from an answer keeps
+// what the form was opened with) or with a scripted error. It records the names
+// each round opened with and the shadow questions asked.
+type formScript struct {
+	answers  []map[string]string
+	err      error // returned after the answers ran out, when not nil
+	opened   []map[string]string
+	shadowQ  []string
+	shadowA  []bool // answers to confirmShadow; exhausted means no
+	asked    int
+	noAnswer bool // confirmShadow reports no terminal
+}
+
+func installForm(t *testing.T, fs *formScript) {
+	t.Helper()
+	oldOpen, oldForm, oldShadow := openEnableTTY, runEnableForm, confirmShadow
+	t.Cleanup(func() { openEnableTTY, runEnableForm, confirmShadow = oldOpen, oldForm, oldShadow })
+	openEnableTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+	runEnableForm = func(_ *os.File, cmds []protocol.Command, names map[string]string) (map[string]string, error) {
+		fs.opened = append(fs.opened, maps2(names))
+		n := len(fs.opened) - 1
+		if n >= len(fs.answers) {
+			if fs.err != nil {
+				return nil, fs.err
+			}
+			return nil, errors.New("form script exhausted")
+		}
+		out := maps2(names)
+		for id, v := range fs.answers[n] {
+			out[id] = v
+		}
+		return out, nil
+	}
+	confirmShadow = func(q string) (bool, bool) {
+		fs.shadowQ = append(fs.shadowQ, q)
+		if fs.noAnswer {
+			return false, false
+		}
+		i := len(fs.shadowQ) - 1
+		return i < len(fs.shadowA) && fs.shadowA[i], true
+	}
+}
+
+func maps2(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// TestEnableForm (D-11, D-12 refined): on a terminal a fresh enable opens the form
+// with the names prefilled; a name that cannot work prints the shell and reopens
+// the form with what was typed; a soft clash is asked as y/N; Esc leaves the
+// config as it was; a name equal to the default is no override.
+func TestEnableForm(t *testing.T) {
+	yes := func(t *testing.T) {
+		stubConfirm(t, func(string) (bool, bool) { return true, true })
+	}
+
+	t.Run("prefilled with defaults, overrides and --name; defaults write no override", func(t *testing.T) {
+		cfg := enableEnv(t)
+		writeConfig(t, cfg, handWritten)
+		yes(t)
+		fs := &formScript{answers: []map[string]string{{}}}
+		installForm(t, fs)
+		rc, out, errb := runCLI("addons", "enable", "demo", "--name", "open=op2")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if want := map[string]string{"open": "op2", "jump": "jj"}; len(fs.opened) != 1 || !slices.Equal(sortedPairs(fs.opened[0]), sortedPairs(want)) {
+			t.Errorf("form opened with %v, want %v", fs.opened, want)
+		}
+		a := loadAddon(t, "demo")
+		if !a.Enabled || a.Commands["open"] != "op2" || a.Commands["jump"] != "jj" {
+			t.Errorf("demo: %+v\n%s", a, readConfig(t, cfg))
+		}
+		if !strings.Contains(out, "exec $SHELL' to get: op2, jj") {
+			t.Errorf("stdout:\n%s", out)
+		}
+	})
+
+	t.Run("all defaults on a starter writes only the flag", func(t *testing.T) {
+		cfg := enableEnv(t)
+		yes(t)
+		installForm(t, &formScript{answers: []map[string]string{{}}})
+		if rc, _, errb := runCLI("addons", "enable", "demo"); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		got := readConfig(t, cfg)
+		if !strings.Contains(got, "  demo:\n    enabled: true\n") || strings.Contains(got, "commands:\n      open") || strings.Contains(got, "      jump:") {
+			t.Errorf("config.yaml:\n%s", got)
+		}
+	})
+
+	t.Run("typing the default over an override replaces it", func(t *testing.T) {
+		enableEnv(t)
+		cfg := os.Getenv("MW_CONFIG_DIR") + "/" + config.FileName
+		writeConfig(t, cfg, handWritten)
+		yes(t)
+		installForm(t, &formScript{answers: []map[string]string{{"jump": "djump"}}})
+		if rc, _, errb := runCLI("addons", "enable", "demo"); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if a := loadAddon(t, "demo"); a.Commands["jump"] != "djump" {
+			t.Errorf("jump = %q, want djump\n%s", a.Commands["jump"], readConfig(t, cfg))
+		}
+	})
+
+	t.Run("a hard clash names the shell and reopens with the typed names", func(t *testing.T) {
+		cfg, _ := clashEnv(t)
+		yes(t)
+		fs := &formScript{answers: []map[string]string{{"open": "r"}, {"open": "rp"}}}
+		installForm(t, fs)
+		rc, _, errb := runCLI("addons", "enable", "demo")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if !strings.Contains(errb, `"r" is a zsh builtin`) {
+			t.Errorf("stderr lacks the zsh message:\n%s", errb)
+		}
+		if len(fs.opened) != 2 || fs.opened[1]["open"] != "r" {
+			t.Errorf("the second round opened with %v, want the typed r still in place", fs.opened)
+		}
+		if a := loadAddon(t, "demo"); !a.Enabled || a.Commands["open"] != "rp" {
+			t.Errorf("demo: %+v\n%s", a, readConfig(t, cfg))
+		}
+	})
+
+	t.Run("a name outside the charset is refused and reopens", func(t *testing.T) {
+		cfg, _ := clashEnv(t)
+		yes(t)
+		fs := &formScript{answers: []map[string]string{{"open": "a b"}, {"open": "ok2"}}}
+		installForm(t, fs)
+		rc, _, errb := runCLI("addons", "enable", "demo")
+		if rc != 0 || len(fs.opened) != 2 {
+			t.Fatalf("rc = %d, rounds = %d, stderr = %q", rc, len(fs.opened), errb)
+		}
+		if got := readConfig(t, cfg); strings.Contains(got, "a b") {
+			t.Errorf("a refused name reached config.yaml:\n%s", got)
+		}
+	})
+
+	t.Run("a soft clash asks; no reopens the form, yes writes it", func(t *testing.T) {
+		cfg, bin := clashEnv(t)
+		writeExe(t, bin, "dopen", "#!/bin/sh\n")
+		yes(t)
+		fs := &formScript{
+			answers: []map[string]string{{}, {"open": "dopen"}}, // keep dopen (a PATH command), then keep it again
+			shadowA: []bool{false, true},
+		}
+		installForm(t, fs)
+		rc, _, errb := runCLI("addons", "enable", "demo")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if len(fs.shadowQ) != 2 || !strings.HasPrefix(fs.shadowQ[0], `"dopen" shadows the PATH command `) || !strings.HasSuffix(fs.shadowQ[0], "; use it anyway? [y/N] ") {
+			t.Errorf("questions = %q", fs.shadowQ)
+		}
+		if len(fs.opened) != 2 {
+			t.Errorf("form rounds = %d, want 2 (a no reopens it)", len(fs.opened))
+		}
+		got := readConfig(t, cfg)
+		if a := loadAddon(t, "demo"); !a.Enabled || strings.Contains(got, "open: dopen") {
+			t.Errorf("a default name must be accepted without an override: %+v\n%s", a, got)
+		}
+	})
+
+	t.Run("a soft clash with nobody to ask is refused", func(t *testing.T) {
+		cfg, bin := clashEnv(t)
+		writeExe(t, bin, "dopen", "#!/bin/sh\n")
+		writeConfig(t, cfg, handWritten)
+		yes(t)
+		installForm(t, &formScript{answers: []map[string]string{{}}, noAnswer: true})
+		rc, _, errb := runCLI("addons", "enable", "demo")
+		if rc != 1 || !strings.Contains(errb, "nothing was written") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != handWritten {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("Esc leaves the config byte-identical", func(t *testing.T) {
+		cfg := enableEnv(t)
+		writeConfig(t, cfg, handWritten)
+		yes(t)
+		installForm(t, &formScript{err: formrun.ErrFormCancelled})
+		rc, _, errb := runCLI("addons", "enable", "demo")
+		if rc != 1 || !strings.Contains(errb, "not enabled; nothing changed") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != handWritten {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("no on y/N opens no form", func(t *testing.T) {
+		cfg := enableEnv(t)
+		stubConfirm(t, func(string) (bool, bool) { return false, true })
+		fs := &formScript{}
+		installForm(t, fs)
+		rc, _, _ := runCLI("addons", "enable", "demo")
+		if rc != 1 || len(fs.opened) != 0 {
+			t.Errorf("rc = %d, form rounds = %d", rc, len(fs.opened))
+		}
+		if _, err := os.Stat(cfg); err == nil {
+			t.Error("config.yaml was created")
+		}
+	})
+
+	t.Run("five refused rounds give up", func(t *testing.T) {
+		cfg, _ := clashEnv(t)
+		writeConfig(t, cfg, handWritten)
+		yes(t)
+		fs := &formScript{}
+		for i := 0; i < 8; i++ {
+			fs.answers = append(fs.answers, map[string]string{"open": "r"})
+		}
+		installForm(t, fs)
+		rc, _, errb := runCLI("addons", "enable", "demo")
+		if rc != 1 || len(fs.opened) != maxFormRounds || !strings.Contains(errb, "nothing was written") {
+			t.Errorf("rc = %d, rounds = %d, stderr = %q", rc, len(fs.opened), errb)
+		}
+		if got := readConfig(t, cfg); got != handWritten {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("--yes opens no form and never asks about a shadow", func(t *testing.T) {
+		_, bin := clashEnv(t)
+		writeExe(t, bin, "dopen", "#!/bin/sh\n")
+		fs := &formScript{shadowA: []bool{true}}
+		installForm(t, fs)
+		rc, _, errb := runCLI("addons", "enable", "demo", "--yes")
+		if rc != 1 || len(fs.opened) != 0 || len(fs.shadowQ) != 0 || !strings.Contains(errb, "--allow-shadow") {
+			t.Errorf("rc = %d, rounds = %d, questions = %q, stderr = %q", rc, len(fs.opened), fs.shadowQ, errb)
+		}
+	})
+}
+
+func sortedPairs(m map[string]string) []string {
+	var out []string
+	for k, v := range m {
+		out = append(out, k+"="+v)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestEnableFormLineMode runs the real form in huh's line mode on a pty: Enter
+// keeps a prefilled name, a name outside the charset is asked again, and Esc-like
+// end of input cancels.
+func TestEnableFormLineMode(t *testing.T) {
+	cmds := []protocol.Command{
+		{ID: "open", DefaultName: "dopen", Summary: "open it"},
+		{ID: "jump", DefaultName: "djump", Summary: "jump there"},
+	}
+	run := func(t *testing.T, input string) (map[string]string, error, string) {
+		t.Helper()
+		master, slave, err := pty.Open()
+		if err != nil {
+			t.Skipf("no pty: %v", err)
+		}
+		t.Setenv("TERM", "dumb")
+		var echo bytes.Buffer
+		drained := make(chan struct{})
+		go func() { _, _ = io.Copy(&echo, master); close(drained) }()
+		t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
+		if _, err := master.WriteString(input); err != nil {
+			t.Fatal(err)
+		}
+		got, ferr := enableForm(slave, cmds, map[string]string{"open": "dopen", "jump": "jj"})
+		return got, ferr, echo.String()
+	}
+
+	got, err, _ := run(t, "\nx y\nok2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["open"] != "dopen" || got["jump"] != "ok2" {
+		t.Errorf("names = %v, want open=dopen (Enter keeps) and jump=ok2 (after a refused x y)", got)
+	}
+	got, err, _ = run(t, "\n\n")
+	if err != nil || got["open"] != "dopen" || got["jump"] != "jj" {
+		t.Errorf("Enter twice: %v, %v, want the prefilled names", got, err)
+	}
+	if _, err, _ = run(t, "\x04"); !errors.Is(err, formrun.ErrFormCancelled) {
+		t.Errorf("end of input: err = %v, want ErrFormCancelled", err)
+	}
+}
+
+// TestAddonsRenameTTY (D-13): rename on a terminal asks the same y/N for a name
+// that would hide a PATH command; no terminal still needs --allow-shadow, and a
+// hard clash is never asked.
+func TestAddonsRenameTTY(t *testing.T) {
+	setup := func(t *testing.T) (cfg, bin string, fs *formScript) {
+		cfg, bin = clashEnv(t)
+		writeConfig(t, cfg, handWritten)
+		writeExe(t, bin, "shadowme", "#!/bin/sh\n")
+		fs = &formScript{}
+		installForm(t, fs)
+		return cfg, bin, fs
+	}
+
+	t.Run("yes accepts the shadow", func(t *testing.T) {
+		_, _, fs := setup(t)
+		fs.shadowA = []bool{true}
+		rc, _, errb := runCLI("addons", "rename", "demo", "open=shadowme")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if len(fs.shadowQ) != 1 || !strings.HasPrefix(fs.shadowQ[0], `"shadowme" shadows the PATH command `) {
+			t.Errorf("questions = %q", fs.shadowQ)
+		}
+		if a := loadAddon(t, "demo"); a.Commands["open"] != "shadowme" {
+			t.Errorf("demo: %+v", a)
+		}
+	})
+
+	t.Run("no keeps the refusal and writes nothing", func(t *testing.T) {
+		cfg, _, fs := setup(t)
+		rc, _, errb := runCLI("addons", "rename", "demo", "open=shadowme")
+		if rc != 1 || len(fs.shadowQ) != 1 || !strings.Contains(errb, "--allow-shadow open") {
+			t.Errorf("rc = %d, questions = %q, stderr = %q", rc, fs.shadowQ, errb)
+		}
+		if got := readConfig(t, cfg); got != handWritten {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("no terminal still needs --allow-shadow", func(t *testing.T) {
+		_, _, fs := setup(t)
+		fs.noAnswer = true
+		rc, _, errb := runCLI("addons", "rename", "demo", "open=shadowme")
+		if rc != 1 || !strings.Contains(errb, "--allow-shadow open") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+	})
+
+	t.Run("a hard clash is never asked", func(t *testing.T) {
+		_, _, fs := setup(t)
+		fs.shadowA = []bool{true}
+		rc, _, errb := runCLI("addons", "rename", "demo", "open=r")
+		if rc != 1 || len(fs.shadowQ) != 0 || !strings.Contains(errb, "zsh builtin") {
+			t.Errorf("rc = %d, questions = %q, stderr = %q", rc, fs.shadowQ, errb)
+		}
+	})
 }
