@@ -127,7 +127,7 @@ func NewWith(req protocol.PickRequest, o Options) Model {
 	if o.MaxRows <= 0 {
 		o.MaxRows = def.MaxRows
 	}
-	if o.Cursor = matcher.Sanitize(o.Cursor); o.Cursor == "" {
+	if !validCursor(o.Cursor) {
 		o.Cursor = def.Cursor
 	}
 	m := Model{req: req, query: req.Query, opts: o, st: newStyles(o)}
@@ -313,6 +313,18 @@ func (m Model) View() tea.View {
 	v := tea.NewView(strings.Join(out, "\n"))
 	v.AltScreen = m.opts.Fullscreen
 	return v
+}
+
+// validCursor reports whether c is one grapheme of 1 or 2 cells with no control
+// character: the config layer checks the same rule, and the picker re-checks it
+// so no caller can draw an escape sequence or misalign the rows by passing a
+// bad glyph (idempotent defence, like Sanitized).
+func validCursor(c string) bool {
+	if c == "" || matcher.Sanitize(c) != c {
+		return false
+	}
+	cluster, w := ansi.FirstGraphemeCluster(c, ansi.GraphemeWidth)
+	return cluster == c && w >= 1 && w <= 2
 }
 
 // gutterWidth is the width of the cursor column: the cursor glyph's width, at

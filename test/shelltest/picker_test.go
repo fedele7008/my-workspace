@@ -426,6 +426,29 @@ func TestRepoPickerUI(t *testing.T) {
 				}
 			})
 
+			t.Run("fullscreen", func(t *testing.T) {
+				RequireContainer(t)
+				h := NewHome(t)
+				seedFiveProfiles(h, "ui:\n  theme: mono\n  picker:\n    layout: fullscreen\n    prompt: bottom\n")
+				s := Start(t, h, sh, Interactive, StartOpts{})
+
+				before := len(s.Transcript())
+				r := s.RunKeys("rj", Key{WaitFor: "5/5", Send: "\x1b"})
+				if r.RC != 130 {
+					t.Fatalf("rj rc = %d, want 130 (cancelled)\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				drawn := s.Transcript()[before:]
+				if !strings.Contains(drawn, "\x1b[?1049h") || !strings.Contains(drawn, "\x1b[?1049l") {
+					t.Errorf("fullscreen layout did not enter and leave the alternate screen\ntranscript:\n%q", drawn)
+				}
+				// Prompt at the bottom: the count line is drawn before the prompt (the
+				// renderer drops the prompt's trailing space, so look for the ">" alone).
+				plain := ansi.Strip(drawn)
+				if c, p := strings.Index(plain, "5/5"), strings.LastIndex(plain, ">"); c < 0 || p < c {
+					t.Errorf("prompt is not below the count line\ntranscript:\n%s", plain)
+				}
+			})
+
 			t.Run("bad-rows", func(t *testing.T) {
 				RequireContainer(t)
 				h := NewHome(t)

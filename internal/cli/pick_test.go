@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 
+	"my-workspace/internal/config"
+	"my-workspace/internal/picker"
 	"my-workspace/pkg/protocol"
 )
 
@@ -164,5 +166,97 @@ func TestPickDoesNotOpenTheTerminalForABadRequest(t *testing.T) {
 	var out, errb bytes.Buffer
 	if rc := runWithStdin([]string{"pick"}, strings.NewReader("{nope"), &out, &errb); rc != 1 {
 		t.Fatalf("rc = %d, want 1", rc)
+	}
+}
+
+func TestPickerOptions(t *testing.T) {
+	utf8 := func(k string) string {
+		if k == "LANG" {
+			return "en_US.UTF-8"
+		}
+		return ""
+	}
+	none := func(string) string { return "" }
+
+	t.Run("defaults", func(t *testing.T) {
+		o := pickerOptions(config.DefaultUI(), utf8)
+		want := picker.Options{MaxRows: 10, Cursor: "▸"}
+		if o != want {
+			t.Errorf("options = %+v, want %+v", o, want)
+		}
+	})
+	t.Run("zero ui is the defaults (old snapshot)", func(t *testing.T) {
+		if o := pickerOptions(config.UI{}, utf8); o != (picker.Options{MaxRows: 10, Cursor: "▸"}) {
+			t.Errorf("options = %+v", o)
+		}
+	})
+	t.Run("every setting is mapped", func(t *testing.T) {
+		u := config.DefaultUI()
+		u.Theme = config.ThemeHighContrast
+		u.Colors = config.UIColors{Accent: "33", Match: "#00ff00", Selected: "9"}
+		u.Picker = config.PickerUI{MaxRows: 4, Layout: "fullscreen", Prompt: "bottom", Cursor: "*", Marker: "+"}
+		o := pickerOptions(u, utf8)
+		want := picker.Options{MaxRows: 4, Fullscreen: true, PromptBottom: true, Cursor: "*",
+			Accent: "33", Match: "#00ff00", Selected: "9", HighContrast: true}
+		if o != want {
+			t.Errorf("options = %+v, want %+v", o, want)
+		}
+		u.Theme = config.ThemeMono
+		if o := pickerOptions(u, utf8); !o.Mono || o.HighContrast {
+			t.Errorf("mono options = %+v", o)
+		}
+	})
+	t.Run("ascii symbols turn the default cursor into >", func(t *testing.T) {
+		if o := pickerOptions(config.DefaultUI(), none); o.Cursor != ">" {
+			t.Errorf("POSIX locale cursor = %q, want >", o.Cursor)
+		}
+		u := config.DefaultUI()
+		u.Symbols = config.SymbolsASCII
+		if o := pickerOptions(u, utf8); o.Cursor != ">" {
+			t.Errorf("ascii symbols cursor = %q, want >", o.Cursor)
+		}
+		u.Symbols = config.SymbolsUnicode
+		if o := pickerOptions(u, none); o.Cursor != "▸" {
+			t.Errorf("unicode symbols cursor = %q, want ▸", o.Cursor)
+		}
+	})
+	t.Run("an explicit cursor is kept", func(t *testing.T) {
+		u := config.DefaultUI()
+		u.Picker.Cursor = "»"
+		if o := pickerOptions(u, none); o.Cursor != "»" {
+			t.Errorf("cursor = %q, want »", o.Cursor)
+		}
+	})
+}
+
+// TestPickReadsUITolerantly: pick takes the ui section from MW_CONFIG_DIR, and a
+// config that cannot be read, or a bad ui value, only means defaults.
+func TestPickReadsUITolerantly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MW_CONFIG_DIR", dir)
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(dir+"/config.yaml", []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("schema: 1\nui:\n  theme: mono\n  picker: {max_rows: 4}\n")
+	if u := loadPickUI(); u.Theme != "mono" || u.Picker.MaxRows != 4 {
+		t.Errorf("ui = %+v", u)
+	}
+	write("schema: 1\nui:\n  picker: {max_rows: 0}\n")
+	if u := loadPickUI(); u.Picker.MaxRows != 10 {
+		t.Errorf("bad max_rows gave %d rows, want the default 10", u.Picker.MaxRows)
+	}
+	write("schema: [unclosed\n")
+	if u := loadPickUI(); u != config.DefaultUI() {
+		t.Errorf("broken config gave %+v, want the defaults", u)
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("MW_CONFIG_DIR", "")
+	if u := loadPickUI(); u != config.DefaultUI() {
+		t.Errorf("no HOME gave %+v, want the defaults", u)
 	}
 }

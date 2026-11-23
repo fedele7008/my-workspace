@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"my-workspace/pkg/protocol"
@@ -542,6 +543,7 @@ func TestValidate(t *testing.T) {
 
 func TestSanitized(t *testing.T) {
 	req := threeProfiles()
+	req.Header = append([]string(nil), req.Header...) // header is shared by every test
 	req.Header[0] = "al\x1b[31mias"
 	req.Items[0].Cells[4] = "~/w\x1b]0;pwned\x07ork"
 	req.Items[0].Search[0] = "p\x1b710"
@@ -633,5 +635,191 @@ func TestJoinCellsToleratesRaggedInput(t *testing.T) {
 	got := m.joinCells([]string{"wide-cell", "b", "c"}, []string{"wide-cell", "b", "c"})
 	if !strings.Contains(got, "wide-cell") {
 		t.Errorf("joinCells = %q", got)
+	}
+}
+
+// styled is the view with its escape sequences kept: lipgloss styles always emit
+// them, the colour profile of the terminal downsamples or strips them later.
+func styled(m Model) string { return m.View().Content }
+
+func withOptions(o Options) Model {
+	o.MaxRows = max(o.MaxRows, 0)
+	return NewWith(threeProfiles(), o)
+}
+
+// TestOptions: the former constants are option defaults, and every option is read.
+func TestOptions(t *testing.T) {
+	if o := DefaultOptions(); o.MaxRows != protocol.PickVisibleRows || o.Cursor != "▸" {
+		t.Fatalf("DefaultOptions = %+v", o)
+	}
+	t.Run("max rows", func(t *testing.T) {
+		req := protocol.PickRequest{Header: []string{"alias"}}
+		for i := range 8 {
+			req.Items = append(req.Items, protocol.PickItem{ID: fmt.Sprint(i), Cells: []string{fmt.Sprint("row", i)}, Search: []string{fmt.Sprint("row", i)}})
+		}
+		m := NewWith(req, Options{MaxRows: 3})
+		if got := len(rows(m)); got != 3 {
+			t.Errorf("drew %d rows, want 3", got)
+		}
+		// The terminal height still caps it: prompt, header and footer take three lines.
+		m = send(t, m, resize(80, 5))
+		if got := len(rows(m)); got != 2 {
+			t.Errorf("on a 5-row terminal drew %d rows, want 2", got)
+		}
+		// Scrolling follows the configured window.
+		m = NewWith(req, Options{MaxRows: 3})
+		m = send(t, m, keyDown, keyDown, keyDown)
+		if r := rows(m); len(r) != 3 || !strings.Contains(r[2], "row3") {
+			t.Errorf("after three Downs rows = %q, want a window ending at row3", r)
+		}
+		// An out-of-range value falls back instead of drawing nothing.
+		if got := len(rows(NewWith(req, Options{MaxRows: -4}))); got != protocol.PickVisibleRows && got != 8 {
+			t.Errorf("MaxRows -4 drew %d rows", got)
+		}
+	})
+	t.Run("cursor glyph and alignment", func(t *testing.T) {
+		m := withOptions(Options{Cursor: ">"})
+		l := lines(m)
+		if !strings.HasPrefix(l[2], "> ") || !strings.HasPrefix(l[3], "  ") {
+			t.Errorf("lines = %q, want a > gutter on the cursor row only", l)
+		}
+		// A two-cell cursor widens the gutter of every line so columns stay aligned.
+		m = withOptions(Options{Cursor: "古"})
+		l = lines(m)
+		if !strings.HasPrefix(l[2], "古 ") || !strings.HasPrefix(l[3], "   p72") || !strings.HasPrefix(l[1], "   alias") {
+			t.Errorf("lines = %q, want a three-cell lead on header and rows", l)
+		}
+		// A glyph that is not one plain grapheme of 1-2 cells (here: it holds an
+		// escape) falls back to the default: it never reaches the terminal.
+		m = withOptions(Options{Cursor: "\x1b[31m>"})
+		if strings.Contains(styled(m), "\x1b[31m>") || !strings.HasPrefix(lines(m)[2], "▸ ") {
+			t.Errorf("cursor row = %q, want the default cursor", lines(m)[2])
+		}
+		if m = withOptions(Options{Cursor: ">>>"}); !strings.HasPrefix(lines(m)[2], "▸ ") {
+			t.Errorf("a three-character cursor was not replaced: %q", lines(m)[2])
+		}
+	})
+}
+
+// sgr reports whether view holds an SGR sequence whose parameters contain param.
+func sgr(view, param string) bool {
+	for _, seq := range strings.Split(view, "\x1b[")[1:] {
+		end := strings.IndexByte(seq, 'm')
+		if end < 0 {
+			continue
+		}
+		for _, p := range strings.Split(seq[:end], ";") {
+			if p == param {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasColour(view string) bool {
+	return strings.Contains(view, "\x1b[38;") || strings.Contains(view, "\x1b[48;") ||
+		sgr(view, "31") || sgr(view, "32") || sgr(view, "33") || sgr(view, "34") || sgr(view, "35") || sgr(view, "36") || sgr(view, "37")
+}
+
+// TestTheme: the preset and the colours change the styles; mono has no colour;
+// NO_COLOR (the colour profile) strips whatever a theme draws.
+func TestTheme(t *testing.T) {
+	typedP := func(o Options) Model { return send(t, withOptions(o), typed("p7")...) }
+
+	t.Run("default is the built-in pink look", func(t *testing.T) {
+		v := styled(typedP(DefaultOptions()))
+		if !strings.Contains(v, "38;5;212") {
+			t.Errorf("default theme has no 212 colour: %q", v)
+		}
+		if sgr(v, "7") {
+			t.Errorf("default theme reverses a row: %q", v)
+		}
+	})
+	t.Run("custom colours replace the preset's", func(t *testing.T) {
+		v := styled(typedP(Options{Accent: "33", Match: "#00ff00", Selected: "99"}))
+		for _, want := range []string{"38;5;33", "38;2;0;255;0", "38;5;99"} {
+			if !strings.Contains(v, want) {
+				t.Errorf("view lacks %q: %q", want, v)
+			}
+		}
+		if strings.Contains(v, "212") {
+			t.Errorf("custom colours left the default 212 behind: %q", v)
+		}
+	})
+	t.Run("mono has no colour, bolds the match and reverses the cursor row", func(t *testing.T) {
+		v := styled(typedP(Options{Mono: true, Accent: "33", Match: "44", Selected: "55"}))
+		if hasColour(v) {
+			t.Errorf("mono view holds a colour sequence: %q", v)
+		}
+		if !sgr(v, "1") || !sgr(v, "4") || !sgr(v, "7") {
+			t.Errorf("mono view lacks bold, underline or reverse: %q", v)
+		}
+	})
+	t.Run("high contrast", func(t *testing.T) {
+		v := styled(typedP(Options{HighContrast: true}))
+		if !sgr(v, "97") || !sgr(v, "93") || !sgr(v, "7") || !sgr(v, "1") {
+			t.Errorf("high-contrast view lacks its accent, match, reverse or bold: %q", v)
+		}
+		if strings.Contains(v, "212") {
+			t.Errorf("high-contrast view holds the default colour: %q", v)
+		}
+		// (ANSI 15 and 11 are the bright white 97 and bright yellow 93.)
+		// A custom colour still overrides the preset's.
+		if v := styled(typedP(Options{HighContrast: true, Accent: "33"})); !strings.Contains(v, "38;5;33") {
+			t.Errorf("custom accent lost under high-contrast: %q", v)
+		}
+	})
+	t.Run("NO_COLOR strips every theme", func(t *testing.T) {
+		for name, o := range map[string]Options{
+			"default": DefaultOptions(), "mono": {Mono: true}, "high-contrast": {HighContrast: true},
+			"custom": {Accent: "33", Match: "#00ff00", Selected: "99"},
+		} {
+			var out strings.Builder
+			profile := colorprofile.Detect(nil, []string{"NO_COLOR=1", "TERM=xterm-256color"})
+			if profile > colorprofile.Ascii {
+				t.Fatalf("profile = %v, want NO_COLOR to give no colour", profile)
+			}
+			w := &colorprofile.Writer{Forward: &out, Profile: profile}
+			if _, err := w.Write([]byte(styled(typedP(o)))); err != nil {
+				t.Fatal(err)
+			}
+			if hasColour(out.String()) {
+				t.Errorf("%s: NO_COLOR output holds a colour sequence: %q", name, out.String())
+			}
+		}
+	})
+}
+
+func TestFullscreen(t *testing.T) {
+	if withOptions(DefaultOptions()).View().AltScreen {
+		t.Error("the default layout uses the alternate screen")
+	}
+	m := withOptions(Options{Fullscreen: true})
+	if !m.View().AltScreen {
+		t.Error("Fullscreen does not request the alternate screen")
+	}
+	// Leaving the picker leaves the alternate screen.
+	if m = send(t, m, keyEnter); m.View().AltScreen {
+		t.Error("a finished fullscreen picker still holds the alternate screen")
+	}
+}
+
+func TestPromptBottom(t *testing.T) {
+	top := lines(withOptions(DefaultOptions()))
+	bottom := lines(withOptions(Options{PromptBottom: true}))
+	if len(top) != len(bottom) {
+		t.Fatalf("line counts differ: %d vs %d", len(top), len(bottom))
+	}
+	if top[0] != bottom[len(bottom)-1] || !strings.HasPrefix(bottom[len(bottom)-1], "> ") {
+		t.Errorf("bottom = %q, want the prompt on the last line", bottom)
+	}
+	if !strings.Contains(bottom[0], "alias") || !strings.Contains(bottom[len(bottom)-2], "3/3") {
+		t.Errorf("bottom = %q, want header first and the count above the prompt", bottom)
+	}
+	// Typing still edits the filter and the prompt keeps the query.
+	m := send(t, withOptions(Options{PromptBottom: true}), typed("p72")...)
+	if l := lines(m); l[len(l)-1] != "> p72" {
+		t.Errorf("last line = %q, want %q", l[len(l)-1], "> p72")
 	}
 }
