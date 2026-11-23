@@ -28,6 +28,8 @@ my-workspace는 지금 입력하고 있는 셸의 상태를 바꿔요. 그래서
 
 Docker 빌드 단계에서도 `go vet ./...`와 `go test ./...`를 돌려요. 이때는 root로 실행되기 때문에, 파일 권한 비트에 기대는 테스트는 만들면 안 돼요.
 
+repo 애드온의 호스트 테스트는 git을 실행하지 않고 `/dev/tty`도 열지 않아요. doctor 테스트는 `factsFn`과 `onlineFn`을 바꿔 끼우기 때문에, 드리프트 판단은 지어낸 사실로 시험하고 `git ls-remote`는 한 번도 시작하지 않아요. 피커의 `pendingReader`는 파이프로 시험해요. 폼 테스트 두 개, `TestFormFullScreen`과 `TestProfileFormKeys`는 호스트에서도 돌아요. 테스트가 직접 연 pty 쌍 위에서 폼을 조작하고, 셸도 없고 디스크에 쓰는 것도 없어요.
+
 ## Docker 레인
 
 셸은 버전마다 동작이 조금씩 달라요. 그래서 지원하는 가장 오래된 셸과 가장 최신 셸을 모두 테스트해요. 푸시하기 전에 레인을 돌리세요.
@@ -223,7 +225,17 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 git 테스트 저장소는 사용자 정의 명령 두 개로 만들어요. `mkremote DIR`는 bare 원격 저장소를, `mkclones REMOTE ROOT`는 스캔할 클론 트리를 만들어요. 세 번째 명령 `treehash OUT DIR...`는 아무것도 바뀌지 않았음을 증명해요. 사용하는 모습은 [워크스페이스 옮기기](#moving-a-workspace-and-checking-it)에 있어요.
 
+네 번째 명령 `mkremote2 DIR`는 브랜치 `main`, `1.0.0`, `1.0.0-temp`가 있는 두 번째 bare 원격 저장소를 만들어요. 한 버전에 브랜치 여러 개가 있는 클론 경우를 위한 것이에요. 공유 픽스처의 브랜치와 태그 개수가 다른 스크립트 아래에서 바뀌지 않도록 `mkremote`와 따로 둬요. `gitfixture.go`의 `buildVersionRemote`가 이것을 만들고, 이 파일은 [패키지 구성](packages.md#tests-and-tools)에 나와 있어요.
+
 셸 상태가 아니라 명령과 출력에 관한 동작은 txtar 스크립트로 쓰세요. `repo clone`, `repo scan`, 설정 처리, [피커(picker)](../../site/ko/glossary.html#picker)의 터미널 없는 대체 동작이 그런 예예요. 피커는 이동 대상이 저장소 여러 개와 맞을 때 하나를 고르는 목록이에요.
+
+Phase 03.1의 repo 애드온 동작은 스크립트 세 개가 다뤄요.
+
+| 스크립트 | 증명하는 것 |
+| --- | --- |
+| `repo_noremote` | 원격이 없는 체크아웃은 stderr 안내 한 줄만 내고 등록되고, 다른 체크아웃처럼 이동돼요. |
+| `repo_doctor` | doctor는 오프라인에서도, `doctor --online`으로도 드리프트를 알아봐요. 모든 발견은 수정 방법이 붙은 경고이고, 드리프트만 있을 때는 종료 코드 1이에요. 레인에는 네트워크가 없어서, 닿지 않는 원격은 바로 실패해요. |
+| `repo_clone_collide` | 한 버전의 브랜치 여러 개가 대체 폴더에 나란히 클론돼요. 두 폴더가 모두 있으면 네트워크를 부르기 전에 멈춰요. 같은 원격과 ref의 두 번째 복사본은 자기 별칭을 물어요. |
 
 ## 자세한 내용: 특수 테스트
 
@@ -240,6 +252,19 @@ go test ./test/shelltest -run '^TestRenderGolden$' -update
 ### 피커와 폼
 
 피커 모델은 `internal/picker`에서 단위 테스트해요. 실제 피커는 `picker_test.go`에서 `RunKeys`로 pty를 통해 조작해요. 필터링, 모호한 대상, 하위 경로, 취소, 색, 깨끗한 stdout을 확인해요. repo 폼(`repo add`, `repo edit`, 클론 폼, 스캔 다중 선택과 각각의 취소)도 `forms_test.go`에서 같은 방식으로 다뤄요.
+
+피커와 폼은 화면에 나타나기 전에 사용자가 미리 친 키도 읽는데, bash와 zsh는 그런 키가 어떻게 보이는지가 서로 달라요. 이 테스트들이 그 동작과, 그에 맞물린 클론과 이동 동작을 고정해요. 테스트가 다루는 코드는 [패키지 구성](packages.md#core-packages)에 나와 있어요.
+
+| 테스트 | 증명하는 것 |
+| --- | --- |
+| `TestRepoPickerTypeAhead` | 피커가 시작되기 전에 미리 친 Enter가 첫 번째 행을 골라요. 셸마다 세 경우를 시험해요. `same-burst`는 명령과 Enter를 한 번에 써요. `after-start`는 명령이 시작되는 중에 Enter를 보내요. `after-draw`는 목록이 그려질 때까지 기다리고, 그 뒤의 줄바꿈 문자는 Ctrl-J라서 한 행 아래로 내려가요. 앞의 두 경우에는 `pendingReader`가 필요해요. 미리 친 Enter가 줄바꿈 문자로 들어올 수 있기 때문이에요. zsh의 줄 편집기는 ICRNL을 켜 둬서 그렇게 저장하고, 명령이 시작되는 동안에는 어느 셸이든 그래요. |
+| `TestRepoPickerRestoresTerminal` | 피커가 끝나면, raw 모드가 끄는 터미널 플래그(`icanon`, `echo`, `isig`, `icrnl`, `opost`)가 피커를 쓰기 전과 같은 값으로 읽혀요. |
+| `TestRepoFormTypeAhead` | `repo add` 폼이 나타나기 전에 미리 친 Enter는 버려져요. 전체 화면 모드와 줄 모드 모두 그렇고, 그래서 보지도 못한 폼이 제출되는 일이 없어요. |
+| `TestProfileFormKeys` | 전체 화면 프로필 폼의 이동 키와 제출 키예요. 이동한 뒤 친 문자는 그 이동이 닿은 필드에 들어가요. 호스트에서, 자체 pty 쌍 위에서 돌아요. `TestProfileFormFilterEnter`는 터미널 없이 올바른 폼과 올바르지 않은 폼에서 Enter가 어떻게 되는지 다뤄요. |
+| `TestRepoEditFormKeys` | 살아 있는 셸에서 Ctrl-N은 다음 필드로 가고, Ctrl-K는 글자를 지우지 않고 위로 올라가요. 그래서 저장된 원격 주소가 그대로 남아요. |
+| `TestRepoClonePicker` | ref 없이 `repo clone`을 하면 코어의 피커가 원격의 브랜치와 태그 위에 열리고 기본 브랜치가 맨 위에 와요. Enter는 그것을 고르고, 입력하면 좁혀지고, Esc는 130으로 끝나며 아무것도 클론하지 않아요. |
+| `TestRepoCloneDuplicateAlias` | 이미 등록된 원격과 ref를 두 번째로 클론하면, 클론하기 전에 별칭을 물어요. 비어 있는 첫 번째 번호 이름이 미리 채워져 있어요. Esc는 130으로 끝나며 아무것도 클론하지 않아요. |
+| `TestRepoJumpLine` | 이동할 때마다 어디로 갔는지 출력해요. 없는 하위 폴더는 실제로 있는 가장 깊은 폴더로 물러나며 경고해요. `quiet_jump: true`는 그 줄을 없애고 경고는 남겨요. |
 
 ### 워크스페이스 옮기기와 점검하기
 

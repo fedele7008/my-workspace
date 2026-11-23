@@ -26,6 +26,8 @@ Run these before every commit. They are fast and safe on any machine.
 
 The Docker build stage runs `go vet ./...` and `go test ./...` as well. It runs them as root, so no test may depend on file permission bits.
 
+The repo add-on's host tests never run git and never open `/dev/tty`. The doctor tests replace `factsFn` and `onlineFn`, so the drift decision is tested over made-up facts and no `git ls-remote` is ever started. `pendingReader` of the picker is tested over a pipe. Two form tests, `TestFormFullScreen` and `TestProfileFormKeys`, run on the host as well: they drive the form on a pty pair that the test opens itself, with no shell and nothing written to disk.
+
 ## Docker lanes
 
 Shells behave differently from version to version, so the project tests the oldest and the newest shells it supports. Run the lanes before you push:
@@ -219,7 +221,17 @@ Containers are locked down: `--rm --network none --read-only --cap-drop ALL --se
 
 Two custom commands build git test repositories: `mkremote DIR` makes the bare remote and `mkclones REMOTE ROOT` lays out a tree of clones to scan. A third, `treehash OUT DIR...`, proves that nothing changed. [Moving a workspace](#moving-a-workspace-and-checking-it) shows it in use.
 
+A fourth command, `mkremote2 DIR`, makes a second bare remote with the branches `main`, `1.0.0` and `1.0.0-temp`, for the clone cases where several branches share one version. It is kept apart from `mkremote` so that the branch and tag counts of the shared fixture do not change under the other scripts. `buildVersionRemote` in `gitfixture.go` builds it, and [Packages](packages.md#tests-and-tools) lists the file.
+
 Use a txtar script for behavior about commands and output rather than shell state. Examples are `repo clone`, `repo scan`, config handling and the no-terminal fallback of the [picker](../site/en/glossary.html#picker). The picker is the list you choose from when a jump matches more than one repository.
+
+Three scripts cover the repo add-on's behavior from Phase 03.1:
+
+| Script | What it proves |
+| --- | --- |
+| `repo_noremote` | A checkout with no remote is registered with only a note on stderr, and it is jumped to like any other. |
+| `repo_doctor` | Doctor notices drift offline and with `doctor --online`. Every finding is a warning with a fix, and drift alone exits 1. The lanes have no network, so an unreachable remote fails fast. |
+| `repo_clone_collide` | Several branches of one version clone side by side into a fallback folder. When both folders exist, the clone stops before any network call. A second copy of one remote and ref asks for its own alias. |
 
 ## Details: special tests
 
@@ -236,6 +248,19 @@ go test ./test/shelltest -run '^TestRenderGolden$' -update
 ### Pickers and forms
 
 The picker model is unit-tested in `internal/picker`. The real thing is driven through a pty with `RunKeys` in `picker_test.go`: filtering, ambiguous targets, subpaths, cancel, color and a clean stdout. The repo forms (`repo add`, `repo edit`, the clone form, the scan multi-select and their cancellation) are covered the same way in `forms_test.go`.
+
+The picker and the forms read keys that a user may type before they appear, and zsh and bash disagree about what such a key looks like. These tests pin that, and the matching clone and jump behavior. [Packages](packages.md#core-packages) lists the code they cover.
+
+| Test | What it proves |
+| --- | --- |
+| `TestRepoPickerTypeAhead` | An Enter typed before the picker starts selects the first row, in three cases per shell. `same-burst` sends the command and the Enter in one write. `after-start` sends the Enter while the command is starting. `after-draw` waits for the drawn list, where a line feed is Ctrl-J and moves down one row. The first two cases need `pendingReader`, because a typed-ahead Enter can arrive as a line feed: the zsh line editor keeps ICRNL on and stores it that way, and while a command is starting every shell does. |
+| `TestRepoPickerRestoresTerminal` | After the picker exits, the terminal flags that raw mode clears (`icanon`, `echo`, `isig`, `icrnl` and `opost`) read as they did before the picker. |
+| `TestRepoFormTypeAhead` | An Enter typed before the `repo add` form appears is thrown away, in full-screen and in line mode, so the form is never submitted unseen. |
+| `TestProfileFormKeys` | The movement and submit keys of the full-screen profile form. A character typed after a move lands in the field that move reached. It runs on the host, on a pty pair of its own. `TestProfileFormFilterEnter` covers Enter on a valid and on an invalid form without a terminal. |
+| `TestRepoEditFormKeys` | In a live shell, Ctrl-N moves to the next field and Ctrl-K moves up instead of deleting the text, so the stored remote stays unchanged. |
+| `TestRepoClonePicker` | `repo clone` without a ref opens the core's picker over the remote's branches and tags with the default branch first. Enter takes it, typing narrows it, and Esc exits with 130 and clones nothing. |
+| `TestRepoCloneDuplicateAlias` | A second clone of a remote and ref that is already registered asks for an alias before cloning, prefilled with the first free numbered name. Esc exits with 130 and clones nothing. |
+| `TestRepoJumpLine` | Every jump prints where it went. A missing sub-folder falls back to the deepest folder that exists, with a warning. `quiet_jump: true` drops the line and keeps the warning. |
 
 ### Moving a workspace and checking it
 

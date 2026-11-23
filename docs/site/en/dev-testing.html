@@ -103,6 +103,7 @@
 <p>Run these before every commit. They are fast and safe on any machine.</p>
 <p><code>make test</code> runs <code>go test ./...</code>, which prints one line per package: <code>ok</code> when its tests pass and <code>FAIL</code> when one fails. Every shell test starts with <code>RequireContainer</code>, which skips the test when the container marker file <code>/opt/mw/CONTAINER</code> is missing. So on your machine only the unit tests do real work.</p>
 <p>The Docker build stage runs <code>go vet ./...</code> and <code>go test ./...</code> as well. It runs them as root, so no test may depend on file permission bits.</p>
+<p>The repo add-on's host tests never run git and never open <code>/dev/tty</code>. The doctor tests replace <code>factsFn</code> and <code>onlineFn</code>, so the drift decision is tested over made-up facts and no <code>git ls-remote</code> is ever started. <code>pendingReader</code> of the picker is tested over a pipe. Two form tests, <code>TestFormFullScreen</code> and <code>TestProfileFormKeys</code>, run on the host as well: they drive the form on a pty pair that the test opens itself, with no shell and nothing written to disk.</p>
 <h2 id="docker-lanes"><a class="anchor" href="#docker-lanes">Docker lanes</a></h2>
 <p>Shells behave differently from version to version, so the project tests the oldest and the newest shells it supports. Run the lanes before you push:</p>
 <pre><code>make test-docker
@@ -356,7 +357,33 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <h3 id="the-testscript-layer"><a class="anchor" href="#the-testscript-layer">The testscript layer</a></h3>
 <p><code>script_test.go</code> embeds <code>testdata/script/*.txtar</code> and runs them with <code>rogpeppe/go-internal/testscript</code>. A script <code>exec</code>s the shipped core from <code>/opt/mw/bin</code> in a closed world. <code>PATH</code>, <code>HOME</code>, the XDG directories and <code>MW_ADDON_DIR</code> all live under the script's <code>$WORK</code>, and every inherited <code>MW_*</code> variable is dropped.</p>
 <p>Two custom commands build git test repositories: <code>mkremote DIR</code> makes the bare remote and <code>mkclones REMOTE ROOT</code> lays out a tree of clones to scan. A third, <code>treehash OUT DIR...</code>, proves that nothing changed. <a href="#moving-a-workspace-and-checking-it">Moving a workspace</a> shows it in use.</p>
+<p>A fourth command, <code>mkremote2 DIR</code>, makes a second bare remote with the branches <code>main</code>, <code>1.0.0</code> and <code>1.0.0-temp</code>, for the clone cases where several branches share one version. It is kept apart from <code>mkremote</code> so that the branch and tag counts of the shared fixture do not change under the other scripts. <code>buildVersionRemote</code> in <code>gitfixture.go</code> builds it, and <a href="dev-packages.html#tests-and-tools">Packages</a> lists the file.</p>
 <p>Use a txtar script for behavior about commands and output rather than shell state. Examples are <code>repo clone</code>, <code>repo scan</code>, config handling and the no-terminal fallback of the <a href="glossary.html#picker">picker</a>. The picker is the list you choose from when a jump matches more than one repository.</p>
+<p>Three scripts cover the repo add-on's behavior from Phase 03.1:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>repo_noremote</code></td>
+<td>A checkout with no remote is registered with only a note on stderr, and it is jumped to like any other.</td>
+</tr>
+<tr>
+<td><code>repo_doctor</code></td>
+<td>Doctor notices drift offline and with <code>doctor --online</code>. Every finding is a warning with a fix, and drift alone exits 1. The lanes have no network, so an unreachable remote fails fast.</td>
+</tr>
+<tr>
+<td><code>repo_clone_collide</code></td>
+<td>Several branches of one version clone side by side into a fallback folder. When both folders exist, the clone stops before any network call. A second copy of one remote and ref asks for its own alias.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h2 id="details-special-tests"><a class="anchor" href="#details-special-tests">Details: special tests</a></h2>
 <p>A few tests guard one specific output or measurement. Each one needs a deliberate step from you when it changes.</p>
 <h3 id="golden-init-output"><a class="anchor" href="#golden-init-output">Golden init output</a></h3>
@@ -364,6 +391,51 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
 <h3 id="pickers-and-forms"><a class="anchor" href="#pickers-and-forms">Pickers and forms</a></h3>
 <p>The picker model is unit-tested in <code>internal/picker</code>. The real thing is driven through a pty with <code>RunKeys</code> in <code>picker_test.go</code>: filtering, ambiguous targets, subpaths, cancel, color and a clean stdout. The repo forms (<code>repo add</code>, <code>repo edit</code>, the clone form, the scan multi-select and their cancellation) are covered the same way in <code>forms_test.go</code>.</p>
+<p>The picker and the forms read keys that a user may type before they appear, and zsh and bash disagree about what such a key looks like. These tests pin that, and the matching clone and jump behavior. <a href="dev-packages.html#core-packages">Packages</a> lists the code they cover.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestRepoPickerTypeAhead</code></td>
+<td>An Enter typed before the picker starts selects the first row, in three cases per shell. <code>same-burst</code> sends the command and the Enter in one write. <code>after-start</code> sends the Enter while the command is starting. <code>after-draw</code> waits for the drawn list, where a line feed is Ctrl-J and moves down one row. The first two cases need <code>pendingReader</code>, because a typed-ahead Enter can arrive as a line feed: the zsh line editor keeps ICRNL on and stores it that way, and while a command is starting every shell does.</td>
+</tr>
+<tr>
+<td><code>TestRepoPickerRestoresTerminal</code></td>
+<td>After the picker exits, the terminal flags that raw mode clears (<code>icanon</code>, <code>echo</code>, <code>isig</code>, <code>icrnl</code> and <code>opost</code>) read as they did before the picker.</td>
+</tr>
+<tr>
+<td><code>TestRepoFormTypeAhead</code></td>
+<td>An Enter typed before the <code>repo add</code> form appears is thrown away, in full-screen and in line mode, so the form is never submitted unseen.</td>
+</tr>
+<tr>
+<td><code>TestProfileFormKeys</code></td>
+<td>The movement and submit keys of the full-screen profile form. A character typed after a move lands in the field that move reached. It runs on the host, on a pty pair of its own. <code>TestProfileFormFilterEnter</code> covers Enter on a valid and on an invalid form without a terminal.</td>
+</tr>
+<tr>
+<td><code>TestRepoEditFormKeys</code></td>
+<td>In a live shell, Ctrl-N moves to the next field and Ctrl-K moves up instead of deleting the text, so the stored remote stays unchanged.</td>
+</tr>
+<tr>
+<td><code>TestRepoClonePicker</code></td>
+<td><code>repo clone</code> without a ref opens the core's picker over the remote's branches and tags with the default branch first. Enter takes it, typing narrows it, and Esc exits with 130 and clones nothing.</td>
+</tr>
+<tr>
+<td><code>TestRepoCloneDuplicateAlias</code></td>
+<td>A second clone of a remote and ref that is already registered asks for an alias before cloning, prefilled with the first free numbered name. Esc exits with 130 and clones nothing.</td>
+</tr>
+<tr>
+<td><code>TestRepoJumpLine</code></td>
+<td>Every jump prints where it went. A missing sub-folder falls back to the deepest folder that exists, with a warning. <code>quiet_jump: true</code> drops the line and keeps the warning.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">Moving a workspace and checking it</a></h3>
 <p>Export, import, the shell hook and <code>doctor</code> change files in the user's home, so their tests use real files in throwaway homes. Most of them are txtar scripts, and each script has one question to answer. A script that exports or imports sets the password in the environment and checks the result with <code>grep</code> and <code>cmp</code>:</p>
 <pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery

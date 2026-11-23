@@ -104,6 +104,7 @@
 <p>커밋하기 전에 매번 돌리세요. 빠르고, 어느 컴퓨터에서 돌려도 안전해요.</p>
 <p><code>make test</code>는 <code>go test ./...</code>를 실행하고, 패키지마다 한 줄씩 출력해요. 테스트가 통과하면 <code>ok</code>, 하나라도 실패하면 <code>FAIL</code>이 찍혀요. 셸 테스트는 모두 <code>RequireContainer</code>로 시작하고, 컨테이너 표시 파일 <code>/opt/mw/CONTAINER</code>가 없으면 테스트를 건너뛰어요. 그래서 내 컴퓨터에서는 단위 테스트만 실제로 돌아요.</p>
 <p>Docker 빌드 단계에서도 <code>go vet ./...</code>와 <code>go test ./...</code>를 돌려요. 이때는 root로 실행되기 때문에, 파일 권한 비트에 기대는 테스트는 만들면 안 돼요.</p>
+<p>repo 애드온의 호스트 테스트는 git을 실행하지 않고 <code>/dev/tty</code>도 열지 않아요. doctor 테스트는 <code>factsFn</code>과 <code>onlineFn</code>을 바꿔 끼우기 때문에, 드리프트 판단은 지어낸 사실로 시험하고 <code>git ls-remote</code>는 한 번도 시작하지 않아요. 피커의 <code>pendingReader</code>는 파이프로 시험해요. 폼 테스트 두 개, <code>TestFormFullScreen</code>과 <code>TestProfileFormKeys</code>는 호스트에서도 돌아요. 테스트가 직접 연 pty 쌍 위에서 폼을 조작하고, 셸도 없고 디스크에 쓰는 것도 없어요.</p>
 <h2 id="docker-lanes"><a class="anchor" href="#docker-lanes">Docker 레인</a></h2>
 <p>셸은 버전마다 동작이 조금씩 달라요. 그래서 지원하는 가장 오래된 셸과 가장 최신 셸을 모두 테스트해요. 푸시하기 전에 레인을 돌리세요.</p>
 <pre><code>make test-docker
@@ -358,7 +359,33 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <h3 id="the-testscript-layer"><a class="anchor" href="#the-testscript-layer">testscript 계층</a></h3>
 <p><code>script_test.go</code>는 <code>testdata/script/*.txtar</code>를 내장하고 <code>rogpeppe/go-internal/testscript</code>로 실행해요. 스크립트는 <code>/opt/mw/bin</code>에 있는 배포용 코어를 닫힌 환경에서 <code>exec</code>해요. <code>PATH</code>, <code>HOME</code>, XDG 디렉터리, <code>MW_ADDON_DIR</code>은 모두 스크립트의 <code>$WORK</code> 아래에 있고, 물려받은 <code>MW_*</code> 변수는 전부 버려요.</p>
 <p>git 테스트 저장소는 사용자 정의 명령 두 개로 만들어요. <code>mkremote DIR</code>는 bare 원격 저장소를, <code>mkclones REMOTE ROOT</code>는 스캔할 클론 트리를 만들어요. 세 번째 명령 <code>treehash OUT DIR...</code>는 아무것도 바뀌지 않았음을 증명해요. 사용하는 모습은 <a href="#moving-a-workspace-and-checking-it">워크스페이스 옮기기</a>에 있어요.</p>
+<p>네 번째 명령 <code>mkremote2 DIR</code>는 브랜치 <code>main</code>, <code>1.0.0</code>, <code>1.0.0-temp</code>가 있는 두 번째 bare 원격 저장소를 만들어요. 한 버전에 브랜치 여러 개가 있는 클론 경우를 위한 것이에요. 공유 픽스처의 브랜치와 태그 개수가 다른 스크립트 아래에서 바뀌지 않도록 <code>mkremote</code>와 따로 둬요. <code>gitfixture.go</code>의 <code>buildVersionRemote</code>가 이것을 만들고, 이 파일은 <a href="dev-packages.html#tests-and-tools">패키지 구성</a>에 나와 있어요.</p>
 <p>셸 상태가 아니라 명령과 출력에 관한 동작은 txtar 스크립트로 쓰세요. <code>repo clone</code>, <code>repo scan</code>, 설정 처리, <a href="glossary.html#picker">피커(picker)</a>의 터미널 없는 대체 동작이 그런 예예요. 피커는 이동 대상이 저장소 여러 개와 맞을 때 하나를 고르는 목록이에요.</p>
+<p>Phase 03.1의 repo 애드온 동작은 스크립트 세 개가 다뤄요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>스크립트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>repo_noremote</code></td>
+<td>원격이 없는 체크아웃은 stderr 안내 한 줄만 내고 등록되고, 다른 체크아웃처럼 이동돼요.</td>
+</tr>
+<tr>
+<td><code>repo_doctor</code></td>
+<td>doctor는 오프라인에서도, <code>doctor --online</code>으로도 드리프트를 알아봐요. 모든 발견은 수정 방법이 붙은 경고이고, 드리프트만 있을 때는 종료 코드 1이에요. 레인에는 네트워크가 없어서, 닿지 않는 원격은 바로 실패해요.</td>
+</tr>
+<tr>
+<td><code>repo_clone_collide</code></td>
+<td>한 버전의 브랜치 여러 개가 대체 폴더에 나란히 클론돼요. 두 폴더가 모두 있으면 네트워크를 부르기 전에 멈춰요. 같은 원격과 ref의 두 번째 복사본은 자기 별칭을 물어요.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h2 id="details-special-tests"><a class="anchor" href="#details-special-tests">자세한 내용: 특수 테스트</a></h2>
 <p>몇몇 테스트는 특정 출력이나 측정값 하나를 지켜요. 그 값이 바뀔 때는 직접 의도한 단계를 밟아야 해요.</p>
 <h3 id="golden-init-output"><a class="anchor" href="#golden-init-output">골든 init 출력</a></h3>
@@ -366,6 +393,51 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
 <h3 id="pickers-and-forms"><a class="anchor" href="#pickers-and-forms">피커와 폼</a></h3>
 <p>피커 모델은 <code>internal/picker</code>에서 단위 테스트해요. 실제 피커는 <code>picker_test.go</code>에서 <code>RunKeys</code>로 pty를 통해 조작해요. 필터링, 모호한 대상, 하위 경로, 취소, 색, 깨끗한 stdout을 확인해요. repo 폼(<code>repo add</code>, <code>repo edit</code>, 클론 폼, 스캔 다중 선택과 각각의 취소)도 <code>forms_test.go</code>에서 같은 방식으로 다뤄요.</p>
+<p>피커와 폼은 화면에 나타나기 전에 사용자가 미리 친 키도 읽는데, bash와 zsh는 그런 키가 어떻게 보이는지가 서로 달라요. 이 테스트들이 그 동작과, 그에 맞물린 클론과 이동 동작을 고정해요. 테스트가 다루는 코드는 <a href="dev-packages.html#core-packages">패키지 구성</a>에 나와 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>테스트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestRepoPickerTypeAhead</code></td>
+<td>피커가 시작되기 전에 미리 친 Enter가 첫 번째 행을 골라요. 셸마다 세 경우를 시험해요. <code>same-burst</code>는 명령과 Enter를 한 번에 써요. <code>after-start</code>는 명령이 시작되는 중에 Enter를 보내요. <code>after-draw</code>는 목록이 그려질 때까지 기다리고, 그 뒤의 줄바꿈 문자는 Ctrl-J라서 한 행 아래로 내려가요. 앞의 두 경우에는 <code>pendingReader</code>가 필요해요. 미리 친 Enter가 줄바꿈 문자로 들어올 수 있기 때문이에요. zsh의 줄 편집기는 ICRNL을 켜 둬서 그렇게 저장하고, 명령이 시작되는 동안에는 어느 셸이든 그래요.</td>
+</tr>
+<tr>
+<td><code>TestRepoPickerRestoresTerminal</code></td>
+<td>피커가 끝나면, raw 모드가 끄는 터미널 플래그(<code>icanon</code>, <code>echo</code>, <code>isig</code>, <code>icrnl</code>, <code>opost</code>)가 피커를 쓰기 전과 같은 값으로 읽혀요.</td>
+</tr>
+<tr>
+<td><code>TestRepoFormTypeAhead</code></td>
+<td><code>repo add</code> 폼이 나타나기 전에 미리 친 Enter는 버려져요. 전체 화면 모드와 줄 모드 모두 그렇고, 그래서 보지도 못한 폼이 제출되는 일이 없어요.</td>
+</tr>
+<tr>
+<td><code>TestProfileFormKeys</code></td>
+<td>전체 화면 프로필 폼의 이동 키와 제출 키예요. 이동한 뒤 친 문자는 그 이동이 닿은 필드에 들어가요. 호스트에서, 자체 pty 쌍 위에서 돌아요. <code>TestProfileFormFilterEnter</code>는 터미널 없이 올바른 폼과 올바르지 않은 폼에서 Enter가 어떻게 되는지 다뤄요.</td>
+</tr>
+<tr>
+<td><code>TestRepoEditFormKeys</code></td>
+<td>살아 있는 셸에서 Ctrl-N은 다음 필드로 가고, Ctrl-K는 글자를 지우지 않고 위로 올라가요. 그래서 저장된 원격 주소가 그대로 남아요.</td>
+</tr>
+<tr>
+<td><code>TestRepoClonePicker</code></td>
+<td>ref 없이 <code>repo clone</code>을 하면 코어의 피커가 원격의 브랜치와 태그 위에 열리고 기본 브랜치가 맨 위에 와요. Enter는 그것을 고르고, 입력하면 좁혀지고, Esc는 130으로 끝나며 아무것도 클론하지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestRepoCloneDuplicateAlias</code></td>
+<td>이미 등록된 원격과 ref를 두 번째로 클론하면, 클론하기 전에 별칭을 물어요. 비어 있는 첫 번째 번호 이름이 미리 채워져 있어요. Esc는 130으로 끝나며 아무것도 클론하지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestRepoJumpLine</code></td>
+<td>이동할 때마다 어디로 갔는지 출력해요. 없는 하위 폴더는 실제로 있는 가장 깊은 폴더로 물러나며 경고해요. <code>quiet_jump: true</code>는 그 줄을 없애고 경고는 남겨요.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">워크스페이스 옮기기와 점검하기</a></h3>
 <p>export, import, 셸 훅, <code>doctor</code>는 사용자 홈의 파일을 바꾸기 때문에, 이들의 테스트는 쓰고 버리는 홈의 실제 파일을 써요. 대부분 txtar 스크립트이고, 스크립트마다 답할 질문이 하나씩 있어요. export나 import를 하는 스크립트는 환경 변수로 비밀번호를 정하고, <code>grep</code>과 <code>cmp</code>로 결과를 확인해요.</p>
 <pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery
