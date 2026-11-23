@@ -169,10 +169,13 @@ func (h *Home) Env() []string {
 
 // StartOpts customises a session. RCPrelude runs before the documented init
 // line, RCPostlude after it. ExtraEnv entries replace base entries of the same
-// name (and are appended when the name is new).
+// name (and are appended when the name is new). KeepRC starts the shell from the
+// rc file the home already holds: Start then writes no rc file at all (.bashrc,
+// z/.zshrc, z/.zshenv, config.fish), only the bash login .bash_profile.
 type StartOpts struct {
 	RCPrelude, RCPostlude string
 	ExtraEnv              []string
+	KeepRC                bool
 }
 
 // Result is the outcome of one Run step. Env is filled by RunEnv: one entry per
@@ -263,11 +266,17 @@ func Start(t *testing.T, h *Home, sh Shell, mode Mode, o StartOpts) *Session {
 
 	env := mergeEnv(h.Env(), o.ExtraEnv)
 	rc := rcText(sh, o)
+	// writeRC writes an rc file unless the test keeps the one already in the home.
+	writeRC := func(rel string) {
+		if !o.KeepRC {
+			h.WriteFile(rel, rc)
+		}
+	}
 	var argv []string // the shell command for a long-lived session
 	var oneShot []string
 	switch sh {
 	case Bash:
-		h.WriteFile(".bashrc", rc)
+		writeRC(".bashrc")
 		switch mode {
 		case Interactive:
 			argv = []string{"bash", "--noprofile", "--rcfile", h.Path(".bashrc"), "-i"}
@@ -284,20 +293,20 @@ func Start(t *testing.T, h *Home, sh Shell, mode Mode, o StartOpts) *Session {
 		// ZDOTDIR (set in Env) points zsh at these rc files instead of the real ones.
 		switch mode {
 		case Interactive:
-			h.WriteFile("z/.zshrc", rc)
+			writeRC("z/.zshrc")
 			argv = []string{"zsh", "-i"}
 		case Login:
 			h.WriteFile("z/.zprofile", "")
-			h.WriteFile("z/.zshrc", rc)
+			writeRC("z/.zshrc")
 			argv = []string{"zsh", "-l", "-i"}
 		case NonInteractive:
-			h.WriteFile("z/.zshenv", rc)
+			writeRC("z/.zshenv")
 			oneShot = []string{"zsh", "-c"}
 		}
 	case Fish:
 		// fish 3.1 has no --no-config (Pitfall 8): isolation comes from the temp
 		// XDG_CONFIG_HOME and XDG_DATA_HOME in Env.
-		h.WriteFile(".config/fish/config.fish", rc)
+		writeRC(".config/fish/config.fish")
 		switch mode {
 		case Interactive:
 			argv = []string{"fish", "-i"}
