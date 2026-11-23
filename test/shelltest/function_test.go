@@ -250,12 +250,12 @@ func renderSample(t *testing.T, sh Shell) string {
 	return b.String()
 }
 
-// renderCompleteSample is the bash completion text init writes for a function:
-// the shared completer once, then the stub of the example function and of one
+// renderCompleteSample is the completion text init writes for a function in shell
+// sh: the shared completer once, then the stub of the example function and of one
 // whose core path, add-on and command id are hostile on purpose.
-func renderCompleteSample(t *testing.T) string {
+func renderCompleteSample(t *testing.T, sh Shell) string {
 	t.Helper()
-	d := dialectOf(t, Bash)
+	d := dialectOf(t, sh)
 	const core = "/opt/mw/bin/my-workspace"
 	var b strings.Builder
 	for _, step := range []func() (string, error){
@@ -300,23 +300,26 @@ func TestRenderGolden(t *testing.T) {
 			}
 		})
 	}
-	t.Run("complete-bash", func(t *testing.T) {
-		got := renderCompleteSample(t)
-		path := filepath.Join("testdata", "golden", "complete-bash.golden")
-		if *update {
-			if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-				t.Fatalf("write %s: %v", path, err)
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		name := "complete-" + string(sh)
+		t.Run(name, func(t *testing.T) {
+			got := renderCompleteSample(t, sh)
+			path := filepath.Join("testdata", "golden", name+".golden")
+			if *update {
+				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+					t.Fatalf("write %s: %v", path, err)
+				}
+				return
 			}
-			return
-		}
-		want, err := goldenFS.ReadFile("testdata/golden/complete-bash.golden")
-		if err != nil {
-			t.Fatalf("read embedded golden: %v", err)
-		}
-		if !bytes.Equal([]byte(got), want) {
-			t.Fatalf("rendered bash completion text differs from %s (rerun with -update after reviewing)\n--- got ---\n%s\n--- want ---\n%s", path, got, want)
-		}
-	})
+			want, err := goldenFS.ReadFile("testdata/golden/" + name + ".golden")
+			if err != nil {
+				t.Fatalf("read embedded golden: %v", err)
+			}
+			if !bytes.Equal([]byte(got), want) {
+				t.Fatalf("rendered %s completion text differs from %s (rerun with -update after reviewing)\n--- got ---\n%s\n--- want ---\n%s", sh, path, got, want)
+			}
+		})
+	}
 }
 
 // TestRenderSyntax runs each golden file through its shell's syntax-only mode
@@ -327,14 +330,15 @@ func TestRenderSyntax(t *testing.T) {
 		Zsh:  {"zsh", "-f", "-n"},
 		Fish: {"fish", "--no-execute"},
 	}
-	// Each golden file with the shell that must accept it: the init text of every
-	// shell, and the bash completion text.
+	// Each golden file with the shell that must accept it: the init text and the
+	// completion text of every shell.
 	for _, g := range []struct {
 		name   string
 		sh     Shell
 		golden string
 	}{
-		{"bash", Bash, "bash"}, {"zsh", Zsh, "zsh"}, {"fish", Fish, "fish"}, {"complete-bash", Bash, "complete-bash"},
+		{"bash", Bash, "bash"}, {"zsh", Zsh, "zsh"}, {"fish", Fish, "fish"},
+		{"complete-bash", Bash, "complete-bash"}, {"complete-zsh", Zsh, "complete-zsh"}, {"complete-fish", Fish, "complete-fish"},
 	} {
 		sh := g.sh
 		t.Run(g.name, func(t *testing.T) {

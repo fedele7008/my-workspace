@@ -2,6 +2,7 @@ package shelltest
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,202 @@ func TestCompleteFish(t *testing.T) {
 	seedCompleteHome(h)
 	s := Start(t, h, Fish, Interactive, StartOpts{})
 	completeJump(t, h, s)
+}
+
+// zshBare keeps zsh from reading the system-wide zshrc, which on Ubuntu runs
+// compinit for every user (the fish31 lane is Ubuntu 20.04): the tests that need a
+// zsh without compdef at init time would otherwise depend on the distribution.
+func zshBare(h *Home) { h.WriteFile("z/.zshenv", "setopt no_global_rcs\n") }
+
+// startComplete starts an Interactive session of sh with the completion home and
+// whatever opts the test needs; zsh gets compinit before init unless opts say
+// otherwise.
+func startComplete(t *testing.T, h *Home, sh Shell, o StartOpts) *Session {
+	t.Helper()
+	if sh == Zsh && o.RCPrelude == "" && o.RCPostlude == "" {
+		o.RCPrelude = zshCompinit
+	}
+	return Start(t, h, sh, Interactive, o)
+}
+
+// ansiSeq matches a CSI escape sequence (colours, cursor moves) in a transcript.
+var ansiSeq = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+// TestCompleteDescriptions (FB-03, D-08): zsh and fish list the candidates with
+// the profile's project, version and abbreviated path next to each alias. bash
+// shows bare candidates, which TestCompleteBash keeps asserting.
+func TestCompleteDescriptions(t *testing.T) {
+	RequireContainer(t)
+	for _, sh := range []Shell{Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			seedCompleteHome(h)
+			s := startComplete(t, h, sh, StartOpts{})
+			var listing string
+			if sh == Fish {
+				// fish draws its pager only on a terminal that can move the cursor, and
+				// the harness's TERM=dumb shows none (any other TERM stops the harness
+				// from reading fish's output at all). `complete -C` prints what Tab
+				// would offer, descriptions included, from the same registered
+				// completion (RESEARCH A4: it works in an interactive session).
+				from := len(s.Transcript())
+				if r := s.Run("complete -C 'rj p'"); r.RC != 0 {
+					t.Fatalf("complete -C rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				listing = s.Transcript()[from:]
+			} else {
+				listing = s.TabList("rj p", "p73")
+			}
+			// The terminal lays the listing out in columns, with colours: compare
+			// the words only.
+			flat := strings.Join(strings.Fields(ansiSeq.ReplaceAllString(listing, "")), " ")
+			for _, want := range []string{"p72", "p73", "prod 7.2 ~/work/prod-7.2", "prod 7.3 ~/work/prod-7.3"} {
+				if !strings.Contains(flat, want) {
+					t.Errorf("`rj p<Tab><Tab>` listing lacks %q:\n%s", want, listing)
+				}
+			}
+			if strings.Contains(flat, "notes") {
+				t.Errorf("`rj p<Tab><Tab>` offered notes:\n%s", listing)
+			}
+		})
+	}
+}
+
+// TestCompleteZshCompinitOrder (SHELL-09, Pitfall 3): the user's rc may run
+// compinit before the init line or after it. With compinit after, compdef does
+// not exist while init runs, so the registration waits for a one-shot precmd hook;
+// either way the first prompt completes `rj no` to notes.
+func TestCompleteZshCompinitOrder(t *testing.T) {
+	RequireContainer(t)
+	for _, tc := range []struct {
+		name string
+		opts StartOpts
+	}{
+		{"before", StartOpts{RCPrelude: zshCompinit}},
+		// The prelude proves the premise: compdef must not exist yet while init runs.
+		{"after", StartOpts{RCPrelude: "(( $+functions[compdef] )) && print -r MW_COMPDEF_EARLY", RCPostlude: zshCompinit}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHome(t)
+			seedCompleteHome(h)
+			zshBare(h)
+			s := Start(t, h, Zsh, Interactive, tc.opts)
+			if tr := s.Transcript(); strings.Contains(tr, "MW_COMPDEF_EARLY") {
+				t.Fatalf("compdef already existed when init ran: the case proves nothing\ntranscript:\n%s", tr)
+			}
+			if r := s.Run(`[[ ${_comps[rj]} == __mw_c_rj ]]`); r.RC != 0 {
+				t.Fatalf("rj is not registered with the completion system (rc %d)\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if r := s.Run(`(( ${precmd_functions[(I)__mw_complete_late]:-0} == 0 ))`); r.RC != 0 {
+				t.Errorf("the one-shot precmd hook is still installed after the first prompt (rc %d)", r.RC)
+			}
+			completeJump(t, h, s)
+		})
+	}
+}
+
+// TestCompleteResource (SHELL-07): an rc that sources init twice leaves exactly one
+// completion per function in every shell, and Tab still completes.
+func TestCompleteResource(t *testing.T) {
+	RequireContainer(t)
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			seedCompleteHome(h)
+			o := StartOpts{RCPostlude: initLine(sh)}
+			if sh == Zsh {
+				zshBare(h)
+				o.RCPrelude = zshCompinit
+			}
+			s := Start(t, h, sh, Interactive, o)
+			var one string
+			switch sh {
+			case Bash:
+				one = `test "$(complete -p rj | wc -l)" -eq 1`
+			case Zsh:
+				// Registered once however often compdef ran, and no hook is left over.
+				one = `local -a __h; __h=(${(M)precmd_functions:#__mw_complete_late}); [[ ${_comps[rj]} == __mw_c_rj && $#__h -le 1 ]]`
+			case Fish:
+				// `complete -c rj` lists nothing in fish 3.1 and the listing format differs
+				// between versions (`-c rj` in 3.1, bare `rj` in 4.x): filter the whole list.
+				one = `test (complete | string match -r -- ' rj -a .\(__mw_c_rj\)' | count) -eq 1`
+			}
+			if r := s.Run(one); r.RC != 0 {
+				t.Fatalf("after sourcing init twice there is not exactly one completion of rj (rc %d)\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			completeJump(t, h, s)
+		})
+	}
+
+	// With compdef missing at init time and never defined, the hook is added once
+	// however often init is sourced, and it stays (it waits for a compinit that never
+	// comes).
+	t.Run("zsh hook added once", func(t *testing.T) {
+		h := NewHome(t)
+		seedCompleteHome(h)
+		zshBare(h)
+		s := Start(t, h, Zsh, Interactive, StartOpts{RCPostlude: initLine(Zsh) + "\n" + initLine(Zsh)})
+		if r := s.Run(`local -a __h; __h=(${(M)precmd_functions:#__mw_complete_late}); (( $#__h == 1 ))`); r.RC != 0 {
+			t.Fatalf("__mw_complete_late is not in precmd_functions exactly once (rc %d)\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+	})
+}
+
+// TestCompleteNoCompinit (D-09, Pitfall 3): a zsh user without any compinit gets a
+// clean shell: no error output, plain commands and the jump function work, and
+// completion is simply absent.
+func TestCompleteNoCompinit(t *testing.T) {
+	RequireContainer(t)
+	h := NewHome(t)
+	seedCompleteHome(h)
+	zshBare(h)
+	s := Start(t, h, Zsh, Interactive, StartOpts{})
+	noisy := func(tr string) {
+		t.Helper()
+		for _, bad := range []string{"compdef", "command not found", "not found", "__mw_", "no such", "parse error"} {
+			if strings.Contains(strings.ToLower(tr), bad) {
+				t.Errorf("the transcript holds %q, a sign of noise on the prompt:\n%s", bad, tr)
+			}
+		}
+	}
+	// What the shell printed while the rc ran, before any command of the test.
+	noisy(s.Transcript())
+	if r := s.Run("(( ! $+functions[compdef] ))"); r.RC != 0 {
+		t.Fatalf("compdef exists in this zsh: the case proves nothing (rc %d)", r.RC)
+	}
+	// Judge only what the shell prints from here on: the transcript so far holds the
+	// echo of the premise check above, which names compdef itself.
+	from := len(s.Transcript())
+	if r := s.Run("true"); r.RC != 0 {
+		t.Fatalf("true rc = %d", r.RC)
+	}
+	if r := s.Run("rj notes"); r.RC != 0 || r.PWD != h.Path("work/notes") {
+		t.Fatalf("rj notes: rc = %d, PWD = %q\ntranscript:\n%s", r.RC, r.PWD, s.Transcript())
+	}
+	noisy(s.Transcript()[from:])
+}
+
+// TestCompleteNoSpace (RESEARCH A1, A3): a candidate that ends in a slash with the
+// add-on's no_space set leaves the cursor right behind it, in zsh (compadd with an empty suffix) and in
+// fish (no space after a trailing slash).
+func TestCompleteNoSpace(t *testing.T) {
+	RequireContainer(t)
+	for _, sh := range []Shell{Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			faultAddon(t, h, "slash", "ns", `printf '%s\n' '{"candidates":[{"value":"sub/"}],"no_space":true}'`)
+			h.WriteConfig("schema: 1\naddons:\n  slash:\n    enabled: true\n")
+			o := StartOpts{ExtraEnv: []string{"MW_ADDON_DIR=" + h.Path("addons")}}
+			if sh == Zsh {
+				o.RCPrelude = zshCompinit
+			}
+			s := Start(t, h, sh, Interactive, o)
+			s.RunTab("ns ", "sub/")
+			if got := offeredNothing(t, s, "ns "); strings.Trim(got, "\a") != "sub/" {
+				t.Errorf("the line after Tab reads %q behind the typed text, want %q (no space after the slash)", got, "sub/")
+			}
+		})
+	}
 }
 
 // faultAddon writes the POSIX sh add-on my-workspace-<name> into <home>/addons: it

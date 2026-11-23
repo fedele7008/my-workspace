@@ -1,0 +1,26 @@
+function __mw_complete
+    set -l __mw_core $argv[1]
+    set -l __mw_args $argv[2..-1]
+    set -l __mw_words (builtin commandline -opc)
+    set -l __mw_cur (builtin commandline -ct)
+    set -e __mw_words[1]
+    set -l __mw_out (MW_SHELL=fish command $__mw_core $__mw_args -- $__mw_words "$__mw_cur" 2>/dev/null)
+    test (builtin count $__mw_out) -gt 0; or return 0
+    builtin string match -qr '^:[0-9]*$' -- $__mw_out[-1]; or return 0
+    if builtin string match -qr '^:[0-9]*[13579]$' -- $__mw_out[-1]
+        return 0
+    end
+    set -e __mw_out[-1]
+    test (builtin count $__mw_out) -gt 0; or return 0
+    builtin printf '%s\n' $__mw_out
+end
+function __mw_c_bm
+    __mw_complete '/opt/mw/bin/my-workspace' __complete-fn 'example' 'go'
+end
+builtin complete -c bm -e
+builtin complete -c bm -f -a '(__mw_c_bm)'
+function __mw_c_rj-2
+    __mw_complete '/tmp/mw h/it\'s' __complete-fn 're\'po' 'ju$(touch PWNED)mp'
+end
+builtin complete -c rj-2 -e
+builtin complete -c rj-2 -f -a '(__mw_c_rj-2)'

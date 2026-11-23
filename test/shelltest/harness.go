@@ -470,7 +470,7 @@ func (s *Session) RunTab(typed, waitFor string) Result {
 // that transcript. Readline lists on the Tab that follows a Tab which changed
 // nothing, so when the first Tab still inserted a common prefix ("rj p" becomes
 // "rj p7") the listing needs one more Tab: it is sent when the listing has not
-// shown after a second. It then sends Ctrl-C to drop the line and waits until the
+// shown after a second. It then sends Ctrl-U to drop the line and waits until the
 // shell runs a command again. Interactive and Login sessions only.
 func (s *Session) TabList(typed, waitFor string) string {
 	s.t.Helper()
@@ -492,11 +492,15 @@ func (s *Session) TabList(typed, waitFor string) string {
 	s.waitFor(waitFor, from, typed)
 	time.Sleep(150 * time.Millisecond)
 	listing := s.Transcript()[from:]
-	if _, err := io.WriteString(s.f, "\x03"); err != nil {
+	// Ctrl-U (kill the line), not Ctrl-C: a SIGINT that reaches bash a moment after
+	// the listing sometimes leaves the line editor half reset, and the next command
+	// runs as "j p7..." (about one run in twenty in the latest and min lanes; not
+	// seen in 150 runs with Ctrl-U). All three shells kill the line on Ctrl-U.
+	if _, err := io.WriteString(s.f, "\x15"); err != nil {
 		s.t.Fatalf("write to pty: %v", err)
 	}
 	if r := s.Run(":"); r.RC != 0 {
-		s.t.Fatalf("shell not ready after Ctrl-C: rc=%d\ntranscript:\n%s", r.RC, s.Transcript())
+		s.t.Fatalf("shell not ready after clearing the line: rc=%d\ntranscript:\n%s", r.RC, s.Transcript())
 	}
 	return listing
 }
