@@ -54,6 +54,27 @@ func TestLoadSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("single_branch", func(t *testing.T) {
+		if s, warns := LoadSettings(settingsOf(`{"single_branch":true}`), home); !s.SingleBranch || len(warns) != 0 {
+			t.Errorf("true: %+v, warnings %v", s, warns)
+		}
+		if s, warns := LoadSettings(settingsOf(`{}`), home); s.SingleBranch || len(warns) != 0 {
+			t.Errorf("absent: %+v, warnings %v", s, warns)
+		}
+		s, warns := LoadSettings(settingsOf(`{"single_branch":"yes"}`), home)
+		if s.SingleBranch || len(warns) != 1 || !strings.Contains(warns[0], "addons.repo.settings.single_branch") {
+			t.Errorf("wrong type: %+v, warnings %v", s, warns)
+		}
+		s, warns = LoadSettings(settingsOf(`{"quiet_jump":true,"single_branch":true}`), home)
+		if !s.QuietJump || !s.SingleBranch || len(warns) != 0 {
+			t.Errorf("both keys: %+v, warnings %v", s, warns)
+		}
+		s, warns = LoadSettings(settingsOf(`{"quiet_jump":true,"single_branch":"yes"}`), home)
+		if !s.QuietJump || s.SingleBranch || len(warns) != 1 {
+			t.Errorf("quiet_jump kept while single_branch is wrong: %+v, warnings %v", s, warns)
+		}
+	})
+
 	t.Run("unknown keys warn in sorted order", func(t *testing.T) {
 		_, warns := LoadSettings(settingsOf(`{"zeta":1,"alpha":2,"work_root":"~/w"}`), home)
 		want := []string{

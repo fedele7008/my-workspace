@@ -15,6 +15,10 @@
 # file does not assert a whole-tree no-op, because `gone` is still undone;
 # portable_reimport does.
 #
+# Import re-clones are full by default (home B: every branch under
+# refs/remotes/origin) and single-branch where the importing machine's own
+# config says single_branch: true (home C).
+#
 # Prohibitions covered here: no existing directory is written into or replaced;
 # no secret value appears on stdout or stderr during import.
 env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
@@ -63,6 +67,8 @@ stderr 'repo: solo: skipped: no remote — copy the folder yourself'
 ! stdout s3cr3tpass
 ! stderr s3cr3tpass
 exists b/work/prod-7.2/BRANCH
+exec git -C b/work/prod-7.2 config --get-all remote.origin.fetch
+stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'
 cmp b/work/keep/note.txt note.orig
 ! exists pwned
 ! exists b/work/gone
@@ -86,12 +92,33 @@ stderr 'repo: gone: failed'
 cmp b/work/keep/note.txt note.orig
 ! exists pwned
 
+# Home C: its own config enables repo with single_branch: true. The same bundle
+# imported there re-clones single-branch (the importing machine's setting wins:
+# existing config values win over the bundle's, the Phase 3 merge rule).
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+! exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'repo: p72: cloned'
+exists c/work/prod-7.2/BRANCH
+exec git -C c/work/prod-7.2 config --get-all remote.origin.fetch
+stdout '^\+refs/heads/release/7\.2:refs/remotes/origin/release/7\.2$'
+! exists pwned
+
 -- df1 --
 -- cfg/config.yaml --
 schema: 1
 addons:
   repo:
     enabled: true
+-- c/.config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      single_branch: true
 -- cfg/note.txt --
 this directory was here first
 -- bin/pwn --
