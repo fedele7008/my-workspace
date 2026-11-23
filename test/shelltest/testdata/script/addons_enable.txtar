@@ -1,0 +1,49 @@
+# FB-04 through the shipped binary: `addons enable` shows what an add-on adds,
+# writes a boolean `enabled: true` into the starter config.yaml without touching a
+# comment or a blank line (D-11, D-14), and the next init defines the functions.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+
+exec my-workspace config init
+exec my-workspace addons enable repo --yes
+stdout 'my-workspace-repo '
+stdout '  rj  '
+stdout 'open a new shell or run ''exec \$SHELL'' to get: '
+! stderr 'blank lines normalised'
+grep '^    enabled: true$' $XDG_CONFIG_HOME/my-workspace/config.yaml
+cmp $XDG_CONFIG_HOME/my-workspace/config.yaml expected-enabled.yaml
+exec my-workspace init bash
+stdout 'function rj '
+
+# Enabling again changes nothing.
+exec my-workspace addons enable repo --yes
+stdout 'already enabled'
+cmp $XDG_CONFIG_HOME/my-workspace/config.yaml expected-enabled.yaml
+
+# An add-on discovery does not find is refused.
+! exec my-workspace addons enable nosuch --yes
+stderr 'not found'
+
+-- expected-enabled.yaml --
+# my-workspace configuration (schema 1).
+# Written by "my-workspace config init". Edit freely: unknown keys only warn.
+
+# Config schema version. Do not change it unless a release note says so.
+schema: 1
+
+core:
+  # Name of the entry function the init line registers: mw <command>.
+  entry_name: mw
+  # How long add-on protocol calls (manifest, init) may take at shell start.
+  addon_timeout: 2s
+
+# Add-ons are opt-in: nothing runs unless it is enabled here.
+addons:
+  repo:
+    enabled: true
+#  example:
+#    enabled: true
+#    # Rename the add-on's commands: <command id>: <function name>.
+#    commands: {go: bm}
+#    # Add-on specific settings, passed to the add-on as-is. Do not put secrets here.
+#    settings: {label: hi}

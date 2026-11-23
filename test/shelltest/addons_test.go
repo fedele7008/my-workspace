@@ -191,9 +191,9 @@ func TestAddonGating(t *testing.T) {
 
 			for _, want := range []string{
 				"stray", "not configured", "pathy", "off", "disabled",
-				"enable with: addons.off.enabled: true in " + h.Path(".config/my-workspace/config.yaml"),
-				"enable with: addons.stray.enabled: true in ",
-				"enable with: addons.pathy.enabled: true in ",
+				"enable with: my-workspace addons enable off",
+				"enable with: my-workspace addons enable stray",
+				"enable with: my-workspace addons enable pathy",
 			} {
 				if !strings.Contains(out, want) {
 					t.Errorf("mw addons output lacks %q:\n%s", want, out)

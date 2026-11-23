@@ -3,14 +3,12 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"my-workspace/internal/addon"
-	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/matcher"
@@ -31,22 +29,27 @@ const (
 // read their manifest (through the cache when the executable is unchanged);
 // everything else is listed from directory entries alone (ADDON-01, ADDON-02).
 //
-// It never writes config.yaml. In Phase 1 enabling and disabling an add-on is an
-// explicit edit of addons.<name>.enabled; a command that rewrites the file needs
-// atomic, locked, comment-preserving writes (CONF-03/CONF-04, Phase 2).
+// The listing never writes config.yaml. Add-ons are enabled with
+// `my-workspace addons enable <name>` (the explicit edit of addons.<name>.enabled
+// still works); enable, disable and rename write through a positional patch under
+// the file lock that keeps every comment and blank line (FB-04, D-14).
 func newAddonsCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "addons",
 		Short: "List configured and discovered add-ons with their state",
 		Long: "List configured and discovered add-ons with their state.\n\n" +
 			"STATE is enabled, disabled or not configured. Only enabled add-ons are executed\n" +
-			"(to read their manifest); the others are listed from the file system alone.\n" +
-			"Enable or disable an add-on by editing addons.<name>.enabled in config.yaml.",
+			"(to read their manifest), or the one add-on named in `addons enable`, to read\n" +
+			"its manifest; the others are listed from the file system alone.\n" +
+			"Enable an add-on with `my-workspace addons enable <name>` (editing\n" +
+			"addons.<name>.enabled in config.yaml works too).",
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return listAddons(cmd)
 		},
 	}
+	cmd.AddCommand(newAddonsEnableCmd(), newAddonsDisableCmd(), newAddonsRenameCmd())
+	return cmd
 }
 
 type addonRow struct{ name, state, path, status string }
@@ -116,10 +119,9 @@ func listAddons(cmd *cobra.Command) error {
 	}
 
 	out := cmd.OutOrStdout()
-	cfgPath := filepath.Join(dirs.Config, config.FileName)
 	if len(rows) == 0 {
 		fmt.Fprintln(out, "no add-ons configured or discovered")
-		fmt.Fprintf(out, "enable with: addons.<name>.enabled: true in %s\n", cfgPath)
+		fmt.Fprintln(out, "enable with: my-workspace addons enable <name>")
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -133,7 +135,7 @@ func listAddons(cmd *cobra.Command) error {
 	}
 	for _, r := range rows {
 		if r.state != stateEnabled {
-			fmt.Fprintf(out, "enable with: addons.%s.enabled: true in %s\n", matcher.Sanitize(r.name), cfgPath)
+			fmt.Fprintf(out, "enable with: my-workspace addons enable %s\n", matcher.Sanitize(r.name))
 		}
 	}
 	return nil

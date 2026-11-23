@@ -95,12 +95,12 @@ func TestAddonsListing(t *testing.T) {
 		t.Errorf("an add-on reachable only through a relative PATH element was listed:\n%s", got)
 	}
 	for _, name := range []string{"off", "stray", "pathy"} {
-		if !strings.Contains(got, "enable with: addons."+name+".enabled: true in "+cfgFile+"\n") {
+		if !strings.Contains(got, "enable with: my-workspace addons enable "+name+"\n") {
 			t.Errorf("no enable hint for %s in:\n%s", name, got)
 		}
 	}
 	for _, name := range []string{"on", "gone"} {
-		if strings.Contains(got, "enable with: addons."+name+".") {
+		if strings.Contains(got, "enable with: my-workspace addons enable "+name+"\n") {
 			t.Errorf("enabled add-on %s got an enable hint:\n%s", name, got)
 		}
 	}
@@ -136,7 +136,7 @@ func TestAddonsEmpty(t *testing.T) {
 	if rc := Run([]string{"addons"}, &out, &errb); rc != 0 {
 		t.Fatalf("rc = %d, stderr = %q", rc, errb.String())
 	}
-	if !strings.Contains(out.String(), "no add-ons configured or discovered") || !strings.Contains(out.String(), "enable with: addons.<name>.enabled: true in ") {
+	if !strings.Contains(out.String(), "no add-ons configured or discovered") || !strings.Contains(out.String(), "enable with: my-workspace addons enable <name>") {
 		t.Errorf("output = %q", out.String())
 	}
 }
