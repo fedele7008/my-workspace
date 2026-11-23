@@ -27,6 +27,10 @@ stdout 'origin/release/7\.10'
 stdout 'origin/release/7\.2'
 ! grep . df0
 
+# D-06: every later clone of a remote and ref that is already registered carries
+# an alias (see repo_clone_collide for the rule itself); --dir keeps the folder
+# names these scenarios check.
+
 # The ref once, positionally or with --ref; both is a usage error that touches nothing.
 ! exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main --ref main --dir bothref
 stderr 'repo clone: give the ref once: as an argument or with --ref'
@@ -62,8 +66,8 @@ exec ls -A home/work
 # A lightweight tag: ref_type tag, dir from the version in the tag name, and
 # --no-cd leaves the directive file empty.
 env MW_DIRECTIVE_FILE=$WORK/df1
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git v7.2.1 --no-cd
-stderr 'cloned v7\.2\.1 \(tag\) into ~/work/prod-7\.2\.1; registered as prod-7\.2\.1'
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git v7.2.1 --alias v721 --dir prod-7.2.1 --no-cd
+stderr 'cloned v7\.2\.1 \(tag\) into ~/work/prod-7\.2\.1; registered as v721'
 grep '^release/7\.2$' home/work/prod-7.2.1/BRANCH
 grep 'dir: prod-7\.2\.1\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
 grep 'version: 7\.2\.1' xdg/config/my-workspace/repo.yaml
@@ -87,20 +91,20 @@ grep 'dir: prod-dup\n(    [^\n]+\n)*    ref_type: branch' xdg/config/my-workspac
 # A relative local remote works: ls-remote and clone run in different directories,
 # so it is made absolute first, and the stored remote is the absolute path.
 env MW_DIRECTIVE_FILE=$WORK/df3b
-exec my-workspace run repo repo -- clone remotes/prod.git dup --project relp --dir relp-dup --no-cd
+exec my-workspace run repo repo -- clone remotes/prod.git dup --project relp --alias relp --dir relp-dup --no-cd
 stderr 'cloned dup \(branch\)'
 grep '^dup$' home/work/relp-dup/BRANCH
 grep 'remote: /.*/remotes/prod\.git' xdg/config/my-workspace/repo.yaml
 
 # No version in the ref: the ref's slug fills the template; the cd goes to the clone.
 env MW_DIRECTIVE_FILE=$WORK/df4
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main --parent $WORK/p4
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git main --parent $WORK/p4 --alias main4 --dir prod-main
 grep '^main$' p4/prod-main/BRANCH
 grep 'cd -- ''.*/p4/prod-main''$' df4
 
 # release/7.2 is the branch of that name, not feature/release/7.2.
 env MW_DIRECTIVE_FILE=$WORK/df5
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --alias r72 --dir prod-7.2
 grep '^release/7\.2$' home/work/prod-7.2/BRANCH
 grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
 
@@ -186,9 +190,9 @@ stderr 'contains a password'
 
 # addons.repo.settings: work_root, dir_template ({ref} is the slug) and version_regex apply.
 cp settings-ok.yaml xdg/config/my-workspace/config.yaml
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git feature/release/7.2 --no-cd
 stderr 'addons\.repo\.settings\.bogus: unknown key, ignored'
-exists home/w2/prod__release-7.2/BRANCH
+exists home/w2/prod__feature-release-7.2/BRANCH
 
 # Invalid settings each warn and fall back to their default.
 cp settings-bad.yaml xdg/config/my-workspace/config.yaml
@@ -200,23 +204,23 @@ exists home/work/prod-7.10/BRANCH
 
 # --single-branch (D-07's opt-out): only the chosen ref is fetched.
 cp xdg/config/my-workspace/config.yaml.default xdg/config/my-workspace/config.yaml
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --single-branch --dir sb --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --single-branch --alias sb --dir sb --no-cd
 exec git -C home/work/sb config --get-all remote.origin.fetch
 stdout '^\+refs/heads/release/7\.2:refs/remotes/origin/release/7\.2$'
 
 # single_branch: true makes every clone single-branch; --single-branch=false
 # on one call puts it back to a full clone.
 cp settings-single.yaml xdg/config/my-workspace/config.yaml
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir sb2 --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --alias sb2 --dir sb2 --no-cd
 exec git -C home/work/sb2 config --get-all remote.origin.fetch
 stdout '^\+refs/heads/release/7\.10:refs/remotes/origin/release/7\.10$'
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir full2 --single-branch=false --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --alias full2 --dir full2 --single-branch=false --no-cd
 exec git -C home/work/full2 config --get-all remote.origin.fetch
 stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'
 
 # A non-boolean single_branch warns and the clone stays full.
 cp settings-single-bad.yaml xdg/config/my-workspace/config.yaml
-exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir full3 --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --alias full3 --dir full3 --no-cd
 stderr 'addons\.repo\.settings\.single_branch'
 exec git -C home/work/full3 config --get-all remote.origin.fetch
 stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'

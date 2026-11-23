@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"charm.land/huh/v2"
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
@@ -274,11 +275,41 @@ func (a *App) clone(args []string) int {
 		a.errf("repo: %v\n", err)
 		return 1
 	}
+	// D-06: a second copy of a remote and ref that is already registered needs
+	// its own alias, asked (or refused) before the target is chosen and before
+	// anything is cloned.
+	ps, err := a.load()
+	if err != nil {
+		a.errf("repo: %v\n", err)
+		return 1
+	}
+	var dupDir string
+	if dup, ok := duplicateOf(ps, url, ref); ok {
+		if *alias == "" {
+			var code int
+			*alias, code = a.duplicateAlias(ps, dup, url, ref)
+			if code != 0 {
+				return code
+			}
+		}
+		dupDir = aliasDir(proj, *alias)
+	}
+
+	// An alias that is taken is refused first, whichever folder it would use.
+	if *alias != "" {
+		for _, p := range ps {
+			if p.Alias == *alias || (dupDir != "" && p.Name() == *alias) {
+				a.errf("repo: alias %q is already used by %s; nothing was cloned\n", *alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
+				return 1
+			}
+		}
+	}
+
 	// D-05: the folder is the first free candidate; an explicit --dir is the one
 	// candidate and never falls back.
 	candidates := []string{*dirFlag}
 	if *dirFlag == "" {
-		candidates, err = cloneTargets(st.DirTemplate, proj, ver, ref, "")
+		candidates, err = cloneTargets(st.DirTemplate, proj, ver, ref, dupDir)
 		if err != nil {
 			a.errf("repo clone: %v (pass --dir or fix dir_template)\n", err)
 			return 2
@@ -298,19 +329,6 @@ func (a *App) clone(args []string) int {
 		Version: ver,
 		Remote:  url,
 		Ref:     ref,
-	}
-	if *alias != "" {
-		ps, err := a.load()
-		if err != nil {
-			a.errf("repo: %v\n", err)
-			return 1
-		}
-		for _, p := range ps {
-			if p.Alias == *alias {
-				a.errf("repo: alias %q is already used by %s; nothing was cloned\n", *alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
-				return 1
-			}
-		}
 	}
 	if HasPassword(url) {
 		a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", profile.Name())
@@ -375,6 +393,97 @@ func (a *App) clone(args []string) int {
 	return 0
 }
 
+// duplicateOf returns the first registered profile that is a copy of the same
+// remote at the same ref (D-06): the remotes are equal after NormalizeRemote
+// (D-16) and a profile without a remote never matches.
+func duplicateOf(ps []Profile, url, ref string) (Profile, bool) {
+	want := NormalizeRemote(url)
+	for _, p := range ps {
+		if p.Remote != "" && p.Ref == ref && NormalizeRemote(p.Remote) == want {
+			return p, true
+		}
+	}
+	return Profile{}, false
+}
+
+// aliasTaken reports whether name is already the alias or the display name of a
+// loaded profile.
+func aliasTaken(ps []Profile, name string) bool {
+	return slices.ContainsFunc(ps, func(p Profile) bool { return p.Alias == name || p.Name() == name })
+}
+
+// suggestAlias is the first free <name>-N, N from 2, offered as the alias of a
+// second copy so that Enter is enough.
+func suggestAlias(ps []Profile, name string) string {
+	for n := 2; ; n++ {
+		if c := fmt.Sprintf("%s-%d", name, n); !aliasTaken(ps, c) {
+			return c
+		}
+	}
+}
+
+// aliasDir is the folder of a second copy: {project}-{alias}, or the alias
+// itself when it already starts with {project}-. An empty alias gives none.
+func aliasDir(project, alias string) string {
+	switch {
+	case alias == "":
+		return ""
+	case strings.HasPrefix(alias, project+"-"):
+		return alias
+	}
+	return project + "-" + alias
+}
+
+// duplicateAlias is D-06 for a clone without --alias: without a terminal it
+// refuses (exit 2); on one it asks for the alias of the second copy, prefilled
+// with the first free <name>-N. Esc cancels (exit 130). Nothing has been
+// created or contacted yet.
+func (a *App) duplicateAlias(ps []Profile, dup Profile, url, ref string) (string, int) {
+	shown := matcher.Sanitize(RedactURL(url) + " " + ref)
+	tty, err := openTTY()
+	if err != nil {
+		a.errf("repo clone: %s is already registered as %s; pass --alias to clone a second copy\n", shown, matcher.Sanitize(dup.Name()))
+		return "", 2
+	}
+	defer tty.Close()
+	accessible := isAccessible()
+	value := suggestAlias(ps, dup.Name())
+	validate := func(in string) error {
+		if in == "" && accessible {
+			// Line mode judges the raw line before it substitutes the default.
+			in = value
+		}
+		if err := required("alias")(in); err != nil {
+			return err
+		}
+		in = strings.TrimSpace(in)
+		if err := ValidateAlias(in); err != nil {
+			return err
+		}
+		if aliasTaken(ps, in) {
+			return fmt.Errorf("alias %q is already used", in)
+		}
+		return nil
+	}
+	spec := fieldSpec{fieldAlias, "Alias", &value, validate}
+	title := "Second copy of " + shown + ": choose an alias"
+	input := huh.NewInput().Title(spec.Title).Value(spec.Value).Validate(spec.Validate)
+	if accessible {
+		fmt.Fprintln(tty, title)
+	}
+	form := huh.NewForm(huh.NewGroup(input).Title(title))
+	err = runFormWith(tty, form, profileFormFilter(form, []huh.Field{input}, []fieldSpec{spec}))
+	if errors.Is(err, ErrFormCancelled) {
+		fmt.Fprintln(a.Stderr, "repo clone: cancelled; nothing was cloned")
+		return "", exitCancelled
+	}
+	if err != nil {
+		a.errf("repo clone: %v\n", err)
+		return "", 1
+	}
+	return strings.TrimSpace(value), 0
+}
+
 // cloneTargets lists the folder names a clone may use, in the order they are
 // tried (D-05), without duplicates: aliasDir when not empty (a second copy named
 // by its alias), the dir_template name, then {project}-{ref slug}, which tells
@@ -427,11 +536,18 @@ func (a *App) freeTarget(parent string, candidates []string) (dir, final string,
 		}
 		return candidates[i], p, 0
 	}
-	if len(paths) == 1 {
-		a.errf("repo: target %s already exists; nothing was cloned\n", CollapseHome(paths[0], a.Home))
-		return "", "", 1
+	shown := make([]string, len(paths))
+	for i, p := range paths {
+		shown[i] = CollapseHome(p, a.Home)
 	}
-	a.errf("repo: target %s already exists, and so does %s; nothing was cloned\n", CollapseHome(paths[0], a.Home), CollapseHome(paths[1], a.Home))
+	switch len(shown) {
+	case 1:
+		a.errf("repo: target %s already exists; nothing was cloned\n", shown[0])
+	case 2:
+		a.errf("repo: target %s already exists, and so does %s; nothing was cloned\n", shown[0], shown[1])
+	default:
+		a.errf("repo: target %s already exists, and so do %s and %s; nothing was cloned\n", shown[0], strings.Join(shown[1:len(shown)-1], ", "), shown[len(shown)-1])
+	}
 	return "", "", 1
 }
 

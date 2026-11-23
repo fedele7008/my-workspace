@@ -250,3 +250,53 @@ func TestRepoClonePicker(t *testing.T) {
 		})
 	}
 }
+
+// TestRepoCloneDuplicateAlias (FB-05, D-06): a second clone of a remote and ref
+// that is already registered asks for an alias before anything is cloned,
+// prefilled with the first free <name>-N. Enter takes it and the copy lands in
+// its own folder under its own name; Esc cancels with exit 130 and clones nothing.
+func TestRepoCloneDuplicateAlias(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			if err := buildVersionRemote(h.Path("remotes/proj.git"), h.Env()); err != nil {
+				t.Fatalf("build git fixture: %v", err)
+			}
+			enableRepo(h)
+			s := Start(t, h, sh, Interactive, StartOpts{})
+
+			r := s.Run("repo clone ~/remotes/proj.git 1.0.0")
+			if r.RC != 0 {
+				t.Fatalf("first repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if want := h.Path("work/proj-1.0.0"); r.PWD != want {
+				t.Fatalf("PWD after the first clone = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+			}
+
+			// Esc cancels: exit 130, no second folder, nothing registered.
+			r = s.RunKeys(fullScreenCmd(sh, "repo clone ~/remotes/proj.git 1.0.0"),
+				Key{WaitFor: "choose an alias", Send: "\x1b"})
+			if r.RC != 130 {
+				t.Fatalf("cancelled repo clone rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if _, err := os.Stat(h.Path("work/proj-1.0.0-2")); err == nil {
+				t.Errorf("work/proj-1.0.0-2 exists after a cancelled alias prompt")
+			}
+			if yaml := readFile(t, h.Path(".config/my-workspace/repo.yaml")); strings.Contains(yaml, "proj-1.0.0-2") {
+				t.Errorf("repo.yaml registers the cancelled copy:\n%s", yaml)
+			}
+
+			// Enter accepts the prefilled alias.
+			r = s.RunKeys(fullScreenCmd(sh, "repo clone ~/remotes/proj.git 1.0.0"),
+				Key{WaitFor: "choose an alias", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("second repo clone rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if want := h.Path("work/proj-1.0.0-2"); r.PWD != want {
+				t.Fatalf("PWD after the second clone = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
+			}
+			wantYAML(t, h, "alias: proj-1.0.0-2", "dir: proj-1.0.0-2")
+		})
+	}
+}

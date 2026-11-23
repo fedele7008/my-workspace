@@ -37,7 +37,57 @@ grep 'dir: proj-1\.0\.0-temp\n(    [^\n]+\n)*    version: 1\.0\.0\n(    [^\n]+\n
 ! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git main --alias viadir --dir proj-1.0.0
 stderr 'repo: target ~/work/proj-1\.0\.0 already exists; nothing was cloned'
 ! stderr 'cloning into'
+
+# D-06: a second copy of the same remote and ref (equal after NormalizeRemote)
+# needs an alias; without a terminal it is refused and nothing changes.
+exec cp xdg/config/my-workspace/repo.yaml before.yaml
+! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0
+stderr 'is already registered as proj-1\.0\.0; pass --alias to clone a second copy'
+! exists home/work/proj-1.0.0-2
+! exists home/work/proj-second
+cmp xdg/config/my-workspace/repo.yaml before.yaml
+! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git/ 1.0.0
+stderr 'is already registered as proj-1\.0\.0; pass --alias to clone a second copy'
+cmp xdg/config/my-workspace/repo.yaml before.yaml
+! exec my-workspace run repo repo -- clone $WORK/remotes/proj 1.0.0
+stderr 'is already registered as proj-1\.0\.0; pass --alias to clone a second copy'
+cmp xdg/config/my-workspace/repo.yaml before.yaml
+exec ls -A home/work
+! stdout 'mw-clone'
+
+# With --alias the copy lands in {project}-{alias} and keeps the alias.
+exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --alias second --no-cd
+exists home/work/proj-second/BRANCH
+grep 'alias: second\n(    [^\n]+\n)*    dir: proj-second' xdg/config/my-workspace/repo.yaml
+
+# The alias is checked before anything is cloned: one already in use is refused.
+! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --alias proj-1.0.0
+stderr 'alias "proj-1\.0\.0" is already used'
+
+# The alias folder joins the D-05 chain: with proj-third taken the copy falls
+# through to the next free candidate, here proj-1.0.0-temp is taken too and proj-1.0.0
+# as well, so the whole chain is refused before the network.
+mkdir home/work/proj-third
+! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0-temp --alias third --no-cd
+stderr 'repo: target ~/work/proj-third already exists, and so do ~/work/proj-1\.0\.0 and ~/work/proj-1\.0\.0-temp; nothing was cloned'
+exec ls -A home/work/proj-third
+! stdout .
+rm home/work/proj-third
+exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --alias proj-1.0.0-2 --no-cd
+exists home/work/proj-1.0.0-2/BRANCH
+grep 'alias: proj-1\.0\.0-2\n(    [^\n]+\n)*    dir: proj-1\.0\.0-2' xdg/config/my-workspace/repo.yaml
+
+# Invariant: two profiles for the same remote and ref keep distinct names and each
+# jumps to its own folder.
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo jump -- proj-1.0.0
+grep 'cd -- ''.*/home/work/proj-1\.0\.0''$' df1
+env MW_DIRECTIVE_FILE=$WORK/df2
+exec my-workspace run repo jump -- second
+grep 'cd -- ''.*/home/work/proj-second''$' df2
 -- df0 --
+-- df1 --
+-- df2 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
