@@ -145,6 +145,50 @@ func (s Shell) RenderFunction(corePath string, f FunctionSpec) (string, error) {
 	})
 }
 
+// HasCompletion reports whether the shell has completer templates yet. bash does
+// (Plan 03.2-09); zsh and fish follow in Plan 03.2-14.
+func (s Shell) HasCompletion() bool { return s == Bash }
+
+// RenderCompletePrelude renders the completer shared by every function: the shell
+// function `__mw_complete <core> <args...>` that asks the core for candidates and
+// fills the line editor's reply. It is written once per init script, before the
+// first RenderComplete. Only meaningful for a shell with HasCompletion.
+func (s Shell) RenderCompletePrelude() (string, error) {
+	if !s.HasCompletion() {
+		return "", fmt.Errorf("no completion templates for %q", string(s))
+	}
+	return s.render("complete-prelude", nil)
+}
+
+// RenderComplete renders the completer of the function f: a stub that calls the
+// shared completer with the core path, the hidden `__complete-fn` command and f's
+// add-on and command id baked in, and registers it for f.Name. The name is checked
+// against the anchored charset before it is spliced bare; the core path, add-on
+// name and command id always go through the shell's quoter. Because the add-on and
+// command id are baked in, the core resolves everything on each Tab and a disabled
+// add-on stops completing in a shell that is already open (D-07).
+func (s Shell) RenderComplete(corePath string, f FunctionSpec) (string, error) {
+	if !s.HasCompletion() {
+		return "", fmt.Errorf("no completion templates for %q", string(s))
+	}
+	if err := validName(f.Name); err != nil {
+		return "", err
+	}
+	core, err := s.Quote(corePath)
+	if err != nil {
+		return "", fmt.Errorf("core path: %w", err)
+	}
+	addon, err := s.Quote(f.Addon)
+	if err != nil {
+		return "", fmt.Errorf("add-on name: %w", err)
+	}
+	cmdID, err := s.Quote(f.CommandID)
+	if err != nil {
+		return "", fmt.Errorf("command id: %w", err)
+	}
+	return s.render("complete", struct{ Name, CorePath, Addon, CommandID string }{f.Name, core, addon, cmdID})
+}
+
 // RenderCd renders a directive line that changes the live shell's directory.
 // The path is quoted for the shell and cd is the builtin with -- so neither an
 // alias nor a leading dash can interfere. Callers pass absolute paths (CDPATH

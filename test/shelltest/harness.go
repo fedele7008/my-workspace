@@ -431,34 +431,84 @@ func (s *Session) RunTypeAhead(cmdline, ahead string) Result {
 	return s.runWith(cmdline, nil, ahead)
 }
 
+// RunTab is Run for a command line completed with Tab: it writes typed and one
+// Tab, waits (up to the step timeout) until waitFor appears in the transcript
+// written from the start of typed's echo on (a completion arrives as the rest of
+// the word, so "rj no" then Tab reads "rj notes " and waitFor "notes" matches),
+// and then writes the usual rc/pwd/marker tail and the newline that runs the line
+// as the line editor now holds it. waitFor must not occur in typed. An empty
+// waitFor waits for nothing: the tail queues behind the Tab, so the marker comes
+// only once the completer has returned, which is how a test bounds a slow
+// completer. Interactive and Login sessions only.
+func (s *Session) RunTab(typed, waitFor string) Result {
+	s.t.Helper()
+	if s.mode == NonInteractive {
+		s.t.Fatalf("RunTab needs a live shell: use an Interactive or Login session")
+	}
+	if waitFor != "" && strings.Contains(typed, waitFor) {
+		s.t.Fatalf("RunTab: waitFor %q occurs in %q, so the pty echo would satisfy it", waitFor, typed)
+	}
+	s.step++
+	tail, marker := s.lineTail(s.step, nil)
+	from := len(s.Transcript())
+	if _, err := io.WriteString(s.f, typed+"\t"); err != nil {
+		s.t.Fatalf("write to pty: %v", err)
+	}
+	if waitFor != "" {
+		s.waitFor(waitFor, from, typed)
+	}
+	if _, err := io.WriteString(s.f, tail+"\n"); err != nil {
+		s.t.Fatalf("write to pty: %v", err)
+	}
+	s.waitMarker(marker, typed)
+	return s.collect(nil)
+}
+
+// TabList writes typed and two Tabs, which makes the line editor list the
+// candidates of an ambiguous word, waits until waitFor appears in the transcript
+// written from the start of typed's echo on, lets the output settle and returns
+// that transcript. Readline lists on the Tab that follows a Tab which changed
+// nothing, so when the first Tab still inserted a common prefix ("rj p" becomes
+// "rj p7") the listing needs one more Tab: it is sent when the listing has not
+// shown after a second. It then sends Ctrl-C to drop the line and waits until the
+// shell runs a command again. Interactive and Login sessions only.
+func (s *Session) TabList(typed, waitFor string) string {
+	s.t.Helper()
+	if s.mode == NonInteractive {
+		s.t.Fatalf("TabList needs a live shell: use an Interactive or Login session")
+	}
+	if waitFor == "" || strings.Contains(typed, waitFor) {
+		s.t.Fatalf("TabList: waitFor %q must be set and must not occur in %q", waitFor, typed)
+	}
+	from := len(s.Transcript())
+	if _, err := io.WriteString(s.f, typed+"\t\t"); err != nil {
+		s.t.Fatalf("write to pty: %v", err)
+	}
+	if !s.appears(waitFor, from, time.Second) {
+		if _, err := io.WriteString(s.f, "\t"); err != nil {
+			s.t.Fatalf("write to pty: %v", err)
+		}
+	}
+	s.waitFor(waitFor, from, typed)
+	time.Sleep(150 * time.Millisecond)
+	listing := s.Transcript()[from:]
+	if _, err := io.WriteString(s.f, "\x03"); err != nil {
+		s.t.Fatalf("write to pty: %v", err)
+	}
+	if r := s.Run(":"); r.RC != 0 {
+		s.t.Fatalf("shell not ready after Ctrl-C: rc=%d\ntranscript:\n%s", r.RC, s.Transcript())
+	}
+	return listing
+}
+
 // runWith runs cmdline; ahead, when not empty, is appended to the single write
 // of the command line (type-ahead in the same burst).
 func (s *Session) runWith(cmdline string, keys []Key, ahead string, names ...string) Result {
 	s.t.Helper()
 	s.step++
 	n := s.step
-	marker := fmt.Sprintf("MWDONE%d.", n)
-	half := len("MWDO")
-	status := "$?"
-	if s.sh == Fish {
-		status = "$status"
-	}
-	for _, rel := range []string{"out/rc", "out/pwd"} {
-		_ = os.Remove(s.h.Path(rel))
-	}
-	line := cmdline + "; echo " + status + " > \"$MW_OUT/rc\"; printf %s \"$PWD\" > \"$MW_OUT/pwd\""
-	for _, name := range names {
-		if !envName.MatchString(name) {
-			s.t.Fatalf("invalid variable name %q", name)
-		}
-		_ = os.Remove(s.h.Path("out/env." + name))
-		if s.sh == Fish {
-			line += fmt.Sprintf(`; set -q %[1]s; and printf %%s "$%[1]s" > "$MW_OUT/env.%[1]s"`, name)
-		} else {
-			line += fmt.Sprintf(`; if [ -n "${%[1]s+x}" ]; then printf %%s "$%[1]s" > "$MW_OUT/env.%[1]s"; fi`, name)
-		}
-	}
-	line += fmt.Sprintf("; printf '%%s%%s\\n' %s %s", marker[:half], marker[half:])
+	tail, marker := s.lineTail(n, names)
+	line := cmdline + tail
 
 	if s.mode == NonInteractive {
 		s.runOneShot(line, cmdline)
@@ -474,20 +524,64 @@ func (s *Session) runWith(cmdline string, keys []Key, ahead string, names ...str
 				s.t.Fatalf("write key to pty: %v", err)
 			}
 		}
-		deadline := time.Now().Add(stepTimeout)
-		for {
-			s.mu.Lock()
-			got := strings.Contains(s.buf.String(), marker+"\r\n") || strings.Contains(s.buf.String(), marker+"\n")
-			s.mu.Unlock()
-			if got {
-				break
-			}
-			if time.Now().After(deadline) {
-				s.t.Fatalf("timeout waiting for %q after %q\ntranscript:\n%s", marker, cmdline, s.Transcript())
-			}
-			time.Sleep(5 * time.Millisecond)
+		s.waitMarker(marker, cmdline)
+	}
+	return s.collect(names)
+}
+
+// lineTail is what follows the command text on the line a step sends: it records
+// the status and $PWD (and the named variables) into $MW_OUT and prints the
+// completion marker, assembled by the shell from two halves so the pty's echo of
+// the input can never satisfy the wait (Pitfall 10). It also clears the files of
+// the previous step. It returns the tail and the full marker.
+func (s *Session) lineTail(n int, names []string) (tail, marker string) {
+	marker = fmt.Sprintf("MWDONE%d.", n)
+	half := len("MWDO")
+	status := "$?"
+	if s.sh == Fish {
+		status = "$status"
+	}
+	for _, rel := range []string{"out/rc", "out/pwd"} {
+		_ = os.Remove(s.h.Path(rel))
+	}
+	tail = "; echo " + status + " > \"$MW_OUT/rc\"; printf %s \"$PWD\" > \"$MW_OUT/pwd\""
+	for _, name := range names {
+		if !envName.MatchString(name) {
+			s.t.Fatalf("invalid variable name %q", name)
+		}
+		_ = os.Remove(s.h.Path("out/env." + name))
+		if s.sh == Fish {
+			tail += fmt.Sprintf(`; set -q %[1]s; and printf %%s "$%[1]s" > "$MW_OUT/env.%[1]s"`, name)
+		} else {
+			tail += fmt.Sprintf(`; if [ -n "${%[1]s+x}" ]; then printf %%s "$%[1]s" > "$MW_OUT/env.%[1]s"; fi`, name)
 		}
 	}
+	tail += fmt.Sprintf("; printf '%%s%%s\\n' %s %s", marker[:half], marker[half:])
+	return tail, marker
+}
+
+// waitMarker waits until the step's completion marker has been printed.
+func (s *Session) waitMarker(marker, cmdline string) {
+	s.t.Helper()
+	deadline := time.Now().Add(stepTimeout)
+	for {
+		s.mu.Lock()
+		got := strings.Contains(s.buf.String(), marker+"\r\n") || strings.Contains(s.buf.String(), marker+"\n")
+		s.mu.Unlock()
+		if got {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("timeout waiting for %q after %q\ntranscript:\n%s", marker, cmdline, s.Transcript())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// collect reads what the finished step recorded: its status, its $PWD and the
+// named variables.
+func (s *Session) collect(names []string) Result {
+	s.t.Helper()
 	rcb, err := os.ReadFile(s.h.Path("out/rc"))
 	if err != nil {
 		s.t.Fatalf("read rc file: %v\ntranscript:\n%s", err, s.Transcript())
@@ -513,6 +607,21 @@ func (s *Session) runWith(cmdline string, keys []Key, ahead string, names ...str
 		}
 	}
 	return res
+}
+
+// appears polls the transcript from offset from for up to d and reports whether
+// text showed up.
+func (s *Session) appears(text string, from int, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if tr := s.Transcript(); from <= len(tr) && strings.Contains(tr[from:], text) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // waitFor polls the transcript from offset from until it contains text and

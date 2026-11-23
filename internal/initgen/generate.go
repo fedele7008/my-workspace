@@ -369,6 +369,19 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 			script.WriteString(entry)
 		}
 	}
+	// The shared completer is written once, after the entry function and before
+	// the first function that registers it (D-07). A render error only costs the
+	// completion: the functions themselves are still written.
+	withCompletion := o.Shell.HasCompletion() && len(specs) > 0
+	if withCompletion {
+		prelude, perr := o.Shell.RenderCompletePrelude()
+		if perr != nil {
+			ws.tail = append(ws.tail, diag.Warning{Source: "core", Msg: fmt.Sprintf("cannot render the completion helper: %v; completion skipped", perr)})
+			withCompletion = false
+		} else {
+			script.WriteString(prelude)
+		}
+	}
 	for _, spec := range specs {
 		fn, ferr := o.Shell.RenderFunction(o.CorePath, spec)
 		if ferr != nil {
@@ -380,6 +393,19 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 			continue
 		}
 		script.WriteString(fn)
+		if !withCompletion {
+			continue
+		}
+		comp, cerr := o.Shell.RenderComplete(o.CorePath, spec)
+		if cerr != nil {
+			ws.tail = append(ws.tail, diag.Warning{
+				Source: "addons." + spec.Addon,
+				Path:   "commands." + spec.CommandID,
+				Msg:    fmt.Sprintf("cannot render the completer of %q: %v; no completion for it", spec.Name, cerr),
+			})
+			continue
+		}
+		script.WriteString(comp)
 	}
 	for _, a := range addons {
 		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)

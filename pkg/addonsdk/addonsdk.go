@@ -238,6 +238,12 @@ type Handlers struct {
 	// Doctor serves `__doctor`: it returns the add-on's own health checks. The
 	// manifest should list "doctor" in Lifecycle.
 	Doctor func(ctx Context) ([]protocol.DoctorCheck, error)
+	// Complete serves `__complete <cmd-id> -- <words...>`: words are the
+	// arguments after the function name up to and including the word under the
+	// cursor (already dequoted by the core). It answers data only (candidates and
+	// no_space); the core caps, cleans and renders them. Setting it makes the
+	// printed manifest list the "complete" feature.
+	Complete func(ctx Context, cmdID string, words []string) (protocol.CompleteAnswer, error)
 }
 
 // Main dispatches the verbs an add-on must answer and returns the process exit
@@ -274,6 +280,9 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 	}
 	switch args[0] {
 	case protocol.VerbManifest:
+		if h.Complete != nil && !slices.Contains(m.Features, protocol.FeatureComplete) {
+			m.Features = append(slices.Clone(m.Features), protocol.FeatureComplete)
+		}
 		out, err := json.Marshal(m)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", m.Name, err)
@@ -303,6 +312,11 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 			return notSupported(m, protocol.VerbDoctor)
 		}
 		return runDoctor(m, h.Doctor)
+	case protocol.VerbComplete:
+		if h.Complete == nil {
+			return notSupported(m, protocol.VerbComplete)
+		}
+		return runComplete(args[1:], m, h.Complete)
 	case protocol.VerbRun:
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
@@ -320,6 +334,34 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 	}
 	fmt.Fprintf(os.Stderr, "%s: unknown verb %q\n", m.Name, args[0])
 	return 2
+}
+
+// runComplete serves `__complete <cmd-id> -- <words...>`: the handler's answer is
+// printed as one JSON line, a nil candidate list as []. A handler error exits 1.
+func runComplete(args []string, m protocol.Manifest, complete func(ctx Context, cmdID string, words []string) (protocol.CompleteAnswer, error)) int {
+	if len(args) < 1 {
+		fmt.Fprintf(os.Stderr, "%s: __complete needs a command id\n", m.Name)
+		return 2
+	}
+	words := args[1:]
+	if len(words) > 0 && words[0] == "--" {
+		words = words[1:]
+	}
+	ans, err := complete(FromEnv().withManifest(m), args[0], words)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __complete: %v\n", m.Name, err)
+		return 1
+	}
+	if ans.Candidates == nil {
+		ans.Candidates = []protocol.CompleteCandidate{}
+	}
+	out, err := json.Marshal(ans)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __complete: %v\n", m.Name, err)
+		return 1
+	}
+	fmt.Fprintf(os.Stdout, "%s\n", out)
+	return 0
 }
 
 // runQuery serves `__query <capability>`: the capability must be listed in the
