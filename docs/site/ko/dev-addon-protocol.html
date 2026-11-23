@@ -58,6 +58,7 @@
 <li><a href="#directive-validation-and-rendering">디렉티브 검증과 렌더링</a></li>
 <li><a href="#init-generation">init 생성</a></li>
 <li><a href="#run-query-and-pick">run, query, pick</a></li>
+<li><a href="#lifecycle-verbs">생명주기 동사</a></li>
 <li><a href="#compatibility-policy">호환성 정책</a></li>
 <li><a href="#sdk-maintenance">SDK 유지보수</a></li>
 </ul>
@@ -82,7 +83,7 @@
 <td><code>pkg/addonsdk</code></td>
 </tr>
 <tr>
-<td>애드온 찾기, 매니페스트 요청, 검증과 캐시</td>
+<td>애드온 찾기, 매니페스트 요청, 검증과 캐시, 생명주기 호출</td>
 <td><code>internal/addon</code></td>
 </tr>
 <tr>
@@ -101,6 +102,18 @@
 <td><code>run</code>, <code>query</code>, <code>pick</code> 명령</td>
 <td><code>internal/cli</code></td>
 </tr>
+<tr>
+<td><code>export</code>, <code>import</code>, <code>inspect</code> 명령</td>
+<td><code>internal/portable</code></td>
+</tr>
+<tr>
+<td>번들 파일: 형식, 암호화, 한도</td>
+<td><code>internal/bundle</code></td>
+</tr>
+<tr>
+<td><code>doctor</code> 명령</td>
+<td><code>internal/doctor</code></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -111,7 +124,8 @@
 <p>애드온을 찾았다고 켜지는 것은 아니고, 켤지는 설정이 정해요. <code>internal/initgen</code>은 <code>enabled: true</code>인 애드온만 불러오고, <code>run</code>과 <code>query</code>도 이를 다시 확인해요. 그래서 꺼져 있거나 설정에 없는 애드온은 매니페스트를 읽으려고 실행되는 일조차 없어요.</p>
 <h3 id="manifest-handshake-and-cache"><a class="anchor" href="#manifest-handshake-and-cache">매니페스트 핸드셰이크와 캐시</a></h3>
 <p><a href="glossary.html#manifest">매니페스트(manifest)</a>는 애드온이 자기 이름, 프로토콜 버전, 명령을 설명하려고 출력하는 JSON이에요. 매니페스트 핸드셰이크는 코어가 애드온에 처음 거는 호출이에요. 애드온을 <code>__manifest</code>로 실행하고 그 JSON을 돌려받아요.</p>
-<p><code>__manifest</code>, <code>__init</code>, <code>__query</code>는 모두 실행기 하나, <code>runHardenedIn</code>을 거쳐요. 이 실행기는 애드온에 별도 프로세스 그룹을 주고, 기한(<code>core.addon_timeout</code>)이 지나면 그룹에 SIGKILL을 보내요. 애드온의 stdin은 닫혀 있거나 요청이 들어 있고, stderr는 버려지며, stdout은 크기 한도에 닿으면 호출을 취소해요. 프로토콜 호출용으로 애드온을 띄우는 두 번째 방법은 만들지 마세요.</p>
+<p><code>__manifest</code>, <code>__init</code>, <code>__query</code>, <code>__export</code>, <code>__doctor</code>는 모두 실행기 하나, <code>runHardenedIn</code>을 거쳐요. 이 실행기는 애드온에 별도 프로세스 그룹을 주고, 기한(<code>core.addon_timeout</code>)이 지나면 그룹에 SIGKILL을 보내요.</p>
+<p>애드온의 stdin은 닫혀 있거나 요청이 들어 있고, stderr는 버려지며, stdout은 크기 한도에 닿으면 호출을 취소해요. 프로토콜 호출용으로 애드온을 띄우는 두 번째 방법은 만들지 마세요.</p>
 <p><code>ParseManifest</code>는 실수가 위험한 곳에서는 엄격하고, 나머지에서는 너그러워요.</p>
 <ul>
 <li>프로토콜은 지원하는 정수여야 하고, 이름은 설정 키와 같아야 해요.</li>
@@ -119,7 +133,9 @@
 <li><code>provides</code> 항목은 모두 애드온 자기 이름으로 시작해야 해요.</li>
 <li>모르는 필드는 무시해요.</li>
 </ul>
-<p>같은 실행 파일에서 되풀이될 실패는 캐시해요. 잘못됐거나, 너무 크거나, 이름이 틀렸거나, 호환되지 않는 매니페스트가 여기에 해당해요. 시간 초과와 실행 실패는 캐시하지 않아요. 캐시 키는 경로, 크기, 수정 시각, inode, 프로토콜 버전이에요. 캐시에서 찾은 항목도 지금 실행 중인 코어의 규칙으로 다시 파싱해요.</p>
+<p>선택 필드 <code>lifecycle</code>은 애드온이 답하는 <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a>를 나열해요. <code>export</code>, <code>import</code>, <code>doctor</code>가 있어요. 이 필드는 <code>HasLifecycle</code> 한 곳에서만 읽어요. 목록이 없거나 코어가 모르는 값이면 어떤 동사와도 맞지 않아서, 코어는 그 동사를 보내지 않아요.</p>
+<p>같은 실행 파일에서 되풀이될 실패는 캐시해요. 잘못됐거나, 너무 크거나, 이름이 틀렸거나, 호환되지 않는 매니페스트가 여기에 해당해요. 시간 초과와 실행 실패는 캐시하지 않아요. 캐시 키는 경로, 크기, 수정 시각, inode, 프로토콜 버전, <code>cache</code>예요. 캐시에서 찾은 항목도 지금 실행 중인 코어의 규칙으로 다시 파싱해요.</p>
+<p><code>cache</code> 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요.</p>
 <h2 id="directive-validation-and-rendering"><a class="anchor" href="#directive-validation-and-rendering">디렉티브 검증과 렌더링</a></h2>
 <p>디렉티브 op나 환경 변수 이름 규칙을 추가할 때 이 코드를 고쳐요. <a href="glossary.html#directive">디렉티브(directive)</a>는 애드온이 셸에 요청하는 변경 하나예요. <code>cd</code>나 변수 설정 같은 것이죠.</p>
 <p>검증은 전부 아니면 전무여서, 디렉티브 하나만 잘못돼도 하나도 적용하지 않아요. 상황에 따라 기준도 달라요. init에서는 <code>cd</code>와 <code>path_remove</code>를 거부하는데, init 텍스트는 나중에 마지막 정상 스냅숏에서 다시 재생될 수 있기 때문이에요.</p>
@@ -137,10 +153,179 @@
 <li><code>query</code>는 한 애드온의 기능 질문을 답할 수 있는 애드온에 전달해요. 첫 번째 점 앞부분으로 대상을 고르고, 그 애드온이 켜져 있으면서 해당 기능을 목록에 올려 두었어야 해요. 대상 호출에 <code>MW_QUERY_DEPTH=1</code>을 설정해서 질의가 꼬리를 물지 못하게 해요.</li>
 <li><code>pick</code>은 후보 하나를 고르는 대화형 목록인 <a href="glossary.html#picker">피커(picker)</a>를 <code>/dev/tty</code>에만 그려요. 그리는 문자열은 모두 정리(sanitize)해요.</li>
 </ul>
+<h2 id="lifecycle-verbs"><a class="anchor" href="#lifecycle-verbs">생명주기 동사</a></h2>
+<p>동사 세 가지가 더 있어요. 애드온이 워크스페이스와 함께 옮겨 가고, 자기 상태가 건강한지 알리게 해 줘요. 애드온을 만드는 사람을 위한 설명은 <a href="authoring.html#moving-and-checking-your-add-ons-state">애드온 만들기</a>에 있어요. 이 절은 코어 쪽을 고칠 때 읽는 글이에요. 이 동사들은 선택 사항이에요. 애드온이 매니페스트의 <code>lifecycle</code> 필드로 참여하겠다고 알려요.</p>
+<h3 id="who-runs-what"><a class="anchor" href="#who-runs-what">누가 무엇을 실행하나</a></h3>
+<p>동사마다 부르는 곳과 실행기가 하나씩 있어요. 코드를 찾을 때 이 표를 쓰세요. 한도는 <a href="#limits-that-compose">함께 맞물리는 한도</a>에 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>동사</th>
+<th>부르는 곳</th>
+<th>실행기</th>
+<th>요청과 응답</th>
+<th>시간 제한</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>__export</code></td>
+<td><code>export</code>. <code>export</code>를 나열한 켜진 애드온마다</td>
+<td><code>runHardenedIn</code></td>
+<td>stdin으로 <code>ExportRequest</code> JSON, stdout으로 <code>ExportResult</code> JSON 값 하나, stderr는 버림</td>
+<td>30초(<code>addon.ExportTimeout</code>). <code>core.addon_timeout</code>과 상관없음</td>
+</tr>
+<tr>
+<td><code>__import</code></td>
+<td><code>import</code>와 <code>import --resume</code></td>
+<td><code>internal/cli</code>의 <code>runPassthrough</code>, 자기 프로세스 그룹에서</td>
+<td>디스크립터 3으로 <code>ImportRequest</code> JSON, 디스크립터 4로 <code>ImportResult</code> JSON, 0, 1, 2번은 사용자의 터미널</td>
+<td>없음</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td><code>doctor</code>. <code>doctor</code>를 나열한 켜진 애드온마다</td>
+<td><code>runHardenedIn</code></td>
+<td>요청 없음, stdout으로 <code>DoctorResult</code> JSON 값 하나, stderr는 버림</td>
+<td><code>core.addon_timeout</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>__export</code>에는 전용 상수가 있어요. 애드온의 상태 전체를 읽는 일이라서, 셸을 시작할 때마다 하는 핸드셰이크와는 성격이 다르기 때문이에요. 동사를 나열하지 않은 애드온은 그 작업에서 빠져요. export는 stderr에 그 사실을 알리고, doctor는 점검이 없다는 줄을 보여 주고, import는 그 애드온의 데이터를 나중을 위해 보관해요.</p>
+<p><code>__export</code>가 실패하면 export 전체가 실패해요. 구멍 난 번들도 완전해 보일 수 있기 때문이에요. 코어는 응답을 모두 검사하고, 어긴 규칙의 이름을 알려 줘요. 애드온이 보낸 글은 그대로 되풀이하지 않아요.</p>
+<h3 id="the-import-call"><a class="anchor" href="#the-import-call">import 호출</a></h3>
+<p><code>__import</code>는 <code>run</code>에 이어 두 번째로 터미널을 그대로 이어 주는 호출이에요. 애드온이 사용자와 이야기하기 때문이에요. 다시 클론할 저장소를 묻고, 보고서를 출력해요. 그래서 시간 제한이 없어요. <code>addon.PrepareImport</code>가 명령을 만들고, <code>runPassthrough</code>가 <code>ownGroup</code>을 켠 채 실행해요.</p>
+<ul>
+<li>요청과 결과는 추가 디스크립터 두 개, 3번과 4번으로 오가요. 이 번호는 <code>MW_REQUEST_FD</code>와 <code>MW_RESULT_FD</code>가 알려 줘요. stdin, stdout, stderr는 사용자의 터미널 그대로예요.</li>
+<li>애드온은 자기만의 프로세스 그룹을 이끌어요. 터미널이 있으면 그 그룹이 포그라운드 그룹이 되고, 호출 동안 일시 중지 키는 꺼져요. 그래서 Ctrl-Z로 멈출 수 없어요.</li>
+<li>코어가 받은 시그널은 그 그룹에 전달해요. 애드온이 어떤 이유로든 돌아오고 나면, 코어는 그룹 전체에 SIGKILL을 보내요. 애드온이 띄운 것(예를 들어 git)이 호출보다 오래 살아남지 못해요. 그다음 코어가 터미널을 되찾고 설정을 되돌려요.</li>
+<li>애드온이 돌아온 뒤 코어는 디스크립터 4가 끝나기를 최대 200 ms 기다려요. 그 디스크립터를 붙들고 있는 백그라운드 프로세스가 import를 붙잡아 둘 수 없어요.</li>
+<li>비어 있거나, 너무 크거나, JSON 값 하나가 아닌 결과는 오류예요. 코어는 한도를 넘는 부분도 계속 읽어서 버려요. 가득 찬 파이프에 막힌 애드온이 터미널을 멈추게 하지 못해요.</li>
+<li>SDK는 두 디스크립터에 close-on-exec를 걸어요. 애드온이 띄운 git이나 편집기가 이 디스크립터를 물려받지 않아요.</li>
+</ul>
+<p>핸들러는 오류로 <code>addonsdk.ExitCode</code>를 돌려줄 수 있어요. 그러면 SDK가 결과를 먼저 쓰고 그 코드로 끝나요. 예를 들어 취소한 뒤에는 130이에요.</p>
+<h3 id="variables-and-the-corenames-rule"><a class="anchor" href="#variables-and-the-corenames-rule">변수와 coreNames 규칙</a></h3>
+<p>생명주기 규약에는 변수 세 개가 속해요. 셋 모두 <code>internal/directive</code>의 <code>coreNames</code>에 들어 있어서, 어떤 디렉티브도 설정하거나 지울 수 없어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>변수</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MW_REQUEST_FD</code></td>
+<td>import 요청의 디스크립터 번호예요. 코어는 항상 3으로 설정하고, <code>__import</code>에서만 설정해요.</td>
+</tr>
+<tr>
+<td><code>MW_RESULT_FD</code></td>
+<td>import 결과의 디스크립터 번호예요. 코어는 항상 4로 설정하고, <code>__import</code>에서만 설정해요.</td>
+</tr>
+<tr>
+<td><code>MW_BUNDLE_PASSWORD</code></td>
+<td>사용자가 코어에 넘길 수 있는 번들 비밀번호예요. 코어는 한 번 읽고 환경에서 지워요. 애드온이나 git에는 절대 넘기지 않아요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>생명주기 호출은 사용자의 환경 전체를 받지 않아요. <code>addon.LifecycleEnv</code>가 명시적인 목록을 만들어요. 규약 변수, <code>addon.PassthroughEnv</code>에 있는 이름, 터미널과 ssh 관련 이름 몇 개, <code>GIT_ALLOW_PROTOCOL</code>이에요. 그래서 사용자 셸에 있는 다른 비밀은 애드온에 닿지 않아요.</p>
+<p>디스크립터 변수 두 개는 <code>addon.ContractEnv</code>에 없어요. import 호출만 이 변수를 받기 때문이에요. <code>PrepareImport</code>가 덧붙여요.</p>
+<h3 id="limits-that-compose"><a class="anchor" href="#limits-that-compose">함께 맞물리는 한도</a></h3>
+<p>아래 값은 모두 <code>pkg/protocol/lifecycle.go</code>나 <code>internal/bundle/bundle.go</code>의 상수예요. 확실히 알아야 할 때는 이 표가 아니라 상수를 읽으세요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>호출</th>
+<th>제한 대상</th>
+<th>한도</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>__export</code></td>
+<td>stdout 응답</td>
+<td>32 MiB</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>응답 하나의 파일 수</td>
+<td>64</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>파일 하나</td>
+<td>8 MiB</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>응답 하나의 파일 데이터 전체</td>
+<td>16 MiB</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>표(view)</td>
+<td>10000행, 16열</td>
+</tr>
+<tr>
+<td><code>__import</code></td>
+<td>요청</td>
+<td>40 MiB</td>
+</tr>
+<tr>
+<td><code>__import</code></td>
+<td>결과</td>
+<td>1 MiB</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td>stdout 응답</td>
+<td>64 KiB</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td>응답 하나의 점검 수</td>
+<td>200</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td>메시지 또는 해결 방법 하나</td>
+<td>500자</td>
+</tr>
+<tr>
+<td>번들</td>
+<td>항목 수</td>
+<td>256</td>
+</tr>
+<tr>
+<td>번들</td>
+<td>데이터 파일 하나</td>
+<td>8 MiB</td>
+</tr>
+<tr>
+<td>번들</td>
+<td>프로그램 하나</td>
+<td>128 MiB</td>
+</tr>
+<tr>
+<td>번들</td>
+<td>전체 합계</td>
+<td>512 MiB</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>이 한도들은 서로 맞물리도록 만들었고, <code>TestLimitsCompose</code>가 그것을 고정해 둬요. 파일 데이터는 base64로 오가서 16 MiB가 21 MiB를 조금 넘어요. 나머지 내용으로 1 MiB를 더해도 응답 한도 32 MiB와 import 요청 한도 40 MiB 안에 들어와요. 그래서 코어가 받아들인 <code>__export</code> 응답의 파일은 어느 것이든 그대로 <code>__import</code>에 넘길 수 있어요.</p>
+<p>번들도 같은 규칙을 따라요. 번들의 데이터 파일 한도는 <code>protocol.ExportMaxFileBytes</code> 그 자체이고, <code>Write</code>와 <code>Read</code>는 상수를 모두 함께 써요. 그래서 export는 <code>inspect</code>나 <code>import</code>가 거부할 번들을 쓰지 않아요. 한도 하나를 바꿀 때는 그 주변 한도도 확인하세요.</p>
 <h2 id="compatibility-policy"><a class="anchor" href="#compatibility-policy">호환성 정책</a></h2>
 <p>애드온은 코어와 따로 빌드돼요. 그래서 여기를 바꾸면 이미 설치된 애드온이 깨질 수 있어요. 프로토콜 버전은 <code>protocol.Version</code>(1)이고, 코어가 받아들이는 버전 목록은 <code>protocol.Supported</code>에 있어요. 프로토콜 1 안에서는 이렇게 나눠요.</p>
 <ul>
 <li><strong>호환, 버전 유지:</strong> 새 선택 매니페스트 필드(예전 코어는 모르는 필드를 무시해요)와 새 기능. pick 요청의 새 선택 필드와, 필드가 늘어난 응답 타입도 여기에 들어가요(소비자는 모르는 필드를 무시해요).</li>
+<li><strong>생명주기 동사</strong>는 버전을 올리지 않고 들어왔어요. 예전 코어는 <code>lifecycle</code> 필드를 무시하고 이 동사를 보내지 않아요. 이 필드가 없는 애드온은 그 작업에서 빠져요. 매니페스트 캐시 키의 <code>cache</code> 숫자 덕분에 새 코어는 그런 애드온에 다시 물어봐요.</li>
 <li><strong>새 버전 필요:</strong> 동사, 환경 변수, 디렉티브 op, 매니페스트 필드를 없애거나 이름을 바꾸는 경우. 기존 필드의 의미를 바꾸거나, 예전에 불러와지던 매니페스트를 무효로 만들거나, 소비자가 이미 파싱하는 응답의 모양을 바꾸는 경우도 마찬가지예요.</li>
 <li><strong>예약 필드</strong>(<code>wraps</code>, <code>init.inputs</code>)는 지금도 디코딩하고 검증해요. 그래서 나중에 실제로 쓰기 시작해도 버전을 올릴 필요가 없어요. 잘못된 값은 지금 거부하기 때문에, 나중 릴리스가 예전 매니페스트 때문에 놀랄 일도 없어요.</li>
 <li>새 버전은 <code>protocol.Version</code>과 <code>Supported</code>를 바꿔요. 매니페스트 캐시 키에 프로토콜이 들어 있어서, 버전이 달라지면 캐시된 매니페스트를 믿지 않아요.</li>
@@ -162,7 +347,8 @@
 <li>동사를 추가하려면 <code>pkg/protocol</code>에 상수를 넣고 <code>addonsdk.mainArgs</code>에서 분기하세요. 핸들러가 없으면 이 함수가 종료 코드 2로 끝나요. 그다음 실행기 한도를 지키는 코어 호출 지점을 추가하고, <code>cmd/my-workspace-example</code>에서 실제로 써 보세요.</li>
 <li>새 동사에는 <code>test/shelltest</code>의 적합성 테스트도 추가하고, 애드온 만들기 페이지와 이 페이지를 갱신하세요.</li>
 <li>예제 애드온을 정직하게 유지하세요. <code>cmd/my-workspace-example</code>의 테스트가 import를 공개 패키지(와 <code>internal/yamlio</code>)로 묶어 둬서, 프로토콜의 빈틈이 비공개 도우미 뒤에 숨지 못해요.</li>
-<li>새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 <code>addon.ContractEnv</code>에도 넣으세요. <code>addon.ContractEnv</code>는 모든 호출이 넘기는 변수의 단일 목록이에요.</li>
+<li>새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 <code>addon.ContractEnv</code>에도 넣으세요. <code>addon.ContractEnv</code>는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개는 예외예요. 그 호출만 이 변수를 받기 때문이에요.</li>
+<li>새 생명주기 한도는 위의 한도 표와 <code>TestLimitsCompose</code>에도 넣으세요.</li>
 </ul>
 </main>
 <footer class="site-footer">

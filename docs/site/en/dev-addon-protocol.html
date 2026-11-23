@@ -58,6 +58,7 @@
 <li><a href="#directive-validation-and-rendering">Directive validation and rendering</a></li>
 <li><a href="#init-generation">Init generation</a></li>
 <li><a href="#run-query-and-pick">run, query and pick</a></li>
+<li><a href="#lifecycle-verbs">Lifecycle verbs</a></li>
 <li><a href="#compatibility-policy">Compatibility policy</a></li>
 <li><a href="#sdk-maintenance">SDK maintenance</a></li>
 </ul>
@@ -82,7 +83,7 @@
 <td><code>pkg/addonsdk</code></td>
 </tr>
 <tr>
-<td>Finding add-ons, asking for their manifest, validating and caching it</td>
+<td>Finding add-ons, asking for their manifest, validating and caching it, and the lifecycle calls</td>
 <td><code>internal/addon</code></td>
 </tr>
 <tr>
@@ -101,6 +102,18 @@
 <td><code>run</code>, <code>query</code> and <code>pick</code> commands</td>
 <td><code>internal/cli</code></td>
 </tr>
+<tr>
+<td>The <code>export</code>, <code>import</code> and <code>inspect</code> commands</td>
+<td><code>internal/portable</code></td>
+</tr>
+<tr>
+<td>The bundle file: format, encryption and its limits</td>
+<td><code>internal/bundle</code></td>
+</tr>
+<tr>
+<td>The <code>doctor</code> command</td>
+<td><code>internal/doctor</code></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -111,7 +124,7 @@
 <p>Finding an add-on does not enable it; the config does. <code>internal/initgen</code> loads only add-ons whose entry has <code>enabled: true</code>, and <code>run</code> and <code>query</code> check it again. So a disabled or unlisted add-on is never executed, not even to read its manifest.</p>
 <h3 id="manifest-handshake-and-cache"><a class="anchor" href="#manifest-handshake-and-cache">Manifest handshake and cache</a></h3>
 <p>The <a href="glossary.html#manifest">manifest</a> is the JSON an add-on prints to describe itself: its name, protocol version and commands. The manifest handshake is the first call the core makes: it runs the add-on with <code>__manifest</code> and reads that JSON back.</p>
-<p><code>__manifest</code>, <code>__init</code> and <code>__query</code> all go through one runner, <code>runHardenedIn</code>. It gives the add-on its own process group, which gets SIGKILL when the deadline (<code>core.addon_timeout</code>) passes. The add-on also gets a closed stdin or the request, a discarded stderr, and a stdout writer that cancels the call at the size cap. Do not add a second way to start an add-on for protocol calls.</p>
+<p><code>__manifest</code>, <code>__init</code>, <code>__query</code>, <code>__export</code> and <code>__doctor</code> all go through one runner, <code>runHardenedIn</code>. It gives the add-on its own process group, which gets SIGKILL when the deadline (<code>core.addon_timeout</code>) passes. The add-on also gets a closed stdin or the request, a discarded stderr, and a stdout writer that cancels the call at the size cap. Do not add a second way to start an add-on for protocol calls.</p>
 <p><code>ParseManifest</code> is strict where a mistake would be dangerous and lenient elsewhere:</p>
 <ul>
 <li>The protocol must be a supported integer, and the name must equal the config key.</li>
@@ -119,7 +132,9 @@
 <li>Each <code>provides</code> entry must start with the add-on's own name.</li>
 <li>Unknown fields are ignored.</li>
 </ul>
-<p>Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode and protocol version. A cache hit is parsed again under the running core's rules.</p>
+<p>The optional <code>lifecycle</code> field lists the <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> the add-on answers: <code>export</code>, <code>import</code> and <code>doctor</code>. <code>HasLifecycle</code> is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.</p>
+<p>Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and <code>cache</code>. A cache hit is parsed again under the running core's rules.</p>
+<p>The <code>cache</code> number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field.</p>
 <h2 id="directive-validation-and-rendering"><a class="anchor" href="#directive-validation-and-rendering">Directive validation and rendering</a></h2>
 <p>You change this code when you add a directive op or a rule about environment names. A <a href="glossary.html#directive">directive</a> is one change an add-on asks the shell to make, such as <code>cd</code> or setting a variable. Validation is all or nothing: if one directive is invalid, none is applied. It also depends on context. At init, <code>cd</code> and <code>path_remove</code> are rejected, because init text may be replayed later from the last good snapshot.</p>
 <p>Environment names are checked against three lists in order: shell-control names, the core's own <code>MW_</code> names, then the <code>MW_&lt;ADDON&gt;_</code> namespace. Core names come before the namespace, so an add-on named <code>state</code> cannot touch <code>MW_STATE_DIR</code>. When you add a protocol variable, add it to <code>coreNames</code> in <code>internal/directive</code>.</p>
@@ -136,10 +151,179 @@
 <li><code>query</code> passes a capability question from one add-on to the add-on that answers it. It routes by the part before the first dot, and the provider must be enabled and list the capability. It sets <code>MW_QUERY_DEPTH=1</code> on the provider call, so queries cannot chain.</li>
 <li><code>pick</code> draws the <a href="glossary.html#picker">picker</a>, the interactive list for choosing one candidate, on <code>/dev/tty</code> only. It sanitizes every string it draws.</li>
 </ul>
+<h2 id="lifecycle-verbs"><a class="anchor" href="#lifecycle-verbs">Lifecycle verbs</a></h2>
+<p>Three more verbs let an add-on move with the workspace and report its health. <a href="authoring.html#moving-and-checking-your-add-ons-state">Add-on authoring</a> explains them for the people who write add-ons. This section is for you when you change the core side. The verbs are optional: an add-on opts in through the <code>lifecycle</code> manifest field.</p>
+<h3 id="who-runs-what"><a class="anchor" href="#who-runs-what">Who runs what</a></h3>
+<p>Each verb has one caller and one runner. Use this table to find the code. The limits are in <a href="#limits-that-compose">Limits that compose</a>.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Verb</th>
+<th>Called by</th>
+<th>Runner</th>
+<th>Request and answer</th>
+<th>Timeout</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>__export</code></td>
+<td><code>export</code>, for each enabled add-on that lists <code>export</code></td>
+<td><code>runHardenedIn</code></td>
+<td><code>ExportRequest</code> JSON on stdin, one <code>ExportResult</code> JSON value on stdout, stderr discarded</td>
+<td>30 seconds (<code>addon.ExportTimeout</code>), whatever <code>core.addon_timeout</code> says</td>
+</tr>
+<tr>
+<td><code>__import</code></td>
+<td><code>import</code> and <code>import --resume</code></td>
+<td><code>runPassthrough</code> in <code>internal/cli</code>, with its own process group</td>
+<td><code>ImportRequest</code> JSON on descriptor 3, <code>ImportResult</code> JSON on descriptor 4, the user's terminal on 0, 1 and 2</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td><code>doctor</code>, for each enabled add-on that lists <code>doctor</code></td>
+<td><code>runHardenedIn</code></td>
+<td>no request, one <code>DoctorResult</code> JSON value on stdout, stderr discarded</td>
+<td><code>core.addon_timeout</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>__export</code> has its own constant because it reads a whole add-on's state, which is a different job from a handshake that runs at every shell start. An add-on that does not list a verb is skipped for it. Export says so on stderr, doctor shows a line saying the add-on has no checks, and import keeps that add-on's data for later.</p>
+<p>A failing <code>__export</code> fails the whole export, because a bundle with a hole in it would look complete. The core checks every answer and names the rule that failed. It never repeats text the add-on sent.</p>
+<h3 id="the-import-call"><a class="anchor" href="#the-import-call">The import call</a></h3>
+<p><code>__import</code> is the second pass-through call after <code>run</code>, because the add-on talks to the user: it asks about repos to clone and prints a report. So it has no timeout. <code>addon.PrepareImport</code> builds the command, and <code>runPassthrough</code> runs it with <code>ownGroup</code> set.</p>
+<ul>
+<li>The request and the result travel on two extra descriptors, 3 and 4, named by <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>. Stdin, stdout and stderr stay the user's terminal.</li>
+<li>The add-on leads a process group of its own. On a terminal, that group becomes the foreground group, and the suspend key is switched off for the call, so Ctrl-Z cannot stop it.</li>
+<li>Signals sent to the core are passed on to that group. After the add-on returns, for any reason, the core sends SIGKILL to the whole group, so nothing it started, such as git, outlives the call. Then the core takes the terminal back and restores its settings.</li>
+<li>After the add-on returns, the core waits at most 200 ms for descriptor 4 to end. A background process that still holds it cannot keep the import open.</li>
+<li>An empty result, an oversize one, or one that is not a single JSON value is an error. The core keeps reading past the cap and throws the excess away, so an add-on blocked on a full pipe cannot hang the terminal.</li>
+<li>The SDK marks both descriptors close-on-exec, so git or an editor that the add-on starts never inherits them.</li>
+</ul>
+<p>A handler can return <code>addonsdk.ExitCode</code> as its error. The SDK then writes the result first and exits with that code, for example 130 after a cancel.</p>
+<h3 id="variables-and-the-corenames-rule"><a class="anchor" href="#variables-and-the-corenames-rule">Variables and the coreNames rule</a></h3>
+<p>Three variables belong to the lifecycle contract. All three are in <code>coreNames</code> in <code>internal/directive</code>, so no directive can set or unset them.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MW_REQUEST_FD</code></td>
+<td>The descriptor number of the import request. The core always sets it to 3, on <code>__import</code> only.</td>
+</tr>
+<tr>
+<td><code>MW_RESULT_FD</code></td>
+<td>The descriptor number of the import result. The core always sets it to 4, on <code>__import</code> only.</td>
+</tr>
+<tr>
+<td><code>MW_BUNDLE_PASSWORD</code></td>
+<td>A bundle password the user may pass to the core. The core reads it once and removes it from its environment. It is never passed to an add-on or to git.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A lifecycle call does not get the user's whole environment. <code>addon.LifecycleEnv</code> builds an explicit list: the contract variables, the names in <code>addon.PassthroughEnv</code>, a few terminal and ssh names, and <code>GIT_ALLOW_PROTOCOL</code>. So no other secret in the user's shell reaches an add-on.</p>
+<p>The two descriptor variables are not in <code>addon.ContractEnv</code>, because only the import call carries them. <code>PrepareImport</code> adds them.</p>
+<h3 id="limits-that-compose"><a class="anchor" href="#limits-that-compose">Limits that compose</a></h3>
+<p>Every value below is a constant in <code>pkg/protocol/lifecycle.go</code> or <code>internal/bundle/bundle.go</code>. Read the constants, not this table, when you need to be sure.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Call</th>
+<th>What is capped</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>__export</code></td>
+<td>the answer on stdout</td>
+<td>32 MiB</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>files in one answer</td>
+<td>64</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>one file</td>
+<td>8 MiB</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>all file data in one answer</td>
+<td>16 MiB</td>
+</tr>
+<tr>
+<td><code>__export</code></td>
+<td>the view</td>
+<td>10000 rows and 16 columns</td>
+</tr>
+<tr>
+<td><code>__import</code></td>
+<td>the request</td>
+<td>40 MiB</td>
+</tr>
+<tr>
+<td><code>__import</code></td>
+<td>the result</td>
+<td>1 MiB</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td>the answer on stdout</td>
+<td>64 KiB</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td>checks in one answer</td>
+<td>200</td>
+</tr>
+<tr>
+<td><code>__doctor</code></td>
+<td>one message or fix</td>
+<td>500 characters</td>
+</tr>
+<tr>
+<td>bundle</td>
+<td>entries</td>
+<td>256</td>
+</tr>
+<tr>
+<td>bundle</td>
+<td>one data file</td>
+<td>8 MiB</td>
+</tr>
+<tr>
+<td>bundle</td>
+<td>one program</td>
+<td>128 MiB</td>
+</tr>
+<tr>
+<td>bundle</td>
+<td>everything together</td>
+<td>512 MiB</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The caps are meant to fit together, and <code>TestLimitsCompose</code> pins that. File data travels as base64, so 16 MiB of it takes a little over 21 MiB. Add 1 MiB for everything else and the answer still fits the 32 MiB answer cap and the 40 MiB import request cap. So the files of any <code>__export</code> answer the core accepts can be handed to <code>__import</code> unchanged.</p>
+<p>The bundle follows the same rule. Its data-file cap is <code>protocol.ExportMaxFileBytes</code> itself, and <code>Write</code> and <code>Read</code> share every constant. So export never writes a bundle that <code>inspect</code> or <code>import</code> would refuse. When you change one limit, check the ones around it.</p>
 <h2 id="compatibility-policy"><a class="anchor" href="#compatibility-policy">Compatibility policy</a></h2>
 <p>Add-ons are built separately from the core, so a change here can break add-ons that are already installed. The protocol version is <code>protocol.Version</code> (1), and <code>protocol.Supported</code> lists the versions the core accepts. Within protocol 1:</p>
 <ul>
 <li><strong>Compatible, no version change:</strong> new optional manifest fields, which older cores ignore, and new capabilities. Also new optional fields in the pick request, and answer types that gain fields (consumers ignore unknown ones).</li>
+<li><strong>Lifecycle verbs</strong> came in without a version change. An older core ignores the <code>lifecycle</code> field and never sends the verbs. An add-on without the field is skipped for them. The <code>cache</code> number in the manifest cache key makes a newer core ask such an add-on again.</li>
 <li><strong>Needs a new version:</strong> removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.</li>
 <li><strong>Reserved fields</strong> (<code>wraps</code>, <code>init.inputs</code>) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests.</li>
 <li>A new version changes <code>protocol.Version</code> and <code>Supported</code>. The manifest cache key includes the protocol, so cached manifests are never trusted across versions.</li>
@@ -161,7 +345,8 @@
 <li>To add a verb, add the constant to <code>pkg/protocol</code> and dispatch it in <code>addonsdk.mainArgs</code>, which exits 2 when there is no handler. Then add the core call site with the runner's limits and exercise it in <code>cmd/my-workspace-example</code>.</li>
 <li>With a new verb, also add conformance tests in <code>test/shelltest</code>, and update the authoring page and this page.</li>
 <li>Keep the example add-on honest. A test in <code>cmd/my-workspace-example</code> pins its imports to the public packages (plus <code>internal/yamlio</code>), so a protocol gap cannot hide behind a private helper.</li>
-<li>A new protocol variable also goes into the environment table of the authoring page and into <code>addon.ContractEnv</code>, the single list of the variables every call carries.</li>
+<li>A new protocol variable also goes into the environment table of the authoring page and into <code>addon.ContractEnv</code>, the single list of the variables every call carries. The two descriptor variables of the import call are the exception, because only that call carries them.</li>
+<li>A new lifecycle limit goes into the limits table above and into <code>TestLimitsCompose</code>.</li>
 </ul>
 </main>
 <footer class="site-footer">

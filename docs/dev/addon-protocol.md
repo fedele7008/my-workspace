@@ -12,11 +12,14 @@ The core is the `my-workspace` binary, and an add-on is a separate executable th
 | --- | --- |
 | The contract: version, verbs, ops, variable names, types, exit codes, limits | `pkg/protocol` |
 | The add-on side: environment, directives, verb dispatch, `Pick`, `Query`, `DecodeSettings` | `pkg/addonsdk` |
-| Finding add-ons, asking for their manifest, validating and caching it | `internal/addon` |
+| Finding add-ons, asking for their manifest, validating and caching it, and the lifecycle calls | `internal/addon` |
 | Parsing and validating directives, and the safe write to the shell's file | `internal/directive` |
 | Init generation and function naming | `internal/initgen` |
 | Shell rendering and quoting | `internal/dialect` |
 | `run`, `query` and `pick` commands | `internal/cli` |
+| The `export`, `import` and `inspect` commands | `internal/portable` |
+| The bundle file: format, encryption and its limits | `internal/bundle` |
+| The `doctor` command | `internal/doctor` |
 
 ## The core side
 
@@ -32,7 +35,7 @@ Finding an add-on does not enable it; the config does. `internal/initgen` loads 
 
 The [manifest](../site/en/glossary.html#manifest) is the JSON an add-on prints to describe itself: its name, protocol version and commands. The manifest handshake is the first call the core makes: it runs the add-on with `__manifest` and reads that JSON back.
 
-`__manifest`, `__init` and `__query` all go through one runner, `runHardenedIn`. It gives the add-on its own process group, which gets SIGKILL when the deadline (`core.addon_timeout`) passes. The add-on also gets a closed stdin or the request, a discarded stderr, and a stdout writer that cancels the call at the size cap. Do not add a second way to start an add-on for protocol calls.
+`__manifest`, `__init`, `__query`, `__export` and `__doctor` all go through one runner, `runHardenedIn`. It gives the add-on its own process group, which gets SIGKILL when the deadline (`core.addon_timeout`) passes. The add-on also gets a closed stdin or the request, a discarded stderr, and a stdout writer that cancels the call at the size cap. Do not add a second way to start an add-on for protocol calls.
 
 `ParseManifest` is strict where a mistake would be dangerous and lenient elsewhere:
 
@@ -41,7 +44,11 @@ The [manifest](../site/en/glossary.html#manifest) is the JSON an add-on prints t
 - Each `provides` entry must start with the add-on's own name.
 - Unknown fields are ignored.
 
-Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode and protocol version. A cache hit is parsed again under the running core's rules.
+The optional `lifecycle` field lists the [lifecycle verbs](../site/en/glossary.html#lifecycle-verbs) the add-on answers: `export`, `import` and `doctor`. `HasLifecycle` is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.
+
+Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and `cache`. A cache hit is parsed again under the running core's rules.
+
+The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field.
 
 ## Directive validation and rendering
 
@@ -69,11 +76,82 @@ These are the hidden commands that generated functions and add-ons call.
 - `query` passes a capability question from one add-on to the add-on that answers it. It routes by the part before the first dot, and the provider must be enabled and list the capability. It sets `MW_QUERY_DEPTH=1` on the provider call, so queries cannot chain.
 - `pick` draws the [picker](../site/en/glossary.html#picker), the interactive list for choosing one candidate, on `/dev/tty` only. It sanitizes every string it draws.
 
+## Lifecycle verbs
+
+Three more verbs let an add-on move with the workspace and report its health. [Add-on authoring](../site/en/authoring.html#moving-and-checking-your-add-ons-state) explains them for the people who write add-ons. This section is for you when you change the core side. The verbs are optional: an add-on opts in through the `lifecycle` manifest field.
+
+### Who runs what
+
+Each verb has one caller and one runner. Use this table to find the code. The limits are in [Limits that compose](#limits-that-compose).
+
+| Verb | Called by | Runner | Request and answer | Timeout |
+| --- | --- | --- | --- | --- |
+| `__export` | `export`, for each enabled add-on that lists `export` | `runHardenedIn` | `ExportRequest` JSON on stdin, one `ExportResult` JSON value on stdout, stderr discarded | 30 seconds (`addon.ExportTimeout`), whatever `core.addon_timeout` says |
+| `__import` | `import` and `import --resume` | `runPassthrough` in `internal/cli`, with its own process group | `ImportRequest` JSON on descriptor 3, `ImportResult` JSON on descriptor 4, the user's terminal on 0, 1 and 2 | none |
+| `__doctor` | `doctor`, for each enabled add-on that lists `doctor` | `runHardenedIn` | no request, one `DoctorResult` JSON value on stdout, stderr discarded | `core.addon_timeout` |
+
+`__export` has its own constant because it reads a whole add-on's state, which is a different job from a handshake that runs at every shell start. An add-on that does not list a verb is skipped for it. Export says so on stderr, doctor shows a line saying the add-on has no checks, and import keeps that add-on's data for later.
+
+A failing `__export` fails the whole export, because a bundle with a hole in it would look complete. The core checks every answer and names the rule that failed. It never repeats text the add-on sent.
+
+### The import call
+
+`__import` is the second pass-through call after `run`, because the add-on talks to the user: it asks about repos to clone and prints a report. So it has no timeout. `addon.PrepareImport` builds the command, and `runPassthrough` runs it with `ownGroup` set.
+
+- The request and the result travel on two extra descriptors, 3 and 4, named by `MW_REQUEST_FD` and `MW_RESULT_FD`. Stdin, stdout and stderr stay the user's terminal.
+- The add-on leads a process group of its own. On a terminal, that group becomes the foreground group, and the suspend key is switched off for the call, so Ctrl-Z cannot stop it.
+- Signals sent to the core are passed on to that group. After the add-on returns, for any reason, the core sends SIGKILL to the whole group, so nothing it started, such as git, outlives the call. Then the core takes the terminal back and restores its settings.
+- After the add-on returns, the core waits at most 200 ms for descriptor 4 to end. A background process that still holds it cannot keep the import open.
+- An empty result, an oversize one, or one that is not a single JSON value is an error. The core keeps reading past the cap and throws the excess away, so an add-on blocked on a full pipe cannot hang the terminal.
+- The SDK marks both descriptors close-on-exec, so git or an editor that the add-on starts never inherits them.
+
+A handler can return `addonsdk.ExitCode` as its error. The SDK then writes the result first and exits with that code, for example 130 after a cancel.
+
+### Variables and the coreNames rule
+
+Three variables belong to the lifecycle contract. All three are in `coreNames` in `internal/directive`, so no directive can set or unset them.
+
+| Variable | Meaning |
+| --- | --- |
+| `MW_REQUEST_FD` | The descriptor number of the import request. The core always sets it to 3, on `__import` only. |
+| `MW_RESULT_FD` | The descriptor number of the import result. The core always sets it to 4, on `__import` only. |
+| `MW_BUNDLE_PASSWORD` | A bundle password the user may pass to the core. The core reads it once and removes it from its environment. It is never passed to an add-on or to git. |
+
+A lifecycle call does not get the user's whole environment. `addon.LifecycleEnv` builds an explicit list: the contract variables, the names in `addon.PassthroughEnv`, a few terminal and ssh names, and `GIT_ALLOW_PROTOCOL`. So no other secret in the user's shell reaches an add-on.
+
+The two descriptor variables are not in `addon.ContractEnv`, because only the import call carries them. `PrepareImport` adds them.
+
+### Limits that compose
+
+Every value below is a constant in `pkg/protocol/lifecycle.go` or `internal/bundle/bundle.go`. Read the constants, not this table, when you need to be sure.
+
+| Call | What is capped | Limit |
+| --- | --- | --- |
+| `__export` | the answer on stdout | 32 MiB |
+| `__export` | files in one answer | 64 |
+| `__export` | one file | 8 MiB |
+| `__export` | all file data in one answer | 16 MiB |
+| `__export` | the view | 10000 rows and 16 columns |
+| `__import` | the request | 40 MiB |
+| `__import` | the result | 1 MiB |
+| `__doctor` | the answer on stdout | 64 KiB |
+| `__doctor` | checks in one answer | 200 |
+| `__doctor` | one message or fix | 500 characters |
+| bundle | entries | 256 |
+| bundle | one data file | 8 MiB |
+| bundle | one program | 128 MiB |
+| bundle | everything together | 512 MiB |
+
+The caps are meant to fit together, and `TestLimitsCompose` pins that. File data travels as base64, so 16 MiB of it takes a little over 21 MiB. Add 1 MiB for everything else and the answer still fits the 32 MiB answer cap and the 40 MiB import request cap. So the files of any `__export` answer the core accepts can be handed to `__import` unchanged.
+
+The bundle follows the same rule. Its data-file cap is `protocol.ExportMaxFileBytes` itself, and `Write` and `Read` share every constant. So export never writes a bundle that `inspect` or `import` would refuse. When you change one limit, check the ones around it.
+
 ## Compatibility policy
 
 Add-ons are built separately from the core, so a change here can break add-ons that are already installed. The protocol version is `protocol.Version` (1), and `protocol.Supported` lists the versions the core accepts. Within protocol 1:
 
 - **Compatible, no version change:** new optional manifest fields, which older cores ignore, and new capabilities. Also new optional fields in the pick request, and answer types that gain fields (consumers ignore unknown ones).
+- **Lifecycle verbs** came in without a version change. An older core ignores the `lifecycle` field and never sends the verbs. An add-on without the field is skipped for them. The `cache` number in the manifest cache key makes a newer core ask such an add-on again.
 - **Needs a new version:** removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.
 - **Reserved fields** (`wraps`, `init.inputs`) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests.
 - A new version changes `protocol.Version` and `Supported`. The manifest cache key includes the protocol, so cached manifests are never trusted across versions.
@@ -98,4 +176,5 @@ The SDK in `pkg/addonsdk` is what add-on authors import, so keep it small and st
 - To add a verb, add the constant to `pkg/protocol` and dispatch it in `addonsdk.mainArgs`, which exits 2 when there is no handler. Then add the core call site with the runner's limits and exercise it in `cmd/my-workspace-example`.
 - With a new verb, also add conformance tests in `test/shelltest`, and update the authoring page and this page.
 - Keep the example add-on honest. A test in `cmd/my-workspace-example` pins its imports to the public packages (plus `internal/yamlio`), so a protocol gap cannot hide behind a private helper.
-- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries.
+- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call are the exception, because only that call carries them.
+- A new lifecycle limit goes into the limits table above and into `TestLimitsCompose`.

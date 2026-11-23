@@ -63,6 +63,7 @@
 <li><a href="#output-exit-codes-and-timeouts">출력, 종료 코드, 시간 제한</a></li>
 <li><a href="#capability-queries">기능 질의</a></li>
 <li><a href="#pickers">피커</a></li>
+<li><a href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a></li>
 <li><a href="#the-go-sdk">Go SDK</a></li>
 <li><a href="#details">자세한 내용</a></li>
 </ul>
@@ -172,6 +173,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </table>
 </div>
 <p>그중 <code>__manifest</code>, <code>__init</code>, <code>__query</code> 세 가지는 짧은 호출이에요. 모두 <code>core.addon_timeout</code>(기본 2초) 안에 답해야 해요. <code>run</code>은 사용자와 주고받는 호출이라서 터미널을 애드온이 쓰고, Ctrl-C도 애드온에 전달되며, 시간 제한이 없어요. 짧은 호출을 어떻게 격리하는지는 <a href="#how-the-short-calls-run">자세한 내용</a>에 있어요.</p>
+<p>동사 세 가지는 선택 사항이에요. <code>__export</code>, <code>__import</code>, <code>__doctor</code>예요. 애드온이 워크스페이스와 함께 옮겨 가고 자기 상태를 점검해 알리게 해 줘요. 자세한 설명은 <a href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a>에 있어요.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">매니페스트</a></h3>
 <p>코어는 매니페스트를 보고 애드온의 이름과 명령을 알아내요. 그래서 모든 애드온에 꼭 있어야 해요. 코어가 <code>__manifest</code>로 실행하면 프로그램이 매니페스트를 JSON으로 출력해요. 아래는 repo 애드온의 매니페스트예요.</p>
 <pre><code class="language-json">{
@@ -217,6 +219,10 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <tr>
 <td><code>provides</code></td>
 <td>애드온이 답하는 기능 목록. 각 항목은 애드온 이름을 앞에 붙인 <code>NAME.capability</code> 형태</td>
+</tr>
+<tr>
+<td><code>lifecycle</code></td>
+<td>선택. 애드온이 답하는 생명주기 동사로, <code>export</code>, <code>import</code>, <code>doctor</code> 중 원하는 것을 적음. 없으면 코어는 이 동사를 보내지 않음. <a href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a>를 보세요</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>
@@ -273,6 +279,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </table>
 </div>
 <p><code>run</code>을 호출할 때는 명령 id인 <code>MW_COMMAND_ID</code>와, 디렉티브를 덧붙일 파일인 <code>MW_DIRECTIVES</code>가 더해져요. 사용자의 환경 변수도 전부 그대로 넘겨요. 짧은 호출은 훨씬 적은 변수만 받는데, 목록은 <a href="#the-environment-of-short-calls">자세한 내용</a>에 있어요.</p>
+<p><code>__import</code> 호출에는 <code>MW_REQUEST_FD</code>와 <code>MW_RESULT_FD</code>도 있어요. 요청과 결과를 주고받는 파일 디스크립터의 번호예요.</p>
 <h2 id="directives"><a class="anchor" href="#directives">디렉티브</a></h2>
 <p>애드온이 사용자의 셸을 바꿀 수 있는 방법은 디렉티브뿐이에요. 디렉티브 하나는 디렉터리 이동 요청 같은 JSON 객체 하나예요. <code>run</code>에서는 <code>MW_DIRECTIVES</code>가 가리키는 파일에 한 줄에 하나씩 덧붙이세요. 빈 줄은 무시하고, 모르는 필드는 오류로 처리해요.</p>
 <div class="table-wrap">
@@ -420,6 +427,124 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </div>
 <p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려져요. 그래서 애드온의 stdout이 캡처되고 있어도 동작해요. 한 번에 최대 10줄이 보여요. 키는 정해져 있어요. 글자를 치면 필터링하고, Up/Ctrl-P와 Down/Ctrl-N으로 움직이고, Enter나 Ctrl-J로 고르고, Esc나 Ctrl-C로 취소해요.</p>
 <p>Ctrl-Z는 무시해요. 일시 중지된 피커는 기다리고 있는 함수에 선택을 넘겨줄 수 없기 때문이에요. 종료 코드는 0 선택, <strong>75</strong> 터미널 없음, <strong>130</strong> 취소이고, 잘못된 요청이나 빈 목록이면 1이에요. 터미널이 없을 때는 맞는 항목을 stderr에 평범한 열로 나열해요.</p>
+<h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a></h2>
+<p>사용자는 새 컴퓨터로 옮겨 가고, 애드온의 데이터도 함께 따라가야 해요. 코어의 <code>export</code>와 <code>import</code> 명령은 워크스페이스 전체를 암호화된 <a href="glossary.html#bundle">번들(bundle)</a> 하나에 담아 옮겨요. 선택 사항인 <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a> 세 가지로 애드온도 여기에 참여할 수 있어요. <code>__export</code>, <code>__import</code>, <code>__doctor</code>예요.</p>
+<p>세 동사를 관통하는 규칙이 하나 있어요. 데이터 형식은 애드온이 소유해요. 코어는 파일 안을 절대 읽지 않아요. 바이트를 그대로 보관하고, 크기만 검사하고, 새 컴퓨터에서 그대로 돌려줘요.</p>
+<p>이 동사들은 선택 사항이에요. 동사가 없는 애드온도 그대로 동작하고, 코어는 이 작업에서만 그 애드온을 건너뛰어요. 전체 표는 <a href="dev-addon-protocol.html#lifecycle-verbs">애드온 프로토콜과 SDK</a>에 있어요.</p>
+<h3 id="opt-in-with-the-manifest"><a class="anchor" href="#opt-in-with-the-manifest">매니페스트로 참여 선언하기</a></h3>
+<p>매니페스트에 <code>lifecycle</code> 목록을 넣고 답할 동사를 적어요. 이 목록이 없는 애드온에는 동사를 보내지 않아요. 예전 코어는 이 필드를 무시해요. 그래서 추가해도 안전해요.</p>
+<pre><code class="language-json">{
+  "protocol": 1,
+  "name": "hello",
+  "version": "0.1.0",
+  "commands": [{"id": "go", "default_name": "hi"}],
+  "lifecycle": ["export", "import", "doctor"]
+}</code></pre>
+<p>Go SDK에서는 매니페스트에 <code>Lifecycle</code>을 넣고, <code>Handlers</code>에 동사마다 함수를 하나씩 넘겨요. 요청을 읽고, 함수를 부르고, 응답을 쓰는 일은 SDK가 해 줘요.</p>
+<pre><code class="language-go">os.Exit(addonsdk.MainFull(protocol.Manifest{
+	Protocol:  protocol.Version,
+	Name:      "hello",
+	Version:   "0.1.0",
+	Commands:  []protocol.Command{{ID: "go", DefaultName: "hi"}},
+	Lifecycle: []string{protocol.LifecycleExport, protocol.LifecycleImport, protocol.LifecycleDoctor},
+}, addonsdk.Handlers{Run: run, Export: export, Import: importState, Doctor: doctor}))</code></pre>
+<p>함수의 모양은 아래와 같아요. 함수가 오류를 돌려주면 stderr에 출력되고 호출은 종료 코드 1로 끝나요.</p>
+<pre><code class="language-go">func export(ctx addonsdk.Context, req protocol.ExportRequest) (protocol.ExportResult, error)
+func importState(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportResult, error)
+func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
+<h3 id="export-hand-over-your-data"><a class="anchor" href="#export-hand-over-your-data">__export: 데이터 내놓기</a></h3>
+<p>코어는 <code>export</code>를 나열한 켜진 애드온마다 <code>my-workspace-NAME __export</code>를 실행해요. stdin으로 JSON 요청을 하나 보내요. 요청에는 사용자의 홈 디렉터리가 들어 있어서, 경로를 이식 가능한 형태로 적을 수 있어요. 애드온은 stdout에 JSON 값 하나로 답해요.</p>
+<pre><code>{"schema": 1, "home": "/home/alice"}</code></pre>
+<pre><code>{"schema": 1,
+ "payload_schema": 1,
+ "summary": "1 note",
+ "files": [{"path": "notes.yaml", "mode": 384, "data": "c2NoZW1hOiAxCnJlbW90ZTogaHR0cHM6Ly9hbGljZTpmYWtlLXBhc3N3b3JkQGV4YW1wbGUuY29tL25vdGVzLmdpdAo="}],
+ "secrets": [{"file": "notes.yaml", "where": "line 2", "kind": "url-credential", "subject": "work-notes"}],
+ "view": {"header": ["note", "remote"], "rows": [["work-notes", "https://alice:***@example.com/notes.git"]]}}</code></pre>
+<p>필드의 의미는 이래요.</p>
+<ul>
+<li><code>payload_schema</code>는 데이터 형식에 붙이는 애드온 자신의 버전 번호예요. 코어가 가져오기 때 이 번호를 돌려주니까, 더 새로운 애드온이 어떤 형식을 읽는지 알아볼 수 있어요.</li>
+<li><code>summary</code>는 코어가 사용자에게 보여 주는 짧은 한 줄이에요.</li>
+<li><code>files</code>에 데이터를 담아요. 파일마다 슬래시로 쓴 상대 경로 <code>path</code>, 권한 <code>mode</code>, base64로 인코딩한 <code>data</code>가 있어요. Go SDK는 base64 인코딩을 대신 해 줘요.</li>
+<li><code>work_root</code>는 선택이에요. <a href="glossary.html#work-root">작업 루트(work root)</a>를 기준으로 경로를 적었다면 넣으세요.</li>
+<li><code>warnings</code>도 선택이에요. 코어가 줄마다 애드온 이름을 앞에 붙여 stderr에 출력해요.</li>
+</ul>
+<p><code>secrets</code>와 <code>view</code> 두 필드는 좀 더 신경 써야 해요. 다음 두 문단에서 설명할게요.</p>
+<p>비밀 참조(secret reference)는 비밀이 어디 있는지만 알려 주고, 비밀 자체는 담지 않아요. 같은 응답에 든 <code>file</code>, <code>line 2</code> 같은 위치, <code>kind</code>, <code>subject</code>를 적어요. <code>line N</code>은 보낸 그대로의 파일에서 센 줄 번호예요. 보내기 전에 파일을 다시 썼다면, 디스크에 있는 원본이 아니라 다시 쓴 바이트에서 세세요. 코어도 모든 파일을 직접 검사해서, 아무도 알리지 않은 비밀도 보고해요.</p>
+<p><code>view</code>는 <code>my-workspace inspect</code>가 보여 주는 작은 표예요. 사용자가 번들을 열지 않고도 내용을 볼 수 있게 해 줘요. 비밀 값은 summary, view, warnings에 넣지 마세요. 코어는 알아본 비밀을 가려 주지만, 모든 비밀을 알아보지는 못해요. 값은 암호화된 번들 안으로 오가는 파일에만 두세요.</p>
+<h3 id="paths-that-survive-the-move"><a class="anchor" href="#paths-that-survive-the-move">옮긴 뒤에도 쓸 수 있는 경로</a></h3>
+<p>절대 경로는 컴퓨터마다 달라서, 이식 가능한 형태로 적어야 해요. <code>addonsdk.PortablePaths</code>가 이 일을 해 줘요. 요청에 든 홈 디렉터리와 쓰고 있는 작업 루트를 넘기세요. <code>Encode(path)</code>는 이식 가능한 표기를 돌려주고, 그 경로가 두 루트 밖에 있었는지도 알려 줘요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>예전 컴퓨터의 경로</th>
+<th>이식 가능한 형태</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/home/alice/work/prod</code></td>
+<td><code>{work_root}/prod</code></td>
+</tr>
+<tr>
+<td><code>/home/alice/notes</code></td>
+<td><code>~/notes</code></td>
+</tr>
+<tr>
+<td><code>/srv/shared/prod</code></td>
+<td>그대로예요. <code>Encode</code>가 루트 밖이라고 알려 주므로 사용자에게 경고할 수 있어요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>가져올 때는 <code>Decode(portable)</code>가 새 컴퓨터의 루트에 맞춰 그 표기를 풀어 줘요. 자리를 정할 수 없는 경로는 <code>ok</code>를 false로 돌려줘요. 상대 경로, 모르는 토큰, <code>..</code>로 루트 밖으로 나가는 경로가 그래요. 그런 경로는 건너뛰고 이유를 알려 주세요. 짐작해서 처리하지 마세요.</p>
+<h3 id="import-take-data-in"><a class="anchor" href="#import-take-data-in">__import: 데이터 받아들이기</a></h3>
+<p>새 컴퓨터에서 <code>my-workspace import FILE</code>은 번들을 열고, <code>import</code>를 나열한 애드온마다 <code>my-workspace-NAME __import</code>를 실행해요. 이 동사는 사용자와 대화하기 때문에 다른 동사와 방식이 달라요.</p>
+<p>애드온은 stdin, stdout, stderr로 사용자의 터미널을 받아요. 요청과 결과는 추가 파일 디스크립터 두 개, 3번과 4번으로 오가요. 번호는 <code>MW_REQUEST_FD</code>와 <code>MW_RESULT_FD</code>에 들어 있고, SDK가 대신 읽어 줘요. 요청은 이렇게 생겼어요.</p>
+<pre><code>{"schema": 1,
+ "payload_schema": 1,
+ "source": {"home": "/home/alice", "user": "alice", "host": "old-laptop"},
+ "target": {"home": "/home/bob", "user": "bob", "host": "new-desktop"},
+ "dry_run": false,
+ "yes": false,
+ "no_clone": false,
+ "interactive": true,
+ "backup_dir": "/home/bob/.local/state/my-workspace/backups/20261122T090000Z/hello",
+ "files": [{"path": "notes.yaml", "mode": 384, "data": "c2NoZW1hOiAxCnJlbW90ZTogaHR0cHM6Ly9hbGljZTpmYWtlLXBhc3N3b3JkQGV4YW1wbGUuY29tL25vdGVzLmdpdAo="}]}</code></pre>
+<p>플래그는 어떻게 행동할지 알려 줘요.</p>
+<ul>
+<li><code>dry_run</code>은 아무것도 바꾸지 말라는 뜻이에요. 바꿀 내용을 보고하고, 먼저 복사할 파일은 <code>backed_up</code>에 적으세요.</li>
+<li><code>yes</code>는 사용자가 질문을 원하지 않는다는 뜻이에요. 기본 답을 고르세요.</li>
+<li><code>no_clone</code>은 네트워크에서 아무것도 가져오지 말라는 뜻이에요.</li>
+<li><code>interactive</code>는 코어에 터미널이 있어서 물어봐도 된다는 뜻이에요. false이면 답을 기다리지 마세요.</li>
+<li><code>work_root_override</code>는 사용자가 이번 가져오기에 쓸 작업 루트를 골랐을 때 나타나요. 애드온의 설정 대신 이 값을 쓰세요.</li>
+<li><code>backup_dir</code>는 애드온용 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>예요. 파일을 바꾸기 전에 <code>addonsdk.BackupFile(backupDir, src, rel)</code>로 거기에 복사하세요. <code>backup_dir</code>가 비어 있으면 어떤 파일도 바꾸면 안 돼요.</li>
+</ul>
+<p>애드온은 4번 디스크립터에 JSON 값 하나로 답해요. 반환 값을 SDK가 대신 써 줘요. <code>changes</code>의 항목마다 <code>action</code>, <code>kind</code>, <code>subject</code>와 선택 항목인 <code>note</code>가 있어요. action은 <code>add</code>, <code>same</code>, <code>keep</code>, <code>clone</code>, <code>skip</code>, <code>fail</code> 중 하나예요. 코어가 이 줄들을 사용자에게 출력해요.</p>
+<pre><code>{"schema": 1,
+ "changes": [
+   {"action": "add", "kind": "note", "subject": "work-notes"},
+   {"action": "keep", "kind": "note", "subject": "call-bob", "note": "kept your note; differs in text"}
+ ],
+ "backed_up": ["notes.yaml"]}</code></pre>
+<p>몇 가지 습관을 들이면 가져오기를 두 번 실행해도 안전해요.</p>
+<ul>
+<li>사용자가 이미 가진 것은 그대로 두고, 무엇이 다른지 알려 주세요. repo 애드온이 이렇게 해요. 이미 있는 항목이 번들의 항목보다 우선해요.</li>
+<li>두 번째 실행에서는 <code>same</code>을 보고하고 아무것도 바꾸지 마세요.</li>
+<li>백그라운드에서 작업을 돌려 두지 마세요. 코어는 애드온에 자기만의 프로세스 그룹을 주고, 애드온이 돌아오면 그 그룹에 남은 프로세스를 모두 끝내요. git도 예외가 아니에요.</li>
+<li>시간 제한은 없다고 생각하세요. Ctrl-C는 애드온에 전달되고, 호출하는 동안 Ctrl-Z는 무시돼요.</li>
+<li>사용자가 취소하면 오류로 <code>addonsdk.ExitCode(130)</code>을 돌려주세요. SDK가 결과를 먼저 쓰고 130으로 끝내요.</li>
+</ul>
+<p>애드온이 설치돼 있지 않거나 켜져 있지 않거나 <code>import</code>가 없어도, 코어는 그 데이터를 잃지 않아요. 암호화된 <a href="glossary.html#pending-add-on-data">보류 중인 애드온 데이터(pending add-on data)</a>로 보관하고, 나중에 <code>my-workspace import --resume</code>이 적용해요.</p>
+<h3 id="doctor-report-your-own-health"><a class="anchor" href="#doctor-report-your-own-health">__doctor: 스스로 건강 보고하기</a></h3>
+<p>사용자가 <code>my-workspace doctor</code>를 실행하면, 코어는 <code>doctor</code>를 나열한 켜진 애드온마다 <code>my-workspace-NAME __doctor</code>를 실행해요. 요청은 없어요. 애드온은 stdout에 JSON 값 하나로 답하고, 점검 결과는 애드온 이름 아래에 보여 줘요.</p>
+<pre><code>{"checks": [
+  {"status": "warn", "message": "notes.yaml line 4: unknown key, ignored", "fix": "edit ~/.config/my-workspace/notes.yaml"},
+  {"status": "ok", "message": "1 note, all files present"}
+]}</code></pre>
+<p><code>status</code>는 <code>ok</code>, <code>warn</code>, <code>error</code> 중 하나예요. 경고나 오류에는 <code>fix</code>를 넣으세요. 문제를 해결하는 명령이나 수정 방법이에요. 없으면 사용자는 <code>run my-workspace addons to check add-on NAME</code>이라는 덜 도움이 되는 안내를 봐요.</p>
+<p>doctor 점검은 살펴보기만 해요. 무엇도 바꾸거나 클론하거나 지우면 안 돼요. 애드온에 <code>doctor</code>가 없으면 사용자는 점검이 없다는 줄을 봐요. 호출이 실패하거나 시간이 초과되면 이유와 함께 <code>__doctor failed</code>가 보여요.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">Go SDK</a></h2>
 <p>SDK가 동사, 환경 변수, 디렉티브 파일을 대신 처리해 주니 애드온 코드는 실제 일에만 집중하면 돼요. 가장 자주 쓰는 것들이에요.</p>
 <div class="table-wrap">
@@ -442,6 +567,18 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <tr>
 <td><code>addonsdk.MainFull(manifest, Handlers{Run, Init, Query})</code></td>
 <td><code>provides</code>에 적은 기능의 <code>__query CAPABILITY</code>에도 응답</td>
+</tr>
+<tr>
+<td><code>addonsdk.Handlers{Export, Import, Doctor}</code></td>
+<td>생명주기 동사에 응답. 매니페스트의 <code>Lifecycle</code>에도 같은 동사를 적어야 하고, 그렇지 않으면 코어가 호출하지 않음</td>
+</tr>
+<tr>
+<td><code>addonsdk.PortablePaths</code>, <code>addonsdk.BackupFile</code></td>
+<td>옮긴 뒤에도 쓸 수 있는 형태로 경로를 적고, 파일을 바꾸기 전에 따로 복사해 둠</td>
+</tr>
+<tr>
+<td><code>addonsdk.ExitCode</code></td>
+<td>가져오기 핸들러의 오류로 돌려주면 결과를 쓴 뒤 애드온 고유의 종료 코드로 끝남</td>
 </tr>
 <tr>
 <td><code>addonsdk.FromEnv()</code></td>
@@ -497,6 +634,24 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </ul>
 <h3 id="the-manifest-cache"><a class="anchor" href="#the-manifest-cache">매니페스트 캐시</a></h3>
 <p>매번 똑같이 되풀이될 매니페스트 실패는 실행 파일의 크기, 수정 시각, inode를 기준으로 캐시에 남겨요. 그래서 거부된 애드온은 파일이 바뀔 때까지 다시 실행되지 않아요. 그동안 사용자가 보는 경고 끝에는 <code>(cached)</code>가 붙어요.</p>
+<h3 id="lifecycle-limits-and-failures"><a class="anchor" href="#lifecycle-limits-and-failures">생명주기 호출의 한도와 실패</a></h3>
+<p>코어는 생명주기 응답을 모두 검사해요. 규칙을 어기면 호출이 실패하고, 메시지에는 어긴 규칙과 (파일이면) 그 파일의 번호가 나와요. 애드온이 보낸 글은 그대로 되풀이하지 않아요.</p>
+<ul>
+<li><code>__export</code>: 응답은 최대 32 MiB이고 파일은 최대 64개예요. 파일 하나는 최대 8 MiB이고, 응답 하나의 파일 데이터를 모두 합쳐 최대 16 MiB예요. <code>path</code>에는 글자, 숫자, <code>.</code>, <code>_</code>, <code>-</code>, 슬래시를 쓸 수 있고, <code>.</code>이나 <code>..</code> 부분이 없어야 하며, 한 번만 나와야 해요. view는 최대 10000행, 16열이에요. 애드온이 읽는 요청은 최대 64 KiB예요.</li>
+<li><code>__import</code>: 요청은 최대 40 MiB이고 결과는 최대 1 MiB예요. 비어 있거나, 너무 크거나, JSON 값 하나가 아닌 결과는 오류예요.</li>
+<li><code>__doctor</code>: 응답은 최대 64 KiB이고 점검은 최대 200개예요. 메시지나 해결 방법은 500자에서 잘라요. 모르는 status는 <code>error</code>로 봐요.</li>
+</ul>
+<p>시간 제한은 동사마다 달라요. <code>__export</code>는 <code>core.addon_timeout</code>과 상관없이 30초를 받아요. 애드온의 상태 전체를 읽는 일이기 때문이에요. <code>__doctor</code>는 <code>core.addon_timeout</code>을 따라요. <code>__import</code>는 제한이 없어요.</p>
+<p>한도는 서로 맞물려요. <code>__export</code> 응답 하나가 담을 수 있는 내용은 그것으로 만든 <code>__import</code> 요청에도 들어가고, 코어는 다시 읽지 못할 번들을 쓰지 않아요. 전체 표는 <a href="dev-addon-protocol.html#limits-that-compose">애드온 프로토콜과 SDK</a>에 있어요.</p>
+<p><code>__export</code>가 실패하면 export 전체가 멈춰요. 구멍 난 번들도 완전해 보일 수 있기 때문이에요. 데이터를 읽지 못할 때는 <code>__export</code>가 분명하게 실패하도록 만드세요.</p>
+<h3 id="the-environment-of-lifecycle-calls"><a class="anchor" href="#the-environment-of-lifecycle-calls">생명주기 호출의 환경 변수</a></h3>
+<p>세 호출은 사용자의 환경 전체가 아니라 명시한 환경만 받아요. 프로토콜 변수, <a href="#the-environment-of-short-calls">짧은 호출의 환경 변수</a>에 나온 표준 변수, 그리고 몇 가지가 더 들어 있어요.</p>
+<ul>
+<li>터미널 이름 <code>TERM</code>, <code>COLORTERM</code>, <code>NO_COLOR</code></li>
+<li>git 클론이 사용자의 원격에 닿도록 하는 ssh 이름 <code>SSH_AUTH_SOCK</code>, <code>GIT_SSH_COMMAND</code>, <code>GIT_SSH</code></li>
+<li><code>GIT_ALLOW_PROTOCOL</code>. git이 쓸 수 있는 전송 방식을 <code>file</code>, <code>git</code>, <code>http</code>, <code>https</code>, <code>ssh</code>로 제한해요.</li>
+</ul>
+<p>그 밖에는 아무것도 애드온에 닿지 않아요. 번들 비밀번호도 마찬가지예요. 코어는 비밀번호를 <code>MW_BUNDLE_PASSWORD</code>에서 한 번 읽고 자기 환경에서 지워요. import 호출에는 <code>MW_REQUEST_FD</code>와 <code>MW_RESULT_FD</code>도 있어요.</p>
 </main>
 <footer class="site-footer">
 <p>Linux 셸 도우미 my-workspace의 문서예요. 모든 페이지는 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>

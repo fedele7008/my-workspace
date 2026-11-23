@@ -63,6 +63,7 @@
 <li><a href="#output-exit-codes-and-timeouts">Output, exit codes and timeouts</a></li>
 <li><a href="#capability-queries">Capability queries</a></li>
 <li><a href="#pickers">Pickers</a></li>
+<li><a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></li>
 <li><a href="#the-go-sdk">The Go SDK</a></li>
 <li><a href="#details">Details</a></li>
 </ul>
@@ -172,6 +173,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </table>
 </div>
 <p>Three verbs are short calls: <code>__manifest</code>, <code>__init</code> and <code>__query</code>. Each must answer within <code>core.addon_timeout</code>, 2 seconds by default. The verb <code>run</code> is the interactive one: your add-on owns the terminal, Ctrl-C reaches it, and there is no time limit. How the short calls are isolated is in <a href="#how-the-short-calls-run">Details</a>.</p>
+<p>Three more verbs are optional: <code>__export</code>, <code>__import</code> and <code>__doctor</code>. They let your add-on move with the workspace and report its health. <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a> explains them.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">The manifest</a></h3>
 <p>The manifest is how the core learns your add-on's name and commands, so every add-on needs one. Your program prints it as JSON when the core runs <code>__manifest</code>. Here is the repo add-on's manifest:</p>
 <pre><code class="language-json">{
@@ -217,6 +219,10 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <tr>
 <td><code>provides</code></td>
 <td>Capabilities the add-on answers. Each is spelled <code>NAME.capability</code>, with the add-on's own name first.</td>
+</tr>
+<tr>
+<td><code>lifecycle</code></td>
+<td>Optional. The lifecycle verbs the add-on answers: any of <code>export</code>, <code>import</code> and <code>doctor</code>. Without it, the core never sends them. See <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a>.</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>
@@ -273,6 +279,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </table>
 </div>
 <p>For <code>run</code>, the core adds <code>MW_COMMAND_ID</code>, the command id, and <code>MW_DIRECTIVES</code>, the file to append directives to. It also passes on the user's whole environment. The short calls get a much smaller environment, listed in <a href="#the-environment-of-short-calls">Details</a>.</p>
+<p>An <code>__import</code> call also carries <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>, the numbers of the file descriptors for its request and result.</p>
 <h2 id="directives"><a class="anchor" href="#directives">Directives</a></h2>
 <p>Directives are the only way your add-on can change the user's shell. Each one is a JSON object, such as a request to change directory. In <code>run</code>, append them one per line to the file named by <code>MW_DIRECTIVES</code>. Blank lines are ignored, and unknown fields are an error.</p>
 <div class="table-wrap">
@@ -420,6 +427,124 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </div>
 <p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P and Down/Ctrl-N move, Enter or Ctrl-J chooses, and Esc or Ctrl-C cancels.</p>
 <p>Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the function waiting for it. The exit codes are 0 chosen, <strong>75</strong> no terminal, <strong>130</strong> cancelled, and 1 for an invalid request or an empty list. With no terminal, the matching items are listed as plain columns on stderr.</p>
+<h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></h2>
+<p>Users move to new machines, and your add-on's data should come along. The core's <code>export</code> and <code>import</code> commands carry a whole workspace in one encrypted <a href="glossary.html#bundle">bundle</a>. Three optional <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> let your add-on take part: <code>__export</code>, <code>__import</code> and <code>__doctor</code>.</p>
+<p>One rule shapes all three: your add-on owns its data format. The core never reads inside your files. It stores your bytes, checks their sizes, and hands them back to you on the new machine.</p>
+<p>The verbs are opt-in. An add-on without them keeps working, and the core simply skips it for these jobs. The full tables are in <a href="dev-addon-protocol.html#lifecycle-verbs">Add-on protocol and SDK</a>.</p>
+<h3 id="opt-in-with-the-manifest"><a class="anchor" href="#opt-in-with-the-manifest">Opt in with the manifest</a></h3>
+<p>Add a <code>lifecycle</code> list to your manifest with the verbs you answer. An add-on that leaves it out is never sent them. Older cores ignore the field, so adding it is safe.</p>
+<pre><code class="language-json">{
+  "protocol": 1,
+  "name": "hello",
+  "version": "0.1.0",
+  "commands": [{"id": "go", "default_name": "hi"}],
+  "lifecycle": ["export", "import", "doctor"]
+}</code></pre>
+<p>With the Go SDK, set <code>Lifecycle</code> in the manifest and give <code>Handlers</code> one function per verb. The SDK reads the request, calls your function and writes the answer for you:</p>
+<pre><code class="language-go">os.Exit(addonsdk.MainFull(protocol.Manifest{
+	Protocol:  protocol.Version,
+	Name:      "hello",
+	Version:   "0.1.0",
+	Commands:  []protocol.Command{{ID: "go", DefaultName: "hi"}},
+	Lifecycle: []string{protocol.LifecycleExport, protocol.LifecycleImport, protocol.LifecycleDoctor},
+}, addonsdk.Handlers{Run: run, Export: export, Import: importState, Doctor: doctor}))</code></pre>
+<p>The functions have these shapes. A returned error goes to stderr and ends the call with exit code 1.</p>
+<pre><code class="language-go">func export(ctx addonsdk.Context, req protocol.ExportRequest) (protocol.ExportResult, error)
+func importState(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportResult, error)
+func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
+<h3 id="export-hand-over-your-data"><a class="anchor" href="#export-hand-over-your-data">__export: hand over your data</a></h3>
+<p>The core runs <code>my-workspace-NAME __export</code> for each enabled add-on that lists <code>export</code>. It writes one JSON request on your stdin. The request holds the user's home directory, so you can write paths in portable form. You answer with one JSON value on stdout.</p>
+<pre><code>{"schema": 1, "home": "/home/alice"}</code></pre>
+<pre><code>{"schema": 1,
+ "payload_schema": 1,
+ "summary": "1 note",
+ "files": [{"path": "notes.yaml", "mode": 384, "data": "c2NoZW1hOiAxCnJlbW90ZTogaHR0cHM6Ly9hbGljZTpmYWtlLXBhc3N3b3JkQGV4YW1wbGUuY29tL25vdGVzLmdpdAo="}],
+ "secrets": [{"file": "notes.yaml", "where": "line 2", "kind": "url-credential", "subject": "work-notes"}],
+ "view": {"header": ["note", "remote"], "rows": [["work-notes", "https://alice:***@example.com/notes.git"]]}}</code></pre>
+<p>Here is what each field means:</p>
+<ul>
+<li><code>payload_schema</code> is your own version number for the data format. The core hands it back on import, so a newer add-on can tell which format it reads.</li>
+<li><code>summary</code> is one short line that the core shows to the user.</li>
+<li><code>files</code> holds your data. Each file has a relative <code>path</code> with slashes, a permission <code>mode</code> and its <code>data</code> as base64. The Go SDK encodes the base64 for you.</li>
+<li><code>work_root</code> is optional. Set it when you wrote paths against a <a href="glossary.html#work-root">work root</a>.</li>
+<li><code>warnings</code> is optional. The core prints each line on stderr with your add-on's name in front.</li>
+</ul>
+<p>The two fields <code>secrets</code> and <code>view</code> need more care, and the next two paragraphs explain them.</p>
+<p>A secret reference says where a secret sits, never what it is. It names a <code>file</code> of the same answer, a place such as <code>line 2</code>, a <code>kind</code> and a <code>subject</code>. A <code>line N</code> counts lines in the file exactly as you send it. If you rewrite a file before sending it, count in the rewritten bytes, not in your own file on disk. The core also scans every file itself, and a secret nobody declared is still reported.</p>
+<p>The <code>view</code> is a small table that <code>my-workspace inspect</code> shows, so the user can see what a bundle holds without opening it. Keep secret values out of the summary, the view and the warnings. The core masks what it recognises, but it cannot recognise every secret. Values belong only in the files, which travel inside the encrypted bundle.</p>
+<h3 id="paths-that-survive-the-move"><a class="anchor" href="#paths-that-survive-the-move">Paths that survive the move</a></h3>
+<p>Absolute paths differ from machine to machine, so write them in a portable form. <code>addonsdk.PortablePaths</code> does this for you. Give it the home directory from the request and the work root you use. <code>Encode(path)</code> returns the portable spelling and says whether the path lay outside both roots.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Path on the old machine</th>
+<th>Portable form</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/home/alice/work/prod</code></td>
+<td><code>{work_root}/prod</code></td>
+</tr>
+<tr>
+<td><code>/home/alice/notes</code></td>
+<td><code>~/notes</code></td>
+</tr>
+<tr>
+<td><code>/srv/shared/prod</code></td>
+<td>Unchanged. <code>Encode</code> reports it as outside, so you can warn the user.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>On import, <code>Decode(portable)</code> expands the form against the new machine's roots. It reports <code>ok</code> as false for anything it cannot place: a relative path, a token it does not know, or a path that climbs out of its root with <code>..</code>. Skip such a path and say why. Do not guess.</p>
+<h3 id="import-take-data-in"><a class="anchor" href="#import-take-data-in">__import: take data in</a></h3>
+<p>On the new machine, <code>my-workspace import FILE</code> opens the bundle and runs <code>my-workspace-NAME __import</code> for each add-on that lists <code>import</code>. This verb talks to the user, so it works differently from the others.</p>
+<p>Your add-on has the user's terminal on stdin, stdout and stderr. The request and the result travel on two extra file descriptors, 3 and 4. Their numbers are in <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>, and the SDK reads them for you. The request looks like this:</p>
+<pre><code>{"schema": 1,
+ "payload_schema": 1,
+ "source": {"home": "/home/alice", "user": "alice", "host": "old-laptop"},
+ "target": {"home": "/home/bob", "user": "bob", "host": "new-desktop"},
+ "dry_run": false,
+ "yes": false,
+ "no_clone": false,
+ "interactive": true,
+ "backup_dir": "/home/bob/.local/state/my-workspace/backups/20261122T090000Z/hello",
+ "files": [{"path": "notes.yaml", "mode": 384, "data": "c2NoZW1hOiAxCnJlbW90ZTogaHR0cHM6Ly9hbGljZTpmYWtlLXBhc3N3b3JkQGV4YW1wbGUuY29tL25vdGVzLmdpdAo="}]}</code></pre>
+<p>The flags tell you how to behave:</p>
+<ul>
+<li><code>dry_run</code> means change nothing. Report what you would change, and list in <code>backed_up</code> what you would copy first.</li>
+<li><code>yes</code> means the user wants no questions. Take the default answer.</li>
+<li><code>no_clone</code> means fetch nothing from the network.</li>
+<li><code>interactive</code> means the core has a terminal, so you may ask. When it is false, never wait for an answer.</li>
+<li><code>work_root_override</code> appears when the user chose a work root for this import. Use it instead of your own setting.</li>
+<li><code>backup_dir</code> is the <a href="glossary.html#backup-folder">backup folder</a> for your add-on. Before you change a file, copy it there with <code>addonsdk.BackupFile(backupDir, src, rel)</code>. An empty <code>backup_dir</code> means you must not change any file.</li>
+</ul>
+<p>You answer with one JSON value on descriptor 4, which the SDK writes from your return value. Each entry of <code>changes</code> has an <code>action</code>, a <code>kind</code>, a <code>subject</code> and an optional <code>note</code>. The action is one of <code>add</code>, <code>same</code>, <code>keep</code>, <code>clone</code>, <code>skip</code> or <code>fail</code>. The core prints these lines for the user.</p>
+<pre><code>{"schema": 1,
+ "changes": [
+   {"action": "add", "kind": "note", "subject": "work-notes"},
+   {"action": "keep", "kind": "note", "subject": "call-bob", "note": "kept your note; differs in text"}
+ ],
+ "backed_up": ["notes.yaml"]}</code></pre>
+<p>A few habits make an import safe to run twice:</p>
+<ul>
+<li>Keep what the user already has, and say what differs. The repo add-on does this: an existing entry wins over the bundle's.</li>
+<li>On a second run, report <code>same</code> and change nothing.</li>
+<li>Do not leave work running in the background. The core gives your add-on its own process group, and when your add-on returns it ends every process still in that group, including git.</li>
+<li>Expect no timeout. Ctrl-C reaches your add-on, and Ctrl-Z is ignored during the call.</li>
+<li>When the user cancels, return <code>addonsdk.ExitCode(130)</code> as the error. The SDK writes your result first and then exits with 130.</li>
+</ul>
+<p>If your add-on is not installed or not enabled, or has no <code>import</code>, the core does not lose its data. It keeps it as encrypted <a href="glossary.html#pending-add-on-data">pending add-on data</a>, and <code>my-workspace import --resume</code> applies it later.</p>
+<h3 id="doctor-report-your-own-health"><a class="anchor" href="#doctor-report-your-own-health">__doctor: report your own health</a></h3>
+<p>When the user runs <code>my-workspace doctor</code>, the core runs <code>my-workspace-NAME __doctor</code> for each enabled add-on that lists <code>doctor</code>. There is no request. You answer with one JSON value on stdout, and each check is shown under your add-on's name.</p>
+<pre><code>{"checks": [
+  {"status": "warn", "message": "notes.yaml line 4: unknown key, ignored", "fix": "edit ~/.config/my-workspace/notes.yaml"},
+  {"status": "ok", "message": "1 note, all files present"}
+]}</code></pre>
+<p>The <code>status</code> is <code>ok</code>, <code>warn</code> or <code>error</code>. For a warning or an error, give a <code>fix</code>: the command or the edit that solves it. Without one, the user sees <code>run my-workspace addons to check add-on NAME</code>, which helps less.</p>
+<p>A doctor check only looks. It must never change, clone or delete anything. If your add-on has no <code>doctor</code>, the user sees a line saying it has no checks. If your call fails or times out, the user sees <code>__doctor failed</code> with the reason.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">The Go SDK</a></h2>
 <p>The SDK handles the verbs, the environment and the directive file for you, so your code only does the real work. These are the pieces you use most:</p>
 <div class="table-wrap">
@@ -442,6 +567,18 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <tr>
 <td><code>addonsdk.MainFull(manifest, Handlers{Run, Init, Query})</code></td>
 <td>Also answers <code>__query CAPABILITY</code> for capabilities listed in <code>provides</code>.</td>
+</tr>
+<tr>
+<td><code>addonsdk.Handlers{Export, Import, Doctor}</code></td>
+<td>Serve the lifecycle verbs. List the same verbs in <code>Lifecycle</code> in the manifest, or the core never calls them.</td>
+</tr>
+<tr>
+<td><code>addonsdk.PortablePaths</code>, <code>addonsdk.BackupFile</code></td>
+<td>Write paths in a form that survives the move, and copy a file aside before you change it.</td>
+</tr>
+<tr>
+<td><code>addonsdk.ExitCode</code></td>
+<td>Return it as the error of an import handler to end with your own exit code after the result is written.</td>
 </tr>
 <tr>
 <td><code>addonsdk.FromEnv()</code></td>
@@ -497,6 +634,24 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </ul>
 <h3 id="the-manifest-cache"><a class="anchor" href="#the-manifest-cache">The manifest cache</a></h3>
 <p>A manifest failure that will always repeat is cached by the executable's size, modification time and inode. A rejected add-on is then not run again until its file changes. Until then, the user's warning ends with <code>(cached)</code>.</p>
+<h3 id="lifecycle-limits-and-failures"><a class="anchor" href="#lifecycle-limits-and-failures">Lifecycle limits and failures</a></h3>
+<p>The core checks every lifecycle answer. A broken rule fails the call, and the message names the rule and, for files, the file's number. It never repeats text your add-on sent.</p>
+<ul>
+<li><code>__export</code>: the answer is at most 32 MiB, with at most 64 files. One file is at most 8 MiB, and all file data of one answer together is at most 16 MiB. A <code>path</code> uses letters, digits, <code>.</code>, <code>_</code>, <code>-</code> and slashes, has no <code>.</code> or <code>..</code> part, and appears once. A view has at most 10000 rows and 16 columns. Your add-on reads a request of at most 64 KiB.</li>
+<li><code>__import</code>: the request is at most 40 MiB, and the result at most 1 MiB. A result that is empty, too large or not one JSON value is an error.</li>
+<li><code>__doctor</code>: the answer is at most 64 KiB, with at most 200 checks. A message or a fix is cut at 500 characters. An unknown status counts as <code>error</code>.</li>
+</ul>
+<p>The timeouts differ. <code>__export</code> gets 30 seconds, whatever <code>core.addon_timeout</code> says, because it reads a whole add-on's state. <code>__doctor</code> follows <code>core.addon_timeout</code>. <code>__import</code> has none.</p>
+<p>The limits fit together. Whatever one <code>__export</code> answer may carry fits in the <code>__import</code> request built from it, and the core never writes a bundle it could not read back. <a href="dev-addon-protocol.html#limits-that-compose">Add-on protocol and SDK</a> has the full table.</p>
+<p>An <code>__export</code> that fails stops the whole export, because a bundle with a hole in it would look complete. Make your <code>__export</code> fail loudly when it cannot read your data.</p>
+<h3 id="the-environment-of-lifecycle-calls"><a class="anchor" href="#the-environment-of-lifecycle-calls">The environment of lifecycle calls</a></h3>
+<p>The three calls get an explicit environment, not the user's whole one. It has the protocol variables, the standard ones listed under <a href="#the-environment-of-short-calls">The environment of short calls</a>, and a few more:</p>
+<ul>
+<li>the terminal names <code>TERM</code>, <code>COLORTERM</code> and <code>NO_COLOR</code></li>
+<li>the ssh names <code>SSH_AUTH_SOCK</code>, <code>GIT_SSH_COMMAND</code> and <code>GIT_SSH</code>, so a git clone can reach the user's remotes</li>
+<li><code>GIT_ALLOW_PROTOCOL</code>, which limits git to the transports <code>file</code>, <code>git</code>, <code>http</code>, <code>https</code> and <code>ssh</code></li>
+</ul>
+<p>Nothing else reaches your add-on. That includes the bundle password, which the core reads once from <code>MW_BUNDLE_PASSWORD</code> and then removes from its own environment. The import call also has <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
