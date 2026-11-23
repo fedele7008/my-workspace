@@ -1,0 +1,77 @@
+# FB-16, D-24, D-25 through the shipped core: the doctor report marks follow
+# `ui.symbols` and the locale, and a bad `ui:` value is a doctor warning, never
+# the broken-config error.
+#
+#   - ui.symbols auto + a non-UTF-8 locale: `ok`, `!`, `x`
+#   - ui.symbols ascii: the same marks whatever the locale
+#   - ui.symbols unicode: `✓ ! ✗` whatever the locale
+#   - ui.picker.max_rows: 0 is a warning naming the key path and the line (exit 1,
+#     not 3), and init keeps working with the default for that one option
+#
+# The exact exit status is asserted through `sh -c '...; echo rc=$?'` because
+# testscript's `!` only knows non-zero.
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+
+mkdir xdg/config/my-workspace
+
+# (a) auto under a POSIX locale: ASCII marks. The empty home has no hook, so the
+# report holds an error line (x) and a warning line is not needed to see `ok`.
+cp cfg/auto.yaml xdg/config/my-workspace/config.yaml
+env LC_ALL=C
+exec sh -c 'my-workspace doctor > out-auto.txt; echo rc=$?'
+grep '^  x ' out-auto.txt
+grep '^  ok ' out-auto.txt
+! grep '✓' out-auto.txt
+! grep '✗' out-auto.txt
+
+# (b) ascii wins over a UTF-8 locale.
+cp cfg/ascii.yaml xdg/config/my-workspace/config.yaml
+env LC_ALL=C.UTF-8
+exec sh -c 'my-workspace doctor > out-ascii.txt; echo rc=$?'
+grep '^  ok ' out-ascii.txt
+grep '^  x ' out-ascii.txt
+! grep '✓' out-ascii.txt
+
+# (c) unicode wins over a POSIX locale.
+cp cfg/unicode.yaml xdg/config/my-workspace/config.yaml
+env LC_ALL=C
+exec sh -c 'my-workspace doctor > out-unicode.txt; echo rc=$?'
+grep '^  ✓ ' out-unicode.txt
+grep '^  ✗ ' out-unicode.txt
+! grep '^  ok ' out-unicode.txt
+
+# (d) auto under a UTF-8 locale: the unicode marks.
+cp cfg/auto.yaml xdg/config/my-workspace/config.yaml
+env LC_ALL=C.UTF-8
+exec sh -c 'my-workspace doctor > out-utf8.txt; echo rc=$?'
+grep '^  ✓ ' out-utf8.txt
+
+# (e) An invalid ui value: doctor warns with the key path and the line and exits
+# 1 (the bash hook is installed; zsh and fish only warn), init still works and
+# says the same on stderr.
+cp cfg/badui.yaml xdg/config/my-workspace/config.yaml
+env LC_ALL=C.UTF-8
+exec my-workspace hook install bash --yes
+exec my-workspace init bash
+stderr 'ui.picker.max_rows'
+exec sh -c 'my-workspace doctor > out-bad.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '^  ! line 4: ui\.picker\.max_rows' out-bad.txt
+grep 'fix: edit .*config\.yaml line 4' out-bad.txt
+
+-- cfg/auto.yaml --
+schema: 1
+-- cfg/ascii.yaml --
+schema: 1
+ui:
+  symbols: ascii
+-- cfg/unicode.yaml --
+schema: 1
+ui:
+  symbols: unicode
+-- cfg/badui.yaml --
+schema: 1
+ui:
+  picker:
+    max_rows: 0

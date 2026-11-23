@@ -131,6 +131,9 @@ func fixHome(t *testing.T) (rc string) {
 	isolateEnv(t)
 	t.Setenv("ZDOTDIR", "")
 	t.Setenv("MW_DISABLE", "")
+	// The report marks follow the locale (ui.symbols auto, D-24); these tests
+	// assert on the unicode marks, and the lane containers set no locale.
+	t.Setenv("LC_ALL", "C.UTF-8")
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "bash"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)

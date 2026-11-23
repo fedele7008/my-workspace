@@ -201,13 +201,24 @@ func pinScriptEnv(env *testscript.Env) error {
 		"XDG_STATE_HOME":  filepath.Join(work, "xdg", "state"),
 		"MW_ADDON_DIR":    filepath.Join(work, "addons"),
 	}
-	kept := make([]string, 0, len(env.Vars)+len(pinned))
+	kept := make([]string, 0, len(env.Vars)+len(pinned)+1)
+	localeSet := false
 	for _, kv := range env.Vars {
 		k, _, _ := strings.Cut(kv, "=")
 		if _, ok := pinned[k]; ok || strings.HasPrefix(k, "MW_") {
 			continue
 		}
+		if k == "LC_ALL" || k == "LC_CTYPE" || k == "LANG" {
+			localeSet = true
+		}
 		kept = append(kept, kv)
+	}
+	// `ui.symbols: auto` follows the locale, and the lane containers set none (a
+	// POSIX locale means ASCII marks). Scripts assert on the unicode marks, so
+	// they run under a UTF-8 locale unless the environment or the script says
+	// otherwise (`env LC_ALL=C`).
+	if !localeSet {
+		kept = append(kept, "LANG=C.UTF-8")
 	}
 	for _, k := range []string{"PATH", "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "MW_ADDON_DIR"} {
 		kept = append(kept, k+"="+pinned[k])

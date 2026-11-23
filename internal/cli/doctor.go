@@ -8,8 +8,10 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 
+	"my-workspace/internal/config"
 	"my-workspace/internal/doctor"
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/paths"
 )
 
 func init() { addCommand(newDoctorCmd) }
@@ -75,12 +77,25 @@ func printReport(cmd *cobra.Command, checks []doctor.Check, asJSON bool) error {
 			return err
 		}
 	} else {
-		doctor.RenderText(out, checks, useColor(out, os.Environ()))
+		doctor.RenderTextWith(out, checks, useColor(out, os.Environ()), reportMarks())
 	}
 	if code := doctor.ExitCode(checks); code != 0 {
 		return &exitError{code: code}
 	}
 	return nil
+}
+
+// reportMarks resolves the status marks once from ui.symbols and the locale
+// (D-24). Only the ui section is read, and any problem with it (or with the
+// file as a whole) yields the default setting: the report itself says what is
+// wrong with config.yaml (D-25).
+func reportMarks() doctor.Marks {
+	setting := config.DefaultUI().Symbols
+	if dirs, _, err := paths.Resolve(os.Getenv); err == nil {
+		ui, _ := config.LoadUI(dirs.Config)
+		setting = ui.WithDefaults().Symbols
+	}
+	return doctor.MarksFrom(config.ResolveSymbols(setting, os.Getenv))
 }
 
 // runDoctorFix is `doctor --fix`: plan, show, get consent, apply, report again.

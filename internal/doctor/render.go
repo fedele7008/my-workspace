@@ -4,14 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"my-workspace/internal/config"
 )
 
-// Marks of the three statuses.
-const (
-	markOK    = "✓"
-	markWarn  = "!"
-	markError = "✗"
-)
+// Marks are the three status marks of one symbol set.
+type Marks struct{ OK, Warn, Error string }
+
+// unicodeMarks is the default set, used by RenderText.
+var unicodeMarks = Marks{OK: "✓", Warn: "!", Error: "✗"}
+
+// MarksFrom takes the status marks from a resolved symbol set (ui.symbols and
+// the locale, D-24).
+func MarksFrom(s config.Symbols) Marks {
+	return Marks{OK: s.OK, Warn: s.Warn, Error: s.Error}
+}
 
 // SGR sequences for the marks, used only when color is true.
 const (
@@ -21,13 +28,13 @@ const (
 	sgrReset  = "\x1b[0m"
 )
 
-func mark(s Status, color bool) string {
-	m, c := markOK, sgrGreen
+func mark(s Status, color bool, marks Marks) string {
+	m, c := marks.OK, sgrGreen
 	switch s {
 	case Warn:
-		m, c = markWarn, sgrYellow
+		m, c = marks.Warn, sgrYellow
 	case Error:
-		m, c = markError, sgrRed
+		m, c = marks.Error, sgrRed
 	}
 	if !color {
 		return m
@@ -46,6 +53,12 @@ func plural(n int, one, many string) string {
 // line per check with its mark, a `fix:` line under every warning and error, and
 // the totals line. Only the mark is coloured, and only when color is true.
 func RenderText(w io.Writer, cs []Check, color bool) {
+	RenderTextWith(w, cs, color, unicodeMarks)
+}
+
+// RenderTextWith is RenderText with the marks taken from m, so the report
+// follows the user's ui.symbols setting and the locale.
+func RenderTextWith(w io.Writer, cs []Check, color bool, m Marks) {
 	var ok, warn, errs int
 	last := ""
 	for i, c := range cs {
@@ -56,7 +69,7 @@ func RenderText(w io.Writer, cs []Check, color bool) {
 			fmt.Fprintln(w, c.Section)
 			last = c.Section
 		}
-		fmt.Fprintf(w, "  %s %s\n", mark(c.Status, color), c.Message)
+		fmt.Fprintf(w, "  %s %s\n", mark(c.Status, color, m), c.Message)
 		switch c.Status {
 		case OK:
 			ok++
