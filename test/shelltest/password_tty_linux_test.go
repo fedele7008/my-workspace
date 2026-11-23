@@ -167,3 +167,158 @@ func TestBundlePasswordPrompt(t *testing.T) {
 		t.Errorf("repo.yaml after import lacks the profile:\n%s", got)
 	}
 }
+
+// bundleFile is the export target of the password tests.
+func bundleFile(h *Home) string { return h.Path("out/ws.mwbundle") }
+
+// TestBundlePasswordRetries (D-10, A5): the export prompt refuses a password
+// shorter than 12 characters and two entries that differ, asks again, and gives
+// up after three rounds with exit 1 and nothing written. The same minimum holds
+// for MW_BUNDLE_PASSWORD.
+func TestBundlePasswordRetries(t *testing.T) {
+	RequireContainer(t)
+	bundlePrompt, repeatPrompt := "Bundle password: ", "Repeat password: "
+
+	t.Run("too-short-then-good", func(t *testing.T) {
+		h := passwordHome(t)
+		code, tr := ptyRun(t, h, nil, []string{"export", bundleFile(h)}, []Key{
+			{WaitFor: bundlePrompt, Send: "short\r"},
+			{WaitFor: bundlePrompt, Send: pwTestPassword + "\r"},
+			{WaitFor: repeatPrompt, Send: pwTestPassword + "\r"},
+		})
+		if code != 0 {
+			t.Fatalf("exit = %d\n%s", code, tr)
+		}
+		if !strings.Contains(tr, "password too short (at least 12 characters); try again") {
+			t.Errorf("no too-short message:\n%s", tr)
+		}
+		if strings.Contains(tr, pwTestPassword) {
+			t.Errorf("the password was echoed:\n%s", tr)
+		}
+		if _, err := os.Stat(bundleFile(h)); err != nil {
+			t.Errorf("no bundle written: %v", err)
+		}
+	})
+
+	t.Run("differ-then-equal", func(t *testing.T) {
+		h := passwordHome(t)
+		code, tr := ptyRun(t, h, nil, []string{"export", bundleFile(h)}, []Key{
+			{WaitFor: bundlePrompt, Send: pwTestPassword + "\r"},
+			{WaitFor: repeatPrompt, Send: pwTestPassword + "x\r"},
+			{WaitFor: bundlePrompt, Send: pwTestPassword + "\r"},
+			{WaitFor: repeatPrompt, Send: pwTestPassword + "\r"},
+		})
+		if code != 0 {
+			t.Fatalf("exit = %d\n%s", code, tr)
+		}
+		if !strings.Contains(tr, "passwords differ; try again") {
+			t.Errorf("no passwords-differ message:\n%s", tr)
+		}
+		if _, err := os.Stat(bundleFile(h)); err != nil {
+			t.Errorf("no bundle written: %v", err)
+		}
+	})
+
+	t.Run("gives-up-after-three", func(t *testing.T) {
+		h := passwordHome(t)
+		code, tr := ptyRun(t, h, nil, []string{"export", bundleFile(h)}, []Key{
+			{WaitFor: bundlePrompt, Send: "a\r"},
+			{WaitFor: bundlePrompt, Send: "b\r"},
+			{WaitFor: bundlePrompt, Send: "c\r"},
+		})
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1\n%s", code, tr)
+		}
+		if got := strings.Count(tr, "password too short"); got != 3 {
+			t.Errorf("%d too-short messages, want 3:\n%s", got, tr)
+		}
+		if !strings.Contains(tr, "no password confirmed; nothing was written") {
+			t.Errorf("no giving-up message:\n%s", tr)
+		}
+		if names := dirNames(t, h.Path("out")); len(names) != 0 {
+			t.Errorf("out/ holds %v, want nothing written", names)
+		}
+	})
+
+	t.Run("env-var-short", func(t *testing.T) {
+		h := passwordHome(t)
+		r := runCore(t, h, []string{"MW_BUNDLE_PASSWORD=elevenchars"}, "export", bundleFile(h))
+		if r.RC != 1 || !strings.Contains(r.Stderr, "MW_BUNDLE_PASSWORD is shorter than 12 characters") {
+			t.Errorf("rc = %d, stderr:\n%s", r.RC, r.Stderr)
+		}
+		if strings.Contains(r.Stderr, "elevenchars") {
+			t.Errorf("stderr carries the password:\n%s", r.Stderr)
+		}
+		if names := dirNames(t, h.Path("out")); len(names) != 0 {
+			t.Errorf("out/ holds %v, want nothing written", names)
+		}
+	})
+
+	t.Run("no-terminal", func(t *testing.T) {
+		h := passwordHome(t)
+		for _, args := range [][]string{{"export", bundleFile(h)}, {"import", bundleFile(h)}, {"inspect", bundleFile(h)}} {
+			// runCore gives the core no terminal: no session, no /dev/tty.
+			r := runCore(t, h, nil, args...)
+			if r.RC != 75 || !strings.Contains(r.Stderr, "no bundle password: set MW_BUNDLE_PASSWORD, or run on a terminal") {
+				t.Errorf("%v: rc = %d, stderr:\n%s", args, r.RC, r.Stderr)
+			}
+		}
+	})
+}
+
+// TestBundlePasswordCtrlC (D-10, T-03-16, Pitfall 10): Ctrl-C at the password
+// prompt puts the terminal back exactly as it was and exits 130 with nothing
+// written; Ctrl-Z is ignored, so the process is never left stopped with echo off.
+func TestBundlePasswordCtrlC(t *testing.T) {
+	RequireContainer(t)
+
+	t.Run("ctrl-c", func(t *testing.T) {
+		h := passwordHome(t)
+		r := ptyRunFull(t, h, nil, []string{"export", bundleFile(h)}, []Key{
+			{WaitFor: "Bundle password: ", Send: "\x03"},
+		})
+		if r.Code != 130 {
+			t.Errorf("exit = %d, want 130\n%s", r.Code, r.Transcript)
+		}
+		if r.After != r.Before {
+			t.Errorf("terminal not restored after Ctrl-C:\n got  %+v\n want %+v", r.After, r.Before)
+		}
+		if names := dirNames(t, h.Path("out")); len(names) != 0 {
+			t.Errorf("out/ holds %v, want nothing written", names)
+		}
+	})
+
+	t.Run("ctrl-c-at-repeat", func(t *testing.T) {
+		h := passwordHome(t)
+		r := ptyRunFull(t, h, nil, []string{"export", bundleFile(h)}, []Key{
+			{WaitFor: "Bundle password: ", Send: pwTestPassword + "\r"},
+			{WaitFor: "Repeat password: ", Send: "\x03"},
+		})
+		if r.Code != 130 {
+			t.Errorf("exit = %d, want 130\n%s", r.Code, r.Transcript)
+		}
+		if r.After != r.Before {
+			t.Errorf("terminal not restored after Ctrl-C at the second prompt:\n got  %+v\n want %+v", r.After, r.Before)
+		}
+		if names := dirNames(t, h.Path("out")); len(names) != 0 {
+			t.Errorf("out/ holds %v, want nothing written", names)
+		}
+	})
+
+	t.Run("ctrl-z-ignored", func(t *testing.T) {
+		h := passwordHome(t)
+		r := ptyRunFull(t, h, nil, []string{"export", bundleFile(h)}, []Key{
+			{WaitFor: "Bundle password: ", Send: "\x1a" + pwTestPassword + "\r"},
+			{WaitFor: "Repeat password: ", Send: pwTestPassword + "\r"},
+		})
+		if r.Code != 0 {
+			t.Errorf("exit = %d, want 0 (Ctrl-Z ignored)\n%s", r.Code, r.Transcript)
+		}
+		if r.After != r.Before {
+			t.Errorf("terminal changed after the export:\n got  %+v\n want %+v", r.After, r.Before)
+		}
+		if _, err := os.Stat(bundleFile(h)); err != nil {
+			t.Errorf("no bundle written: %v", err)
+		}
+	})
+}

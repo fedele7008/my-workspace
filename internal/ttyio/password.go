@@ -53,10 +53,10 @@ func ReadPassword(prompt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer tty.Close()
 	fd := int(tty.Fd())
 	saved, err := term.GetState(fd)
 	if err != nil {
+		_ = tty.Close()
 		return "", ErrNoTTY
 	}
 
@@ -65,6 +65,7 @@ func ReadPassword(prompt string) (string, error) {
 	defer signal.Stop(sigs)
 
 	if _, err := fmt.Fprint(tty, prompt); err != nil {
+		_ = tty.Close()
 		return "", ErrNoTTY
 	}
 
@@ -82,6 +83,7 @@ func ReadPassword(prompt string) (string, error) {
 		select {
 		case r := <-done:
 			_, _ = fmt.Fprint(tty, "\n")
+			_ = tty.Close()
 			if r.err != nil {
 				return "", fmt.Errorf("could not read the password: %w", readFailure(r.err))
 			}
@@ -96,6 +98,9 @@ func ReadPassword(prompt string) (string, error) {
 			if s, ok := sig.(syscall.Signal); ok {
 				code += int(s)
 			}
+			// The tty is left open on purpose: the reading goroutine still holds its
+			// descriptor, and the process is about to exit (a closed number could be
+			// reused by the time that read returns).
 			exitForSignal(code)
 			return "", errInterrupted
 		}

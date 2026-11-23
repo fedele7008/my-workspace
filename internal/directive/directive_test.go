@@ -508,3 +508,23 @@ func TestFinalizeLineNumbers(t *testing.T) {
 		t.Fatalf("shell file written on rejection: %q", b)
 	}
 }
+
+// TestValidateLifecycleNamesReservedMessage: the bundle password and the __import
+// descriptors are core-owned. An add-on whose own namespace is a prefix of one of
+// them (bundle, request, result) is told the name is reserved for my-workspace,
+// for export and for unset alike (T-03-19).
+func TestValidateLifecycleNamesReservedMessage(t *testing.T) {
+	for _, c := range []struct{ addon, name string }{
+		{"bundle", "MW_BUNDLE_PASSWORD"}, {"request", "MW_REQUEST_FD"}, {"result", "MW_RESULT_FD"},
+	} {
+		for op, d := range map[string]protocol.Directive{
+			"export": exportMW(c.name, "v"),
+			"unset":  {Op: protocol.OpUnset, Name: c.name},
+		} {
+			err := Validate([]protocol.Directive{d}, ContextRun, c.addon)
+			if !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "reserved for my-workspace") {
+				t.Errorf("add-on %s %s %s: err = %v, want a rejection reserved for my-workspace", c.addon, op, c.name, err)
+			}
+		}
+	}
+}
