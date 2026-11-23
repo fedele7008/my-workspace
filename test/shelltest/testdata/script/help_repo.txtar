@@ -47,6 +47,71 @@ stderr 'rp add: takes at most 0'
 stderr 'usage: rp add'
 ! stdout .
 
+# clone: help three ways, a usage mistake, a missing url and a third argument.
+exec my-workspace run repo repo -- clone -h
+stdout 'usage: rp clone <url> \[<ref>\]'
+stdout '--single-branch'
+stdout 'examples:'
+stdout 'rp clone git@host:prod.git'
+! stderr .
+
+exec my-workspace run repo repo -- clone --help
+stdout 'usage: rp clone <url>'
+! stderr .
+
+exec my-workspace run repo repo -- clone help
+stdout 'usage: rp clone <url>'
+stdout 'examples:'
+! stderr .
+! stdout 'repo clone'
+
+! exec my-workspace run repo repo -- clone --nope
+stderr -count=1 'rp clone: unknown flag: --nope'
+stderr 'usage: rp clone <url>'
+stderr -count=1 'run ''rp clone -h'' for help'
+! stdout .
+
+! exec my-workspace run repo repo -- clone
+stderr 'rp clone: missing <url>'
+! stdout .
+
+! exec my-workspace run repo repo -- clone one two three
+stderr 'rp clone: takes at most 2 arguments, received 3'
+! stdout .
+
+# edit: help three ways, a usage mistake and a missing target.
+exec my-workspace run repo repo -- edit -h
+stdout 'usage: rp edit <target>'
+stdout '--ref-type'
+stdout 'examples:'
+stdout 'rp edit p72 --editor'
+! stderr .
+
+exec my-workspace run repo repo -- edit --help
+stdout 'usage: rp edit <target>'
+! stderr .
+
+exec my-workspace run repo repo -- edit help
+stdout 'usage: rp edit <target>'
+stdout 'examples:'
+! stderr .
+! stdout 'repo edit'
+
+! exec my-workspace run repo repo -- edit p72 --nope
+stderr -count=1 'rp edit: unknown flag: --nope'
+stderr -count=1 'run ''rp edit -h'' for help'
+! stdout .
+
+! exec my-workspace run repo repo -- edit
+stderr 'rp edit: missing <target>'
+stderr 'usage: rp edit <target>'
+! stdout .
+
+# A refusal after the arguments parsed names the user's commands too.
+! exec my-workspace run repo repo -- edit nosuch --alias z
+stderr 'rp: no profile matches "nosuch"'
+! stderr 'repo:'
+
 -- df1 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1

@@ -182,3 +182,52 @@ func TestAliasDir(t *testing.T) {
 		}
 	}
 }
+
+// TestCloneHelpAndUsageErrors pins D-01 and D-02 for clone, in the default names
+// and in a renamed context (D-04).
+func TestCloneHelpAndUsageErrors(t *testing.T) {
+	for _, tc := range []struct{ name, cmd string }{{"default", "repo"}, {"renamed", "rp"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, errb, _ := manageApp(t, "")
+			if tc.cmd == "rp" {
+				renameCtx(t, a)
+			}
+			for _, arg := range []string{"-h", "--help", "help"} {
+				out.Reset()
+				errb.Reset()
+				if code := a.clone([]string{arg}); code != 0 {
+					t.Fatalf("clone %s rc = %d, want 0", arg, code)
+				}
+				for _, want := range []string{"usage: " + tc.cmd + " clone <url> [<ref>]", "--single-branch", "examples:", tc.cmd + " clone git@host:prod.git"} {
+					if !strings.Contains(out.String(), want) {
+						t.Errorf("clone %s: stdout lacks %q:\n%s", arg, want, out.String())
+					}
+				}
+				if errb.Len() != 0 {
+					t.Errorf("clone %s wrote stderr: %q", arg, errb.String())
+				}
+			}
+
+			out.Reset()
+			errb.Reset()
+			if code := a.clone([]string{"--nope"}); code != 2 || !strings.HasPrefix(errb.String(), tc.cmd+" clone: unknown flag: --nope\n") {
+				t.Errorf("clone --nope rc = %d, stderr %q", code, errb.String())
+			}
+			errb.Reset()
+			if code := a.clone(nil); code != 2 || !strings.HasPrefix(errb.String(), tc.cmd+" clone: missing <url>\n") {
+				t.Errorf("clone without a url rc = %d, stderr %q", code, errb.String())
+			}
+			errb.Reset()
+			if code := a.clone([]string{"https://h.example/t/p.git", "main", "--ref", "dev"}); code != 2 || !strings.Contains(errb.String(), tc.cmd+" clone: give the ref once: as an argument or with --ref") {
+				t.Errorf("ref twice rc = %d, stderr %q", code, errb.String())
+			}
+			errb.Reset()
+			if code := a.clone([]string{"a", "b", "c"}); code != 2 || !strings.Contains(errb.String(), tc.cmd+" clone: takes at most 2 arguments, received 3") {
+				t.Errorf("three arguments rc = %d, stderr %q", code, errb.String())
+			}
+			if out.Len() != 0 {
+				t.Errorf("a usage error wrote stdout: %q", out.String())
+			}
+		})
+	}
+}

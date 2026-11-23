@@ -23,9 +23,9 @@ import (
 func init() {
 	register(subcommand{
 		names: []string{"clone"},
-		usage: "repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]\n" +
-			"                        clone (all branches; --single-branch for one), register it and cd into it",
-		run: (*App).clone,
+		usage: topUsage(cloneSpec(&cloneOptions{})),
+		run:   (*App).clone,
+		spec:  func() addonsdk.CommandSpec { return cloneSpec(&cloneOptions{}) },
 	})
 }
 
@@ -166,6 +166,40 @@ func killedBy(err error) os.Signal {
 	return ws.Signal()
 }
 
+// cloneOptions holds the values of `repo clone`'s flags.
+type cloneOptions struct {
+	dir, alias, project, version, ref, parent string
+	noCd, singleBranch                        bool
+}
+
+// cloneSpec is the one definition of `repo clone`: its flag set bound to o and
+// the text of its help and usage errors (D-01, D-02).
+func cloneSpec(o *cloneOptions) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("clone", pflag.ContinueOnError)
+	fs.SetInterspersed(true)
+	fs.StringVar(&o.dir, "dir", "", "directory name inside the parent (default: from dir_template)")
+	fs.StringVar(&o.alias, "alias", "", "short name")
+	fs.StringVar(&o.project, "project", "", "project name (default: from the remote URL)")
+	fs.StringVar(&o.version, "version", "", "project version (default: from the ref)")
+	fs.StringVar(&o.ref, "ref", "", "branch or tag to check out (default: pick one, or the remote's default branch)")
+	fs.StringVar(&o.parent, "parent", "", "parent directory (default: settings work_root)")
+	fs.BoolVar(&o.noCd, "no-cd", false, "do not cd into the clone")
+	fs.BoolVar(&o.singleBranch, "single-branch", false, "clone only the chosen ref (default: settings single_branch, else all branches)")
+	return addonsdk.CommandSpec{
+		Sub:     "clone",
+		Summary: "clone a repo (all branches; --single-branch for one), register it and cd into it",
+		Usage:   "clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]",
+		Examples: []string{
+			"clone git@host:prod.git release/7.2 --alias p72",
+			"clone https://host/notes.git",
+			"clone git@host:prod.git --single-branch --ref main",
+		},
+		Flags:   fs,
+		MinArgs: 1,
+		MaxArgs: 2,
+	}
+}
+
 // clone is REPO-02: a full-branch clone checked out at ref (a tag detached) into
 // the work folder, registered with its ref type, then a cd into it (D-07,
 // D-15..D-20). The ref is optional (D-08): on a terminal the core picker offers
@@ -175,41 +209,23 @@ func killedBy(err error) os.Signal {
 // the registration, under the repo.yaml lock, so a failed clone leaves neither
 // a directory nor a profile.
 func (a *App) clone(args []string) int {
-	fs := pflag.NewFlagSet("repo clone", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
-	fs.SetInterspersed(true)
-	fs.Usage = func() {}
-	dirFlag := fs.String("dir", "", "directory name inside the parent (default: from dir_template)")
-	alias := fs.String("alias", "", "short name")
-	project := fs.String("project", "", "project name (default: from the remote URL)")
-	version := fs.String("version", "", "project version (default: from the ref)")
-	refFlag := fs.String("ref", "", "branch or tag to check out (default: pick one, or the remote's default branch)")
-	parentFlag := fs.String("parent", "", "parent directory (default: settings work_root)")
-	noCd := fs.Bool("no-cd", false, "do not cd into the clone")
-	singleFlag := fs.Bool("single-branch", false, "clone only the chosen ref (default: settings single_branch, else all branches)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			printUsage(a.Stdout)
-			return 0
-		}
-		a.errf("repo clone: %v\n", err)
-		return 2
+	var o cloneOptions
+	spec := cloneSpec(&o)
+	rest, code, done := spec.Parse(a.Ctx, "repo", args, a.Stdout, a.Stderr)
+	if done {
+		return code
 	}
-	const usage = "repo clone: usage: repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]"
-	if fs.NArg() != 1 && fs.NArg() != 2 {
-		fmt.Fprintln(a.Stderr, usage)
-		return 2
-	}
-	url, ref := fs.Arg(0), *refFlag
+	fs := spec.Flags
+	url, ref := rest[0], o.ref
 	refGiven := fs.Changed("ref")
-	if fs.NArg() == 2 {
+	if len(rest) == 2 {
 		if refGiven {
-			fmt.Fprintln(a.Stderr, "repo clone: give the ref once: as an argument or with --ref")
+			a.errSub("clone", "give the ref once: as an argument or with --ref\n")
 			return 2
 		}
-		ref, refGiven = fs.Arg(1), true
+		ref, refGiven = rest[1], true
 	}
-	if code := a.checkCloneArgs(url, ref, refGiven, *alias, *dirFlag, *project, *version); code != 0 {
+	if code := a.checkCloneArgs(url, ref, refGiven, o.alias, o.dir, o.project, o.version); code != 0 {
 		return code
 	}
 
@@ -219,12 +235,12 @@ func (a *App) clone(args []string) int {
 
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
-		a.errf("repo: %s\n", w)
+		a.errRepo("%s\n", w)
 	}
 	// --single-branch[=false] on the call wins over the single_branch setting.
 	single := st.SingleBranch
 	if fs.Changed("single-branch") {
-		single = *singleFlag
+		single = o.singleBranch
 	}
 
 	// With no ref the remote is asked first (one ls-remote call), because the
@@ -237,11 +253,11 @@ func (a *App) clone(args []string) int {
 			return code
 		}
 	}
-	proj := *project
+	proj := o.project
 	if proj == "" {
 		proj = ProjectFromRemote(url)
 	}
-	ver := *version
+	ver := o.version
 	if ver == "" {
 		ver = VersionFromRef(st.VersionRegex, ref)
 	}
@@ -250,29 +266,29 @@ func (a *App) clone(args []string) int {
 		// created; without one the flag is required.
 		tty, terr := openTTY()
 		if terr != nil {
-			a.errf("repo clone: cannot infer the project name from %q; pass --project\n", RedactURL(url))
+			a.errSub("clone", "cannot infer the project name from %q; pass --project\n", RedactURL(url))
 			return 2
 		}
-		ans := Profile{Alias: *alias, Version: ver}
+		ans := Profile{Alias: o.alias, Version: ver}
 		err := profileForm(tty, "Clone "+RedactURL(url)+" "+ref, &ans, []string{fieldAlias, fieldProject, fieldVersion})
 		_ = tty.Close()
 		if errors.Is(err, ErrFormCancelled) {
-			fmt.Fprintln(a.Stderr, "repo clone: cancelled; nothing was cloned")
+			a.errSub("clone", "cancelled; nothing was cloned\n")
 			return exitCancelled
 		}
 		if err != nil {
-			a.errf("repo clone: %v\n", err)
+			a.errSub("clone", "%v\n", err)
 			return 1
 		}
-		*alias, proj, ver = ans.Alias, ans.Project, ans.Version
+		o.alias, proj, ver = ans.Alias, ans.Project, ans.Version
 	}
 	parent := st.WorkRoot
-	if *parentFlag != "" {
-		parent = ExpandHome(*parentFlag, a.Home)
+	if o.parent != "" {
+		parent = ExpandHome(o.parent, a.Home)
 	}
 	parent, err := filepath.Abs(parent)
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	// D-06: a second copy of a remote and ref that is already registered needs
@@ -280,26 +296,26 @@ func (a *App) clone(args []string) int {
 	// anything is cloned.
 	ps, err := a.load()
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	var dupDir string
 	if dup, ok := duplicateOf(ps, url, ref); ok {
-		if *alias == "" {
+		if o.alias == "" {
 			var code int
-			*alias, code = a.duplicateAlias(ps, dup, url, ref)
+			o.alias, code = a.duplicateAlias(ps, dup, url, ref)
 			if code != 0 {
 				return code
 			}
 		}
-		dupDir = aliasDir(proj, *alias)
+		dupDir = aliasDir(proj, o.alias)
 	}
 
 	// An alias that is taken is refused first, whichever folder it would use.
-	if *alias != "" {
+	if o.alias != "" {
 		for _, p := range ps {
-			if p.Alias == *alias || (dupDir != "" && p.Name() == *alias) {
-				a.errf("repo: alias %q is already used by %s; nothing was cloned\n", *alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
+			if p.Alias == o.alias || (dupDir != "" && p.Name() == o.alias) {
+				a.errRepo("alias %q is already used by %s; nothing was cloned\n", o.alias, matcher.Sanitize(CollapseHome(p.Path(a.Home), a.Home)))
 				return 1
 			}
 		}
@@ -307,11 +323,11 @@ func (a *App) clone(args []string) int {
 
 	// D-05: the folder is the first free candidate; an explicit --dir is the one
 	// candidate and never falls back.
-	candidates := []string{*dirFlag}
-	if *dirFlag == "" {
+	candidates := []string{o.dir}
+	if o.dir == "" {
 		candidates, err = cloneTargets(st.DirTemplate, proj, ver, ref, dupDir)
 		if err != nil {
-			a.errf("repo clone: %v (pass --dir or fix dir_template)\n", err)
+			a.errSub("clone", "%v (pass --dir or fix dir_template)\n", err)
 			return 2
 		}
 	}
@@ -322,7 +338,7 @@ func (a *App) clone(args []string) int {
 	shown := CollapseHome(final, a.Home)
 
 	profile := Profile{
-		Alias:   *alias,
+		Alias:   o.alias,
 		Parent:  CollapseHome(parent, a.Home),
 		Dir:     dir,
 		Project: proj,
@@ -331,22 +347,22 @@ func (a *App) clone(args []string) int {
 		Ref:     ref,
 	}
 	if HasPassword(url) {
-		a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", profile.Name())
+		a.errRepo("warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", profile.Name())
 	}
 
 	if refGiven {
 		rr, err := ListRemoteRefs(url)
 		if err != nil {
-			a.errf("repo: %v\n", err)
+			a.errRepo("%v\n", err)
 			return 1
 		}
 		refType, err = typeFromLsRemote(rr.Raw, ref)
 		if errors.Is(err, ErrUnknownRef) {
-			a.errf("repo: ref %q is neither a branch nor a tag on %s; a commit cannot be cloned directly: clone a branch or tag, then check out the commit\n", matcher.Sanitize(ref), RedactURL(url))
+			a.errRepo("ref %q is neither a branch nor a tag on %s; a commit cannot be cloned directly: clone a branch or tag, then check out the commit\n", matcher.Sanitize(ref), RedactURL(url))
 			return 1
 		}
 		if err != nil {
-			a.errf("repo: %v\n", err)
+			a.errRepo("%v\n", err)
 			return 1
 		}
 	}
@@ -376,16 +392,16 @@ func (a *App) clone(args []string) int {
 	var ie *interruptedError
 	switch {
 	case errors.As(err, &ie):
-		fmt.Fprintln(a.Stderr, "repo: clone interrupted; nothing was kept")
+		a.errRepo("clone interrupted; nothing was kept\n")
 		return ie.exitCode()
 	case err != nil:
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 
-	if !*noCd {
+	if !o.noCd {
 		if err := a.Ctx.Cd(final); err != nil {
-			a.errf("repo: %v\n", err)
+			a.errRepo("%v\n", err)
 			return 1
 		}
 	}
@@ -442,7 +458,7 @@ func (a *App) duplicateAlias(ps []Profile, dup Profile, url, ref string) (string
 	shown := matcher.Sanitize(RedactURL(url) + " " + ref)
 	tty, err := openTTY()
 	if err != nil {
-		a.errf("repo clone: %s is already registered as %s; pass --alias to clone a second copy\n", shown, matcher.Sanitize(dup.Name()))
+		a.errSub("clone", "%s is already registered as %s; pass --alias to clone a second copy\n", shown, matcher.Sanitize(dup.Name()))
 		return "", 2
 	}
 	defer tty.Close()
@@ -474,11 +490,11 @@ func (a *App) duplicateAlias(ps []Profile, dup Profile, url, ref string) (string
 	form := huh.NewForm(huh.NewGroup(input).Title(title))
 	err = runFormWith(tty, form, profileFormFilter(form, []huh.Field{input}, []fieldSpec{spec}))
 	if errors.Is(err, ErrFormCancelled) {
-		fmt.Fprintln(a.Stderr, "repo clone: cancelled; nothing was cloned")
+		a.errSub("clone", "cancelled; nothing was cloned\n")
 		return "", exitCancelled
 	}
 	if err != nil {
-		a.errf("repo clone: %v\n", err)
+		a.errSub("clone", "%v\n", err)
 		return "", 1
 	}
 	return strings.TrimSpace(value), 0
@@ -528,11 +544,11 @@ func (a *App) freeTarget(parent string, candidates []string) (dir, final string,
 		case err == nil:
 			continue
 		case !errors.Is(err, os.ErrNotExist):
-			a.errf("repo: %v\n", err)
+			a.errRepo("%v\n", err)
 			return "", "", 1
 		}
 		if i > 0 {
-			a.errf("repo: note: %s already exists; cloning into %s instead\n", CollapseHome(paths[0], a.Home), CollapseHome(p, a.Home))
+			a.errRepo("note: %s already exists; cloning into %s instead\n", CollapseHome(paths[0], a.Home), CollapseHome(p, a.Home))
 		}
 		return candidates[i], p, 0
 	}
@@ -542,11 +558,11 @@ func (a *App) freeTarget(parent string, candidates []string) (dir, final string,
 	}
 	switch len(shown) {
 	case 1:
-		a.errf("repo: target %s already exists; nothing was cloned\n", shown[0])
+		a.errRepo("target %s already exists; nothing was cloned\n", shown[0])
 	case 2:
-		a.errf("repo: target %s already exists, and so does %s; nothing was cloned\n", shown[0], shown[1])
+		a.errRepo("target %s already exists, and so does %s; nothing was cloned\n", shown[0], shown[1])
 	default:
-		a.errf("repo: target %s already exists, and so do %s and %s; nothing was cloned\n", shown[0], strings.Join(shown[1:len(shown)-1], ", "), shown[len(shown)-1])
+		a.errRepo("target %s already exists, and so do %s and %s; nothing was cloned\n", shown[0], strings.Join(shown[1:len(shown)-1], ", "), shown[len(shown)-1])
 	}
 	return "", "", 1
 }
@@ -565,43 +581,43 @@ func (a *App) chooseRef(url string) (ref, refType string, code int) {
 	}
 	rr, err := ListRemoteRefs(url)
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return "", "", 1
 	}
 	if terr != nil {
 		if len(rr.Refs) == 0 {
-			a.errf("repo clone: %s has no branches or tags; nothing was cloned\n", shown)
+			a.errSub("clone", "%s has no branches or tags; nothing was cloned\n", shown)
 			return "", "", 1
 		}
 		if !safeRef(rr.Default) {
-			a.errf("repo clone: %s has no default branch; pass a ref: repo clone <url> <ref>\n", shown)
+			a.errSub("clone", "%s has no default branch; pass a ref: %s <url> <ref>\n", shown, a.prefix("clone"))
 			return "", "", 2
 		}
 		ref = rr.Default
-		a.errf("repo: note: no ref given and no terminal; cloning the default branch %s\n", matcher.Sanitize(ref))
+		a.errRepo("note: no ref given and no terminal; cloning the default branch %s\n", matcher.Sanitize(ref))
 	} else {
 		req, dropped := refPickRequest(rr)
 		if len(req.Items) == 0 {
-			a.errf("repo clone: %s has no branches or tags; nothing was cloned\n", shown)
+			a.errSub("clone", "%s has no branches or tags; nothing was cloned\n", shown)
 			return "", "", 1
 		}
 		if dropped > 0 {
-			a.errf("repo: note: the picker shows %d of %d refs; pass the ref to clone one that is not shown\n", len(req.Items), len(req.Items)+dropped)
+			a.errRepo("note: the picker shows %d of %d refs; pass the ref to clone one that is not shown\n", len(req.Items), len(req.Items)+dropped)
 		}
 		id, perr := a.Ctx.Pick(req)
 		switch {
 		case errors.Is(perr, addonsdk.ErrCancelled):
-			fmt.Fprintln(a.Stderr, "repo clone: cancelled; nothing was cloned")
+			a.errSub("clone", "cancelled; nothing was cloned\n")
 			return "", "", exitCancelled
 		case errors.Is(perr, addonsdk.ErrNoTTY):
 			return "", "", protocol.PickExitNoTTY
 		case perr != nil:
-			a.errf("repo: %v\n", perr)
+			a.errRepo("%v\n", perr)
 			return "", "", 1
 		}
 		ref = strings.TrimPrefix(strings.TrimPrefix(id, "refs/heads/"), "refs/tags/")
 		if !safeRef(ref) {
-			fmt.Fprintln(a.Stderr, "repo: the picker returned an unusable ref")
+			a.errRepo("the picker returned an unusable ref\n")
 			return "", "", 1
 		}
 	}
@@ -609,7 +625,7 @@ func (a *App) chooseRef(url string) (ref, refType string, code int) {
 	// `git clone --branch` checks out.
 	refType, err = typeFromLsRemote(rr.Raw, ref)
 	if err != nil {
-		a.errf("repo: ref %q is neither a branch nor a tag on %s\n", matcher.Sanitize(ref), shown)
+		a.errRepo("ref %q is neither a branch nor a tag on %s\n", matcher.Sanitize(ref), shown)
 		return "", "", 1
 	}
 	return ref, refType, 0
@@ -620,7 +636,7 @@ func (a *App) chooseRef(url string) (ref, refType string, code int) {
 // alias, a --dir that is not one visible path component.
 func (a *App) checkCloneArgs(url, ref string, refGiven bool, alias, dir, project, version string) int {
 	bad := func(format string, args ...any) int {
-		a.errf("repo clone: "+format+"\n", args...)
+		a.errSub("clone", format+"\n", args...)
 		return 2
 	}
 	checks := []struct{ name, val string }{{"url", url}}

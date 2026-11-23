@@ -421,3 +421,81 @@ func TestEditRefusesGuesses(t *testing.T) {
 		}
 	}
 }
+
+// TestEditHelpAndUsageErrors pins D-01 and D-02 for edit, in the default names
+// and in a renamed context (D-04).
+func TestEditHelpAndUsageErrors(t *testing.T) {
+	for _, tc := range []struct{ name, cmd string }{{"default", "repo"}, {"renamed", "rp"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, errb, file := manageApp(t, manageYAML, "work/prod-7.2")
+			if tc.cmd == "rp" {
+				renameCtx(t, a)
+			}
+			before := fileText(t, file)
+			for _, arg := range []string{"-h", "--help", "help"} {
+				out.Reset()
+				errb.Reset()
+				if code := runEdit(a, []string{arg}); code != 0 {
+					t.Fatalf("edit %s rc = %d, want 0", arg, code)
+				}
+				for _, want := range []string{"usage: " + tc.cmd + " edit <target>", "--ref-type", "examples:", tc.cmd + " edit p72 --editor"} {
+					if !strings.Contains(out.String(), want) {
+						t.Errorf("edit %s: stdout lacks %q:\n%s", arg, want, out.String())
+					}
+				}
+				if errb.Len() != 0 {
+					t.Errorf("edit %s wrote stderr: %q", arg, errb.String())
+				}
+			}
+
+			out.Reset()
+			errb.Reset()
+			if code := runEdit(a, []string{"q72", "--nope"}); code != 2 || !strings.HasPrefix(errb.String(), tc.cmd+" edit: unknown flag: --nope\n") {
+				t.Errorf("edit --nope rc = %d, stderr %q", code, errb.String())
+			}
+			errb.Reset()
+			if code := runEdit(a, []string{"--alias", "x"}); code != 2 || !strings.HasPrefix(errb.String(), tc.cmd+" edit: missing <target>\n") {
+				t.Errorf("edit without a target rc = %d, stderr %q", code, errb.String())
+			}
+			errb.Reset()
+			if code := runEdit(a, []string{"q72", "other"}); code != 2 || !strings.Contains(errb.String(), tc.cmd+" edit: takes at most 1 argument, received 2") {
+				t.Errorf("edit with two targets rc = %d, stderr %q", code, errb.String())
+			}
+			if out.Len() != 0 {
+				t.Errorf("a usage error wrote stdout: %q", out.String())
+			}
+			if fileText(t, file) != before {
+				t.Error("help or a usage error changed repo.yaml")
+			}
+		})
+	}
+}
+
+// TestEditMessagesUseNames pins D-04 for edit: refusals, warnings and the
+// no-terminal message name the user's commands.
+func TestEditMessagesUseNames(t *testing.T) {
+	a, _, errb, _ := manageApp(t, manageYAML, "work/prod-7.2")
+	renameCtx(t, a)
+	defer func(old func() (*os.File, error)) { openTTY = old }(openTTY)
+	openTTY = func() (*os.File, error) { return nil, os.ErrNotExist }
+	if code := runEdit(a, []string{"q72"}); code != 2 || !strings.Contains(errb.String(), "rp edit: no flags given and no terminal") {
+		t.Errorf("no flags rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := runEdit(a, []string{"nosuch", "--alias", "z"}); code != 1 || !strings.Contains(errb.String(), "rp: no profile matches") {
+		t.Errorf("no match rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := runEdit(a, []string{"q72", "--project", ""}); code != 2 || !strings.Contains(errb.String(), "rp edit: --project must not be empty") {
+		t.Errorf("empty project rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "")
+	if code := runEdit(a, []string{"q72", "--editor"}); code != 2 || !strings.Contains(errb.String(), "rp edit: --editor: ") {
+		t.Errorf("no editor rc = %d, stderr %q", code, errb.String())
+	}
+	if strings.Contains(errb.String(), "repo edit") || strings.Contains(errb.String(), "repo:") {
+		t.Errorf("a message names the default command: %q", errb.String())
+	}
+}

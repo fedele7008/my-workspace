@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/creack/pty"
+
+	"my-workspace/pkg/addonsdk"
 )
 
 // fakeTTY makes openTTY return the slave side of a fresh pty and returns the
@@ -396,5 +398,99 @@ func TestCloneRejectsControlInProjectAndVersion(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(a.Home, "work")); err == nil {
 			t.Errorf("%s: a refused clone must create nothing", flag)
 		}
+	}
+}
+
+// renameCtx gives a the names a user who renamed the repo command to rp and the
+// jump command to go2 has: MW_COMMAND_NAMES is what the core hands the add-on.
+func renameCtx(t *testing.T, a *App) {
+	t.Helper()
+	t.Setenv("MW_COMMAND_NAMES", `{"repo":"rp","jump":"go2"}`)
+	ctx := addonsdk.FromEnv()
+	ctx.StateDir = a.Ctx.StateDir
+	a.Ctx = ctx
+}
+
+// TestAddHelpAndUsageErrors pins D-01 and D-02 for add: -h, --help and help print
+// the help on stdout (exit 0, nothing on stderr); a mistake prints three lines on
+// stderr (exit 2, nothing on stdout); and the text uses the default names without
+// a names map and the user's names with one.
+func TestAddHelpAndUsageErrors(t *testing.T) {
+	for _, tc := range []struct{ name, cmd string }{{"default", "repo"}, {"renamed", "rp"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, errb, file := manageApp(t, "", "work/prod-7.2")
+			if tc.cmd == "rp" {
+				renameCtx(t, a)
+			}
+			for _, arg := range []string{"-h", "--help", "help"} {
+				out.Reset()
+				errb.Reset()
+				if code := a.add([]string{arg}); code != 0 {
+					t.Fatalf("add %s rc = %d, want 0", arg, code)
+				}
+				for _, want := range []string{"usage: " + tc.cmd + " add ", "--alias", "examples:", tc.cmd + " add --path"} {
+					if !strings.Contains(out.String(), want) {
+						t.Errorf("add %s: stdout lacks %q:\n%s", arg, want, out.String())
+					}
+				}
+				if errb.Len() != 0 {
+					t.Errorf("add %s wrote stderr: %q", arg, errb.String())
+				}
+			}
+			if _, err := os.Stat(file); err == nil {
+				t.Error("help wrote repo.yaml")
+			}
+
+			out.Reset()
+			errb.Reset()
+			if code := a.add([]string{"--nope"}); code != 2 {
+				t.Errorf("add --nope rc = %d, want 2", code)
+			}
+			lines := strings.Split(strings.TrimSuffix(errb.String(), "\n"), "\n")
+			if len(lines) != 3 ||
+				lines[0] != tc.cmd+" add: unknown flag: --nope" ||
+				!strings.HasPrefix(lines[1], "usage: "+tc.cmd+" add ") ||
+				lines[2] != "run '"+tc.cmd+" add -h' for help" {
+				t.Errorf("usage error = %q", errb.String())
+			}
+			if out.Len() != 0 {
+				t.Errorf("a usage error wrote stdout: %q", out.String())
+			}
+
+			errb.Reset()
+			if code := a.add([]string{"extra"}); code != 2 || !strings.Contains(errb.String(), tc.cmd+" add: takes at most 0 arguments, received 1") {
+				t.Errorf("add extra rc = %d, stderr %q", code, errb.String())
+			}
+		})
+	}
+}
+
+// TestAddMessagesUseNames pins D-04 for add: the no-terminal refusal, the
+// not-a-clone refusal, the no-remote note and the --editor refusal name the
+// user's commands.
+func TestAddMessagesUseNames(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "", "work/solo")
+	renameCtx(t, a)
+	noTTY(t)
+	if code := a.add(nil); code != 2 || !strings.Contains(errb.String(), "rp add: no flags given and no terminal") {
+		t.Errorf("no flags rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := a.add([]string{"--path", filepath.Join(a.Home, "work")}); code != 1 || !strings.Contains(errb.String(), "rp: ") || !strings.Contains(errb.String(), "is not a git clone") {
+		t.Errorf("not a clone rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	stubInspect(t, Checkout{Ref: "main", RefType: "branch"}, nil)
+	if code := a.add([]string{"--path", filepath.Join(a.Home, "work/solo"), "--project", "solo"}); code != 0 || !strings.Contains(errb.String(), "rp: note: solo has no remote") {
+		t.Errorf("no remote rc = %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "")
+	if code := a.add([]string{"--editor", "--path", filepath.Join(a.Home, "work/solo")}); code != 2 || !strings.Contains(errb.String(), "rp add: --editor: ") {
+		t.Errorf("no editor rc = %d, stderr %q", code, errb.String())
+	}
+	if strings.Contains(errb.String(), "repo add") || strings.Contains(errb.String(), "repo:") {
+		t.Errorf("a message names the default command: %q", errb.String())
 	}
 }

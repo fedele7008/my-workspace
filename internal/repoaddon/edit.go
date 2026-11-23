@@ -9,122 +9,134 @@ import (
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/pkg/addonsdk"
 )
 
 func init() {
 	register(subcommand{
 		names: []string{"edit"},
-		usage: "repo edit <target> [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]\n" +
-			"                        change fields of a profile (an empty --alias or --version removes it)",
-		run: runEdit,
+		usage: topUsage(editSpec(&editOptions{})),
+		run:   runEdit,
+		spec:  func() addonsdk.CommandSpec { return editSpec(&editOptions{}) },
 	})
 }
 
-const editNoFlags = "repo edit: no flags given and no terminal for the form; use --alias, --project, --version, --remote, --ref, --ref-type or --path"
-
-// editFlags is the flag set of `repo edit`: one value per profile field. Only the
-// flags FlagSet.Changed reports are applied, so an untouched field is never
-// rewritten.
-type editFlags struct {
-	fs                                                     *pflag.FlagSet
-	alias, project, version, remote, ref, refType, pathArg *string
-	editor                                                 *bool
+// editNoFlags is the refusal when `edit` got no flags and there is no terminal
+// for the form, in the user's names.
+func (a *App) editNoFlags() string {
+	return a.prefix("edit") + ": no flags given and no terminal for the form; use --alias, --project, --version, --remote, --ref, --ref-type or --path"
 }
 
-func newEditFlags(a *App) *editFlags {
-	fs := pflag.NewFlagSet("repo edit", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
+// editOptions holds the values of `repo edit`'s flags: one per profile field.
+// Only the flags FlagSet.Changed reports are applied, so an untouched field is
+// never rewritten.
+type editOptions struct {
+	alias, project, version, remote, ref, refType, path string
+	editor                                              bool
+}
+
+// editSpec is the one definition of `repo edit`: its flag set bound to o and the
+// text of its help and usage errors (D-01, D-02).
+func editSpec(o *editOptions) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("edit", pflag.ContinueOnError)
 	fs.SetInterspersed(true)
-	fs.Usage = func() {}
-	return &editFlags{
-		fs:      fs,
-		alias:   fs.String("alias", "", "short name (empty removes it)"),
-		project: fs.String("project", "", "project name"),
-		version: fs.String("version", "", "project version (empty removes it)"),
-		remote:  fs.String("remote", "", "remote URL"),
-		ref:     fs.String("ref", "", "branch, tag or commit the clone tracks"),
-		refType: fs.String("ref-type", "", "branch, tag or commit"),
-		pathArg: fs.String("path", "", "re-point the profile to another existing clone"),
-		editor:  fs.Bool("editor", false, "edit the entry in $VISUAL or $EDITOR (split on whitespace, no quoting; a path with a space works only without arguments)"),
+	fs.StringVar(&o.alias, "alias", "", "short name (empty removes it)")
+	fs.StringVar(&o.project, "project", "", "project name")
+	fs.StringVar(&o.version, "version", "", "project version (empty removes it)")
+	fs.StringVar(&o.remote, "remote", "", "remote URL")
+	fs.StringVar(&o.ref, "ref", "", "branch, tag or commit the clone tracks")
+	fs.StringVar(&o.refType, "ref-type", "", "branch, tag or commit")
+	fs.StringVar(&o.path, "path", "", "re-point the profile to another existing clone")
+	fs.BoolVar(&o.editor, "editor", false, "edit the entry in $VISUAL or $EDITOR (split on whitespace, no quoting; a path with a space works only without arguments)")
+	return addonsdk.CommandSpec{
+		Sub:     "edit",
+		Summary: "change fields of a profile (an empty --alias or --version removes it)",
+		Usage:   "edit <target> [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]",
+		Examples: []string{
+			"edit p72 --ref release/7.2.1",
+			`edit p72 --alias ""`,
+			"edit p72 --editor",
+		},
+		Flags:   fs,
+		MinArgs: 1,
+		MaxArgs: 1,
 	}
 }
 
 // runEdit is `repo edit <target> [flags]` (REPO-07).
 func runEdit(a *App, args []string) int {
-	ef := newEditFlags(a)
-	if err := ef.fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			printUsage(a.Stdout)
-			return 0
-		}
-		fmt.Fprintf(a.Stderr, "repo edit: %v\n", err)
-		return 2
+	var o editOptions
+	spec := editSpec(&o)
+	rest, code, done := spec.Parse(a.Ctx, "repo", args, a.Stdout, a.Stderr)
+	if done {
+		return code
 	}
-	target, code := resolveOne(a, "edit", ef.fs.Args())
+	fs := spec.Flags
+	target, code := resolveOne(a, "edit", rest)
 	if code != 0 {
 		return code
 	}
-	if *ef.editor || ef.fs.NFlag() == 0 {
+	if o.editor || fs.NFlag() == 0 {
 		// D-03: no flags opens the form on a terminal, --editor the editor.
-		if *ef.editor && ef.fs.NFlag() > 1 {
-			fmt.Fprintln(a.Stderr, "repo edit: --editor cannot be combined with field flags")
+		if o.editor && fs.NFlag() > 1 {
+			a.errSub("edit", "--editor cannot be combined with field flags\n")
 			return 2
 		}
-		return a.editInteractive(target, *ef.editor)
+		return a.editInteractive(target, o.editor)
 	}
 
 	// Values that can never be empty are checked before the lock is taken.
 	for _, m := range []struct{ flag, value string }{
-		{"project", *ef.project}, {"remote", *ef.remote}, {"ref", *ef.ref}, {"ref-type", *ef.refType}, {"path", *ef.pathArg},
+		{"project", o.project}, {"remote", o.remote}, {"ref", o.ref}, {"ref-type", o.refType}, {"path", o.path},
 	} {
-		if ef.fs.Changed(m.flag) && m.value == "" {
-			fmt.Fprintf(a.Stderr, "repo edit: --%s must not be empty\n", m.flag)
+		if fs.Changed(m.flag) && m.value == "" {
+			a.errSub("edit", "--%s must not be empty\n", m.flag)
 			return 2
 		}
 	}
 	var newParent, newDir string
-	if ef.fs.Changed("path") {
-		dir := ExpandHome(*ef.pathArg, a.Home)
+	if fs.Changed("path") {
+		dir := ExpandHome(o.path, a.Home)
 		dir, err := filepath.Abs(dir)
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+			a.errRepo("%v\n", err)
 			return 1
 		}
 		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			fmt.Fprintf(a.Stderr, "repo: %s is not a directory\n", matcher.Sanitize(dir))
+			a.errRepo("%s is not a directory\n", dir)
 			return 1
 		}
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-			fmt.Fprintf(a.Stderr, "repo: %s is not a git clone (no .git)\n", matcher.Sanitize(dir))
+			a.errRepo("%s is not a git clone (no .git)\n", dir)
 			return 1
 		}
 		newParent, newDir = CollapseHome(filepath.Dir(dir), a.Home), filepath.Base(dir)
 	}
 
 	return a.applyEdit(target, func(p *Profile) error {
-		if ef.fs.Changed("alias") {
-			p.Alias = *ef.alias
+		if fs.Changed("alias") {
+			p.Alias = o.alias
 		}
-		if ef.fs.Changed("project") {
-			p.Project = *ef.project
+		if fs.Changed("project") {
+			p.Project = o.project
 		}
-		if ef.fs.Changed("version") {
-			p.Version = *ef.version
+		if fs.Changed("version") {
+			p.Version = o.version
 		}
-		if ef.fs.Changed("remote") {
-			p.Remote = *ef.remote
+		if fs.Changed("remote") {
+			p.Remote = o.remote
 		}
-		if ef.fs.Changed("ref") {
-			p.Ref = *ef.ref
+		if fs.Changed("ref") {
+			p.Ref = o.ref
 		}
-		if ef.fs.Changed("ref-type") {
-			p.RefType = *ef.refType
+		if fs.Changed("ref-type") {
+			p.RefType = o.refType
 		}
-		if ef.fs.Changed("path") {
+		if fs.Changed("path") {
 			p.Parent, p.Dir = newParent, newDir
 		}
 		return nil
-	}, ef.fs.Changed("remote"))
+	}, fs.Changed("remote"))
 }
 
 // applyEdit changes the stored profile that was target through the node-editing
@@ -133,16 +145,16 @@ func (a *App) applyEdit(target Profile, mutate func(*Profile) error, remoteChang
 	oldPath := target.Path(a.Home)
 	updated, err := a.Store.Update(func(p Profile) bool { return p.Path(a.Home) == oldPath }, mutate)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	if newPath := updated.Path(a.Home); newPath != oldPath {
 		if err := Rename(a.Ctx.StateDir, oldPath, newPath); err != nil {
-			fmt.Fprintf(a.Stderr, "repo: warning: cannot move the recent-use entry: %v\n", err)
+			a.errRepo("warning: cannot move the recent-use entry: %v\n", err)
 		}
 	}
 	if remoteChanged && HasPassword(updated.Remote) {
-		fmt.Fprintf(a.Stderr, "repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(updated.Name()))
+		a.errRepo("warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(updated.Name()))
 	}
 	fmt.Fprintf(a.Stderr, "updated %s\n", matcher.Sanitize(updated.Name()))
 	return 0
@@ -166,26 +178,26 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 			return a.editFailure("edit", err)
 		}
 		if !changed {
-			fmt.Fprintln(a.Stderr, "repo: no changes")
+			a.errRepo("no changes\n")
 			return 0
 		}
 	} else {
 		if terr != nil {
-			fmt.Fprintln(a.Stderr, editNoFlags)
+			fmt.Fprintln(a.Stderr, a.editNoFlags())
 			return 2
 		}
 		edited = target
 		err := profileForm(tty, "Edit "+matcher.Sanitize(target.Name()), &edited, allFields)
 		if errors.Is(err, ErrFormCancelled) {
-			fmt.Fprintln(a.Stderr, "repo edit: cancelled; nothing written")
+			a.errSub("edit", "cancelled; nothing written\n")
 			return exitCancelled
 		}
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "repo edit: %v\n", err)
+			a.errSub("edit", "%v\n", err)
 			return 1
 		}
 		if edited == target {
-			fmt.Fprintln(a.Stderr, "repo: no changes")
+			a.errRepo("no changes\n")
 			return 0
 		}
 	}
@@ -204,29 +216,29 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 func resolveOne(a *App, verb string, args []string) (Profile, int) {
 	ps, err := a.load()
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return Profile{}, 1
 	}
 	res, err := Resolve(ps, args)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo %s: %v\n", verb, err)
+		a.errf("%s: %v\n", a.prefix(verb), err)
 		return Profile{}, 2
 	}
 	query := matcher.Sanitize(res.Query)
 	switch res.Kind {
 	case KindAll:
-		fmt.Fprintf(a.Stderr, "repo %s: give the profile to change: an alias, a directory name, or project and version\n", verb)
+		a.errf("%s: give the profile to change: an alias, a directory name, or project and version\n", a.prefix(verb))
 		return Profile{}, 2
 	case KindNone:
 		if len(args) > 0 && query == "" {
 			query = matcher.Sanitize(args[0])
 		}
-		fmt.Fprintf(a.Stderr, "repo: no profile matches %q\n", query)
+		a.errRepo("no profile matches %q\n", query)
 		return Profile{}, 1
 	case KindMany:
 		rec, rerr := LoadRecent(a.Ctx.StateDir)
 		if rerr != nil {
-			fmt.Fprintln(a.Stderr, "repo: warning: recent.json unreadable, ignoring it")
+			a.errRepo("warning: recent.json unreadable, ignoring it\n")
 		}
 		ordered := Order(res.Candidates, rec, a.Home)
 		rows := make([][]string, len(ordered))
@@ -238,16 +250,16 @@ func resolveOne(a *App, verb string, args []string) (Profile, int) {
 			}
 		}
 		WriteTable(a.Stderr, Header, rows, marks)
-		fmt.Fprintf(a.Stderr, "repo: %s: %q matches several profiles; use an alias or a more exact name\n", verb, query)
+		a.errRepo("%s: %q matches several profiles; use an alias or a more exact name\n", verb, query)
 		return Profile{}, 2
 	}
 	if res.Subpath != "" {
-		fmt.Fprintf(a.Stderr, "repo %s: the target is a profile, not a directory inside it (%q)\n", verb, matcher.Sanitize(res.Subpath))
+		a.errf("%s: the target is a profile, not a directory inside it (%q)\n", a.prefix(verb), matcher.Sanitize(res.Subpath))
 		return Profile{}, 2
 	}
 	if res.Fuzzy {
-		fmt.Fprintf(a.Stderr, "repo: %s: %q only matches %s approximately; use its alias or exact name\n",
-			verb, query, matcher.Sanitize(res.Profile.Name()))
+		a.errRepo("%s: %q only matches %s approximately; use its alias or exact name\n",
+			verb, query, res.Profile.Name())
 		return Profile{}, 2
 	}
 	return res.Profile, 0
