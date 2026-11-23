@@ -741,13 +741,13 @@ func hookStep(o ImportOptions, say func(string, ...any), stderr io.Writer, recor
 		for _, p := range changing {
 			rchook.Preview(&buf, p, home)
 		}
-		if o.DryRun {
-			for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+			if o.DryRun {
 				say("%s", clean(line))
+			} else {
+				fmt.Fprintln(stderr, clean(line))
 			}
-			return
 		}
-		fmt.Fprint(stderr, clean(buf.String()))
 	}
 	if o.DryRun {
 		preview()

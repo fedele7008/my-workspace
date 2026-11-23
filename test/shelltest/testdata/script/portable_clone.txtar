@@ -1,0 +1,93 @@
+# MIG-04 never overwrite, RESEARCH Pitfall 12, Security Domain and MIG-02 (no
+# secret in the import output), through the shipped binary and a real git. One
+# bundle of six profiles is imported with --yes into a home where:
+#   p72   is cloneable and absent           -> cloned
+#   keep  is cloneable but a plain directory with a note already stands there
+#                                            -> `directory exists; kept`, untouched
+#   gone  has a remote that does not exist  -> clone fails, listed, others go on
+#   det   is ref_type commit                -> registered, `cannot re-clone`
+#   evil  has an ext:: remote               -> refused by git, nothing executed
+#   cred  has a password in its remote and a clone that fails at once
+#                                            -> failed, the password never printed
+# The import exits 1 (a clone failed). A second run offers the still-missing
+# repositories again (D-13 as amended) and does not redo the finished clone. This
+# file does not assert a whole-tree no-op, because `gone` is still undone;
+# portable_reimport does.
+#
+# Prohibitions covered here: no existing directory is written into or replaced;
+# no secret value appears on stdout or stderr during import.
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+env MW_SHELL=bash
+chmod 755 bin/pwn
+mkremote remotes/prod.git
+
+# Home A: six profiles.
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --alias p72 --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --alias keep --dir keep --no-cd
+mkdir home/work/gone/.git
+exec my-workspace run repo repo -- add --path $WORK/home/work/gone --alias gone --project gone --remote $WORK/remotes/missing.git --ref main
+mkdir home/work/det/.git
+exec my-workspace run repo repo -- add --path $WORK/home/work/det --alias det --project det --remote $WORK/remotes/prod.git --ref abc123def456 --ref-type commit
+mkdir home/work/evil/.git
+exec my-workspace run repo repo -- add --path $WORK/home/work/evil --alias evil --project evil --remote ext::$WORK/bin/pwn --ref main
+mkdir home/work/cred/.git
+exec my-workspace run repo repo -- add --path $WORK/home/work/cred --alias cred --project cred --remote https://bob:s3cr3tpass@127.0.0.1:9/cred.git --ref main
+exec my-workspace export $WORK/a.mwbundle
+
+# Home B: a plain directory already stands where `keep` would go.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/work/keep
+cp cfg/note.txt b/work/keep/note.txt
+cp cfg/note.txt note.orig
+
+! exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'cloning p72'
+stderr 'repo: p72: cloned'
+stderr 'repo: keep: unchanged: directory exists; kept'
+stderr 'repo: gone: failed'
+stderr 'repo: det: skipped: cannot re-clone: ref_type commit'
+stderr 'repo: evil: failed'
+stderr 'repo: cred: failed'
+! stdout s3cr3tpass
+! stderr s3cr3tpass
+exists b/work/prod-7.2/BRANCH
+cmp b/work/keep/note.txt note.orig
+! exists pwned
+! exists b/work/gone
+! exists b/work/evil
+! exists b/work/cred
+exec ls -A b/work
+! stdout 'mw-clone'
+grep 'alias: gone' b/.config/my-workspace/repo.yaml
+grep 'alias: det' b/.config/my-workspace/repo.yaml
+
+# Second run: the repositories that are still missing are offered again and fail
+# again; the clone that worked is not redone; the directory that was kept is
+# still untouched.
+! exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'repo: gone: failed'
+! stderr 'cloning p72'
+! stdout s3cr3tpass
+! stderr s3cr3tpass
+cmp b/work/keep/note.txt note.orig
+! exists pwned
+
+-- df1 --
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/note.txt --
+this directory was here first
+-- bin/pwn --
+#!/bin/sh
+touch "$(dirname "$0")/../pwned"

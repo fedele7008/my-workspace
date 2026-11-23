@@ -1,0 +1,77 @@
+# D-13 (as amended 2026-11-22 by user decision), MIG-04, SC3 and the Plan 03-10
+# prohibition: (a) a repository that an earlier import left missing (here:
+# --no-clone) is offered again and cloned by the next import, while the profiles
+# that import already registered are never touched again (repo.yaml is
+# byte-identical across the two runs); (b) once an import cloned everything, the
+# same import again changes nothing on disk (a tree hash of the whole home is equal
+# before and after, no new backups folder) and prints `nothing to change`.
+#
+# Prohibition covered here: already-imported data is never rewritten, not even
+# with the same bytes, and nothing is cloned that is already there (D-13, MIG-04).
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+env MW_SHELL=bash
+env SHELL=/bin/bash
+env ZDOTDIR=
+mkremote remotes/prod.git
+
+# Home A: two cloned repositories, the bash hook, one bundle.
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --alias p72 --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --alias p710 --no-cd
+exec my-workspace hook install bash --yes
+exec my-workspace export $WORK/a.mwbundle
+
+# (a) Home B: registered without cloning, then offered again.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'hook installed in '
+stderr 'repo: 2 added'
+! exists b/work/prod-7.2
+! exists b/work/prod-7.10
+cp b/.config/my-workspace/repo.yaml repo-before.yaml
+
+exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'cloning p72'
+stderr 'cloning p710'
+stderr 'repo: 0 added, 2 unchanged'
+stderr '2 cloned'
+! stderr 'nothing to change'
+exists b/work/prod-7.2/BRANCH
+exists b/work/prod-7.10/BRANCH
+cmp b/.config/my-workspace/repo.yaml repo-before.yaml
+
+# (b) Home C: one import clones both and installs the hook; the same import again
+# changes nothing.
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'cloning p72'
+stderr 'cloning p710'
+stderr 'hook installed in '
+exists c/work/prod-7.2/BRANCH
+exists c/work/prod-7.10/BRANCH
+treehash h1 c
+
+exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'import: nothing to change'
+! stderr 'cloning'
+! stderr 'hook installed'
+! stderr 'backups in '
+treehash h2 c
+cmp h1 h2
+
+-- df1 --
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true

@@ -1,0 +1,84 @@
+# D-15, A9, D-12, D-14 and the Plan 03-10 prohibition: without a terminal and
+# without --yes, `my-workspace import` does only the safe part. It registers the
+# profiles and settings, clones nothing, leaves every rc file byte-identical,
+# says in one line what it skipped, and exits 0 (a skip is not a failure).
+# --no-clone registers without cloning even with --yes, and --shell names the
+# shells whose hook is installed instead of the ones the bundle recorded.
+#
+# Prohibition covered here: no repository is cloned and no rc file changes
+# without a terminal confirmation or --yes (D-12, D-14, D-15).
+env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+env MW_SHELL=bash
+env SHELL=/bin/bash
+env ZDOTDIR=
+mkremote remotes/prod.git
+
+# Home A: two cloned repositories, the bash hook, one bundle.
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --alias p72 --no-cd
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --alias p710 --no-cd
+exec my-workspace hook install bash --yes
+exec my-workspace export $WORK/a.mwbundle
+
+# Home B: a .bashrc of two hand-written lines, kept as a copy.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b
+cp cfg/bashrc b/.bashrc
+cp cfg/bashrc bashrc.orig
+
+# (a) No terminal, no --yes: profiles registered, nothing cloned, rc untouched.
+exec my-workspace import $WORK/a.mwbundle
+stderr 'skipped without a terminal: cloning 2 repositories, installing the shell hook'
+stderr 'run again with --yes, or on a terminal'
+! stderr 'nothing to change'
+grep 'alias: p72' b/.config/my-workspace/repo.yaml
+grep 'alias: p710' b/.config/my-workspace/repo.yaml
+! exists b/work/prod-7.2
+! exists b/work/prod-7.10
+cmp b/.bashrc bashrc.orig
+
+# (b) --yes --no-clone: the hook is installed, still nothing is cloned.
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'hook installed in '
+stderr '^--- ~/\.bashrc$'
+stderr '^\+ eval "\$\(my-workspace init bash\)"$'
+stderr 'not cloned \(--no-clone\)'
+! stderr 'cloning p72'
+grep -count=1 '^# >>> my-workspace >>>$' b/.bashrc
+grep -count=1 '^export EDITOR=vi$' b/.bashrc
+! exists b/work/prod-7.2
+! exists b/work/prod-7.10
+! exists b/.zshrc
+
+# (c) --yes --shell zsh: the hook goes to zsh's rc file instead (zsh is in the
+# lane), the repositories are cloned, bash's rc file is left as it was.
+cp b/.bashrc bashrc.after-b
+exec my-workspace import $WORK/a.mwbundle --yes --shell zsh
+stderr 'hook installed in .*\.zshrc'
+stderr 'cloning p72'
+stderr 'cloning p710'
+exists b/work/prod-7.2/BRANCH
+exists b/work/prod-7.10/BRANCH
+grep -count=1 '^# >>> my-workspace >>>$' b/.zshrc
+cmp b/.bashrc bashrc.after-b
+
+# A shell name this version does not know is a usage error before anything runs.
+! exec my-workspace import $WORK/a.mwbundle --yes --shell csh
+stderr '--shell'
+
+-- df1 --
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/bashrc --
+export EDITOR=vi
+alias ll='ls -l'
