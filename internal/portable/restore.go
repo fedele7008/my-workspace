@@ -1,0 +1,466 @@
+package portable
+
+// Working trees on import (Phase 3.2, D-21): the repo add-on says where each tree
+// belongs (protocol.ImportResult.Trees, it owns work_root), the core puts the
+// folder there. A bundle is untrusted input, so extraction is built around
+// os.Root: the tar is unpacked into a fresh hidden folder next to the target, no
+// entry can leave that folder, and the folder is renamed into place only when the
+// whole stream verified and the target is still absent. A folder that already
+// exists is never written into (this plan has no overwrite path).
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"my-workspace/internal/bundle"
+	"my-workspace/internal/fsutil"
+	"my-workspace/internal/matcher"
+	"my-workspace/pkg/protocol"
+)
+
+// exitInterrupted is the exit status of an import that was ended by Ctrl-C or
+// SIGTERM while it restored trees.
+const exitInterrupted = 130
+
+// noteFolderExists is the note of a tree that was left alone because its folder is
+// already there (D-21). appearedNote is its race twin.
+const (
+	noteFolderExists = "folder exists — tree not restored"
+	noteAppeared     = "folder appeared during import — tree not restored"
+)
+
+// treeOutcome is what restoreTrees did, or with a dry run would do, for one tree.
+// Action is restored, skipped, failed or would-restore; Note says why for the
+// others.
+type treeOutcome struct {
+	ID, Target, Action, Note string
+}
+
+// line is the report line of an outcome; home collapses to ~.
+func (o treeOutcome) line(home string) string {
+	id := clean(o.ID)
+	where := matcher.Sanitize(collapseHome(o.Target, home))
+	switch o.Action {
+	case "restored":
+		return fmt.Sprintf("tree %s: restored to %s", id, where)
+	case "would-restore":
+		return fmt.Sprintf("tree %s: would restore to %s", id, where)
+	case "failed":
+		return fmt.Sprintf("tree %s: %s: failed: %s", id, where, clean(o.Note))
+	}
+	if o.Target == "" {
+		return fmt.Sprintf("tree %s: not restored: %s", id, clean(o.Note))
+	}
+	return fmt.Sprintf("tree %s: %s: %s", id, where, clean(o.Note))
+}
+
+// restoreTrees puts the bundle's trees where targets (tree id -> folder, as the
+// add-ons answered) say. For each tree of c.Manifest.Trees: no target means the
+// add-on named no folder for it (skipped); a target that exists, whatever it is,
+// is left untouched (skipped, `folder exists — tree not restored`); an absent
+// target is, with a dry run, only announced and otherwise restored. The outcomes
+// are returned in bundle order and printed through say, one line each.
+//
+// The bundle is read a second time for the extraction (the first read, in Import,
+// verified every checksum). Trees are unpacked into hidden folders and renamed into
+// place only after that second read verified too, so a bundle that changed between
+// the two reads, or any failure of the stream, restores nothing. A cancelled ctx
+// (Ctrl-C) removes what was unpacked and ends with exit 130.
+func restoreTrees(ctx context.Context, o ImportOptions, c *bundle.Contents, targets map[string]protocol.TreeTarget, say func(string, ...any)) ([]treeOutcome, error) {
+	getenv := o.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	home := getenv("HOME")
+
+	outcomes := map[string]treeOutcome{}
+	want := map[string]string{} // id -> target of the trees to extract
+	for _, t := range c.Manifest.Trees {
+		tg, ok := targets[t.ID]
+		if !ok {
+			outcomes[t.ID] = treeOutcome{ID: t.ID, Action: "skipped", Note: "add-on " + t.Addon + " named no folder for it"}
+			continue
+		}
+		_, err := os.Lstat(tg.Path)
+		switch {
+		case err == nil:
+			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "skipped", Note: noteFolderExists}
+		case !errors.Is(err, os.ErrNotExist):
+			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "failed", Note: unwrapPathError(err)}
+		case o.DryRun:
+			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: tg.Path, Action: "would-restore"}
+		default:
+			want[t.ID] = tg.Path
+		}
+	}
+
+	var runErr error
+	if len(want) > 0 {
+		runErr = extractWanted(ctx, o, want, outcomes)
+	}
+
+	list := make([]treeOutcome, 0, len(c.Manifest.Trees))
+	for _, t := range c.Manifest.Trees {
+		if oc, ok := outcomes[t.ID]; ok {
+			list = append(list, oc)
+			say("%s", oc.line(home))
+		}
+	}
+	return list, runErr
+}
+
+// staged is a tree that was unpacked and waits for the stream to verify.
+type staged struct{ id, tmp, target string }
+
+// extractWanted reads the bundle once more and unpacks the trees in want, then
+// renames them into place; it records each tree's outcome in outcomes. A returned
+// error (an *ExitError) ends the import.
+func extractWanted(ctx context.Context, o ImportOptions, want map[string]string, outcomes map[string]treeOutcome) error {
+	f, err := fsutil.OpenResolved(o.Path)
+	if err != nil {
+		return fail(exitFailure, "read %s: %s", o.Path, matcher.Sanitize(unwrapPathError(err)))
+	}
+	defer f.Close()
+
+	var pending []staged
+	discard := func() {
+		for _, s := range pending {
+			forceRemove(s.tmp)
+		}
+		pending = nil
+	}
+	defer discard()
+
+	c2, err := bundle.ReadStream(f, o.Password, func(t bundle.TreeEntry, r io.Reader) error {
+		target, ok := want[t.ID]
+		if !ok {
+			return nil
+		}
+		tmp, err := extractToTemp(ctx, r, target)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			outcomes[t.ID] = treeOutcome{ID: t.ID, Target: target, Action: "failed", Note: err.Error()}
+		default:
+			pending = append(pending, staged{t.ID, tmp, target})
+		}
+		return nil
+	})
+	switch {
+	case ctx.Err() != nil:
+		discard()
+		return fail(exitInterrupted, "import interrupted while restoring trees")
+	case err != nil:
+		discard()
+		return fail(exitFailure, "restore trees: %s", matcher.Sanitize(err.Error()))
+	case len(c2.Bad) > 0:
+		discard()
+		return fail(exitFailure, "the bundle changed while it was read; no tree was restored")
+	}
+	for _, s := range pending {
+		switch err := placeTree(s.tmp, s.target); {
+		case errors.Is(err, errAppeared):
+			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "skipped", Note: noteAppeared}
+		case err != nil:
+			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "failed", Note: err.Error()}
+		default:
+			outcomes[s.id] = treeOutcome{ID: s.id, Target: s.target, Action: "restored"}
+		}
+	}
+	pending = nil
+	return nil
+}
+
+var errAppeared = errors.New(noteAppeared)
+
+// extractTree unpacks the tar in r into a new hidden folder next to target and
+// renames it to target, which must not exist when the rename happens. On any
+// error, or when ctx is cancelled, the hidden folder is removed and target is
+// absent.
+func extractTree(ctx context.Context, r io.Reader, target string) error {
+	tmp, err := extractToTemp(ctx, r, target)
+	if err != nil {
+		return err
+	}
+	return placeTree(tmp, target)
+}
+
+// placeTree renames the unpacked folder tmp to target when target is still absent;
+// otherwise tmp is removed and errAppeared is returned.
+func placeTree(tmp, target string) error {
+	if _, err := os.Lstat(target); err == nil {
+		forceRemove(tmp)
+		return errAppeared
+	} else if !errors.Is(err, os.ErrNotExist) {
+		forceRemove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		forceRemove(tmp)
+		return fmt.Errorf("move the folder into place: %s", unwrapPathError(err))
+	}
+	return nil
+}
+
+// newTempDir makes a hidden folder in parent with the mode mkdir would give it
+// (0777 minus the umask) and returns it with that mode. During the unpacking the
+// owner always has full access to it.
+func newTempDir(parent string) (string, fs.FileMode, error) {
+	for range 100 {
+		var b [6]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", 0, err
+		}
+		dir := filepath.Join(parent, ".mw-tree-"+hex.EncodeToString(b[:]))
+		err := os.Mkdir(dir, 0o777)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", 0, err
+		}
+		fi, err := os.Lstat(dir)
+		if err != nil {
+			_ = os.Remove(dir)
+			return "", 0, err
+		}
+		mode := fi.Mode().Perm()
+		if mode&0o700 != 0o700 {
+			if err := os.Chmod(dir, mode|0o700); err != nil {
+				_ = os.Remove(dir)
+				return "", 0, err
+			}
+		}
+		return dir, mode, nil
+	}
+	return "", 0, errors.New("cannot find a free temporary folder name")
+}
+
+// treeEntryName is the name of a tar entry as a clean relative slash path, or an
+// error when it could point outside the folder.
+func treeEntryName(hdr *tar.Header) (string, error) {
+	name := hdr.Name
+	if hdr.Typeflag == tar.TypeDir {
+		name = strings.TrimSuffix(name, "/")
+	}
+	switch {
+	case name == "" || name == ".":
+		return "", fmt.Errorf("entry %q has no usable name", matcher.Sanitize(hdr.Name))
+	case strings.ContainsRune(name, 0):
+		return "", fmt.Errorf("entry %q has a NUL in its name", matcher.Sanitize(hdr.Name))
+	case strings.HasPrefix(name, "/") || filepath.IsAbs(name):
+		return "", fmt.Errorf("entry %q is an absolute path", matcher.Sanitize(hdr.Name))
+	case path.Clean(name) != name || slices.Contains(strings.Split(name, "/"), ".."):
+		return "", fmt.Errorf("entry %q is not a clean relative path", matcher.Sanitize(hdr.Name))
+	}
+	return name, nil
+}
+
+// dirFix is the mode and time a folder gets once everything inside it exists.
+type dirFix struct {
+	name  string
+	mode  fs.FileMode
+	mtime time.Time
+}
+
+// extractToTemp unpacks the PAX tar in r (directories, regular files and symlinks
+// only; made by packTree) into a new hidden folder in target's parent folder, which
+// is created when missing. Every file operation goes through os.Root on that
+// folder, so a name or a symlink in the archive cannot reach outside it: a symlink
+// is created with the text it carries and is never followed by a later entry.
+// Modes are kept without setuid, setgid and sticky; modification times of files
+// and folders are restored. It returns the hidden folder. On any error or when ctx
+// is cancelled the folder is removed.
+func extractToTemp(ctx context.Context, r io.Reader, target string) (tmp string, err error) {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return "", fmt.Errorf("create %s: %s", filepath.Dir(target), unwrapPathError(err))
+	}
+	tmp, rootMode, err := newTempDir(filepath.Dir(target))
+	if err != nil {
+		return "", fmt.Errorf("create a temporary folder: %s", unwrapPathError(err))
+	}
+	defer func() {
+		if err != nil {
+			forceRemove(tmp)
+			tmp = ""
+		}
+	}()
+	root, err := os.OpenRoot(tmp)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+
+	var dirs []dirFix
+	tr := tar.NewReader(ctxReader{ctx, r})
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return "", cerr
+			}
+			return "", fmt.Errorf("read the tree: %s", matcher.Sanitize(err.Error()))
+		}
+		for k := range hdr.PAXRecords {
+			if strings.HasPrefix(k, "GNU.sparse") {
+				return "", fmt.Errorf("entry %q is a sparse file, which is not accepted", matcher.Sanitize(hdr.Name))
+			}
+		}
+		name, err := treeEntryName(hdr)
+		if err != nil {
+			return "", err
+		}
+		mode := fs.FileMode(hdr.Mode) & 0o777 // setuid, setgid and sticky are dropped
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := root.MkdirAll(name, 0o700); err != nil {
+				return "", fmt.Errorf("%s: %s", matcher.Sanitize(name), matcher.Sanitize(unwrapPathError(err)))
+			}
+			dirs = append(dirs, dirFix{name, mode, hdr.ModTime})
+		case tar.TypeReg:
+			if err := ensureParent(root, name); err != nil {
+				return "", err
+			}
+			if err := writeRegular(root, name, mode, hdr, tr); err != nil {
+				return "", err
+			}
+		case tar.TypeSymlink:
+			if err := ensureParent(root, name); err != nil {
+				return "", err
+			}
+			if err := root.Symlink(hdr.Linkname, name); err != nil {
+				return "", fmt.Errorf("%s: %s", matcher.Sanitize(name), matcher.Sanitize(unwrapPathError(err)))
+			}
+		default:
+			return "", fmt.Errorf("entry %q is a %s, which is not accepted", matcher.Sanitize(hdr.Name), typeName(hdr.Typeflag))
+		}
+	}
+
+	// Folders last, deepest first: creating the files changed their times, and a
+	// restrictive mode would stop work on what is inside.
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].name > dirs[j].name })
+	for _, d := range dirs {
+		if err := root.Chtimes(d.name, d.mtime, d.mtime); err != nil {
+			return "", fmt.Errorf("%s: %s", matcher.Sanitize(d.name), matcher.Sanitize(unwrapPathError(err)))
+		}
+		if err := root.Chmod(d.name, d.mode); err != nil {
+			return "", fmt.Errorf("%s: %s", matcher.Sanitize(d.name), matcher.Sanitize(unwrapPathError(err)))
+		}
+	}
+	if err := os.Chmod(tmp, rootMode); err != nil {
+		return "", err
+	}
+	return tmp, nil
+}
+
+// ensureParent creates the folders above name inside root, readable by everyone
+// the umask allows; an entry for such a folder later in the archive sets its mode.
+func ensureParent(root *os.Root, name string) error {
+	dir := path.Dir(name)
+	if dir == "." {
+		return nil
+	}
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("%s: %s", matcher.Sanitize(dir), matcher.Sanitize(unwrapPathError(err)))
+	}
+	return nil
+}
+
+// writeRegular creates the file name (it must not exist) and copies exactly the
+// bytes of its entry into it, then gives it its mode and time.
+func writeRegular(root *os.Root, name string, mode fs.FileMode, hdr *tar.Header, tr io.Reader) error {
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("%s: %s", matcher.Sanitize(name), matcher.Sanitize(unwrapPathError(err)))
+	}
+	n, err := io.Copy(f, io.LimitReader(tr, hdr.Size))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n != hdr.Size {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %s", matcher.Sanitize(name), matcher.Sanitize(unwrapPathError(err)))
+	}
+	if err := root.Chmod(name, mode); err != nil {
+		return fmt.Errorf("%s: %s", matcher.Sanitize(name), matcher.Sanitize(unwrapPathError(err)))
+	}
+	if err := root.Chtimes(name, hdr.ModTime, hdr.ModTime); err != nil {
+		return fmt.Errorf("%s: %s", matcher.Sanitize(name), matcher.Sanitize(unwrapPathError(err)))
+	}
+	return nil
+}
+
+// typeName says what a refused tar entry type is.
+func typeName(t byte) string {
+	switch t {
+	case tar.TypeLink:
+		return "hard link"
+	case tar.TypeChar:
+		return "character device"
+	case tar.TypeBlock:
+		return "block device"
+	case tar.TypeFifo:
+		return "named pipe"
+	case tar.TypeGNUSparse:
+		return "sparse file"
+	}
+	return fmt.Sprintf("special entry (type %q)", rune(t))
+}
+
+// forceRemove removes dir and everything in it, including folders whose mode
+// stops the owner from listing them. It only ever walks dir (links are not
+// followed).
+func forceRemove(dir string) {
+	if dir == "" {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(dir)
+}
+
+// slimBundle is the bundle without its trees: the same manifest minus Trees and
+// the same files, written as a format 1 bundle under the same password. It is what
+// `import --resume` keeps for an add-on that cannot take its data now, so a
+// gigabyte of tree data is not copied into the state folder (T-03.2-33).
+func slimBundle(c *bundle.Contents, password string) ([]byte, error) {
+	m := c.Manifest
+	m.Trees = nil
+	m.Format, m.MinReader = 0, 0
+	entries := make([]bundle.Entry, 0, len(c.Files))
+	for p, data := range c.Files {
+		entries = append(entries, bundle.Entry{Path: p, Data: data})
+	}
+	var buf bytes.Buffer
+	if err := bundle.Write(&buf, password, m, entries); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

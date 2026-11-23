@@ -1,0 +1,67 @@
+# FB-13, D-21 (import side, no terminal) and 03.1 D-03: a repository that was never
+# pushed anywhere moves to another machine with everything in it. The `solo`
+# checkout (a committed file, an untracked file, an ignored file, an executable, a
+# relative and a dangling symlink, .git and all) is exported with --with-trees on
+# one home and imported on another (different HOME and XDG folders); the restored
+# folder hashes identical, the profile is registered, and nothing is cloned.
+#
+# Prohibition covered here: the restored folder is a byte-for-byte copy, so the
+# add-on's own "no remote - copy the folder yourself" note and a clone must not
+# appear for a restored tree (D-21: a restored tree replaces the re-clone step).
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_SHELL=bash
+env SHELL=/bin/bash
+env ZDOTDIR=
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the never-pushed checkout.
+exec git -c init.defaultBranch=main init -q home/work/solo
+exec git -C home/work/solo symbolic-ref HEAD refs/heads/main
+exec git -C home/work/solo add tracked.txt .gitignore
+exec git -C home/work/solo -c user.name=mw -c user.email=mw@test -c commit.gpgsign=false commit -q -m one
+chmod 755 home/work/solo/run.sh
+exec ln -s tracked.txt home/work/solo/link-to-tracked
+exec ln -s /nonexistent/elsewhere home/work/solo/dangling
+exec my-workspace run repo repo -- add --path $WORK/home/work/solo --project solo
+stderr 'registered solo'
+exec my-workspace export $WORK/b.mwbundle --with-trees=solo
+treehash ha.txt home/work/solo
+
+# Home B: another user, another HOME, fresh XDG folders.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+exec my-workspace import $WORK/b.mwbundle --yes
+stderr 'import: tree solo: restored to ~/work/solo'
+! stderr 'cloning'
+! stderr 'copy the folder yourself'
+! stderr 'not restored'
+exists b/work/solo/.git/HEAD
+treehash hb.txt b/work/solo
+exec sh -c 'sed s,^home/,, ha.txt > na.txt; sed s,^b/,, hb.txt > nb.txt'
+cmp na.txt nb.txt
+grep 'link -> tracked.txt' hb.txt
+grep 'link -> /nonexistent/elsewhere' hb.txt
+grep 'project: solo' b/.config/my-workspace/repo.yaml
+# No hidden unpacking folder is left behind.
+exec sh -c 'ls -A "$WORK/b/work" | grep -c "^\.mw-tree-" || true'
+! stdout '^[1-9]'
+
+-- home/work/solo/tracked.txt --
+committed
+-- home/work/solo/untracked.txt --
+never added to git
+-- home/work/solo/ignored.log --
+ignored by .gitignore
+-- home/work/solo/.gitignore --
+ignored.log
+-- home/work/solo/run.sh --
+#!/bin/sh
+echo hello
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true

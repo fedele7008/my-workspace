@@ -2,6 +2,7 @@ package portable
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -93,12 +94,52 @@ func (s *addonStep) ready(name string) (exe string, env []string, why string) {
 // result added up to (empty when it gave none); failed is true when the call
 // failed as a whole; interrupted is the exit status of a call that was ended from
 // outside (the whole import then stops); backedUp is true when a dry run was told
-// the add-on would copy files into the backup folder.
+// the add-on would copy files into the backup folder; trees is where the add-on
+// says each tree it was asked about lives (validated: ids the core sent, absolute
+// clean paths).
 type stepResult struct {
 	counts      reportCounts
 	failed      bool
 	interrupted int
 	backedUp    bool
+	trees       []protocol.TreeTarget
+}
+
+// treeIDsOf are the ids of the trees of c that came from add-on name.
+func treeIDsOf(c *bundle.Contents, name string) []string {
+	var ids []string
+	for _, t := range c.Manifest.Trees {
+		if t.Addon == name {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
+}
+
+// validTargets keeps the folders an add-on named for the trees it was sent: the id
+// must be one the core asked about (once) and the path absolute and clean. A target
+// that is neither is dropped and said so (T-03.2-32).
+func validTargets(say func(string, ...any), name string, asked []string, got []protocol.TreeTarget) []protocol.TreeTarget {
+	askedSet := map[string]bool{}
+	for _, id := range asked {
+		askedSet[id] = true
+	}
+	var out []protocol.TreeTarget
+	seen := map[string]bool{}
+	for _, t := range got {
+		switch {
+		case !askedSet[t.ID]:
+			say("%s: tree %s: the add-on named a folder for a tree it was not asked about; ignored", matcher.Sanitize(name), matcher.Sanitize(t.ID))
+		case seen[t.ID]:
+			say("%s: tree %s: named twice; the first folder is used", matcher.Sanitize(name), matcher.Sanitize(t.ID))
+		case !filepath.IsAbs(t.Path) || filepath.Clean(t.Path) != t.Path:
+			say("%s: tree %s: the folder %s is not an absolute, clean path; tree ignored", matcher.Sanitize(name), matcher.Sanitize(t.ID), matcher.Sanitize(t.Path))
+		default:
+			seen[t.ID] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // run hands the add-on its part of c and reports what it answered.
@@ -125,6 +166,7 @@ func (s *addonStep) run(name string, ba bundle.Addon, c *bundle.Contents, exe st
 		WorkRootOverride: o.WorkRoot,
 		BackupDir:        s.session.AddonDir(name),
 		Files:            files,
+		Trees:            treeIDsOf(c, name),
 	}
 	call, err := addon.PrepareImport(exe, env, req)
 	if err != nil {
@@ -157,14 +199,21 @@ func (s *addonStep) run(name string, ba bundle.Addon, c *bundle.Contents, exe st
 		say("%s: failed: %s", matcher.Sanitize(name), matcher.Sanitize(rerr.Error()))
 		return stepResult{failed: true}
 	}
-	return stepResult{counts: report(say, name, res), backedUp: o.DryRun && len(res.BackedUp) > 0}
+	return stepResult{
+		counts:   report(say, name, res),
+		backedUp: o.DryRun && len(res.BackedUp) > 0,
+		trees:    validTargets(say, name, req.Trees, res.Trees),
+	}
 }
 
 // keep sets the data of an add-on that cannot take it now aside for
 // `import --resume` (D-17): the bundle is copied encrypted and the index names
 // the add-on and the reason, never a value. A dry run only says what would be
 // kept. It reports false when the data could not be kept.
-func (s *addonStep) keep(raw []byte, c *bundle.Contents, name, why string, now time.Time) bool {
+//
+// raw yields the bytes to keep (see Import: the file itself, or a copy without
+// trees); it is called only when something is really kept.
+func (s *addonStep) keep(raw func() ([]byte, error), c *bundle.Contents, name, why string, now time.Time) bool {
 	phrase := fmt.Sprintf("add-on %s %s; its data is kept for later: %s, then run my-workspace import --resume",
 		matcher.Sanitize(name), reasonIs(why), reasonTodo(why))
 	if s.o.DryRun {
@@ -172,7 +221,10 @@ func (s *addonStep) keep(raw []byte, c *bundle.Contents, name, why string, now t
 		return true
 	}
 	src := matcher.Sanitize(c.Manifest.Source.User) + "@" + matcher.Sanitize(c.Manifest.Source.Host)
-	err := addPending(s.dirs.State, raw, PendingEntry{Addon: name, Created: now, Source: src, Reason: why})
+	data, err := raw()
+	if err == nil {
+		err = addPending(s.dirs.State, data, PendingEntry{Addon: name, Created: now, Source: src, Reason: why})
+	}
 	if err != nil {
 		s.say("add-on %s: its data could not be kept for later: %s", matcher.Sanitize(name), matcher.Sanitize(err.Error()))
 		return false

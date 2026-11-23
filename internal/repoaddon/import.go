@@ -222,7 +222,8 @@ func chooseClones(rows []scanRow, home string) ([]string, error) {
 // directory is missing (MIG-03, D-12). A profile that cannot be cloned again (no
 // remote, no ref, a bare commit, an option-looking value) is registered and
 // reported with the reason; a directory that exists is never written into or
-// replaced (MIG-04). With --dry-run the clones are only announced, with
+// replaced (MIG-04). A profile named in req.Trees is not cloned at all: its folder
+// is reported in res.Trees for the core to restore. With --dry-run the clones are only announced, with
 // --no-clone or without a terminal and without --yes they are skipped, and with
 // --yes every one is cloned in profile order: one failure is reported and the
 // next clone still runs. single makes the re-clones single-branch (the
@@ -239,8 +240,19 @@ func restore(req protocol.ImportRequest, home string, cands []Profile, single bo
 	change := func(action, name, note string) {
 		res.Changes = append(res.Changes, protocol.Change{Action: action, Kind: "repo", Subject: name, Note: note})
 	}
+	// A profile whose working tree travelled in the bundle (req.Trees names it) is
+	// never cloned: the add-on says where it lives and the core restores it, or
+	// leaves an existing folder alone (D-21). It gets no clone or skip line.
+	inTrees := map[string]bool{}
+	for _, id := range req.Trees {
+		inTrees[id] = true
+	}
 	for _, p := range cands {
 		final := p.Path(home)
+		restored := inTrees[p.Name()]
+		if restored {
+			res.Trees = append(res.Trees, protocol.TreeTarget{ID: p.Name(), Path: filepath.Clean(final)})
+		}
 		if fi, err := os.Lstat(final); err == nil {
 			if fresh(p) {
 				note := "directory exists; kept"
@@ -253,6 +265,9 @@ func restore(req protocol.ImportRequest, home string, cands []Profile, single bo
 						p.Name(), RedactURL(co.Remote), RedactURL(p.Remote)))
 				}
 			}
+			continue
+		}
+		if restored {
 			continue
 		}
 		switch {

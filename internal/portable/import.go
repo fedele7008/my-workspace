@@ -2,14 +2,17 @@ package portable
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"my-workspace/internal/backup"
@@ -153,11 +156,15 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	}
 	home := getenv("HOME")
 
-	raw, err := fsutil.ReadResolved(o.Path, bundleFileMax)
+	// The bundle is streamed, never held whole: its trees can be far larger than
+	// memory. This first read verifies every checksum (tree bytes are hashed and
+	// dropped); the trees are read again, after the add-ons ran, to restore them.
+	bf, err := fsutil.OpenResolved(o.Path)
 	if err != nil {
 		return Summary{}, fail(exitFailure, "read %s: %s", o.Path, matcher.Sanitize(unwrapPathError(err)))
 	}
-	c, err := bundle.Read(bytes.NewReader(raw), o.Password)
+	c, err := bundle.ReadStream(bf, o.Password, nil)
+	_ = bf.Close()
 	if err != nil {
 		return Summary{}, fail(exitFailure, "%s", matcher.Sanitize(err.Error()))
 	}
@@ -250,8 +257,26 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		sum.Failures++
 	}
 
+	// What `import --resume` keeps for an add-on that cannot take its data now: the
+	// bundle file itself, or, when it carries trees, a copy without them.
+	var keptBytes []byte
+	raw := func() ([]byte, error) {
+		if keptBytes != nil {
+			return keptBytes, nil
+		}
+		var err error
+		if len(c.Manifest.Trees) == 0 {
+			keptBytes, err = fsutil.ReadResolved(o.Path, bundleFileMax)
+		} else {
+			keptBytes, err = slimBundle(c, o.Password)
+		}
+		return keptBytes, err
+	}
+
 	var counts reportCounts
 	kept := 0 // add-ons whose data was set aside for `import --resume`
+	took := map[string]bool{}
+	targets := map[string]protocol.TreeTarget{}
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
 	step := &addonStep{
@@ -278,11 +303,20 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			sum.Failed++
 			continue
 		}
+		took[name] = true
+		for _, t := range r.trees {
+			targets[t.ID] = t
+		}
 		if r.backedUp {
 			wouldBackup = true
 		}
 	}
 	sum.Failures += counts.failures
+
+	treeChanges, terr := importTrees(o, c, took, targets, say, &sum, &counts)
+	if terr != nil {
+		return sum, terr
+	}
 
 	hook := hookStep(o, say, stderr, c.Manifest.Shells, getenv, home, session)
 	sum.Failures += hook.failed
@@ -305,11 +339,52 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if len(counts.failedNames) > 0 {
 		say("failed: %s", strings.Join(counts.failedNames, ", "))
 	}
-	if !changed && installed == 0 && kept == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
+	if !changed && installed == 0 && kept == 0 && treeChanges == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
 		sum.Failed == 0 && !session.Used() && !hook.pending && hook.failed == 0 {
 		say("nothing to change")
 	}
 	return sum, nil
+}
+
+// importTrees restores the bundle's working trees where the add-ons that took
+// their data said they live. A tree whose add-on did not take its data (kept for
+// later, failed, not in the bundle's list) is named and left for a later import.
+// It returns how many trees were (with a dry run, would be) restored; failures are
+// added to sum and counts. A tree outcome that is not a plain `folder exists`
+// counts as something left undone.
+func importTrees(o ImportOptions, c *bundle.Contents, took map[string]bool, targets map[string]protocol.TreeTarget,
+	say func(string, ...any), sum *Summary, counts *reportCounts) (int, error) {
+	if len(c.Manifest.Trees) == 0 {
+		return 0, nil
+	}
+	cc := *c
+	cc.Manifest.Trees = nil
+	for _, t := range c.Manifest.Trees {
+		if took[t.Addon] {
+			cc.Manifest.Trees = append(cc.Manifest.Trees, t)
+			continue
+		}
+		say("tree %s: not restored: add-on %s did not take its data; import the bundle again once it does", clean(t.ID), clean(t.Addon))
+	}
+	if len(cc.Manifest.Trees) == 0 {
+		return 0, nil
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	outcomes, err := restoreTrees(ctx, o, &cc, targets, say)
+	changes := 0
+	for _, oc := range outcomes {
+		switch {
+		case oc.Action == "restored" || oc.Action == "would-restore":
+			changes++
+		case oc.Action == "failed":
+			sum.Failures++
+			counts.failedNames = append(counts.failedNames, "tree "+clean(oc.ID))
+		case oc.Note != noteFolderExists:
+			counts.undone++
+		}
+	}
+	return changes, err
 }
 
 // unwrapPathError is the reason of an *fs.PathError without the path, which the
