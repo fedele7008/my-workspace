@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"my-workspace/internal/matcher"
 )
 
@@ -375,4 +377,81 @@ func TestRepoPickerNoColor(t *testing.T) {
 			t.Errorf("without NO_COLOR the transcript holds no colour sequence:\n%q", got)
 		}
 	})
+}
+
+// seedFiveProfiles enables the repo add-on with `ui` as the config.yaml's ui
+// section (indented under a ui: key by the caller) and registers five prod
+// profiles in the never-used D-12 order: p710, p72, p71, p69, p68. Every ref cell
+// holds "release/", so the number of rows a frame drew is the number of those in
+// the transcript.
+func seedFiveProfiles(h *Home, ui string) {
+	h.WriteConfig("schema: 1\naddons:\n  repo:\n    enabled: true\n" + ui)
+	var b strings.Builder
+	b.WriteString("schema: 1\nprofiles:\n")
+	for _, p := range []struct{ alias, version string }{{"p710", "7.10"}, {"p72", "7.2"}, {"p71", "7.1"}, {"p69", "6.9"}, {"p68", "6.8"}} {
+		fmt.Fprintf(&b, "  - alias: %s\n    parent: ~/work\n    dir: %s\n    project: prod\n    version: %q\n    remote: git@example.com:team/prod.git\n    ref: release/%s\n",
+			p.alias, p.alias, p.version, p.version)
+		h.WriteFile("work/"+p.alias+"/.git/HEAD", "ref: refs/heads/release/"+p.version+"\n")
+	}
+	h.WriteFile(".config/my-workspace/repo.yaml", b.String())
+}
+
+// TestRepoPickerUI (D-22, D-23, D-25, FB-16): the core draws the add-ons' picker
+// from config.yaml's `ui:` section. max_rows 3 and cursor ">" give a three-row
+// window with a ">" gutter; symbols: unicode keeps the ASCII fallback from
+// producing that ">" by itself, so a cursor setting that is ignored fails the
+// test. A max_rows of 0 only falls back: init warns with the key path, the
+// picker shows its default window, and doctor does not call the file broken.
+func TestRepoPickerUI(t *testing.T) {
+	const ref = "release/"
+	for _, sh := range pickerShells {
+		t.Run(string(sh), func(t *testing.T) {
+			t.Run("rows-and-cursor", func(t *testing.T) {
+				RequireContainer(t)
+				h := NewHome(t)
+				seedFiveProfiles(h, "ui:\n  symbols: unicode\n  picker:\n    max_rows: 3\n    cursor: \">\"\n")
+				s := Start(t, h, sh, Interactive, StartOpts{})
+
+				before := len(s.Transcript())
+				r := s.RunKeys("rj", Key{WaitFor: "5/5", Send: "\x1b"})
+				if r.RC != 130 {
+					t.Fatalf("rj rc = %d, want 130 (cancelled)\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				drawn := s.Transcript()[before:]
+				if n := strings.Count(drawn, ref); n != 3 {
+					t.Errorf("picker drew %d profile rows, want 3 (max_rows)\ntranscript:\n%s", n, drawn)
+				}
+				if plain := ansi.Strip(drawn); !strings.Contains(plain, "> p710") || strings.Contains(plain, "▸") {
+					t.Errorf("cursor row does not start with the configured \">\" gutter\ntranscript:\n%s", plain)
+				}
+			})
+
+			t.Run("bad-rows", func(t *testing.T) {
+				RequireContainer(t)
+				h := NewHome(t)
+				seedFiveProfiles(h, "ui:\n  picker:\n    max_rows: 0\n")
+				s := Start(t, h, sh, Interactive, StartOpts{})
+
+				if r := s.Run(`my-workspace init bash 2> "$MW_OUT/init.err" > /dev/null`); r.RC != 0 {
+					t.Fatalf("init rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if got := readFile(t, h.Path("out/init.err")); !strings.Contains(got, "ui.picker.max_rows") {
+					t.Errorf("init stderr = %q, want a warning naming ui.picker.max_rows", got)
+				}
+				s.Run(`my-workspace doctor > "$MW_OUT/doctor.out" 2>&1`)
+				if got := readFile(t, h.Path("out/doctor.out")); !strings.Contains(got, "config.yaml valid") {
+					t.Errorf("doctor does not call config.yaml valid for a bad ui value:\n%s", got)
+				}
+
+				before := len(s.Transcript())
+				r := s.RunKeys("rj", Key{WaitFor: "5/5", Send: "\x1b"})
+				if r.RC != 130 {
+					t.Fatalf("rj rc = %d, want 130 (cancelled)\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if drawn := s.Transcript()[before:]; strings.Count(drawn, ref) != 5 {
+					t.Errorf("picker drew %d rows, want the default window of all 5\ntranscript:\n%s", strings.Count(drawn, ref), drawn)
+				}
+			})
+		})
+	}
 }

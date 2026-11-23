@@ -32,6 +32,13 @@ type Config struct {
 	Schema int              `yaml:"schema" json:"schema"`
 	Core   Core             `yaml:"core" json:"core"`
 	Addons map[string]Addon `yaml:"addons" json:"addons"`
+	// UI is the `ui:` section. It is not decoded with the rest of the file
+	// (yaml:"-"): Load reads it key by key from the node tree, so a wrong value
+	// under ui can only fall back with a warning and never make the file broken
+	// (D-25). It rides along in the last-good snapshot (json:"ui"); a snapshot
+	// written before this field existed decodes to a zero UI, so consumers of a
+	// snapshot Config call UI.WithDefaults.
+	UI UI `yaml:"-" json:"ui"`
 }
 
 // Core holds the core's own settings.
@@ -67,6 +74,7 @@ func Default() Config {
 	return Config{
 		Schema: 1,
 		Core:   Core{EntryName: "mw", AddonTimeout: 2 * time.Second},
+		UI:     DefaultUI(),
 	}
 }
 
@@ -126,7 +134,7 @@ const MaxFileBytes = 1 << 20
 
 // Declared key sets (D-04). wraps is reserved for Phase 4 and ignored here.
 var (
-	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true}
+	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true, "ui": true}
 	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true}
 	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true, "settings": true}
 )
@@ -174,7 +182,7 @@ func Load(dir string) (Config, []diag.Warning, error) {
 		return Default(), nil, &BrokenError{File: FileName, Line: doc.Line, Msg: "the top level must be a mapping"}
 	}
 
-	w := &walker{valueLine: map[int]string{}, nameLine: map[string]int{}, settingsLine: map[string]int{}}
+	w := &walker{valueLine: map[int]string{}, nameLine: map[string]int{}, settingsLine: map[string]int{}, ui: DefaultUI()}
 	if berr := w.top(doc); berr != nil {
 		return Default(), nil, berr
 	}
@@ -183,6 +191,7 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	if err := yamlio.Unmarshal(data, &cfg); err != nil {
 		return Default(), nil, w.typeBroken(err)
 	}
+	cfg.UI = w.ui
 
 	hasSchema := w.schemaLine > 0
 	switch {
@@ -334,6 +343,8 @@ type walker struct {
 	// settingsLine is the line of each add-on's `settings` key, so a warning about
 	// the map can name where it is without ever echoing what is in it.
 	settingsLine map[string]int
+	// ui is the parsed `ui:` section (DefaultUI when the file has none).
+	ui UI
 }
 
 func (w *walker) warn(line int, path, msg string) {
@@ -407,6 +418,12 @@ func (w *walker) top(doc *yamlio.Node) *BrokenError {
 			return w.section(v, "core", coreKeys, nil)
 		case "addons":
 			return w.addons(v)
+		case "ui":
+			ui, berr := walkUI(v, w)
+			if berr != nil {
+				return berr
+			}
+			w.ui = ui
 		}
 		return nil
 	})

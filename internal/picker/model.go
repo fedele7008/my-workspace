@@ -13,15 +13,78 @@ import (
 	"my-workspace/pkg/protocol"
 )
 
-// Styles are plain lipgloss styles: the program's colour profile (taken from the
-// terminal fd) downsamples or strips them, so NO_COLOR and 16-colour terminals
-// keep working. Highlight is bold so it survives a profile with no colour.
-var (
-	matchStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	cursorStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("212"))
-	faintStyle  = lipgloss.NewStyle().Faint(true)
-	plainStyle  = lipgloss.NewStyle()
-)
+// Options are the display settings the core takes from config.yaml's `ui:`
+// section (D-22, D-23). The zero value is not usable; start from DefaultOptions.
+// Colours are an ANSI number or #rrggbb, or "" for the theme's own colour.
+type Options struct {
+	MaxRows      int // rows of items per frame, still capped by the terminal height
+	Fullscreen   bool
+	PromptBottom bool
+	Cursor       string // glyph of the cursor row's gutter
+	Accent       string // cursor glyph colour
+	Match        string // matched characters colour
+	Selected     string // cursor row text colour
+	Mono         bool   // no colours at all: bold, underline and reverse only
+	HighContrast bool
+}
+
+// DefaultOptions is the built-in look: ten rows inline, prompt on top, a "▸"
+// cursor, pink (212) accent and match, the default theme.
+func DefaultOptions() Options {
+	return Options{MaxRows: protocol.PickVisibleRows, Cursor: "▸"}
+}
+
+// styles is the resolved look of one Model. They are plain lipgloss styles: the
+// program's colour profile (taken from the terminal fd) downsamples or strips
+// them, so NO_COLOR and 16-colour terminals keep working (NO_COLOR wins over
+// every theme and colour). Highlight is bold so it survives a profile with no
+// colour.
+type styles struct {
+	match    lipgloss.Style // matched characters of a row
+	matchSel lipgloss.Style // matched characters of the cursor row
+	cursor   lipgloss.Style // the cursor glyph
+	selected lipgloss.Style // text of the cursor row
+	faint    lipgloss.Style
+	plain    lipgloss.Style
+}
+
+// newStyles resolves o: the theme gives the base look, and custom colours
+// replace the theme's colours (not in mono, which has none).
+func newStyles(o Options) styles {
+	pick := func(custom, def string) string {
+		if custom != "" {
+			return custom
+		}
+		return def
+	}
+	st := styles{faint: lipgloss.NewStyle().Faint(true), plain: lipgloss.NewStyle()}
+	switch {
+	case o.Mono:
+		st.match = lipgloss.NewStyle().Bold(true).Underline(true)
+		st.cursor = lipgloss.NewStyle().Bold(true)
+		st.selected = lipgloss.NewStyle().Reverse(true)
+		st.matchSel = st.match.Reverse(true)
+	case o.HighContrast:
+		accent, match := pick(o.Accent, "15"), pick(o.Match, "11")
+		st.match = lipgloss.NewStyle().Bold(true).Underline(true).Foreground(lipgloss.Color(match))
+		st.cursor = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(accent))
+		st.selected = lipgloss.NewStyle().Bold(true).Reverse(true)
+		if o.Selected != "" {
+			st.selected = st.selected.Foreground(lipgloss.Color(o.Selected))
+		}
+		st.matchSel = st.match.Reverse(true)
+	default:
+		accent, match := pick(o.Accent, "212"), pick(o.Match, "212")
+		st.match = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(match))
+		st.cursor = lipgloss.NewStyle().Foreground(lipgloss.Color(accent))
+		st.selected = lipgloss.NewStyle()
+		if o.Selected != "" {
+			st.selected = st.selected.Foreground(lipgloss.Color(o.Selected))
+		}
+		st.matchSel = st.match
+	}
+	return st
+}
 
 // hit is one visible row: an index into the request's items and the matched rune
 // offsets into that item's joined haystack.
@@ -43,17 +106,31 @@ type Model struct {
 	offset int // first visible row of shown
 	width  int // terminal width in cells, 0 until known
 	height int // terminal height in rows, 0 until known
+	opts   Options
+	st     styles
 
 	done      bool
 	cancelled bool
 	chosen    string
 }
 
-// New builds the model for req. The request is sanitised again here, so no
-// caller can draw a control character by forgetting to; Sanitized is idempotent.
-func New(req protocol.PickRequest) Model {
+// New builds the model for req with the built-in look (DefaultOptions).
+func New(req protocol.PickRequest) Model { return NewWith(req, DefaultOptions()) }
+
+// NewWith builds the model for req drawn with o. The request is sanitised again
+// here, so no caller can draw a control character by forgetting to; Sanitized is
+// idempotent. Out-of-range options fall back to their defaults, and the cursor
+// glyph is sanitised too.
+func NewWith(req protocol.PickRequest, o Options) Model {
 	req = Sanitized(req)
-	m := Model{req: req, query: req.Query}
+	def := DefaultOptions()
+	if o.MaxRows <= 0 {
+		o.MaxRows = def.MaxRows
+	}
+	if o.Cursor = matcher.Sanitize(o.Cursor); o.Cursor == "" {
+		o.Cursor = def.Cursor
+	}
+	m := Model{req: req, query: req.Query, opts: o, st: newStyles(o)}
 	m.hays = make([]string, len(req.Items))
 	for i, it := range req.Items {
 		m.hays[i] = matcher.Join(it.Search)
@@ -90,11 +167,11 @@ func (m Model) refilter() Model {
 	return m
 }
 
-// visibleRows is how many item rows one frame draws: at most
-// protocol.PickVisibleRows, fewer on a short terminal (the prompt, the header and
-// the footer take three lines), never fewer than one.
+// visibleRows is how many item rows one frame draws: at most Options.MaxRows,
+// fewer on a short terminal (the prompt, the header and the footer take three
+// lines), never fewer than one.
 func (m Model) visibleRows() int {
-	n := protocol.PickVisibleRows
+	n := m.opts.MaxRows
 	if m.height > 0 {
 		n = min(n, max(m.height-3, 1))
 	}
@@ -206,27 +283,41 @@ func (m Model) View() tea.View {
 	if prompt == "" {
 		prompt = "> "
 	}
-	out := []string{prompt + m.query}
+	promptLine := prompt + m.query
+	lead := strings.Repeat(" ", m.gutterWidth()+1)
+	var out []string
+	if !m.opts.PromptBottom {
+		out = append(out, promptLine)
+	}
 
 	headCells := make([]string, len(m.req.Header))
 	for i, h := range m.req.Header {
-		headCells[i] = faintStyle.Render(h)
+		headCells[i] = m.st.faint.Render(h)
 	}
-	out = append(out, "  "+m.joinCells(headCells, m.req.Header))
+	out = append(out, lead+m.joinCells(headCells, m.req.Header))
 
 	end := min(m.offset+m.visibleRows(), len(m.shown))
 	for row := m.offset; row < end; row++ {
 		out = append(out, m.row(row))
 	}
-	out = append(out, "  "+faintStyle.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.req.Items))))
+	out = append(out, lead+m.st.faint.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.req.Items))))
+	if m.opts.PromptBottom {
+		out = append(out, promptLine)
+	}
 
 	if m.width > 0 {
 		for i, line := range out {
 			out[i] = ansi.Truncate(line, m.width, "")
 		}
 	}
-	return tea.NewView(strings.Join(out, "\n"))
+	v := tea.NewView(strings.Join(out, "\n"))
+	v.AltScreen = m.opts.Fullscreen
+	return v
 }
+
+// gutterWidth is the width of the cursor column: the cursor glyph's width, at
+// least one cell. Rows without the cursor are padded to it.
+func (m Model) gutterWidth() int { return max(lipgloss.Width(m.opts.Cursor), 1) }
 
 // joinCells pads each rendered cell to its column width (measured on the plain
 // text), joins them with two spaces and leaves the last column unpadded.
@@ -249,17 +340,20 @@ func (m Model) joinCells(rendered, plain []string) string {
 func (m Model) row(row int) string {
 	h := m.shown[row]
 	it := m.req.Items[h.index]
-	base := plainStyle
+	base, matchStyle := m.st.plain, m.st.match
+	if row == m.cursor {
+		base, matchStyle = m.st.selected, m.st.matchSel
+	}
 	if it.Dim {
-		base = faintStyle
+		base = base.Faint(true)
 	}
 
-	gutter := " "
+	gutter := strings.Repeat(" ", m.gutterWidth())
 	switch {
 	case row == m.cursor:
-		gutter = cursorStyle.Render("▸")
+		gutter = m.st.cursor.Render(m.opts.Cursor)
 	case it.Mark != "":
-		gutter = base.Render(it.Mark)
+		gutter = base.Render(it.Mark) + strings.Repeat(" ", max(0, m.gutterWidth()-lipgloss.Width(it.Mark)))
 	}
 
 	marked := cellHighlights(it.Cells, it.Search, h.positions)

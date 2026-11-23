@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"my-workspace/internal/config"
+	"my-workspace/internal/paths"
 	"my-workspace/internal/picker"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -61,7 +63,7 @@ func runPick(stdin io.Reader, stdout, stderr io.Writer) error {
 		return &exitError{code: protocol.PickExitNoTTY}
 	}
 	defer tty.Close()
-	id, err := picker.Run(clean, tty, os.Environ())
+	id, err := picker.RunWith(clean, tty, os.Environ(), pickerOptions(loadPickUI(), os.Getenv))
 	if errors.Is(err, addonsdk.ErrCancelled) {
 		return &exitError{code: protocol.PickExitCancelled}
 	}
@@ -69,4 +71,42 @@ func runPick(stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 	return json.NewEncoder(stdout).Encode(protocol.PickResult{ID: id})
+}
+
+// loadPickUI reads the `ui:` section of config.yaml tolerantly: pick runs inside
+// an add-on's jump and prints no ui warnings (init, doctor and config edit
+// report them), so any problem, down to an unresolvable config dir, just means
+// the defaults (D-25). The add-on's environment carries MW_CONFIG_DIR, which
+// paths.Resolve honours.
+func loadPickUI() config.UI {
+	dirs, _, err := paths.Resolve(os.Getenv)
+	if err != nil {
+		return config.DefaultUI()
+	}
+	u, _ := config.LoadUI(dirs.Config)
+	return u.WithDefaults()
+}
+
+// pickerOptions maps the ui settings to picker options. Every field is read
+// from u, never from a constant: the former built-ins are DefaultUI values. With
+// the ASCII symbol set an unchanged default cursor becomes ">", so the picker
+// stays readable on a terminal without Unicode (D-24). NO_COLOR is not handled
+// here: the picker's colour profile detection wins over any colour set here.
+func pickerOptions(u config.UI, getenv func(string) string) picker.Options {
+	u = u.WithDefaults()
+	o := picker.Options{
+		MaxRows:      u.Picker.MaxRows,
+		Fullscreen:   u.Picker.Layout == config.LayoutFullscreen,
+		PromptBottom: u.Picker.Prompt == config.PromptBottom,
+		Cursor:       u.Picker.Cursor,
+		Accent:       u.Colors.Accent,
+		Match:        u.Colors.Match,
+		Selected:     u.Colors.Selected,
+		Mono:         u.Theme == config.ThemeMono,
+		HighContrast: u.Theme == config.ThemeHighContrast,
+	}
+	if o.Cursor == config.DefaultCursor && config.ResolveSymbols(u.Symbols, getenv).IsASCII() {
+		o.Cursor = ">"
+	}
+	return o
 }

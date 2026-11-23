@@ -93,6 +93,14 @@ func Sanitized(req protocol.PickRequest) protocol.PickRequest {
 // the deferred restore puts the original mode back last. If the count cannot be
 // read the picker still works and every LF is Ctrl-J.
 func Run(req protocol.PickRequest, tty *os.File, environ []string) (string, error) {
+	return RunWith(req, tty, environ, DefaultOptions())
+}
+
+// RunWith is Run drawn with the display options o (config.yaml's `ui:`). With
+// Options.Fullscreen the picker uses the alternate screen, which the terminal
+// restores on exit; otherwise it renders inline as Run describes. NO_COLOR in
+// environ wins over every theme and colour.
+func RunWith(req protocol.PickRequest, tty *os.File, environ []string, o Options) (string, error) {
 	if err := Validate(req); err != nil {
 		return "", err
 	}
@@ -103,7 +111,7 @@ func Run(req protocol.PickRequest, tty *os.File, environ []string) (string, erro
 	}
 	defer restore()
 	in := &pendingReader{f: tty, left: pending}
-	p := tea.NewProgram(New(req), tea.WithInput(in), tea.WithOutput(tty), tea.WithColorProfile(profile))
+	p := tea.NewProgram(NewWith(req, o), tea.WithInput(in), tea.WithOutput(tty), tea.WithColorProfile(profile))
 	final, err := p.Run()
 	if err != nil {
 		return "", fmt.Errorf("picker: %w", err)
