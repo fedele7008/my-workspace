@@ -107,8 +107,12 @@ func validateDecls(addon string, decls []protocol.TreeDecl, workRoot, home strin
 		}
 		clean := filepath.Clean(d.Path)
 		fi, err := os.Lstat(clean)
-		if err != nil || fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
-			warns = append(warns, fmt.Sprintf("tree %s: %s is not a folder (a symlink is not followed); not packed", id, matcher.Sanitize(d.Path)))
+		switch {
+		case err == nil && fi.Mode()&fs.ModeSymlink != 0:
+			warns = append(warns, fmt.Sprintf("tree %s: %s is a symlink, which is not followed; not packed", id, matcher.Sanitize(d.Path)))
+			continue
+		case err != nil || !fi.IsDir():
+			warns = append(warns, fmt.Sprintf("tree %s: %s is not a folder; not packed", id, matcher.Sanitize(d.Path)))
 			continue
 		}
 		real, err := filepath.EvalSymlinks(clean)
