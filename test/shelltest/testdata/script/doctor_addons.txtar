@@ -39,6 +39,32 @@ exists home/work/p72
 ! exists home/work/gone
 cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
 
+# (b) Failure isolation: three add-ons of my own with core.addon_timeout 1s. `hang`
+# never answers __doctor, `garbage` answers text that is not JSON, `fine` answers
+# an ok check and a warning sent without a fix. `off` is present but disabled: any
+# verb it was ever given would create $WORK/off-ran. Each failure is exactly one
+# line in its own section, the other sections still print, the exit status is 3
+# (errors) and the report is back in about one timeout, not one per add-on.
+chmod 755 addons/my-workspace-hang
+chmod 755 addons/my-workspace-garbage
+chmod 755 addons/my-workspace-fine
+chmod 755 addons/my-workspace-off
+env MW_ADDON_DIR=$WORK/addons
+cp cfg/config-b.yaml xdg/config/my-workspace/config.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=3$'
+grep '^fine$' out.txt
+grep '^garbage$' out.txt
+grep '^hang$' out.txt
+grep '(?s)^hang\n  ✗ __doctor failed: timed out after 1s\n    fix: run my-workspace addons to check add-on hang\n' out.txt
+grep '(?s)^garbage\n  ✗ __doctor failed: answer is not JSON\n    fix: run my-workspace addons to check add-on garbage\n' out.txt
+grep '(?s)^fine\n  ✓ all good\n  ! sent without a fix\n    fix: run my-workspace addons to check add-on fine\n' out.txt
+# Sections come in add-on name order.
+grep '(?s)^fine\n.*^garbage\n.*^hang\n' out.txt
+# The disabled add-on has no section and was never executed.
+! grep '^off$' out.txt
+! exists off-ran
+
 -- cfg/config-a.yaml --
 schema: 1
 addons:
@@ -63,3 +89,57 @@ profiles:
     version: "1.0"
     remote: git@example.com:team/gone.git
     ref: main
+-- cfg/config-b.yaml --
+schema: 1
+core:
+  addon_timeout: 1s
+addons:
+  hang:
+    enabled: true
+  garbage:
+    enabled: true
+  fine:
+    enabled: true
+  off:
+    enabled: false
+-- addons/my-workspace-hang --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"hang","version":"0.1.0","commands":[{"id":"go","default_name":"hanggo"}],"lifecycle":["doctor"]}'
+    ;;
+  __doctor)
+    exec /bin/sleep 30
+    ;;
+esac
+-- addons/my-workspace-garbage --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"garbage","version":"0.1.0","commands":[{"id":"go","default_name":"garbagego"}],"lifecycle":["doctor"]}'
+    ;;
+  __doctor)
+    printf '%s\n' 'not json'
+    ;;
+esac
+-- addons/my-workspace-fine --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"fine","version":"0.1.0","commands":[{"id":"go","default_name":"finego"}],"lifecycle":["doctor"]}'
+    ;;
+  __doctor)
+    printf '%s\n' '{"checks":[{"status":"ok","message":"all good"},{"status":"warn","message":"sent without a fix"}]}'
+    ;;
+esac
+-- addons/my-workspace-off --
+#!/bin/sh
+: > "$HOME/../off-ran"
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"off","version":"0.1.0","commands":[{"id":"go","default_name":"offgo"}],"lifecycle":["doctor"]}'
+    ;;
+  __doctor)
+    printf '%s\n' '{"checks":[{"status":"error","message":"must not appear"}]}'
+    ;;
+esac
