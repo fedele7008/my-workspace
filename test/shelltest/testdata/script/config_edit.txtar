@@ -11,6 +11,22 @@ stderr 'xdg/config/my-workspace/config.yaml'
 cmp xdg/config/my-workspace/config.yaml config.yaml
 ! exists xdg/state/my-workspace/backups
 
+# D-15: an add-on target. An id the add-on does not declare is a usage error that
+# lists the ids; a valid target without a terminal is refused like config.yaml, with
+# the file named, and nothing is written or backed up.
+env MW_ADDON_DIR=/opt/mw/addons
+! exec my-workspace config edit repo --file nosuch
+! stdout .
+stderr 'profiles'
+stderr 'settings'
+! exec my-workspace config edit repo --file profiles
+! stdout .
+stderr 'needs a terminal'
+stderr 'xdg/config/my-workspace/repo.yaml'
+! exists xdg/config/my-workspace/repo.yaml
+! exists xdg/state/my-workspace/backups
+cmp xdg/config/my-workspace/config.yaml config.yaml
+
 -- config.yaml --
 schema: 1
 core:

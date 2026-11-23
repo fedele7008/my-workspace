@@ -350,3 +350,99 @@ func TestManifestFeatures(t *testing.T) {
 		t.Errorf("the caller's manifest was changed: %q", withHelp.Features)
 	}
 }
+
+// TestMainArgsValidate (D-16): `__validate` reads one bounded request on stdin,
+// answers one JSON line, refuses what is too large or not a request, and the
+// printed manifest lists "validate" exactly once when the handler is set.
+func TestMainArgsValidate(t *testing.T) {
+	var got protocol.ValidateRequest
+	h := Handlers{Run: noRun, Validate: func(ctx Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error) {
+		got = req
+		return protocol.ValidateAnswer{OK: false, Problems: []protocol.ValidateProblem{{Line: 3, Message: "bad"}}}, nil
+	}}
+
+	t.Run("an answer is one JSON line", func(t *testing.T) {
+		rc, out, _ := capture(t, func() int {
+			return mainArgs([]string{"__validate"}, testManifest, h,
+				strings.NewReader(`{"schema":1,"file":"profiles","path":"/c/repo.yaml"}`))
+		})
+		if rc != 0 || out != `{"ok":false,"problems":[{"line":3,"message":"bad"}]}`+"\n" {
+			t.Errorf("rc %d out %q", rc, out)
+		}
+		if got != (protocol.ValidateRequest{Schema: 1, File: "profiles", Path: "/c/repo.yaml"}) {
+			t.Errorf("handler got %+v", got)
+		}
+	})
+
+	t.Run("a 5 KiB request exits 2 and the handler is not called", func(t *testing.T) {
+		got = protocol.ValidateRequest{}
+		big := `{"schema":1,"file":"x","path":"/` + strings.Repeat("a", 5<<10) + `"}`
+		rc, out, errOut := capture(t, func() int {
+			return mainArgs([]string{"__validate"}, testManifest, h, strings.NewReader(big))
+		})
+		if rc != 2 || out != "" || !strings.Contains(errOut, "larger than 4 KiB") {
+			t.Errorf("rc %d out %q err %q", rc, out, errOut)
+		}
+		if got != (protocol.ValidateRequest{}) {
+			t.Errorf("handler was called with %+v", got)
+		}
+	})
+
+	t.Run("a request that is not JSON exits 2", func(t *testing.T) {
+		rc, out, _ := capture(t, func() int {
+			return mainArgs([]string{"__validate"}, testManifest, h, strings.NewReader("nope"))
+		})
+		if rc != 2 || out != "" {
+			t.Errorf("rc %d out %q", rc, out)
+		}
+	})
+
+	t.Run("a handler error exits 1", func(t *testing.T) {
+		rc, out, errOut := capture(t, func() int {
+			return mainArgs([]string{"__validate"}, testManifest, Handlers{Run: noRun,
+				Validate: func(Context, protocol.ValidateRequest) (protocol.ValidateAnswer, error) {
+					return protocol.ValidateAnswer{}, errors.New("boom")
+				}}, strings.NewReader(`{"schema":1,"file":"a","path":"/p"}`))
+		})
+		if rc != 1 || out != "" || !strings.Contains(errOut, "boom") {
+			t.Errorf("rc %d out %q err %q", rc, out, errOut)
+		}
+	})
+
+	t.Run("without a handler the verb is refused", func(t *testing.T) {
+		rc, out, errOut := capture(t, func() int {
+			return mainArgs([]string{"__validate"}, testManifest, Handlers{Run: noRun}, strings.NewReader("{}"))
+		})
+		if rc != 2 || out != "" || !strings.Contains(errOut, "not supported") {
+			t.Errorf("rc %d out %q err %q", rc, out, errOut)
+		}
+	})
+
+	t.Run("the manifest lists validate once", func(t *testing.T) {
+		count := func(m protocol.Manifest, h Handlers) int {
+			_, out, _ := capture(t, func() int { return mainArgs([]string{"__manifest"}, m, h, nil) })
+			var back protocol.Manifest
+			if err := json.Unmarshal([]byte(out), &back); err != nil {
+				t.Fatalf("manifest %q: %v", out, err)
+			}
+			n := 0
+			for _, f := range back.Features {
+				if f == protocol.FeatureValidate {
+					n++
+				}
+			}
+			return n
+		}
+		if n := count(testManifest, h); n != 1 {
+			t.Errorf("handler set: validate listed %d times, want 1", n)
+		}
+		declared := testManifest
+		declared.Features = []string{protocol.FeatureValidate}
+		if n := count(declared, h); n != 1 {
+			t.Errorf("already declared: validate listed %d times, want 1", n)
+		}
+		if n := count(testManifest, Handlers{Run: noRun}); n != 0 {
+			t.Errorf("no handler: validate listed %d times, want 0", n)
+		}
+	})
+}

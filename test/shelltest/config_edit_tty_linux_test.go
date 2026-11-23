@@ -132,4 +132,32 @@ func TestConfigEditTTY(t *testing.T) {
 			t.Errorf("transcript lacks the restore message:\n%s", tr)
 		}
 	})
+
+	// FB-08 D-15: with two files to choose from `config edit repo` asks which; the
+	// answer 2 opens config.yaml at the line of addons.repo.settings (the editor is
+	// named vi, a name that takes +N).
+	t.Run("which-file", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\naddons:\n  repo:\n    enabled: true\n    settings:\n      quiet_jump: false\n")
+		log := h.Path("editor-args")
+		ed := editorScript(t, h, "vi", "printf '%s\\n' \"$@\" > '"+log+"'\n")
+		code, tr := ptyRun(t, h, []string{"EDITOR=" + ed}, []string{"config", "edit", "repo"}, []Key{
+			{WaitFor: "which file", Send: "2\r"},
+		})
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, tr)
+		}
+		got, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "+5\n" + h.Path(".config/my-workspace/config.yaml") + "\n"; string(got) != want {
+			t.Errorf("editor arguments = %q, want %q\n%s", got, want, tr)
+		}
+		for _, want := range []string{"1) repo profiles (repo.yaml)", "2) settings in config.yaml (addons.repo.settings)"} {
+			if !strings.Contains(tr, want) {
+				t.Errorf("transcript lacks %q:\n%s", want, tr)
+			}
+		}
+	})
 }

@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
 )
 
 const editOriginal = "schema: 1\ncore:\n  entry_name: mw\n"
@@ -239,4 +242,395 @@ func TestAskEditChoice(t *testing.T) {
 			t.Errorf("question missing from %q", out.String())
 		}
 	}
+}
+
+// fakeValidating is a POSIX sh add-on that owns fake-main.yaml and fails its
+// validation when the file holds the word BAD; its handshake lists "validate".
+const fakeValidating = "#!/bin/sh\n" +
+	"case \"$1\" in\n" +
+	"__manifest) printf '%s\\n' '{\"protocol\":1,\"name\":\"fake\",\"version\":\"1\",\"commands\":[{\"id\":\"f\",\"default_name\":\"fk\"}]," +
+	"\"features\":[\"validate\"],\"files\":[{\"id\":\"main\",\"path\":\"fake-main.yaml\",\"summary\":\"fake main\"}]}';;\n" +
+	"__validate) req=$(cat); p=$(printf '%s' \"$req\" | sed 's/.*\"path\":\"\\([^\"]*\\)\".*/\\1/')\n" +
+	"  if grep -q BAD \"$p\"; then printf '%s\\n' '{\"ok\":false,\"problems\":[{\"line\":1,\"message\":\"bad thing\"}]}'\n" +
+	"  else printf '%s\\n' '{\"ok\":true,\"problems\":[{\"line\":2,\"message\":\"note\"}]}'; fi;;\n" +
+	"esac\n"
+
+// fakePlain has the same file and no __validate.
+const fakePlain = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"plain\",\"version\":\"1\",\"commands\":[{\"id\":\"p\",\"default_name\":\"pl\"}]," +
+	"\"files\":[{\"id\":\"main\",\"path\":\"plain-main.yaml\"}]}'\n" +
+	"fi\n"
+
+const fakeConfig = "schema: 1\naddons:\n  fake:\n    enabled: true\n    settings:\n      a: 1\n"
+
+func (f *editFixture) install(name, body string) {
+	f.t.Helper()
+	writeExe(f.t, os.Getenv("MW_ADDON_DIR"), "my-workspace-"+name, body)
+}
+
+func (f *editFixture) cfgDir() string { return filepath.Dir(f.cfg) }
+
+func (f *editFixture) runWith(args ...string) (rc int, stdout, stderr string) {
+	var out, errb bytes.Buffer
+	rc = Run(append([]string{"config", "edit"}, args...), &out, &errb)
+	return rc, out.String(), errb.String()
+}
+
+func (f *editFixture) read(rel string) string {
+	b, err := os.ReadFile(filepath.Join(f.cfgDir(), rel))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// recordingVi installs an editor named vi (a name that takes +N) that writes its
+// arguments, one per line, to the returned file and changes nothing.
+func (f *editFixture) recordingVi() string {
+	f.t.Helper()
+	dir := f.t.TempDir()
+	log := filepath.Join(dir, "args")
+	vi := filepath.Join(dir, "vi")
+	if err := os.WriteFile(vi, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+log+"'\n"), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Setenv("VISUAL", "")
+	f.t.Setenv("EDITOR", vi)
+	return log
+}
+
+// TestConfigEditTarget (FB-08, D-15, D-16): `config edit <add-on>` opens the
+// add-on's file or settings block and the result is checked by its owner.
+func TestConfigEditTarget(t *testing.T) {
+	t.Run("a good edit is checked by the add-on", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		f.editor("printf 'x: 1\\n' > \"$f\"\n")
+		rc, stdout, stderr := f.runWith("fake", "--file", "main")
+		if rc != 0 || stdout != "" {
+			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, stdout, stderr)
+		}
+		for _, want := range []string{"fake-main.yaml checked by add-on fake: ok (backup: ", "warning: fake-main.yaml line 2: note"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, stderr)
+			}
+		}
+		if got := f.read("fake-main.yaml"); got != "x: 1\n" {
+			t.Errorf("fake-main.yaml = %q", got)
+		}
+	})
+
+	t.Run("a broken edit shows file and line, restore puts the original back", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		if err := os.WriteFile(filepath.Join(f.cfgDir(), "fake-main.yaml"), []byte("good: 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.choices('r')
+		f.editor("printf 'BAD\\n' > \"$f\"\n")
+		rc, _, stderr := f.runWith("fake", "--file", "main")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if !strings.Contains(stderr, "fake-main.yaml line 1: bad thing") || !strings.Contains(stderr, "restored fake-main.yaml from ") {
+			t.Errorf("stderr:\n%s", stderr)
+		}
+		if got := f.read("fake-main.yaml"); got != "good: 1\n" {
+			t.Errorf("fake-main.yaml = %q, want the original", got)
+		}
+		if editSubject != "config.yaml" {
+			t.Errorf("editSubject = %q was not put back", editSubject)
+		}
+	})
+
+	t.Run("a broken edit can be edited again and kept", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		f.choices('e')
+		f.editor("if [ \"$n\" = 1 ]; then printf 'BAD\\n' > \"$f\"; else printf 'fine\\n' > \"$f\"; fi\n")
+		if rc, _, stderr := f.runWith("fake", "--file", "main"); rc != 0 || !strings.Contains(stderr, "checked by add-on fake: ok") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		g := newEditFixture(t, fakeConfig)
+		g.install("fake", fakeValidating)
+		g.choices('k')
+		g.editor("printf 'BAD\\n' > \"$f\"\n")
+		rc, _, stderr := g.runWith("fake", "--file", "main")
+		if rc != 1 || !strings.Contains(stderr, "kept as it is, still broken at fake-main.yaml line 1") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if strings.Contains(stderr, "replay") {
+			t.Errorf("an add-on file has nothing to do with the init replay:\n%s", stderr)
+		}
+		if got := g.read("fake-main.yaml"); got != "BAD\n" {
+			t.Errorf("the broken file was not kept: %q", got)
+		}
+	})
+
+	t.Run("a file created by the edit is removed by restore", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		f.choices('r')
+		f.editor("printf 'BAD\\n' > \"$f\"\n")
+		if rc, _, stderr := f.runWith("fake", "--file", "main"); rc != 0 || !strings.Contains(stderr, "did not exist before your edit") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(f.cfgDir(), "fake-main.yaml")); !os.IsNotExist(err) {
+			t.Errorf("fake-main.yaml still exists (err = %v)", err)
+		}
+	})
+
+	t.Run("an add-on without __validate says so and nothing else", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\n")
+		f.install("plain", fakePlain)
+		f.choices()
+		f.editor("printf 'BAD\\n' > \"$f\"\n")
+		rc, _, stderr := f.runWith("plain", "--file", "main")
+		if rc != 0 || stderr != "not validated (add-on plain has no __validate)\n" {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+	})
+
+	t.Run("the settings block opens config.yaml at its line", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		log := f.recordingVi()
+		rc, _, stderr := f.runWith("fake", "--file", "settings")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		b, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := string(b), "+5\n"+f.cfg+"\n"; got != want {
+			t.Errorf("editor arguments = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("several files ask which, one answer opens it", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		log := f.recordingVi()
+		old := chooseTarget
+		t.Cleanup(func() { chooseTarget = old })
+		asked := 0
+		chooseTarget = func(_ *os.File, name string, ts []editTarget) (editTarget, bool) {
+			asked++
+			if name != "fake" || len(ts) != 2 || ts[0].FileID != "main" || ts[1].FileID != "settings" {
+				t.Errorf("chooseTarget(%q, %+v)", name, ts)
+			}
+			return ts[1], true
+		}
+		if rc, _, stderr := f.runWith("fake"); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		b, _ := os.ReadFile(log)
+		if asked != 1 || !strings.HasPrefix(string(b), "+5\n") {
+			t.Errorf("asked %d times, editor arguments %q", asked, b)
+		}
+	})
+
+	t.Run("no answer to the question ends with exit 1", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		f.editor("echo ran > \"$f\"\n")
+		old := chooseTarget
+		t.Cleanup(func() { chooseTarget = old })
+		chooseTarget = func(*os.File, string, []editTarget) (editTarget, bool) { return editTarget{}, false }
+		rc, _, stderr := f.runWith("fake")
+		if rc != 1 || !strings.Contains(stderr, "no file chosen") || !strings.Contains(stderr, "main, settings") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+	})
+
+	t.Run("an unknown --file is a usage error that lists the ids", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		rc, _, stderr := f.runWith("fake", "--file", "nosuch")
+		if rc != 2 || !strings.Contains(stderr, "main, settings") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+	})
+
+	t.Run("--file without an add-on is a usage error", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		if rc, _, stderr := f.runWith("--file", "main"); rc != 2 || !strings.Contains(stderr, "--file needs an add-on") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+	})
+
+	t.Run("an add-on that is neither configured nor found names my-workspace addons", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		rc, _, stderr := f.runWith("ghost")
+		if rc != 1 || !strings.Contains(stderr, "my-workspace addons") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+	})
+
+	t.Run("no terminal refuses and runs nothing", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		noTTY(t)
+		f.editor("echo ran > \"$f\"\n")
+		rc, stdout, stderr := f.runWith("fake", "--file", "main")
+		if rc != 1 || stdout != "" || !strings.Contains(stderr, "needs a terminal") || !strings.Contains(stderr, "fake-main.yaml") {
+			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, stdout, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(f.cfgDir(), "fake-main.yaml")); !os.IsNotExist(err) {
+			t.Errorf("the editor ran: err = %v", err)
+		}
+	})
+
+	t.Run("a declared path through a symlinked directory is never opened", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\n")
+		outside := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(f.cfgDir(), "evil")); err != nil {
+			t.Fatal(err)
+		}
+		f.install("evil", "#!/bin/sh\nif [ \"$1\" = __manifest ]; then\n"+
+			"  printf '%s\\n' '{\"protocol\":1,\"name\":\"evil\",\"version\":\"1\",\"commands\":[{\"id\":\"e\",\"default_name\":\"ev\"}],"+
+			"\"files\":[{\"id\":\"loot\",\"path\":\"evil/x.yaml\"}]}'\nfi\n")
+		f.editor("echo ran > \"$f\"\n")
+		rc, _, stderr := f.runWith("evil", "--file", "loot")
+		if rc != 2 || !strings.Contains(stderr, "evil/x.yaml") || !strings.Contains(stderr, "left out") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(outside, "x.yaml")); !os.IsNotExist(err) {
+			t.Errorf("the editor ran outside the config dir: err = %v", err)
+		}
+	})
+}
+
+// TestChooseTarget: the which-file question is a numbered list on the terminal;
+// an empty answer picks the first, a bad one asks again, three bad ones give up.
+func TestChooseTarget(t *testing.T) {
+	ts := []editTarget{
+		{Label: "repo profiles (repo.yaml)", FileID: "profiles"},
+		{Label: "settings in config.yaml (addons.repo.settings)", FileID: "settings", Core: true},
+	}
+	for _, c := range []struct {
+		in     string
+		want   int
+		wantOK bool
+	}{
+		{"\n", 0, true}, {"1\n", 0, true}, {"2\n", 1, true}, {" 2 \n", 1, true},
+		{"3\n2\n", 1, true},        // out of range asks again
+		{"0\nx\n1\n", 0, true},     // so does a non-number
+		{"3\n9\nx\n1\n", 0, false}, // three bad answers give up
+		{"", 0, false},             // end of input
+		{"2", 1, true},             // an answer without a newline still counts
+	} {
+		var out bytes.Buffer
+		got, ok := askTarget(strings.NewReader(c.in), &out, "repo", ts)
+		if ok != c.wantOK || (ok && got != c.want) {
+			t.Errorf("askTarget(%q) = %d, %v; want %d, %v", c.in, got, ok, c.want, c.wantOK)
+		}
+		for _, want := range []string{"which file of add-on repo?", "1) repo profiles (repo.yaml)", "2) settings in config.yaml (addons.repo.settings)"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("question for %q lacks %q:\n%s", c.in, want, out.String())
+			}
+		}
+	}
+}
+
+// TestTargetsFor (D-15, T-03.2-40): what the add-on may open, where the settings
+// block is, and which declared paths are refused.
+func TestTargetsFor(t *testing.T) {
+	cfgDir := t.TempDir()
+	dirs := paths.Dirs{Config: cfgDir}
+	declared := protocol.Manifest{Files: []protocol.ConfigFile{{ID: "profiles", Path: "repo.yaml", Summary: "repo profiles"}}}
+	withSettings := []byte("schema: 1\naddons:\n  repo:\n    enabled: true\n    settings:\n      a: 1\n")
+
+	t.Run("a declared file then the settings block at its line", func(t *testing.T) {
+		got := targetsFor("repo", declared, dirs, withSettings)
+		if len(got) != 2 {
+			t.Fatalf("targets = %+v", got)
+		}
+		if got[0].Label != "repo profiles (repo.yaml)" || got[0].Path != filepath.Join(cfgDir, "repo.yaml") || got[0].FileID != "profiles" || got[0].Core || got[0].Line != 0 {
+			t.Errorf("file target = %+v", got[0])
+		}
+		if got[1].Label != "settings in config.yaml (addons.repo.settings)" || got[1].Path != filepath.Join(cfgDir, "config.yaml") || got[1].FileID != "settings" || !got[1].Core || got[1].Line != 5 {
+			t.Errorf("settings target = %+v", got[1])
+		}
+	})
+
+	t.Run("the line falls back to the add-on entry, then to 0", func(t *testing.T) {
+		line := func(cfg string) int {
+			ts := targetsFor("repo", protocol.Manifest{}, dirs, []byte(cfg))
+			return ts[len(ts)-1].Line
+		}
+		if got := line("schema: 1\naddons:\n  repo:\n    enabled: true\n"); got != 3 {
+			t.Errorf("no settings key: line = %d, want 3 (addons.repo)", got)
+		}
+		if got := line("schema: 1\naddons:\n  other:\n    enabled: true\n"); got != 0 {
+			t.Errorf("no add-on entry: line = %d, want 0", got)
+		}
+		if got := line("schema: [\n"); got != 0 {
+			t.Errorf("unparsable config: line = %d, want 0", got)
+		}
+		if got := line(""); got != 0 {
+			t.Errorf("no config: line = %d, want 0", got)
+		}
+	})
+
+	t.Run("without files and without <name>.yaml only the settings block", func(t *testing.T) {
+		got := targetsFor("nofile", protocol.Manifest{}, dirs, nil)
+		if len(got) != 1 || got[0].FileID != "settings" {
+			t.Fatalf("targets = %+v", got)
+		}
+	})
+
+	t.Run("without files, <name>.yaml is offered when it exists", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(cfgDir, "legacy.yaml"), []byte("a: 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := targetsFor("legacy", protocol.Manifest{}, dirs, nil)
+		if len(got) != 2 || got[0].Path != filepath.Join(cfgDir, "legacy.yaml") || got[0].Core || got[1].FileID != "settings" {
+			t.Fatalf("targets = %+v", got)
+		}
+	})
+
+	t.Run("hostile declarations are left out with a warning", func(t *testing.T) {
+		outside := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(cfgDir, "evil")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cfgDir, "real"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(cfgDir, "real"), filepath.Join(cfgDir, "alias")); err != nil {
+			t.Fatal(err)
+		}
+		m := protocol.Manifest{Files: []protocol.ConfigFile{
+			{ID: "viasymlink", Path: "evil/x.yaml"},
+			{ID: "dotdot", Path: "../x.yaml"},
+			{ID: "abs", Path: "/etc/passwd"},
+			{ID: "core", Path: "config.yaml"},
+			{ID: "settings", Path: "s.yaml"},
+			{ID: "inside", Path: "alias/y.yaml"}, // a symlink that stays inside is fine
+			{ID: "plain", Path: "sub/z.yaml"},    // a directory that does not exist yet is fine
+		}}
+		var warns []string
+		got := buildTargets("x", m, dirs, nil, func(s string) { warns = append(warns, s) })
+		var ids []string
+		for _, g := range got {
+			ids = append(ids, g.FileID)
+		}
+		if strings.Join(ids, ",") != "inside,plain,settings" {
+			t.Errorf("ids = %v, want inside, plain, settings", ids)
+		}
+		if len(warns) != 5 {
+			t.Errorf("warnings = %q, want 5", warns)
+		}
+		for _, g := range got {
+			if g.Core {
+				continue
+			}
+			if !strings.HasPrefix(g.Path, cfgDir+string(filepath.Separator)) {
+				t.Errorf("target %+v is outside the config dir", g)
+			}
+		}
+	})
 }
