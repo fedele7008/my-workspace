@@ -13,8 +13,8 @@ import (
 )
 
 // TestFormFullScreen drives the real full-screen (non line mode) form on a pty:
-// it draws the prefilled values on the terminal, Enter through every field
-// submits them, and Esc on another run cancels.
+// it draws the prefilled values on the terminal, one Enter on the first field
+// submits them (D-13), and Esc on another run cancels.
 func TestFormFullScreen(t *testing.T) {
 	run := func(t *testing.T, keys func(master *os.File, drawn func(string) bool, press func(key string) bool)) (Profile, error) {
 		t.Helper()
@@ -90,18 +90,14 @@ func TestFormFullScreen(t *testing.T) {
 		}
 	}
 
-	t.Run("enter keeps the prefilled values", func(t *testing.T) {
+	t.Run("enter on the first field submits", func(t *testing.T) {
 		p, err := run(t, func(m *os.File, drawn func(string) bool, press func(string) bool) {
 			if !drawn("release/7.2") {
 				t.Error("the prefilled ref was never drawn on the terminal")
 			}
-			for i := range allFields {
-				// The last Enter submits and closes the form: it may leave no
-				// further output to wait for.
-				if !press("\r") && i < len(allFields)-1 {
-					t.Errorf("the form did not react to Enter on field %d", i+1)
-				}
-			}
+			// Enter submits from any field once every field is valid (D-13). The
+			// form closes, so there may be no further output to wait for.
+			_, _ = io.WriteString(m, "\r")
 		})
 		if err != nil {
 			t.Fatal(err)

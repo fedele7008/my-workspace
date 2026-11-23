@@ -89,7 +89,7 @@ func formSpecs(p *Profile, names []string, accessible bool) []fieldSpec {
 		{fieldAlias, "Alias", &p.Alias, ValidateAliasField},
 		{fieldProject, "Project", &p.Project, required("project")},
 		{fieldVersion, "Version", &p.Version, noControl},
-		{fieldRemote, "Remote URL", &p.Remote, required("remote")},
+		{fieldRemote, "Remote URL", &p.Remote, noControl},
 		{fieldRef, "Branch or tag", &p.Ref, required("ref")},
 		{fieldRefType, "Ref type (branch, tag or commit)", &p.RefType, ValidateRefType},
 	}
@@ -127,14 +127,16 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string) error 
 		p.Remote = shown
 	}
 	var inputs []huh.Field
-	for _, s := range formSpecs(p, fields, accessible) {
+	specs := formSpecs(p, fields, accessible)
+	for _, s := range specs {
 		inputs = append(inputs, huh.NewInput().Title(s.Title).Value(s.Value).Validate(s.Validate))
 	}
 	if accessible {
 		// Accessible mode draws no group title; say what the form is for.
 		fmt.Fprintln(tty, title)
 	}
-	err := runForm(tty, huh.NewForm(huh.NewGroup(inputs...).Title(title)), nil)
+	form := huh.NewForm(huh.NewGroup(inputs...).Title(title))
+	err := runFormWith(tty, form, profileFormFilter(form, inputs, specs))
 	if masked && p.Remote == shown {
 		p.Remote = secret
 	}
@@ -258,11 +260,121 @@ func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
 	}
 }
 
-// runForm runs f on tty. Cancelling it (Esc or Ctrl-C in the full-screen form,
-// Ctrl-C or Ctrl-D in line mode) returns ErrFormCancelled. onResize, when not
-// nil, is called with the terminal width on every window-size message of the
-// full-screen form; the line mode does not use it.
+// profileFormFilter is the Bubble Tea message filter of the full-screen profile
+// forms (add, edit, the clone questions; D-13). It keeps formFilter's rules and
+// adds the form keys the user asked for:
+//
+//   - Down, Ctrl-J and Ctrl-N go to the next field, Up, Ctrl-K and Ctrl-P to the
+//     previous one. They are turned into huh's own Tab and Shift-Tab, so the
+//     text input never sees Ctrl-K and cannot kill the rest of a prefilled value
+//     (movement wins over kill-line). Down on the last field and Up on the first
+//     do nothing: huh would submit on a Tab at the end.
+//   - Enter submits from any field, but only when every field passes its rule;
+//     otherwise focus goes to the first invalid field and its error is shown, and
+//     nothing is submitted.
+//
+// Esc and Ctrl-C are huh's Quit binding (see runFormBody). fields and specs are
+// the inputs of f and the rules they were built from, in the same order. The
+// filter runs on the program's event loop before Update, so it may move focus
+// itself without racing the form.
+func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(tea.Model, tea.Msg) tea.Msg {
+	base := formFilter(nil)
+	focused := func() int {
+		cur := f.GetFocusedField()
+		for i, fl := range fields {
+			if fl == cur {
+				return i
+			}
+		}
+		return -1
+	}
+	return func(m tea.Model, msg tea.Msg) tea.Msg {
+		msg = base(m, msg)
+		k, ok := msg.(tea.KeyPressMsg)
+		if !ok {
+			return msg
+		}
+		switch k.String() {
+		case "up", "ctrl+k", "ctrl+p":
+			if focused() == 0 {
+				return nil
+			}
+			return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+		case "down", "ctrl+j", "ctrl+n":
+			if focused() == len(fields)-1 {
+				return nil
+			}
+			return tea.KeyPressMsg{Code: tea.KeyTab}
+		case "enter":
+			first := -1
+			for i, s := range specs {
+				if s.Validate(*s.Value) != nil {
+					first = i
+					break
+				}
+			}
+			if first < 0 {
+				return submitForm(f)
+			}
+			cur := focused()
+			if cur < 0 || cur == first {
+				return msg // huh validates the field and shows its error
+			}
+			// Move to the first invalid field, then press Enter there so huh
+			// validates it and draws the error. The moves are made here, at once,
+			// not as queued keys: a queued key would be read by the field that is
+			// still focused.
+			var cmds []tea.Cmd
+			for n := 0; cur != first && n < len(fields); n++ {
+				if cur < first {
+					cmds = append(cmds, f.NextField())
+				} else {
+					cmds = append(cmds, f.PrevField())
+				}
+				cur = focused()
+			}
+			cmds = append(cmds, func() tea.Msg { return tea.KeyPressMsg{Code: tea.KeyEnter} })
+			return tea.BatchMsg(cmds)
+		}
+		return msg
+	}
+}
+
+// formRedrawn is a message that changes nothing: it makes the event loop draw
+// the form once more before the message that follows it in a sequence.
+type formRedrawn struct{}
+
+// submitForm submits f the way huh does when Enter is pressed on its last field,
+// so the form's last frame is erased from the terminal, and returns the message
+// that ends the program. If huh refuses (a field still carries an error) the
+// program is ended without the erase: the values were already checked.
+func submitForm(f *huh.Form) tea.Msg {
+	cmd := f.NextGroup()
+	if f.State != huh.StateCompleted || cmd == nil {
+		return tea.QuitMsg{}
+	}
+	// A sequence is delivered in order and each message is processed, with its
+	// redraw, before the next is read: the blank view is drawn, then Quit.
+	return tea.Sequence(func() tea.Msg { return formRedrawn{} }, cmd)()
+}
+
+// runForm runs f on tty with the multi-select keys of huh (scan and import).
+// Cancelling it (Esc or Ctrl-C in the full-screen form, Ctrl-C or Ctrl-D in line
+// mode) returns ErrFormCancelled. onResize, when not nil, is called with the
+// terminal width on every window-size message of the full-screen form; the line
+// mode does not use it.
 func runForm(tty *os.File, f *huh.Form, onResize func(width int)) error {
+	return runFormBody(tty, f, formFilter(onResize))
+}
+
+// runFormWith runs a profile form f on tty with filter (profileFormFilter).
+func runFormWith(tty *os.File, f *huh.Form, filter func(tea.Model, tea.Msg) tea.Msg) error {
+	return runFormBody(tty, f, filter)
+}
+
+// runFormBody runs f on tty: full-screen with filter in front of the form, or
+// huh's line mode, which has no keys and does not use filter.
+func runFormBody(tty *os.File, f *huh.Form, filter func(tea.Model, tea.Msg) tea.Msg) error {
 	if !isAccessible() {
 		// huh quits on Ctrl-C only; Esc cancels too (D-03).
 		km := huh.NewDefaultKeyMap()
@@ -270,7 +382,7 @@ func runForm(tty *os.File, f *huh.Form, onResize func(width int)) error {
 		// The order matters: huh v2.0.3 Form.WithProgramOptions replaces the whole
 		// option list while WithInput and WithOutput append to it, so calling it
 		// after them would drop the terminal and run the form on stdin and stdout.
-		err := f.WithKeyMap(km).WithProgramOptions(tea.WithFilter(formFilter(onResize))).WithInput(tty).WithOutput(tty).Run()
+		err := f.WithKeyMap(km).WithProgramOptions(tea.WithFilter(filter)).WithInput(tty).WithOutput(tty).Run()
 		if errors.Is(err, huh.ErrUserAborted) {
 			return ErrFormCancelled
 		}

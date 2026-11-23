@@ -115,24 +115,31 @@ profiles:
 	h.WriteFile("work/prod-7.2/.git/HEAD", "ref: refs/heads/release/7.2\n")
 }
 
-// TestRepoEditForm (REPO-07, D-03): `repo edit p72` with no flags opens the form
-// prefilled with the stored values; changing only Version to 7.20 updates that
-// one field, written as a string, and every comment and other value survives.
+// TestRepoEditForm (REPO-07, D-03, D-13): `repo edit p72` with no flags opens
+// the full-screen form prefilled with the stored values. Ctrl-N and Ctrl-J move
+// down to Version, the prefilled 7.2 is cleared and 7.20 typed, and one Enter
+// submits from that field: only Version changes, written as a string, and every
+// comment and other value survives. The D-13 keys exist only in the full-screen
+// form (the harness default TERM=dumb is huh's line mode, which has none), so the
+// session sets TERM=xterm-256color. Every field title is on screen from the first
+// frame, so a wait for a later title would not prove that focus moved: each key
+// waits for the redraw the previous one caused instead.
 func TestRepoEditForm(t *testing.T) {
 	for _, sh := range []Shell{Bash} {
 		t.Run(string(sh), func(t *testing.T) {
 			RequireContainer(t)
 			h := NewHome(t)
 			seedEditHome(h)
-			s := Start(t, h, sh, Interactive, StartOpts{})
+			s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{"TERM=xterm-256color"}})
 
+			// The first wait is for the last title of the first frame, so the next
+			// two match only the redraws the movements cause (a changed line is
+			// redrawn, an unchanged one is not). The edit and Enter go out in one
+			// write: they all reach the focused Version field in order.
 			r := s.RunKeys("repo edit p72",
-				Key{"Alias", "\r"},
-				Key{"Project", "\r"},
-				Key{"Version", "7.20\r"},
-				Key{"Remote URL", "\r"},
-				Key{"Branch or tag", "\r"},
-				Key{"Ref type", "\r"})
+				Key{"Ref type", "\x0e"}, // Ctrl-N: Alias to Project
+				Key{"Project", "\n"},    // Ctrl-J: Project to Version
+				Key{"Version", "\x05\x157.20\r"})
 			if r.RC != 0 {
 				t.Fatalf("repo edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
 			}

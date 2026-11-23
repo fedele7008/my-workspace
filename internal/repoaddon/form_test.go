@@ -73,7 +73,8 @@ func TestFormValidators(t *testing.T) {
 		{"project", "prod", true},
 		{"version", "", true},
 		{"version", "7\x1b[2J", false},
-		{"remote", "", false},
+		{"remote", "", true}, // optional (D-02)
+		{"remote", "a\x1bb", false},
 		{"ref", "", false},
 		{"ref", "release/7.2", true},
 		{"ref_type", "branch", true},
@@ -99,8 +100,11 @@ func TestFormValidatorsAccessible(t *testing.T) {
 	if err := by["project"].Validate(""); err != nil {
 		t.Errorf("empty line over a prefilled project: %v", err)
 	}
-	if err := by["remote"].Validate(""); err == nil {
-		t.Error("empty line over an empty required remote was accepted")
+	if err := by["remote"].Validate(""); err != nil {
+		t.Errorf("empty line over an empty remote (optional, D-02): %v", err)
+	}
+	if err := by["remote"].Validate("a\x1bb"); err == nil {
+		t.Error("a control character in the remote was accepted in line mode")
 	}
 	if err := by["alias"].Validate("ls"); err == nil {
 		t.Error("reserved alias accepted in line mode")
