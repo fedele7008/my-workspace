@@ -6,7 +6,6 @@
 env MW_ADDON_DIR=/opt/mw/addons
 env PATH=/opt/mw/bin:/usr/bin:/bin
 env MW_SHELL=bash
-env MW_DIRECTIVE_FILE=$WORK/df1
 
 # Tracer: a one-commit checkout with no origin.
 exec git -c init.defaultBranch=main init -q home/work/solo
@@ -21,7 +20,33 @@ grep 'ref: main' xdg/config/my-workspace/repo.yaml
 grep 'ref_type: branch' xdg/config/my-workspace/repo.yaml
 ! grep 'remote:' xdg/config/my-workspace/repo.yaml
 
-# The registered checkout is a jump target like any other.
+# Discretion cases (accepted as-is). A checkout on an unborn branch (no commit
+# yet) registers with the branch git names.
+exec git -c init.defaultBranch=main init -q home/work/fresh
+exec git -C home/work/fresh symbolic-ref HEAD refs/heads/main
+exec my-workspace run repo repo -- add --path $WORK/home/work/fresh
+stderr 'repo: note: fresh has no remote'
+grep 'dir: fresh\n(    [^\n]+\n)*    ref: main\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+
+# A detached HEAD at a commit no tag names registers as a commit, by its 12-digit SHA.
+exec git -c init.defaultBranch=main init -q home/work/det
+exec git -C home/work/det -c user.name=mw -c user.email=mw@test -c commit.gpgsign=false commit -q --allow-empty -m one
+exec git -C home/work/det checkout -q --detach
+exec my-workspace run repo repo -- add --path $WORK/home/work/det
+grep 'dir: det\n(    [^\n]+\n)*    ref: [0-9a-f]{12}\n    ref_type: commit' xdg/config/my-workspace/repo.yaml
+
+# A checkout git cannot read still needs --ref (and --project here); a missing
+# --ref exits 2 naming it, and the remote is never named as missing. The
+# editor path is covered by the unit tests.
+mkdir home/work/bare/.git
+! exec my-workspace run repo repo -- add --path $WORK/home/work/bare --project x
+stderr 'missing required flag\(s\): --ref$'
+! stderr 'missing required flag.*--remote'
+! grep 'dir: bare' xdg/config/my-workspace/repo.yaml
+
+# The registered checkout is a jump target like any other (a fresh directive file
+# for the one call that writes it).
+env MW_DIRECTIVE_FILE=$WORK/df1
 exec my-workspace run repo jump -- solo
 grep 'cd -- ''.*/home/work/solo''$' df1
 

@@ -95,6 +95,38 @@ func TestAddFlagsBeatInference(t *testing.T) {
 	}
 }
 
+// TestAddNoRemote (FB-01, D-01, D-02): a checkout git reads but that has no
+// remote registers with an empty remote, the ref git reports, and the note.
+func TestAddNoRemote(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "", "work/solo")
+	stubInspect(t, Checkout{Ref: "main", RefType: "branch"}, nil)
+	dir := filepath.Join(a.Home, "work/solo")
+	if code := a.add([]string{"--path", dir}); code != 0 {
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	ps, _, _ := a.Store.Load()
+	if len(ps) != 1 {
+		t.Fatalf("registered %+v", ps)
+	}
+	if p := ps[0]; p.Remote != "" || p.Ref != "main" || p.RefType != "branch" || p.Project != "solo" {
+		t.Errorf("registered %+v, want empty remote, ref main, ref_type branch, project solo", p)
+	}
+	if !strings.Contains(errb.String(), "repo: note: solo has no remote; it cannot be re-cloned after a move") {
+		t.Errorf("stderr %q lacks the no-remote note", errb.String())
+	}
+
+	// Version inference from the ref still applies.
+	a, _, errb, _ = manageApp(t, "", "work/solo")
+	stubInspect(t, Checkout{Ref: "release/1.0", RefType: "branch"}, nil)
+	if code := a.add([]string{"--path", filepath.Join(a.Home, "work/solo")}); code != 0 {
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	ps, _, _ = a.Store.Load()
+	if len(ps) != 1 || ps[0].Version != "1.0" || ps[0].Remote != "" {
+		t.Errorf("registered %+v, want version 1.0 and empty remote", ps)
+	}
+}
+
 func TestAddMissingFieldNamesFlag(t *testing.T) {
 	a, _, errb, file := manageApp(t, "", "work/prod-7.2")
 	stubInspect(t, Checkout{}, io.ErrUnexpectedEOF)

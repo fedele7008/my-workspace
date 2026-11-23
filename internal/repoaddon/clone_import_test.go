@@ -57,7 +57,7 @@ func TestRepoImportCheckouts(t *testing.T) {
 	}
 	reasons := map[string]string{
 		"det":   "skip det: cannot re-clone: ref_type commit",
-		"norem": "skip norem: cannot re-clone: no remote",
+		"norem": "skip norem: no remote — copy the folder yourself",
 		"noref": "skip noref: cannot re-clone: no ref",
 		"dash":  "skip dash: cannot re-clone: unsafe remote or ref",
 		"here":  "same here: directory exists; kept",
@@ -65,6 +65,9 @@ func TestRepoImportCheckouts(t *testing.T) {
 	check := func(t *testing.T, got []string, todo string) {
 		t.Helper()
 		for alias, want := range reasons {
+			if alias == "norem" && strings.HasPrefix(strings.TrimPrefix(want, "skip norem: "), "not cloned") {
+				t.Errorf("the no-remote note must not count as work left undone: %q", want)
+			}
 			found := false
 			for _, l := range got {
 				found = found || l == want

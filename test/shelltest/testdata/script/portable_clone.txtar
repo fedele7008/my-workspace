@@ -1,6 +1,6 @@
 # MIG-04 never overwrite, RESEARCH Pitfall 12, Security Domain and MIG-02 (no
 # secret in the import output), through the shipped binary and a real git. One
-# bundle of six profiles is imported with --yes into a home where:
+# bundle of seven profiles is imported with --yes into a home where:
 #   p72   is cloneable and absent           -> cloned
 #   keep  is cloneable but a plain directory with a note already stands there
 #                                            -> `directory exists; kept`, untouched
@@ -9,6 +9,7 @@
 #   evil  has an ext:: remote               -> refused by git, nothing executed
 #   cred  has a password in its remote and a clone that fails at once
 #                                            -> failed, the password never printed
+#   solo  has no remote                     -> registered, `no remote — copy the folder yourself`
 # The import exits 1 (a clone failed). A second run offers the still-missing
 # repositories again (D-13 as amended) and does not redo the finished clone. This
 # file does not assert a whole-tree no-op, because `gone` is still undone;
@@ -23,7 +24,7 @@ env MW_SHELL=bash
 chmod 755 bin/pwn
 mkremote remotes/prod.git
 
-# Home A: six profiles.
+# Home A: seven profiles.
 mkdir xdg/config/my-workspace
 cp cfg/config.yaml xdg/config/my-workspace/config.yaml
 env MW_DIRECTIVE_FILE=$WORK/df1
@@ -37,6 +38,8 @@ mkdir home/work/evil/.git
 exec my-workspace run repo repo -- add --path $WORK/home/work/evil --alias evil --project evil --remote ext::$WORK/bin/pwn --ref main
 mkdir home/work/cred/.git
 exec my-workspace run repo repo -- add --path $WORK/home/work/cred --alias cred --project cred --remote https://bob:s3cr3tpass@127.0.0.1:9/cred.git --ref main
+mkdir home/work/solo/.git
+exec my-workspace run repo repo -- add --path $WORK/home/work/solo --alias solo --project solo --ref main
 exec my-workspace export $WORK/a.mwbundle
 
 # Home B: a plain directory already stands where `keep` would go.
@@ -56,6 +59,7 @@ stderr 'repo: gone: failed'
 stderr 'repo: det: skipped: cannot re-clone: ref_type commit'
 stderr 'repo: evil: failed'
 stderr 'repo: cred: failed'
+stderr 'repo: solo: skipped: no remote — copy the folder yourself'
 ! stdout s3cr3tpass
 ! stderr s3cr3tpass
 exists b/work/prod-7.2/BRANCH
@@ -68,6 +72,8 @@ exec ls -A b/work
 ! stdout 'mw-clone'
 grep 'alias: gone' b/.config/my-workspace/repo.yaml
 grep 'alias: det' b/.config/my-workspace/repo.yaml
+grep 'alias: solo' b/.config/my-workspace/repo.yaml
+! exists b/work/solo
 
 # Second run: the repositories that are still missing are offered again and fail
 # again; the clone that worked is not redone; the directory that was kept is

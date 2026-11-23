@@ -55,6 +55,20 @@ func TestEditProfileValid(t *testing.T) {
 	}
 }
 
+// An entry whose remote is empty is accepted (D-02): the checkout was never pushed.
+func TestEditProfileEmptyRemote(t *testing.T) {
+	sc := script(t, "for f; do :; done\nsed 's/^remote:.*/remote: \"\"/' \"$f\" > \"$f.new\" && cat \"$f.new\" > \"$f\" && rm \"$f.new\"\n")
+	got, changed, err := editProfile(fullProfile(), editorEnv(map[string]string{"VISUAL": "sh " + sc}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fullProfile()
+	want.Remote = ""
+	if !changed || got != want {
+		t.Errorf("got %+v changed %v, want %+v and changed", got, changed, want)
+	}
+}
+
 func TestEditProfileEditorOnly(t *testing.T) {
 	sc := script(t, "exit 0\n")
 	got, changed, err := editProfile(fullProfile(), editorEnv(map[string]string{"EDITOR": "sh " + sc}), nil)
@@ -81,6 +95,8 @@ func TestEditProfileInvalid(t *testing.T) {
 		{"not yaml", "alias: [unclosed\n", "yaml"},
 		{"unknown key", "alias: a\nproject: prod\nremote: x\nref: r\nref_type: branch\nversoin: 7\n", "versoin"},
 		{"empty project", "alias: a\nproject: \"\"\nremote: x\nref: r\nref_type: branch\n", "project"},
+		{"empty ref", "alias: a\nproject: prod\nremote: x\nref: \"\"\nref_type: branch\n", "ref"},
+		{"control character in remote", "alias: a\nproject: prod\nremote: \"a\\u001bb\"\nref: r\nref_type: branch\n", "remote"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "content")

@@ -256,7 +256,7 @@ func restore(req protocol.ImportRequest, home string, cands []Profile, fresh fun
 		}
 		switch {
 		case p.Remote == "":
-			change("skip", p.Name(), "cannot re-clone: no remote")
+			change("skip", p.Name(), "no remote — copy the folder yourself")
 		case p.Ref == "":
 			change("skip", p.Name(), "cannot re-clone: no ref")
 		case p.RefType == "commit":

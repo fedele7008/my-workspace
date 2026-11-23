@@ -180,11 +180,15 @@ func parseEdited(data []byte) (editDoc, error) {
 		return doc, err
 	}
 	for _, f := range []struct{ name, value string }{
-		{fieldProject, doc.Project}, {fieldRemote, doc.Remote}, {fieldRef, doc.Ref},
+		{fieldProject, doc.Project}, {fieldRef, doc.Ref},
 	} {
 		if err := required(f.name)(f.value); err != nil {
 			return doc, err
 		}
+	}
+	// The remote is optional (D-02): a checkout that was never pushed has none.
+	if err := noControl(doc.Remote); err != nil {
+		return doc, fmt.Errorf("%s %v", fieldRemote, err)
 	}
 	if err := noControl(doc.Version); err != nil {
 		return doc, fmt.Errorf("version %v", err)
