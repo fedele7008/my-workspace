@@ -155,6 +155,18 @@ grep '! q72: ~/work/q72 is missing' out.txt
 mv home/work/q72.moved home/work/q72
 cmp xdg/config/my-workspace/repo.yaml snap-q72.yaml
 
+# An unreachable remote is one `cannot reach` line within seconds: no prompt and no
+# timed-out repo section. Port 9 refuses the connection at once (and the lanes have
+# no network), so git fails quickly.
+exec git -c init.defaultBranch=main init -q home/work/unreach
+exec git -C home/work/unreach remote add origin git://127.0.0.1:9/x.git
+exec my-workspace run repo repo -- add --path $WORK/home/work/unreach --alias unreach --remote git://127.0.0.1:9/x.git --ref main --ref-type branch
+exec sh -c 'my-workspace doctor --online > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! unreach: cannot reach git://127\.0\.0\.1:9/x\.git' out.txt
+grep 'fix: check the network or your credentials, then run: my-workspace doctor --online' out.txt
+! grep 'timed out' out.txt
+
 -- cfg/repo-empty.yaml --
 schema: 1
 profiles: []

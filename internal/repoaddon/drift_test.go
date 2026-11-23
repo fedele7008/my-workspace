@@ -1,10 +1,13 @@
 package repoaddon
 
 import (
+	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"my-workspace/pkg/protocol"
 )
@@ -260,4 +263,171 @@ func TestParseRemoteURLs(t *testing.T) {
 	if r, o := parseRemoteURLs(""); len(r) != 0 || len(o) != 0 {
 		t.Errorf("empty output gave %v %v", r, o)
 	}
+}
+
+// TestOnlineCmd (T-03.1-21, T-03.1-22): the ls-remote command is built, never run,
+// and every setting that keeps it from prompting, hanging or reading a checkout's
+// config is checked.
+func TestOnlineCmd(t *testing.T) {
+	cmd := onlineCmd(context.Background(), "git@example.com:team/prod.git", "release/7.2")
+	want := []string{"git", "ls-remote", "--heads", "--tags", "--", "git@example.com:team/prod.git", "refs/heads/release/7.2", "refs/tags/release/7.2"}
+	if !slices.Equal(cmd.Args, want) {
+		t.Errorf("Args = %q, want %q", cmd.Args, want)
+	}
+	if cmd.Dir != os.TempDir() {
+		t.Errorf("Dir = %q, want the temp dir %q (never a checkout)", cmd.Dir, os.TempDir())
+	}
+	if cmd.Stdin != nil {
+		t.Errorf("Stdin = %v, want nil", cmd.Stdin)
+	}
+	if !slices.Contains(cmd.Env, "GIT_TERMINAL_PROMPT=0") {
+		t.Errorf("Env lacks GIT_TERMINAL_PROMPT=0")
+	}
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setsid {
+		t.Errorf("SysProcAttr = %+v, want Setsid", cmd.SysProcAttr)
+	}
+	if cmd.WaitDelay != 200*time.Millisecond {
+		t.Errorf("WaitDelay = %s, want 200ms", cmd.WaitDelay)
+	}
+	if cmd.Cancel == nil {
+		t.Errorf("Cancel is not set: the process group would survive a timeout")
+	}
+}
+
+// TestOnlineError (T-03.1-23): one redacted, bounded line.
+func TestOnlineError(t *testing.T) {
+	const url = "https://u:pw@h/x.git"
+	t.Run("first line, redacted", func(t *testing.T) {
+		err := onlineError("fatal: unable to access 'https://u:pw@h/x.git/': Could not resolve host: h\nmore", url, false)
+		got := err.Error()
+		if !strings.Contains(got, "https://u:***@h/x.git") || !strings.Contains(got, "Could not resolve host") {
+			t.Errorf("error = %q", got)
+		}
+		if strings.Contains(got, "pw") || strings.Contains(got, "\n") || strings.Contains(got, "more") {
+			t.Errorf("error = %q leaks the password or a second line", got)
+		}
+	})
+	t.Run("cut to 200 runes", func(t *testing.T) {
+		got := onlineError(strings.Repeat("é", 500), url, false).Error()
+		if n := len([]rune(got)); n != 200 {
+			t.Errorf("%d runes, want 200", n)
+		}
+	})
+	t.Run("timed out", func(t *testing.T) {
+		if got := onlineError("", url, true).Error(); got != "timed out after 10s" {
+			t.Errorf("error = %q", got)
+		}
+	})
+	t.Run("no output", func(t *testing.T) {
+		if got := onlineError("  \n", url, false); got == nil || got.Error() == "" {
+			t.Errorf("error = %v, want a message", got)
+		}
+	})
+}
+
+// TestDriftChecksOnline: the remote's own answer, in driftChecks and on its own.
+func TestDriftChecksOnline(t *testing.T) {
+	const pwRemote = "https://u:pw@h/x.git"
+	pwProfile := driftProfile(func(p *Profile) { p.Remote = pwRemote })
+	// stale: the checkout still has the remote-tracking ref; gone: it has not.
+	stale := func(o *onlineFacts) gitFacts {
+		f := mkFacts(withRemote("origin", pwRemote), withHead("release/7.2"), withRefs("refs/remotes/origin/release/7.2"))
+		f.Online = o
+		return f
+	}
+	gone := func(o *onlineFacts) gitFacts {
+		f := mkFacts(withRemote("origin", pwRemote), withHead("release/7.2"))
+		f.Online = o
+		return f
+	}
+	messages := func(cs []protocol.DoctorCheck) string {
+		var b strings.Builder
+		for _, c := range cs {
+			b.WriteString(c.Status + " " + c.Message + " | " + c.Fix + "\n")
+		}
+		return b.String()
+	}
+
+	t.Run("unreachable, no password in message or fix", func(t *testing.T) {
+		cs := driftChecks(pwProfile, driftHome, stale(&onlineFacts{Err: errors.New("Could not resolve host: h")}))
+		if len(cs) != 1 || cs[0].Status != "warn" || cs[0].Message != "p72: cannot reach https://u:***@h/x.git: Could not resolve host: h" {
+			t.Fatalf("checks = %s", messages(cs))
+		}
+		if strings.Contains(messages(cs), "pw") {
+			t.Errorf("password leaked: %s", messages(cs))
+		}
+	})
+	t.Run("a reason that names the raw URL is redacted", func(t *testing.T) {
+		cs := onlineChecks(pwProfile, &onlineFacts{Err: errors.New("failed for " + pwRemote)})
+		if strings.Contains(messages(cs), "pw") {
+			t.Errorf("password leaked: %s", messages(cs))
+		}
+	})
+	t.Run("ref gone upstream although the local ref is stale", func(t *testing.T) {
+		cs := driftChecks(driftProfile(nil), driftHome, func() gitFacts {
+			f := stale(&onlineFacts{Err: ErrUnknownRef})
+			f.Remotes["origin"] = "git@example.com:team/prod.git"
+			return f
+		}())
+		if len(cs) != 1 || cs[0].Message != "p72: release/7.2 is no longer on git@example.com:team/prod.git" || cs[0].Fix != "repo edit p72 --ref <branch or tag>" {
+			t.Fatalf("checks = %s", messages(cs))
+		}
+	})
+	t.Run("another type is the ref-type warning", func(t *testing.T) {
+		cs := driftChecks(pwProfile, driftHome, stale(&onlineFacts{Type: "tag"}))
+		if len(cs) != 1 || cs[0].Message != "p72: release/7.2 is now a tag, profile says branch" || cs[0].Fix != "repo edit p72 --ref-type tag" {
+			t.Fatalf("checks = %s", messages(cs))
+		}
+	})
+	t.Run("matching type, no ref line even when the local ref is missing", func(t *testing.T) {
+		cs := driftChecks(pwProfile, driftHome, gone(&onlineFacts{Type: "branch"}))
+		if len(cs) != 0 {
+			t.Fatalf("checks = %s", messages(cs))
+		}
+	})
+	t.Run("unknown ref and a missing local ref give one line", func(t *testing.T) {
+		cs := driftChecks(pwProfile, driftHome, gone(&onlineFacts{Err: ErrUnknownRef}))
+		if len(cs) != 1 || !strings.Contains(cs[0].Message, "is no longer on") || strings.Contains(messages(cs), "is not on") {
+			t.Fatalf("checks = %s", messages(cs))
+		}
+	})
+	t.Run("without online facts the local checks run", func(t *testing.T) {
+		cs := driftChecks(pwProfile, driftHome, gone(nil))
+		if len(cs) != 1 || !strings.Contains(cs[0].Message, "is not on origin") {
+			t.Fatalf("checks = %s", messages(cs))
+		}
+	})
+	t.Run("onlineChecks alone", func(t *testing.T) {
+		if cs := onlineChecks(pwProfile, nil); len(cs) != 0 {
+			t.Errorf("nil facts gave %s", messages(cs))
+		}
+		cs := onlineChecks(driftProfile(nil), &onlineFacts{Err: ErrUnknownRef})
+		if len(cs) != 1 || cs[0].Status != "warn" || !strings.Contains(cs[0].Message, "is no longer on") || cs[0].Fix != "repo edit p72 --ref <branch or tag>" {
+			t.Errorf("checks = %s", messages(cs))
+		}
+		if cs := onlineChecks(driftProfile(nil), &onlineFacts{Type: "branch"}); len(cs) != 0 {
+			t.Errorf("same type gave %s", messages(cs))
+		}
+	})
+	t.Run("onlineEligible", func(t *testing.T) {
+		cases := []struct {
+			name string
+			mut  func(*Profile)
+			want bool
+		}{
+			{"branch with remote", nil, true},
+			{"tag with remote", func(p *Profile) { p.RefType = "tag"; p.Ref = "v1" }, true},
+			{"no remote", func(p *Profile) { p.Remote = "" }, false},
+			{"no ref", func(p *Profile) { p.Ref = "" }, false},
+			{"commit", func(p *Profile) { p.RefType = "commit"; p.Ref = "abc123def456" }, false},
+			{"option-like remote", func(p *Profile) { p.Remote = "-oProxyCommand=x" }, false},
+			{"option-like ref", func(p *Profile) { p.Ref = "-x" }, false},
+			{"control character in ref", func(p *Profile) { p.Ref = "a\nb" }, false},
+		}
+		for _, c := range cases {
+			if got := onlineEligible(driftProfile(c.mut)); got != c.want {
+				t.Errorf("%s: onlineEligible = %v, want %v", c.name, got, c.want)
+			}
+		}
+	})
 }

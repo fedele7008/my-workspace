@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -493,4 +494,154 @@ func TestRepoDoctorDriftFailedGather(t *testing.T) {
 	if _, ok := hasCheck(got, "warn", "b: main is not on origin"); !ok {
 		t.Errorf("b missing: %+v", got)
 	}
+}
+
+// stubOnline replaces onlineFn and the online deadline and restores them.
+func stubOnline(t *testing.T, fn func(ctx context.Context, url, ref string) (string, error)) {
+	t.Helper()
+	oldFn, oldDeadline := onlineFn, onlineDeadline
+	onlineFn = fn
+	t.Cleanup(func() { onlineFn, onlineDeadline = oldFn, oldDeadline })
+}
+
+// TestRepoDoctorOnline (D-15, D-19, T-03.1-22): --online asks every eligible
+// profile's remote, whatever its folder; plain doctor asks none; a stuck remote
+// costs one aggregated line.
+func TestRepoDoctorOnline(t *testing.T) {
+	const yaml = `schema: 1
+profiles:
+  - {alias: a, parent: ~/work, dir: a, project: prod, remote: "git@example.com:team/prod.git", ref: main, ref_type: branch}
+  - {alias: nor, parent: ~/work, dir: nor, project: prod, ref: main, ref_type: branch}
+  - {alias: com, parent: ~/work, dir: com, project: prod, remote: "git@example.com:team/prod.git", ref: abc123def456, ref_type: commit}
+  - {alias: dash, parent: ~/work, dir: dash, project: prod, remote: "git@example.com:team/prod.git", ref: "-x", ref_type: branch}
+`
+	var mu sync.Mutex
+	var asked []string
+	record := func(ref string) { mu.Lock(); asked = append(asked, ref); mu.Unlock() }
+
+	t.Run("plain doctor never asks", func(t *testing.T) {
+		ctx, home := doctorCtx(t, yaml)
+		withGitDirs(t, home, "a", "nor", "com", "dash")
+		stubFacts(t, func(context.Context, string, Profile) gitFacts { return quietFacts() })
+		stubOnline(t, func(_ context.Context, _, ref string) (string, error) { record(ref); return "", ErrUnknownRef })
+		asked = nil
+		doctorChecks(t, ctx)
+		if len(asked) != 0 {
+			t.Errorf("onlineFn ran for %v without --online", asked)
+		}
+	})
+	t.Run("online asks eligible profiles only", func(t *testing.T) {
+		ctx, home := doctorCtx(t, yaml)
+		withGitDirs(t, home, "a", "nor", "com", "dash")
+		ctx.DoctorOnline = true
+		stubFacts(t, func(context.Context, string, Profile) gitFacts { return quietFacts() })
+		stubOnline(t, func(_ context.Context, _, ref string) (string, error) { record(ref); return "", ErrUnknownRef })
+		asked = nil
+		got := doctorChecks(t, ctx)
+		if !slices.Equal(asked, []string{"main"}) {
+			t.Errorf("onlineFn ran for %q, want only main (a)", asked)
+		}
+		c, ok := hasCheck(got, "warn", "a: main is no longer on git@example.com:team/prod.git")
+		if !ok || c.Fix == "" {
+			t.Errorf("checks = %+v", got)
+		}
+		for _, other := range []string{"nor", "com", "dash"} {
+			if _, ok := hasCheck(got, "warn", other+": -x is no longer on"); ok {
+				t.Errorf("profile %q was reported online: %+v", other, got)
+			}
+		}
+		n := 0
+		for _, c := range got {
+			if strings.Contains(c.Message, "no longer on") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%d online lines, want 1: %+v", n, got)
+		}
+	})
+	t.Run("deadline gives one aggregated line", func(t *testing.T) {
+		ctx, home := doctorCtx(t, driftYAML("a", "b"))
+		withGitDirs(t, home, "a", "b")
+		ctx.DoctorOnline = true
+		stubFacts(t, func(context.Context, string, Profile) gitFacts { return goneFacts() })
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		stubOnline(t, func(_ context.Context, _, _ string) (string, error) { <-release; return "branch", nil })
+		onlineDeadline = 100 * time.Millisecond
+		start := time.Now()
+		got := doctorChecks(t, ctx)
+		if d := time.Since(start); d > 500*time.Millisecond {
+			t.Errorf("Doctor took %s with a 100ms online deadline", d)
+		}
+		c, ok := hasCheck(got, "warn", "online checks did not finish in time for 2 profiles: a, b")
+		if !ok || c.Fix != "run my-workspace doctor --online again" {
+			t.Errorf("checks = %+v", got)
+		}
+		// The offline ref check is kept for the profiles not answered.
+		if _, ok := hasCheck(got, "warn", "a: main is not on origin"); !ok {
+			t.Errorf("offline check lost: %+v", got)
+		}
+	})
+	t.Run("missing_folder", func(t *testing.T) {
+		ctx, home := doctorCtx(t, driftYAML("gone", "nogit"))
+		if err := os.MkdirAll(filepath.Join(home, "work", "nogit"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var facts int32
+		stubFacts(t, func(context.Context, string, Profile) gitFacts { atomic.AddInt32(&facts, 1); return quietFacts() })
+		var calls int32
+		stubOnline(t, func(context.Context, string, string) (string, error) {
+			atomic.AddInt32(&calls, 1)
+			return "", ErrUnknownRef
+		})
+
+		offline := doctorChecks(t, ctx)
+		if atomic.LoadInt32(&calls) != 0 {
+			t.Fatalf("offline doctor asked %d remotes", calls)
+		}
+
+		ctx.DoctorOnline = true
+		got := doctorChecks(t, ctx)
+		if n := atomic.LoadInt32(&calls); n != 2 {
+			t.Errorf("onlineFn ran %d times, want 2 (one per profile)", n)
+		}
+		if n := atomic.LoadInt32(&facts); n != 0 {
+			t.Errorf("factsFn ran %d times, want 0", n)
+		}
+		missing, ok := hasCheck(got, "warn", "gone: ~/work/gone is missing")
+		if !ok {
+			t.Fatalf("missing line lost: %+v", got)
+		}
+		wantOffline, ok := hasCheck(offline, "warn", "gone: ~/work/gone is missing")
+		if !ok || missing != wantOffline {
+			t.Errorf("missing line changed: online %+v, offline %+v", missing, wantOffline)
+		}
+		for _, n := range []string{"gone", "nogit"} {
+			if _, ok := hasCheck(got, "warn", n+": main is no longer on"); !ok {
+				t.Errorf("no online line for %s: %+v", n, got)
+			}
+		}
+		// Order: the missing line comes before its online line.
+		im, io := -1, -1
+		for i, c := range got {
+			switch {
+			case strings.HasPrefix(c.Message, "gone: ~/work/gone is missing"):
+				im = i
+			case strings.HasPrefix(c.Message, "gone: main is no longer on"):
+				io = i
+			}
+		}
+		if im < 0 || io < im {
+			t.Errorf("order: missing=%d online=%d", im, io)
+		}
+		// Without --online the output is the offline output.
+		ctx.DoctorOnline = false
+		if again := doctorChecks(t, ctx); !slices.Equal(again, offline) {
+			t.Errorf("offline output changed: %+v vs %+v", again, offline)
+		}
+		if n := atomic.LoadInt32(&calls); n != 2 {
+			t.Errorf("a later offline run called onlineFn (%d total)", n)
+		}
+	})
 }
