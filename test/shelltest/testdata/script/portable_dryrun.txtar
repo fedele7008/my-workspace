@@ -1,0 +1,104 @@
+# MIG-04, SC3: `my-workspace import --dry-run` shows every change an import would
+# make, config and profiles both, and makes none.
+#
+# Prohibition covered here (MIG-04, SC3): a dry run writes no file, creates no
+# backup folder and no lock file, and runs no clone. A tree hash (path, mode,
+# sha256 of the content) of the whole of home B, which holds HOME and the XDG
+# config, state and cache dirs, is identical before and after, and no line of the
+# plan starts with the plain `import: ` prefix. The same import run for real
+# afterwards then does what the plan said.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the workspace that is exported.
+mkdir xdg/config/my-workspace
+mkdir home/work/prod-7.2/.git
+mkdir home/work/web/.git
+cp cfg/a-config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export $WORK/a.mwbundle
+
+# Home B: its own config and profiles, differing from A's in both.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+mkdir b/work/web/.git
+mkdir b/work/other/.git
+cp cfg/b-config.yaml b/.config/my-workspace/config.yaml
+cp cfg/b-repo.yaml b/.config/my-workspace/repo.yaml
+
+treehash before b
+exec my-workspace import --dry-run $WORK/a.mwbundle
+stderr 'import \(dry run\): config\.yaml: 1 added, [0-9]+ unchanged, 1 kept'
+stderr 'import \(dry run\): config\.yaml: kept your value of core\.addon_timeout'
+stderr 'import \(dry run\): repo: 1 added, 0 unchanged, 1 kept'
+stderr 'import \(dry run\): repo: prod-7\.2: added: alias p72 is used by other; added without an alias'
+stderr 'import \(dry run\): repo: w: kept: kept your profile; differs in ref'
+stderr 'import \(dry run\): backups would go to '
+! stderr '^import: '
+! stderr 'backups in'
+treehash after b
+cmp before after
+! exists b/.local/state/my-workspace/backups
+! exists b/.cache
+
+# The plan was the truth: the real import makes exactly those changes.
+exec my-workspace import $WORK/a.mwbundle
+stderr 'import: config\.yaml: 1 added, [0-9]+ unchanged, 1 kept'
+stderr 'import: repo: 1 added, 0 unchanged, 1 kept'
+stderr 'import: backups in '
+grep 'dir: prod-7.2' b/.config/my-workspace/repo.yaml
+
+# Once everything is imported a dry run says there is nothing to do.
+treehash done b
+exec my-workspace import --dry-run $WORK/a.mwbundle
+stderr 'import \(dry run\): nothing to change'
+! stderr 'backups would go to'
+treehash done2 b
+cmp done done2
+
+-- cfg/a-config.yaml --
+schema: 1
+core:
+  addon_timeout: 3s
+addons:
+  repo:
+    enabled: true
+    settings:
+      dir_template: "{project}_{version}"
+-- cfg/a-repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    ref: release/7.2
+  - alias: w
+    parent: ~/work
+    dir: web
+    project: web
+    ref: main
+-- cfg/b-config.yaml --
+# my head comment
+schema: 1
+core:
+  addon_timeout: 5s
+addons:
+  repo:
+    enabled: true
+-- cfg/b-repo.yaml --
+schema: 1
+profiles:
+  - alias: w
+    parent: ~/work
+    dir: web
+    project: web
+    ref: develop
+  - alias: p72
+    parent: ~/work
+    dir: other
+    project: other

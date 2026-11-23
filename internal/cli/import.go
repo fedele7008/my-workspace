@@ -20,13 +20,16 @@ func init() { addCommand(newImportCmd) }
 // the user on the terminal, it has no timeout, and when the call ends or is
 // cancelled nothing it started outlives it.
 func newImportCmd() *cobra.Command {
-	return &cobra.Command{
+	var dryRun bool
+	cmd := &cobra.Command{
 		Use:   "import FILE",
 		Short: "Restore a workspace from a bundle written by export",
 		Long: "Open FILE (a bundle written by `my-workspace export`), write config.yaml\n" +
 			"when this machine has none, and let every add-on that is enabled here take\n" +
 			"its part of the bundle. Files an import changes are first copied into a\n" +
 			"timestamped folder under the state directory.\n\n" +
+			"With --dry-run nothing is changed: the report shows what an import would do,\n" +
+			"and no file, folder or backup is created.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
 			"(or a terminal prompt); it is never taken as an argument.",
 		Args: exactArgs(1),
@@ -46,6 +49,7 @@ func newImportCmd() *cobra.Command {
 				Getenv:      os.Getenv,
 				CorePath:    corePath,
 				CoreVersion: Version,
+				DryRun:      dryRun,
 				Stdout:      cmd.OutOrStdout(),
 				Stderr:      stderr,
 				Run: func(child *exec.Cmd, afterStart func()) (int, error) {
@@ -65,4 +69,6 @@ func newImportCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change the import would make, and change nothing")
+	return cmd
 }

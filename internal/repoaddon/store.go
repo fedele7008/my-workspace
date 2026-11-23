@@ -418,6 +418,30 @@ func (s *Store) edit(fn func(st *state, es []entry) (changed bool, err error)) e
 	})
 }
 
+// view is edit without the write: it reads repo.yaml (a missing file is no
+// profiles) and runs fn on the parsed state, never taking the lock, creating a
+// directory or touching a byte. fn must not change the state; its changed result
+// is ignored. A dry run (MergeOptions.DryRun) goes through it, because the locked
+// path would leave a lock file behind.
+func (s *Store) view(fn func(st *state, es []entry) (bool, error)) error {
+	old, err := fsutil.ReadResolved(s.Path, StoreMax)
+	if errors.Is(err, os.ErrNotExist) {
+		old = nil
+	} else if err != nil {
+		return err
+	}
+	st, err := parse(old)
+	if err != nil {
+		return err
+	}
+	if st.doc == nil {
+		st.bootstrap()
+	}
+	es, _ := st.entries(s.Home)
+	_, err = fn(st, es)
+	return err
+}
+
 // Add appends the profiles to repo.yaml and returns the ones actually added. A
 // profile whose path (or alias) is already registered is an error, unless
 // o.SkipRegistered, which drops a registered path silently.
@@ -510,10 +534,15 @@ type MergeResult struct {
 // alias is taken by another entry (registered or added earlier in this call),
 // added without the alias and listed in AliasDropped: losing a nickname is better
 // than losing a registration. Nothing to append means no write and no Backup;
-// otherwise Backup runs before the write, and with DryRun neither happens.
+// otherwise Backup runs before the write, and with DryRun neither happens: a dry
+// run reads the file without locking it, so not even a lock file appears.
 func (s *Store) Merge(ps []Profile, o MergeOptions) (MergeResult, error) {
 	var res MergeResult
-	err := s.edit(func(st *state, es []entry) (bool, error) {
+	run := s.edit
+	if o.DryRun {
+		run = s.view
+	}
+	err := run(func(st *state, es []entry) (bool, error) {
 		res = MergeResult{}
 		byID := map[string]Profile{}
 		aliases := map[string]Profile{}

@@ -46,6 +46,9 @@ type ImportOptions struct {
 	Run Runner
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// DryRun plans the import and writes nothing: no file is created or changed,
+	// no backup folder is made, and the add-ons are asked to plan too (MIG-04).
+	DryRun bool
 }
 
 // Summary is the outcome of an import that ran to the end. BackupDir is the
@@ -106,8 +109,12 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if o.Run == nil {
 		return Summary{}, fail(exitFailure, "import: no runner for the add-on calls")
 	}
+	prefix := "import: "
+	if o.DryRun {
+		prefix = "import (dry run): "
+	}
 	say := func(format string, args ...any) {
-		fmt.Fprintf(stderr, "import: "+format+"\n", args...)
+		fmt.Fprintf(stderr, prefix+format+"\n", args...)
 	}
 
 	dirs, _, err := paths.Resolve(getenv)
@@ -136,17 +143,28 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	session := backup.New(dirs.State, now())
 	cfgPath := filepath.Join(dirs.Config, config.FileName)
 	changed := false
+	// effective holds the config.yaml the import would leave behind; a dry run
+	// writes nothing, so it plans against these bytes instead of the disk.
+	var effective []byte
+	wouldBackup := false
 	if bundled, ok := c.Files["core/config.yaml"]; ok {
 		if err := checkBundledConfig(bundled); err != nil {
 			return Summary{}, err
 		}
-		wrote, err := importConfig(cfgPath, bundled, session, say)
+		out, err := importConfig(cfgPath, bundled, session, say, o.DryRun)
 		if err != nil {
 			return Summary{}, err
 		}
-		changed = wrote
+		changed = out.Changed
+		effective = out.Effective
+		wouldBackup = out.WouldBackup
 	}
-	cfg, _, err := config.Load(dirs.Config)
+	var cfg config.Config
+	if effective != nil {
+		cfg, err = loadConfigBytes(effective)
+	} else {
+		cfg, _, err = config.Load(dirs.Config)
+	}
 	if err != nil {
 		var broken *config.BrokenError
 		if errors.As(err, &broken) {
@@ -157,11 +175,21 @@ func Import(o ImportOptions) (sum Summary, err error) {
 
 	host, _ := os.Hostname()
 	defer func() {
-		if session.Used() {
+		switch {
+		case o.DryRun && wouldBackup:
+			say("backups would go to %s", collapseHome(session.Dir(), home))
+		case !o.DryRun && session.Used():
 			sum.BackupDir = session.Dir()
 			say("backups in %s", collapseHome(session.Dir(), home))
 		}
 	}()
+
+	// The manifest cache is a file under the cache directory: a dry run neither
+	// reads nor writes it, so it leaves that directory as it found it.
+	manifestDirs := dirs
+	if o.DryRun {
+		manifestDirs.Cache = ""
+	}
 
 	added := 0
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
@@ -183,7 +211,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			continue
 		}
 		env := addon.LifecycleEnv(name, dirs, o.CorePath, o.CoreVersion, a.Settings, getenv)
-		m, err := addon.LoadManifest(name, exe, dirs, env, cfg.Core.Timeout())
+		m, err := addon.LoadManifest(name, exe, manifestDirs, env, cfg.Core.Timeout())
 		if err != nil {
 			skip(matcher.Sanitize(err.Error()))
 			continue
@@ -208,6 +236,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 				Host: c.Manifest.Source.Host,
 			},
 			Target:    protocol.Party{Home: home, User: getenv("USER"), Host: host},
+			DryRun:    o.DryRun,
 			BackupDir: session.AddonDir(name),
 			Files:     files,
 		}
@@ -240,6 +269,9 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			continue
 		}
 		added += report(say, name, res)
+		if o.DryRun && len(res.BackedUp) > 0 {
+			wouldBackup = true
+		}
 	}
 	if !changed && added == 0 && sum.Failed == 0 && !session.Used() {
 		say("nothing to change")
@@ -322,22 +354,37 @@ var changeWord = map[string]string{
 	"clone": "cloned", "skip": "skipped", "fail": "failed",
 }
 
+// configOutcome is what importConfig did, or with a dry run would do. Changed is
+// whether the file on disk changed (would change). Effective is the config.yaml
+// the import leaves behind, set only for a dry run (a real run reads the file
+// back). WouldBackup is whether an existing config.yaml would be copied first.
+type configOutcome struct {
+	Changed     bool
+	Effective   []byte
+	WouldBackup bool
+}
+
 // importConfig puts the bundle's config.yaml on this machine and reports it. A
 // target without one gets the bundle's bytes. Otherwise the two are merged with
 // existing-wins (MergeConfig): the old file is copied into the backup session
 // and the merged one is written inside the file lock, from the bytes read under
 // that lock, so a change another process made in between is not lost. A merge
-// that adds nothing touches nothing (no lock file, no backup). It reports
-// whether the file on disk changed.
-func importConfig(cfgPath string, bundled []byte, session *backup.Session, say func(string, ...any)) (bool, error) {
+// that adds nothing touches nothing (no lock file, no backup). With dryRun the
+// same decisions are made and reported, and nothing is written, locked or backed
+// up.
+func importConfig(cfgPath string, bundled []byte, session *backup.Session, say func(string, ...any), dryRun bool) (configOutcome, error) {
 	existing, err := fsutil.ReadResolved(cfgPath, config.MaxFileBytes)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		existing = nil
 	case err != nil:
-		return false, fail(exitFailure, "read %s: %s", config.FileName, matcher.Sanitize(unwrapPathError(err)))
+		return configOutcome{}, fail(exitFailure, "read %s: %s", config.FileName, matcher.Sanitize(unwrapPathError(err)))
 	}
 	if existing == nil {
+		if dryRun {
+			say("config.yaml would be written from the bundle")
+			return configOutcome{Changed: true, Effective: bundled}, nil
+		}
 		wrote := false
 		err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
 			if old != nil {
@@ -347,20 +394,28 @@ func importConfig(cfgPath string, bundled []byte, session *backup.Session, say f
 			return bundled, nil
 		})
 		if err != nil {
-			return false, fail(exitFailure, "write %s: %v", config.FileName, err)
+			return configOutcome{}, fail(exitFailure, "write %s: %v", config.FileName, err)
 		}
 		if wrote {
 			say("config.yaml written from the bundle")
 		}
-		return wrote, nil
+		return configOutcome{Changed: wrote}, nil
 	}
 
-	_, rep, err := MergeConfig(existing, bundled)
+	merged, rep, err := MergeConfig(existing, bundled)
 	if err != nil {
-		return false, fail(exitBadConfig, "%s; nothing was changed", matcher.Sanitize(err.Error()))
+		return configOutcome{}, fail(exitBadConfig, "%s; nothing was changed", matcher.Sanitize(err.Error()))
 	}
-	wrote := false
-	if rep.Written {
+	out := configOutcome{}
+	if dryRun {
+		if rep.Written {
+			if err := checkConfigBytes(merged, "merged config.yaml"); err != nil {
+				return configOutcome{}, err
+			}
+		}
+		out = configOutcome{Changed: rep.Written, Effective: merged, WouldBackup: rep.Written}
+	} else if rep.Written {
+		wrote := false
 		err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
 			merged, r, err := MergeConfig(old, bundled)
 			if err != nil {
@@ -382,16 +437,34 @@ func importConfig(cfgPath string, bundled []byte, session *backup.Session, say f
 		if err != nil {
 			var ee *ExitError
 			if errors.As(err, &ee) {
-				return false, err
+				return configOutcome{}, err
 			}
-			return false, fail(exitFailure, "write %s: %s", config.FileName, matcher.Sanitize(err.Error()))
+			return configOutcome{}, fail(exitFailure, "write %s: %s", config.FileName, matcher.Sanitize(err.Error()))
 		}
+		out.Changed = wrote
 	}
 	say("config.yaml: %d added, %d unchanged, %d kept", len(rep.Added), rep.Same, len(rep.Kept))
 	for _, p := range rep.Kept {
 		say("config.yaml: kept your value of %s", matcher.Sanitize(p))
 	}
-	return wrote, nil
+	return out, nil
+}
+
+// loadConfigBytes is config.Load for config.yaml bytes that are not on disk (a
+// dry run plans against the merged result). It reads them through a temporary
+// folder, so Load's own guards apply and nothing under the user's directories is
+// touched.
+func loadConfigBytes(data []byte) (config.Config, error) {
+	dir, err := os.MkdirTemp("", "mw-import-plan-")
+	if err != nil {
+		return config.Config{}, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), data, 0o600); err != nil {
+		return config.Config{}, err
+	}
+	cfg, _, err := config.Load(dir)
+	return cfg, err
 }
 
 // report prints one add-on's result: a summary line, one line per change that is

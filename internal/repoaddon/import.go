@@ -2,6 +2,7 @@ package repoaddon
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -77,6 +78,12 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	})
 	if err != nil {
 		return res, err
+	}
+	if req.DryRun && len(merged.Added)+len(merged.AliasDropped) > 0 {
+		// backed_up says what a real run would copy first: repo.yaml, when there is one.
+		if _, err := os.Lstat(store.Path); err == nil {
+			res.BackedUp = append(res.BackedUp, "repo.yaml")
+		}
 	}
 
 	// One change per checkout, in the bundle's order: a path listed twice in the
