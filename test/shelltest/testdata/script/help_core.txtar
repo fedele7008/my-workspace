@@ -21,6 +21,11 @@ stdout 'rp '
 stdout 'go2 '
 ! stderr .
 
+# `addons` shows the user's names in the FUNCTIONS column.
+exec my-workspace addons
+stdout 'FUNCTIONS'
+stdout 'rp, go2'
+
 # A usage mistake names the entry the user types.
 ! exec my-workspace nosuch
 stderr 'ws \[command\]'

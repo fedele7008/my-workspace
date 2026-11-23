@@ -175,3 +175,57 @@ func TestAddonsListingHasNoControlBytes(t *testing.T) {
 		t.Errorf("the listing carries a raw control byte: %q", out.String())
 	}
 }
+
+// D-04: the listing shows the names the user types: the override when one is
+// set, the manifest default otherwise, "-" for anything not enabled.
+func TestListAddonsFunctionsColumn(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv("MW_SHELL", "bash")
+	manifestExe(t, "repo", `{"protocol":1,"name":"repo","version":"1","commands":[`+
+		`{"id":"repo","default_name":"repo","summary":"a"},{"id":"jump","default_name":"rj","summary":"b"}]}`)
+	manifestExe(t, "off", `{"protocol":1,"name":"off","version":"1","commands":[{"id":"x","default_name":"offcmd"}]}`)
+	manifestExe(t, "stray", `{"protocol":1,"name":"stray","version":"1","commands":[{"id":"x","default_name":"straycmd"}]}`)
+	writeConfigYAML(t, "schema: 1\naddons:\n  repo:\n    enabled: true\n    commands:\n      repo: rp\n      jump: go2\n  off:\n    enabled: false\n")
+
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"addons"}, &out, &errb); rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb.String())
+	}
+	lines := strings.Split(out.String(), "\n")
+	if h := strings.Fields(lines[0]); len(h) < 5 || h[0] != "NAME" || h[1] != "STATE" || h[2] != "FUNCTIONS" || h[3] != "PATH" {
+		t.Fatalf("header = %q, want NAME STATE FUNCTIONS PATH STATUS", lines[0])
+	}
+	row := func(name string) string {
+		for _, l := range lines {
+			if f := strings.Fields(l); len(f) > 0 && f[0] == name {
+				return l
+			}
+		}
+		t.Fatalf("no row for %s in:\n%s", name, out.String())
+		return ""
+	}
+	if r := row("repo"); !strings.Contains(r, "rp, go2") {
+		t.Errorf("repo row = %q, want the functions rp, go2", r)
+	}
+	for _, name := range []string{"off", "stray"} {
+		if strings.Contains(row(name), "offcmd") || strings.Contains(row(name), "straycmd") {
+			t.Errorf("%s row lists functions of an add-on that is not enabled: %q", name, row(name))
+		}
+	}
+}
+
+// IN-01: a function name or summary the add-on supplies never reaches the
+// terminal with a control byte, even through the FUNCTIONS column.
+func TestListAddonsFunctionsNoControlBytes(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv("MW_SHELL", "bash")
+	manifestExe(t, "esc", `{"protocol":1,"name":"esc","version":"1","commands":[{"id":"main","default_name":"esccmd","summary":"x\u001b[31m"}]}`)
+	writeConfigYAML(t, "schema: 1\naddons:\n  esc:\n    enabled: true\n")
+	var out, errb bytes.Buffer
+	if rc := Run([]string{"addons"}, &out, &errb); rc != 0 {
+		t.Fatalf("rc = %d", rc)
+	}
+	if !strings.Contains(out.String(), "esccmd") || strings.ContainsAny(out.String(), "\x1b\x07") {
+		t.Errorf("listing = %q", out.String())
+	}
+}

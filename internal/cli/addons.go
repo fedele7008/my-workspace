@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"my-workspace/internal/addon"
+	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/matcher"
@@ -52,7 +54,7 @@ func newAddonsCmd() *cobra.Command {
 	return cmd
 }
 
-type addonRow struct{ name, state, path, status string }
+type addonRow struct{ name, state, functions, path, status string }
 
 func listAddons(cmd *cobra.Command) error {
 	stderr := cmd.ErrOrStderr()
@@ -89,7 +91,7 @@ func listAddons(cmd *cobra.Command) error {
 
 	rows := make([]addonRow, 0, len(sorted))
 	for _, name := range sorted {
-		r := addonRow{name: name, state: stateNotConfigured, path: "not found", status: "-"}
+		r := addonRow{name: name, state: stateNotConfigured, functions: "-", path: "not found", status: "-"}
 		if a, ok := cfg.Addons[name]; ok {
 			r.state = stateDisabled
 			if a.Enabled {
@@ -112,6 +114,7 @@ func listAddons(cmd *cobra.Command) error {
 					r.status = lerr.Error()
 				} else {
 					r.status = fmt.Sprintf("ok %s (protocol %d)", m.Version, m.Protocol)
+					r.functions = functionList(cfg, name, m, helpShell(os.Getenv))
 				}
 			}
 		}
@@ -125,10 +128,10 @@ func listAddons(cmd *cobra.Command) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSTATE\tPATH\tSTATUS")
+	fmt.Fprintln(tw, "NAME\tSTATE\tFUNCTIONS\tPATH\tSTATUS")
 	for _, r := range rows {
 		// path and status can carry add-on or cached text: no control bytes (IN-01).
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", matcher.Sanitize(r.name), r.state, matcher.Sanitize(r.path), matcher.Sanitize(r.status))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", matcher.Sanitize(r.name), r.state, matcher.Sanitize(r.functions), matcher.Sanitize(r.path), matcher.Sanitize(r.status))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -139,4 +142,21 @@ func listAddons(cmd *cobra.Command) error {
 		}
 	}
 	return nil
+}
+
+// functionList is the FUNCTIONS cell of an enabled, loaded add-on: the names the
+// user types for its commands, in manifest command order and comma separated,
+// or "-" when init defines none of them in sh.
+func functionList(cfg config.Config, name string, m protocol.Manifest, sh dialect.Shell) string {
+	resolved := initgen.ResolvedNames(cfg, name, m, sh)
+	var fns []string
+	for _, c := range m.Commands {
+		if fn, ok := resolved[c.ID]; ok {
+			fns = append(fns, fn)
+		}
+	}
+	if len(fns) == 0 {
+		return "-"
+	}
+	return strings.Join(fns, ", ")
 }
