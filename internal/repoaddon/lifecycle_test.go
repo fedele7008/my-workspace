@@ -308,3 +308,335 @@ func TestRepoImport(t *testing.T) {
 		}
 	})
 }
+
+// portableCtx is an add-on context with the given addons.repo.settings JSON and a
+// state directory.
+func portableCtx(file, stateDir, settings string) addonsdk.Context {
+	return addonsdk.Context{Addon: "repo", AddonConfig: file, StateDir: stateDir, Settings: json.RawMessage(settings)}
+}
+
+// writeFile writes content at path, creating the folders above it.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// payloadOf returns the data of the payload file named name.
+func payloadOf(t *testing.T, res protocol.ExportResult, name string) string {
+	t.Helper()
+	for _, f := range res.Files {
+		if f.Path == name {
+			return string(f.Data)
+		}
+	}
+	t.Fatalf("the export holds no %s (files: %+v)", name, res.Files)
+	return ""
+}
+
+// TestRepoPortable (D-11, D-26, D-03, MIG-02, MIG-04): the path and history
+// conversions that make a move land in the right folders. Export writes parents
+// as {work_root}/..., ~/... or leaves them absolute with a warning and never
+// rewrites the user's own files; the secret references name lines of the payload
+// that was sent; import decodes against another home and work root; the
+// recent-jump history round-trips and the target's own entries win.
+func TestRepoPortable(t *testing.T) {
+	t.Run("export-parents", func(t *testing.T) {
+		s, file := newStore(t, "schema: 1\nprofiles:\n"+
+			"  - alias: a\n    parent: ~/src\n    dir: a-dir\n    project: p\n"+
+			"  - alias: sub\n    parent: ~/src/deeper\n    dir: sub-dir\n    project: p\n"+
+			"  - alias: h\n    parent: ~/other\n    dir: h-dir\n    project: p\n"+
+			"  - alias: abs\n    parent: /srv/code\n    dir: abs-dir\n    project: p\n")
+		before := fileText(t, file)
+		res, err := Export(portableCtx(file, "", `{"work_root":"`+s.Home+`/src"}`), protocol.ExportRequest{Schema: 1, Home: s.Home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := payloadOf(t, res, "repo.yaml")
+		for _, want := range []string{"parent: '{work_root}'", "parent: '{work_root}/deeper'", "parent: ~/other", "parent: /srv/code"} {
+			if !strings.Contains(payload, want) {
+				t.Errorf("payload lacks %q:\n%s", want, payload)
+			}
+		}
+		if strings.Contains(payload, s.Home) {
+			t.Errorf("payload holds the source home:\n%s", payload)
+		}
+		if got := fileText(t, file); got != before {
+			t.Errorf("export rewrote the user's repo.yaml:\n%s", got)
+		}
+		warn := "profile abs: /srv/code/abs-dir is outside HOME and the work root; it stays absolute"
+		if len(res.Warnings) != 1 || res.Warnings[0] != warn {
+			t.Errorf("warnings = %q, want only %q", res.Warnings, warn)
+		}
+	})
+
+	t.Run("export-untouched-when-nothing-to-rewrite", func(t *testing.T) {
+		const mine = "# mine\nschema: 1\n\nprofiles:\n  - alias: abs\n    parent: /srv/code\n    dir: abs-dir\n    project: p\n"
+		s, file := newStore(t, mine)
+		res, err := Export(portableCtx(file, "", `{}`), protocol.ExportRequest{Schema: 1, Home: s.Home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := payloadOf(t, res, "repo.yaml"); got != mine {
+			t.Errorf("payload differs from a file with nothing to rewrite:\n%s", got)
+		}
+	})
+
+	t.Run("secret-refs-name-lines-of-the-payload", func(t *testing.T) {
+		// Blank lines and a comment above the credential profile: the encoder drops
+		// the blank lines, so the remote sits on another line of the payload than of
+		// the user's file.
+		s, file := newStore(t, "schema: 1\nprofiles:\n\n\n  # the production checkout\n"+
+			"  - alias: cred\n    parent: ~/work\n    dir: cred-dir\n    project: prod\n    remote: "+credentialRemote+"\n"+
+			"  - alias: plain\n    parent: ~/work\n    dir: plain-dir\n    project: prod\n    remote: git@example.com:team/p.git\n")
+		userLine := lineOf(t, fileText(t, file), credentialRemote)
+		res, err := Export(portableCtx(file, "", `{}`), protocol.ExportRequest{Schema: 1, Home: s.Home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Secrets) != 1 {
+			t.Fatalf("secrets = %+v, want exactly one for the one credential", res.Secrets)
+		}
+		var n int
+		if _, err := fmt.Sscanf(res.Secrets[0].Where, "line %d", &n); err != nil {
+			t.Fatalf("where %q: %v", res.Secrets[0].Where, err)
+		}
+		payload := payloadOf(t, res, "repo.yaml")
+		if got := lineOf(t, payload, credentialRemote); got != n {
+			t.Errorf("where names line %d, the credential is on line %d of the payload", n, got)
+		}
+		if n == userLine {
+			t.Errorf("the fixture is wrong: the credential is on line %d of both files", n)
+		}
+	})
+
+	t.Run("import-decodes-against-the-target", func(t *testing.T) {
+		const bundle = "schema: 1\nprofiles:\n" +
+			"  - alias: w\n    parent: '{work_root}'\n    dir: w-dir\n    project: p\n" +
+			"  - alias: sub\n    parent: '{work_root}/deeper'\n    dir: sub-dir\n    project: p\n" +
+			"  - alias: h\n    parent: ~/other\n    dir: h-dir\n    project: p\n" +
+			"  - alias: abs\n    parent: /srv/code\n    dir: abs-dir\n    project: p\n" +
+			"  - alias: odd\n    parent: '{other}/x'\n    dir: odd-dir\n    project: p\n" +
+			"  - alias: rel\n    parent: relative/x\n    dir: rel-dir\n    project: p\n"
+		s, file := newStore(t, "")
+		res, err := Import(portableCtx(file, "", `{"work_root":"~/code"}`), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundle))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := fileText(t, file)
+		for _, want := range []string{"parent: ~/code\n", "parent: ~/code/deeper", "parent: ~/other", "parent: /srv/code"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("repo.yaml lacks %q:\n%s", want, got)
+			}
+		}
+		for _, bad := range []string{"{work_root}", "{other}", "alias: odd"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("repo.yaml holds %q:\n%s", bad, got)
+			}
+		}
+		notes := map[string]string{}
+		actions := map[string]string{}
+		for _, ch := range res.Changes {
+			notes[ch.Subject], actions[ch.Subject] = ch.Note, ch.Action
+		}
+		if actions["odd"] != "skip" || notes["odd"] != "unknown path form {other}/x" {
+			t.Errorf("odd: %q %q, want a skip naming the path form", actions["odd"], notes["odd"])
+		}
+		if notes["abs"] != "absolute path kept: /srv/code/abs-dir" || actions["abs"] != "add" {
+			t.Errorf("abs: %q %q, want an add that names the absolute path", actions["abs"], notes["abs"])
+		}
+		if notes["w"] != "" || actions["w"] != "add" {
+			t.Errorf("w: %q %q, want a plain add", actions["w"], notes["w"])
+		}
+		wantWarn := "profiles from the bundle's work root were placed under ~/code"
+		found := false
+		for _, w := range res.Warnings {
+			if w == wantWarn {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("warnings = %q, want %q", res.Warnings, wantWarn)
+		}
+	})
+
+	t.Run("import-work-root-override-and-default", func(t *testing.T) {
+		const bundle = "schema: 1\nprofiles:\n  - alias: w\n    parent: '{work_root}'\n    dir: w-dir\n    project: p\n"
+		for _, c := range []struct {
+			name, settings, override, parent string
+		}{
+			{"setting", `{"work_root":"~/code"}`, "", "~/code"},
+			{"default", `{}`, "", "~/work"},
+			{"override", `{"work_root":"~/code"}`, "OVERRIDE/elsewhere", "~/elsewhere"},
+			{"override-outside-home", `{}`, "/srv/work", "/srv/work"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				s, file := newStore(t, "")
+				req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundle)
+				if c.override != "" {
+					req.WorkRootOverride = strings.Replace(c.override, "OVERRIDE", s.Home, 1)
+				}
+				if _, err := Import(portableCtx(file, "", c.settings), req); err != nil {
+					t.Fatal(err)
+				}
+				if got := fileText(t, file); !strings.Contains(got, "parent: "+c.parent+"\n") {
+					t.Errorf("repo.yaml lacks `parent: %s`:\n%s", c.parent, got)
+				}
+			})
+		}
+	})
+
+	t.Run("recent-round-trip-and-existing-wins", func(t *testing.T) {
+		src, srcFile := newStore(t, "schema: 1\nprofiles:\n  - alias: w\n    parent: ~/src\n    dir: w-dir\n    project: p\n")
+		srcState := t.TempDir()
+		inWork, inHome, outside := filepath.Join(src.Home, "src", "w-dir"), filepath.Join(src.Home, "notes"), "/srv/code/x"
+		writeFile(t, recentPath(srcState), fmt.Sprintf(`{"version":1,"last_used":{%q:"2026-05-01T10:00:00Z",%q:"2026-05-02T10:00:00Z",%q:"2026-05-03T10:00:00Z"}}`, inWork, inHome, outside))
+		before := fileText(t, recentPath(srcState))
+		res, err := Export(portableCtx(srcFile, srcState, `{"work_root":"`+src.Home+`/src"}`), protocol.ExportRequest{Schema: 1, Home: src.Home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recent := payloadOf(t, res, "recent.json")
+		for _, want := range []string{`"{work_root}/w-dir"`, `"~/notes"`, `"/srv/code/x"`} {
+			if !strings.Contains(recent, want) {
+				t.Errorf("recent.json lacks %s:\n%s", want, recent)
+			}
+		}
+		if strings.Contains(recent, src.Home) {
+			t.Errorf("recent.json holds the source home:\n%s", recent)
+		}
+		if got := fileText(t, recentPath(srcState)); got != before {
+			t.Errorf("export rewrote the user's recent.json")
+		}
+
+		// The target already has an entry for the work-root checkout (newer than the
+		// bundle's) and none of the others.
+		dst, dstFile := newStore(t, "")
+		dstState := t.TempDir()
+		mine := filepath.Join(dst.Home, "code", "w-dir")
+		writeFile(t, recentPath(dstState), fmt.Sprintf(`{"version":1,"last_used":{%q:"2030-01-01T00:00:00Z"}}`, mine))
+		backup := filepath.Join(t.TempDir(), "b")
+		req := importReq(dst.Home, backup, string(res.Files[0].Data))
+		req.Files = append(req.Files, protocol.PayloadFile{Path: "recent.json", Data: []byte(recent)})
+
+		// A dry run counts and writes nothing.
+		dry := req
+		dry.DryRun = true
+		dres, err := Import(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), dry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := changeFor(dres, "recent history"); got.Action != "add" || got.Note != "2 entries" {
+			t.Errorf("dry run change = %+v, want an add of 2 entries", got)
+		}
+		if _, err := os.Lstat(backup); err == nil {
+			t.Errorf("a dry run made a backup")
+		}
+		if got := fileText(t, recentPath(dstState)); !strings.Contains(got, "2030-01-01") || strings.Contains(got, "notes") {
+			t.Errorf("a dry run changed recent.json:\n%s", got)
+		}
+
+		ires, err := Import(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := changeFor(ires, "recent history"); got.Action != "add" || got.Note != "2 entries" {
+			t.Errorf("change = %+v, want an add of 2 entries", got)
+		}
+		got := fileText(t, recentPath(dstState))
+		for _, want := range []string{mine, "2030-01-01T00:00:00Z", filepath.Join(dst.Home, "notes"), "/srv/code/x"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("recent.json lacks %q:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "2026-05-01") || strings.Contains(got, src.Home) {
+			t.Errorf("the bundle's entry replaced the target's, or the source home leaked:\n%s", got)
+		}
+		if old := fileText(t, filepath.Join(backup, "recent.json")); !strings.Contains(old, "2030-01-01") || strings.Contains(old, "notes") {
+			t.Errorf("backup of recent.json = %q, want the file as it was", old)
+		}
+
+		// Importing again adds nothing: unchanged, no second backup, no rewrite.
+		snapshot := fileText(t, recentPath(dstState))
+		_ = os.RemoveAll(backup)
+		again, err := Import(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := changeFor(again, "recent history"); got.Action != "same" {
+			t.Errorf("second import change = %+v, want same", got)
+		}
+		if _, err := os.Lstat(backup); err == nil {
+			t.Errorf("a second import made a backup")
+		}
+		if fileText(t, recentPath(dstState)) != snapshot {
+			t.Errorf("a second import rewrote recent.json")
+		}
+	})
+
+	t.Run("dry-run-leaves-repo-yaml-and-folder-as-they-were", func(t *testing.T) {
+		const mine = "# mine\nschema: 1\nprofiles:\n  - alias: other\n    parent: ~/work\n    dir: other\n    project: o\n"
+		s, file := newStore(t, mine)
+		dir := filepath.Dir(file)
+		list := func() string {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			return strings.Join(names, ",")
+		}
+		before := list()
+		backup := filepath.Join(t.TempDir(), "b")
+		req := importReq(s.Home, backup, bundledProfile)
+		req.DryRun = true
+		res, err := Import(portableCtx(file, "", `{}`), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Changes) != 1 || res.Changes[0].Action != "add" || res.Changes[0].Subject != "p72" {
+			t.Errorf("changes = %+v, want the add of p72", res.Changes)
+		}
+		if len(res.BackedUp) != 1 || res.BackedUp[0] != "repo.yaml" {
+			t.Errorf("backed_up = %v, want repo.yaml named as what a real run would copy", res.BackedUp)
+		}
+		if got := fileText(t, file); got != mine {
+			t.Errorf("repo.yaml changed under a dry run:\n%s", got)
+		}
+		if after := list(); after != before {
+			t.Errorf("the config folder holds %q after a dry run, was %q (a lock file?)", after, before)
+		}
+		if _, err := os.Lstat(backup); err == nil {
+			t.Errorf("a dry run made a backup folder")
+		}
+	})
+}
+
+// lineOf is the 1-based line of text that contains sub.
+func lineOf(t *testing.T, text, sub string) int {
+	t.Helper()
+	for i, l := range strings.Split(text, "\n") {
+		if strings.Contains(l, sub) {
+			return i + 1
+		}
+	}
+	t.Fatalf("no line holds %q in:\n%s", sub, text)
+	return 0
+}
+
+// changeFor is the change of res whose subject is subject (zero when absent).
+func changeFor(res protocol.ImportResult, subject string) protocol.Change {
+	for _, ch := range res.Changes {
+		if ch.Subject == subject {
+			return ch
+		}
+	}
+	return protocol.Change{}
+}
