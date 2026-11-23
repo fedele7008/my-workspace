@@ -19,13 +19,17 @@ func init() { addCommand(newExportCmd) }
 // password-encrypted bundle. It prints the bundle path on stdout and everything
 // else on stderr.
 func newExportCmd() *cobra.Command {
-	var force bool
+	var force, withBinaries bool
 	cmd := &cobra.Command{
-		Use:   "export [FILE] [--force]",
+		Use:   "export [FILE] [--force] [--with-binaries]",
 		Short: "Write the workspace into one password-protected bundle",
 		Long: "Write config.yaml and the state of every enabled add-on into one encrypted\n" +
 			"bundle (FILE, default my-workspace-<date>-<time>.mwbundle in the current\n" +
 			"directory). An existing FILE is never replaced unless --force is given.\n\n" +
+			"--with-binaries also packs this my-workspace and the add-ons that were\n" +
+			"exported, so a machine with the same operating system and CPU can install\n" +
+			"them from the bundle on import. The bundle then holds programs, which\n" +
+			"import only copies and never runs.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
 			"(or a terminal prompt); it is never taken as an argument.",
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -49,14 +53,15 @@ func newExportCmd() *cobra.Command {
 				return err
 			}
 			_, err = portable.Export(portable.ExportOptions{
-				Out:         out,
-				Force:       force,
-				Password:    password,
-				Getenv:      os.Getenv,
-				CorePath:    corePath,
-				CoreVersion: Version,
-				Stdout:      cmd.OutOrStdout(),
-				Stderr:      stderr,
+				Out:          out,
+				Force:        force,
+				WithBinaries: withBinaries,
+				Password:     password,
+				Getenv:       os.Getenv,
+				CorePath:     corePath,
+				CoreVersion:  Version,
+				Stdout:       cmd.OutOrStdout(),
+				Stderr:       stderr,
 			})
 			if err != nil {
 				var xe *portable.ExitError
@@ -69,6 +74,7 @@ func newExportCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "replace FILE when it already exists")
+	cmd.Flags().BoolVar(&withBinaries, "with-binaries", false, "also pack this my-workspace and the exported add-ons (same OS and CPU only)")
 	return cmd
 }
 

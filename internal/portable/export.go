@@ -67,6 +67,9 @@ type ExportOptions struct {
 	Stdout, Stderr io.Writer
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// WithBinaries also packs the running core (CorePath) and the executable of
+	// every add-on that was exported, for this machine's OS and CPU (D-04).
+	WithBinaries bool
 }
 
 // Export writes the bundle and returns its path. The steps, in order:
@@ -153,6 +156,7 @@ func Export(o ExportOptions) (string, error) {
 	entries := []bundle.Entry{{Path: "core/config.yaml", Data: cfgBytes}}
 	sources := []secretSource{{Addon: "core", Files: []bundle.Entry{{Path: "config.yaml", Data: cfgBytes}}}}
 	var manifestAddons []bundle.Addon
+	exported := map[string]string{} // add-on name -> its executable, for --with-binaries
 	pathEnv := getenv("PATH")
 
 	var enabled, disabled []string
@@ -199,6 +203,7 @@ func Export(o ExportOptions) (string, error) {
 			files = append(files, f.Path)
 		}
 		sources = append(sources, src)
+		exported[name] = exe
 		sort.Strings(files)
 		manifestAddons = append(manifestAddons, bundle.Addon{
 			Name:          name,
@@ -242,6 +247,15 @@ func Export(o ExportOptions) (string, error) {
 		Addons:  manifestAddons,
 		Secrets: collectSecrets(sources),
 		Shells:  hookedShells(o.CorePath, getenv),
+	}
+	if o.WithBinaries {
+		progs, bins, err := PackBinaries(o.CorePath, exported)
+		if err != nil {
+			return "", fail(exitFailure, "export: %v", err)
+		}
+		entries = append(entries, progs...)
+		m.Binaries = bins
+		fmt.Fprintf(stderr, "export: packed %d programs for %s/%s\n", len(progs), bins.OS, bins.Arch)
 	}
 	if err := writeBundle(out, o.Force, o.Password, m, entries); err != nil {
 		var xe *ExitError

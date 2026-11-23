@@ -221,6 +221,28 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		manifestDirs.Cache = ""
 	}
 
+	// Programs the bundle carries are installed before the add-on step, so an
+	// add-on that came with the bundle takes its data in this same run.
+	installed := 0
+	binResults, binErr := InstallBinaries(c, dirs, home, o.DryRun)
+	for _, r := range binResults {
+		switch {
+		case r.Name == "":
+			say("%s", clean(r.Note))
+		case r.Note != "":
+			say("program %s: %s: %s", clean(r.Name), r.Action, clean(r.Note))
+		default:
+			say("program %s: %s", clean(r.Name), r.Action)
+		}
+		if r.Action == "install" {
+			installed++
+		}
+	}
+	if binErr != nil {
+		say("programs: %s", clean(binErr.Error()))
+		sum.Failures++
+	}
+
 	var counts reportCounts
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
@@ -336,7 +358,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if len(counts.failedNames) > 0 {
 		say("failed: %s", strings.Join(counts.failedNames, ", "))
 	}
-	if !changed && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
+	if !changed && installed == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
 		sum.Failed == 0 && !session.Used() && !hook.pending && hook.failed == 0 {
 		say("nothing to change")
 	}

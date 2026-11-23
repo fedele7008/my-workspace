@@ -1,0 +1,97 @@
+# D-04, D-24, Plan 03-13 first prohibition: `export --with-binaries` puts the
+# running core and every exported add-on's executable in the bundle (for this
+# machine's OS and CPU only), and `import` on a machine that lacks them installs
+# what is missing and never replaces an installed program. The bundled add-on is
+# installed before the add-on step, so its data is imported in the same run.
+#
+# Prohibition covered here: an installed program is never overwritten (home C
+# keeps its own my-workspace-repo, byte for byte), and import copies the bundled
+# core without running it (the copy is checked to exist; only add-ons that are
+# enabled run, like any installed add-on).
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the repo add-on enabled, one profile, exported with its programs.
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export --with-binaries $WORK/a.mwbundle
+stderr 'packed 2 programs for linux/'
+exec my-workspace inspect --extract $WORK/x $WORK/a.mwbundle
+grep '"binaries"' x/manifest.json
+exists x/bin/my-workspace
+exists x/bin/my-workspace-repo
+
+# Without the flag no program travels.
+exec my-workspace export $WORK/plain.mwbundle
+! stderr 'packed'
+exec my-workspace inspect --extract $WORK/y $WORK/plain.mwbundle
+! exists y/bin
+! grep '"binaries"' y/manifest.json
+
+# Home B: no add-on installed. The import installs both programs, then runs the
+# add-on it just installed.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+env MW_ADDON_DIR=$WORK/b-addons
+mkdir b-addons
+mkdir b/work/x/.git
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'program my-workspace-repo: install'
+stderr 'program my-workspace: install'
+stderr 'repo: 1 added'
+! stderr 'kept for later'
+exists b-addons/my-workspace-repo
+exists b/.local/bin/my-workspace
+cmp b-addons/my-workspace-repo x/bin/my-workspace-repo
+cmp b/.local/bin/my-workspace x/bin/my-workspace
+
+# The same import again: the programs are the same, and there is nothing to do.
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'program my-workspace-repo: same'
+stderr 'program my-workspace: same'
+stderr 'import: nothing to change'
+
+# Home C: the user's own my-workspace-repo is a different program. It stays; the
+# import runs it like any installed add-on (handshake, then __import).
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+env MW_ADDON_DIR=$WORK/c-addons
+chmod 755 c-addons/my-workspace-repo
+cp c-addons/my-workspace-repo own.sh
+exec my-workspace import $WORK/a.mwbundle --yes --no-clone
+stderr 'program my-workspace-repo: keep: kept your installed my-workspace-repo'
+stderr 'program my-workspace: install'
+cmp c-addons/my-workspace-repo own.sh
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: x
+    parent: ~/work
+    dir: x
+    project: px
+-- c-addons/my-workspace-repo --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"repo","version":"0.0.0-local","commands":[{"id":"go","default_name":"rj"}],"lifecycle":["import"]}'
+    ;;
+  __import)
+    while IFS= read -r _l <&3; do :; done
+    printf '%s\n' '{"schema":1,"changes":[]}' >&4
+    exit 0
+    ;;
+  *)
+    exit 2
+    ;;
+esac
