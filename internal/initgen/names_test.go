@@ -338,3 +338,66 @@ func TestResolvedNames(t *testing.T) {
 		}
 	})
 }
+
+// TestCheckName (D-12): a proposed name is refused for the reason a shell, the
+// entry function, another add-on or the add-on itself would give, and the message
+// names the shell where one applies.
+func TestCheckName(t *testing.T) {
+	other := LoadedAddon{Name: "example", Manifest: protocol.Manifest{
+		Protocol: 1, Name: "example", Commands: []protocol.Command{{ID: "go", DefaultName: "bm"}},
+	}}
+	cfg := cfgAddons(map[string]map[string]string{"repo": {"repo": "rp", "jump": "rj"}, "example": nil})
+
+	for _, tc := range []struct {
+		name  string
+		sh    dialect.Shell
+		id    string
+		other []LoadedAddon
+		want  string // substring of the message, "" for usable
+	}{
+		{"rp", dialect.Bash, "repo", []LoadedAddon{other}, ""},
+		{"rp", dialect.Zsh, "repo", []LoadedAddon{other}, ""},
+		{"rp", dialect.Fish, "repo", []LoadedAddon{other}, ""},
+		{"mw", dialect.Bash, "repo", nil, `"mw" is the entry function name`},
+		{"bm", dialect.Fish, "repo", []LoadedAddon{other}, `"bm" is already a function of add-on example (command go)`},
+		{"rj", dialect.Bash, "jump", nil, ""},
+		{"rj", dialect.Bash, "other", nil, `"rj" is already the name of command jump of add-on repo`},
+		{"if", dialect.Bash, "repo", nil, `"if" is a bash reserved word`},
+		{"r", dialect.Zsh, "repo", nil, `"r" is a zsh builtin`},
+		{"r", dialect.Bash, "repo", nil, ""},
+		{"__mw_x", dialect.Bash, "repo", nil, "not a valid function name"}, // refused by the charset before the internals tier
+		{"my-workspace-x", dialect.Fish, "repo", nil, "reserved for my-workspace internals"},
+		{"9lives", dialect.Bash, "repo", nil, "not a valid function name"},
+		{"", dialect.Bash, "repo", nil, "not a valid function name"},
+	} {
+		got := CheckName(cfg, tc.other, "repo", tc.id, tc.name, tc.sh)
+		if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
+			t.Errorf("CheckName(%q, %s, id %s) = %q, want %q", tc.name, tc.sh, tc.id, got, tc.want)
+		}
+	}
+}
+
+// TestCheckNameSkipsOwnAddon: the add-on being changed is not "another add-on",
+// so keeping its own name is not a clash even if it is in others.
+func TestCheckNameSkipsOwnAddon(t *testing.T) {
+	cfg := cfgAddons(map[string]map[string]string{"example": nil})
+	if got := CheckName(cfg, []LoadedAddon{{Name: "example", Manifest: exampleAddon().Manifest}}, "example", "go", "bm", dialect.Bash); got != "" {
+		t.Errorf("own add-on name refused: %q", got)
+	}
+}
+
+// TestCheckNameAgreesWithInit: a name CheckName accepts for the charset, internal
+// and shell tiers is a name init defines, and the other way round.
+func TestCheckNameAgreesWithInit(t *testing.T) {
+	for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+		for _, name := range []string{"r", "if", "function", "alias", "rp", "go", "end", "status", "__mw_x", "mw"} {
+			cfg := cfgWith(map[string]string{"go": name})
+			cfg.Core.EntryName = "other-entry"
+			inInit := ResolvedNames(cfg, "example", exampleAddon().Manifest, sh)["go"] == name
+			ok := CheckName(cfg, nil, "example", "go", name, sh) == ""
+			if inInit != ok {
+				t.Errorf("%s %q: init defines it = %v, CheckName accepts it = %v", sh, name, inInit, ok)
+			}
+		}
+	}
+}

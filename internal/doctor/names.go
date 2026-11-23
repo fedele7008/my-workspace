@@ -2,8 +2,6 @@ package doctor
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -13,7 +11,7 @@ import (
 	"my-workspace/internal/diag"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/fsutil"
-	"my-workspace/internal/rchook"
+	"my-workspace/internal/namecheck"
 )
 
 func init() {
@@ -21,7 +19,7 @@ func init() {
 }
 
 // maxRCRead caps how much of an rc file the alias scan reads.
-const maxRCRead = 1 << 20
+const maxRCRead = namecheck.MaxRCRead
 
 // nameClaim is one function name the init will define and the config key that
 // decides it.
@@ -72,66 +70,27 @@ func pathShadows(env Env, st *State, claims []nameClaim) []Check {
 	return out
 }
 
-// aliasFile is a file whose lines are scanned for aliases of a shell.
-type aliasFile struct {
-	path string
-	sh   dialect.Shell
-}
-
-// rcAliasFiles are the files the static alias scan reads for the present shells:
-// bash ~/.bashrc and ~/.bash_aliases, the zsh rc target, fish's config.fish.
-func rcAliasFiles(env Env, st *State) []aliasFile {
-	var out []aliasFile
-	home := env.Getenv("HOME")
-	for _, sh := range st.Shells {
-		switch sh {
-		case dialect.Bash:
-			out = append(out, aliasFile{filepath.Join(home, ".bashrc"), sh}, aliasFile{filepath.Join(home, ".bash_aliases"), sh})
-		default:
-			if p, err := rchook.TargetFor(sh, env.Getenv); err == nil {
-				out = append(out, aliasFile{p, sh})
-			}
-		}
-	}
-	return out
-}
-
-// aliasLine is the pattern of a line that defines name as an alias in sh's rc.
-func aliasLine(sh dialect.Shell, name string) *regexp.Regexp {
-	q := regexp.QuoteMeta(name)
-	if sh == dialect.Fish {
-		return regexp.MustCompile(`^\s*(?:alias|abbr(?:\s+(?:-a|--add))?)\s+` + q + `(?:\s|=|$)`)
-	}
-	return regexp.MustCompile(`^\s*alias\s+(?:-\S+\s+)*` + q + `=`)
-}
-
-// fishFunctionsDir is $XDG_CONFIG_HOME/fish/functions (default ~/.config).
-func fishFunctionsDir(env Env) string {
-	if x := env.Getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
-		return filepath.Join(x, "fish", "functions")
-	}
-	return filepath.Join(env.Getenv("HOME"), ".config", "fish", "functions")
-}
-
 // rcAliases is the static alias scan (A7): it reads rc files as text. Nothing is
-// sourced and no shell is started (T-03-30).
+// sourced and no shell is started (T-03-30). The file list, the line pattern and
+// the fish function lookup are shared with the add-on commands (namecheck), so
+// both agree on what an alias clash is.
 func rcAliases(env Env, st *State, claims []nameClaim) []Check {
 	var out []Check
-	files := rcAliasFiles(env, st)
+	files := namecheck.RCAliasFiles(env.Getenv, st.Shells)
 	home := env.Getenv("HOME")
 	for _, f := range files {
-		data, err := fsutil.ReadResolved(f.path, maxRCRead)
+		data, err := fsutil.ReadResolved(f.Path, maxRCRead)
 		if err != nil {
 			continue
 		}
 		lines := strings.Split(string(data), "\n")
 		for _, c := range claims {
-			re := aliasLine(f.sh, c.Name)
+			re := namecheck.AliasLine(f.Shell, c.Name)
 			for i, line := range lines {
 				if re.MatchString(line) {
 					out = append(out, Check{
 						ID: "names.alias", Status: Warn,
-						Message: fmt.Sprintf("%s is also an alias in %s line %d", c.Name, tilde(f.path, home), i+1),
+						Message: fmt.Sprintf("%s is also an alias in %s line %d", c.Name, tilde(f.Path, home), i+1),
 						Fix:     fmt.Sprintf("remove the alias, or rename the function in config.yaml (%s)", c.Key),
 					})
 					break
@@ -140,10 +99,8 @@ func rcAliases(env Env, st *State, claims []nameClaim) []Check {
 		}
 	}
 	if st.HasShell(dialect.Fish) {
-		dir := fishFunctionsDir(env)
 		for _, c := range claims {
-			p := filepath.Join(dir, c.Name+".fish")
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			if p, ok := namecheck.FishFunctionFile(env.Getenv, c.Name); ok {
 				out = append(out, Check{
 					ID: "names.alias", Status: Warn,
 					Message: fmt.Sprintf("%s is also a fish function file %s", c.Name, tilde(p, home)),

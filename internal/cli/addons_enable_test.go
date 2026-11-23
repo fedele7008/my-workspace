@@ -371,3 +371,212 @@ func TestAddonsRenameErrors(t *testing.T) {
 		t.Errorf("config.yaml changed after errors:\n%s", got)
 	}
 }
+
+// otherAddon is a second add-on whose command ox has the default name ox.
+const otherAddon = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"other\",\"version\":\"1.0\",\"commands\":[" +
+	"{\"id\":\"x\",\"default_name\":\"ox\",\"summary\":\"x it\"}]}'\n" +
+	"fi\n"
+
+// clashEnv is enableEnv with every shell variable that moves an rc file cleared
+// and a bin dir in front of PATH. It returns config.yaml's path and that bin dir.
+func clashEnv(t *testing.T) (cfg, bin string) {
+	t.Helper()
+	cfg = enableEnv(t)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("MW_SHELL", "")
+	bin = filepath.Join(t.TempDir(), "bin")
+	writeExe(t, bin, "keep", "#!/bin/sh\n")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	return cfg, bin
+}
+
+func writeHome(t *testing.T, rel, body string) {
+	t.Helper()
+	p := filepath.Join(os.Getenv("HOME"), rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAddonsEnableClash (D-12): enable refuses a name that would not work or would
+// hide something, says why and what to pass, and writes nothing.
+func TestAddonsEnableClash(t *testing.T) {
+	cfg, bin := clashEnv(t)
+	writeConfig(t, cfg, handWritten)
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		if got := readConfig(t, cfg); got != handWritten {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	}
+	stubConfirm(t, func(string) (bool, bool) { t.Error("asked although a clash stands"); return true, true })
+
+	t.Run("a zsh builtin is refused and no flag overrides it", func(t *testing.T) {
+		for _, extra := range [][]string{nil, {"--allow-shadow", "open"}} {
+			args := append([]string{"addons", "enable", "demo", "--yes", "--name", "open=r"}, extra...)
+			rc, _, errb := runCLI(args...)
+			if rc != 1 || !strings.Contains(errb, `"r" is a zsh builtin`) || !strings.Contains(errb, "--name open=<new>") {
+				t.Errorf("%v: rc = %d, stderr = %q", extra, rc, errb)
+			}
+			unchanged(t)
+		}
+	})
+
+	t.Run("a bash keyword names the shell", func(t *testing.T) {
+		rc, _, errb := runCLI("addons", "enable", "demo", "--yes", "--name", "open=if")
+		if rc != 1 || !strings.Contains(errb, `"if" is a bash reserved word`) {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		unchanged(t)
+	})
+
+	t.Run("the entry name", func(t *testing.T) {
+		rc, _, errb := runCLI("addons", "enable", "demo", "--yes", "--name", "open=mw")
+		if rc != 1 || !strings.Contains(errb, "is the entry function name") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		unchanged(t)
+	})
+
+	t.Run("one add-on cannot take another's function name", func(t *testing.T) {
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-other", otherAddon)
+		defer os.Remove(filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-other"))
+		rc, _, errb := runCLI("addons", "enable", "demo", "--yes", "--name", "open=ox")
+		if rc != 1 || !strings.Contains(errb, `"ox" is already a function of add-on other (command x)`) {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		unchanged(t)
+	})
+
+	t.Run("two commands of one add-on cannot share a name", func(t *testing.T) {
+		rc, _, errb := runCLI("addons", "enable", "demo", "--yes", "--name", "open=same", "--name", "jump=same")
+		if rc != 1 || !strings.Contains(errb, `"same" is already the name of command`) {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		unchanged(t)
+	})
+
+	t.Run("a PATH command needs --allow-shadow for its command id", func(t *testing.T) {
+		writeExe(t, bin, "dopen", "#!/bin/sh\n")
+		defer os.Remove(filepath.Join(bin, "dopen"))
+		rc, _, errb := runCLI("addons", "enable", "demo", "--yes")
+		if rc != 1 || !strings.Contains(errb, `"dopen" is already a PATH command `+filepath.Join(bin, "dopen")) ||
+			!strings.Contains(errb, "--allow-shadow open") || !strings.Contains(errb, "--name open=<new>") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		unchanged(t)
+		// Allowing the other command's id does not help.
+		if rc, _, _ = runCLI("addons", "enable", "demo", "--yes", "--allow-shadow", "jump"); rc != 1 {
+			t.Errorf("--allow-shadow jump accepted the clash of open: rc = %d", rc)
+		}
+		unchanged(t)
+		// An id the add-on does not have is a usage error.
+		rc, _, errb = runCLI("addons", "enable", "demo", "--yes", "--allow-shadow", "nope")
+		if rc != 2 || !strings.Contains(errb, "commands: open, jump") {
+			t.Errorf("unknown id: rc = %d, stderr = %q", rc, errb)
+		}
+		if rc, _, errb = runCLI("addons", "enable", "demo", "--yes", "--allow-shadow", "open"); rc != 0 {
+			t.Fatalf("--allow-shadow open: rc = %d, stderr = %q", rc, errb)
+		}
+		if !loadAddon(t, "demo").Enabled {
+			t.Error("demo not enabled")
+		}
+	})
+}
+
+// TestAddonsEnableClashAlias: an alias in an rc file of any shell, or a fish
+// function file, is a soft clash that names the file.
+func TestAddonsEnableClashAlias(t *testing.T) {
+	for _, tc := range []struct {
+		file, body, want string
+	}{
+		{".zshrc", "# mine\nalias dopen='cd /x'\n", `"dopen" is an alias in ~/.zshrc line 2`},
+		{".bashrc", "alias dopen=ls\n", `"dopen" is an alias in ~/.bashrc line 1`},
+		{".bash_aliases", "\nalias dopen2=ls\n# alias dopen=ls\n", ""}, // another name and a comment: no clash
+		{".config/fish/config.fish", "abbr -a dopen ls\n", `"dopen" is an alias in ~/.config/fish/config.fish line 1`},
+		{".config/fish/functions/dopen.fish", "function dopen; end\n", `"dopen" is a fish function file ~/.config/fish/functions/dopen.fish`},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			cfg, _ := clashEnv(t)
+			writeHome(t, tc.file, tc.body)
+			rc, _, errb := runCLI("addons", "enable", "demo", "--yes")
+			if tc.want == "" {
+				if rc != 0 {
+					t.Errorf("rc = %d, stderr = %q, want no clash", rc, errb)
+				}
+				return
+			}
+			if rc != 1 || !strings.Contains(errb, tc.want) || !strings.Contains(errb, "--allow-shadow open") {
+				t.Errorf("rc = %d, stderr = %q", rc, errb)
+			}
+			if _, err := os.Stat(cfg); err == nil {
+				t.Error("config.yaml written although a clash stands")
+			}
+			if rc, _, errb = runCLI("addons", "enable", "demo", "--yes", "--allow-shadow", "open"); rc != 0 {
+				t.Errorf("--allow-shadow open: rc = %d, stderr = %q", rc, errb)
+			}
+		})
+	}
+}
+
+// TestAddonsEnableClashOnlyRenamed: re-running enable with --name on an enabled
+// add-on checks the renamed commands only; a name already in use is not reported
+// again.
+func TestAddonsEnableClashOnlyRenamed(t *testing.T) {
+	cfg, bin := clashEnv(t)
+	writeConfig(t, cfg, strings.Replace(handWritten, "enabled: false", "enabled: true", 1))
+	writeExe(t, bin, "dopen", "#!/bin/sh\n") // the default of open, already in use
+	rc, _, errb := runCLI("addons", "enable", "demo", "--name", "jump=fresh")
+	if rc != 0 || strings.Contains(errb, "PATH command") {
+		t.Errorf("rc = %d, stderr = %q", rc, errb)
+	}
+}
+
+// TestAddonsRenameClash (D-13): rename runs the same check as enable.
+func TestAddonsRenameClash(t *testing.T) {
+	cfg, bin := clashEnv(t)
+	writeConfig(t, cfg, handWritten)
+	writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-other", otherAddon)
+	writeConfig(t, cfg, strings.Replace(handWritten, "    enabled: true\n", "    enabled: true\n    commands:\n      x: oxx\n", 1))
+	before := readConfig(t, cfg)
+
+	for _, tc := range []struct{ pair, want string }{
+		{"jump=r", `"r" is a zsh builtin`},
+		{"jump=for", `reserved word`},
+		{"jump=mw", "is the entry function name"},
+		{"jump=oxx", `"oxx" is already a function of add-on other (command x)`},
+		{"jump=jj", ""}, // jump is jj already: renaming to the same name is no clash
+	} {
+		rc, _, errb := runCLI("addons", "rename", "demo", tc.pair)
+		if tc.want == "" {
+			if rc != 0 {
+				t.Errorf("%s: rc = %d, stderr = %q", tc.pair, rc, errb)
+			}
+			continue
+		}
+		if rc != 1 || !strings.Contains(errb, tc.want) || !strings.Contains(errb, "addons rename demo jump=<new>") {
+			t.Errorf("%s: rc = %d, stderr = %q", tc.pair, rc, errb)
+		}
+		if got := readConfig(t, cfg); got != before {
+			t.Errorf("%s: config.yaml changed:\n%s", tc.pair, got)
+		}
+	}
+
+	// A PATH command: refused, then accepted on purpose.
+	writeExe(t, bin, "shadowme", "#!/bin/sh\n")
+	rc, _, errb := runCLI("addons", "rename", "demo", "open=shadowme")
+	if rc != 1 || !strings.Contains(errb, "already a PATH command") || !strings.Contains(errb, "--allow-shadow open") {
+		t.Errorf("PATH: rc = %d, stderr = %q", rc, errb)
+	}
+	if rc, _, errb = runCLI("addons", "rename", "demo", "open=shadowme", "--allow-shadow", "open"); rc != 0 {
+		t.Errorf("--allow-shadow: rc = %d, stderr = %q", rc, errb)
+	}
+	if a := loadAddon(t, "demo"); a.Commands["open"] != "shadowme" {
+		t.Errorf("demo: %+v", a)
+	}
+}

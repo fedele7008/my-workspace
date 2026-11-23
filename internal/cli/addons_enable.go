@@ -598,8 +598,41 @@ func clashes(cfg config.Config, others []initgen.LoadedAddon, addon string, name
 			out = append(out, clash{ID: id, Name: name, Soft: true,
 				Msg: fmt.Sprintf("%q is already a PATH command %s", name, p)})
 		}
+		out = append(out, aliasClashes(id, name, getenv)...)
 	}
 	return out
+}
+
+// aliasClashes are the soft clashes of name with an alias in the rc files of all
+// three shells (config.yaml is shared, whichever shells are hooked) and with a
+// fish function file. The files are read as text and never sourced.
+func aliasClashes(id, name string, getenv func(string) string) []clash {
+	var out []clash
+	home := getenv("HOME")
+	seen := map[string]bool{}
+	for _, f := range namecheck.RCAliasFiles(getenv, clashShells) {
+		if seen[f.Path] {
+			continue
+		}
+		seen[f.Path] = true
+		if line, ok := namecheck.FindAlias(f, name, namecheck.MaxRCRead); ok {
+			out = append(out, clash{ID: id, Name: name, Soft: true,
+				Msg: fmt.Sprintf("%q is an alias in %s line %d", name, tildePath(f.Path, home), line)})
+		}
+	}
+	if p, ok := namecheck.FishFunctionFile(getenv, name); ok {
+		out = append(out, clash{ID: id, Name: name, Soft: true,
+			Msg: fmt.Sprintf("%q is a fish function file %s", name, tildePath(p, home))})
+	}
+	return out
+}
+
+// tildePath shows a path under home as ~/....
+func tildePath(path, home string) string {
+	if home != "" && strings.HasPrefix(path, home+"/") {
+		return "~/" + strings.TrimPrefix(path, home+"/")
+	}
+	return path
 }
 
 // loadOthers loads the manifests of the enabled add-ons other than skip through

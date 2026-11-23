@@ -102,9 +102,35 @@ stderr 'not a command of add-on repo'
 exec my-workspace addons enable repo --yes --allow-shadow jump
 grep '^    enabled: true$' xdg/config/my-workspace/config.yaml
 
+# An alias in an rc file is a soft clash too, named with its file and line.
+exec my-workspace addons disable repo
+rm bin/rj
+mkdir home
+cp bashrc.txt home/.bashrc
+cp xdg/config/my-workspace/config.yaml before-alias.yaml
+! exec my-workspace addons enable repo --yes
+stderr 'rj" is an alias in ~/.bashrc line 2'
+stderr '--allow-shadow jump'
+cmp xdg/config/my-workspace/config.yaml before-alias.yaml
+exec my-workspace addons enable repo --yes --allow-shadow jump
+grep '^    enabled: true$' xdg/config/my-workspace/config.yaml
+
+# rename runs the same check (D-13): a shell builtin, and another add-on's function.
+exec my-workspace addons enable example --yes
+cp xdg/config/my-workspace/config.yaml before-rename.yaml
+! exec my-workspace addons rename repo jump=r
+stderr '"r" is a zsh builtin'
+! exec my-workspace addons rename repo jump=bm
+stderr 'already a function of add-on example'
+stderr 'addons rename repo jump='
+cmp xdg/config/my-workspace/config.yaml before-rename.yaml
+
 -- rj.sh --
 #!/bin/sh
 exit 0
+-- bashrc.txt --
+# my shell
+alias rj='cd /somewhere'
 -- expected-enabled.yaml --
 # my-workspace configuration (schema 1).
 # Written by "my-workspace config init". Edit freely: unknown keys only warn.

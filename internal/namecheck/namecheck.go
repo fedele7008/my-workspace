@@ -10,8 +10,83 @@ package namecheck
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
+
+	"my-workspace/internal/dialect"
+	"my-workspace/internal/fsutil"
+	"my-workspace/internal/rchook"
 )
+
+// MaxRCRead is how much of an rc file the alias scan reads.
+const MaxRCRead = 1 << 20
+
+// AliasFile is a file whose lines are scanned for aliases of a shell.
+type AliasFile struct {
+	Path  string
+	Shell dialect.Shell
+}
+
+// RCAliasFiles are the files the static alias scan reads for the given shells:
+// bash ~/.bashrc and ~/.bash_aliases, the zsh rc target (ZDOTDIR aware) and fish's
+// config.fish. A shell whose rc file cannot be located is left out.
+func RCAliasFiles(getenv func(string) string, shells []dialect.Shell) []AliasFile {
+	var out []AliasFile
+	home := getenv("HOME")
+	for _, sh := range shells {
+		switch sh {
+		case dialect.Bash:
+			out = append(out, AliasFile{filepath.Join(home, ".bashrc"), sh}, AliasFile{filepath.Join(home, ".bash_aliases"), sh})
+		default:
+			if p, err := rchook.TargetFor(sh, getenv); err == nil {
+				out = append(out, AliasFile{p, sh})
+			}
+		}
+	}
+	return out
+}
+
+// AliasLine is the pattern of a line that defines name as an alias in sh's rc.
+func AliasLine(sh dialect.Shell, name string) *regexp.Regexp {
+	q := regexp.QuoteMeta(name)
+	if sh == dialect.Fish {
+		return regexp.MustCompile(`^\s*(?:alias|abbr(?:\s+(?:-a|--add))?)\s+` + q + `(?:\s|=|$)`)
+	}
+	return regexp.MustCompile(`^\s*alias\s+(?:-\S+\s+)*` + q + `=`)
+}
+
+// FindAlias reads at most max bytes of f as text and returns the 1-based number
+// of the first line that defines name as an alias of f's shell. A file that cannot
+// be read has no alias.
+func FindAlias(f AliasFile, name string, max int64) (line int, ok bool) {
+	data, err := fsutil.ReadResolved(f.Path, max)
+	if err != nil {
+		return 0, false
+	}
+	re := AliasLine(f.Shell, name)
+	for i, l := range strings.Split(string(data), "\n") {
+		if re.MatchString(l) {
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+// FishFunctionFile is $XDG_CONFIG_HOME/fish/functions/<name>.fish (default
+// ~/.config) when that is a regular file: a function fish autoloads under the
+// name.
+func FishFunctionFile(getenv func(string) string, name string) (string, bool) {
+	dir := filepath.Join(getenv("HOME"), ".config", "fish", "functions")
+	if x := getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
+		dir = filepath.Join(x, "fish", "functions")
+	}
+	p := filepath.Join(dir, name+".fish")
+	if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+		return p, true
+	}
+	return "", false
+}
 
 // statExec is how one PATH directory is asked about one name. Tests replace it to
 // stand in for a directory that does not answer.
