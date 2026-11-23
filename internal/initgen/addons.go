@@ -50,7 +50,13 @@ func loadAddons(cfg config.Config, dirs paths.Dirs, o Options) ([]loadedAddon, [
 		// LoadManifest answers from the stat-keyed cache and runs the handshake
 		// only on a miss (D-12).
 		env := HandshakeEnv(name, dirs, o, cfg.Addons[name].Settings)
-		m, err := addon.LoadManifest(name, exe, dirs, env, timeoutOf(cfg))
+		// A read-only generation (Check) must neither read nor write the cache:
+		// LoadManifest skips it when Cache is empty.
+		mdirs := dirs
+		if o.ReadOnly {
+			mdirs.Cache = ""
+		}
+		m, err := addon.LoadManifest(name, exe, mdirs, env, timeoutOf(cfg))
 		if err != nil {
 			skip(name, "manifest handshake failed: "+err.Error())
 			continue

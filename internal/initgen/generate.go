@@ -73,6 +73,10 @@ type Options struct {
 	CoreVersion string // MW_CORE_VERSION for add-on calls
 	Getenv      func(string) string
 	Stderr      io.Writer
+	// ReadOnly makes a generation read-only: add-on manifests are neither read
+	// from nor written to the cache and no snapshot is persisted. Check sets it:
+	// a caller that only measures (doctor) must never heal what it measures.
+	ReadOnly bool
 }
 
 // warnSet collects the warnings of one generation in groups, so the order they
@@ -86,9 +90,9 @@ type warnSet struct {
 	tail   []diag.Warning // snapshot and replay notes, in the order raised
 }
 
-// ordered is the stable order: environment, config by line, add-ons by name,
-// names by config path, then the rest as raised.
-func (w *warnSet) ordered() []diag.Warning {
+// groups returns the warnings in their groups, each in its stable order: config
+// by line, add-ons by name, names by config path.
+func (w *warnSet) groups() Warnings {
 	cfg := append([]diag.Warning(nil), w.cfg...)
 	sort.SliceStable(cfg, func(i, j int) bool {
 		if cfg[i].Line != cfg[j].Line {
@@ -100,13 +104,19 @@ func (w *warnSet) ordered() []diag.Warning {
 	sort.SliceStable(adds, func(i, j int) bool { return adds[i].Source < adds[j].Source })
 	names := append([]diag.Warning(nil), w.names...)
 	sort.SliceStable(names, func(i, j int) bool { return configPath(names[i]) < configPath(names[j]) })
+	return Warnings{Env: w.env, Config: cfg, Addons: adds, Names: names, Tail: w.tail}
+}
 
-	out := make([]diag.Warning, 0, len(w.env)+len(cfg)+len(adds)+len(names)+len(w.tail))
-	out = append(out, w.env...)
-	out = append(out, cfg...)
-	out = append(out, adds...)
-	out = append(out, names...)
-	return append(out, w.tail...)
+// ordered is the stable order: environment, config by line, add-ons by name,
+// names by config path, then the rest as raised.
+func (w *warnSet) ordered() []diag.Warning {
+	g := w.groups()
+	out := make([]diag.Warning, 0, len(g.Env)+len(g.Config)+len(g.Addons)+len(g.Names)+len(g.Tail))
+	out = append(out, g.Env...)
+	out = append(out, g.Config...)
+	out = append(out, g.Addons...)
+	out = append(out, g.Names...)
+	return append(out, g.Tail...)
 }
 
 // configPath is the config.yaml key path a name warning is about: the path
@@ -145,6 +155,66 @@ func Generate(o Options) (out []byte) {
 	}
 	gcDirectiveTemp(o.Getenv)
 	return out
+}
+
+// Warnings are the warnings of one generation in the groups Generate orders
+// them by: environment and directories, config.yaml (by line), add-on loading
+// (by add-on name), name validation (by config path) and the rest as raised.
+type Warnings struct{ Env, Config, Addons, Names, Tail []diag.Warning }
+
+// LoadedAddon is an enabled add-on that answered the manifest handshake.
+type LoadedAddon struct {
+	Name, Exe string
+	Manifest  protocol.Manifest
+}
+
+// Report is what one read-only generation found: the script init would print
+// and everything it was made from.
+type Report struct {
+	Script    string
+	EntryName string // "" when the entry function was dropped
+	Specs     []dialect.FunctionSpec
+	Addons    []LoadedAddon
+	Warnings  Warnings
+	Config    config.Config
+	// ConfigLoaded is true when config.yaml parsed (a missing file counts as
+	// loaded: it means the defaults); Broken is set when it did not parse, and
+	// Script is then the replay init would print.
+	ConfigLoaded bool
+	Broken       *config.BrokenError
+	// Panic is the recovered text of an internal error; the other fields are
+	// then empty.
+	Panic string
+}
+
+// Check generates the init for o.Shell the way Generate does and reports the
+// result without changing anything: no snapshot is written, no add-on manifest
+// cache is read or written, no temp file is removed and nothing goes to
+// o.Stderr. It ignores MW_DISABLE (doctor reports that variable itself). A panic
+// is recovered into Report.Panic.
+func Check(o Options) (r Report) {
+	o.ReadOnly = true
+	o.Stderr = nil
+	ws := &warnSet{}
+	defer func() {
+		if rec := recover(); rec != nil {
+			r = Report{Panic: fmt.Sprint(rec)}
+		}
+	}()
+	b, _ := o.build(ws)
+	r = Report{
+		Script:       b.script,
+		EntryName:    b.entry,
+		Specs:        b.specs,
+		Config:       b.cfg,
+		ConfigLoaded: b.loadedOK,
+		Broken:       b.broken,
+		Warnings:     ws.groups(),
+	}
+	for _, a := range b.addons {
+		r.Addons = append(r.Addons, LoadedAddon{Name: a.Name, Exe: a.Exe, Manifest: a.Manifest})
+	}
+	return r
 }
 
 // recovered is the panic path: whatever warnings were gathered before the panic,
@@ -212,7 +282,38 @@ func gcDirectiveTemp(getenv func(string) string) {
 	}
 }
 
+// built is everything one generation decided: the script and the inputs it was
+// rendered from. Generate persists it; Check reports it.
+type built struct {
+	script   string
+	cfg      config.Config
+	loadedOK bool
+	specs    []dialect.FunctionSpec
+	entry    string
+	addons   []loadedAddon
+	broken   *config.BrokenError
+}
+
+// generate renders the script and, unless o.ReadOnly, persists the snapshot.
 func (o Options) generate(ws *warnSet) []byte {
+	b, dirs := o.build(ws)
+	// Persist the snapshot only from a generation whose config.yaml parsed (never
+	// from a broken or defaulted run), that has something to replay, and in which
+	// every enabled add-on loaded: a transient handshake failure must not replace
+	// a good snapshot with one that lacks that add-on's functions.
+	if !o.ReadOnly && b.loadedOK && len(b.script) > 0 && len(ws.addons) == 0 {
+		lg := LastGood{Config: b.cfg, Script: b.script}
+		if data, merr := json.Marshal(lg); merr != nil {
+			ws.tail = append(ws.tail, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot encode last good init: %v", merr)})
+		} else if werr := fsutil.WriteFileAtomic(lastGoodPath(dirs.Cache, o.Shell), data, 0o600); werr != nil {
+			ws.tail = append(ws.tail, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot save last good init: %v", werr)})
+		}
+	}
+	return []byte(b.script)
+}
+
+// build renders the script and persists nothing.
+func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 	var script strings.Builder
 	cfg := config.Default()
 	loadedOK := false
@@ -232,7 +333,9 @@ func (o Options) generate(ws *warnSet) []byte {
 		case errors.As(lerr, &broken):
 			// D-13: never break the shell. Replay the last good init, or fall
 			// back to the entry function alone. Nothing is persisted from here.
-			return o.replay(dirs, broken, ws)
+			b.broken, b.cfg = broken, cfg
+			b.script = string(o.replay(dirs, broken, ws))
+			return b, dirs
 		case lerr != nil:
 			ws.cfg = append(ws.cfg, diag.Warning{Source: "config.yaml", Msg: fmt.Sprintf("%v; using built-in defaults", lerr)})
 		default:
@@ -290,19 +393,8 @@ func (o Options) generate(ws *warnSet) []byte {
 		script.WriteString(text)
 	}
 
-	// Persist the snapshot only from a generation whose config.yaml parsed (never
-	// from a broken or defaulted run), that has something to replay, and in which
-	// every enabled add-on loaded: a transient handshake failure must not replace
-	// a good snapshot with one that lacks that add-on's functions.
-	if loadedOK && script.Len() > 0 && len(ws.addons) == 0 {
-		lg := LastGood{Config: cfg, Script: script.String()}
-		if data, merr := json.Marshal(lg); merr != nil {
-			ws.tail = append(ws.tail, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot encode last good init: %v", merr)})
-		} else if werr := fsutil.WriteFileAtomic(lastGoodPath(dirs.Cache, o.Shell), data, 0o600); werr != nil {
-			ws.tail = append(ws.tail, diag.Warning{Source: "cache", Msg: fmt.Sprintf("cannot save last good init: %v", werr)})
-		}
-	}
-	return []byte(script.String())
+	b.script, b.cfg, b.loadedOK, b.specs, b.entry, b.addons = script.String(), cfg, loadedOK, specs, entryName, addons
+	return b, dirs
 }
 
 // replay is the D-13 path for a config.yaml that does not parse: the last good

@@ -1,0 +1,95 @@
+# DOC-01, D-18, D-19: `my-workspace doctor` through the shipped core. A grouped
+# checklist (Shell hook, Config, Add-ons) with an exact fix under every `!` and
+# `✗` line, a totals line, and exit status 0, 1 (warnings) or 3 (errors); 2 is
+# the usage errors' alone. A missing hook is a warning while some shell on PATH
+# has the hook and an error when none has.
+#
+# Prohibition covered here (DOC-01, RESEARCH Pattern 8): doctor without --fix
+# changes nothing. A tree hash of HOME and the XDG dirs, init snapshot included,
+# is the same before and after, and a stale snapshot is reported but not healed.
+#
+# The exact exit status is asserted through `sh -c '...; echo rc=$?'` because
+# testscript's `!` only knows non-zero.
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+
+# (a1) Empty home, none of bash, zsh, fish on PATH (the directory of the shipped
+# binary only, which holds no shell): every section still prints a line.
+exec sh -c 'PATH=/opt/mw/bin; export PATH; my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'none of bash, zsh, fish found on PATH' out.txt
+grep 'fix: install bash, zsh or fish' out.txt
+grep 'config\.yaml not found' out.txt
+grep 'fix: my-workspace config init' out.txt
+grep 'no add-ons enabled' out.txt
+grep '^[0-9]+ ok, [0-9]+ warnings?, 0 errors$' out.txt
+
+# (a2) The same empty home with the lane PATH: the shells are there and none has
+# the hook, so the missing hook is an error.
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=3$'
+grep '✗ bash: no hook in' out.txt
+grep 'fix: my-workspace hook install bash' out.txt
+grep '^[0-9]+ ok, [0-9]+ warnings?, [1-9][0-9]* errors?$' out.txt
+
+# (b) Config enabling repo, hook installed for bash, init run once (it saves the
+# snapshot). zsh and fish lack the hook: warnings only. Nothing changes on disk.
+mkdir xdg/config/my-workspace
+cp cfg/enable-repo.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace hook install bash --yes
+exec my-workspace init bash
+treehash before home xdg
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '✓ bash: hook installed in' out.txt
+grep '✓ bash: init up to date' out.txt
+grep '! zsh: no hook in' out.txt
+grep 'fix: my-workspace hook install zsh' out.txt
+grep '✓ repo ' out.txt
+treehash after home xdg
+cmp before after
+
+# (c) A changed entry name makes the saved snapshot stale: reported, not healed.
+cp xdg/cache/my-workspace/init-last-good-bash.json snapshot.before
+cp cfg/entry-name.yaml xdg/config/my-workspace/config.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'bash: init output changed' out.txt
+grep 'fix: my-workspace doctor --fix' out.txt
+cmp xdg/cache/my-workspace/init-last-good-bash.json snapshot.before
+
+# (d) A config.yaml that does not parse is an error naming file and line.
+cp cfg/broken.yaml xdg/config/my-workspace/config.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=3$'
+grep '✗ config\.yaml line [0-9]+' out.txt
+grep 'fix: edit .*config\.yaml line [0-9]+' out.txt
+
+# (e) An enabled add-on that cannot be found is an error naming the reason.
+cp cfg/ghost.yaml xdg/config/my-workspace/config.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=3$'
+grep '✗ ghost: .*not found' out.txt
+grep 'fix: install my-workspace-ghost into' out.txt
+
+-- cfg/enable-repo.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/entry-name.yaml --
+schema: 1
+core:
+  entry_name: ws
+addons:
+  repo:
+    enabled: true
+-- cfg/broken.yaml --
+schema: 1
+core:
+	entry_name: ws
+-- cfg/ghost.yaml --
+schema: 1
+addons:
+  ghost:
+    enabled: true
