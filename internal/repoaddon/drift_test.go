@@ -179,7 +179,7 @@ func TestDriftChecks(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := driftChecks(tc.p, driftHome, tc.f)
+			got := driftChecks(tc.p, driftHome, tc.f, "repo")
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %d checks %+v, want %d %+v", len(got), got, len(tc.want), tc.want)
 			}
@@ -349,7 +349,7 @@ func TestDriftChecksOnline(t *testing.T) {
 	}
 
 	t.Run("unreachable, no password in message or fix", func(t *testing.T) {
-		cs := driftChecks(pwProfile, driftHome, stale(&onlineFacts{Err: errors.New("Could not resolve host: h")}))
+		cs := driftChecks(pwProfile, driftHome, stale(&onlineFacts{Err: errors.New("Could not resolve host: h")}), "repo")
 		if len(cs) != 1 || cs[0].Status != "warn" || cs[0].Message != "p72: cannot reach https://u:***@h/x.git: Could not resolve host: h" {
 			t.Fatalf("checks = %s", messages(cs))
 		}
@@ -358,7 +358,7 @@ func TestDriftChecksOnline(t *testing.T) {
 		}
 	})
 	t.Run("a reason that names the raw URL is redacted", func(t *testing.T) {
-		cs := onlineChecks(pwProfile, &onlineFacts{Err: errors.New("failed for " + pwRemote)})
+		cs := onlineChecks(pwProfile, &onlineFacts{Err: errors.New("failed for " + pwRemote)}, "repo")
 		if strings.Contains(messages(cs), "pw") {
 			t.Errorf("password leaked: %s", messages(cs))
 		}
@@ -368,44 +368,44 @@ func TestDriftChecksOnline(t *testing.T) {
 			f := stale(&onlineFacts{Err: ErrUnknownRef})
 			f.Remotes["origin"] = "git@example.com:team/prod.git"
 			return f
-		}())
+		}(), "repo")
 		if len(cs) != 1 || cs[0].Message != "p72: release/7.2 is no longer on git@example.com:team/prod.git" || cs[0].Fix != "repo edit p72 --ref <branch or tag>" {
 			t.Fatalf("checks = %s", messages(cs))
 		}
 	})
 	t.Run("another type is the ref-type warning", func(t *testing.T) {
-		cs := driftChecks(pwProfile, driftHome, stale(&onlineFacts{Type: "tag"}))
+		cs := driftChecks(pwProfile, driftHome, stale(&onlineFacts{Type: "tag"}), "repo")
 		if len(cs) != 1 || cs[0].Message != "p72: release/7.2 is now a tag, profile says branch" || cs[0].Fix != "repo edit p72 --ref-type tag" {
 			t.Fatalf("checks = %s", messages(cs))
 		}
 	})
 	t.Run("matching type, no ref line even when the local ref is missing", func(t *testing.T) {
-		cs := driftChecks(pwProfile, driftHome, gone(&onlineFacts{Type: "branch"}))
+		cs := driftChecks(pwProfile, driftHome, gone(&onlineFacts{Type: "branch"}), "repo")
 		if len(cs) != 0 {
 			t.Fatalf("checks = %s", messages(cs))
 		}
 	})
 	t.Run("unknown ref and a missing local ref give one line", func(t *testing.T) {
-		cs := driftChecks(pwProfile, driftHome, gone(&onlineFacts{Err: ErrUnknownRef}))
+		cs := driftChecks(pwProfile, driftHome, gone(&onlineFacts{Err: ErrUnknownRef}), "repo")
 		if len(cs) != 1 || !strings.Contains(cs[0].Message, "is no longer on") || strings.Contains(messages(cs), "is not on") {
 			t.Fatalf("checks = %s", messages(cs))
 		}
 	})
 	t.Run("without online facts the local checks run", func(t *testing.T) {
-		cs := driftChecks(pwProfile, driftHome, gone(nil))
+		cs := driftChecks(pwProfile, driftHome, gone(nil), "repo")
 		if len(cs) != 1 || !strings.Contains(cs[0].Message, "is not on origin") {
 			t.Fatalf("checks = %s", messages(cs))
 		}
 	})
 	t.Run("onlineChecks alone", func(t *testing.T) {
-		if cs := onlineChecks(pwProfile, nil); len(cs) != 0 {
+		if cs := onlineChecks(pwProfile, nil, "repo"); len(cs) != 0 {
 			t.Errorf("nil facts gave %s", messages(cs))
 		}
-		cs := onlineChecks(driftProfile(nil), &onlineFacts{Err: ErrUnknownRef})
+		cs := onlineChecks(driftProfile(nil), &onlineFacts{Err: ErrUnknownRef}, "repo")
 		if len(cs) != 1 || cs[0].Status != "warn" || !strings.Contains(cs[0].Message, "is no longer on") || cs[0].Fix != "repo edit p72 --ref <branch or tag>" {
 			t.Errorf("checks = %s", messages(cs))
 		}
-		if cs := onlineChecks(driftProfile(nil), &onlineFacts{Type: "branch"}); len(cs) != 0 {
+		if cs := onlineChecks(driftProfile(nil), &onlineFacts{Type: "branch"}, "repo"); len(cs) != 0 {
 			t.Errorf("same type gave %s", messages(cs))
 		}
 	})

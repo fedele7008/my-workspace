@@ -442,3 +442,25 @@ func TestBackupFile(t *testing.T) {
 		}
 	})
 }
+
+// TestLifecycleCommandNames (D-04): the Context a lifecycle handler gets answers
+// CommandName like a run handler's does: the core's MW_COMMAND_NAMES first, the
+// manifest default otherwise.
+func TestLifecycleCommandNames(t *testing.T) {
+	var seen []string
+	h := Handlers{Run: noRun, Doctor: func(c Context) ([]protocol.DoctorCheck, error) {
+		seen = append(seen, c.CommandName("c"))
+		return nil, nil
+	}, Export: func(c Context, _ protocol.ExportRequest) (protocol.ExportResult, error) {
+		seen = append(seen, c.CommandName("c"))
+		return protocol.ExportResult{}, nil
+	}}
+	for _, names := range []string{"", `{"c":"mine"}`} {
+		t.Setenv(protocol.EnvCommandNames, names)
+		capture(t, func() int { return mainArgs([]string{"__doctor"}, testManifest, h, nil) })
+		capture(t, func() int { return mainArgs([]string{"__export"}, testManifest, h, strings.NewReader(`{}`)) })
+	}
+	if got, want := strings.Join(seen, ","), "tc,tc,mine,mine"; got != want {
+		t.Errorf("CommandName in lifecycle handlers = %s, want %s", got, want)
+	}
+}

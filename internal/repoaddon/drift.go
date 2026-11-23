@@ -217,7 +217,7 @@ func parseRemoteURLs(out string) (map[string]string, []string) {
 // anything worse than a warning (D-18): drift alone exits 1, never 3. Every URL
 // goes through RedactURL (T-03.1-15). Order: a failed gather (and nothing else),
 // then the remote, then the ref and its type, then where HEAD is.
-func driftChecks(p Profile, home string, f gitFacts) []protocol.DoctorCheck {
+func driftChecks(p Profile, home string, f gitFacts, cmd string) []protocol.DoctorCheck {
 	name := p.Name()
 	path := CollapseHome(p.Path(home), home)
 	var out []protocol.DoctorCheck
@@ -238,7 +238,7 @@ func driftChecks(p Profile, home string, f gitFacts) []protocol.DoctorCheck {
 		// D-04: a profile that never had a remote, in a checkout that gained one.
 		if len(f.RemoteOrder) > 0 {
 			x := RedactURL(checkoutRemoteURL(f))
-			warn(fmt.Sprintf("checkout has remote %s, profile has none", x), "repo edit "+name+" --remote "+x)
+			warn(fmt.Sprintf("checkout has remote %s, profile has none", x), cmd+" edit "+name+" --remote "+x)
 		}
 	case len(f.RemoteOrder) == 0:
 		a := RedactURL(p.Remote)
@@ -248,16 +248,16 @@ func driftChecks(p Profile, home string, f gitFacts) []protocol.DoctorCheck {
 		if !matches {
 			r = "origin"
 			b := RedactURL(checkoutRemoteURL(f))
-			warn(fmt.Sprintf("remote URL changed: profile %s, checkout %s", RedactURL(p.Remote), b), "repo edit "+name+" --remote "+b)
+			warn(fmt.Sprintf("remote URL changed: profile %s, checkout %s", RedactURL(p.Remote), b), cmd+" edit "+name+" --remote "+b)
 		}
 		if f.Online == nil {
-			out = append(out, refChecks(p, name, f, r)...)
+			out = append(out, refChecks(p, name, f, r, cmd)...)
 		}
 	}
 	// The remote's own answer replaces the local ref lines, so a profile never gets
 	// both (its local remote-tracking ref may be stale).
 	if f.Online != nil {
-		out = append(out, onlineChecks(p, f.Online)...)
+		out = append(out, onlineChecks(p, f.Online, cmd)...)
 	}
 
 	// D-19: a local work branch (or a detached HEAD) is never drift; it is said
@@ -280,7 +280,7 @@ func driftChecks(p Profile, home string, f gitFacts) []protocol.DoctorCheck {
 
 // refChecks is D-15 and D-17 for a profile with a remote: the ref must still be
 // there, with the type the profile says.
-func refChecks(p Profile, name string, f gitFacts, r string) []protocol.DoctorCheck {
+func refChecks(p Profile, name string, f gitFacts, r string, cmd string) []protocol.DoctorCheck {
 	if !checksRef(p) {
 		return nil
 	}
@@ -296,18 +296,18 @@ func refChecks(p Profile, name string, f gitFacts, r string) []protocol.DoctorCh
 		case branch:
 			return nil
 		case tag:
-			return warn(p.Ref+" is now a tag, profile says branch", "repo edit "+name+" --ref-type tag")
+			return warn(p.Ref+" is now a tag, profile says branch", cmd+" edit "+name+" --ref-type tag")
 		}
 		return warn(fmt.Sprintf("%s is not on %s (no refs/remotes/%s/%s; deleted upstream, or a local branch only?)", p.Ref, r, r, p.Ref),
-			"repo edit "+name+" --ref <branch or tag>"+ask)
+			cmd+" edit "+name+" --ref <branch or tag>"+ask)
 	default: // tag
 		switch {
 		case tag:
 			return nil
 		case branch:
-			return warn(p.Ref+" is now a branch, profile says tag", "repo edit "+name+" --ref-type branch")
+			return warn(p.Ref+" is now a branch, profile says tag", cmd+" edit "+name+" --ref-type branch")
 		}
-		return warn("tag "+p.Ref+" is not in the checkout", "repo edit "+name+" --ref <branch or tag>"+ask)
+		return warn("tag "+p.Ref+" is not in the checkout", cmd+" edit "+name+" --ref <branch or tag>"+ask)
 	}
 }
 
@@ -398,7 +398,7 @@ func onlineError(stderr, url string, timedOut bool) error {
 // ref (D-15, D-17): the ref gone, of another type, or the remote unreachable. Only
 // warnings (D-18). It is pure and says nothing about the remote URL or HEAD, so
 // doctor also uses it for a profile that has no checkout to look at.
-func onlineChecks(p Profile, o *onlineFacts) []protocol.DoctorCheck {
+func onlineChecks(p Profile, o *onlineFacts, cmd string) []protocol.DoctorCheck {
 	if o == nil {
 		return nil
 	}
@@ -409,7 +409,7 @@ func onlineChecks(p Profile, o *onlineFacts) []protocol.DoctorCheck {
 	}
 	switch {
 	case errors.Is(o.Err, ErrUnknownRef):
-		return warn(fmt.Sprintf("%s is no longer on %s", p.Ref, remote), "repo edit "+name+" --ref <branch or tag>")
+		return warn(fmt.Sprintf("%s is no longer on %s", p.Ref, remote), cmd+" edit "+name+" --ref <branch or tag>")
 	case o.Err != nil:
 		reason := o.Err.Error()
 		if p.Remote != "" {
@@ -419,8 +419,8 @@ func onlineChecks(p Profile, o *onlineFacts) []protocol.DoctorCheck {
 	case o.Type == p.RefType || o.Type == "":
 		return nil
 	case o.Type == "tag":
-		return warn(p.Ref+" is now a tag, profile says branch", "repo edit "+name+" --ref-type tag")
+		return warn(p.Ref+" is now a tag, profile says branch", cmd+" edit "+name+" --ref-type tag")
 	default:
-		return warn(p.Ref+" is now a branch, profile says tag", "repo edit "+name+" --ref-type branch")
+		return warn(p.Ref+" is now a branch, profile says tag", cmd+" edit "+name+" --ref-type branch")
 	}
 }

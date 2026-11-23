@@ -17,8 +17,8 @@ import (
 // doctor` shows under the repo heading (DOC-02, D-21). It reads repo.yaml and
 // recent.json and looks at each profile's directory; it never changes, clones or
 // deletes anything: a problem only names the command that fixes it (D-22). The
-// fix texts use the default command name `repo`, because the protocol does not
-// tell an add-on the names the user gave its functions.
+// fix texts use the name the user gave the repo command (ctx.CommandName), so a
+// hint can be copied and run as printed (D-04).
 //
 // A repo.yaml that cannot be read or does not parse is one error and nothing
 // more is checked. Otherwise: each load warning, then per profile a missing
@@ -30,6 +30,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	}
 	home := os.Getenv("HOME")
 	store := &Store{Path: ctx.AddonConfig, Home: home}
+	cmd := ctx.CommandName("repo") // the word every fix hint tells the user to type (D-04)
 	var out []protocol.DoctorCheck
 	add := func(status, msg, fix string) {
 		out = append(out, protocol.DoctorCheck{Status: status, Message: matcher.Sanitize(msg), Fix: matcher.Sanitize(fix)})
@@ -72,22 +73,22 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		name := p.Name()
 		if Missing(p, home) {
 			problems++
-			add("warn", fmt.Sprintf("%s: %s is missing", name, CollapseHome(p.Path(home), home)), missingFix(p))
+			add("warn", fmt.Sprintf("%s: %s is missing", name, CollapseHome(p.Path(home), home)), missingFix(p, cmd))
 		}
 		if HasPassword(p.Remote) {
 			problems++
 			add("warn", fmt.Sprintf("%s: the remote contains a password (%s)", name, RedactURL(p.Remote)),
-				fmt.Sprintf("repo edit %s --remote <an ssh URL>, or use a git credential helper", name))
+				fmt.Sprintf("%s edit %s --remote <an ssh URL>, or use a git credential helper", cmd, name))
 		}
 		var checks []protocol.DoctorCheck
 		if facts[i] != nil {
 			f := *facts[i]
 			f.Online = online[i]
-			checks = driftChecks(p, home, f)
+			checks = driftChecks(p, home, f, cmd)
 		} else {
 			// No checkout to look at (or no answer in time): the remote's own
 			// answer still stands.
-			checks = onlineChecks(p, online[i])
+			checks = onlineChecks(p, online[i], cmd)
 		}
 		for _, c := range checks {
 			if c.Status != "ok" {
@@ -297,14 +298,14 @@ collect:
 // forget the profile instead. A profile with no ref, or one that stands for a
 // commit (no branch or tag to clone), can only be forgotten; with no remote the
 // only way back is the old copy of the folder (D-03).
-func missingFix(p Profile) string {
+func missingFix(p Profile, cmd string) string {
 	name := p.Name()
 	if p.Remote == "" {
-		return "copy the folder back from your old machine, or forget it: repo rm " + name
+		return "copy the folder back from your old machine, or forget it: " + cmd + " rm " + name
 	}
 	if p.Ref == "" || p.RefType == "commit" {
-		return "repo rm " + name
+		return cmd + " rm " + name
 	}
-	return fmt.Sprintf("repo clone %s %s --parent %s --dir %s (or forget it: repo rm %s)",
-		RedactURL(p.Remote), p.Ref, p.Parent, p.Dir, name)
+	return fmt.Sprintf("%s clone %s %s --parent %s --dir %s (or forget it: %s rm %s)",
+		cmd, RedactURL(p.Remote), p.Ref, p.Parent, p.Dir, cmd, name)
 }

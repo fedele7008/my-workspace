@@ -43,7 +43,9 @@ type addonAnswer struct {
 // With env.Online (`doctor --online`) each call also gets MW_DOCTOR_ONLINE=1 and
 // the larger of core.addon_timeout and onlineTimeout. The variable is appended
 // here, after LifecycleEnv built the explicit environment, and is never read from
-// the user's shell: only the flag sets it.
+// the user's shell: only the flag sets it. MW_COMMAND_NAMES is appended the same
+// way, from the config and the manifest only (T-03.2-44), so an add-on's fix hints
+// read in the names the user chose (D-04).
 // It only asks; nothing an add-on answers makes doctor change anything (D-22).
 func addonChecksSection(env Env, st *State) []Check {
 	if st.DirsErr != nil {
@@ -53,7 +55,8 @@ func addonChecksSection(env Env, st *State) []Check {
 	if errors.As(st.ConfigErr, &broken) {
 		return nil
 	}
-	rep := st.Report(env, st.firstShell())
+	shell := st.firstShell()
+	rep := st.Report(env, shell)
 	if rep.Panic != "" || len(rep.Addons) == 0 {
 		return nil
 	}
@@ -77,6 +80,7 @@ func addonChecksSection(env Env, st *State) []Check {
 			if env.Online {
 				cenv = append(cenv, protocol.EnvDoctorOnline+"=1")
 			}
+			cenv = append(cenv, protocol.EnvCommandNames+"="+addon.NamesEnv(initgen.ResolvedNames(rep.Config, a.Name, a.Manifest, shell)))
 			answers[i].checks, answers[i].err = addon.RunDoctor(a.Exe, cenv, timeout)
 		}()
 	}

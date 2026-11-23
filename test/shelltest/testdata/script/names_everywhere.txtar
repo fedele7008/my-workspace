@@ -1,0 +1,47 @@
+# FB-14 / D-04 through the shipped binary: with the repo add-on's commands renamed
+# (repo -> rp, jump -> go2), no user-facing text names a default command. This
+# script holds the invariant for the places a user reads a command to type:
+# doctor fix hints, and (task 2) help, usage errors, pickers, `help` and `addons`.
+#
+# A doctor fix is copy-paste text: after the rename it must read `rp edit ...`.
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+
+# Doctor: a checkout whose origin no longer matches the profile.
+mkremote remotes/prod.git
+exec git clone -q $WORK/remotes/prod.git home/work/p72
+exec git -C home/work/p72 checkout -q release/7.2
+exec git -C home/work/p72 update-ref refs/remotes/origin/release/7.2 refs/heads/release/7.2
+exec git -C home/work/p72 remote set-url origin https://example.com/other/prod.git
+exec sh -c 'my-workspace doctor > doctor.txt 2>&1; true'
+grep 'fix: rp edit p72 --remote https://example\.com/other/prod\.git' doctor.txt
+! grep '(^|[^a-z])repo (add|edit|rm|clone|scan|ls)' doctor.txt
+! grep 'rj ' doctor.txt
+
+# A missing folder: the fix is rp rm / rp clone, never repo rm / repo clone.
+exec git -C home/work/p72 remote set-url origin git@example.com:team/prod.git
+exec rm -rf home/work/p72
+exec sh -c 'my-workspace doctor > doctor2.txt 2>&1; true'
+grep 'fix: rp clone git@example\.com:team/prod\.git release/7\.2 .*\(or forget it: rp rm p72\)' doctor2.txt
+! grep '(^|[^a-z])repo (add|edit|rm|clone|scan|ls)' doctor2.txt
+! grep 'rj ' doctor2.txt
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    commands:
+      repo: rp
+      jump: go2
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: p72
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+    ref_type: branch

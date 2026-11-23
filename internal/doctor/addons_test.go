@@ -329,3 +329,51 @@ func TestAddonSectionsOnline(t *testing.T) {
 		}
 	})
 }
+
+// TestAddonSectionsNames (FB-14, D-04, T-03.2-44): every __doctor call gets
+// MW_COMMAND_NAMES with the names init resolves for the add-on, built from the
+// config and the manifest; the user's own shell variable never reaches it.
+func TestAddonSectionsNames(t *testing.T) {
+	// The add-on writes the variable to a file, so no quoting has to survive JSON.
+	seen := func(f *fixture) string { return filepath.Join(f.home, "names-seen") }
+	echoNames := func(f *fixture) string {
+		return `printf '%s' "$MW_COMMAND_NAMES" > '` + seen(f) + `'` + "\n" + answer(`{"checks":[{"status":"ok","message":"asked"}]}`)
+	}
+	names := func(t *testing.T, f *fixture) string {
+		t.Helper()
+		f.run()
+		b, err := os.ReadFile(seen(f))
+		if err != nil {
+			t.Fatalf("the add-on never wrote the variable: %v", err)
+		}
+		return string(b)
+	}
+
+	t.Run("a renamed command is handed over", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("probe", true, echoNames(f))
+		f.config("schema: 1\naddons:\n  probe:\n    enabled: true\n    commands:\n      go: rp\n")
+		if got := names(t, f); got != `{"go":"rp"}` {
+			t.Errorf("names = %q, want the go command named rp", got)
+		}
+	})
+
+	t.Run("the manifest default is handed over when nothing is renamed", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("probe", true, echoNames(f))
+		f.config("schema: 1\naddons:\n  probe:\n    enabled: true\n")
+		if got := names(t, f); got != `{"go":"probego"}` {
+			t.Errorf("names = %q, want the default name probego", got)
+		}
+	})
+
+	t.Run("the user's own environment never leaks in", func(t *testing.T) {
+		f := newFixture(t)
+		f.doctorAddon("probe", true, echoNames(f))
+		f.config("schema: 1\naddons:\n  probe:\n    enabled: true\n")
+		f.vars["MW_COMMAND_NAMES"] = `{"go":"evil"}`
+		if got := names(t, f); strings.Contains(got, "evil") {
+			t.Errorf("names = %q: the variable of the user's shell must not reach the add-on", got)
+		}
+	})
+}
