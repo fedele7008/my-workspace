@@ -223,7 +223,7 @@ func runScan(a *App, args []string) int {
 	yes := fs.Bool("yes", false, "register every new clone without asking")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			printUsage(a.Stdout)
+			printUsage(a.Stdout, a.Ctx)
 			return 0
 		}
 		a.errf("repo scan: %v\n", err)

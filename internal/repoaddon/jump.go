@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/pflag"
+
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -18,21 +20,38 @@ import (
 // user's own names: it starts with the name of the command the user typed and
 // points at the repo command's add, clone and scan.
 func (a *App) noProfilesMsg() string {
-	repo := a.Ctx.CommandName("repo")
-	return fmt.Sprintf("%s: no repo profiles yet; add one with: %s add, %s clone or %s scan",
-		a.invoked(), repo, repo, repo)
+	return fmt.Sprintf("%s: no repo profiles yet; add one with: %s, %s or %s",
+		a.invoked(), a.prefix("add"), a.prefix("clone"), a.prefix("scan"))
 }
 
 // invoked is the name of the command the user typed, from the command id the
 // core ran: rj for the jump command, repo for the repo command, each as the
 // user's init names them. Without a command id (a subcommand called directly by
 // a test) it is the repo command.
-func (a *App) invoked() string {
-	id := a.Ctx.CommandID
-	if id == "" {
-		id = "repo"
+func (a *App) invoked() string { return a.Ctx.CommandName(a.invokedID()) }
+
+// invokedID is the id of the command that ran: jump or repo (repo when unset).
+func (a *App) invokedID() string {
+	if a.Ctx.CommandID == "" {
+		return "repo"
 	}
-	return a.Ctx.CommandName(id)
+	return a.Ctx.CommandID
+}
+
+// jumpSpec is the one definition of the jump command (`go2 [target]`, also what
+// `rp <alias>` does): the text of its help and usage errors (D-01, D-02). It has
+// no flags of its own; more than two arguments is a usage mistake, as in
+// Resolve. The display name is the one the user typed.
+func jumpSpec(name string) addonsdk.CommandSpec {
+	return addonsdk.CommandSpec{
+		Sub:      "",
+		Summary:  "jump to a repo profile; no argument opens the picker",
+		Usage:    "[<alias|dir|project version>][/sub/dir]",
+		Examples: []string{"p72", "p72/src/main", "prod 7.2"},
+		Flags:    pflag.NewFlagSet(name, pflag.ContinueOnError),
+		MinArgs:  0,
+		MaxArgs:  2,
+	}
 }
 
 // jump resolves a target by the D-07 tiers and changes the live shell's
@@ -42,14 +61,19 @@ func (a *App) invoked() string {
 // Without a terminal the core prints the candidates and the exit code is
 // protocol.PickExitNoTTY.
 func (a *App) jump(args []string) int {
+	spec := jumpSpec(a.Ctx.CommandName(a.invokedID()))
+	args, code, done := spec.Parse(a.Ctx, a.invokedID(), args, a.Stdout, a.Stderr)
+	if done {
+		return code
+	}
 	ps, err := a.load()
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	res, err := Resolve(ps, args)
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 2
 	}
 	if len(ps) == 0 {
@@ -57,17 +81,17 @@ func (a *App) jump(args []string) int {
 		return 1
 	}
 	if res.Kind == KindNone {
-		a.errf("%s: no profile matches %q; see: %s ls\n", a.invoked(), matcher.Sanitize(res.Query), a.Ctx.CommandName("repo"))
+		a.errf("%s: no profile matches %q; see: %s\n", a.invoked(), matcher.Sanitize(res.Query), a.prefix("ls"))
 		return 1
 	}
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
-		a.errf("repo: %s\n", w)
+		a.errRepo("%s\n", w)
 	}
 	a.quietJump = st.QuietJump
 	rec, rerr := LoadRecent(a.Ctx.StateDir)
 	if rerr != nil {
-		fmt.Fprintln(a.Stderr, "repo: warning: recent.json unreadable, ignoring it")
+		a.errRepo("warning: recent.json unreadable, ignoring it\n")
 	}
 	if res.Kind == KindOne {
 		return a.jumpTo(res)
@@ -85,12 +109,12 @@ func (a *App) jumpTo(res Resolution) int {
 		return code
 	}
 	if err := a.Ctx.Cd(target); err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	path := p.Path(a.Home)
 	if err := Touch(a.Ctx.StateDir, path, time.Now()); err != nil {
-		a.errf("repo: warning: cannot record recent use: %v\n", err)
+		a.errRepo("warning: cannot record recent use: %v\n", err)
 	}
 	if !a.quietJump {
 		a.errf("→ %s (%s)\n", matcher.Sanitize(p.Name()), matcher.Sanitize(CollapseHome(target, a.Home)))
@@ -111,12 +135,12 @@ func (a *App) target(p Profile, sub string) (string, int) {
 	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
 		shown := matcher.Sanitize(CollapseHome(path, a.Home))
 		if p.Remote == "" {
-			a.errf("profile %s: %s missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm %s\n", name, shown, name)
+			a.errf("profile %s: %s missing — it has no remote to re-clone from; copy the folder back, or remove it with: %s %s\n", name, shown, a.prefix("rm"), name)
 			return "", 1
 		}
-		a.errf("profile %s: %s missing — re-clone with: repo clone %s %s --parent %s --dir %s, or remove it with: repo rm %s\n",
-			name, shown, matcher.Sanitize(RedactURL(p.Remote)), matcher.Sanitize(p.Ref),
-			matcher.Sanitize(p.Parent), matcher.Sanitize(p.Dir), name)
+		a.errf("profile %s: %s missing — re-clone with: %s %s %s --parent %s --dir %s, or remove it with: %s %s\n",
+			name, shown, a.prefix("clone"), matcher.Sanitize(RedactURL(p.Remote)), matcher.Sanitize(p.Ref),
+			matcher.Sanitize(p.Parent), matcher.Sanitize(p.Dir), a.prefix("rm"), name)
 		return "", 1
 	}
 	if sub == "" {
@@ -125,7 +149,7 @@ func (a *App) target(p Profile, sub string) (string, int) {
 	target := filepath.Join(path, sub)
 	rel, err := filepath.Rel(path, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		a.errf("repo: subpath %q escapes %s\n", matcher.Sanitize(sub), name)
+		a.errRepo("subpath %q escapes %s\n", matcher.Sanitize(sub), name)
 		return "", 1
 	}
 	if rel == "." {
@@ -137,11 +161,11 @@ func (a *App) target(p Profile, sub string) (string, int) {
 		next := filepath.Join(deepest, c)
 		if fi, err := os.Stat(next); err != nil || !fi.IsDir() {
 			if deepest == path {
-				a.errf("repo: warning: no %q in %s; stopped at the project root\n", matcher.Sanitize(c), name)
+				a.errRepo("warning: no %q in %s; stopped at the project root\n", matcher.Sanitize(c), name)
 			} else {
 				at, _ := filepath.Rel(path, deepest)
 				at = matcher.Sanitize(filepath.ToSlash(at))
-				a.errf("repo: warning: no %q in %s; stopped at %s\n", matcher.Sanitize(c), at, at)
+				a.errRepo("warning: no %q in %s; stopped at %s\n", matcher.Sanitize(c), at, at)
 			}
 			return deepest, 0
 		}
@@ -159,7 +183,7 @@ func (a *App) target(p Profile, sub string) (string, int) {
 // directive.
 func (a *App) pickAndJump(res Resolution, rec Recent) int {
 	ordered := Order(res.Candidates, rec, a.Home)
-	req := protocol.PickRequest{Header: Header, Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
+	req := protocol.PickRequest{Title: a.invoked() + ": choose a repo", Header: Header, Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
 	byID := make(map[string]Profile, len(ordered))
 	for i, p := range ordered {
 		id := p.Path(a.Home)
@@ -180,12 +204,12 @@ func (a *App) pickAndJump(res Resolution, rec Recent) int {
 	case errors.Is(err, addonsdk.ErrNoTTY):
 		return protocol.PickExitNoTTY
 	case err != nil:
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	p, ok := byID[id]
 	if !ok {
-		fmt.Fprintln(a.Stderr, "repo: the picker returned an unknown choice")
+		a.errRepo("the picker returned an unknown choice\n")
 		return 1
 	}
 	return a.jumpTo(Resolution{Kind: KindOne, Profile: p, Subpath: res.Subpath})

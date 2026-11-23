@@ -112,6 +112,55 @@ stderr 'usage: rp edit <target>'
 stderr 'rp: no profile matches "nosuch"'
 ! stderr 'repo:'
 
+# jump: the jump function explains itself in its own name (go2), three ways.
+exec my-workspace run repo jump -- --help
+stdout 'usage: go2 '
+stdout 'examples:'
+stdout 'go2 p72/src/main'
+! stderr .
+! stdout 'rj '
+
+exec my-workspace run repo jump -- -h
+stdout 'usage: go2 '
+! stderr .
+
+exec my-workspace run repo jump -- help
+stdout 'usage: go2 '
+stdout 'examples:'
+! stderr .
+
+! exec my-workspace run repo jump -- --nope
+stderr -count=1 'go2: unknown flag: --nope'
+stderr 'usage: go2 '
+stderr -count=1 'run ''go2 -h'' for help'
+! stdout .
+! stderr 'rj'
+
+# The overview: `rp -h` (and --help, help) lists every sub-command under rp with
+# its summary, and how to jump under rp and go2.
+exec my-workspace run repo repo -- -h
+stdout 'usage: rp <sub-command> \[args\]'
+stdout 'rp add'
+stdout 'rp clone'
+stdout 'rp edit'
+stdout 'rp ls'
+stdout 'rp rm'
+stdout 'rp scan'
+stdout 'rp <alias>'
+stdout 'go2 <alias>'
+stdout 'run ''rp <sub-command> -h'' for its options'
+! stderr .
+! stdout 'repo (add|clone|edit|ls|rm|scan)'
+! stdout 'rj '
+
+exec my-workspace run repo repo -- --help
+stdout 'rp scan'
+! stderr .
+
+exec my-workspace run repo repo -- help
+stdout 'rp scan'
+! stderr .
+
 -- df1 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1

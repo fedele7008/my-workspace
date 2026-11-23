@@ -29,8 +29,12 @@ type App struct {
 // itself from init(), so adding a subcommand never edits this file.
 type subcommand struct {
 	names []string // the first is the canonical name
-	usage string   // one or more usage lines, printed by `repo help`
-	run   func(a *App, args []string) int
+	usage string   // legacy usage text of a subcommand registered without a spec
+	// summary is the one-line description in the overview (`rp -h`) of a
+	// subcommand registered without a spec; with a spec the overview uses
+	// spec().Summary, so the text is written once.
+	summary string
+	run     func(a *App, args []string) int
 	// spec builds a fresh CommandSpec whose flags are bound to throwaway values,
 	// so flag completion can list them without running the handler. The handler
 	// builds its own spec through the same constructor. Nil for a subcommand not
@@ -40,15 +44,15 @@ type subcommand struct {
 
 var subcommands []subcommand
 
-// topUsage turns a sub-command's spec into its entry of the add-on's overall
-// usage text (printUsage), which is written with the default command names until
-// the top-level help is converted to the user's names.
+// topUsage turns a sub-command's spec into the legacy usage text of its
+// registration. The overview (printUsage) no longer prints it: it is built from
+// the user's names and the spec's Summary.
 func topUsage(spec addonsdk.CommandSpec) string {
 	return defaultRepoName + " " + spec.Usage + "\n                        " + spec.Summary
 }
 
-// defaultRepoName is the repo command's default name, used only by the overall
-// usage text that is not yet name-aware.
+// defaultRepoName is the repo command's default name, used only by topUsage's
+// legacy text.
 const defaultRepoName = "repo"
 
 func register(sc subcommand) { subcommands = append(subcommands, sc) }
@@ -91,8 +95,8 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 		fmt.Fprintf(stderr, "%s: unknown command id %q\n", ctx.CommandName("repo"), cmdID)
 		return 2
 	}
-	if cmdID == "repo" && len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
-		printUsage(stdout)
+	if cmdID == "repo" && len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || addonsdk.HelpRequested(args)) {
+		printUsage(stdout, ctx)
 		return 0
 	}
 	// The core sets MW_COMMAND_ID to the same id; a caller without it (a test, a
@@ -112,18 +116,43 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 	return a.jump(args)
 }
 
-func printUsage(w io.Writer) {
+// summaryText is the sub-command's one-line description: the spec's Summary
+// when it has a spec, else its own summary field.
+func (sc subcommand) summaryText() string {
+	if sc.spec != nil {
+		return sc.spec().Summary
+	}
+	return sc.summary
+}
+
+// printUsage writes the overview of the repo command (`rp -h`): every
+// sub-command under the user's name for it with its one-line summary, and how to
+// jump with the repo name and the jump name (D-01, D-04). The names come from ctx.
+func printUsage(w io.Writer, ctx addonsdk.Context) {
+	repo, jump := ctx.CommandName("repo"), ctx.CommandName("jump")
 	scs := slices.Clone(subcommands)
 	slices.SortFunc(scs, func(x, y subcommand) int { return strings.Compare(x.names[0], y.names[0]) })
-	fmt.Fprintln(w, "usage:")
-	for _, sc := range scs {
-		for _, line := range strings.Split(strings.TrimRight(sc.usage, "\n"), "\n") {
-			fmt.Fprintf(w, "  %s\n", line)
-		}
+	fmt.Fprintf(w, "usage: %s <sub-command> [args]  or  %s <alias|dir>[/sub/dir]\n\n", repo, repo)
+	fmt.Fprintln(w, "sub-commands:")
+	width := 0
+	words := make([]string, len(scs))
+	for i, sc := range scs {
+		words[i] = repo + " " + sc.names[0]
+		width = max(width, len(words[i]))
 	}
-	fmt.Fprintln(w, "  repo <alias|dir>        jump to a profile")
-	fmt.Fprintln(w, "  rj <alias|dir>          jump to a profile")
-	fmt.Fprintln(w, "  repo help               show this help")
+	for i, sc := range scs {
+		line := fmt.Sprintf("  %-*s  %s", width, words[i], sc.summaryText())
+		if len(sc.names) > 1 {
+			line += " (also: " + strings.Join(sc.names[1:], ", ") + ")"
+		}
+		fmt.Fprintln(w, line)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "jump:")
+	fmt.Fprintf(w, "  %s <alias>\n", repo)
+	fmt.Fprintf(w, "  %s <alias>\n", jump)
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "run '%s <sub-command> -h' for its options\n", repo)
 }
 
 // load reads the profiles and prints the store's warnings to stderr.
