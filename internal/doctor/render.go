@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 )
@@ -74,5 +75,15 @@ func RenderText(w io.Writer, cs []Check, color bool) {
 	fmt.Fprintf(w, "%d ok, %d %s, %d %s\n", ok, warn, plural(warn, "warning", "warnings"), errs, plural(errs, "error", "errors"))
 }
 
-// RenderJSON is not implemented yet (RED stub).
-func RenderJSON(w io.Writer, cs []Check) error { return fmt.Errorf("not implemented") }
+// RenderJSON writes the checks as one JSON array (an empty report is `[]`), one
+// object per check with the keys id, section, status, message, fix and addon;
+// fix and addon are omitted when empty. Run has already sanitised the strings.
+func RenderJSON(w io.Writer, cs []Check) error {
+	if cs == nil {
+		cs = []Check{}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(cs)
+}
