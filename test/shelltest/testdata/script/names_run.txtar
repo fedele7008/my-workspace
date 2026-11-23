@@ -1,0 +1,56 @@
+# FB-14 through the shipped binary: `run` hands the add-on the user's command
+# names (MW_COMMAND_NAMES), so the repo add-on prints go2 and rp where a renamed
+# user typed them, never the defaults rj and repo (D-04). The names are the
+# core's to set: a value in the user's own environment never reaches the add-on.
+# go2 and rp are valid function names in bash, zsh and fish (never `r`, a zsh
+# builtin).
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df1
+
+# One profile that nosuch does not match: the no-match line names the user's names.
+! exec my-workspace run repo jump -- nosuch
+stderr 'go2: no profile matches "nosuch"; see: rp ls'
+! stderr 'repo ls'
+! stderr 'rj:'
+! grep . df1
+
+# A value the user exported is dropped before the add-on sees it.
+env 'MW_COMMAND_NAMES={"jump":"evil"}'
+! exec my-workspace run repo jump -- nosuch
+stderr 'go2: no profile matches "nosuch"; see: rp ls'
+! stderr 'evil'
+env MW_COMMAND_NAMES=
+
+# Invoked as the repo command, the first word is the repo command's own name.
+! exec my-workspace run repo repo -- nosuch
+stderr 'rp: no profile matches "nosuch"; see: rp ls'
+
+# With no profile at all the message points at the renamed repo command.
+cp empty.yaml xdg/config/my-workspace/repo.yaml
+! exec my-workspace run repo jump -- anything
+stderr 'go2: no repo profiles yet; add one with: rp add, rp clone or rp scan'
+! stderr 'repo add'
+
+-- df1 --
+-- empty.yaml --
+schema: 1
+profiles: []
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    commands:
+      repo: rp
+      jump: go2
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2

@@ -48,7 +48,7 @@ func runExport(m protocol.Manifest, export func(Context, protocol.ExportRequest)
 		fmt.Fprintf(os.Stderr, "%s: __export: bad request: %v\n", m.Name, err)
 		return 2
 	}
-	res, err := export(FromEnv(), req)
+	res, err := export(FromEnv().withManifest(m), req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: __export: %v\n", m.Name, err)
 		return 1
@@ -115,7 +115,7 @@ func runImport(m protocol.Manifest, imp func(Context, protocol.ImportRequest) (p
 		fmt.Fprintf(os.Stderr, "%s: __import: bad request: %v\n", m.Name, err)
 		return 2
 	}
-	res, err := imp(FromEnv(), req)
+	res, err := imp(FromEnv().withManifest(m), req)
 	code := 0
 	if err != nil {
 		var xc ExitCode
@@ -151,7 +151,7 @@ func runImport(m protocol.Manifest, imp func(Context, protocol.ImportRequest) (p
 
 // runDoctor serves `__doctor`: it prints {"checks":[...]} on stdout.
 func runDoctor(m protocol.Manifest, doctor func(Context) ([]protocol.DoctorCheck, error)) int {
-	checks, err := doctor(FromEnv())
+	checks, err := doctor(FromEnv().withManifest(m))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: __doctor: %v\n", m.Name, err)
 		return 1

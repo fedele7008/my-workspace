@@ -110,6 +110,10 @@ var coreNames = map[string]bool{
 	// matching MW_ prefix and must still not export or unset them.
 	protocol.EnvRequestFD: true, protocol.EnvResultFD: true, protocol.EnvBundlePassword: true,
 	protocol.EnvDoctorOnline: true,
+	// The names and symbols channels (Phase 03.2): an add-on named command owns
+	// MW_COMMAND_ (a prefix of MW_COMMAND_NAMES, as it already is of MW_COMMAND_ID)
+	// and one named ui owns MW_UI_; neither may export or unset the core's value.
+	protocol.EnvCommandNames: true, protocol.EnvUI: true,
 }
 
 var deniedPrefixes = []string{"BASH_", "fish_", "__mw_"}

@@ -156,6 +156,9 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 	contract := addon.ContractEnv(name, os.Getenv(protocol.EnvShell), core, Version, dirs, cfg.Addons[name].Settings)
 	contract[protocol.EnvCommandID] = cmdID
 	contract[protocol.EnvDirectives] = df.Name()
+	if names, ok := commandNames(cfg, name, exe, core, dirs); ok {
+		contract[protocol.EnvCommandNames] = names
+	}
 	child.Env = childEnv(os.Environ(), contract)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Core must never end before its add-on: the shell function takes the
@@ -207,6 +210,25 @@ func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
 		}
 	}
 	return childCode
+}
+
+// commandNames resolves the names of the add-on's own commands as init defines
+// them in the invoking shell and renders them for MW_COMMAND_NAMES. It reads the
+// manifest through the stat-keyed cache, so after the first call nothing is
+// executed. A manifest it cannot read yields false and no variable: a run never
+// fails because of names, the add-on then falls back to its own defaults.
+func commandNames(cfg config.Config, name, exe, core string, dirs paths.Dirs) (string, bool) {
+	sh, err := dialect.Parse(os.Getenv(protocol.EnvShell))
+	if err != nil {
+		sh = dialect.Bash
+	}
+	o := initgen.Options{Shell: sh, CorePath: core, CoreVersion: Version, Getenv: os.Getenv}
+	env := initgen.HandshakeEnv(name, dirs, o, cfg.Addons[name].Settings)
+	m, err := addon.LoadManifest(name, exe, dirs, env, cfg.Core.Timeout())
+	if err != nil {
+		return "", false
+	}
+	return addon.NamesEnv(initgen.ResolvedNames(cfg, name, m, sh)), true
 }
 
 // catchSignals returns the signals core run catches while its add-on runs:
@@ -423,7 +445,11 @@ func childEnv(parent []string, set map[string]string) []string {
 				break
 			}
 		}
-		if _, ok := set[k]; ok || k == protocol.EnvDirectiveFile {
+		// The directive file is the shell function's; the names and symbols are the
+		// core's to set. A value the user exported must never reach the add-on as if
+		// the core had resolved it (T-03.2-01).
+		if _, ok := set[k]; ok || k == protocol.EnvDirectiveFile ||
+			k == protocol.EnvCommandNames || k == protocol.EnvUI {
 			continue
 		}
 		out = append(out, kv)

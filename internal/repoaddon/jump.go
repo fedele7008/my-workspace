@@ -14,8 +14,26 @@ import (
 	"my-workspace/pkg/protocol"
 )
 
-// noProfilesMsg is printed when a jump finds no profile registered at all.
-const noProfilesMsg = "repo: no repo profiles yet; add one with: repo add, repo clone or repo scan"
+// noProfilesMsg is the message when no profile is registered at all, in the
+// user's own names: it starts with the name of the command the user typed and
+// points at the repo command's add, clone and scan.
+func (a *App) noProfilesMsg() string {
+	repo := a.Ctx.CommandName("repo")
+	return fmt.Sprintf("%s: no repo profiles yet; add one with: %s add, %s clone or %s scan",
+		a.invoked(), repo, repo, repo)
+}
+
+// invoked is the name of the command the user typed, from the command id the
+// core ran: rj for the jump command, repo for the repo command, each as the
+// user's init names them. Without a command id (a subcommand called directly by
+// a test) it is the repo command.
+func (a *App) invoked() string {
+	id := a.Ctx.CommandID
+	if id == "" {
+		id = "repo"
+	}
+	return a.Ctx.CommandName(id)
+}
 
 // jump resolves a target by the D-07 tiers and changes the live shell's
 // directory to it. Exactly one hit jumps (a unique fuzzy hit says where it
@@ -35,11 +53,11 @@ func (a *App) jump(args []string) int {
 		return 2
 	}
 	if len(ps) == 0 {
-		fmt.Fprintln(a.Stderr, noProfilesMsg)
+		fmt.Fprintln(a.Stderr, a.noProfilesMsg())
 		return 1
 	}
 	if res.Kind == KindNone {
-		a.errf("repo: no profile matches %q; see: repo ls\n", matcher.Sanitize(res.Query))
+		a.errf("%s: no profile matches %q; see: %s ls\n", a.invoked(), matcher.Sanitize(res.Query), a.Ctx.CommandName("repo"))
 		return 1
 	}
 	st, warns := LoadSettings(a.Ctx, a.Home)

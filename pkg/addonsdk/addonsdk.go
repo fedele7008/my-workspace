@@ -26,6 +26,86 @@ type Context struct {
 	// (MW_DOCTOR_ONLINE=1): a __doctor handler may then use the network for its
 	// checks. It is false in every other call and for an older core.
 	DoctorOnline bool
+
+	// names is MW_COMMAND_NAMES: command id to the function name the user's init
+	// defines. defaults is the manifest's own id to default name, filled by the
+	// dispatcher before a handler runs. ui is MW_UI. All three are read through
+	// CommandName and Symbols.
+	names, defaults map[string]string
+	ui              protocol.UI
+	uiOK            bool
+}
+
+// DefaultSymbols is the unicode set a message uses when the core did not hand
+// over its own (an older core, a hand-started add-on, or an invalid MW_UI).
+var DefaultSymbols = protocol.Symbols{Arrow: "→", OK: "✓", Warn: "!", Error: "✗"}
+
+// CommandName returns the name of the shell function the user types for the
+// command id: the name the user's init defines (MW_COMMAND_NAMES), else the
+// manifest's default name, else the id itself. The fallback order keeps an
+// add-on run by an older core, or by hand, printing sensible text. Messages that
+// tell the user what to type must use it, never a literal default.
+func (c Context) CommandName(id string) string {
+	if n := c.names[id]; n != "" {
+		return n
+	}
+	if n := c.defaults[id]; n != "" {
+		return n
+	}
+	return id
+}
+
+// Symbols returns the message symbols the user chose (MW_UI). Absent or invalid
+// MW_UI gives DefaultSymbols, and a field the core left empty keeps its unicode
+// default.
+func (c Context) Symbols() protocol.Symbols {
+	out := DefaultSymbols
+	if !c.uiOK {
+		return out
+	}
+	if v := c.ui.Symbols.Arrow; v != "" {
+		out.Arrow = v
+	}
+	if v := c.ui.Symbols.OK; v != "" {
+		out.OK = v
+	}
+	if v := c.ui.Symbols.Warn; v != "" {
+		out.Warn = v
+	}
+	if v := c.ui.Symbols.Error; v != "" {
+		out.Error = v
+	}
+	return out
+}
+
+// withManifest returns c with the manifest's default command names filled in.
+func (c Context) withManifest(m protocol.Manifest) Context {
+	c.defaults = make(map[string]string, len(m.Commands))
+	for _, cmd := range m.Commands {
+		c.defaults[cmd.ID] = cmd.DefaultName
+	}
+	return c
+}
+
+// parseNames decodes MW_COMMAND_NAMES. Invalid JSON, or an object with a value
+// that is not a string, is ignored as a whole.
+func parseNames(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	var names map[string]string
+	if json.Unmarshal([]byte(raw), &names) != nil {
+		return nil
+	}
+	return names
+}
+
+// parseUI decodes MW_UI; ok is false for an absent or invalid value.
+func parseUI(raw string) (ui protocol.UI, ok bool) {
+	if raw == "" || json.Unmarshal([]byte(raw), &ui) != nil {
+		return protocol.UI{}, false
+	}
+	return ui, true
 }
 
 // FromEnv reads the protocol environment.
@@ -35,7 +115,11 @@ func FromEnv() Context {
 	if len(settings) == 0 {
 		settings = json.RawMessage("{}")
 	}
+	ui, uiOK := parseUI(os.Getenv(protocol.EnvUI))
 	return Context{
+		names:       parseNames(os.Getenv(protocol.EnvCommandNames)),
+		ui:          ui,
+		uiOK:        uiOK,
 		Settings:    settings,
 		Addon:       os.Getenv(protocol.EnvAddon),
 		CommandID:   os.Getenv(protocol.EnvCommandID),
@@ -232,7 +316,7 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 			fmt.Fprintf(os.Stderr, "%s: this add-on has no run handler\n", m.Name)
 			return 2
 		}
-		return h.Run(FromEnv(), args[1], rest)
+		return h.Run(FromEnv().withManifest(m), args[1], rest)
 	}
 	fmt.Fprintf(os.Stderr, "%s: unknown verb %q\n", m.Name, args[0])
 	return 2
@@ -260,7 +344,7 @@ func runQuery(args []string, m protocol.Manifest, query func(ctx Context, capabi
 		fmt.Fprintf(os.Stderr, "%s: __query %s: request larger than 64 KiB\n", m.Name, capability)
 		return 2
 	}
-	answer, err := query(FromEnv(), capability, json.RawMessage(raw))
+	answer, err := query(FromEnv().withManifest(m), capability, json.RawMessage(raw))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: __query %s: %v\n", m.Name, capability, err)
 		return 1
@@ -277,7 +361,7 @@ func runQuery(args []string, m protocol.Manifest, query func(ctx Context, capabi
 // runInit parses `--shell <sh>` and prints initFn's directives as the __init
 // answer. A missing --shell falls back to MW_SHELL.
 func runInit(args []string, m protocol.Manifest, initFn func(ctx Context, shell string) ([]protocol.Directive, error)) int {
-	ctx := FromEnv()
+	ctx := FromEnv().withManifest(m)
 	shell := ctx.Shell
 	for i := 0; i < len(args); i++ {
 		switch args[i] {

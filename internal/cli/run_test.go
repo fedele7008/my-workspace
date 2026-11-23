@@ -95,8 +95,13 @@ func TestRunAndHandshakeShareProtocolEnv(t *testing.T) {
 		}
 	}
 	sort.Strings(extra)
-	if strings.Join(extra, ",") != "MW_COMMAND_ID,MW_DIRECTIVES" {
-		t.Errorf("run-only variables = %v, want MW_COMMAND_ID and MW_DIRECTIVES", extra)
+	if strings.Join(extra, ",") != "MW_COMMAND_ID,MW_COMMAND_NAMES,MW_DIRECTIVES" {
+		t.Errorf("run-only variables = %v, want MW_COMMAND_ID, MW_COMMAND_NAMES and MW_DIRECTIVES", extra)
+	}
+	// The handshake carries no names (the manifest cache is keyed by stat); run
+	// resolves them from the manifest default.
+	if want := `{"go":"probe-go"}`; run["MW_COMMAND_NAMES"] != want {
+		t.Errorf("MW_COMMAND_NAMES = %q, want %q", run["MW_COMMAND_NAMES"], want)
 	}
 }
 

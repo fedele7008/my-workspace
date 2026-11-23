@@ -79,6 +79,9 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 		printUsage(stdout)
 		return 0
 	}
+	// The core sets MW_COMMAND_ID to the same id; a caller without it (a test, a
+	// hand-started add-on) still gets messages that name the command that ran.
+	ctx.CommandID = cmdID
 	a, err := newApp(ctx, stdout, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "repo: %v\n", err)

@@ -81,7 +81,7 @@ stderr 'p710 '
 # No profile matches: exit 1, no directive.
 env MW_DIRECTIVE_FILE=$WORK/df10
 ! exec my-workspace run repo jump -- nosuch
-stderr 'repo: no profile matches "nosuch"; see: repo ls'
+stderr 'rj: no profile matches "nosuch"; see: repo ls'
 ! grep . df10
 
 # D-12: every successful jump recorded its profile in recent.json; repo.yaml is
@@ -111,7 +111,7 @@ stderr 'alias +project +version'
 cp empty.yaml xdg/config/my-workspace/repo.yaml
 env MW_DIRECTIVE_FILE=$WORK/df13
 ! exec my-workspace run repo jump -- p72
-stderr 'repo: no repo profiles yet; add one with: repo add, repo clone or repo scan'
+stderr 'rj: no repo profiles yet; add one with: repo add, repo clone or repo scan'
 ! grep . df13
 
 -- home/work/prod-7.2/afile --

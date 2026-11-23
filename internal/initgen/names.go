@@ -9,6 +9,7 @@ import (
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
 	"my-workspace/internal/dialect"
+	"my-workspace/pkg/protocol"
 )
 
 // nameCharset is the D-05 charset tier. dialect re-checks the same pattern
@@ -43,18 +44,44 @@ func claimants(cfg config.Config, addons []loadedAddon) []claimant {
 	}}
 	for _, a := range addons {
 		for _, c := range a.Manifest.Commands {
-			cfgPath := fmt.Sprintf("addons.%s.commands.%s", a.Name, c.ID)
-			cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{Addon: a.Name, CommandID: c.ID}}
-			// D-03: the key being present is an override, even with an empty value.
-			// An empty override is invalid; it is not read as "use the default".
-			if name, ok := cfg.Addons[a.Name].Commands[c.ID]; ok {
-				cl.name, cl.source, cl.path = name, "config.yaml", cfgPath
-			} else {
-				cl.name, cl.isDefault = c.DefaultName, true
-				cl.source, cl.path = "addons."+a.Name, fmt.Sprintf("commands.%s (manifest default)", c.ID)
-			}
-			cl.spec.Name = cl.name
-			out = append(out, cl)
+			out = append(out, commandClaimant(cfg, a.Name, c))
+		}
+	}
+	return out
+}
+
+// commandClaimant builds the claim of one manifest command: the override when
+// the addons.<addon>.commands.<id> key is present, the manifest default otherwise.
+func commandClaimant(cfg config.Config, addon string, c protocol.Command) claimant {
+	cfgPath := fmt.Sprintf("addons.%s.commands.%s", addon, c.ID)
+	cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{Addon: addon, CommandID: c.ID}}
+	// D-03: the key being present is an override, even with an empty value.
+	// An empty override is invalid; it is not read as "use the default".
+	if name, ok := cfg.Addons[addon].Commands[c.ID]; ok {
+		cl.name, cl.source, cl.path = name, "config.yaml", cfgPath
+	} else {
+		cl.name, cl.isDefault = c.DefaultName, true
+		cl.source, cl.path = "addons."+addon, fmt.Sprintf("commands.%s (manifest default)", c.ID)
+	}
+	cl.spec.Name = cl.name
+	return cl
+}
+
+// ResolvedNames returns, for the add-on's own commands, the command id to the
+// name of the shell function init defines for it in sh: the user's override when
+// addons.<addon>.commands.<id> is present, the manifest default otherwise. A
+// command whose name init would skip for this shell (invalid charset, an internal
+// name, a builtin or reserved word, a word the generated code uses) is left out,
+// so the add-on falls back to its own default text rather than naming a function
+// that does not exist. It reads neither PATH nor any other add-on: a name two
+// add-ons both claim stays doctor's report, and resolveNames drops it; here it is
+// still returned. It is a pure function of its inputs.
+func ResolvedNames(cfg config.Config, addon string, m protocol.Manifest, sh dialect.Shell) map[string]string {
+	out := make(map[string]string, len(m.Commands))
+	for _, c := range m.Commands {
+		cl := commandClaimant(cfg, addon, c)
+		if cl.check(sh) == "" {
+			out[c.ID] = cl.name
 		}
 	}
 	return out

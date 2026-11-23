@@ -35,6 +35,22 @@ const (
 	// a capability query. A query issued while it is set is refused, so a chained
 	// query (A asks B, B asks C) cannot loop.
 	EnvQueryDepth = "MW_QUERY_DEPTH"
+	// EnvCommandNames holds the names of the invoked add-on's own commands as the
+	// user's init defines them: a compact JSON object, command id to shell
+	// function name ({"jump":"go2","repo":"rp"}). The core sets it on run,
+	// __doctor and __complete, never on the __manifest handshake (the manifest
+	// cache is keyed by the executable's stat and the names derive from the
+	// manifest). Absent, empty or unparsable means "use the manifest defaults":
+	// an add-on run by an older core must still print sensible text. Only the core
+	// sets it: a value in the user's own environment never reaches the add-on, and
+	// an add-on cannot export or unset it.
+	EnvCommandNames = "MW_COMMAND_NAMES"
+	// EnvUI holds the message symbols the user chose, a compact JSON object
+	// {"symbols":{"arrow":"→","ok":"✓","warn":"!","error":"✗"}} resolved by the
+	// core from ui.symbols in config.yaml and the locale. It is set on run.
+	// Absent or invalid means the unicode set. Like EnvCommandNames it is core
+	// owned: the user's own value is dropped and an add-on cannot export it.
+	EnvUI = "MW_UI"
 )
 
 // Verbs the core sends to an add-on as its first argument.
@@ -106,6 +122,15 @@ type Manifest struct {
 	// __export, __import or __doctor. The core ignores values it does not know,
 	// so a newer add-on can list more than an older core understands.
 	Lifecycle []string `json:"lifecycle,omitempty"`
+	// Features lists the optional contract parts this add-on implements: any of
+	// FeatureHelp, FeatureComplete and FeatureValidate. Values the core does not
+	// know are ignored, so a newer add-on can list more than an older core
+	// understands; an absent list means none.
+	Features []string `json:"features,omitempty"`
+	// Files lists the configuration files the add-on owns, so the core can open
+	// them in the user's editor and ask the add-on to validate them afterwards.
+	// Paths are relative to MW_CONFIG_DIR; see ConfigFile.
+	Files []ConfigFile `json:"files,omitempty"`
 }
 
 // InitResponse is the add-on's answer to the __init verb.

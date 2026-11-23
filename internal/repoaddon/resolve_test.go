@@ -531,7 +531,9 @@ func TestJumpNoProfiles(t *testing.T) {
 		if code := run(ctx, "jump", args, &out, &errb); code != 1 {
 			t.Errorf("args %q: rc = %d, want 1", args, code)
 		}
-		if !strings.Contains(errb.String(), "repo: no repo profiles yet; add one with: repo add, repo clone or repo scan") {
+		// A bare Context has no names and no manifest defaults, so the command
+		// id is the name; through the core it reads rj (names_run.txtar).
+		if !strings.Contains(errb.String(), "jump: no repo profiles yet; add one with: repo add, repo clone or repo scan") {
 			t.Errorf("args %q: stderr = %q", args, errb.String())
 		}
 	}

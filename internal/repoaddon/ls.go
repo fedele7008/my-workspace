@@ -29,7 +29,7 @@ func runLs(a *App, args []string) int {
 		return 1
 	}
 	if len(ps) == 0 {
-		fmt.Fprintln(a.Stderr, noProfilesMsg)
+		fmt.Fprintln(a.Stderr, a.noProfilesMsg())
 		return 0
 	}
 	rec, rerr := LoadRecent(a.Ctx.StateDir)
