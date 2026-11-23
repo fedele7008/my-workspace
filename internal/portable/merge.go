@@ -23,8 +23,8 @@ type MergeReport struct {
 
 // MergeConfig merges the incoming config.yaml into the existing one with
 // existing-wins (D-13): a key the target lacks is added, an equal scalar is left
-// as it is, and anything that differs (another scalar, a list, a section against
-// a plain value) keeps the target's value and is listed in Kept. Nothing the
+// as it is, and anything that differs (another scalar, another list, a section
+// against a plain value) keeps the target's value and is listed in Kept. Nothing the
 // target has is overwritten, reordered or removed.
 //
 // The existing file is edited through its node tree, so its comments and the
@@ -100,12 +100,36 @@ func mergeMapping(ex, in *yamlio.Node, prefix string, rep *MergeReport) {
 			// `settings:` with nothing after it holds no value: the bundle's fills it.
 			keepComments(cloneNode(v), exV)
 			rep.Added = append(rep.Added, path)
-		case exV.Kind == yamlio.ScalarNode && v.Kind == yamlio.ScalarNode && exV.Value == v.Value:
+		case sameValue(exV, v):
 			rep.Same++
 		default:
 			rep.Kept = append(rep.Kept, path)
 		}
 	}
+}
+
+// sameValue reports whether two nodes hold the same value: equal scalars, or
+// lists whose items are pairwise the same value. Comments and styles do not
+// count, so `[a, b]` and a block list of a and b are equal.
+func sameValue(a, b *yamlio.Node) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case yamlio.ScalarNode:
+		return a.Value == b.Value
+	case yamlio.SequenceNode:
+		if len(a.Content) != len(b.Content) {
+			return false
+		}
+		for i := range a.Content {
+			if !sameValue(a.Content[i], b.Content[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // keepComments replaces *dst with src, keeping dst's own comments.

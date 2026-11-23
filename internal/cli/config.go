@@ -30,9 +30,11 @@ func newConfigCmd() *cobra.Command {
 	return cmd
 }
 
-// newConfigInitCmd writes the commented starter config.yaml. It is the only
-// place the core ever writes to the config dir (D-09), and it never overwrites:
-// O_EXCL makes an existing file (or a symlink in its place) a refusal.
+// newConfigInitCmd writes the commented starter config.yaml. The core writes to
+// the config dir in only two places (D-09): config init never overwrites (O_EXCL
+// makes an existing file, or a symlink in its place, a refusal), and `import` is
+// the only other core writer of config.yaml, which it changes only by adding
+// absent leaves under the file lock after a backup (D-13, D-16).
 func newConfigInitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "init",

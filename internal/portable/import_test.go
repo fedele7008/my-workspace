@@ -391,6 +391,37 @@ func TestImportKeepsExistingConfig(t *testing.T) {
 	})
 }
 
+// TestImportNeverDeletesBackups (D-16): a second import that changes something
+// makes its own backups folder next to the first, and the first is left whole.
+func TestImportNeverDeletesBackups(t *testing.T) {
+	h := newImportHome(t)
+	const mine = "# mine\nschema: 1\n"
+	h.write(t, ".config/my-workspace/config.yaml", mine)
+	run := func(cfg string) {
+		t.Helper()
+		var stderr bytes.Buffer
+		if _, err := Import(ImportOptions{
+			Path: goodBundle(t, cfg), Password: importPassword, Getenv: h.getenv, Stderr: &stderr,
+			Now: func() time.Time { return importNow }, Run: func(*exec.Cmd, func()) (int, error) { return 0, nil },
+		}); err != nil {
+			t.Fatalf("Import: %v\n%s", err, stderr.String())
+		}
+	}
+	run("schema: 1\ncore:\n  addon_timeout: 3s\n")
+	first := h.read(t, ".local/state/my-workspace/backups/20261122T100000Z/core/config.yaml")
+	if first != mine {
+		t.Fatalf("first backup = %q, want the original file", first)
+	}
+	changed := h.read(t, ".config/my-workspace/config.yaml")
+	run("schema: 1\ncore:\n  addon_timeout: 3s\n  entry_name: go\n")
+	if h.read(t, ".local/state/my-workspace/backups/20261122T100000Z/core/config.yaml") != mine {
+		t.Errorf("the first backup was changed or removed by the second import")
+	}
+	if second := h.read(t, ".local/state/my-workspace/backups/20261122T100000Z-2/core/config.yaml"); second != changed {
+		t.Errorf("second backup = %q, want the file as the first import left it", second)
+	}
+}
+
 // TestImportRefusesNewerConfig: a bundled config.yaml this core cannot read is
 // refused before it is put in the config folder, where it would break every shell.
 func TestImportRefusesNewerConfig(t *testing.T) {
