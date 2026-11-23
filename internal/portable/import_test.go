@@ -259,7 +259,7 @@ func TestImportReport(t *testing.T) {
 	for _, want := range []string{
 		"import: config.yaml written from the bundle\n",
 		"import: a: failed: exit status 1\n",
-		"import: b: 2 added, 1 unchanged, 1 kept, 1 skipped, 1 failed\n",
+		"import: b: 2 added, 1 unchanged, 1 kept, 1 cloned, 1 skipped, 1 failed\n",
 		"import: b: p2: added: a note\n",
 		"import: b: p4: kept\n",
 		"import: b: p5: cloned: from remote\n",

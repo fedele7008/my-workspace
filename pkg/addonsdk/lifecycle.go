@@ -68,6 +68,16 @@ func runExport(m protocol.Manifest, export func(Context, protocol.ExportRequest)
 	return 0
 }
 
+// ExitCode is returned as the error of an Import handler that has a result to
+// report and wants the add-on to end with this status, for example 130 when the
+// user cancelled: the result is written first, then the add-on exits with the
+// code. Any other error keeps the usual meaning: a message on stderr, exit 1 and
+// no result.
+type ExitCode int
+
+// Error makes ExitCode an error.
+func (c ExitCode) Error() string { return fmt.Sprintf("exit %d", int(c)) }
+
 // runImport serves `__import`: it finds the request and result descriptors by
 // the protocol names, marks both close-on-exec so no process the add-on starts
 // (git, an editor) inherits them, reads the request (at most
@@ -106,9 +116,16 @@ func runImport(m protocol.Manifest, imp func(Context, protocol.ImportRequest) (p
 		return 2
 	}
 	res, err := imp(FromEnv(), req)
+	code := 0
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: __import: %v\n", m.Name, err)
-		return 1
+		var xc ExitCode
+		if !errors.As(err, &xc) {
+			fmt.Fprintf(os.Stderr, "%s: __import: %v\n", m.Name, err)
+			return 1
+		}
+		// The handler finished its work and wants the add-on to exit with a
+		// status of its own (130 after a cancel): the result is still written.
+		code = int(xc)
 	}
 	if res.Schema == 0 {
 		res.Schema = 1
@@ -129,7 +146,7 @@ func runImport(m protocol.Manifest, imp func(Context, protocol.ImportRequest) (p
 		fmt.Fprintf(os.Stderr, "%s: __import: write result: %v\n", m.Name, err)
 		return 1
 	}
-	return 0
+	return code
 }
 
 // runDoctor serves `__doctor`: it prints {"checks":[...]} on stdout.

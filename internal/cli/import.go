@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"my-workspace/internal/dialect"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/portable"
 )
@@ -23,8 +24,8 @@ func init() { addCommand(newImportCmd) }
 // the user on the terminal, it has no timeout, and when the call ends or is
 // cancelled nothing it started outlives it.
 func newImportCmd() *cobra.Command {
-	var dryRun bool
-	var workRoot string
+	var dryRun, yes, noClone bool
+	var workRoot, shellList string
 	cmd := &cobra.Command{
 		Use:   "import FILE",
 		Short: "Restore a workspace from a bundle written by export",
@@ -32,6 +33,14 @@ func newImportCmd() *cobra.Command {
 			"when this machine has none, and let every add-on that is enabled here take\n" +
 			"its part of the bundle. Files an import changes are first copied into a\n" +
 			"timestamped folder under the state directory.\n\n" +
+			"Repositories whose folder is missing here are cloned again from the remote\n" +
+			"and ref stored in their profile, and the shell hook is put back for the\n" +
+			"shells the bundle recorded. On a terminal you pick the repositories and\n" +
+			"confirm the hook; --yes answers yes to both, --no-clone registers the\n" +
+			"profiles without cloning, and --shell bash,zsh,fish names the shells to\n" +
+			"hook instead of the recorded ones. Without a terminal and without --yes\n" +
+			"only profiles and settings are imported. A folder that already exists is\n" +
+			"never written into.\n\n" +
 			"With --dry-run nothing is changed: the report shows what an import would do,\n" +
 			"and no file, folder or backup is created.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
@@ -40,6 +49,10 @@ func newImportCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stderr := cmd.ErrOrStderr()
 			root, err := expandWorkRoot(workRoot, os.Getenv("HOME"))
+			if err != nil {
+				return err
+			}
+			shells, err := parseShellList(shellList)
 			if err != nil {
 				return err
 			}
@@ -59,6 +72,11 @@ func newImportCmd() *cobra.Command {
 				CoreVersion: Version,
 				DryRun:      dryRun,
 				WorkRoot:    root,
+				Yes:         yes,
+				NoClone:     noClone,
+				Shells:      shells,
+				Interactive: haveTerminal(),
+				Confirm:     confirmApply,
 				Stdout:      cmd.OutOrStdout(),
 				Stderr:      stderr,
 				Run: func(child *exec.Cmd, afterStart func()) (int, error) {
@@ -75,10 +93,16 @@ func newImportCmd() *cobra.Command {
 			if sum.Failed > 0 {
 				return reportExit(stderr, &exitError{code: 1, msg: fmt.Sprintf("import: %d add-on(s) failed", sum.Failed)})
 			}
+			if sum.Failures > 0 {
+				return reportExit(stderr, &exitError{code: 1, msg: fmt.Sprintf("import: %d step(s) failed", sum.Failures)})
+			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change the import would make, and change nothing")
+	cmd.Flags().BoolVar(&yes, "yes", false, "clone every missing repository and install the shell hook without asking")
+	cmd.Flags().BoolVar(&noClone, "no-clone", false, "register the profiles without cloning the missing repositories")
+	cmd.Flags().StringVar(&shellList, "shell", "", "install the hook for these shells (`LIST` of bash, zsh, fish, comma-separated) instead of the ones the bundle recorded")
 	cmd.Flags().StringVar(&workRoot, "work-root", "", "put imported profiles that were under the bundle's work root under `DIR` (absolute, or starting with ~) instead of this machine's work_root; the work_root setting itself is not changed")
 	return cmd
 }
@@ -102,4 +126,32 @@ func expandWorkRoot(value, home string) (string, error) {
 		return "", usageErrorf("import: --work-root %q must be an absolute path or start with ~", matcher.Sanitize(value))
 	}
 	return filepath.Clean(dir), nil
+}
+
+// haveTerminal reports whether the controlling terminal can be opened, which is
+// what lets import ask the user questions.
+func haveTerminal() bool {
+	tty, err := openTTY()
+	if err != nil {
+		return false
+	}
+	_ = tty.Close()
+	return true
+}
+
+// parseShellList is the --shell value as shell names: comma-separated, each one
+// a shell dialect.Parse knows. An empty value is no list.
+func parseShellList(value string) ([]string, error) {
+	if value == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, n := range strings.Split(value, ",") {
+		sh, err := dialect.Parse(strings.TrimSpace(n))
+		if err != nil {
+			return nil, usageErrorf("import: --shell: %v", err)
+		}
+		out = append(out, string(sh))
+	}
+	return out, nil
 }

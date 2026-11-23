@@ -140,6 +140,21 @@ func TestRepoExportRefusals(t *testing.T) {
 	}
 }
 
+// importProfiles is Import with the checkout lines (Kind "repo", which say what
+// became of a missing directory) left out: these tests are about the profiles.
+// The clone half has its own tests (clone_import_test.go).
+func importProfiles(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportResult, error) {
+	res, err := Import(ctx, req)
+	kept := res.Changes[:0:0]
+	for _, ch := range res.Changes {
+		if ch.Kind != "repo" {
+			kept = append(kept, ch)
+		}
+	}
+	res.Changes = kept
+	return res, err
+}
+
 // importReq is an __import request for the bundle's repo.yaml text into home.
 func importReq(home, backupDir, repoYAML string) protocol.ImportRequest {
 	req := protocol.ImportRequest{
@@ -164,7 +179,7 @@ func TestRepoImport(t *testing.T) {
 		s, file := newStore(t, bundledProfile)
 		before := fileText(t, file)
 		backup := filepath.Join(t.TempDir(), "backup")
-		res, err := Import(exportCtx(file), importReq(s.Home, backup, bundledProfile))
+		res, err := importProfiles(exportCtx(file), importReq(s.Home, backup, bundledProfile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +198,7 @@ func TestRepoImport(t *testing.T) {
 		const mine = "# mine\nschema: 1\nprofiles:\n  - alias: other\n    parent: ~/work\n    dir: other\n"
 		s, file := newStore(t, mine)
 		backup := filepath.Join(t.TempDir(), "backup")
-		res, err := Import(exportCtx(file), importReq(s.Home, backup, bundledProfile))
+		res, err := importProfiles(exportCtx(file), importReq(s.Home, backup, bundledProfile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +225,7 @@ func TestRepoImport(t *testing.T) {
 	t.Run("no-store-yet", func(t *testing.T) {
 		s, file := newStore(t, "")
 		backup := filepath.Join(t.TempDir(), "backup")
-		res, err := Import(exportCtx(file), importReq(s.Home, backup, bundledProfile))
+		res, err := importProfiles(exportCtx(file), importReq(s.Home, backup, bundledProfile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +244,7 @@ func TestRepoImport(t *testing.T) {
 	t.Run("absolute-parent-outside-home", func(t *testing.T) {
 		s, file := newStore(t, "")
 		yaml := "schema: 1\nprofiles:\n  - alias: srv\n    parent: /srv/code\n    dir: tool\n    project: tools\n  - alias: mine\n    parent: ~/work\n    dir: mine\n    project: tools\n"
-		res, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), yaml))
+		res, err := importProfiles(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), yaml))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +275,7 @@ func TestRepoImport(t *testing.T) {
 
 	t.Run("alias-collision-adds-without-the-alias", func(t *testing.T) {
 		s, file := newStore(t, "schema: 1\nprofiles:\n  - alias: p72\n    parent: ~/work\n    dir: somewhere-else\n    project: other\n")
-		res, err := Import(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile))
+		res, err := importProfiles(exportCtx(file), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +291,7 @@ func TestRepoImport(t *testing.T) {
 
 	t.Run("no-repo-yaml-in-bundle", func(t *testing.T) {
 		s, file := newStore(t, "")
-		res, err := Import(exportCtx(file), importReq(s.Home, "", ""))
+		res, err := importProfiles(exportCtx(file), importReq(s.Home, "", ""))
 		if err != nil || len(res.Changes) != 0 {
 			t.Errorf("Import = %+v, %v, want an empty result", res, err)
 		}
@@ -286,7 +301,7 @@ func TestRepoImport(t *testing.T) {
 		s, file := newStore(t, "")
 		req := importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundledProfile)
 		req.DryRun = true
-		res, err := Import(exportCtx(file), req)
+		res, err := importProfiles(exportCtx(file), req)
 		if err != nil || len(res.Changes) != 1 || res.Changes[0].Action != "add" {
 			t.Fatalf("Import = %+v, %v", res, err)
 		}
@@ -423,7 +438,7 @@ func TestRepoPortable(t *testing.T) {
 			"  - alias: odd\n    parent: '{other}/x'\n    dir: odd-dir\n    project: p\n" +
 			"  - alias: rel\n    parent: relative/x\n    dir: rel-dir\n    project: p\n"
 		s, file := newStore(t, "")
-		res, err := Import(portableCtx(file, "", `{"work_root":"~/code"}`), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundle))
+		res, err := importProfiles(portableCtx(file, "", `{"work_root":"~/code"}`), importReq(s.Home, filepath.Join(t.TempDir(), "b"), bundle))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -526,7 +541,7 @@ func TestRepoPortable(t *testing.T) {
 		// A dry run counts and writes nothing.
 		dry := req
 		dry.DryRun = true
-		dres, err := Import(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), dry)
+		dres, err := importProfiles(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), dry)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -540,7 +555,7 @@ func TestRepoPortable(t *testing.T) {
 			t.Errorf("a dry run changed recent.json:\n%s", got)
 		}
 
-		ires, err := Import(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), req)
+		ires, err := importProfiles(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -563,7 +578,7 @@ func TestRepoPortable(t *testing.T) {
 		// Importing again adds nothing: unchanged, no second backup, no rewrite.
 		snapshot := fileText(t, recentPath(dstState))
 		_ = os.RemoveAll(backup)
-		again, err := Import(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), req)
+		again, err := importProfiles(portableCtx(dstFile, dstState, `{"work_root":"~/code"}`), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -597,7 +612,7 @@ func TestRepoPortable(t *testing.T) {
 		backup := filepath.Join(t.TempDir(), "b")
 		req := importReq(s.Home, backup, bundledProfile)
 		req.DryRun = true
-		res, err := Import(portableCtx(file, "", `{}`), req)
+		res, err := importProfiles(portableCtx(file, "", `{}`), req)
 		if err != nil {
 			t.Fatal(err)
 		}

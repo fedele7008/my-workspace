@@ -3,6 +3,7 @@ package repoaddon
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,6 +154,144 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 
 	if err := importRecent(ctx, req, pp, &res); err != nil {
 		return res, err
+	}
+
+	added := map[string]bool{}
+	registered := map[string]bool{}
+	for _, p := range merged.Added {
+		added[store.identity(p)], registered[store.identity(p)] = true, true
+	}
+	for _, p := range merged.AliasDropped {
+		added[store.identity(p)], registered[store.identity(p)] = true, true
+	}
+	for _, p := range merged.Same {
+		registered[store.identity(p)] = true
+	}
+	var cands []Profile
+	seenID := map[string]bool{}
+	for _, p := range bundled {
+		id := store.identity(p)
+		if registered[id] && !seenID[id] {
+			seenID[id] = true
+			cands = append(cands, p)
+		}
+	}
+	return restore(req, home, cands, func(p Profile) bool { return added[store.identity(p)] }, res)
+}
+
+// cloneOut is where progress lines and git's own output go during an import.
+var cloneOut io.Writer = os.Stderr
+
+// unsafeArg reports whether a bundle-supplied remote or ref could be read by git
+// as an option or carries a control character (T-03-34).
+func unsafeArg(v string) bool {
+	return strings.HasPrefix(v, "-") || strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
+// redactErr is err's text with every occurrence of the raw remote replaced by its
+// redacted form, so a wrapped error that names the URL never carries its
+// password (MIG-02).
+func redactErr(err error, remote string) string {
+	text := err.Error()
+	if remote != "" {
+		text = strings.ReplaceAll(text, remote, RedactURL(remote))
+	}
+	return text
+}
+
+// restore brings back the checkouts of the registered bundle profiles whose
+// directory is missing (MIG-03, D-12). A profile that cannot be cloned again (no
+// remote, no ref, a bare commit, an option-looking value) is registered and
+// reported with the reason; a directory that exists is never written into or
+// replaced (MIG-04). With --dry-run the clones are only announced, with
+// --no-clone or without a terminal and without --yes they are skipped, and with
+// --yes every one is cloned in profile order: one failure is reported and the
+// next clone still runs. fresh says whether this import registered the profile
+// (a directory that already stood there gets its origin compared and named).
+// Cancelling or interrupting stops the cloning and returns the result with the
+// exit status to end the add-on with.
+func restore(req protocol.ImportRequest, home string, cands []Profile, fresh func(Profile) bool, res protocol.ImportResult) (protocol.ImportResult, error) {
+	type job struct {
+		p     Profile
+		final string
+	}
+	var jobs []job
+	change := func(action, name, note string) {
+		res.Changes = append(res.Changes, protocol.Change{Action: action, Kind: "repo", Subject: name, Note: note})
+	}
+	for _, p := range cands {
+		final := p.Path(home)
+		if fi, err := os.Lstat(final); err == nil {
+			if fresh(p) {
+				note := "directory exists; kept"
+				if !fi.IsDir() {
+					note = "a file stands there; kept"
+				}
+				change("same", p.Name(), note)
+				if co, err := Inspect(final); err == nil && co.Remote != p.Remote {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s: origin is %s, the profile says %s",
+						p.Name(), RedactURL(co.Remote), RedactURL(p.Remote)))
+				}
+			}
+			continue
+		}
+		switch {
+		case p.Remote == "":
+			change("skip", p.Name(), "cannot re-clone: no remote")
+		case p.Ref == "":
+			change("skip", p.Name(), "cannot re-clone: no ref")
+		case p.RefType == "commit":
+			change("skip", p.Name(), "cannot re-clone: ref_type commit")
+		case unsafeArg(p.Remote) || unsafeArg(p.Ref):
+			change("skip", p.Name(), "cannot re-clone: unsafe remote or ref")
+		default:
+			jobs = append(jobs, job{p, final})
+		}
+	}
+
+	stop := func(i int, why string) {
+		for _, j := range jobs[i:] {
+			change("skip", j.p.Name(), why)
+		}
+	}
+	switch {
+	case len(jobs) == 0:
+		return res, nil
+	case req.DryRun:
+		for _, j := range jobs {
+			change("clone", j.p.Name(), "would clone "+j.p.Ref+" from "+RedactURL(j.p.Remote))
+		}
+		return res, nil
+	case req.NoClone:
+		stop(0, "not cloned (--no-clone)")
+		return res, nil
+	case !req.Yes:
+		stop(0, "not cloned: no terminal")
+		return res, nil
+	}
+
+	for i, j := range jobs {
+		p, final := j.p, j.final
+		fmt.Fprintf(cloneOut, "cloning %s (%s) into %s\n", p.Name(), p.Ref, CollapseHome(final, home))
+		err := cloneWith(importGitEnv(), cloneOut, p.Remote, p.Ref, filepath.Dir(final), func(cloned string) error {
+			if _, err := os.Lstat(final); err == nil {
+				return fmt.Errorf("%s appeared meanwhile; not replaced", CollapseHome(final, home))
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return os.Rename(cloned, final)
+		})
+		var ie *interruptedError
+		switch {
+		case errors.As(err, &ie):
+			change("skip", p.Name(), "not cloned: interrupted")
+			stop(i+1, "not cloned: interrupted")
+			return res, addonsdk.ExitCode(ie.exitCode())
+		case err != nil:
+			change("fail", p.Name(), redactErr(err, p.Remote))
+		default:
+			change("clone", p.Name(), p.Ref)
+		}
 	}
 	return res, nil
 }

@@ -16,9 +16,12 @@ import (
 	"my-workspace/internal/backup"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/config"
+	"my-workspace/internal/dialect"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
+	"my-workspace/internal/rchook"
+	"my-workspace/internal/secrets"
 	"my-workspace/pkg/protocol"
 )
 
@@ -53,6 +56,19 @@ type ImportOptions struct {
 	// DryRun plans the import and writes nothing: no file is created or changed,
 	// no backup folder is made, and the add-ons are asked to plan too (MIG-04).
 	DryRun bool
+	// Yes answers every question with yes: missing repositories are cloned and
+	// the shell hook is installed without asking (D-12, D-14). NoClone registers
+	// without cloning even with Yes.
+	Yes, NoClone bool
+	// Shells, when not empty, names the shells whose hook to install (names that
+	// dialect.Parse accepts), instead of the ones the bundle recorded.
+	Shells []string
+	// Interactive says a terminal can be asked: the add-ons are told, and the
+	// hook question is put through Confirm.
+	Interactive bool
+	// Confirm asks one yes/no question on the terminal; haveTTY is false when
+	// there is none. Nil means no terminal.
+	Confirm func(prompt string) (yes, haveTTY bool)
 }
 
 // Summary is the outcome of an import that ran to the end. BackupDir is the
@@ -61,6 +77,9 @@ type ImportOptions struct {
 type Summary struct {
 	BackupDir string
 	Failed    int
+	// Failures counts the steps inside add-ons and the hook step that failed
+	// (a clone that did not work, an rc file that could not be edited).
+	Failures int
 }
 
 // Exit statuses of a pass-through child that was ended from outside: 128 plus
@@ -202,7 +221,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		manifestDirs.Cache = ""
 	}
 
-	added := 0
+	var counts reportCounts
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
 	pathEnv := getenv("PATH")
@@ -248,6 +267,9 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			},
 			Target:           protocol.Party{Home: home, User: getenv("USER"), Host: host},
 			DryRun:           o.DryRun,
+			Yes:              o.Yes,
+			NoClone:          o.NoClone,
+			Interactive:      o.Interactive,
 			WorkRootOverride: o.WorkRoot,
 			BackupDir:        session.AddonDir(name),
 			Files:            files,
@@ -267,7 +289,13 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		}
 		res, rerr := call.Result()
 		if interrupted(code) {
+			// An add-on that ended itself (cancelled in its own form) hands over a
+			// result first: what it did before stopping is reported.
+			if rerr == nil {
+				counts.add(report(say, name, res))
+			}
 			say("%s: interrupted", matcher.Sanitize(name))
+			sum.Failures += counts.failures
 			return sum, fail(code, "import interrupted during add-on %s", matcher.Sanitize(name))
 		}
 		switch {
@@ -280,12 +308,36 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			sum.Failed++
 			continue
 		}
-		added += report(say, name, res)
+		counts.add(report(say, name, res))
 		if o.DryRun && len(res.BackedUp) > 0 {
 			wouldBackup = true
 		}
 	}
-	if !changed && added == 0 && sum.Failed == 0 && !session.Used() {
+	sum.Failures += counts.failures
+
+	hook := hookStep(o, say, stderr, c.Manifest.Shells, getenv, home, session)
+	sum.Failures += hook.failed
+
+	if !o.DryRun && !o.Yes && !o.Interactive {
+		var parts []string
+		switch {
+		case counts.noTerminal == 1:
+			parts = append(parts, "cloning 1 repository")
+		case counts.noTerminal > 1:
+			parts = append(parts, fmt.Sprintf("cloning %d repositories", counts.noTerminal))
+		}
+		if hook.noTerminal {
+			parts = append(parts, "installing the shell hook")
+		}
+		if len(parts) > 0 {
+			say("skipped without a terminal: %s; run again with --yes, or on a terminal", strings.Join(parts, ", "))
+		}
+	}
+	if len(counts.failedNames) > 0 {
+		say("failed: %s", strings.Join(counts.failedNames, ", "))
+	}
+	if !changed && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
+		sum.Failed == 0 && !session.Used() && !hook.pending && hook.failed == 0 {
 		say("nothing to change")
 	}
 	return sum, nil
@@ -514,13 +566,41 @@ func loadConfigBytes(data []byte) (config.Config, error) {
 	return cfg, err
 }
 
+// clean is what an add-on said, made safe to print: every credential, token or
+// password span becomes *** (the Plan 03-04 prohibition applied to import) and
+// terminal escapes and control characters are dropped.
+func clean(text string) string { return matcher.Sanitize(secrets.Mask(text)) }
+
+// reportCounts is what the add-ons' results add up to.
+type reportCounts struct {
+	// added and cloned count the changes that put something on disk.
+	added, cloned int
+	// undone counts what was left undone: clones that failed or were not made
+	// (skipped, deselected, cancelled, interrupted, no terminal).
+	undone int
+	// failures counts the changes that failed; failedNames lists them.
+	failures    int
+	failedNames []string
+	// noTerminal counts the clones skipped only because there was no terminal.
+	noTerminal int
+}
+
+func (c *reportCounts) add(n reportCounts) {
+	c.added += n.added
+	c.cloned += n.cloned
+	c.undone += n.undone
+	c.failures += n.failures
+	c.failedNames = append(c.failedNames, n.failedNames...)
+	c.noTerminal += n.noTerminal
+}
+
 // report prints one add-on's result: a summary line, one line per change that is
 // not a plain add or unchanged (or that carries a note), then the warnings.
-// Everything an add-on said is sanitised. It returns the number of changes the
-// add-on reported as added.
-func report(say func(string, ...any), name string, res protocol.ImportResult) int {
-	name = matcher.Sanitize(name)
-	var added, same, kept, skipped, failed int
+// Everything an add-on said passes clean. It returns what the changes add up to.
+func report(say func(string, ...any), name string, res protocol.ImportResult) reportCounts {
+	name = clean(name)
+	var counts reportCounts
+	var added, same, kept, cloned, skipped, failed int
 	for _, ch := range res.Changes {
 		switch ch.Action {
 		case "add":
@@ -529,13 +609,27 @@ func report(say func(string, ...any), name string, res protocol.ImportResult) in
 			same++
 		case "keep":
 			kept++
+		case "clone":
+			cloned++
 		case "skip":
 			skipped++
+			if strings.HasPrefix(ch.Note, "not cloned") {
+				counts.undone++
+			}
+			if ch.Note == "not cloned: no terminal" {
+				counts.noTerminal++
+			}
 		case "fail":
 			failed++
+			counts.undone++
+			counts.failedNames = append(counts.failedNames, name+" "+clean(ch.Subject))
 		}
 	}
+	counts.added, counts.cloned, counts.failures = added, cloned, failed
 	summary := fmt.Sprintf("%s: %d added, %d unchanged, %d kept", name, added, same, kept)
+	if cloned > 0 {
+		summary += fmt.Sprintf(", %d cloned", cloned)
+	}
 	if skipped > 0 {
 		summary += fmt.Sprintf(", %d skipped", skipped)
 	}
@@ -550,18 +644,146 @@ func report(say func(string, ...any), name string, res protocol.ImportResult) in
 		}
 		word, ok := changeWord[ch.Action]
 		if !ok {
-			word = matcher.Sanitize(ch.Action)
+			word = clean(ch.Action)
 		}
-		line := fmt.Sprintf("%s: %s: %s", name, matcher.Sanitize(ch.Subject), word)
+		line := fmt.Sprintf("%s: %s: %s", name, clean(ch.Subject), word)
 		if ch.Note != "" {
-			line += ": " + matcher.Sanitize(ch.Note)
+			line += ": " + clean(ch.Note)
 		}
 		say("%s", line)
 	}
 	for _, w := range res.Warnings {
-		say("%s: %s", name, matcher.Sanitize(w))
+		say("%s: %s", name, clean(w))
 	}
-	return added
+	return counts
+}
+
+// hookOutcome is what the shell hook step did.
+type hookOutcome struct {
+	// failed counts plans that could not be made or applied.
+	failed int
+	// pending: a hook change was shown or skipped and not made (a dry run, no
+	// terminal, an answer of no), or was made; either way the import was not a
+	// no-op.
+	pending bool
+	// noTerminal: the hook was left alone only because there was no terminal.
+	noTerminal bool
+}
+
+// shellInstalled reports whether an executable called like the shell is in one
+// of the absolute directories of pathEnv.
+func shellInstalled(sh dialect.Shell, pathEnv string) bool {
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(dir, string(sh)))
+		if err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// hookStep puts the shell hook back (MIG-03, D-14): for the shells the user named
+// with --shell, else the ones the bundle recorded, that exist on this machine.
+// Every change is planned first and previewed; it is applied with --yes or after
+// `y` on the terminal, with the old rc files copied into the import's backup
+// session. A dry run only previews. Without a terminal and without --yes
+// nothing is changed and the caller says so.
+func hookStep(o ImportOptions, say func(string, ...any), stderr io.Writer, recorded []string, getenv func(string) string, home string, session *backup.Session) hookOutcome {
+	var out hookOutcome
+	names := recorded
+	if len(o.Shells) > 0 {
+		names = o.Shells
+	}
+	if len(names) == 0 {
+		say("no shell hook recorded in the bundle; add one with: my-workspace hook install <shell>")
+		return out
+	}
+	var plans []rchook.Plan
+	seen := map[dialect.Shell]bool{}
+	for _, n := range names {
+		sh, err := dialect.Parse(n)
+		if err != nil {
+			say("the bundle names a shell this version does not know (%s); its hook was skipped", clean(n))
+			continue
+		}
+		if seen[sh] {
+			continue
+		}
+		seen[sh] = true
+		if !shellInstalled(sh, getenv("PATH")) {
+			say("%s is not installed here; its hook was skipped", sh)
+			continue
+		}
+		p, err := rchook.PlanInstall(sh, o.CorePath, getenv)
+		if err != nil {
+			say("hook: %s", clean(err.Error()))
+			out.failed++
+			continue
+		}
+		plans = append(plans, p)
+	}
+	var changing []rchook.Plan
+	for _, p := range plans {
+		if p.Action.Changes() {
+			changing = append(changing, p)
+		}
+	}
+	if len(changing) == 0 {
+		return out
+	}
+	out.pending = true
+
+	preview := func() {
+		var buf bytes.Buffer
+		for _, p := range changing {
+			rchook.Preview(&buf, p, home)
+		}
+		if o.DryRun {
+			for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+				say("%s", clean(line))
+			}
+			return
+		}
+		fmt.Fprint(stderr, clean(buf.String()))
+	}
+	if o.DryRun {
+		preview()
+		return out
+	}
+	if !o.Yes {
+		if !o.Interactive || o.Confirm == nil {
+			out.noTerminal = true
+			return out
+		}
+		preview()
+		yes, haveTTY := o.Confirm("Install the shell hook in these files? [y/N] ")
+		switch {
+		case !haveTTY:
+			out.noTerminal = true
+			return out
+		case !yes:
+			var shells []string
+			for _, p := range changing {
+				shells = append(shells, string(p.Shell))
+			}
+			say("hook not installed; add it later with: my-workspace hook install %s", strings.Join(shells, " "))
+			return out
+		}
+	} else {
+		preview()
+	}
+	for _, p := range changing {
+		if err := rchook.Apply(p, session); err != nil {
+			say("hook: %s", clean(err.Error()))
+			out.failed++
+			continue
+		}
+		say("hook installed in %s", clean(collapseHome(p.Path, home)))
+	}
+	return out
 }
 
 // collapseHome writes a path under home as ~/..., for output.

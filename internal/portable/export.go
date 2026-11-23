@@ -21,9 +21,11 @@ import (
 	"my-workspace/internal/addon"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/config"
+	"my-workspace/internal/dialect"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
+	"my-workspace/internal/rchook"
 	"my-workspace/internal/secrets"
 	"my-workspace/pkg/protocol"
 )
@@ -239,6 +241,7 @@ func Export(o ExportOptions) (string, error) {
 		},
 		Addons:  manifestAddons,
 		Secrets: collectSecrets(sources),
+		Shells:  hookedShells(o.CorePath, getenv),
 	}
 	if err := writeBundle(out, o.Force, o.Password, m, entries); err != nil {
 		var xe *ExitError
@@ -402,4 +405,18 @@ func writeBundle(out string, force bool, password string, m bundle.Manifest, ent
 		return fmt.Errorf("create %s: %w", out, err)
 	}
 	return nil
+}
+
+// hookedShells are the shells, among bash, zsh and fish and in that order, whose
+// rc file hooks my-workspace, by a managed block or by a hand-written line, so
+// an import can put the hook back (D-14). A shell whose rc file cannot be read
+// or has a broken block is not listed: export never fails on a hook.
+func hookedShells(corePath string, getenv func(string) string) []string {
+	var shells []string
+	for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+		if st, err := rchook.Detect(sh, corePath, getenv); err == nil && st.Installed {
+			shells = append(shells, string(sh))
+		}
+	}
+	return shells
 }

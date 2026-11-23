@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,12 +108,19 @@ func typeFromLsRemote(out, ref string) (string, error) {
 // (D-20). The command is not placed in its own process group, so the terminal's
 // Ctrl-C reaches it directly.
 func Clone(url, ref, dest string) (*exec.Cmd, error) {
+	return startClone(nil, os.Stderr, url, ref, dest)
+}
+
+// startClone is Clone with the writer git's output goes to and, when env is not
+// nil, the environment git runs in.
+func startClone(env []string, out io.Writer, url, ref, dest string) (*exec.Cmd, error) {
 	cmd := exec.Command("git", "-c", "advice.detachedHead=false", "clone",
 		"--single-branch", "--branch="+ref, "--", url, filepath.Base(dest))
 	cmd.Dir = filepath.Dir(dest)
+	cmd.Env = env
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = out
+	cmd.Stderr = out
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("run git: %w", err)
 	}

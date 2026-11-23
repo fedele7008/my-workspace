@@ -3,6 +3,7 @@ package repoaddon
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -29,11 +30,123 @@ func init() {
 // to its final place so the closing rename never crosses a filesystem.
 const cloneTmpPattern = ".mw-clone-*"
 
-var errCloneInterrupted = errors.New("clone interrupted")
-
 // cloneSignals are the signals that interrupt a clone: caught while git runs,
 // and recognised when they are what git died of.
 var cloneSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+
+// interruptedError is what cloneInto returns when SIGINT or SIGTERM ended the
+// clone: nothing was kept.
+type interruptedError struct{ sig os.Signal }
+
+func (e *interruptedError) Error() string { return "clone interrupted" }
+
+// exitCode is the shell convention for a process ended by a signal.
+func (e *interruptedError) exitCode() int {
+	if sig, ok := e.sig.(syscall.Signal); ok {
+		return 128 + int(sig)
+	}
+	return 130
+}
+
+// allowedProtocols limits the transports a bundle-supplied remote may use.
+const allowedProtocols = "file:git:http:https:ssh"
+
+// importGitEnv is the environment of a clone made by import: the add-on's own,
+// with GIT_ALLOW_PROTOCOL forced to allowedProtocols so a hostile remote can
+// never name ext:: or another helper, whatever the caller's value was.
+func importGitEnv() []string {
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_ALLOW_PROTOCOL=") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_ALLOW_PROTOCOL="+allowedProtocols)
+}
+
+// cloneInto makes a single-branch clone of ref from url in a hidden temporary
+// directory inside parent (created 0755 when missing), then hands the finished
+// checkout to commit, which moves it into place. git's output goes to stderr's
+// writer of the caller's choice. SIGINT and SIGTERM, which reach the whole
+// foreground process group, are caught for as long as the clone runs (never
+// ignored: an ignored disposition survives exec and git would inherit it),
+// forwarded to git, and answered with an *interruptedError once git is gone.
+// Any failure or interrupt removes the temporary directory; after a successful
+// commit it is removed too. The temp directory is the only thing this function
+// ever removes.
+func cloneInto(stderr io.Writer, url, ref, parent string, commit func(cloned string) error) error {
+	return cloneWith(nil, stderr, url, ref, parent, commit)
+}
+
+// cloneWith is cloneInto with an explicit git environment (nil: inherited).
+func cloneWith(env []string, stderr io.Writer, url, ref, parent string, commit func(cloned string) error) error {
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, cloneSignals...)
+	defer signal.Stop(sigs)
+	pending := func() os.Signal {
+		select {
+		case s := <-sigs:
+			return s
+		default:
+			return nil
+		}
+	}
+
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, cloneTmpPattern)
+	if err != nil {
+		return err
+	}
+	cloned := filepath.Join(tmp, "repo")
+	gitCmd, err := startClone(env, stderr, url, ref, cloned)
+	var got os.Signal
+	if err == nil {
+		done := make(chan error, 1)
+		go func() { done <- gitCmd.Wait() }()
+		for waiting := true; waiting; {
+			select {
+			case err = <-done:
+				waiting = false
+			case s := <-sigs:
+				// Forward it (a SIGTERM sent to this process alone never reached
+				// git) and keep waiting for git to finish dying.
+				got = s
+				_ = gitCmd.Process.Signal(s)
+			}
+		}
+	}
+	if got == nil {
+		got = pending()
+	}
+	if got == nil {
+		// os/signal delivers asynchronously: the same Ctrl-C can kill git and get
+		// git reaped before this process's own copy is on sigs. git's exit status
+		// says what happened either way.
+		got = killedBy(err)
+	}
+	if got != nil {
+		_ = os.RemoveAll(tmp)
+		return &interruptedError{sig: got}
+	}
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+		return fmt.Errorf("clone failed: %w", err)
+	}
+	// A signal that arrived after git finished abandons the clone here, before
+	// anything is moved into place.
+	if late := pending(); late != nil {
+		_ = os.RemoveAll(tmp)
+		return &interruptedError{sig: late}
+	}
+	if err := commit(cloned); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	_ = os.RemoveAll(tmp)
+	return nil
+}
 
 // killedBy returns the signal a Wait error says git was killed by, when it is
 // one of cloneSignals, and nil otherwise.
@@ -185,108 +298,36 @@ func (a *App) clone(args []string) int {
 	}
 	profile.RefType = refType
 
-	// Ctrl-C reaches the whole foreground process group, so git has already got
-	// its own SIGINT. Catching it here (never ignoring it: an ignored disposition
-	// survives exec and git would inherit it) lets this process wait for git, clean
-	// up and exit 128+signal, instead of dying with the temporary directory still
-	// on disk. The catch stays on until the clone is committed or abandoned.
-	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, cloneSignals...)
-	defer signal.Stop(sigs)
-	pending := func() os.Signal {
-		select {
-		case s := <-sigs:
-			return s
-		default:
-			return nil
-		}
-	}
-
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		a.errf("repo: %v\n", err)
-		return 1
-	}
-	tmp, err := os.MkdirTemp(parent, cloneTmpPattern)
-	if err != nil {
-		a.errf("repo: %v\n", err)
-		return 1
-	}
-	// From here on tmp is this run's own directory; it is the only thing, with
-	// the target after its own rename, that this function ever removes.
-	interrupted := func(s os.Signal) int {
-		_ = os.RemoveAll(tmp)
-		fmt.Fprintln(a.Stderr, "repo: clone interrupted; nothing was kept")
-		if sig, ok := s.(syscall.Signal); ok {
-			return 128 + int(sig)
-		}
-		return 130
-	}
-	gitCmd, err := Clone(url, ref, filepath.Join(tmp, "repo"))
-	var got os.Signal
-	if err == nil {
-		done := make(chan error, 1)
-		go func() { done <- gitCmd.Wait() }()
-		for waiting := true; waiting; {
-			select {
-			case err = <-done:
-				waiting = false
-			case s := <-sigs:
-				// Forward it (a SIGTERM sent to this process alone never reached
-				// git) and keep waiting for git to finish dying.
-				got = s
-				_ = gitCmd.Process.Signal(s)
-			}
-		}
-	}
-	if got == nil {
-		got = pending()
-	}
-	if got == nil {
-		// os/signal delivers asynchronously: the same Ctrl-C can kill git and get
-		// git reaped before this process's own copy is on sigs. git's exit status
-		// says what happened either way.
-		got = killedBy(err)
-	}
-	if got != nil {
-		return interrupted(got)
-	}
-	if err != nil {
-		_ = os.RemoveAll(tmp)
-		a.errf("repo: clone failed: %v\n", err)
-		return 1
-	}
-
+	// The clone is made in a hidden temporary directory and moved into place by
+	// commit, together with the registration, under the repo.yaml lock.
 	renamed := false
-	var late os.Signal
-	_, err = a.Store.Add([]Profile{profile}, AddOptions{InLock: func([]Profile) error {
-		// A signal that arrived after git finished abandons the clone here, before
-		// anything is moved into place.
-		if late = pending(); late != nil {
-			return errCloneInterrupted
-		}
-		if _, err := os.Lstat(final); err == nil {
-			return fmt.Errorf("target %s already exists; nothing was kept", shown)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err := os.Rename(filepath.Join(tmp, "repo"), final); err != nil {
-			return err
-		}
-		renamed = true
-		return nil
-	}})
-	if err != nil {
-		if renamed {
+	err = cloneInto(os.Stderr, url, ref, parent, func(cloned string) error {
+		_, err := a.Store.Add([]Profile{profile}, AddOptions{InLock: func([]Profile) error {
+			if _, err := os.Lstat(final); err == nil {
+				return fmt.Errorf("target %s already exists; nothing was kept", shown)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := os.Rename(cloned, final); err != nil {
+				return err
+			}
+			renamed = true
+			return nil
+		}})
+		if err != nil && renamed {
 			_ = os.RemoveAll(final)
 		}
-		if errors.Is(err, errCloneInterrupted) {
-			return interrupted(late)
-		}
-		_ = os.RemoveAll(tmp)
+		return err
+	})
+	var ie *interruptedError
+	switch {
+	case errors.As(err, &ie):
+		fmt.Fprintln(a.Stderr, "repo: clone interrupted; nothing was kept")
+		return ie.exitCode()
+	case err != nil:
 		a.errf("repo: %v\n", err)
 		return 1
 	}
-	_ = os.Remove(tmp)
 
 	if !*noCd {
 		if err := a.Ctx.Cd(final); err != nil {
