@@ -214,6 +214,8 @@ addons:
 <ul>
 <li><strong>설정:</strong> <code>config.yaml</code>, 그리고 애드온마다 하나씩 있는 <code>NAME.yaml</code>(repo 애드온은 <code>repo.yaml</code>)이에요. 백업할 디렉터리는 바로 여기예요.</li>
 <li><strong>상태:</strong> 작업하면서 바뀌는 것들이에요. 예를 들어 각 repo <a href="glossary.html#profile">프로필(profile)</a>을 마지막으로 쓴 시각(<code>repo/recent.json</code>)이 있어요. 프로필은 저장해 둔 체크아웃 하나예요.</li>
+<li><strong>백업:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>예요. 가져오기가 이미 있는 파일을 바꾸기 전에 예전 파일을 여기에 복사해요. 폴더 이름은 가져오기를 시작한 시각이고(예: <code>20261122T093000Z</code>), 부분마다 폴더가 하나씩 있어요(예: <code>repo/</code>). 자동으로 지워지지 않아요. <a href="install.html#when-something-is-already-there">이미 있는 것이 있을 때</a>를 보세요.</li>
+<li><strong>보류 중인 가져오기 데이터:</strong> <code>&lt;state&gt;/pending/</code>예요. 가져올 때 애드온이 자기 데이터를 받지 못했다면, 암호화된 사본이 <code>my-workspace import --resume</code>이 적용할 때까지 여기서 기다려요. 작은 색인 파일이 무엇이 무엇을 기다리는지 알려 주고, 값은 담지 않아요. <a href="install.html#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a>을 보세요.</li>
 <li><strong>캐시:</strong> 다시 만들 수 있는 파일이에요. 셸마다 마지막으로 잘 동작한 설정(<code>init-last-good-SHELL.json</code>)과 애드온마다 자기소개 정보(<code>manifests/NAME.json</code>)가 있어요. 캐시는 언제 지워도 괜찮아요.</li>
 <li><strong>애드온:</strong> 이름이 <code>my-workspace-NAME</code>인 프로그램이에요. 코어는 <code>PATH</code>보다 이곳을 먼저 찾아봐요.</li>
 </ul>
@@ -256,6 +258,10 @@ addons:
 <td><code>VISUAL</code>, <code>EDITOR</code></td>
 <td><code>repo add --editor</code>와 <code>repo edit --editor</code>가 여는 편집기</td>
 </tr>
+<tr>
+<td><code>MW_BUNDLE_PASSWORD</code></td>
+<td><code>export</code>, <code>import</code>, <code>inspect</code>의 번들 비밀번호로, 직접 입력할 수 없는 스크립트용이에요. 코어는 한 번 읽고 자기 환경에서 지워요. 애드온이나 git에는 절대 넘기지 않아요. <a href="install.html#the-bundle-password">번들 비밀번호</a>를 보세요.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -297,6 +303,30 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <tr>
 <td><code>my-workspace completion SHELL</code></td>
 <td>코어 자체 명령의 탭 자동 완성 출력</td>
+</tr>
+<tr>
+<td><code>my-workspace export [FILE]</code></td>
+<td>설정과 애드온 데이터를 암호화된 <a href="glossary.html#bundle">번들(bundle)</a> 하나에 담기. <a href="install.html#export-your-workspace">워크스페이스 내보내기</a> 참고</td>
+</tr>
+<tr>
+<td><code>my-workspace inspect FILE</code></td>
+<td>번들에 든 내용을 보여 주기. 아무것도 바꾸지 않음. <a href="install.html#look-inside-a-bundle">번들 안 살펴보기</a> 참고</td>
+</tr>
+<tr>
+<td><code>my-workspace import FILE</code></td>
+<td>번들을 이 컴퓨터에 복원하기. <code>--resume</code>을 주면 애드온을 기다리던 데이터를 적용함. <a href="install.html#import-on-the-new-machine">새 컴퓨터에서 가져오기</a> 참고</td>
+</tr>
+<tr>
+<td><code>my-workspace hook install SHELL</code></td>
+<td>바뀌는 내용을 보여 주고 확인을 받은 뒤 <a href="glossary.html#rc-file">rc 파일</a>에 my-workspace 줄을 추가하기. <a href="install.html#add-one-line-to-your-rc-file">rc 파일에 한 줄 추가하기</a> 참고</td>
+</tr>
+<tr>
+<td><code>my-workspace hook remove SHELL</code></td>
+<td>그 줄을 다시 지우기. <a href="install.html#uninstall">제거하기</a> 참고</td>
+</tr>
+<tr>
+<td><code>my-workspace doctor</code></td>
+<td>설정을 점검하고 문제를 어떻게 고칠지 알려 주기. <code>--fix</code>를 주면 코어 자체의 설정을 고침. <a href="troubleshooting.html#check-your-setup">설정 점검하기</a> 참고</td>
 </tr>
 </tbody>
 </table>

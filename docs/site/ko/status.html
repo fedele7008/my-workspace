@@ -50,10 +50,10 @@
 <main id="main">
 <h1>진행 상황</h1>
 <p>지금 쓸 수 있는 것과 앞으로 나올 것을 정리한 페이지예요. 어떤 기능을 믿고 쓰기 전에, 또는 계획된 기능이 나왔는지 궁금할 때 확인하세요.</p>
-<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 코드가 마지막으로 바뀐 커밋 <code>35be8d6</code> 기준이며, 2026-11-22에 확인했어요.</p>
+<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 코드가 마지막으로 바뀐 커밋 <code>8cdafa1</code> 기준이며, 2026-11-22에 확인했어요.</p>
 <p>문서는 영어와 한국어로 볼 수 있어요. 어느 페이지에서든 맨 위의 언어 전환 링크로 언어를 바꿀 수 있어요.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">나온 것</a></h2>
-<p>지금까지 두 phase가 나왔어요. 둘을 합치면 셸 설정과 repo 애드온을 쓸 수 있어요.</p>
+<p>지금까지 세 phase가 나왔어요. 셋을 합치면 셸 설정, repo 애드온, 작업 환경을 옮기고 점검하는 방법을 쓸 수 있어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -74,20 +74,29 @@
 <td>repo <a href="glossary.html#add-on">애드온(add-on)</a>: 체크아웃 클론, 등록, 스캔, 나열, 수정, 삭제. <a href="glossary.html#alias">별칭(alias)</a>, 이름, 프로젝트와 버전, <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>으로 이동하고, 이름이 애매하면 <a href="glossary.html#picker">피커(picker)</a>가 열려요. 다른 애드온은 <code>repo.resolve</code>로 어떤 디렉터리가 어느 <a href="glossary.html#profile">프로필(profile)</a>에 속하는지 물어볼 수 있어요.</td>
 <td>자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
 </tr>
+<tr>
+<td>3. 옮겨 쓸 수 있는 작업 환경과 doctor</td>
+<td>내보내기 한 번, 가져오기 한 번으로 설정 전체를 새 Linux 컴퓨터로 옮기고, 설정에 문제가 없는지 점검해요. 표 아래 목록에 각 부분이 나와 있어요.</td>
+<td>자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
+</tr>
 </tbody>
 </table>
 </div>
+<p>Phase 3에서는 세 부분을 쓸 수 있어요.</p>
+<ul>
+<li><strong>내보내기, 검사, 가져오기:</strong> <code>my-workspace export</code>는 설정과 애드온 데이터를 암호화된 파일 하나에 담아요. 그다음 <code>inspect</code>는 안에 든 내용을 보여 주고, <code>import</code>는 다른 컴퓨터에서 복원하면서 없는 저장소를 클론할 수도 있어요. <a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>를 보세요.</li>
+<li><strong>rc 훅 명령:</strong> <code>my-workspace hook install</code>은 <a href="glossary.html#rc-file">rc 파일</a>에 넣을 줄을 먼저 보여 주고 확인을 받아요. <code>hook remove</code>는 그 줄을 다시 지워요. <a href="install.html#add-one-line-to-your-rc-file">rc 파일에 한 줄 추가하기</a>를 보세요.</li>
+<li><strong>doctor:</strong> <code>my-workspace doctor</code>는 셸 훅, 설정, 애드온, 함수 이름을 점검하고 문제마다 고치는 방법을 알려 줘요. <code>doctor --fix</code>는 확인을 받은 뒤 <a href="glossary.html#core">코어(core)</a> 자체의 설정을 고쳐요. <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>를 보세요.</li>
+</ul>
 <p>가이드 페이지는 나온 기능만 다뤄요. <a href="install.html">설치</a>, <a href="configuration.html">설정</a>, <a href="addon-repo.html">repo 애드온</a>, <a href="troubleshooting.html">문제 해결</a>, <a href="authoring.html">애드온 만들기</a>가 그 페이지예요.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">계획 중, 아직 없음</a></h2>
 <p>아래 phase는 계획만 있고 아직 만들지 않았어요. 그래서 가이드의 어떤 내용도 여기에 기대지 않아요. 나오기 전에 세부 내용이 바뀔 수도 있어요.</p>
 <dl class="rows">
-<div><dt>Phase 3: 옮겨 쓸 수 있는 작업 환경과 doctor</dt><dd>계획 중</dd></div>
 <div><dt>Phase 4: rbt 래퍼와 리뷰 별칭</dt><dd>계획 중</dd></div>
 <div><dt>Phase 5: kube 클러스터 전환과 운영 환경 보호</dt><dd>계획 중</dd></div>
 <div><dt>Phase 6: env 툴체인과 셸 다듬기</dt><dd>계획 중</dd></div>
 </dl>
 <ul>
-<li><strong>Phase 3:</strong> 내보내기 한 번, 가져오기 한 번으로 설정 전체를 새 Linux 컴퓨터로 옮겨요. <code>doctor</code> 명령이 설정에 문제가 없는지 점검해요.</li>
 <li><strong>Phase 4:</strong> ReviewBoard 명령줄 도구인 rbt의 래퍼예요. 저장소마다 알맞은 리뷰 설정을 골라 주고, 짧은 이름으로 리뷰를 업데이트할 수 있어요.</li>
 <li><strong>Phase 5:</strong> Kubernetes 클러스터를 터미널 하나에서만, 또는 모든 터미널에서 전환하고, 지금 클러스터를 프롬프트에서 볼 수 있어요. <code>kubectl</code> 앞에 놓이는 보호 장치는 운영 환경에서 위험한 명령을 실행하기 전에 경고하거나, 확인을 받거나, 막아요. 어떤 클러스터인지 알 수 없으면 운영 환경으로 간주해요.</li>
 <li><strong>Phase 6:</strong> 직접 빌드한 툴체인을 YAML 파일 하나로 <code>PATH</code>에 올려요. 이름을 바꾼 모든 명령의 탭 완성, 셸 시작이 느려지지 않게 지키는 점검도 함께 들어와요.</li>

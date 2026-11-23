@@ -62,6 +62,7 @@
 <li><a href="#profiles">The profile file</a></li>
 <li><a href="#settings">Settings</a></li>
 <li><a href="#renaming-the-functions">Renaming the functions</a></li>
+<li><a href="#moving-and-checking-your-repos">Moving and checking your repos</a></li>
 <li><a href="#command-details">Adding checkouts in detail</a></li>
 <li><a href="#list-details">Scan, edit and rm in detail</a></li>
 <li><a href="#jump-details">Jumping and the picker in detail</a></li>
@@ -371,6 +372,65 @@ profiles:
     enabled: true
     commands: {repo: r, jump: j}</code></pre>
 <p>The new names follow the rules in <a href="configuration.html#function-names">Configuration</a>. Something not working? See <a href="troubleshooting.html">Troubleshooting</a>.</p>
+<h2 id="moving-and-checking-your-repos"><a class="anchor" href="#moving-and-checking-your-repos">Moving and checking your repos</a></h2>
+<p>The repo add-on takes part when you move to a new machine. On the old one, <code>my-workspace export</code> puts your repo list in the <a href="glossary.html#bundle">bundle</a>. On the new one, <code>my-workspace import</code> merges it into the list there. The whole move is in <a href="install.html#move-to-a-new-machine">Move to a new machine</a>. This section covers what is special about repos.</p>
+<p>Here is a dry run on a new machine with no profiles yet. The bundle held three:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --dry-run
+Bundle password:
+<span class="e">import (dry run): config.yaml would be written from the bundle</span>
+<span class="e">import (dry run): repo: 3 added, 0 unchanged, 0 kept, 3 cloned</span>
+<span class="e">import (dry run): repo: tools: added: absolute path kept: /srv/shared/tools</span>
+<span class="e">import (dry run): repo: prod-7.2: cloned: would clone 7.2 from ssh://git@example.com/acme/prod.git</span>
+<span class="e">import (dry run): repo: prod-7.3: cloned: would clone 7.3 from https://alice:***@example.com/acme/prod.git</span>
+<span class="e">import (dry run): repo: tools: cloned: would clone main from ssh://git@example.com/acme/tools.git</span>
+<span class="e">import (dry run): repo: profiles from the bundle's work root were placed under ~/work</span>
+<span class="e">import (dry run): no shell hook recorded in the bundle; add one with: my-workspace hook install &lt;shell&gt;</span></code></pre>
+<figcaption>A dry run writes and clones nothing. The password in the remote is hidden.</figcaption>
+</figure>
+<h3 id="what-travels-with-your-repos"><a class="anchor" href="#what-travels-with-your-repos">What travels with your repos</a></h3>
+<p>The bundle holds your list of profiles, not your code. Your checkouts stay where they are. Three things travel:</p>
+<ul>
+<li>Your profiles from <code>repo.yaml</code>. A profile's <code>parent</code> folder is written so that it works on any machine: <code>{work_root}/prod</code> inside your <a href="glossary.html#work-root">work root</a>, and <code>~/prod</code> inside your home.</li>
+<li>Your recent-jump history, so the <a href="glossary.html#picker">picker</a> keeps its newest-first order.</li>
+<li>The <code>work_root</code> setting itself. It is written as <code>~/...</code> when it is inside your home, so another user name never inherits your home path.</li>
+</ul>
+<p>A work root outside your home stays absolute, and import points it out with <code>points outside your home</code>. Check that the folder exists on the new machine.</p>
+<p>A profile folder outside both your home and your work root also stays absolute. Export warns about it, and import reports <code>absolute path kept</code>, as in the dry run above.</p>
+<p>A password in a remote travels inside the encrypted bundle, and export lists it in its secrets report. Prefer an ssh remote or a git credential helper.</p>
+<h3 id="how-import-merges-and-re-clones"><a class="anchor" href="#how-import-merges-and-re-clones">How import merges and re-clones</a></h3>
+<p>Import follows one rule: your data wins. It adds what is missing and never replaces what you have.</p>
+<ul>
+<li>A profile whose checkout is already registered stays as you have it. When it differs from the bundle's, the report names the fields.</li>
+<li>A new profile is added. When another profile already uses its alias, it is added without the alias.</li>
+<li>A <code>{work_root}/...</code> path lands under your work root on this machine, or under the folder you gave to <code>--work-root</code>. A <code>~/...</code> path lands under this home.</li>
+<li>Your jump history is merged the same way. Entries you already have win.</li>
+</ul>
+<p>After the merge, import offers to clone every profile whose folder is missing, from its remote and branch. In a terminal you see a checklist headed <code>Clone these repositories?</code>, with every repository ticked. Untick the ones you don't want.</p>
+<ul>
+<li><code>--yes</code> clones them all without asking, and <code>--no-clone</code> clones none.</li>
+<li>Without a terminal and without <code>--yes</code>, nothing is cloned. The report says <code>not cloned: no terminal</code>.</li>
+<li>A folder that already exists is kept and never written into. The report says <code>directory exists; kept</code>.</li>
+<li>A repository you skipped, or whose clone failed, is offered again the next time you run import.</li>
+</ul>
+<p>Some profiles cannot be cloned again: one with no remote or no branch, and one that stands for a commit (<code>ref_type: commit</code>). The report says <code>cannot re-clone</code> and why. Clone such a repository with git yourself.</p>
+<h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">What the repo doctor checks</a></h3>
+<p><code>my-workspace doctor</code> asks the repo add-on for its own checks and shows them under the heading <code>repo</code>. It only looks, and it never clones or deletes anything. Each problem has a <code>fix:</code> line. The full report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+repo
+  ! prod-7.3: ~/work/prod-7.3 is missing
+    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or forget it: repo rm prod-7.3)
+  ! prod-7.3: the remote contains a password (https://alice:***@example.com/acme/prod.git)
+    fix: repo edit prod-7.3 --remote &lt;an ssh URL&gt;, or use a git credential helper</code></pre>
+<figcaption>Only the repo section of the report is shown.</figcaption>
+</figure>
+<ul>
+<li>A profile whose directory is missing. The fix is a <code>repo clone</code> command with the right remote, branch and folder, or <code>repo rm</code> to forget the profile. A profile with no remote or branch, or one that stands for a commit, can only be forgotten.</li>
+<li>A remote that holds a password. The report hides the password. The fix is <code>repo edit</code> with an ssh remote, or a git credential helper.</li>
+<li>A file it cannot use. A <code>repo.yaml</code> that cannot be read is one error, and nothing else is checked. An entry it ignores, or an unreadable jump history, is a warning.</li>
+</ul>
+<p>When all is well, the section says <code>2 profiles, all directories present</code>. The fix lines use the default command name <code>repo</code>, because the core does not know the names you chose.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="command-details"><a class="anchor" href="#command-details">Adding checkouts in detail</a></h2>
 <p>These are the exact rules behind <code>repo clone</code> and <code>repo add</code>, for when something surprises you. This is the full usage that <code>repo help</code> prints:</p>

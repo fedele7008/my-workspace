@@ -62,6 +62,7 @@
 <li><a href="#profiles">프로필 파일</a></li>
 <li><a href="#settings">설정 항목</a></li>
 <li><a href="#renaming-the-functions">함수 이름 바꾸기</a></li>
+<li><a href="#moving-and-checking-your-repos">저장소 옮기기와 점검하기</a></li>
 <li><a href="#command-details">체크아웃 추가 자세히 보기</a></li>
 <li><a href="#list-details">scan, edit, rm 자세히 보기</a></li>
 <li><a href="#jump-details">이동과 피커 자세히 보기</a></li>
@@ -371,6 +372,65 @@ profiles:
     enabled: true
     commands: {repo: r, jump: j}</code></pre>
 <p>새 이름도 <a href="configuration.html#function-names">설정</a> 페이지의 규칙을 따라야 해요. 잘 안 되는 게 있다면 <a href="troubleshooting.html">문제 해결</a>을 보세요.</p>
+<h2 id="moving-and-checking-your-repos"><a class="anchor" href="#moving-and-checking-your-repos">저장소 옮기기와 점검하기</a></h2>
+<p>새 컴퓨터로 옮겨 갈 때 repo 애드온도 함께 움직여요. 예전 컴퓨터에서 <code>my-workspace export</code>는 저장소 목록을 <a href="glossary.html#bundle">번들(bundle)</a>에 담아요. 새 컴퓨터에서 <code>my-workspace import</code>는 그 목록을 거기 있는 목록에 합쳐요. 옮기는 전체 과정은 <a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>에 있어요. 이 절은 저장소에만 해당하는 내용을 다뤄요.</p>
+<p>아직 프로필이 없는 새 컴퓨터에서 해 본 시험 실행이에요. 번들에는 프로필이 세 개 들어 있었어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --dry-run
+Bundle password:
+<span class="e">import (dry run): config.yaml would be written from the bundle</span>
+<span class="e">import (dry run): repo: 3 added, 0 unchanged, 0 kept, 3 cloned</span>
+<span class="e">import (dry run): repo: tools: added: absolute path kept: /srv/shared/tools</span>
+<span class="e">import (dry run): repo: prod-7.2: cloned: would clone 7.2 from ssh://git@example.com/acme/prod.git</span>
+<span class="e">import (dry run): repo: prod-7.3: cloned: would clone 7.3 from https://alice:***@example.com/acme/prod.git</span>
+<span class="e">import (dry run): repo: tools: cloned: would clone main from ssh://git@example.com/acme/tools.git</span>
+<span class="e">import (dry run): repo: profiles from the bundle's work root were placed under ~/work</span>
+<span class="e">import (dry run): no shell hook recorded in the bundle; add one with: my-workspace hook install &lt;shell&gt;</span></code></pre>
+<figcaption>시험 실행은 아무것도 쓰거나 클론하지 않아요. 원격에 든 비밀번호는 가려서 보여 줘요.</figcaption>
+</figure>
+<h3 id="what-travels-with-your-repos"><a class="anchor" href="#what-travels-with-your-repos">저장소와 함께 옮겨지는 것</a></h3>
+<p>번들에는 프로필 목록이 들어 있고, 코드는 들어 있지 않아요. 체크아웃은 있던 자리에 그대로 있어요. 세 가지가 옮겨져요.</p>
+<ul>
+<li><code>repo.yaml</code>의 프로필. 프로필의 <code>parent</code> 폴더는 어느 컴퓨터에서나 통하는 형태로 적혀요. <a href="glossary.html#work-root">작업 루트</a> 안이면 <code>{work_root}/prod</code>, 홈 안이면 <code>~/prod</code>예요.</li>
+<li>최근 이동 기록. 그래서 <a href="glossary.html#picker">피커(picker)</a>가 최근 순서를 그대로 유지해요.</li>
+<li><code>work_root</code> 설정 자체. 홈 안에 있으면 <code>~/...</code> 꼴로 적혀서, 사용자 이름이 다른 컴퓨터가 내 홈 경로를 물려받지 않아요.</li>
+</ul>
+<p>홈 밖에 있는 작업 루트는 절대 경로 그대로 남고, 가져오기가 <code>points outside your home</code>이라고 짚어 줘요. 새 컴퓨터에 그 폴더가 있는지 확인하세요.</p>
+<p>홈과 작업 루트 모두의 밖에 있는 프로필 폴더도 절대 경로로 남아요. 내보내기가 경고하고, 가져오기는 위 시험 실행처럼 <code>absolute path kept</code>라고 알려 줘요.</p>
+<p>원격에 들어 있는 비밀번호는 암호화된 번들 안에서 옮겨지고, 내보내기가 비밀 보고서에 적어 줘요. ssh 원격이나 git 자격 증명 도우미를 쓰는 편이 좋아요.</p>
+<h3 id="how-import-merges-and-re-clones"><a class="anchor" href="#how-import-merges-and-re-clones">가져오기가 합치고 다시 클론하는 방식</a></h3>
+<p>가져오기는 규칙이 하나예요. 내 데이터가 이겨요. 없는 것만 더하고, 이미 있는 것은 바꾸지 않아요.</p>
+<ul>
+<li>체크아웃이 이미 등록된 프로필은 내가 가진 그대로 남아요. 번들의 것과 다르면 보고서가 다른 필드 이름을 알려 줘요.</li>
+<li>새 프로필은 추가돼요. 별칭을 이미 다른 프로필이 쓰고 있으면 별칭 없이 추가돼요.</li>
+<li><code>{work_root}/...</code> 경로는 이 컴퓨터의 작업 루트 아래, 또는 <code>--work-root</code>에 준 폴더 아래로 들어가요. <code>~/...</code> 경로는 이 컴퓨터의 홈 아래로 들어가요.</li>
+<li>이동 기록도 같은 방식으로 합쳐요. 이미 있는 항목이 이겨요.</li>
+</ul>
+<p>합친 뒤에는 폴더가 없는 프로필을 모두, 프로필의 원격과 브랜치로 다시 클론할지 물어봐요. 터미널에서는 <code>Clone these repositories?</code>라는 제목의 체크 목록이 나오고, 저장소가 모두 선택된 상태로 시작해요. 원하지 않는 것은 선택을 풀면 돼요.</p>
+<ul>
+<li><code>--yes</code>는 묻지 않고 모두 클론하고, <code>--no-clone</code>은 아무것도 클론하지 않아요.</li>
+<li>터미널이 없고 <code>--yes</code>도 없으면 아무것도 클론하지 않아요. 보고서에 <code>not cloned: no terminal</code>이라고 나와요.</li>
+<li>이미 있는 폴더는 그대로 두고, 그 안에는 쓰지 않아요. 보고서에 <code>directory exists; kept</code>라고 나와요.</li>
+<li>건너뛰었거나 클론에 실패한 저장소는 다음에 가져오기를 실행할 때 다시 물어봐요.</li>
+</ul>
+<p>다시 클론할 수 없는 프로필도 있어요. 원격이나 브랜치가 없는 프로필, 그리고 커밋을 가리키는 프로필(<code>ref_type: commit</code>)이에요. 보고서에 <code>cannot re-clone</code>과 이유가 나와요. 그런 저장소는 직접 git으로 클론하세요.</p>
+<h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">repo 점검이 확인하는 것</a></h3>
+<p><code>my-workspace doctor</code>는 repo 애드온에 자체 점검을 요청해서, 제목 <code>repo</code> 아래에 보여 줘요. 살펴보기만 하고, 클론하거나 지우는 일은 절대 없어요. 문제마다 <code>fix:</code> 줄이 붙어요. 전체 보고서는 <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>에서 설명해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+repo
+  ! prod-7.3: ~/work/prod-7.3 is missing
+    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or forget it: repo rm prod-7.3)
+  ! prod-7.3: the remote contains a password (https://alice:***@example.com/acme/prod.git)
+    fix: repo edit prod-7.3 --remote &lt;an ssh URL&gt;, or use a git credential helper</code></pre>
+<figcaption>보고서 중 repo 부분만 보여 줘요.</figcaption>
+</figure>
+<ul>
+<li>디렉터리가 없는 프로필. 해결 방법은 알맞은 원격, 브랜치, 폴더를 담은 <code>repo clone</code> 명령이거나, 프로필을 잊는 <code>repo rm</code>이에요. 원격이나 브랜치가 없는 프로필, 커밋을 가리키는 프로필은 잊는 수밖에 없어요.</li>
+<li>비밀번호가 든 원격. 보고서는 비밀번호를 가려서 보여 줘요. 해결 방법은 ssh 원격과 함께 쓰는 <code>repo edit</code>이거나, git 자격 증명 도우미예요.</li>
+<li>쓸 수 없는 파일. 읽을 수 없는 <code>repo.yaml</code>은 오류 하나이고, 다른 것은 더 확인하지 않아요. 무시한 항목이나 읽을 수 없는 이동 기록은 경고예요.</li>
+</ul>
+<p>문제가 없으면 이 절에 <code>2 profiles, all directories present</code>라고 나와요. 해결 방법 줄은 기본 명령 이름 <code>repo</code>를 써요. 코어는 내가 고른 이름을 모르기 때문이에요.</p>
 <p class="deep-note">여기부터는 자세한 참고 내용이에요. 평소에 쓸 때는 몰라도 괜찮아요.</p>
 <h2 id="command-details"><a class="anchor" href="#command-details">체크아웃 추가 자세히 보기</a></h2>
 <p>예상과 다르게 동작할 때 참고할 수 있도록 <code>repo clone</code>과 <code>repo add</code>의 정확한 규칙을 모았어요. 아래는 <code>repo help</code>가 출력하는 전체 사용법이에요.</p>

@@ -214,6 +214,8 @@ addons:
 <ul>
 <li><strong>Config:</strong> <code>config.yaml</code>, plus one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). This is the directory to back up.</li>
 <li><strong>State:</strong> things that change as you work, such as when each repo <a href="glossary.html#profile">profile</a> was last used (<code>repo/recent.json</code>). A profile is one saved checkout.</li>
+<li><strong>Backups:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>. Before an import changes a file you already have, it copies the old file here. The folder is named for the time the import started, for example <code>20261122T093000Z</code>, and holds one folder per part, such as <code>repo/</code>. Nothing deletes it for you. See <a href="install.html#when-something-is-already-there">When something is already there</a>.</li>
+<li><strong>Pending import data:</strong> <code>&lt;state&gt;/pending/</code>. When an add-on could not take its data at import time, an encrypted copy waits here until <code>my-workspace import --resume</code> applies it. A small index file says what waits for what, and holds no values. See <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a>.</li>
 <li><strong>Cache:</strong> files my-workspace can make again: the last working setup for each shell (<code>init-last-good-SHELL.json</code>) and each add-on's self-description (<code>manifests/NAME.json</code>). Deleting the cache is always safe.</li>
 <li><strong>Add-ons:</strong> programs named <code>my-workspace-NAME</code>. The core looks here before it searches your <code>PATH</code>.</li>
 </ul>
@@ -256,6 +258,10 @@ addons:
 <td><code>VISUAL</code>, <code>EDITOR</code></td>
 <td>The editor that <code>repo add --editor</code> and <code>repo edit --editor</code> open.</td>
 </tr>
+<tr>
+<td><code>MW_BUNDLE_PASSWORD</code></td>
+<td>The bundle password for <code>export</code>, <code>import</code> and <code>inspect</code>, for scripts that cannot type it. The core reads it once and removes it from its own environment. It is never passed to an add-on or to git. See <a href="install.html#the-bundle-password">The bundle password</a>.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -297,6 +303,30 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <tr>
 <td><code>my-workspace completion SHELL</code></td>
 <td>Prints tab completion for the core's own commands.</td>
+</tr>
+<tr>
+<td><code>my-workspace export [FILE]</code></td>
+<td>Writes your settings and add-on data into one encrypted <a href="glossary.html#bundle">bundle</a>. See <a href="install.html#export-your-workspace">Export your workspace</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace inspect FILE</code></td>
+<td>Shows what a bundle holds, and changes nothing. See <a href="install.html#look-inside-a-bundle">Look inside a bundle</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace import FILE</code></td>
+<td>Restores a bundle on this machine. With <code>--resume</code>, it applies data that was waiting for an add-on. See <a href="install.html#import-on-the-new-machine">Import on the new machine</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace hook install SHELL</code></td>
+<td>Adds the my-workspace lines to your <a href="glossary.html#rc-file">rc file</a>, after it shows the change and asks. See <a href="install.html#add-one-line-to-your-rc-file">Add one line to your rc file</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace hook remove SHELL</code></td>
+<td>Takes those lines out again. See <a href="install.html#uninstall">Uninstall</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace doctor</code></td>
+<td>Checks your setup and says how to fix what is wrong. With <code>--fix</code>, it repairs the core's own setup. See <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</td>
 </tr>
 </tbody>
 </table>

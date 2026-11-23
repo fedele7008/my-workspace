@@ -50,10 +50,10 @@
 <main id="main">
 <h1>Status</h1>
 <p>This page tells you what works today and what is still to come. Read it before you rely on a feature, or when you wonder whether a planned one has arrived.</p>
-<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>35be8d6</code>, the last commit that changed the code, checked on 2026-11-22.</p>
+<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>8cdafa1</code>, the last commit that changed the code, checked on 2026-11-22.</p>
 <p>The documentation exists in English and in Korean. Use the language switch at the top of any page to change language.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
-<p>Two phases have shipped. Together they give you the shell setup and the repo add-on.</p>
+<p>Three phases have shipped. Together they give you the shell setup, the repo add-on, and a way to move and check your workspace.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -74,20 +74,29 @@
 <td>The repo <a href="glossary.html#add-on">add-on</a>: clone, register, scan, list, edit and remove checkouts. Jump by <a href="glossary.html#alias">alias</a>, name, project and version, or by <a href="glossary.html#fuzzy-match">fuzzy match</a>, with the <a href="glossary.html#picker">picker</a> when a name is ambiguous. Other add-ons can ask it which <a href="glossary.html#profile">profile</a> holds a directory, through <code>repo.resolve</code>.</td>
 <td>Built and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
 </tr>
+<tr>
+<td>3. Portable workspace and doctor</td>
+<td>Move your whole setup to a new Linux machine with one export and one import, and check that it is healthy. The list below the table names each part.</td>
+<td>Built and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
+</tr>
 </tbody>
 </table>
 </div>
+<p>Phase 3 gives you these three parts:</p>
+<ul>
+<li><strong>Export, inspect and import:</strong> Run <code>my-workspace export</code> to write your settings and add-on data into one encrypted file. Then <code>inspect</code> shows what is inside, and <code>import</code> restores it on another machine and can clone missing repos. See <a href="install.html#move-to-a-new-machine">Move to a new machine</a>.</li>
+<li><strong>The rc hook command:</strong> <code>my-workspace hook install</code> shows the line it will add to your <a href="glossary.html#rc-file">rc file</a> and asks first. <code>hook remove</code> takes it out again. See <a href="install.html#add-one-line-to-your-rc-file">Add one line to your rc file</a>.</li>
+<li><strong>Doctor:</strong> <code>my-workspace doctor</code> checks the shell hook, the config, the add-ons and the function names. It says how to fix each problem. <code>doctor --fix</code> repairs the <a href="glossary.html#core">core</a>'s own setup after asking. See <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</li>
+</ul>
 <p>The guide pages cover exactly what has shipped: <a href="install.html">Install</a>, <a href="configuration.html">Configuration</a>, the <a href="addon-repo.html">repo add-on</a>, <a href="troubleshooting.html">Troubleshooting</a> and <a href="authoring.html">Add-on authoring</a>.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">Planned, not available</a></h2>
 <p>These phases are planned but not built yet, so nothing in the guide depends on them. The details may still change before they ship.</p>
 <dl class="rows">
-<div><dt>Phase 3: portable workspace and doctor</dt><dd>planned</dd></div>
 <div><dt>Phase 4: rbt wrapper and review aliases</dt><dd>planned</dd></div>
 <div><dt>Phase 5: kube cluster switching and production guard</dt><dd>planned</dd></div>
 <div><dt>Phase 6: env toolchain and shell polish</dt><dd>planned</dd></div>
 </dl>
 <ul>
-<li><strong>Phase 3:</strong> move your whole setup to a fresh Linux machine with one export and one import. A <code>doctor</code> command checks that your setup is healthy.</li>
 <li><strong>Phase 4:</strong> a wrapper for rbt, the ReviewBoard command-line tool. It picks the right review settings for each repo, and you update a review by a short name.</li>
 <li><strong>Phase 5:</strong> switch Kubernetes clusters in one terminal or in all of them, and see the current cluster in your prompt. A guard in front of <code>kubectl</code> warns, asks or blocks before risky commands on production, and treats a cluster it can't identify as production.</li>
 <li><strong>Phase 6:</strong> put hand-built toolchains on your <code>PATH</code> from one YAML file. This phase also adds tab completion for every renamed command and a check that keeps shell start fast.</li>
