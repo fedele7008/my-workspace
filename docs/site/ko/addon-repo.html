@@ -89,7 +89,7 @@ addons:
 </figure>
 <p>클론은 어디에 만들었는지 알려 줘요. 이동은 맞는 체크아웃이 딱 하나라서 아무것도 출력하지 않아요. 가장 자주 쓰는 명령은 이래요.</p>
 <ul>
-<li><code>repo clone URL REF</code>: 새 체크아웃을 받고 그 안으로 이동</li>
+<li><code>repo clone URL [REF]</code>: 새 체크아웃을 받고 그 안으로 이동. <code>REF</code>를 빼면 목록에서 골라요</li>
 <li><code>repo add</code>: 이미 있는 클론 등록</li>
 <li><code>repo ls</code>: 프로필 목록 보기</li>
 <li><code>rj NAME</code>: 어디서든 프로필로 이동</li>
@@ -98,15 +98,22 @@ addons:
 <h2 id="commands"><a class="anchor" href="#commands">체크아웃 추가하기</a></h2>
 <p>체크아웃으로 이동하려면 먼저 프로필이 있어야 해요. 체크아웃이 이미 디스크에 있는지에 따라 프로필을 만드는 방법이 세 가지 있어요. <code>repo help</code>를 실행하면 모든 명령의 요약을 볼 수 있어요.</p>
 <h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone: 아직 없는 체크아웃</a></h3>
-<p>저장소가 아직 디스크에 없을 때 <code>repo clone</code>을 쓰세요. 브랜치나 태그 하나만 클론하고, 프로필을 저장한 다음, 셸을 새 체크아웃 안으로 옮겨 줘요.</p>
+<p>저장소가 아직 디스크에 없을 때 <code>repo clone</code>을 쓰세요. 저장소를 클론하고, 고른 브랜치나 태그를 체크아웃하고, 프로필을 저장한 다음, 셸을 새 체크아웃 안으로 옮겨 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
 <span class="p">$ </span>pwd
 /home/you/work/prod-7.2</code></pre>
 </figure>
-<p>프로젝트 이름은 URL에서, 버전은 ref에서 알아내요. 체크아웃은 따로 바꾸지 않았다면 <code>~/work</code>인 <a href="glossary.html#work-root">작업 루트(work_root)</a> 아래, 프로젝트와 버전을 딴 폴더에 만들어져요. 쓸 수 있는 옵션은 이래요.</p>
+<p>ref는 생략할 수 있어요. 생략하면 터미널에서는 <a href="glossary.html#picker">피커(picker)</a>가 열려서 리모트의 브랜치와 태그를 보여 줘요. 기본 브랜치가 맨 위, 그다음이 다른 브랜치, 마지막이 태그예요. Enter를 누르면 기본 브랜치를 받아요.</p>
+<p>스크립트처럼 터미널이 없으면 고를 수가 없어서 기본 브랜치를 클론하고, 그 사실을 알려 줘요.</p>
+<pre><code>repo: note: no ref given and no terminal; cloning the default branch main</code></pre>
+<p>ref는 두 번째 인자(<code>repo clone URL 7.2</code>)나 <code>--ref</code>(<code>repo clone URL --ref 7.2</code>)로 줄 수 있어요. 두 방법을 함께 쓰면 사용법 오류예요. <code>repo clone: give the ref once: as an argument or with --ref</code>라고 알려 줘요.</p>
+<p>클론은 기본적으로 모든 브랜치를 받아요. 그래서 나중에 git으로 다른 브랜치로 바꿀 수 있어요. 고른 ref만 받는 작은 클론을 원하면 <code>--single-branch</code>를 붙이거나, <a href="#settings">설정 항목</a>에 <code>single_branch: true</code>를 써서 기본값으로 만드세요. 한 번만 설정을 덮어쓰려면 <code>--single-branch=false</code>를 쓰세요.</p>
+<p>프로젝트 이름은 URL에서, 버전은 ref에서 알아내요. 체크아웃은 따로 바꾸지 않았다면 <code>~/work</code>인 <a href="glossary.html#work-root">작업 루트(work_root)</a> 아래, 프로젝트와 버전을 딴 폴더에 만들어져요. 그 이름의 폴더가 이미 있으면 클론이 다른 이름을 고르고 그 사실을 알려 줘요. 이미 가진 리모트와 ref를 한 벌 더 받으려면 <code>--alias</code>를 주세요. 둘 다 <a href="#command-details">체크아웃 추가 자세히 보기</a>에서 설명해요. 쓸 수 있는 옵션은 이래요.</p>
 <ul>
+<li><code>--ref REF</code>: ref 인자와 같은 뜻</li>
+<li><code>--single-branch</code>: 그 브랜치나 태그만 받기</li>
 <li><code>--alias A</code>: 프로필에 직접 정한 짧은 이름 붙이기</li>
 <li><code>--project P</code>, <code>--version V</code>: 알아낸 이름 대신 쓸 값</li>
 <li><code>--dir NAME</code>, <code>--parent DIR</code>: 폴더 이름과 만들 위치</li>
@@ -114,7 +121,7 @@ addons:
 </ul>
 <p>클론 도중에 Ctrl-C를 눌러도 아무것도 남지 않아요. 디렉터리도 프로필도 생기지 않아요. 예외적인 경우는 <a href="#command-details">체크아웃 추가 자세히 보기</a>에 정리했어요.</p>
 <h3 id="repo-add"><a class="anchor" href="#repo-add">repo add: 이미 있는 클론</a></h3>
-<p>평범한 git으로 받아 둔 것처럼 이미 디스크에 있는 체크아웃에는 <code>repo add</code>를 쓰세요. 프로젝트, 리모트, 브랜치는 git에서 읽어 와요.</p>
+<p>평범한 git으로 받아 둔 것처럼 이미 디스크에 있는 체크아웃에는 <code>repo add</code>를 쓰세요. 프로젝트, 리모트(있다면), 브랜치는 git에서 읽어 와요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo add --path ~/src/tools
 <span class="e">registered tools (~/src/tools)</span></code></pre>
@@ -126,6 +133,9 @@ addons:
 <li><code>--remote URL</code>, <code>--ref REF</code>, <code>--ref-type branch|tag|commit</code>: git이 알려 준 값 대신 쓸 값</li>
 <li><code>--editor</code>: 새 항목을 편집기에서 YAML로 열기</li>
 </ul>
+<p>리모트가 없는 체크아웃도 등록할 수 있어요. 리모트는 선택이라서, 프로젝트와 ref만 알아낼 수 있으면 돼요. 이럴 때는 이렇게 알려 줘요.</p>
+<pre><code>repo: note: tools has no remote; it cannot be re-cloned after a move</code></pre>
+<p>이런 프로필로도 다른 프로필처럼 이동할 수 있어요. 다만 다시 클론할 수는 없어서, 새 컴퓨터로 옮긴 뒤에는 그 폴더를 직접 복사하세요.</p>
 <h3 id="repo-scan"><a class="anchor" href="#repo-scan">repo scan: 여러 클론을 한 번에</a></h3>
 <p>클론이 가득한 폴더가 이미 있다면 <code>repo scan</code>을 쓰세요. 작업 루트나 지정한 디렉터리를 뒤져서 찾은 클론을 모두 보여 줘요.</p>
 <figure class="term" data-ui>
@@ -315,7 +325,7 @@ profiles:
 </tr>
 <tr>
 <td><code>remote</code></td>
-<td>입력한 그대로의 리모트 URL</td>
+<td>입력한 그대로의 리모트 URL. 선택 사항이라서, 리모트가 없는 체크아웃에는 없어요</td>
 </tr>
 <tr>
 <td><code>ref</code></td>
@@ -413,7 +423,8 @@ Bundle password:
 <li>이미 있는 폴더는 그대로 두고, 그 안에는 쓰지 않아요. 보고서에 <code>directory exists; kept</code>라고 나와요.</li>
 <li>건너뛰었거나 클론에 실패한 저장소는 다음에 가져오기를 실행할 때 다시 물어봐요.</li>
 </ul>
-<p>다시 클론할 수 없는 프로필도 있어요. 원격이나 브랜치가 없는 프로필, 그리고 커밋을 가리키는 프로필(<code>ref_type: commit</code>)이에요. 보고서에 <code>cannot re-clone</code>과 이유가 나와요. 그런 저장소는 직접 git으로 클론하세요.</p>
+<p>다시 클론할 수 없는 프로필도 있어요. 원격이 없는 프로필은 <code>no remote — copy the folder yourself</code>라고 알려 주고 건너뛰어요. 그 폴더를 새 컴퓨터로 직접 복사하세요. 브랜치가 없는 프로필과 커밋을 가리키는 프로필(<code>ref_type: commit</code>)은 <code>cannot re-clone</code>과 이유가 나와요. 그런 저장소는 직접 git으로 클론하세요.</p>
+<p>다시 클론할 때는 가져오는 컴퓨터의 <code>single_branch</code> 설정을 따라요. 켜져 있으면 브랜치 하나만, 아니면 모든 브랜치를 받아요.</p>
 <h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">repo 점검이 확인하는 것</a></h3>
 <p><code>my-workspace doctor</code>는 repo 애드온에 자체 점검을 요청해서, 제목 <code>repo</code> 아래에 보여 줘요. 살펴보기만 하고, 클론하거나 지우는 일은 절대 없어요. 문제마다 <code>fix:</code> 줄이 붙어요. 전체 보고서는 <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>에서 설명해요.</p>
 <figure class="term" data-ui>
@@ -439,8 +450,8 @@ repo
 usage:
   repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]
                           register an existing clone
-  repo clone &lt;url&gt; &lt;ref&gt; [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]
-                          make a single-branch clone, register it and cd into it
+  repo clone &lt;url&gt; [&lt;ref&gt;] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]
+                          clone (all branches; --single-branch for one), register it and cd into it
   repo edit &lt;target&gt; [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]
                           change fields of a profile (an empty --alias or --version removes it)
   repo ls             list every profile (recently used first), with its remote; ✗ marks a missing directory
@@ -453,9 +464,20 @@ usage:
 </figure>
 <h3 id="clone-details"><a class="anchor" href="#clone-details">repo clone</a></h3>
 <ul>
-<li>대상 폴더가 이미 있거나 별칭이 이미 쓰이고 있으면 네트워크에 닿기 전에 거부해요. URL이나 ref가 <code>-</code>로 시작하거나 제어 문자를 담고 있어도 거부해요.</li>
-<li>ref가 브랜치인지 태그인지 git에 물어보고, 둘 다 있으면 브랜치를 골라요. 커밋 해시는 이 방식으로 클론할 수 없어요.</li>
-<li>버전은 ref에서 <code>version_regex</code>에 처음 맞는 부분이에요. 폴더 이름은 <code>--dir</code>이나 <code>dir_template</code>로 정해요.</li>
+<li>URL이나 ref가 <code>-</code>로 시작하거나 제어 문자를 담고 있으면 거부하고, 별칭이 이미 쓰이고 있어도 거부해요. 대상 폴더는 클론하기 전에 확인해요.</li>
+<li>ref를 주면 그것이 브랜치인지 태그인지 git에 물어보고, 둘 다 있으면 브랜치를 골라요. 커밋 해시는 이 방식으로 클론할 수 없어요.</li>
+<li>ref를 주지 않으면 터미널에서는 피커가 열려요(기본 브랜치, 브랜치, 태그 순). 터미널이 없으면 <a href="#repo-clone">repo clone</a>에 나온 안내와 함께 기본 브랜치를 클론해요. 브랜치도 태그도 없는 리모트와 기본 브랜치가 없는 리모트는 거부해요.</li>
+<li>버전은 ref에서 <code>version_regex</code>에 처음 맞는 부분이에요.</li>
+</ul>
+<p>폴더 이름은 <code>--dir</code>이나 <code>dir_template</code>(기본값은 <code>{project}-{version}</code>)로 정해요. 그 폴더가 이미 있으면 클론은 다음으로 <code>{project}-{ref}</code>를 시도해요. 이때 ref 안에서 특수 문자가 이어진 부분은 <code>-</code> 하나가 되어서, <code>release/7.2</code>는 <code>release-7.2</code>가 돼요. 이런 일이 생기면 알려 줘요.</p>
+<pre><code>repo: note: ~/work/prod-7.2 already exists; cloning into ~/work/prod-release-7.2 instead</code></pre>
+<p>두 폴더가 모두 있으면 아무것도 클론하지 않아요.</p>
+<pre><code>repo: target ~/work/prod-7.2 already exists, and so does ~/work/prod-release-7.2; nothing was cloned</code></pre>
+<p><code>--dir</code>로 준 이름은 후보가 그것 하나뿐이에요. 다른 이름으로 바꿔 시도하지 않으니, 이미 있는 폴더면 거부해요.</p>
+<p>같은 리모트와 ref는 한 번만 등록할 수 있어요. 다시 클론하면 두 번째 복사본이 되고, 두 번째 복사본에는 자기만의 별칭이 필요해요. 끝의 <code>.git</code>이나 <code>/</code>, 그리고 비밀번호를 무시하고 주소가 같으면 같은 리모트로 봐요. 터미널에서는 <code>prod-7.2-2</code>처럼 비어 있는 이름을 미리 채운 채로 별칭을 물어봐서, Enter만 눌러도 돼요. Esc를 누르면 취소하고 아무것도 클론하지 않아요. 터미널이 없으면 종료 코드 2로 거부해요.</p>
+<pre><code>repo clone: ssh://git@example.com/acme/prod.git 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code></pre>
+<p>두 번째 복사본은 <code>{project}-{alias}</code> 폴더에 들어가요. <code>--alias scratch</code>라면 <code>prod-scratch</code>예요. 별칭이 이미 프로젝트 이름으로 시작하면(예: <code>prod-scratch</code>) 별칭을 그대로 폴더 이름으로 써요.</p>
+<ul>
 <li>클론은 대상 옆의 숨김 디렉터리 <code>.mw-clone-*</code>에서 먼저 만든 다음, 프로필 등록과 함께 제자리로 옮겨요. 그래서 실패한 클론은 아무것도 남기지 않아요.</li>
 <li>Ctrl-C로 멈추면 디렉터리도 프로필도 남지 않고, 명령은 128에 시그널 번호를 더한 값으로 끝나요. 강제로 종료된 클론은 뒷정리를 못 해서 숨김 디렉터리 <code>.mw-clone-*</code>가 남을 수 있는데, 지워도 괜찮아요. 언제 그런 일이 생기는지는 <a href="troubleshooting.html#a-command-does-not-stop-at-once-on-ctrl-c">문제 해결</a>에서 설명해요.</li>
 <li>URL 자리에 상대 경로인 로컬 경로를 주면 먼저 절대 경로로 바꿔요.</li>
@@ -464,8 +486,8 @@ usage:
 <h3 id="add-details"><a class="anchor" href="#add-details">repo add</a></h3>
 <ul>
 <li>옵션을 하나라도 주면, 빠진 항목은 모두 git으로 체크아웃에서 읽어 와요. 지금 디렉터리에는 <code>.git</code>이 있어야 해요.</li>
-<li>프로젝트, 리모트, ref는 결국 알아낼 수 있어야 해요. 그렇지 않으면 <code>repo add: missing required flag(s): --project, --remote, --ref</code>를 출력하고 멈춰요. ref 종류의 기본값은 <code>branch</code>예요.</li>
-<li>옵션도 터미널도 없으면 종료 코드 2로 끝나고, <code>--path</code>, <code>--project</code>, <code>--remote</code>, <code>--ref</code>를 쓰라고 알려 줘요.</li>
+<li>프로젝트와 ref는 결국 알아낼 수 있어야 해요. 그렇지 않으면 <code>repo add: missing required flag(s): --project, --ref</code>를 출력하고 멈춰요. 리모트는 선택이고, ref 종류의 기본값은 <code>branch</code>예요.</li>
+<li>옵션도 터미널도 없으면 종료 코드 2로 끝나고, <code>--path</code>, <code>--project</code>, <code>--ref</code>를 쓰라고 알려 줘요.</li>
 </ul>
 <h3 id="forms-and-the-editor"><a class="anchor" href="#forms-and-the-editor">폼과 편집기</a></h3>
 <p>폼이나 체크 목록에서 Esc나 Ctrl-C를 누르면 아무것도 저장하지 않고 종료 코드 130으로 끝나요. Ctrl-Z는 무시해요. <code>TERM=dumb</code>일 때 쓰는 한 줄씩 묻는 폼에서는 터미널에 <code>^Z</code>가 보일 수 있지만, 답에는 들어가지 않아요.</p>

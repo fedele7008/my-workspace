@@ -89,7 +89,7 @@ addons:
 </figure>
 <p>The clone reports where it went. The jump prints nothing, because exactly one checkout matched. The commands you will use most:</p>
 <ul>
-<li><code>repo clone URL REF</code> gets a new checkout and moves you into it.</li>
+<li><code>repo clone URL [REF]</code> gets a new checkout and moves you into it. Leave out <code>REF</code> to pick one from a list.</li>
 <li><code>repo add</code> registers a clone you already have.</li>
 <li><code>repo ls</code> lists your profiles.</li>
 <li><code>rj NAME</code> jumps to a profile from anywhere.</li>
@@ -98,15 +98,22 @@ addons:
 <h2 id="commands"><a class="anchor" href="#commands">Adding checkouts</a></h2>
 <p>A checkout needs a profile before you can jump to it. There are three ways to make one, depending on whether the checkout is on your disk yet. <code>repo help</code> prints a summary of every command.</p>
 <h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone: a checkout you don't have yet</a></h3>
-<p>Use <code>repo clone</code> when the repository is not on your disk. It clones one branch or tag, saves a profile and moves your shell into the new checkout.</p>
+<p>Use <code>repo clone</code> when the repository is not on your disk. It clones the repository, checks out the branch or tag you choose, saves a profile and moves your shell into the new checkout.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
 <span class="e">cloned 7.2 (branch) into ~/work/prod-7.2; registered as prod-7.2</span>
 <span class="p">$ </span>pwd
 /home/you/work/prod-7.2</code></pre>
 </figure>
-<p>The project name comes from the URL and the version from the ref. The checkout lands in your <a href="glossary.html#work-root">work root</a>, <code>~/work</code> unless you change it, in a folder named after project and version. Options:</p>
+<p>The ref is optional. Leave it out and, in a terminal, the <a href="glossary.html#picker">picker</a> opens with the remote's branches and tags: the default branch first, then the other branches, then the tags. Enter takes the default branch.</p>
+<p>Without a terminal, for example in a script, nothing can be picked, so the default branch is cloned and a note says so:</p>
+<pre><code>repo: note: no ref given and no terminal; cloning the default branch main</code></pre>
+<p>Give the ref as the second argument (<code>repo clone URL 7.2</code>) or with <code>--ref</code> (<code>repo clone URL --ref 7.2</code>). Giving it both ways is a usage error: <code>repo clone: give the ref once: as an argument or with --ref</code>.</p>
+<p>A clone fetches all branches by default, so you can switch to another branch later with git. For a smaller clone of just the ref you chose, add <code>--single-branch</code>, or set <code>single_branch: true</code> in the <a href="#settings">settings</a> to make that the default. <code>--single-branch=false</code> overrides the setting for one clone.</p>
+<p>The project name comes from the URL and the version from the ref. The checkout lands in your <a href="glossary.html#work-root">work root</a>, <code>~/work</code> unless you change it, in a folder named after project and version. If a folder of that name already exists, the clone picks another name and says so. To keep a second copy of a remote and ref you already have, pass <code>--alias</code>. Both are explained in <a href="#command-details">Adding checkouts in detail</a>. Options:</p>
 <ul>
+<li><code>--ref REF</code> is the same as the ref argument.</li>
+<li><code>--single-branch</code> fetches only that branch or tag.</li>
 <li><code>--alias A</code> gives the profile a short name of your own.</li>
 <li><code>--project P</code> and <code>--version V</code> replace the names it works out.</li>
 <li><code>--dir NAME</code> and <code>--parent DIR</code> choose the folder name and where it goes.</li>
@@ -114,7 +121,7 @@ addons:
 </ul>
 <p>If you press Ctrl-C during the clone, nothing is left behind: no directory and no profile. Edge cases are in <a href="#command-details">Adding checkouts in detail</a>.</p>
 <h3 id="repo-add"><a class="anchor" href="#repo-add">repo add: a clone you already have</a></h3>
-<p>Use <code>repo add</code> for a checkout that is already on your disk, for example one you cloned with plain git. It reads the project, the remote and the branch from git.</p>
+<p>Use <code>repo add</code> for a checkout that is already on your disk, for example one you cloned with plain git. It reads the project, the remote (if it has one) and the branch from git.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo add --path ~/src/tools
 <span class="e">registered tools (~/src/tools)</span></code></pre>
@@ -126,6 +133,9 @@ addons:
 <li><code>--remote URL</code>, <code>--ref REF</code> and <code>--ref-type branch|tag|commit</code> replace what git reports.</li>
 <li><code>--editor</code> opens the new entry as YAML in your editor.</li>
 </ul>
+<p>A checkout with no remote can be registered too, because the remote is optional. Only the project and the ref must be known. The command says what that means:</p>
+<pre><code>repo: note: tools has no remote; it cannot be re-cloned after a move</code></pre>
+<p>You can jump to such a profile like to any other. It just cannot be cloned again, so after you move to a new machine, copy its folder yourself.</p>
 <h3 id="repo-scan"><a class="anchor" href="#repo-scan">repo scan: many clones at once</a></h3>
 <p>Use <code>repo scan</code> when you already have a folder full of clones. It searches your work root, or a directory you name, and shows every clone it finds.</p>
 <figure class="term" data-ui>
@@ -315,7 +325,7 @@ profiles:
 </tr>
 <tr>
 <td><code>remote</code></td>
-<td>The remote URL, as you gave it.</td>
+<td>The remote URL, as you gave it. Optional: a checkout with no remote has none.</td>
 </tr>
 <tr>
 <td><code>ref</code></td>
@@ -413,7 +423,8 @@ Bundle password:
 <li>A folder that already exists is kept and never written into. The report says <code>directory exists; kept</code>.</li>
 <li>A repository you skipped, or whose clone failed, is offered again the next time you run import.</li>
 </ul>
-<p>Some profiles cannot be cloned again: one with no remote or no branch, and one that stands for a commit (<code>ref_type: commit</code>). The report says <code>cannot re-clone</code> and why. Clone such a repository with git yourself.</p>
+<p>Some profiles cannot be cloned again. A profile with no remote is skipped with <code>no remote — copy the folder yourself</code>: copy its folder to the new machine. One with no branch, and one that stands for a commit (<code>ref_type: commit</code>), say <code>cannot re-clone</code> and why. Clone such a repository with git yourself.</p>
+<p>Re-clones follow the <code>single_branch</code> setting of the machine you import on: when it is on they fetch one branch, otherwise all branches.</p>
 <h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">What the repo doctor checks</a></h3>
 <p><code>my-workspace doctor</code> asks the repo add-on for its own checks and shows them under the heading <code>repo</code>. It only looks, and it never clones or deletes anything. Each problem has a <code>fix:</code> line. The full report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</p>
 <figure class="term" data-ui>
@@ -439,8 +450,8 @@ repo
 usage:
   repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]
                           register an existing clone
-  repo clone &lt;url&gt; &lt;ref&gt; [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]
-                          make a single-branch clone, register it and cd into it
+  repo clone &lt;url&gt; [&lt;ref&gt;] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]
+                          clone (all branches; --single-branch for one), register it and cd into it
   repo edit &lt;target&gt; [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]
                           change fields of a profile (an empty --alias or --version removes it)
   repo ls             list every profile (recently used first), with its remote; ✗ marks a missing directory
@@ -453,9 +464,20 @@ usage:
 </figure>
 <h3 id="clone-details"><a class="anchor" href="#clone-details">repo clone</a></h3>
 <ul>
-<li>It refuses before touching the network when the target folder exists or the alias is taken. It also refuses a URL or ref that starts with <code>-</code> or contains a control character.</li>
-<li>It asks git whether the ref is a branch or a tag, and a branch wins if both exist. A commit hash cannot be cloned this way.</li>
-<li>The version is the first match of <code>version_regex</code> in the ref. The folder name comes from <code>--dir</code> or from <code>dir_template</code>.</li>
+<li>It refuses a URL or ref that starts with <code>-</code> or contains a control character, and an alias that is already taken. It checks the target folder before it clones anything.</li>
+<li>With a ref, it asks git whether the ref is a branch or a tag, and a branch wins if both exist. A commit hash cannot be cloned this way.</li>
+<li>Without a ref, a terminal gets the picker (default branch first, then branches, then tags). Without a terminal, the default branch is cloned, with the note shown in <a href="#repo-clone">repo clone</a>. A remote with no branches or tags is refused, and so is one with no default branch.</li>
+<li>The version is the first match of <code>version_regex</code> in the ref.</li>
+</ul>
+<p>The folder name comes from <code>--dir</code> or from <code>dir_template</code>, which is <code>{project}-{version}</code> by default. When that folder already exists, the clone tries <code>{project}-{ref}</code> next, where every run of unusual characters in the ref becomes one <code>-</code>, so <code>release/7.2</code> becomes <code>release-7.2</code>. It tells you:</p>
+<pre><code>repo: note: ~/work/prod-7.2 already exists; cloning into ~/work/prod-release-7.2 instead</code></pre>
+<p>When both folders exist, nothing is cloned:</p>
+<pre><code>repo: target ~/work/prod-7.2 already exists, and so does ~/work/prod-release-7.2; nothing was cloned</code></pre>
+<p>A name given with <code>--dir</code> is the one and only candidate: there is no fallback, so an existing folder is refused.</p>
+<p>One remote and ref can be registered once. Cloning it again makes a second copy, and a second copy needs its own alias. Two remotes count as the same when they are the same address, ignoring a trailing <code>.git</code> or <code>/</code> and any password. In a terminal, the clone asks for the alias with a free name such as <code>prod-7.2-2</code> filled in, so Enter is enough; Esc cancels and nothing is cloned. Without a terminal, it refuses with exit 2:</p>
+<pre><code>repo clone: ssh://git@example.com/acme/prod.git 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code></pre>
+<p>The second copy goes into the folder <code>{project}-{alias}</code>: <code>--alias scratch</code> gives <code>prod-scratch</code>. An alias that already starts with the project name, such as <code>prod-scratch</code>, is used as the folder name as it is.</p>
+<ul>
 <li>The clone is made in a hidden <code>.mw-clone-*</code> directory next to the target. It is moved into place together with the profile, so a failed clone leaves nothing behind.</li>
 <li>Ctrl-C leaves no directory and no profile, and the command exits 128 plus the signal number. A clone that was force-killed cannot clean up and may leave a hidden <code>.mw-clone-*</code> directory, which you can delete. <a href="troubleshooting.html#a-command-does-not-stop-at-once-on-ctrl-c">Troubleshooting</a> explains when that happens.</li>
 <li>A relative local path as the URL is made absolute first.</li>
@@ -464,8 +486,8 @@ usage:
 <h3 id="add-details"><a class="anchor" href="#add-details">repo add</a></h3>
 <ul>
 <li>With at least one option, every field you left out is read from the checkout with git. The current directory must contain a <code>.git</code>.</li>
-<li>The project, remote and ref must end up known. Otherwise it stops with <code>repo add: missing required flag(s): --project, --remote, --ref</code>. The ref type defaults to <code>branch</code>.</li>
-<li>With no options and no terminal, it exits 2 and asks for <code>--path</code>, <code>--project</code>, <code>--remote</code> and <code>--ref</code>.</li>
+<li>The project and the ref must end up known. Otherwise it stops with <code>repo add: missing required flag(s): --project, --ref</code>. The remote is optional, and the ref type defaults to <code>branch</code>.</li>
+<li>With no options and no terminal, it exits 2 and asks for <code>--path</code>, <code>--project</code> and <code>--ref</code>.</li>
 </ul>
 <h3 id="forms-and-the-editor"><a class="anchor" href="#forms-and-the-editor">Forms and the editor</a></h3>
 <p>Esc or Ctrl-C in a form or checklist writes nothing and exits 130. Ctrl-Z is ignored. In the line-by-line form used when <code>TERM=dumb</code>, the terminal may still show <code>^Z</code>, but it is not added to your answer.</p>
