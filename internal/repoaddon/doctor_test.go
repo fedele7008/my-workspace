@@ -1,11 +1,18 @@
 package repoaddon
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -89,9 +96,14 @@ func TestRepoDoctor(t *testing.T) {
 			"  - alias: noref\n    parent: ~/work\n    dir: noref\n    project: c\n    remote: git@example.com:t/c.git\n")
 		got := doctorChecks(t, ctx)
 		for _, n := range []string{"noremote", "pinned", "noref"} {
+			want := "repo rm " + n
+			if n == "noremote" {
+				// D-03: nothing to clone from, so the only way back is the old copy.
+				want = "copy the folder back from your old machine, or forget it: repo rm noremote"
+			}
 			c, ok := hasCheck(got, "warn", n+": ~/work/"+n+" is missing")
-			if !ok || c.Fix != "repo rm "+n {
-				t.Errorf("%s: %+v (found %v), want fix %q", n, c, ok, "repo rm "+n)
+			if !ok || c.Fix != want {
+				t.Errorf("%s: %+v (found %v), want fix %q", n, c, ok, want)
 			}
 		}
 	})
@@ -251,4 +263,234 @@ func TestRepoDoctor(t *testing.T) {
 			t.Errorf("relative HOME: %+v, %v", got, err)
 		}
 	})
+}
+
+// driftYAML is a repo.yaml with one branch profile per name, all cloned from the
+// same remote at main.
+func driftYAML(names ...string) string {
+	var b strings.Builder
+	b.WriteString("schema: 1\nprofiles:\n")
+	for _, n := range names {
+		b.WriteString("  - alias: " + n + "\n    parent: ~/work\n    dir: " + n + "\n    project: prod\n" +
+			"    remote: git@example.com:team/prod.git\n    ref: main\n    ref_type: branch\n")
+	}
+	return b.String()
+}
+
+// withGitDirs makes ~/work/<name>/.git for each name (a bare marker: git never
+// runs in these tests, factsFn is stubbed).
+func withGitDirs(t *testing.T, home string, names ...string) {
+	t.Helper()
+	for _, n := range names {
+		if err := os.MkdirAll(filepath.Join(home, "work", n, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// stubFacts replaces factsFn (and, for the test, the doctor limits) and restores
+// them afterwards.
+func stubFacts(t *testing.T, fn func(ctx context.Context, dir string, p Profile) gitFacts) {
+	t.Helper()
+	oldFn, oldDeadline := factsFn, doctorDeadline
+	factsFn = fn
+	t.Cleanup(func() { factsFn, doctorDeadline = oldFn, oldDeadline })
+}
+
+// quietFacts is a checkout that matches a main-branch profile.
+func quietFacts() gitFacts {
+	return mkFacts(withRemote("origin", "git@example.com:team/prod.git"), withHead("main"), withRefs("refs/remotes/origin/main"))
+}
+
+// goneFacts is a checkout whose remote-tracking main disappeared.
+func goneFacts() gitFacts {
+	return mkFacts(withRemote("origin", "git@example.com:team/prod.git"), withHead("main"))
+}
+
+// TestRepoDoctorDriftDeadline (T-03.1-16): one stuck checkout costs one aggregated
+// warning, not the section, and never more than the deadline.
+func TestRepoDoctorDriftDeadline(t *testing.T) {
+	run := func(t *testing.T, stuck func(ctx context.Context)) {
+		ctx, home := doctorCtx(t, driftYAML("a", "b", "c"))
+		withGitDirs(t, home, "a", "b", "c")
+		stubFacts(t, func(c context.Context, dir string, p Profile) gitFacts {
+			if p.Name() == "b" {
+				stuck(c)
+				return gitFacts{Err: errors.New("late answer")}
+			}
+			return goneFacts()
+		})
+		doctorDeadline = 100 * time.Millisecond
+		start := time.Now()
+		got := doctorChecks(t, ctx)
+		if d := time.Since(start); d > 500*time.Millisecond {
+			t.Errorf("Doctor took %s with a 100ms deadline", d)
+		}
+		var msgs []string
+		for _, c := range got {
+			msgs = append(msgs, c.Status+" "+c.Message)
+		}
+		// Profile order: a's line, c's line, then the aggregate.
+		ia, ic, iu := -1, -1, -1
+		for i, c := range got {
+			switch {
+			case strings.HasPrefix(c.Message, "a: main is not on origin"):
+				ia = i
+			case strings.HasPrefix(c.Message, "c: main is not on origin"):
+				ic = i
+			case c.Message == "git checks did not finish in time for 1 profiles: b":
+				iu = i
+				if c.Status != "warn" || c.Fix == "" {
+					t.Errorf("aggregate = %+v", c)
+				}
+			}
+		}
+		if ia < 0 || ic < 0 || iu < 0 || !(ia < ic && ic < iu) {
+			t.Errorf("positions a=%d c=%d aggregate=%d in %q", ia, ic, iu, msgs)
+		}
+		if _, ok := hasCheck(got, "warn", "b: "); ok {
+			t.Errorf("the unfinished profile has a line of its own: %q", msgs)
+		}
+	}
+	t.Run("a stub that honours the context", func(t *testing.T) {
+		run(t, func(c context.Context) { <-c.Done() })
+	})
+	t.Run("a stub that ignores the context", func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		run(t, func(context.Context) { <-release })
+	})
+	t.Run("more than five unfinished names are cut", func(t *testing.T) {
+		names := []string{"a", "b", "c", "d", "e", "f", "g"}
+		ctx, home := doctorCtx(t, driftYAML(names...))
+		withGitDirs(t, home, names...)
+		stubFacts(t, func(c context.Context, dir string, p Profile) gitFacts { <-c.Done(); return gitFacts{} })
+		doctorDeadline = 50 * time.Millisecond
+		got := doctorChecks(t, ctx)
+		if _, ok := hasCheck(got, "warn", "git checks did not finish in time for 7 profiles: a, b, c, d, e, …"); !ok {
+			t.Errorf("checks = %+v", got)
+		}
+	})
+}
+
+// TestRepoDoctorDriftWorkers: at most doctorWorkers checkouts are looked at at
+// once, and the answer keeps profile order.
+func TestRepoDoctorDriftWorkers(t *testing.T) {
+	var names []string
+	for i := 0; i < 20; i++ {
+		names = append(names, fmt.Sprintf("p%02d", i))
+	}
+	ctx, home := doctorCtx(t, driftYAML(names...))
+	withGitDirs(t, home, names...)
+	var running, peak atomic.Int32
+	stubFacts(t, func(c context.Context, dir string, p Profile) gitFacts {
+		n := running.Add(1)
+		defer running.Add(-1)
+		for {
+			old := peak.Load()
+			if n <= old || peak.CompareAndSwap(old, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		return goneFacts()
+	})
+	got := doctorChecks(t, ctx)
+	if p := peak.Load(); p > doctorWorkers || p < 2 {
+		t.Errorf("peak concurrency = %d, want 2..%d", p, doctorWorkers)
+	}
+	var order []string
+	for _, c := range got {
+		if strings.Contains(c.Message, ": main is not on origin") {
+			order = append(order, strings.SplitN(c.Message, ":", 2)[0])
+		}
+	}
+	if strings.Join(order, ",") != strings.Join(names, ",") {
+		t.Errorf("lines in order %v, want %v", order, names)
+	}
+}
+
+// TestRepoDoctorDriftSelection: only a present directory with a .git gets facts.
+func TestRepoDoctorDriftSelection(t *testing.T) {
+	ctx, home := doctorCtx(t, driftYAML("withgit", "nogit", "gone"))
+	withGitDirs(t, home, "withgit")
+	if err := os.MkdirAll(filepath.Join(home, "work", "nogit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []string
+	stubFacts(t, func(c context.Context, dir string, p Profile) gitFacts {
+		mu.Lock()
+		seen = append(seen, p.Name())
+		mu.Unlock()
+		return quietFacts()
+	})
+	doctorChecks(t, ctx)
+	if strings.Join(seen, ",") != "withgit" {
+		t.Errorf("factsFn ran for %v, want only withgit", seen)
+	}
+
+	// A worktree's .git is a file and counts.
+	if err := os.WriteFile(filepath.Join(home, "work", "nogit", ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seen = nil
+	doctorChecks(t, ctx)
+	sort.Strings(seen)
+	if strings.Join(seen, ",") != "nogit,withgit" {
+		t.Errorf("with a .git file factsFn ran for %v", seen)
+	}
+}
+
+// TestRepoDoctorDriftCounted: a drift warning is a problem, a neutral line is not.
+func TestRepoDoctorDriftCounted(t *testing.T) {
+	ctx, home := doctorCtx(t, driftYAML("a"))
+	withGitDirs(t, home, "a")
+	stubFacts(t, func(context.Context, string, Profile) gitFacts { return goneFacts() })
+	got := doctorChecks(t, ctx)
+	if _, ok := hasCheck(got, "warn", "a: main is not on origin"); !ok {
+		t.Fatalf("checks = %+v", got)
+	}
+	if _, ok := hasCheck(got, "ok", "all directories present"); ok {
+		t.Errorf("all-present line printed next to drift: %+v", got)
+	}
+	assertDriftInvariants(t, got)
+
+	// Only the neutral HEAD line: still all present.
+	stubFacts(t, func(context.Context, string, Profile) gitFacts {
+		return mkFacts(withRemote("origin", "git@example.com:team/prod.git"), withHead("feature-x"), withRefs("refs/remotes/origin/main"))
+	})
+	got = doctorChecks(t, ctx)
+	if _, ok := hasCheck(got, "ok", "a: on feature-x (local branch; profile ref main)"); !ok {
+		t.Errorf("neutral line missing: %+v", got)
+	}
+	if _, ok := hasCheck(got, "ok", "1 profiles, all directories present"); !ok {
+		t.Errorf("all-present line missing next to a neutral line: %+v", got)
+	}
+	for _, c := range got {
+		if c.Status != "ok" {
+			t.Errorf("a work branch produced %+v", c)
+		}
+	}
+}
+
+// TestRepoDoctorDriftFailedGather: a checkout git cannot read is one warning for
+// that profile, the rest still print.
+func TestRepoDoctorDriftFailedGather(t *testing.T) {
+	ctx, home := doctorCtx(t, driftYAML("a", "b"))
+	withGitDirs(t, home, "a", "b")
+	stubFacts(t, func(c context.Context, dir string, p Profile) gitFacts {
+		if p.Name() == "a" {
+			return gitFacts{Err: errors.New("fatal: not a git repository")}
+		}
+		return goneFacts()
+	})
+	got := doctorChecks(t, ctx)
+	c, ok := hasCheck(got, "warn", "a: git checks failed: fatal: not a git repository")
+	if !ok || c.Fix != "check the checkout with: git -C ~/work/a status" {
+		t.Errorf("a: %+v (%v)", c, ok)
+	}
+	if _, ok := hasCheck(got, "warn", "b: main is not on origin"); !ok {
+		t.Errorf("b missing: %+v", got)
+	}
 }

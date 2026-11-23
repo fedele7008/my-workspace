@@ -56,6 +56,71 @@ grep 'fix: repo edit p72 --ref <branch or tag> \(ask the remote with: my-workspa
 cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
 exec git -C home/work/p72 rev-parse --verify -q refs/heads/release/7.2
 
+# (c) D-16: the remote URL changed. https against ssh counts as changed; both URLs
+# are shown and the fix is a `repo edit`, never an error.
+exec git -C home/work/p72 update-ref refs/remotes/origin/release/7.2 refs/heads/release/7.2
+exec git -C home/work/p72 remote set-url origin https://example.com/other/prod.git
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! p72: remote URL changed: profile git@example\.com:team/prod\.git, checkout https://example\.com/other/prod\.git' out.txt
+grep 'fix: repo edit p72 --remote https://example\.com/other/prod\.git' out.txt
+! grep '✗' out.txt
+! grep 'p72: .*error' out.txt
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+# Spelling the same URL another way (a trailing .git or slash) is no change.
+exec git -C home/work/p72 remote set-url origin git@example.com:team/prod
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+! grep 'p72:' out.txt
+exec git -C home/work/p72 remote set-url origin git@example.com:team/prod.git
+
+# (f) D-19: a local work branch is never drift. The neutral line names it, and the
+# exit status stays 0.
+exec git -C home/work/p72 checkout -q -b feature-x
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+grep '✓ p72: on feature-x \(local branch; profile ref release/7\.2\)' out.txt
+! grep '! p72' out.txt
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+exec git -C home/work/p72 checkout -q release/7.2
+
+# (d) D-17: a ref that only exists as a tag, while the profile says branch.
+exec git clone -q $WORK/remotes/prod.git home/work/v721
+exec git -C home/work/v721 checkout -q v7.2.1
+exec git -C home/work/v721 remote set-url origin git@example.com:team/prod.git
+cp cfg/repo-d.yaml xdg/config/my-workspace/repo.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! v721: v7\.2\.1 is now a tag, profile says branch' out.txt
+grep 'fix: repo edit v721 --ref-type tag' out.txt
+! grep 'p72:' out.txt
+! grep '✗' out.txt
+cmp xdg/config/my-workspace/repo.yaml cfg/repo-d.yaml
+# The profile that says tag for the same ref is fine.
+cp cfg/repo-d-tag.yaml xdg/config/my-workspace/repo.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+! grep 'v721: .*is now' out.txt
+
+# (e) D-04, D-19: a no-remote profile gets no remote or ref line until its checkout
+# gains a remote.
+exec git -c init.defaultBranch=main init -q home/work/solo
+exec git -C home/work/solo symbolic-ref HEAD refs/heads/main
+cp cfg/repo-e.yaml xdg/config/my-workspace/repo.yaml
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=0$'
+! grep 'solo:' out.txt
+exec git -C home/work/solo remote add origin git@example.com:team/solo.git
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! solo: checkout has remote git@example\.com:team/solo\.git, profile has none' out.txt
+grep 'fix: repo edit solo --remote git@example\.com:team/solo\.git' out.txt
+! grep '✗' out.txt
+cmp xdg/config/my-workspace/repo.yaml cfg/repo-e.yaml
+# Nothing was fetched, changed or created in any checkout.
+exec git -C home/work/solo remote -v
+stdout 'git@example\.com:team/solo\.git'
+
 -- cfg/bash_profile --
 [ -f ~/.bashrc ] && . ~/.bashrc
 -- cfg/config.yaml --
@@ -73,4 +138,67 @@ profiles:
     version: "7.2"
     remote: git@example.com:team/prod.git
     ref: release/7.2
+    ref_type: branch
+-- cfg/repo-d.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: p72
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+    ref_type: branch
+  - alias: v721
+    parent: ~/work
+    dir: v721
+    project: prod
+    version: 7.2.1
+    remote: git@example.com:team/prod.git
+    ref: v7.2.1
+    ref_type: branch
+-- cfg/repo-d-tag.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: p72
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+    ref_type: branch
+  - alias: v721
+    parent: ~/work
+    dir: v721
+    project: prod
+    version: 7.2.1
+    remote: git@example.com:team/prod.git
+    ref: v7.2.1
+    ref_type: tag
+-- cfg/repo-e.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: p72
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+    ref_type: branch
+  - alias: v721
+    parent: ~/work
+    dir: v721
+    project: prod
+    version: 7.2.1
+    remote: git@example.com:team/prod.git
+    ref: v7.2.1
+    ref_type: tag
+  - alias: solo
+    parent: ~/work
+    dir: solo
+    project: solo
+    ref: main
     ref_type: branch

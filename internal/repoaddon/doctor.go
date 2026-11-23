@@ -57,7 +57,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	// holds a .git (a worktree's .git is a file) are looked at (FB-15). The
 	// facts are addressable by profile position, so a later check that visits
 	// every profile (doctor --online) can use the same loop.
-	facts := gatherAll(profiles, home)
+	facts, unfinished := gatherAll(profiles, home)
 
 	problems := 0
 	for i, p := range profiles {
@@ -80,6 +80,11 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 			}
 		}
 	}
+	if len(unfinished) > 0 {
+		problems++
+		msg, fix := unfinishedCheck(unfinished)
+		add("warn", msg, fix)
+	}
 	switch {
 	case len(profiles) == 0:
 		add("ok", "no repo profiles", "")
@@ -94,32 +99,110 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 }
 
 // gatherAll gathers the git facts of every profile that has a checkout with a
-// .git, in profile order; the other positions stay nil. All of it runs under one
-// deadline of doctorDeadline.
-func gatherAll(profiles []Profile, home string) []*gitFacts {
-	facts := make([]*gitFacts, len(profiles))
-	ctx, cancel := context.WithTimeout(context.Background(), doctorDeadline)
-	defer cancel()
+// .git, in a pool of doctorWorkers goroutines under one deadline of
+// doctorDeadline (T-03.1-16). The result is addressed by profile position (nil
+// for a profile that has no checkout or no answer); unfinished names the profiles
+// whose answer did not arrive in time, in profile order. The collector never
+// waits on a goroutine that ignores the context: it stops at the deadline, and an
+// answer that arrives after it is dropped.
+func gatherAll(profiles []Profile, home string) (facts []*gitFacts, unfinished []Profile) {
+	facts = make([]*gitFacts, len(profiles))
+	var todo []int
 	for i, p := range profiles {
-		dir := p.Path(home)
 		if Missing(p, home) {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		if _, err := os.Lstat(filepath.Join(p.Path(home), ".git")); err != nil {
 			continue
 		}
-		f := factsFn(ctx, dir, p)
-		facts[i] = &f
+		todo = append(todo, i)
 	}
-	return facts
+	if len(todo) == 0 {
+		return facts, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), doctorDeadline)
+	defer cancel()
+	type result struct {
+		i int
+		f gitFacts
+	}
+	gather := factsFn // read once: a worker that outlives the deadline must not read the variable later
+	jobs := make(chan int, len(todo))
+	for _, i := range todo {
+		jobs <- i
+	}
+	close(jobs)
+	results := make(chan result, len(todo)) // never blocks a worker, even after the collector left
+	for w := 0; w < min(doctorWorkers, len(todo)); w++ {
+		go func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				f := gather(ctx, profiles[i].Path(home), profiles[i])
+				if ctx.Err() != nil {
+					return // too late to trust
+				}
+				results <- result{i, f}
+			}
+		}()
+	}
+
+	got := 0
+collect:
+	for got < len(todo) {
+		select {
+		case r := <-results:
+			facts[r.i] = &r.f
+			got++
+		case <-ctx.Done():
+			break collect
+		}
+	}
+	// Answers that were already in when the deadline hit still count.
+	for {
+		select {
+		case r := <-results:
+			facts[r.i] = &r.f
+			continue
+		default:
+		}
+		break
+	}
+	for _, i := range todo {
+		if facts[i] == nil {
+			unfinished = append(unfinished, profiles[i])
+		}
+	}
+	return facts, unfinished
+}
+
+// unfinishedCheck is the one warning for the profiles whose checkout was not
+// looked at in time: the first five names, then an ellipsis.
+func unfinishedCheck(unfinished []Profile) (msg, fix string) {
+	names := make([]string, 0, 6)
+	for i, p := range unfinished {
+		if i == 5 {
+			names = append(names, "…")
+			break
+		}
+		names = append(names, p.Name())
+	}
+	return fmt.Sprintf("git checks did not finish in time for %d profiles: %s", len(unfinished), strings.Join(names, ", ")),
+		"run my-workspace doctor again; if it keeps happening, check those folders with: git -C <path> status"
 }
 
 // missingFix is the command that brings a missing checkout back, with the way to
-// forget the profile instead. A profile without a remote or a ref, or one that
-// stands for a commit (no branch or tag to clone), can only be forgotten.
+// forget the profile instead. A profile with no ref, or one that stands for a
+// commit (no branch or tag to clone), can only be forgotten; with no remote the
+// only way back is the old copy of the folder (D-03).
 func missingFix(p Profile) string {
 	name := p.Name()
-	if p.Remote == "" || p.Ref == "" || p.RefType == "commit" {
+	if p.Remote == "" {
+		return "copy the folder back from your old machine, or forget it: repo rm " + name
+	}
+	if p.Ref == "" || p.RefType == "commit" {
 		return "repo rm " + name
 	}
 	return fmt.Sprintf("repo clone %s %s --parent %s --dir %s (or forget it: repo rm %s)",
