@@ -133,7 +133,7 @@ repo
 <li><strong>Config:</strong> <code>config.yaml</code>을 읽을 수 있는지, 이 버전이 지원하는 스키마인지 봐요.</li>
 <li><strong>Add-ons:</strong> 켜진 애드온이 각각 응답하는지, 애드온을 기다리는 보류 데이터가 있는지 봐요.</li>
 <li><strong>Names:</strong> 거부된 함수 이름이 있는지, <code>PATH</code>의 프로그램을 가리는지, rc 파일의 별칭과 겹치는지 봐요.</li>
-<li>애드온마다 그 이름의 절이 하나 더 있고, 그 애드온 고유의 점검이 들어 있어요. repo 애드온은 없어진 디렉터리와 원격에 든 비밀번호를 찾아요.</li>
+<li>애드온마다 그 이름의 절이 하나 더 있고, 그 애드온 고유의 점검이 들어 있어요. repo 애드온은 없어진 디렉터리, 원격에 든 비밀번호, 그리고 프로필과 더 이상 맞지 않는 체크아웃을 찾아요.</li>
 </ul>
 <p>표시는 각 줄이 얼마나 중요한지 알려 줘요. <code>✓</code>는 괜찮다는 뜻이에요. <code>!</code>는 경고예요. 동작은 하지만 살펴보세요. <code>✗</code>는 오류예요. 뭔가 깨져 있어요. 경고와 오류 아래에는 정확한 명령이나 수정 방법이 적힌 <code>fix:</code> 줄이 따라와요.</p>
 <p>마지막 줄은 표시의 개수를 세어 줘요. 개수에 따라 <code>1 warning</code>이나 <code>2 errors</code>처럼 단수와 복수로 써요.</p>
@@ -229,6 +229,26 @@ doctor: applied 4 fixes</code></pre>
 <p>rc 파일을 바꾸기 전에는 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에 복사해 두고, <code>doctor: backup in</code> 뒤에 폴더를 알려 줘요. 이미 열려 있는 셸은 새 셸을 열어야 새 설정이 적용돼요.</p>
 <p>터미널도 없고 <code>--yes</code>도 없으면 종료 코드는 75이고 아무것도 바뀌지 않아요.</p>
 <p>애드온의 문제는 절대 고치지 않아요. doctor는 해결 명령만 보여 줘요. repo 목록 같은 애드온의 데이터도 건드리지 않아요.</p>
+<h3 id="repo-drift-warnings"><a class="anchor" href="#repo-drift-warnings">repo 경고가 체크아웃이 달라졌다고 알려 줄 때</a></h3>
+<p><strong>증상:</strong> 보고서의 <code>repo</code> 제목 아래에 경고가 나오고 <code>fix:</code> 줄이 붙어요. 각 경고는 체크아웃이 <a href="glossary.html#profile">프로필(profile)</a>과 더 이상 맞지 않는다는 뜻이에요.</p>
+<ul>
+<li><code>prod-7.2: 7.2 is not on origin (no refs/remotes/origin/7.2; deleted upstream, or a local branch only?)</code> 또는 <code>tag 7.2 is not in the checkout</code>: 프로필에 적힌 브랜치나 태그가 체크아웃에서 사라졌어요. 예를 들어 원격에서 지워진 경우예요.</li>
+<li><code>tools-main: remote URL changed: profile URL, checkout URL</code>: 체크아웃이 프로필과 다른 리모트를 가리켜요.</li>
+<li><code>7.2 is now a tag, profile says branch</code> 또는 <code>7.2 is now a branch, profile says tag</code>: 프로필에 적힌 ref 종류가 틀렸어요.</li>
+<li><code>checkout has remote URL, profile has none</code>: 리모트 없이 등록한 체크아웃에 리모트가 생겼어요.</li>
+<li><code>checkout has no remote, profile has URL</code>: 체크아웃에서 리모트가 없어졌어요.</li>
+</ul>
+<p><strong>원인:</strong> 체크아웃은 계속 바뀌었는데 프로필은 예전 상태를 기억하고 있어요. doctor는 읽기만 하고 프로필을 절대 고치지 않아요.</p>
+<p><strong>해결:</strong> <code>fix:</code> 줄의 명령을 실행하세요. 리모트가 바뀌었거나 ref 종류가 틀렸다면 <code>repo edit NAME --remote URL</code>이나 <code>repo edit NAME --ref-type tag</code>예요. ref가 없어졌다면 <code>repo edit NAME --ref REF</code>로 다른 ref를 고르세요. 리모트가 없어졌다면 <code>git remote add</code> 명령을 알려 줘요. 경고의 전체 목록은 <a href="addon-repo.html#what-the-repo-doctor-checks">repo 점검이 확인하는 것</a>에 있어요.</p>
+<p><code>✓ tools-main: on fix-login (local branch; profile ref main)</code> 같은 중립적인 줄은 문제가 아니에요. 체크아웃이 내가 만든 브랜치나 detached HEAD에 있다는 것만 알려 주고, doctor는 문제로 세지 않아요.</p>
+<h3 id="git-checks-did-not-finish"><a class="anchor" href="#git-checks-did-not-finish">git 점검이 제시간에 끝나지 않을 때</a></h3>
+<p><strong>증상:</strong> <code>git checks did not finish in time for 3 profiles: a, b, c</code>가 나오고, 해결 안내는 <code>run my-workspace doctor again; if it keeps happening, check those folders with: git -C &lt;path&gt; status</code>예요.</p>
+<p><strong>원인:</strong> doctor는 git을 짧은 시간만 기다려요. 느리거나 멈춘 체크아웃 하나 때문에 보고서 전체가 멈추지 않게 하려는 거예요. 느린 디스크나 네트워크 공유에 있는 체크아웃은 느릴 수 있어요.</p>
+<p><strong>해결:</strong> doctor를 다시 실행하세요. 같은 폴더가 계속 시간 초과가 되면 그 폴더에서 <code>git -C PATH status</code>를 실행해서 git이 왜 느린지 살펴보세요.</p>
+<h3 id="doctor-online-cannot-reach"><a class="anchor" href="#doctor-online-cannot-reach">doctor가 리모트에 닿지 못할 때</a></h3>
+<p><strong>증상:</strong> <code>my-workspace doctor --online</code>을 실행했을 때 <code>prod-7.2: cannot reach ssh://git@example.com/acme/prod.git: ...</code> 같은 경고가 나오고, 해결 안내는 <code>check the network or your credentials, then run: my-workspace doctor --online</code>이에요. 같은 실행에서 나올 수 있는 다른 경고는 <code>7.2 is no longer on ssh://git@example.com/acme/prod.git</code>이에요.</p>
+<p><strong>원인:</strong> 평소의 doctor는 내 디스크만 봐요. <code>--online</code>을 붙이면 리모트마다 브랜치나 태그가 아직 있는지도 물어봐요. 비밀번호는 절대 묻지 않아서, 비밀번호가 필요한 리모트나 오프라인인 리모트는 오류가 아니라 경고로 나와요. 리모트가 느리면 1분 가까이 걸릴 수 있어요.</p>
+<p><strong>해결:</strong> 네트워크와 ssh 키 또는 자격 증명 도우미를 확인한 다음 <code>my-workspace doctor --online</code>을 다시 실행하세요. 리모트는 응답하는데 ref가 없어졌다면 두 번째 경고가 알려 줘요. <code>repo edit NAME --ref REF</code>로 다른 ref를 고르세요.</p>
 <h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">doctor가 볼 수 없는 것</a></h3>
 <p>doctor는 rc 파일을 텍스트로 읽어서 함수 이름과 별칭이 겹치는지 찾아요. 셸을 직접 실행하지는 않아요. 프레임워크가 만든 별칭이나 rc 파일이 특이한 방식으로 불러오는 파일의 별칭은 보지 못해요. 보고서의 Names 절에도 그렇게 적혀 있어요.</p>
 <p>정의한 함수가 이상하게 동작하면 셸에 직접 물어보세요. <code>type rj</code>를 실행하면 그 이름으로 셸이 무엇을 실행할지 알 수 있어요.</p>
@@ -377,10 +397,15 @@ doctor: applied 4 fixes</code></pre>
 <p><strong>증상:</strong> <code>repo: no profile matches "x"; see: repo ls</code>가 나오고 종료 코드 1로 끝나요.</p>
 <p><strong>원인:</strong> 입력한 대상에 맞는 프로필이 하나도 없어요.</p>
 <p><strong>해결:</strong> <code>repo ls</code>로 쓸 수 있는 이름을 확인하세요. 대신 <code>repo: no repo profiles yet; add one with: repo add, repo clone or repo scan</code>이 나온다면 아직 아무것도 등록하지 않은 거예요. 첫 프로필을 추가하는 방법은 <a href="addon-repo.html">repo 애드온</a>에 있어요.</p>
+<h3 id="a-jump-stopped-higher-up"><a class="anchor" href="#a-jump-stopped-higher-up">요청한 곳보다 위에서 이동이 멈출 때</a></h3>
+<p><strong>증상:</strong> <code>repo: warning: no "lib" in src; stopped at src</code>나 <code>repo: warning: no "src" in prod-7.3; stopped at the project root</code> 같은 경고가 나와요. 어떤 디렉터리에 와 있기는 한데, 입력한 곳은 아니에요.</p>
+<p><strong>원인:</strong> 그 체크아웃에 없는 하위 폴더를 요청했어요. 예를 들어 다른 브랜치에만 있는 폴더일 수 있어요. 오류가 아니라 경고예요. 이동은 이루어졌고, 있는 폴더 중 가장 깊은 곳으로 갔으며 종료 코드는 0이에요.</p>
+<p><strong>해결:</strong> 고장 난 것은 없어요. 하위 폴더 이름의 철자를 확인하거나, 그 폴더가 있는 브랜치로 체크아웃을 바꾸세요. 규칙은 <a href="addon-repo.html#subpaths">하위 경로</a>에서 설명해요.</p>
 <h3 id="a-profile-s-directory-is-missing"><a class="anchor" href="#a-profile-s-directory-is-missing">프로필의 디렉터리가 사라졌을 때</a></h3>
 <p><strong>증상:</strong> <code>profile NAME: PATH missing — re-clone with: repo clone ..., or remove it with: repo rm NAME</code>이 나와요. <code>repo ls</code>에서는 그 프로필 옆에 <code>✗</code>가 붙어요.</p>
 <p><strong>원인:</strong> 등록한 뒤에 체크아웃을 옮기거나 지웠어요.</p>
-<p><strong>해결:</strong> 지웠다면 안내에 나온 <code>repo clone</code>으로 다시 받으세요. 옮겼다면 <code>repo edit NAME --path DIR</code> 명령으로 경로를 고치세요. 더 이상 필요 없다면 <code>repo rm NAME</code>으로 지우면 돼요.</p>
+<p><strong>해결:</strong> 지웠다면 안내에 나온 <code>repo clone</code>으로 다시 받으세요. 옮겼다면 <code>repo edit NAME --path DIR</code> 명령으로 경로를 고치세요. 더 이상 필요 없다면 <code>repo rm NAME</code>으로 지우면 돼요. <a href="addon-repo.html#missing-directories">디렉터리가 없을 때</a>에 예시가 있어요.</p>
+<p>리모트가 없는 프로필은 다시 받아 올 곳이 없어요. 이런 프로필에는 <code>profile NAME: PATH missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm NAME</code>이 나와요. 폴더를 안내된 경로에 다시 복사해 두거나 <code>repo rm NAME</code>을 실행하세요.</p>
 <h2 id="ctrl-z-and-ctrl-c"><a class="anchor" href="#ctrl-z-and-ctrl-c">Ctrl-Z와 Ctrl-C</a></h2>
 <p>명령을 잠시 멈추거나 끝내는 두 키에 관한 항목이에요. repo 명령은 두 키를 조심스럽게 다뤄서 터미널과 파일이 망가지지 않게 해요.</p>
 <h3 id="ctrl-z-does-nothing-in-the-picker-or-a-form"><a class="anchor" href="#ctrl-z-does-nothing-in-the-picker-or-a-form">피커나 입력 폼에서 Ctrl-Z가 듣지 않을 때</a></h3>
@@ -398,10 +423,19 @@ doctor: applied 4 fixes</code></pre>
 <h3 id="clone-refuses-to-start"><a class="anchor" href="#clone-refuses-to-start">클론이 시작되지 않을 때</a></h3>
 <p><strong>증상:</strong> 아래 메시지 가운데 하나가 나와요. 어느 경우든 아무것도 클론하지 않았어요.</p>
 <ul>
-<li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code>(종료 코드 1). 디렉터리가 이미 있고, 네트워크에는 접속하지 않았어요. <code>--dir</code> 또는 <code>--parent</code> 옵션으로 다른 디렉터리를 고르거나, <code>dir_template</code>을 바꾸거나, 기존 디렉터리를 직접 지우세요.</li>
+<li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code>(종료 코드 1). 폴더가 이미 있고, 네트워크에는 접속하지 않았어요. <code>--dir</code> 또는 <code>--parent</code> 옵션으로 다른 폴더를 고르거나, <code>dir_template</code>을 바꾸거나, 기존 폴더를 직접 지우세요.</li>
+<li><code>repo: target ~/work/prod-7.2 already exists, and so does ~/work/prod-release-7.2; nothing was cloned</code>(종료 코드 1). 이 클론에 쓸 기본 폴더 두 개가 모두 있어요. 클론은 다음 항목에서 설명하는 것처럼 이름을 두 가지 시도해요. <code>--dir</code>로 다른 폴더를 고르거나, 둘 중 하나를 지우세요.</li>
 <li><code>repo: alias "x" is already used by PATH; nothing was cloned</code>. 다른 프로필이 이미 그 별칭을 쓰고 있으니 다른 별칭을 고르세요.</li>
-<li><code>repo: ref "x" is neither a branch nor a tag on URL (a commit SHA cannot be cloned with --single-branch)</code>. 원격 저장소에 그런 이름의 브랜치나 태그가 없어요.</li>
+<li><code>repo clone: URL 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code>(종료 코드 2). 같은 리모트와 ref가 이미 등록되어 있고, 두 번째 복사본에는 자기만의 별칭이 필요해요. <code>--alias NAME</code>을 붙여서 다시 클론하세요. 터미널에서는 별칭을 대신 물어봐요. 규칙은 <a href="addon-repo.html#clone-details">repo clone 자세히</a>에서 설명해요.</li>
+<li><code>repo clone: URL has no default branch; pass a ref: repo clone &lt;url&gt; &lt;ref&gt;</code>(종료 코드 2). ref를 주지 않았고, 고를 터미널도 없고, 리모트가 기본 브랜치를 알려 주지 않아요. ref를 직접 적어 주세요.</li>
+<li><code>repo clone: URL has no branches or tags; nothing was cloned</code>. 리모트가 비어 있어요. 먼저 무언가를 푸시하세요.</li>
+<li><code>repo: ref "x" is neither a branch nor a tag on URL; a commit cannot be cloned directly: clone a branch or tag, then check out the commit</code>. 원격 저장소에 그런 이름의 브랜치나 태그가 없어요. 커밋 해시는 여기서 ref로 쓸 수 없으니, 브랜치나 태그를 클론한 다음 그 커밋을 <code>git checkout</code> 하세요.</li>
 </ul>
+<h3 id="clone-used-another-folder"><a class="anchor" href="#clone-used-another-folder">클론이 다른 폴더로 들어갔을 때</a></h3>
+<p><strong>증상:</strong> 안내가 한 줄 나오고, 클론은 성공해요.</p>
+<pre><code>repo: note: ~/work/prod-7.2 already exists; cloning into ~/work/prod-release-7.2 instead</code></pre>
+<p><strong>원인:</strong> 오류가 아니에요. <code>dir_template</code>으로 만든 첫 폴더 이름을 이미 쓰고 있었어요. 같은 버전의 다른 브랜치일 수 있어요. 그래서 클론이 <code>{project}-{ref}</code>를 시도해서 그 이름을 썼어요. <code>--dir</code>를 쓰면 두 번째 시도는 없어요.</p>
+<p><strong>해결:</strong> 할 일은 없어요. 새 프로필은 안내에 나온 폴더를 가리켜요. <code>repo ls</code>로 볼 수 있고, 이름 규칙은 <a href="addon-repo.html#clone-details">repo clone 자세히</a>에 있어요.</p>
 <h3 id="entries-in-repo-yaml-are-ignored"><a class="anchor" href="#entries-in-repo-yaml-are-ignored">repo.yaml의 항목이 무시될 때</a></h3>
 <p><strong>증상:</strong> repo 명령이 <code>repo.yaml</code>을 읽을 때마다 이런 경고가 나와요.</p>
 <ul>

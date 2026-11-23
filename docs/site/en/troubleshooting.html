@@ -133,7 +133,7 @@ repo
 <li><strong>Config:</strong> whether <code>config.yaml</code> can be read and has a schema this version supports.</li>
 <li><strong>Add-ons:</strong> whether each enabled add-on answers, and whether pending data waits for an add-on.</li>
 <li><strong>Names:</strong> whether a function name was rejected, hides a program on your <code>PATH</code> or matches an alias in your rc files.</li>
-<li>One more section per add-on, named after it, holds that add-on's own checks. The repo add-on looks for missing directories and for passwords in remotes.</li>
+<li>One more section per add-on, named after it, holds that add-on's own checks. The repo add-on looks for missing directories, for passwords in remotes and for checkouts that no longer match their profile.</li>
 </ul>
 <p>The marks tell you how much each line matters. <code>✓</code> means fine. <code>!</code> means a warning: it works, but look at it. <code>✗</code> means an error: something is broken. Each warning and error is followed by a <code>fix:</code> line with the exact command or edit.</p>
 <p>The last line counts the marks. It says <code>1 warning</code> or <code>2 errors</code> in the singular or plural as needed.</p>
@@ -229,6 +229,26 @@ doctor: applied 4 fixes</code></pre>
 <p>Before an rc file changes, it is copied into a <a href="glossary.html#backup-folder">backup folder</a>, and doctor says <code>doctor: backup in</code> followed by the folder. Shells that are already open need a new shell to pick up the refreshed setup.</p>
 <p>With no terminal and no <code>--yes</code>, the exit code is 75 and nothing changes.</p>
 <p>Add-on problems are never repaired. Doctor only shows their fix commands. The data of your add-ons, such as your repo list, is never touched.</p>
+<h3 id="repo-drift-warnings"><a class="anchor" href="#repo-drift-warnings">A repo warning says a checkout drifted</a></h3>
+<p><strong>You see:</strong> a warning under the <code>repo</code> heading of the report, with a <code>fix:</code> line. Each one says that a checkout no longer matches its <a href="glossary.html#profile">profile</a>:</p>
+<ul>
+<li><code>prod-7.2: 7.2 is not on origin (no refs/remotes/origin/7.2; deleted upstream, or a local branch only?)</code> or <code>tag 7.2 is not in the checkout</code>: the branch or tag the profile names is gone from the checkout, for example because it was deleted upstream.</li>
+<li><code>tools-main: remote URL changed: profile URL, checkout URL</code>: the checkout now points at another remote than the profile.</li>
+<li><code>7.2 is now a tag, profile says branch</code> or <code>7.2 is now a branch, profile says tag</code>: the profile has the wrong ref type.</li>
+<li><code>checkout has remote URL, profile has none</code>: a checkout you registered without a remote has gained one.</li>
+<li><code>checkout has no remote, profile has URL</code>: the checkout lost its remote.</li>
+</ul>
+<p><strong>Why:</strong> you moved on in the checkout, and the profile still remembers the old state. Doctor only reads. It never edits your profiles.</p>
+<p><strong>Fix:</strong> run the command on the <code>fix:</code> line. For a changed remote or a wrong ref type, that is <code>repo edit NAME --remote URL</code> or <code>repo edit NAME --ref-type tag</code>. For a ref that is gone, choose another with <code>repo edit NAME --ref REF</code>. For a lost remote, the line gives the <code>git remote add</code> command. The warnings are listed in <a href="addon-repo.html#what-the-repo-doctor-checks">What the repo doctor checks</a>.</p>
+<p>A neutral line such as <code>✓ tools-main: on fix-login (local branch; profile ref main)</code> is not a problem. It only tells you the checkout sits on a branch of your own, or on a detached HEAD, and doctor does not count it.</p>
+<h3 id="git-checks-did-not-finish"><a class="anchor" href="#git-checks-did-not-finish">Git checks did not finish in time</a></h3>
+<p><strong>You see:</strong> <code>git checks did not finish in time for 3 profiles: a, b, c</code>, with the fix <code>run my-workspace doctor again; if it keeps happening, check those folders with: git -C &lt;path&gt; status</code>.</p>
+<p><strong>Why:</strong> doctor stops waiting for git after a short time, so one slow or hung checkout cannot freeze the report. A checkout on a slow disk or a network share can be slow.</p>
+<p><strong>Fix:</strong> run doctor again. If the same folders keep timing out, run <code>git -C PATH status</code> in one of them and see why git is slow there.</p>
+<h3 id="doctor-online-cannot-reach"><a class="anchor" href="#doctor-online-cannot-reach">Doctor cannot reach a remote</a></h3>
+<p><strong>You see:</strong> a warning like <code>prod-7.2: cannot reach ssh://git@example.com/acme/prod.git: ...</code> when you run <code>my-workspace doctor --online</code>, with the fix <code>check the network or your credentials, then run: my-workspace doctor --online</code>. Another warning from the same run is <code>7.2 is no longer on ssh://git@example.com/acme/prod.git</code>.</p>
+<p><strong>Why:</strong> plain doctor looks only at your disk. With <code>--online</code> it also asks each remote whether the branch or tag still exists. It never asks for a password, so a remote that needs one, or one that is offline, shows up as a warning and not as an error. The run can take up to about a minute when remotes are slow.</p>
+<p><strong>Fix:</strong> check your network and your ssh key or credential helper, then run <code>my-workspace doctor --online</code> again. If the remote answers but the ref is gone, the second warning says so: choose another ref with <code>repo edit NAME --ref REF</code>.</p>
 <h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">What doctor cannot see</a></h3>
 <p>Doctor looks for clashes between your function names and your aliases by reading your rc files as text. It never starts your shell. Aliases created by a framework or by a file your rc file loads in an unusual way are not seen, and the report says so in the Names section.</p>
 <p>If a function you defined does not behave, ask your shell directly. Run <code>type rj</code> to see what the shell will run for that name.</p>
@@ -377,10 +397,15 @@ doctor: applied 4 fixes</code></pre>
 <p><strong>You see:</strong> <code>repo: no profile matches "x"; see: repo ls</code>, and the command exits with 1.</p>
 <p><strong>Why:</strong> none of your profiles matches the target you typed.</p>
 <p><strong>Fix:</strong> run <code>repo ls</code> to see the names you can use. If you see <code>repo: no repo profiles yet; add one with: repo add, repo clone or repo scan</code> instead, nothing is registered yet. <a href="addon-repo.html">Repo add-on</a> shows how to add your first one.</p>
+<h3 id="a-jump-stopped-higher-up"><a class="anchor" href="#a-jump-stopped-higher-up">A jump stopped higher up than you asked</a></h3>
+<p><strong>You see:</strong> a warning such as <code>repo: warning: no "lib" in src; stopped at src</code> or <code>repo: warning: no "src" in prod-7.3; stopped at the project root</code>. You are in a directory, but not the one you named.</p>
+<p><strong>Why:</strong> you asked for a sub-folder that does not exist in that checkout, for example because it is on another branch. This is a warning, not an error. The jump still happened, to the deepest folder that exists, and the exit code is 0.</p>
+<p><strong>Fix:</strong> nothing is broken. Check the spelling of the sub-folder, or switch the checkout to the branch that has it. <a href="addon-repo.html#subpaths">Subpaths</a> explains the rule.</p>
 <h3 id="a-profile-s-directory-is-missing"><a class="anchor" href="#a-profile-s-directory-is-missing">A profile's directory is missing</a></h3>
 <p><strong>You see:</strong> <code>profile NAME: PATH missing — re-clone with: repo clone ..., or remove it with: repo rm NAME</code>. In <code>repo ls</code>, the profile is marked with <code>✗</code>.</p>
 <p><strong>Why:</strong> the checkout was moved or deleted after you registered it.</p>
-<p><strong>Fix:</strong> if you deleted it, run the suggested <code>repo clone</code> to get it back. If you moved it, run <code>repo edit NAME --path DIR</code>. To forget it, run <code>repo rm NAME</code>.</p>
+<p><strong>Fix:</strong> if you deleted it, run the suggested <code>repo clone</code> to get it back. If you moved it, run <code>repo edit NAME --path DIR</code>. To forget it, run <code>repo rm NAME</code>. <a href="addon-repo.html#missing-directories">Missing directories</a> has an example.</p>
+<p>A profile that has no remote has nothing to clone from. For it you see <code>profile NAME: PATH missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm NAME</code>. Copy the folder back to the path shown, or run <code>repo rm NAME</code>.</p>
 <h2 id="ctrl-z-and-ctrl-c"><a class="anchor" href="#ctrl-z-and-ctrl-c">Ctrl-Z and Ctrl-C</a></h2>
 <p>These entries cover the two keys that pause or stop a command. The repo commands handle both with care, so your terminal and your files stay in a good state.</p>
 <h3 id="ctrl-z-does-nothing-in-the-picker-or-a-form"><a class="anchor" href="#ctrl-z-does-nothing-in-the-picker-or-a-form">Ctrl-Z does nothing in the picker or a form</a></h3>
@@ -398,10 +423,19 @@ doctor: applied 4 fixes</code></pre>
 <h3 id="clone-refuses-to-start"><a class="anchor" href="#clone-refuses-to-start">Clone refuses to start</a></h3>
 <p><strong>You see:</strong> one of these messages. In each case nothing was cloned.</p>
 <ul>
-<li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code> (exit 1). The directory is already there, and the network was not touched. Pick another directory with <code>--dir</code> or <code>--parent</code>, change <code>dir_template</code>, or remove the old directory yourself.</li>
+<li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code> (exit 1). The folder is already there, and the network was not touched. Pick another folder with <code>--dir</code> or <code>--parent</code>, change <code>dir_template</code>, or remove the old folder yourself.</li>
+<li><code>repo: target ~/work/prod-7.2 already exists, and so does ~/work/prod-release-7.2; nothing was cloned</code> (exit 1). Both default folders for this clone exist. The clone tries two names, as the next entry explains. Pick another folder with <code>--dir</code>, or remove one of the two.</li>
 <li><code>repo: alias "x" is already used by PATH; nothing was cloned</code>. Another profile has that alias, so choose a different one.</li>
-<li><code>repo: ref "x" is neither a branch nor a tag on URL (a commit SHA cannot be cloned with --single-branch)</code>. The remote has no branch or tag with that name.</li>
+<li><code>repo clone: URL 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code> (exit 2). You already have this remote and ref, and a second copy needs its own alias. Run the clone again with <code>--alias NAME</code>. In a terminal, the clone asks for the alias instead. <a href="addon-repo.html#clone-details">repo clone in detail</a> explains the rule.</li>
+<li><code>repo clone: URL has no default branch; pass a ref: repo clone &lt;url&gt; &lt;ref&gt;</code> (exit 2). You gave no ref, there was no terminal to pick one, and the remote does not say which branch is its default. Name the ref yourself.</li>
+<li><code>repo clone: URL has no branches or tags; nothing was cloned</code>. The remote is empty. Push something to it first.</li>
+<li><code>repo: ref "x" is neither a branch nor a tag on URL; a commit cannot be cloned directly: clone a branch or tag, then check out the commit</code>. The remote has no branch or tag with that name. A commit hash does not work as a ref here, so clone a branch or tag and run <code>git checkout</code> on the commit.</li>
 </ul>
+<h3 id="clone-used-another-folder"><a class="anchor" href="#clone-used-another-folder">The clone went into another folder</a></h3>
+<p><strong>You see:</strong> a note, and the clone worked:</p>
+<pre><code>repo: note: ~/work/prod-7.2 already exists; cloning into ~/work/prod-release-7.2 instead</code></pre>
+<p><strong>Why:</strong> this is not an error. The first folder name, built from <code>dir_template</code>, was taken, perhaps by another branch of the same version. The clone then tried <code>{project}-{ref}</code> and used that. With <code>--dir</code> there is no second try.</p>
+<p><strong>Fix:</strong> nothing. The new profile points at the folder in the note. <code>repo ls</code> shows it, and <a href="addon-repo.html#clone-details">repo clone in detail</a> has the naming rules.</p>
 <h3 id="entries-in-repo-yaml-are-ignored"><a class="anchor" href="#entries-in-repo-yaml-are-ignored">Entries in repo.yaml are ignored</a></h3>
 <p><strong>You see:</strong> warnings like these whenever a repo command reads <code>repo.yaml</code>:</p>
 <ul>
