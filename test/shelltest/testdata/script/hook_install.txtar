@@ -1,0 +1,94 @@
+# MIG-05, D-14, D-16: `my-workspace hook install|remove` through the shipped core.
+# One marker-delimited block holding the init line goes into the shell's rc file,
+# after the exact change has been shown and either --yes was given or the user
+# answered y on the terminal. The old file is copied into a backup folder first.
+#
+# Prohibitions covered here:
+#   - no byte of the rc file outside the block changes (D-14.3), and no file other
+#     than the shell's rc target is touched (no .bashrc.lock beside it, Pitfall 1);
+#   - nothing is written without first showing the change and getting `y` or --yes
+#     (D-14.1, D-14.4): with no terminal and no --yes the exit status is 75.
+env SHELL=/bin/bash
+env ZDOTDIR=
+cp home/.bashrc bashrc.orig
+
+# (a) No terminal and no --yes: the change is shown, nothing is written, no backup.
+! exec my-workspace hook install bash
+stderr '^--- ~/\.bashrc$'
+stderr '^\+ # >>> my-workspace >>>$'
+stderr '^\+ eval "\$\(my-workspace init bash\)"$'
+stderr 'run again with --yes'
+cmp home/.bashrc bashrc.orig
+! exists xdg/state/my-workspace/backups
+
+# (b) --yes: one block, the three hand lines first and unchanged, a backup made.
+exec my-workspace hook install bash --yes
+stderr 'installed in .*/home/\.bashrc'
+stderr 'backup in '
+grep -count=1 '^# >>> my-workspace >>>$' home/.bashrc
+grep -count=1 '^# <<< my-workspace <<<$' home/.bashrc
+grep -count=1 '^eval "\$\(my-workspace init bash\)"$' home/.bashrc
+grep -count=1 '^export EDITOR=vi$' home/.bashrc
+grep -count=1 '^alias ll=.ls -l.$' home/.bashrc
+grep -count=1 '^# keep this comment$' home/.bashrc
+exists xdg/state/my-workspace/backups
+cp home/.bashrc after-install
+
+# (c) Again: nothing to change, one block, the file byte for byte as it was.
+exec my-workspace hook install bash --yes
+stderr 'already up to date'
+! stderr 'installed in'
+grep -count=1 '^# >>> my-workspace >>>$' home/.bashrc
+cmp home/.bashrc after-install
+
+# (f) remove restores the original file exactly; removing again finds nothing.
+exec my-workspace hook remove bash --yes
+stderr 'removed from .*/home/\.bashrc'
+cmp home/.bashrc bashrc.orig
+exec my-workspace hook remove bash --yes
+stderr 'no my-workspace block to remove'
+cmp home/.bashrc bashrc.orig
+
+# (d) A hand-written init line outside any block is reported and left alone.
+exec my-workspace hook install zsh --yes
+stderr 'already hooked by line 1 of ~/\.zshrc \(not managed by hook install\)'
+! stderr 'installed in'
+cmp home/.zshrc zshrc.orig
+
+# (e) A begin marker without its end marker is refused, the file untouched.
+cp bad/bashrc home/.bashrc
+! exec my-workspace hook install bash --yes
+stderr 'unterminated my-workspace block in .*/home/\.bashrc; not touching it'
+cmp home/.bashrc bad/bashrc
+! exec my-workspace hook remove bash --yes
+stderr 'unterminated my-workspace block'
+cmp home/.bashrc bad/bashrc
+
+# (g) No lock or temporary file was left beside the rc files, and the other rc
+# files of the home were never created.
+! exists home/.bashrc.lock
+! exists home/..bashrc.lock
+! exists home/.bash_profile
+! exists home/.profile
+! exists home/.config
+
+# No shell named and none in the environment: a usage error, nothing written.
+env SHELL=
+! exec my-workspace hook install
+stderr 'name the shell: hook install bash\|zsh\|fish'
+env SHELL=/bin/zsh
+! exec my-workspace hook install tcsh
+stderr 'unsupported shell "tcsh"'
+
+-- home/.bashrc --
+export EDITOR=vi
+alias ll='ls -l'
+# keep this comment
+-- home/.zshrc --
+eval "$(my-workspace init zsh)"
+-- zshrc.orig --
+eval "$(my-workspace init zsh)"
+-- bad/bashrc --
+export A=1
+# >>> my-workspace >>>
+eval "$(my-workspace init bash)"
