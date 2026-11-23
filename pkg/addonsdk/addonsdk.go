@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 
 	"my-workspace/pkg/protocol"
 )
@@ -244,6 +245,11 @@ type Handlers struct {
 	// no_space); the core caps, cleans and renders them. Setting it makes the
 	// printed manifest list the "complete" feature.
 	Complete func(ctx Context, cmdID string, words []string) (protocol.CompleteAnswer, error)
+	// Validate serves `__validate`: the core sends the id of one of the files the
+	// manifest declares and the absolute path it resolved for it, and the handler
+	// checks that file and answers its problems (line and message). Setting it
+	// makes the printed manifest list the "validate" feature.
+	Validate func(ctx Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error)
 }
 
 // Main dispatches the verbs an add-on must answer and returns the process exit
@@ -280,8 +286,13 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 	}
 	switch args[0] {
 	case protocol.VerbManifest:
-		if h.Complete != nil && !slices.Contains(m.Features, protocol.FeatureComplete) {
-			m.Features = append(slices.Clone(m.Features), protocol.FeatureComplete)
+		for _, f := range []struct {
+			set     bool
+			feature string
+		}{{h.Complete != nil, protocol.FeatureComplete}, {h.Validate != nil, protocol.FeatureValidate}} {
+			if f.set && !slices.Contains(m.Features, f.feature) {
+				m.Features = append(slices.Clone(m.Features), f.feature)
+			}
 		}
 		out, err := json.Marshal(m)
 		if err != nil {
@@ -317,6 +328,11 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 			return notSupported(m, protocol.VerbComplete)
 		}
 		return runComplete(args[1:], m, h.Complete)
+	case protocol.VerbValidate:
+		if h.Validate == nil {
+			return notSupported(m, protocol.VerbValidate)
+		}
+		return runValidate(m, h.Validate, stdin)
 	case protocol.VerbRun:
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
@@ -358,6 +374,41 @@ func runComplete(args []string, m protocol.Manifest, complete func(ctx Context, 
 	out, err := json.Marshal(ans)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: __complete: %v\n", m.Name, err)
+		return 1
+	}
+	fmt.Fprintf(os.Stdout, "%s\n", out)
+	return 0
+}
+
+// runValidate serves `__validate`: one ValidateRequest as JSON on stdin, at most
+// protocol.ValidateRequestLimit bytes (a larger or invalid request exits 2), and
+// the handler's answer printed as one JSON line. A handler error exits 1.
+func runValidate(m protocol.Manifest, validate func(ctx Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error), stdin io.Reader) int {
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	raw, err := io.ReadAll(io.LimitReader(stdin, protocol.ValidateRequestLimit+1))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __validate: read request: %v\n", m.Name, err)
+		return 1
+	}
+	if len(raw) > protocol.ValidateRequestLimit {
+		fmt.Fprintf(os.Stderr, "%s: __validate: request larger than 4 KiB\n", m.Name)
+		return 2
+	}
+	var req protocol.ValidateRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __validate: request is not JSON of the expected shape\n", m.Name)
+		return 2
+	}
+	ans, err := validate(FromEnv().withManifest(m), req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __validate: %v\n", m.Name, err)
+		return 1
+	}
+	out, err := json.Marshal(ans)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __validate: %v\n", m.Name, err)
 		return 1
 	}
 	fmt.Fprintf(os.Stdout, "%s\n", out)

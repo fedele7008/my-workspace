@@ -102,4 +102,34 @@ func TestConfigEditTTY(t *testing.T) {
 			t.Errorf("transcript lacks the restore message:\n%s", tr)
 		}
 	})
+
+	// FB-08 D-15, D-16 (add-on target): `config edit repo --file profiles` opens
+	// repo.yaml, the repo add-on checks it, names the line of the mistake and the
+	// user restores the backup.
+	t.Run("repo-profiles-broken", func(t *testing.T) {
+		h := passwordHome(t)
+		repoYAML := h.Path(".config/my-workspace/repo.yaml")
+		original, err := os.ReadFile(repoYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ed := editorScript(t, h, "break-profiles", "for f; do :; done\nprintf 'profiles: [\\n' > \"$f\"\n")
+		code, tr := ptyRun(t, h, []string{"EDITOR=" + ed}, []string{"config", "edit", "repo", "--file", "profiles"}, []Key{
+			{WaitFor: "repo.yaml line"},
+			{WaitFor: "[e]dit again", Send: "r\r"},
+		})
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, tr)
+		}
+		got, err := os.ReadFile(repoYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(original) {
+			t.Errorf("repo.yaml = %q, want the original %q", got, original)
+		}
+		if !strings.Contains(tr, "restored repo.yaml from") {
+			t.Errorf("transcript lacks the restore message:\n%s", tr)
+		}
+	})
 }
