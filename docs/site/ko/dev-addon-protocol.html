@@ -187,8 +187,8 @@
 <td><code>__doctor</code></td>
 <td><code>doctor</code>. <code>doctor</code>를 나열한 켜진 애드온마다</td>
 <td><code>runHardenedIn</code></td>
-<td>요청 없음, stdout으로 <code>DoctorResult</code> JSON 값 하나, stderr는 버림</td>
-<td><code>core.addon_timeout</code></td>
+<td>stdin으로 오는 요청 없음, <code>doctor --online</code>이면 환경에 <code>MW_DOCTOR_ONLINE=1</code>, stdout으로 <code>DoctorResult</code> JSON 값 하나, stderr는 버림</td>
+<td><code>core.addon_timeout</code>. <code>--online</code>이면 이 값과 60초 중 큰 쪽</td>
 </tr>
 </tbody>
 </table>
@@ -207,7 +207,7 @@
 </ul>
 <p>핸들러는 오류로 <code>addonsdk.ExitCode</code>를 돌려줄 수 있어요. 그러면 SDK가 결과를 먼저 쓰고 그 코드로 끝나요. 예를 들어 취소한 뒤에는 130이에요.</p>
 <h3 id="variables-and-the-corenames-rule"><a class="anchor" href="#variables-and-the-corenames-rule">변수와 coreNames 규칙</a></h3>
-<p>생명주기 규약에는 변수 세 개가 속해요. 셋 모두 <code>internal/directive</code>의 <code>coreNames</code>에 들어 있어서, 어떤 디렉티브도 설정하거나 지울 수 없어요.</p>
+<p>생명주기 규약에는 변수 네 개가 속해요. 넷 모두 <code>internal/directive</code>의 <code>coreNames</code>에 들어 있어서, 어떤 디렉티브도 설정하거나 지울 수 없어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -229,11 +229,16 @@
 <td><code>MW_BUNDLE_PASSWORD</code></td>
 <td>사용자가 코어에 넘길 수 있는 번들 비밀번호예요. 코어는 한 번 읽고 환경에서 지워요. 애드온이나 git에는 절대 넘기지 않아요.</td>
 </tr>
+<tr>
+<td><code>MW_DOCTOR_ONLINE</code></td>
+<td><code>my-workspace doctor --online</code>이 <code>__doctor</code> 호출에만 <code>1</code>로 설정해요. 다른 호출에는 없어요. 애드온이 점검에 네트워크를 써도 된다는 뜻이에요.</td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>생명주기 호출은 사용자의 환경 전체를 받지 않아요. <code>addon.LifecycleEnv</code>가 명시적인 목록을 만들어요. 규약 변수, <code>addon.PassthroughEnv</code>에 있는 이름, 터미널과 ssh 관련 이름 몇 개, <code>GIT_ALLOW_PROTOCOL</code>이에요. 그래서 사용자 셸에 있는 다른 비밀은 애드온에 닿지 않아요.</p>
 <p>디스크립터 변수 두 개는 <code>addon.ContractEnv</code>에 없어요. import 호출만 이 변수를 받기 때문이에요. <code>PrepareImport</code>가 덧붙여요.</p>
+<p><code>MW_DOCTOR_ONLINE</code>도 <code>addon.ContractEnv</code>에 없어요. <code>internal/doctor</code>가 <code>--online</code> 플래그가 있을 때만, <code>LifecycleEnv</code>가 명시적인 목록을 만든 뒤에 이 변수를 호출 환경에 덧붙여요. 값은 사용자의 셸에서 읽지 않아요. 터미널에서 <code>MW_DOCTOR_ONLINE</code>을 export해 두어도 허용 목록에 없어서 애드온에 닿지 않고, 이 이름이 <code>coreNames</code>에 있어서 애드온이 다른 호출을 위해 export할 수도 없어요. <code>--online</code>이면 호출은 <code>core.addon_timeout</code>과 60초 중 큰 시간도 받아요(<code>internal/doctor/addons.go</code>의 <code>onlineTimeout</code>). 네트워크 점검은 디스크 점검보다 시간이 더 걸리기 때문이에요. Go SDK에서는 이 변수가 <code>Context.DoctorOnline</code>이에요.</p>
 <h3 id="limits-that-compose"><a class="anchor" href="#limits-that-compose">함께 맞물리는 한도</a></h3>
 <p>아래 값은 모두 <code>pkg/protocol/lifecycle.go</code>나 <code>internal/bundle/bundle.go</code>의 상수예요. 확실히 알아야 할 때는 이 표가 아니라 상수를 읽으세요.</p>
 <div class="table-wrap">
@@ -326,6 +331,7 @@
 <ul>
 <li><strong>호환, 버전 유지:</strong> 새 선택 매니페스트 필드(예전 코어는 모르는 필드를 무시해요)와 새 기능. pick 요청의 새 선택 필드와, 필드가 늘어난 응답 타입도 여기에 들어가요(소비자는 모르는 필드를 무시해요).</li>
 <li><strong>생명주기 동사</strong>는 버전을 올리지 않고 들어왔어요. 예전 코어는 <code>lifecycle</code> 필드를 무시하고 이 동사를 보내지 않아요. 이 필드가 없는 애드온은 그 작업에서 빠져요. 매니페스트 캐시 키의 <code>cache</code> 숫자 덕분에 새 코어는 그런 애드온에 다시 물어봐요.</li>
+<li><strong><code>MW_DOCTOR_ONLINE</code></strong>도 버전을 올리지 않고 들어왔어요. 요청 필드나 새 인자가 아니라 환경 변수인 데에는 세 가지 이유가 있어요. <code>__doctor</code>에는 요청이 없어서, 필드를 넣으면 모든 애드온에게 호출의 모양이 바뀌어요. 핸들러 시그니처도 그대로예요. SDK가 이 변수를 읽어 <code>Context.DoctorOnline</code>에 담아 주기 때문이에요. 그리고 예전 애드온이나 SDK를 쓰지 않는 애드온은 모르는 변수를 그냥 무시하지만, 새 인자는 서드파티 애드온이 사용법 오류로 끝나게 만들 수 있어요. 이 변수를 무시하는 애드온은 하던 대로 오프라인 점검을 하고, 예전 코어는 이 변수를 설정하지 않아요.</li>
 <li><strong>새 버전 필요:</strong> 동사, 환경 변수, 디렉티브 op, 매니페스트 필드를 없애거나 이름을 바꾸는 경우. 기존 필드의 의미를 바꾸거나, 예전에 불러와지던 매니페스트를 무효로 만들거나, 소비자가 이미 파싱하는 응답의 모양을 바꾸는 경우도 마찬가지예요.</li>
 <li><strong>예약 필드</strong>(<code>wraps</code>, <code>init.inputs</code>)는 지금도 디코딩하고 검증해요. 그래서 나중에 실제로 쓰기 시작해도 버전을 올릴 필요가 없어요. 잘못된 값은 지금 거부하기 때문에, 나중 릴리스가 예전 매니페스트 때문에 놀랄 일도 없어요.</li>
 <li>새 버전은 <code>protocol.Version</code>과 <code>Supported</code>를 바꿔요. 매니페스트 캐시 키에 프로토콜이 들어 있어서, 버전이 달라지면 캐시된 매니페스트를 믿지 않아요.</li>
@@ -347,7 +353,7 @@
 <li>동사를 추가하려면 <code>pkg/protocol</code>에 상수를 넣고 <code>addonsdk.mainArgs</code>에서 분기하세요. 핸들러가 없으면 이 함수가 종료 코드 2로 끝나요. 그다음 실행기 한도를 지키는 코어 호출 지점을 추가하고, <code>cmd/my-workspace-example</code>에서 실제로 써 보세요.</li>
 <li>새 동사에는 <code>test/shelltest</code>의 적합성 테스트도 추가하고, 애드온 만들기 페이지와 이 페이지를 갱신하세요.</li>
 <li>예제 애드온을 정직하게 유지하세요. <code>cmd/my-workspace-example</code>의 테스트가 import를 공개 패키지(와 <code>internal/yamlio</code>)로 묶어 둬서, 프로토콜의 빈틈이 비공개 도우미 뒤에 숨지 못해요.</li>
-<li>새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 <code>addon.ContractEnv</code>에도 넣으세요. <code>addon.ContractEnv</code>는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개는 예외예요. 그 호출만 이 변수를 받기 때문이에요.</li>
+<li>새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 <code>addon.ContractEnv</code>에도 넣으세요. <code>addon.ContractEnv</code>는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개와 <code>MW_DOCTOR_ONLINE</code>은 예외예요. 각각 한 호출만 받기 때문이에요.</li>
 <li>새 생명주기 한도는 위의 한도 표와 <code>TestLimitsCompose</code>에도 넣으세요.</li>
 </ul>
 </main>

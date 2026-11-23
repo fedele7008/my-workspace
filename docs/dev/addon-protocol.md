@@ -88,7 +88,7 @@ Each verb has one caller and one runner. Use this table to find the code. The li
 | --- | --- | --- | --- | --- |
 | `__export` | `export`, for each enabled add-on that lists `export` | `runHardenedIn` | `ExportRequest` JSON on stdin, one `ExportResult` JSON value on stdout, stderr discarded | 30 seconds (`addon.ExportTimeout`), whatever `core.addon_timeout` says |
 | `__import` | `import` and `import --resume` | `runPassthrough` in `internal/cli`, with its own process group | `ImportRequest` JSON on descriptor 3, `ImportResult` JSON on descriptor 4, the user's terminal on 0, 1 and 2 | none |
-| `__doctor` | `doctor`, for each enabled add-on that lists `doctor` | `runHardenedIn` | no request, one `DoctorResult` JSON value on stdout, stderr discarded | `core.addon_timeout` |
+| `__doctor` | `doctor`, for each enabled add-on that lists `doctor` | `runHardenedIn` | no request on stdin, `MW_DOCTOR_ONLINE=1` in the environment under `doctor --online`, one `DoctorResult` JSON value on stdout, stderr discarded | `core.addon_timeout`, or the larger of it and 60 seconds under `--online` |
 
 `__export` has its own constant because it reads a whole add-on's state, which is a different job from a handshake that runs at every shell start. An add-on that does not list a verb is skipped for it. Export says so on stderr, doctor shows a line saying the add-on has no checks, and import keeps that add-on's data for later.
 
@@ -109,17 +109,20 @@ A handler can return `addonsdk.ExitCode` as its error. The SDK then writes the r
 
 ### Variables and the coreNames rule
 
-Three variables belong to the lifecycle contract. All three are in `coreNames` in `internal/directive`, so no directive can set or unset them.
+Four variables belong to the lifecycle contract. All four are in `coreNames` in `internal/directive`, so no directive can set or unset them.
 
 | Variable | Meaning |
 | --- | --- |
 | `MW_REQUEST_FD` | The descriptor number of the import request. The core always sets it to 3, on `__import` only. |
 | `MW_RESULT_FD` | The descriptor number of the import result. The core always sets it to 4, on `__import` only. |
 | `MW_BUNDLE_PASSWORD` | A bundle password the user may pass to the core. The core reads it once and removes it from its environment. It is never passed to an add-on or to git. |
+| `MW_DOCTOR_ONLINE` | Set to `1` by `my-workspace doctor --online`, on `__doctor` only, and absent in every other call. It tells the add-on that it may use the network for its checks. |
 
 A lifecycle call does not get the user's whole environment. `addon.LifecycleEnv` builds an explicit list: the contract variables, the names in `addon.PassthroughEnv`, a few terminal and ssh names, and `GIT_ALLOW_PROTOCOL`. So no other secret in the user's shell reaches an add-on.
 
 The two descriptor variables are not in `addon.ContractEnv`, because only the import call carries them. `PrepareImport` adds them.
+
+`MW_DOCTOR_ONLINE` is not in `addon.ContractEnv` either. `internal/doctor` appends it to the call's environment only when the `--online` flag is set, after `LifecycleEnv` has built the explicit list. The value is never read from the user's shell: a `MW_DOCTOR_ONLINE` exported in the terminal is not on the allow-list, so it never reaches an add-on, and because the name is in `coreNames` no add-on can export it for another call. Under `--online` the call also gets the larger of `core.addon_timeout` and 60 seconds (`onlineTimeout` in `internal/doctor/addons.go`), because a network check needs more time than a disk check. In the Go SDK the variable is `Context.DoctorOnline`.
 
 ### Limits that compose
 
@@ -152,6 +155,7 @@ Add-ons are built separately from the core, so a change here can break add-ons t
 
 - **Compatible, no version change:** new optional manifest fields, which older cores ignore, and new capabilities. Also new optional fields in the pick request, and answer types that gain fields (consumers ignore unknown ones).
 - **Lifecycle verbs** came in without a version change. An older core ignores the `lifecycle` field and never sends the verbs. An add-on without the field is skipped for them. The `cache` number in the manifest cache key makes a newer core ask such an add-on again.
+- **`MW_DOCTOR_ONLINE`** also came in without a version change. It is an environment variable and not a request field or a new argument for three reasons. `__doctor` has no request, so a field would change the shape of the call for every add-on. The handler signature stays the same, because the SDK reads the variable into `Context.DoctorOnline`. And an older add-on, or one that does not use the SDK, simply ignores a variable it does not know, whereas a new argument could make a third-party add-on exit with a usage error. An add-on that ignores it keeps doing its offline checks, and an older core never sets it.
 - **Needs a new version:** removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.
 - **Reserved fields** (`wraps`, `init.inputs`) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests.
 - A new version changes `protocol.Version` and `Supported`. The manifest cache key includes the protocol, so cached manifests are never trusted across versions.
@@ -176,5 +180,5 @@ The SDK in `pkg/addonsdk` is what add-on authors import, so keep it small and st
 - To add a verb, add the constant to `pkg/protocol` and dispatch it in `addonsdk.mainArgs`, which exits 2 when there is no handler. Then add the core call site with the runner's limits and exercise it in `cmd/my-workspace-example`.
 - With a new verb, also add conformance tests in `test/shelltest`, and update the authoring page and this page.
 - Keep the example add-on honest. A test in `cmd/my-workspace-example` pins its imports to the public packages (plus `internal/yamlio`), so a protocol gap cannot hide behind a private helper.
-- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call are the exception, because only that call carries them.
+- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call and `MW_DOCTOR_ONLINE` are the exceptions, because only one call carries each of them.
 - A new lifecycle limit goes into the limits table above and into `TestLimitsCompose`.

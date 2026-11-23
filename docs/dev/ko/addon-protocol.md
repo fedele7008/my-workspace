@@ -92,7 +92,7 @@
 | --- | --- | --- | --- | --- |
 | `__export` | `export`. `export`를 나열한 켜진 애드온마다 | `runHardenedIn` | stdin으로 `ExportRequest` JSON, stdout으로 `ExportResult` JSON 값 하나, stderr는 버림 | 30초(`addon.ExportTimeout`). `core.addon_timeout`과 상관없음 |
 | `__import` | `import`와 `import --resume` | `internal/cli`의 `runPassthrough`, 자기 프로세스 그룹에서 | 디스크립터 3으로 `ImportRequest` JSON, 디스크립터 4로 `ImportResult` JSON, 0, 1, 2번은 사용자의 터미널 | 없음 |
-| `__doctor` | `doctor`. `doctor`를 나열한 켜진 애드온마다 | `runHardenedIn` | 요청 없음, stdout으로 `DoctorResult` JSON 값 하나, stderr는 버림 | `core.addon_timeout` |
+| `__doctor` | `doctor`. `doctor`를 나열한 켜진 애드온마다 | `runHardenedIn` | stdin으로 오는 요청 없음, `doctor --online`이면 환경에 `MW_DOCTOR_ONLINE=1`, stdout으로 `DoctorResult` JSON 값 하나, stderr는 버림 | `core.addon_timeout`. `--online`이면 이 값과 60초 중 큰 쪽 |
 
 `__export`에는 전용 상수가 있어요. 애드온의 상태 전체를 읽는 일이라서, 셸을 시작할 때마다 하는 핸드셰이크와는 성격이 다르기 때문이에요. 동사를 나열하지 않은 애드온은 그 작업에서 빠져요. export는 stderr에 그 사실을 알리고, doctor는 점검이 없다는 줄을 보여 주고, import는 그 애드온의 데이터를 나중을 위해 보관해요.
 
@@ -113,17 +113,20 @@
 
 ### 변수와 coreNames 규칙
 
-생명주기 규약에는 변수 세 개가 속해요. 셋 모두 `internal/directive`의 `coreNames`에 들어 있어서, 어떤 디렉티브도 설정하거나 지울 수 없어요.
+생명주기 규약에는 변수 네 개가 속해요. 넷 모두 `internal/directive`의 `coreNames`에 들어 있어서, 어떤 디렉티브도 설정하거나 지울 수 없어요.
 
 | 변수 | 의미 |
 | --- | --- |
 | `MW_REQUEST_FD` | import 요청의 디스크립터 번호예요. 코어는 항상 3으로 설정하고, `__import`에서만 설정해요. |
 | `MW_RESULT_FD` | import 결과의 디스크립터 번호예요. 코어는 항상 4로 설정하고, `__import`에서만 설정해요. |
 | `MW_BUNDLE_PASSWORD` | 사용자가 코어에 넘길 수 있는 번들 비밀번호예요. 코어는 한 번 읽고 환경에서 지워요. 애드온이나 git에는 절대 넘기지 않아요. |
+| `MW_DOCTOR_ONLINE` | `my-workspace doctor --online`이 `__doctor` 호출에만 `1`로 설정해요. 다른 호출에는 없어요. 애드온이 점검에 네트워크를 써도 된다는 뜻이에요. |
 
 생명주기 호출은 사용자의 환경 전체를 받지 않아요. `addon.LifecycleEnv`가 명시적인 목록을 만들어요. 규약 변수, `addon.PassthroughEnv`에 있는 이름, 터미널과 ssh 관련 이름 몇 개, `GIT_ALLOW_PROTOCOL`이에요. 그래서 사용자 셸에 있는 다른 비밀은 애드온에 닿지 않아요.
 
 디스크립터 변수 두 개는 `addon.ContractEnv`에 없어요. import 호출만 이 변수를 받기 때문이에요. `PrepareImport`가 덧붙여요.
+
+`MW_DOCTOR_ONLINE`도 `addon.ContractEnv`에 없어요. `internal/doctor`가 `--online` 플래그가 있을 때만, `LifecycleEnv`가 명시적인 목록을 만든 뒤에 이 변수를 호출 환경에 덧붙여요. 값은 사용자의 셸에서 읽지 않아요. 터미널에서 `MW_DOCTOR_ONLINE`을 export해 두어도 허용 목록에 없어서 애드온에 닿지 않고, 이 이름이 `coreNames`에 있어서 애드온이 다른 호출을 위해 export할 수도 없어요. `--online`이면 호출은 `core.addon_timeout`과 60초 중 큰 시간도 받아요(`internal/doctor/addons.go`의 `onlineTimeout`). 네트워크 점검은 디스크 점검보다 시간이 더 걸리기 때문이에요. Go SDK에서는 이 변수가 `Context.DoctorOnline`이에요.
 
 ### 함께 맞물리는 한도
 
@@ -156,6 +159,7 @@
 
 - **호환, 버전 유지:** 새 선택 매니페스트 필드(예전 코어는 모르는 필드를 무시해요)와 새 기능. pick 요청의 새 선택 필드와, 필드가 늘어난 응답 타입도 여기에 들어가요(소비자는 모르는 필드를 무시해요).
 - **생명주기 동사**는 버전을 올리지 않고 들어왔어요. 예전 코어는 `lifecycle` 필드를 무시하고 이 동사를 보내지 않아요. 이 필드가 없는 애드온은 그 작업에서 빠져요. 매니페스트 캐시 키의 `cache` 숫자 덕분에 새 코어는 그런 애드온에 다시 물어봐요.
+- **`MW_DOCTOR_ONLINE`**도 버전을 올리지 않고 들어왔어요. 요청 필드나 새 인자가 아니라 환경 변수인 데에는 세 가지 이유가 있어요. `__doctor`에는 요청이 없어서, 필드를 넣으면 모든 애드온에게 호출의 모양이 바뀌어요. 핸들러 시그니처도 그대로예요. SDK가 이 변수를 읽어 `Context.DoctorOnline`에 담아 주기 때문이에요. 그리고 예전 애드온이나 SDK를 쓰지 않는 애드온은 모르는 변수를 그냥 무시하지만, 새 인자는 서드파티 애드온이 사용법 오류로 끝나게 만들 수 있어요. 이 변수를 무시하는 애드온은 하던 대로 오프라인 점검을 하고, 예전 코어는 이 변수를 설정하지 않아요.
 - **새 버전 필요:** 동사, 환경 변수, 디렉티브 op, 매니페스트 필드를 없애거나 이름을 바꾸는 경우. 기존 필드의 의미를 바꾸거나, 예전에 불러와지던 매니페스트를 무효로 만들거나, 소비자가 이미 파싱하는 응답의 모양을 바꾸는 경우도 마찬가지예요.
 - **예약 필드**(`wraps`, `init.inputs`)는 지금도 디코딩하고 검증해요. 그래서 나중에 실제로 쓰기 시작해도 버전을 올릴 필요가 없어요. 잘못된 값은 지금 거부하기 때문에, 나중 릴리스가 예전 매니페스트 때문에 놀랄 일도 없어요.
 - 새 버전은 `protocol.Version`과 `Supported`를 바꿔요. 매니페스트 캐시 키에 프로토콜이 들어 있어서, 버전이 달라지면 캐시된 매니페스트를 믿지 않아요.
@@ -180,5 +184,5 @@
 - 동사를 추가하려면 `pkg/protocol`에 상수를 넣고 `addonsdk.mainArgs`에서 분기하세요. 핸들러가 없으면 이 함수가 종료 코드 2로 끝나요. 그다음 실행기 한도를 지키는 코어 호출 지점을 추가하고, `cmd/my-workspace-example`에서 실제로 써 보세요.
 - 새 동사에는 `test/shelltest`의 적합성 테스트도 추가하고, 애드온 만들기 페이지와 이 페이지를 갱신하세요.
 - 예제 애드온을 정직하게 유지하세요. `cmd/my-workspace-example`의 테스트가 import를 공개 패키지(와 `internal/yamlio`)로 묶어 둬서, 프로토콜의 빈틈이 비공개 도우미 뒤에 숨지 못해요.
-- 새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 `addon.ContractEnv`에도 넣으세요. `addon.ContractEnv`는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개는 예외예요. 그 호출만 이 변수를 받기 때문이에요.
+- 새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 `addon.ContractEnv`에도 넣으세요. `addon.ContractEnv`는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개와 `MW_DOCTOR_ONLINE`은 예외예요. 각각 한 호출만 받기 때문이에요.
 - 새 생명주기 한도는 위의 한도 표와 `TestLimitsCompose`에도 넣으세요.
