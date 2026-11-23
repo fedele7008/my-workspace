@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/namecheck"
 	"my-workspace/internal/paths"
 	"my-workspace/internal/ttyio"
 	"my-workspace/internal/yamlio"
@@ -64,23 +66,28 @@ func commandEdit(name, id, fn string) configEdit {
 // config.yaml (D-11, D-14).
 func newAddonsEnableCmd() *cobra.Command {
 	var yes bool
-	var renames []string
+	var renames, shadows []string
 	cmd := &cobra.Command{
-		Use:   "enable <name> [--yes] [--name <id>=<new>]...",
+		Use:   "enable <name> [--yes] [--name <id>=<new>]... [--allow-shadow <id>]...",
 		Short: "Enable an add-on with its default function names",
 		Long: "Enable an add-on found by `addons`: show the shell functions it adds with their\n" +
 			"default names, ask for a y/N on the terminal (or take --yes), then set\n" +
 			"addons.<name>.enabled: true in config.yaml. Comments, key order and blank lines\n" +
 			"of config.yaml are kept. --name <id>=<new> picks another function name for one\n" +
 			"command and may be repeated. Only the add-on's manifest is read to show what\n" +
-			"it adds; nothing else of it runs until it is enabled.",
+			"it adds; nothing else of it runs until it is enabled.\n\n" +
+			"A name that bash, zsh or fish owns (a builtin or keyword), the entry function\n" +
+			"name or another add-on's function is always refused. A name that is already a\n" +
+			"command on PATH or an alias in your rc files is refused too, unless you pass\n" +
+			"--allow-shadow <command id> to hide it on purpose.",
 		Args: exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAddonsEnable(cmd, args[0], yes, renames)
+			return runAddonsEnable(cmd, args[0], yes, renames, shadows)
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "enable without asking (needed when there is no terminal)")
 	cmd.Flags().StringArrayVar(&renames, "name", nil, "function name for one command, <id>=<new> (repeatable)")
+	cmd.Flags().StringArrayVar(&shadows, "allow-shadow", nil, "command id whose name may hide a PATH command or alias (repeatable)")
 	return cmd
 }
 
@@ -102,16 +109,21 @@ func newAddonsDisableCmd() *cobra.Command {
 // newAddonsRenameCmd is `addons rename <name> <id>=<new>`: change one function
 // name of an add-on.
 func newAddonsRenameCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "rename <name> <id>=<new>",
+	var shadows []string
+	cmd := &cobra.Command{
+		Use:   "rename <name> <id>=<new> [--allow-shadow <id>]",
 		Short: "Change the shell function name of one add-on command",
 		Long: "Set addons.<name>.commands.<id> to <new> in config.yaml. <id> is a command id\n" +
-			"from the add-on's manifest (see `addons enable <name>` for the list).",
+			"from the add-on's manifest (see `addons enable <name>` for the list). The new\n" +
+			"name is checked like the names of `addons enable`: --allow-shadow <id> accepts\n" +
+			"a name that hides a PATH command or an alias, nothing accepts a shell builtin.",
 		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAddonsRename(cmd, args[0], args[1])
+			return runAddonsRename(cmd, args[0], args[1], shadows)
 		},
 	}
+	cmd.Flags().StringArrayVar(&shadows, "allow-shadow", nil, "command id whose name may hide a PATH command or alias")
+	return cmd
 }
 
 // addonSession is what the three commands share: the directories, the config as
@@ -232,7 +244,7 @@ func namesToUse(cfg config.Config, name string, m protocol.Manifest, picked []id
 	return out
 }
 
-func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames []string) error {
+func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawShadows []string) error {
 	if !config.ValidAddonName(name) {
 		return usageErrorf("%q is not a valid add-on name (lower-case letters, digits and -, a letter first)", matcher.Sanitize(name))
 	}
@@ -254,11 +266,30 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames []str
 	if err != nil {
 		return err
 	}
+	allowed, err := parseShadows(rawShadows, m, name)
+	if err != nil {
+		return err
+	}
 	names := namesToUse(s.cfg, name, m, picked)
 
 	fmt.Fprintf(out, "my-workspace-%s %s (%s) adds:\n", name, matcher.Sanitize(m.Version), matcher.Sanitize(exe))
 	for i, c := range m.Commands {
 		fmt.Fprintf(out, "  %s  %s  (command %s)\n", matcher.Sanitize(names[i]), matcher.Sanitize(c.Summary), matcher.Sanitize(c.ID))
+	}
+
+	// A fresh enable checks every name it will define; on an enabled add-on only
+	// the renamed ones are new. Nothing is asked or written while a clash stands.
+	toCheck := map[string]string{}
+	for i, c := range m.Commands {
+		if !enabled {
+			toCheck[c.ID] = names[i]
+		}
+	}
+	for _, p := range picked {
+		toCheck[p.id] = p.value
+	}
+	if err := s.refuseClashes(name, m, names, toCheck, allowed, "--name"); err != nil {
+		return err
 	}
 
 	if !enabled {
@@ -312,7 +343,7 @@ func runAddonsDisable(cmd *cobra.Command, name string) error {
 	return nil
 }
 
-func runAddonsRename(cmd *cobra.Command, name, pair string) error {
+func runAddonsRename(cmd *cobra.Command, name, pair string, rawShadows []string) error {
 	if !config.ValidAddonName(name) {
 		return usageErrorf("%q is not a valid add-on name (lower-case letters, digits and -, a letter first)", matcher.Sanitize(name))
 	}
@@ -326,6 +357,14 @@ func runAddonsRename(cmd *cobra.Command, name, pair string) error {
 	}
 	picked, err := parseRenames("rename", []string{pair}, m, name)
 	if err != nil {
+		return err
+	}
+	allowed, err := parseShadows(rawShadows, m, name)
+	if err != nil {
+		return err
+	}
+	toCheck := map[string]string{picked[0].id: picked[0].value}
+	if err := s.refuseClashes(name, m, namesToUse(s.cfg, name, m, picked), toCheck, allowed, "rename"); err != nil {
 		return err
 	}
 	if err := s.write([]configEdit{commandEdit(name, picked[0].id, picked[0].value)}); err != nil {
@@ -485,4 +524,160 @@ func patchViaTree(src []byte, edits []configEdit) ([]byte, error) {
 		}
 	}
 	return yamlio.Encode(root)
+}
+
+// parseShadows reads the --allow-shadow values: each must be a command id of the
+// add-on.
+func parseShadows(raw []string, m protocol.Manifest, name string) (map[string]bool, error) {
+	ids := make([]string, 0, len(m.Commands))
+	known := map[string]bool{}
+	for _, c := range m.Commands {
+		ids = append(ids, c.ID)
+		known[c.ID] = true
+	}
+	out := map[string]bool{}
+	for _, id := range raw {
+		if !known[id] {
+			return nil, usageErrorf("--allow-shadow: %q is not a command of add-on %s (commands: %s)",
+				matcher.Sanitize(id), name, matcher.Sanitize(strings.Join(ids, ", ")))
+		}
+		out[id] = true
+	}
+	return out, nil
+}
+
+// clash is one reason a proposed function name does not work or would hide
+// something. A soft clash (a PATH command, an alias) can be accepted on purpose; a
+// hard one (a shell's builtin or keyword, the entry name, another add-on's
+// function) never can.
+type clash struct {
+	ID, Name, Msg string
+	Soft          bool
+}
+
+// clashShells are the shells every name is checked for: config.yaml is shared, so
+// a name has to work in all three.
+var clashShells = []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish}
+
+// clashes checks the proposed function names, id to name, of add-on addon. cfg
+// carries the names of the add-on's other commands too (so two of its commands
+// cannot share one name). The enabled add-ons other than addon are loaded through
+// the manifest cache; one that cannot be loaded is skipped.
+func clashes(cfg config.Config, others []initgen.LoadedAddon, addon string, names map[string]string, getenv func(string) string) []clash {
+	ids := make([]string, 0, len(names))
+	for id := range names {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []clash
+	for _, id := range ids {
+		name := names[id]
+		// Group the shells that give the same message.
+		var order []string
+		shellsOf := map[string][]string{}
+		for _, sh := range clashShells {
+			msg := initgen.CheckName(cfg, others, addon, id, name, sh)
+			if msg == "" {
+				continue
+			}
+			if _, seen := shellsOf[msg]; !seen {
+				order = append(order, msg)
+			}
+			shellsOf[msg] = append(shellsOf[msg], string(sh))
+		}
+		for _, msg := range order {
+			if shells := shellsOf[msg]; len(shells) > 1 {
+				msg += " (" + strings.Join(shells, ", ") + ")"
+			}
+			out = append(out, clash{ID: id, Name: name, Msg: msg})
+		}
+		if len(order) > 0 {
+			continue // a name that cannot work needs no second reason
+		}
+		if p, ok := namecheck.PathCommand(getenv("PATH"), name, 500*time.Millisecond); ok {
+			out = append(out, clash{ID: id, Name: name, Soft: true,
+				Msg: fmt.Sprintf("%q is already a PATH command %s", name, p)})
+		}
+	}
+	return out
+}
+
+// loadOthers loads the manifests of the enabled add-ons other than skip through
+// the manifest cache, the way init does. An add-on that cannot be loaded is
+// skipped silently: it defines no functions until it loads.
+func (s *addonSession) loadOthers(skip string) []initgen.LoadedAddon {
+	var out []initgen.LoadedAddon
+	names := make([]string, 0, len(s.cfg.Addons))
+	for n, a := range s.cfg.Addons {
+		if a.Enabled && n != skip {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	core, _ := os.Executable()
+	sh, _ := dialect.Parse(os.Getenv(protocol.EnvShell))
+	opts := initgen.Options{Shell: sh, CorePath: core, CoreVersion: Version, Getenv: os.Getenv}
+	for _, n := range names {
+		exe, err := addon.Resolve(n, s.dirs, os.Getenv("PATH"))
+		if err != nil || exe == "" {
+			continue
+		}
+		env := initgen.HandshakeEnv(n, s.dirs, opts, s.cfg.Addons[n].Settings)
+		m, err := addon.LoadManifest(n, exe, s.dirs, env, s.cfg.Core.Timeout())
+		if err != nil {
+			continue
+		}
+		out = append(out, initgen.LoadedAddon{Name: n, Exe: exe, Manifest: m})
+	}
+	return out
+}
+
+// refuseClashes runs clashes for the ids in toCheck (full is every command's name
+// after the change) and, if any clash stands, prints one line each and fails with
+// the way out; nothing is written then. allowed are the ids whose soft clashes
+// were accepted with --allow-shadow. via is "--name" for enable and "rename" for
+// the rename command: it decides how the hint names the fix.
+func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []string, toCheck map[string]string, allowed map[string]bool, via string) error {
+	cfg := s.cfg
+	cfg.Addons = make(map[string]config.Addon, len(s.cfg.Addons)+1)
+	for k, v := range s.cfg.Addons {
+		cfg.Addons[k] = v
+	}
+	a := cfg.Addons[addon]
+	cm := map[string]string{}
+	for i, c := range m.Commands {
+		cm[c.ID] = full[i]
+	}
+	a.Commands = cm
+	cfg.Addons[addon] = a
+
+	var hard, soft []clash
+	for _, c := range clashes(cfg, s.loadOthers(addon), addon, toCheck, os.Getenv) {
+		switch {
+		case !c.Soft:
+			hard = append(hard, c)
+		case !allowed[c.ID]:
+			soft = append(soft, c)
+		}
+	}
+	if len(hard) == 0 && len(soft) == 0 {
+		return nil
+	}
+	errw := s.cmd.ErrOrStderr()
+	for _, c := range append(hard, soft...) {
+		fmt.Fprintf(errw, "my-workspace: command %s: %s\n", matcher.Sanitize(c.ID), matcher.Sanitize(c.Msg))
+	}
+	fix := func(id string) string {
+		if via == "rename" {
+			return fmt.Sprintf("my-workspace addons rename %s %s=<new>", addon, id)
+		}
+		return fmt.Sprintf("--name %s=<new>", id)
+	}
+	switch {
+	case len(hard) > 0:
+		return s.fail(1, "choose another name with %s; nothing was written", fix(hard[0].ID))
+	default:
+		return s.fail(1, "pass --allow-shadow %s to shadow it on purpose, or choose another name with %s; nothing was written",
+			soft[0].ID, fix(soft[0].ID))
+	}
 }

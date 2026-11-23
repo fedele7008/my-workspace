@@ -111,16 +111,73 @@ func (c claimant) check(sh dialect.Shell) string {
 	case isInternalName(c.name):
 		return fmt.Sprintf("%q is reserved for my-workspace internals; %s", c.name, skipped)
 	}
-	if kind, ok := dialect.ReservedOrBuiltin(sh, c.name); ok {
+	if what := shellTier(c.name, sh); what != "" {
+		return fmt.Sprintf("%q is %s; function not defined in %s", c.name, what, sh)
+	}
+	return ""
+}
+
+// shellTier says what a name is to sh when the shell or the generated code owns
+// it, in words that follow "is": "a zsh builtin", "a bash reserved word", "used
+// by the generated fish code". It is "" when the name is free of both. check and
+// CheckName share it, so init and the enable command agree on what is refused.
+func shellTier(name string, sh dialect.Shell) string {
+	if kind, ok := dialect.ReservedOrBuiltin(sh, name); ok {
 		what := "builtin"
 		if kind == dialect.KindReserved {
 			what = "reserved word"
 		}
-		return fmt.Sprintf("%q is a %s %s; function not defined in %s", c.name, sh, what, sh)
+		return fmt.Sprintf("a %s %s", sh, what)
 	}
 	for _, w := range dialect.TemplateWords(sh) {
-		if c.name == w {
-			return fmt.Sprintf("%q is used by the generated %s code; function not defined in %s", c.name, sh, sh)
+		if name == w {
+			return fmt.Sprintf("used by the generated %s code", sh)
+		}
+	}
+	return ""
+}
+
+// CheckName tells whether name can be the function name of command id of add-on
+// addon in shell sh, as a proposal rather than as something already written: it
+// returns the first reason it cannot, or "" when it is usable. The reasons are the
+// ones init applies (charset, my-workspace's own names, the shell's builtins and
+// reserved words, the words the generated code uses) plus the claims that init
+// would drop both functions for: the entry function name, a function of another
+// add-on in others, and another command of the same add-on, which is read from
+// cfg.Addons[addon].Commands (a caller that proposes several names puts them
+// there). It is pure: no PATH, no files, nothing executed.
+func CheckName(cfg config.Config, others []LoadedAddon, addon, id, name string, sh dialect.Shell) string {
+	switch {
+	case !nameCharset.MatchString(name):
+		return fmt.Sprintf("%q is not a valid function name (letters, digits, - and _, a letter first, at most 32)", name)
+	case isInternalName(name):
+		return fmt.Sprintf("%q is reserved for my-workspace internals", name)
+	}
+	if what := shellTier(name, sh); what != "" {
+		return fmt.Sprintf("%q is %s", name, what)
+	}
+	if name == cfg.Core.EntryName {
+		return fmt.Sprintf("%q is the entry function name (core.entry_name)", name)
+	}
+	for _, o := range others {
+		if o.Name == addon {
+			continue
+		}
+		resolved := ResolvedNames(cfg, o.Name, o.Manifest, sh)
+		for _, c := range o.Manifest.Commands {
+			if resolved[c.ID] == name {
+				return fmt.Sprintf("%q is already a function of add-on %s (command %s)", name, o.Name, c.ID)
+			}
+		}
+	}
+	ids := make([]string, 0, len(cfg.Addons[addon].Commands))
+	for other := range cfg.Addons[addon].Commands {
+		ids = append(ids, other)
+	}
+	sort.Strings(ids)
+	for _, other := range ids {
+		if other != id && cfg.Addons[addon].Commands[other] == name {
+			return fmt.Sprintf("%q is already the name of command %s of add-on %s", name, other, addon)
 		}
 	}
 	return ""

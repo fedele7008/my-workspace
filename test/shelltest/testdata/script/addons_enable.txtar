@@ -71,6 +71,40 @@ exec my-workspace addons disable repo
 stderr '--yes'
 grep '^    enabled: false$' xdg/config/my-workspace/config.yaml
 
+# Names that would not work are refused before anything is asked or written (D-12):
+# "r" is a zsh builtin, whatever shell the user is in now. No flag overrides it.
+rm xdg/config/my-workspace/config.yaml
+exec my-workspace config init
+cp xdg/config/my-workspace/config.yaml before.yaml
+! exec my-workspace addons enable repo --yes --name repo=r
+stderr '"r" is a zsh builtin'
+stderr '--name repo='
+cmp xdg/config/my-workspace/config.yaml before.yaml
+! exec my-workspace addons enable repo --yes --name repo=r --allow-shadow repo
+stderr '"r" is a zsh builtin'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+
+# The entry function name is taken too.
+! exec my-workspace addons enable repo --yes --name repo=mw
+stderr 'is the entry function name'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+
+# A PATH command is refused until --allow-shadow names the command id (D-12).
+mkdir bin
+cp rj.sh bin/rj
+chmod 755 bin/rj
+! exec my-workspace addons enable repo --yes
+stderr 'already a PATH command'
+stderr '--allow-shadow jump'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+! exec my-workspace addons enable repo --yes --allow-shadow nosuch
+stderr 'not a command of add-on repo'
+exec my-workspace addons enable repo --yes --allow-shadow jump
+grep '^    enabled: true$' xdg/config/my-workspace/config.yaml
+
+-- rj.sh --
+#!/bin/sh
+exit 0
 -- expected-enabled.yaml --
 # my-workspace configuration (schema 1).
 # Written by "my-workspace config init". Edit freely: unknown keys only warn.
