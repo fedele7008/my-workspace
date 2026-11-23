@@ -348,11 +348,11 @@ func TestBundleStructure(t *testing.T) {
 
 func TestBundleNewerFormat(t *testing.T) {
 	m := sampleManifest()
-	m.Format, m.MinReader = 2, 2
+	m.Format, m.MinReader = ReadFormat+1, ReadFormat+1 // format 2 is the tree format and is read now
 	raw := rawBundle(t, testPassword, []rawEntry{{name: "manifest.json", data: manifestJSON(t, m)}})
 	_, err := Read(bytes.NewReader(raw), testPassword)
-	if !errors.Is(err, ErrNewerFormat) || !strings.Contains(err.Error(), "format 2") {
-		t.Errorf("err = %v, want ErrNewerFormat naming format 2", err)
+	if !errors.Is(err, ErrNewerFormat) || !strings.Contains(err.Error(), fmt.Sprintf("format %d", ReadFormat+1)) {
+		t.Errorf("err = %v, want ErrNewerFormat naming format %d", err, ReadFormat+1)
 	}
 
 	m.MinReader = 1 // a newer writer that says an older reader still understands it

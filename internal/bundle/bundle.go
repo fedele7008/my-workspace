@@ -10,23 +10,18 @@
 //
 // Write and Read share every limit (MaxEntries, MaxDataFileBytes, MaxProgramBytes,
 // MaxTotalBytes), so a bundle Write produces is always one Read accepts.
+//
+// A bundle that carries working trees is format 2 (stream.go): each tree is one
+// more tar entry, streamed, outside those caps.
 package bundle
 
 import (
-	"archive/tar"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
-
-	"filippo.io/age"
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/protocol"
@@ -91,17 +86,18 @@ func detailed(sentinel error, format string, args ...any) error {
 // the lowest reader format that still understands it, so a later writer can add
 // fields without locking older readers out. Unknown fields are ignored on read.
 type Manifest struct {
-	Format      int       `json:"format"`
-	MinReader   int       `json:"min_reader"`
-	Created     time.Time `json:"created"`
-	ToolVersion string    `json:"tool_version"`
-	Protocol    int       `json:"protocol"`
-	Source      Source    `json:"source"`
-	Shells      []string  `json:"shells,omitempty"`
-	Addons      []Addon   `json:"addons"`
-	Files       []File    `json:"files"`
-	Secrets     Secrets   `json:"secrets"`
-	Binaries    *Binaries `json:"binaries,omitempty"`
+	Format      int         `json:"format"`
+	MinReader   int         `json:"min_reader"`
+	Created     time.Time   `json:"created"`
+	ToolVersion string      `json:"tool_version"`
+	Protocol    int         `json:"protocol"`
+	Source      Source      `json:"source"`
+	Shells      []string    `json:"shells,omitempty"`
+	Addons      []Addon     `json:"addons"`
+	Files       []File      `json:"files"`
+	Secrets     Secrets     `json:"secrets"`
+	Binaries    *Binaries   `json:"binaries,omitempty"`
+	Trees       []TreeEntry `json:"trees,omitempty"`
 }
 
 // Source describes the machine the bundle came from.
@@ -180,7 +176,7 @@ type Contents struct {
 
 // entryRE is the spelling of an entry name; the dot-only components are refused
 // separately.
-var entryRE = regexp.MustCompile(`^(manifest\.json|core/config\.yaml|addons/[a-z][a-z0-9-]{0,31}/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*|bin/my-workspace(-[a-z][a-z0-9-]{0,31})?)$`)
+var entryRE = regexp.MustCompile(`^(manifest\.json|core/config\.yaml|addons/[a-z][a-z0-9-]{0,31}/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*|bin/my-workspace(-[a-z][a-z0-9-]{0,31})?|trees/[0-9]{4}\.tar)$`)
 
 func validName(name string) bool {
 	if !entryRE.MatchString(name) {
@@ -195,6 +191,9 @@ func validName(name string) bool {
 }
 
 func isProgram(name string) bool { return strings.HasPrefix(name, "bin/") }
+
+// isTree reports whether name is in the working-tree class (trees/NNNN.tar).
+func isTree(name string) bool { return strings.HasPrefix(name, "trees/") }
 
 // caps applies the shared limits one entry at a time, so Write (before it
 // encrypts anything) and Read (while it unpacks) cannot drift apart.
@@ -234,101 +233,7 @@ func (c *caps) add(name string, size int64) error {
 // duplicate, a work factor above MaxWorkFactor and every cap (the error then
 // wraps ErrTooLarge and reads "bundle too large: <rule>").
 func Write(w io.Writer, password string, m Manifest, entries []Entry) error {
-	if password == "" {
-		return errors.New("bundle password is empty")
-	}
-	if WorkFactor < 1 || WorkFactor > MaxWorkFactor {
-		return fmt.Errorf("bundle work factor %d is outside 1..%d", WorkFactor, MaxWorkFactor)
-	}
-
-	sorted := make([]Entry, len(entries))
-	copy(sorted, entries)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
-
-	var c caps
-	// manifest.json counts as an entry from the start; its size is added below.
-	c.count++
-	files := make([]File, 0, len(sorted))
-	for i, e := range sorted {
-		if e.Path == manifestName || !validName(e.Path) {
-			return fmt.Errorf("bundle entry name %q is not allowed", matcher.Sanitize(e.Path))
-		}
-		if i > 0 && sorted[i-1].Path == e.Path {
-			return fmt.Errorf("bundle entry %q is listed twice", e.Path)
-		}
-		if err := c.add(e.Path, int64(len(e.Data))); err != nil {
-			return err
-		}
-		sum := sha256.Sum256(e.Data)
-		files = append(files, File{Path: e.Path, Size: int64(len(e.Data)), SHA256: hex.EncodeToString(sum[:])})
-	}
-
-	if m.Format == 0 {
-		m.Format = Format
-	}
-	if m.MinReader == 0 {
-		m.MinReader = Format
-	}
-	if m.Created.IsZero() {
-		m.Created = time.Now()
-	}
-	m.Created = m.Created.UTC().Truncate(time.Second)
-	m.Files = files
-	if m.Secrets.Kinds == nil {
-		m.Secrets.Kinds = map[string]int{} // encoded as {}: "no secrets" is a statement, not an absence
-	}
-	if m.Addons == nil {
-		m.Addons = []Addon{}
-	}
-	mdata, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode manifest: %w", err)
-	}
-	mdata = append(mdata, '\n')
-	// One entry of count was reserved for the manifest: add only its size here.
-	c.count--
-	if err := c.add(manifestName, int64(len(mdata))); err != nil {
-		return err
-	}
-
-	rec, err := age.NewScryptRecipient(password)
-	if err != nil {
-		return err
-	}
-	rec.SetWorkFactor(WorkFactor)
-	enc, err := age.Encrypt(w, rec)
-	if err != nil {
-		return err
-	}
-	gz := gzip.NewWriter(enc)
-	tw := tar.NewWriter(gz)
-	put := func(name string, data []byte) error {
-		mode := int64(0o600)
-		if isProgram(name) {
-			mode = 0o755
-		}
-		hdr := &tar.Header{Typeflag: tar.TypeReg, Name: name, Size: int64(len(data)), Mode: mode, ModTime: m.Created}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		_, err := tw.Write(data)
-		return err
-	}
-	if err := put(manifestName, mdata); err != nil {
-		return err
-	}
-	for _, e := range sorted {
-		if err := put(e.Path, e.Data); err != nil {
-			return err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	if err := gz.Close(); err != nil {
-		return err
-	}
-	return enc.Close()
+	return WriteStream(w, password, m, entries, nil)
 }
 
 // capped passes through at most left bytes of r and fails with ErrTooLarge when r
@@ -368,14 +273,7 @@ const streamBound = MaxTotalBytes + MaxEntries*(2048+512) + 4096
 // so nothing is trusted that was not authenticated and listed in the manifest. A
 // file whose bytes differ from the manifest is returned in Contents.Bad.
 func Read(r io.Reader, password string) (*Contents, error) {
-	c, err := read(r, password)
-	if err != nil && errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrDamaged) {
-		// A bundle past the caps cannot be read, which is what ErrDamaged says to a
-		// caller that does not care why; ErrTooLarge stays matchable for the one
-		// that does.
-		return nil, &both{err: err, also: ErrDamaged}
-	}
-	return c, err
+	return ReadStream(r, password, nil)
 }
 
 // both is an error that matches a second sentinel as well as the one it wraps.
@@ -387,125 +285,12 @@ type both struct {
 func (e *both) Error() string   { return e.err.Error() }
 func (e *both) Unwrap() []error { return []error{e.err, e.also} }
 
-func read(r io.Reader, password string) (*Contents, error) {
-	id, err := age.NewScryptIdentity(password)
-	if err != nil {
-		return nil, ErrWrongPassword
-	}
-	id.SetMaxWorkFactor(MaxWorkFactor)
-	dec, err := age.Decrypt(r, id)
-	if err != nil {
-		if errors.Is(err, age.ErrIncorrectIdentity) {
-			return nil, ErrWrongPassword
-		}
-		var nm *age.NoIdentityMatchError
-		if errors.As(err, &nm) {
-			return nil, ErrWrongPassword
-		}
-		// age compares the header's work factor with the maximum before it derives
-		// any key, so refusing here costs nothing (T-03-12).
-		if strings.Contains(err.Error(), "work factor") {
-			return nil, detailed(ErrDamaged, "bundle asks for a key-derivation cost above the limit; refused")
-		}
-		return nil, detailed(ErrDamaged, "cannot decrypt")
-	}
-	gz, err := gzip.NewReader(dec)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	stream := &capped{r: gz, left: streamBound}
-	tr := tar.NewReader(stream)
-
-	out := &Contents{Files: map[string][]byte{}}
-	var c caps
-	seen := map[string]bool{}
-	first := true
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, readFailure(err)
-		}
-		if hdr.Typeflag != tar.TypeReg {
-			return nil, detailed(ErrDamaged, "entry %q is not a regular file", hdr.Name)
-		}
-		if !validName(hdr.Name) {
-			return nil, detailed(ErrDamaged, "entry name %q is not allowed", hdr.Name)
-		}
-		if seen[hdr.Name] {
-			return nil, detailed(ErrDamaged, "entry %q appears twice", hdr.Name)
-		}
-		seen[hdr.Name] = true
-		if first != (hdr.Name == manifestName) {
-			return nil, detailed(ErrDamaged, "manifest.json is not the first entry")
-		}
-		if err := c.add(hdr.Name, hdr.Size); err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(tr, hdr.Size))
-		if err != nil {
-			return nil, readFailure(err)
-		}
-		if int64(len(data)) != hdr.Size {
-			return nil, detailed(ErrDamaged, "entry %q is cut short", hdr.Name)
-		}
-		if first {
-			first = false
-			if err := json.Unmarshal(data, &out.Manifest); err != nil {
-				return nil, detailed(ErrDamaged, "manifest.json is not valid")
-			}
-			if err := checkManifest(out.Manifest); err != nil {
-				return nil, err
-			}
-			out.ManifestRaw = data
-			continue
-		}
-		out.Files[hdr.Name] = data
-	}
-	// Drain what follows the end blocks: the rest of the age stream is
-	// authenticated only when it is read to its last chunk.
-	if _, err := io.Copy(io.Discard, stream); err != nil {
-		return nil, readFailure(err)
-	}
-	if first {
-		return nil, detailed(ErrDamaged, "manifest.json is missing")
-	}
-
-	listed := make(map[string]File, len(out.Manifest.Files))
-	for _, f := range out.Manifest.Files {
-		if !validName(f.Path) || f.Path == manifestName {
-			return nil, detailed(ErrDamaged, "manifest lists %q, which is not a bundle file name", f.Path)
-		}
-		if _, dup := listed[f.Path]; dup {
-			return nil, detailed(ErrDamaged, "manifest lists %q twice", f.Path)
-		}
-		listed[f.Path] = f
-		if _, ok := out.Files[f.Path]; !ok {
-			return nil, detailed(ErrDamaged, "manifest lists %q, which the bundle does not hold", f.Path)
-		}
-	}
-	for name, data := range out.Files {
-		f, ok := listed[name]
-		if !ok {
-			return nil, detailed(ErrDamaged, "entry %q is not listed in the manifest", name)
-		}
-		sum := sha256.Sum256(data)
-		if f.Size != int64(len(data)) || !strings.EqualFold(f.SHA256, hex.EncodeToString(sum[:])) {
-			out.Bad = append(out.Bad, name)
-		}
-	}
-	sort.Strings(out.Bad)
-	return out, nil
-}
-
 // checkManifest decides whether this reader may use m.
 func checkManifest(m Manifest) error {
 	if m.Format < 1 {
 		return detailed(ErrDamaged, "manifest has no format")
 	}
-	if m.Format > Format && m.MinReader > Format {
+	if m.Format > readFormat && m.MinReader > readFormat {
 		return &wrapped{
 			sentinel: ErrNewerFormat,
 			text:     fmt.Sprintf("created by a newer my-workspace (format %d); upgrade to read it", m.Format),

@@ -6,6 +6,7 @@
 package portable
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -70,6 +71,12 @@ type ExportOptions struct {
 	// WithBinaries also packs the running core (CorePath) and the executable of
 	// every add-on that was exported, for this machine's OS and CPU (D-04).
 	WithBinaries bool
+	// Trees, when set, also packs the working trees the add-ons declare, as the
+	// selection says (D-17, D-18). Nil packs none and the bundle stays format 1.
+	Trees *TreeSelection
+	// Ctx stops a long tree packing (the spool files are then removed); nil means
+	// context.Background.
+	Ctx context.Context
 }
 
 // Export writes the bundle and returns its path. The steps, in order:
@@ -153,7 +160,14 @@ func Export(o ExportOptions) (string, error) {
 		}
 	}
 
+	ctx := o.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	entries := []bundle.Entry{{Path: "core/config.yaml", Data: cfgBytes}}
+	var offered []declared // working trees the add-ons declared and the core may pack
+	seenTrees := map[string]bool{}
 	sources := []secretSource{{Addon: "core", Files: []bundle.Entry{{Path: "config.yaml", Data: cfgBytes}}}}
 	var manifestAddons []bundle.Addon
 	exported := map[string]string{} // add-on name -> its executable, for --with-binaries
@@ -185,7 +199,7 @@ func Export(o ExportOptions) (string, error) {
 			fmt.Fprintf(stderr, "export: add-on %s has no export hook; its state is not in the bundle\n", name)
 			continue
 		}
-		res, err := addon.RunExport(exe, env, protocol.ExportRequest{Schema: 1, Home: home}, addon.ExportTimeout)
+		res, err := addon.RunExport(exe, env, protocol.ExportRequest{Schema: 1, Home: home, Trees: o.Trees != nil}, addon.ExportTimeout)
 		if err != nil {
 			return "", fail(exitFailure, "export: add-on %s: %s", name, matcher.Sanitize(err.Error()))
 		}
@@ -194,6 +208,13 @@ func Export(o ExportOptions) (string, error) {
 		}
 		for _, w := range res.Warnings {
 			fmt.Fprintf(stderr, "export: %s: %s\n", name, matcher.Sanitize(w))
+		}
+		if o.Trees != nil {
+			ok, warns := validateDecls(name, res.Trees, res.WorkRoot, home, seenTrees)
+			for _, w := range warns {
+				fmt.Fprintf(stderr, "export: %s\n", w)
+			}
+			offered = append(offered, ok...)
 		}
 		files := make([]string, 0, len(res.Files))
 		src := secretSource{Addon: name, Refs: res.Secrets}
@@ -230,10 +251,24 @@ func Export(o ExportOptions) (string, error) {
 		}
 	}
 
+	// Selection errors (an unknown id) end the export here, before anything is
+	// packed or written.
+	var chosen []declared
+	if o.Trees != nil {
+		if o.Trees.Bare && len(o.Trees.IDs) == 0 && looksLikeTreeID(o.Out, offered) {
+			return "", fail(2, "export: %q looks like a tree id: write --with-trees=%s (with =); to name the bundle %s, write ./%s",
+				matcher.Sanitize(o.Out), matcher.Sanitize(o.Out), matcher.Sanitize(o.Out), matcher.Sanitize(o.Out))
+		}
+		if chosen, err = selectTrees(offered, *o.Trees); err != nil {
+			return "", err
+		}
+		if len(chosen) == 0 {
+			fmt.Fprintln(stderr, "export: no working trees to pack")
+		}
+	}
+
 	host, _ := os.Hostname()
 	m := bundle.Manifest{
-		Format:      bundle.Format,
-		MinReader:   bundle.Format,
 		Created:     now().UTC(),
 		ToolVersion: o.CoreVersion,
 		Protocol:    protocol.Version,
@@ -257,7 +292,16 @@ func Export(o ExportOptions) (string, error) {
 		m.Binaries = bins
 		fmt.Fprintf(stderr, "export: packed %d programs for %s/%s\n", len(progs), bins.OS, bins.Arch)
 	}
-	if err := writeBundle(out, o.Force, o.Password, m, entries); err != nil {
+	var treeSrc []bundle.TreeSource
+	if len(chosen) > 0 {
+		var cleanup func()
+		treeSrc, cleanup, err = packTrees(ctx, chosen, filepath.Dir(out), stderr)
+		defer cleanup()
+		if err != nil {
+			return "", fail(exitFailure, "export: %s", matcher.Sanitize(err.Error()))
+		}
+	}
+	if err := writeBundle(out, o.Force, o.Password, m, entries, treeSrc); err != nil {
 		var xe *ExitError
 		if errors.As(err, &xe) {
 			return "", err
@@ -268,7 +312,11 @@ func Export(o ExportOptions) (string, error) {
 		return "", fail(exitFailure, "export: %v", err)
 	}
 	fmt.Fprintln(stdout, out)
-	fmt.Fprintf(stderr, "export: wrote %s (%d add-ons, %d files)\n", out, len(manifestAddons), len(entries))
+	if len(treeSrc) > 0 {
+		fmt.Fprintf(stderr, "export: wrote %s (%d add-ons, %d files, %d trees)\n", out, len(manifestAddons), len(entries), len(treeSrc))
+	} else {
+		fmt.Fprintf(stderr, "export: wrote %s (%d add-ons, %d files)\n", out, len(manifestAddons), len(entries))
+	}
 	reportSecrets(stderr, m.Secrets)
 	return out, nil
 }
@@ -387,7 +435,7 @@ func outputPath(out string, now func() time.Time) (string, error) {
 // puts it at out: with os.Link, which fails when out exists (no-clobber, and no
 // window in which out holds a partial file), or with os.Rename when force is set.
 // The temporary file is removed on every path.
-func writeBundle(out string, force bool, password string, m bundle.Manifest, entries []bundle.Entry) error {
+func writeBundle(out string, force bool, password string, m bundle.Manifest, entries []bundle.Entry, trees []bundle.TreeSource) error {
 	dir := filepath.Dir(out)
 	tmp, err := os.CreateTemp(dir, ".mwbundle-*.tmp") // O_CREATE|O_EXCL, mode 0600
 	if err != nil {
@@ -395,7 +443,7 @@ func writeBundle(out string, force bool, password string, m bundle.Manifest, ent
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
-	if err := bundle.Write(tmp, password, m, entries); err != nil {
+	if err := bundle.WriteStream(tmp, password, m, entries, trees); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -433,4 +481,87 @@ func hookedShells(corePath string, getenv func(string) string) []string {
 		}
 	}
 	return shells
+}
+
+// looksLikeTreeID reports whether the FILE argument, written after a bare
+// --with-trees, is probably a tree id the user meant to give the flag: no slash, no
+// bundle extension, and equal to a declared id (RESEARCH open question 6).
+func looksLikeTreeID(file string, offered []declared) bool {
+	if file == "" || strings.Contains(file, "/") || strings.HasSuffix(file, bundle.Ext) {
+		return false
+	}
+	for _, d := range offered {
+		if d.Decl.ID == file {
+			return true
+		}
+	}
+	return false
+}
+
+// packTrees packs the chosen trees, one after the other, each into a spool file in
+// dir, and returns the sources WriteStream reads. All trees are spooled before the
+// bundle is written because the manifest lists every size and hash first. A spool
+// is removed as soon as its source has been read; the returned cleanup removes the
+// rest and must run on every path (the spools hold plaintext). On an error the
+// spools made so far are already removed.
+func packTrees(ctx context.Context, chosen []declared, dir string, stderr io.Writer) ([]bundle.TreeSource, func(), error) {
+	var spools []string
+	cleanup := func() {
+		for _, p := range spools {
+			_ = os.Remove(p)
+		}
+	}
+	var out []bundle.TreeSource
+	for i, d := range chosen {
+		spool, te, notes, err := packTree(ctx, d.Decl.Path, dir, nil)
+		if err != nil {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("pack tree %s: %w", d.Decl.ID, err)
+		}
+		spools = append(spools, spool)
+		te.ID = d.Decl.ID
+		te.Addon = d.Addon
+		te.Label = d.Decl.Label
+		te.Portable = d.Decl.Portable
+		te.Entry = fmt.Sprintf("trees/%04d.tar", i+1)
+		fmt.Fprintf(stderr, "export: packed %s (%d files, %s)\n", matcher.Sanitize(d.Decl.ID), te.Files, humanSize(te.Bytes))
+		for _, n := range notes {
+			fmt.Fprintf(stderr, "export: %s: %s\n", matcher.Sanitize(d.Decl.ID), matcher.Sanitize(n))
+		}
+		path := spool
+		out = append(out, bundle.TreeSource{Tree: te, Open: func() (io.ReadCloser, error) {
+			f, err := os.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			return &removeOnClose{File: f}, nil
+		}})
+	}
+	return out, cleanup, nil
+}
+
+// removeOnClose deletes the file it wraps when it is closed.
+type removeOnClose struct{ *os.File }
+
+func (r *removeOnClose) Close() error {
+	err := r.File.Close()
+	if rerr := os.Remove(r.File.Name()); err == nil && rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		err = rerr
+	}
+	return err
+}
+
+// humanSize is n bytes in KiB, MiB or GiB with one decimal, or plain bytes below
+// 1 KiB.
+func humanSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit && exp < 3; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGT"[exp])
 }

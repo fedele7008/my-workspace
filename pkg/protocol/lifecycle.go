@@ -87,10 +87,42 @@ const (
 
 // ExportRequest is what __export reads on stdin. Home is the user's home
 // directory on the exporting machine, so the add-on can encode paths (see
-// addonsdk.PortablePaths).
+// addonsdk.PortablePaths). Trees is set only when the user asked for working
+// trees (`export --with-trees`): the add-on then also declares, in
+// ExportResult.Trees, the folders the core may pack. Without it an add-on declares
+// none.
 type ExportRequest struct {
 	Schema int    `json:"schema"`
 	Home   string `json:"home"`
+	Trees  bool   `json:"trees,omitempty"`
+}
+
+// TreeDecl is one working tree an add-on offers for a bundle. The add-on only
+// declares it: the core packs the folder itself, so tree data never travels in the
+// JSON answer, and it packs only a folder under the user's home or the add-on's
+// WorkRoot.
+//
+//   - ID names the tree for the user (`--with-trees=<id>`) and across a bundle; it
+//     is unique over all add-ons and spelled [A-Za-z0-9][A-Za-z0-9._+-]{0,63}.
+//   - Label is a short human description, for lists.
+//   - Path is the absolute folder on this machine.
+//   - Portable is the same folder in portable form ({work_root}/... or ~/...,
+//     see addonsdk.PortablePaths), so the importing side can place it.
+//   - Note is a short remark shown next to the tree, such as "no remote".
+type TreeDecl struct {
+	ID       string `json:"id"`
+	Label    string `json:"label,omitempty"`
+	Path     string `json:"path"`
+	Portable string `json:"portable,omitempty"`
+	Note     string `json:"note,omitempty"`
+}
+
+// TreeTarget says where a tree lives on the importing machine after an add-on's
+// merge: ID is a TreeDecl ID listed in ImportRequest.Trees, Path the absolute
+// folder that tree is restored into.
+type TreeTarget struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
 }
 
 // PayloadFile is one file of an add-on's state. Path is a slash-separated
@@ -127,6 +159,9 @@ type ExportResult struct {
 	Secrets       []SecretRef   `json:"secrets,omitempty"`
 	View          *View         `json:"view,omitempty"`
 	Warnings      []string      `json:"warnings,omitempty"`
+	// Trees are the working trees the add-on offers. It answers with them only
+	// when ExportRequest.Trees was set.
+	Trees []TreeDecl `json:"trees,omitempty"`
 }
 
 // Party describes one side of a migration: the machine the bundle came from or
@@ -140,6 +175,10 @@ type Party struct {
 // ImportRequest is what __import reads on its request descriptor. BackupDir is
 // the folder the add-on copies every file into before it changes it; an empty
 // BackupDir means the add-on must not change any file.
+//
+// Trees lists the TreeDecl IDs of this add-on that the core restores from the
+// bundle after __import returns. The add-on must not re-clone those, and answers
+// ImportResult.Trees with the folder each one lives in after its merge.
 type ImportRequest struct {
 	Schema           int           `json:"schema"`
 	PayloadSchema    int           `json:"payload_schema"`
@@ -152,6 +191,7 @@ type ImportRequest struct {
 	Interactive      bool          `json:"interactive"`
 	BackupDir        string        `json:"backup_dir"`
 	Files            []PayloadFile `json:"files"`
+	Trees            []string      `json:"trees,omitempty"`
 }
 
 // Change is one line of an import report. Action is one of add, same, keep,
@@ -169,6 +209,8 @@ type ImportResult struct {
 	Changes  []Change `json:"changes"`
 	Warnings []string `json:"warnings,omitempty"`
 	BackedUp []string `json:"backed_up,omitempty"`
+	// Trees is where each ImportRequest.Trees ID lives after the merge.
+	Trees []TreeTarget `json:"trees,omitempty"`
 }
 
 // DoctorCheck is one health check. Status is ok, warn or error; Fix is what the

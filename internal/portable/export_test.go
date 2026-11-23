@@ -34,7 +34,7 @@ func TestWriteBundleLeavesNothingBehind(t *testing.T) {
 	small := []bundle.Entry{{Path: "core/config.yaml", Data: []byte("schema: 1\n")}}
 
 	huge := []bundle.Entry{{Path: "core/config.yaml", Data: make([]byte, bundle.MaxDataFileBytes+1)}}
-	err := writeBundle(out, false, "correct-horse-battery", bundle.Manifest{}, huge)
+	err := writeBundle(out, false, "correct-horse-battery", bundle.Manifest{}, huge, nil)
 	if !errors.Is(err, bundle.ErrTooLarge) {
 		t.Fatalf("oversize: %v, want ErrTooLarge", err)
 	}
@@ -42,7 +42,7 @@ func TestWriteBundleLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("after a refusal the directory holds %v, want nothing", got)
 	}
 
-	if err := writeBundle(out, false, "correct-horse-battery", bundle.Manifest{}, small); err != nil {
+	if err := writeBundle(out, false, "correct-horse-battery", bundle.Manifest{}, small, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(t, dir); len(got) != 1 || got[0] != "ws.mwbundle" {
@@ -53,7 +53,7 @@ func TestWriteBundleLeavesNothingBehind(t *testing.T) {
 	}
 	before, _ := os.ReadFile(out)
 
-	err = writeBundle(out, false, "correct-horse-battery", bundle.Manifest{}, small)
+	err = writeBundle(out, false, "correct-horse-battery", bundle.Manifest{}, small, nil)
 	var xe *ExitError
 	if !errors.As(err, &xe) || xe.Code != 1 {
 		t.Fatalf("second write: %v, want ExitError 1", err)
@@ -65,7 +65,7 @@ func TestWriteBundleLeavesNothingBehind(t *testing.T) {
 		t.Errorf("a temporary file was left behind: %v", got)
 	}
 
-	if err := writeBundle(out, true, "correct-horse-battery", bundle.Manifest{}, small); err != nil {
+	if err := writeBundle(out, true, "correct-horse-battery", bundle.Manifest{}, small, nil); err != nil {
 		t.Fatalf("forced write: %v", err)
 	}
 	if after, _ := os.ReadFile(out); string(after) == string(before) {

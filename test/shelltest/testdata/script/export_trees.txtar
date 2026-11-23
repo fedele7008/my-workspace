@@ -1,0 +1,85 @@
+# FB-13, D-17, D-18 (export side): `my-workspace export --with-trees` through the
+# shipped core, the repo add-on and a real git. A checkout that was never pushed
+# anywhere (`solo`: a committed file, an untracked file and an ignored file) goes
+# into the encrypted bundle byte for byte, .git included; `inspect` lists the
+# tree and `inspect --extract` hands its tar back.
+#
+# Prohibitions covered here: an unknown alias is refused before anything is
+# written, and the message lists the known ones (D-18); a bundle without trees is
+# still format 1 and shows no trees line (one-way format, Plan 03.2-05 Task 1);
+# a bare --with-trees followed by a word that is a tree id is refused instead of
+# silently taking the id as the bundle name (RESEARCH open question 6).
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_SHELL=bash
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# The checkout: tracked.txt is committed, untracked.txt is not, ignored.log is
+# ignored by .gitignore. None of it was ever pushed (no remote).
+exec git -c init.defaultBranch=main init -q home/work/solo
+exec git -C home/work/solo symbolic-ref HEAD refs/heads/main
+exec git -C home/work/solo add tracked.txt .gitignore
+exec git -C home/work/solo -c user.name=mw -c user.email=mw@test -c commit.gpgsign=false commit -q -m one
+exec my-workspace run repo repo -- add --path $WORK/home/work/solo --project solo
+stderr 'registered solo'
+
+# Tracer: the tree is packed into a format 2 bundle and listed.
+exec my-workspace export $WORK/b.mwbundle --with-trees=solo
+stderr 'export: packed solo \([0-9]+ files, '
+stderr '\(1 add-ons, [0-9]+ files, 1 trees\)'
+exec my-workspace inspect $WORK/b.mwbundle
+stdout 'format 2'
+stdout 'trees:     solo \([0-9]+ files, [^)]+\) from repo'
+stdout 'checksums: OK'
+
+# The tree comes back byte for byte: untracked and ignored files and .git too.
+exec my-workspace inspect --extract $WORK/x $WORK/b.mwbundle
+exists x/trees/0001.tar
+mkdir restored
+exec tar -xf x/trees/0001.tar -C restored
+cmp restored/tracked.txt home/work/solo/tracked.txt
+cmp restored/untracked.txt home/work/solo/untracked.txt
+cmp restored/ignored.log home/work/solo/ignored.log
+cmp restored/.git/HEAD home/work/solo/.git/HEAD
+exists restored/.git/objects
+
+# Bare --with-trees packs every declared tree.
+exec my-workspace export $WORK/all.mwbundle --with-trees
+stderr 'export: packed solo'
+exec my-workspace inspect $WORK/all.mwbundle
+stdout 'trees:     solo '
+
+# Without the flag the bundle is format 1 and has no trees line.
+exec my-workspace export $WORK/plain.mwbundle
+exec my-workspace inspect $WORK/plain.mwbundle
+stdout 'format 1'
+! stdout 'trees:'
+
+# An unknown alias is refused before anything is written; the known ones are named.
+! exec my-workspace export $WORK/c.mwbundle --with-trees=nosuch
+stderr 'nosuch'
+stderr 'known trees: solo'
+! exists c.mwbundle
+
+# The spool files never outlive the command.
+exec /bin/sh -c 'ls -A "$0" | grep -c "^\.mwtree-" || true' $WORK
+! stdout '^[1-9]'
+
+# A bare --with-trees followed by a word that is a tree id: refuse, say how to fix.
+! exec my-workspace export --with-trees solo
+stderr 'looks like a tree id: write --with-trees=solo'
+! exists solo
+
+-- home/work/solo/tracked.txt --
+committed
+-- home/work/solo/untracked.txt --
+never added to git
+-- home/work/solo/ignored.log --
+ignored by .gitignore
+-- home/work/solo/.gitignore --
+ignored.log
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true

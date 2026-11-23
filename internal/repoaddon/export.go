@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"my-workspace/internal/fsutil"
@@ -75,12 +76,42 @@ func Export(ctx addonsdk.Context, req protocol.ExportRequest) (protocol.ExportRe
 	res.Secrets = refs
 	res.Summary = fmt.Sprintf("%d profiles", len(profiles))
 
+	if req.Trees {
+		res.Trees = treeDecls(profiles, home, pp)
+	}
+
 	view := &protocol.View{Header: append(slices.Clone(Header), "remote")}
 	for _, p := range profiles {
 		view.Rows = append(view.Rows, append(Cells(p, home), p.Remote))
 	}
 	res.View = view
 	return res, nil
+}
+
+// treeDecls offers every profile whose folder exists as a working tree: the core
+// packs it when the user asked for it (`export --with-trees`). The add-on only
+// declares id, label, folder and portable path; no tree bytes pass through here.
+func treeDecls(profiles []Profile, home string, pp addonsdk.PortablePaths) []protocol.TreeDecl {
+	var decls []protocol.TreeDecl
+	for _, p := range profiles {
+		path := p.Path(home)
+		if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+			continue
+		}
+		enc, _ := pp.Encode(path)
+		note := ""
+		if p.Remote == "" {
+			note = "no remote"
+		}
+		decls = append(decls, protocol.TreeDecl{
+			ID:       p.Name(),
+			Label:    strings.TrimSpace(p.Project + " " + p.Version),
+			Path:     path,
+			Portable: enc,
+			Note:     note,
+		})
+	}
+	return decls
 }
 
 // portableRepoYAML is the repo.yaml bytes to bundle: every profile's parent

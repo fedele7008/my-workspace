@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -20,8 +21,9 @@ func init() { addCommand(newExportCmd) }
 // else on stderr.
 func newExportCmd() *cobra.Command {
 	var force, withBinaries bool
+	var withTrees string
 	cmd := &cobra.Command{
-		Use:   "export [FILE] [--force] [--with-binaries]",
+		Use:   "export [FILE] [--force] [--with-binaries] [--with-trees[=a,b]]",
 		Short: "Write the workspace into one password-protected bundle",
 		Long: "Write config.yaml and the state of every enabled add-on into one encrypted\n" +
 			"bundle (FILE, default my-workspace-<date>-<time>.mwbundle in the current\n" +
@@ -30,6 +32,11 @@ func newExportCmd() *cobra.Command {
 			"exported, so a machine with the same operating system and CPU can install\n" +
 			"them from the bundle on import. The bundle then holds programs, which\n" +
 			"import only copies and never runs.\n\n" +
+			"--with-trees also packs repo working trees byte for byte: everything in the\n" +
+			"folder, .git, untracked and ignored files included. Bare --with-trees packs\n" +
+			"every repo; --with-trees=a,b packs only those aliases (write the = sign,\n" +
+			"otherwise the next word is taken as FILE). There is no size limit. A bundle\n" +
+			"with trees can only be read by this version or a newer one.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
 			"(or a terminal prompt); it is never taken as an argument.",
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -44,6 +51,13 @@ func newExportCmd() *cobra.Command {
 			if len(args) == 1 {
 				out = args[0]
 			}
+			var trees *portable.TreeSelection
+			if cmd.Flags().Changed("with-trees") {
+				var err error
+				if trees, err = parseTreeSelection(withTrees); err != nil {
+					return err
+				}
+			}
 			password, err := bundlePassword(stderr, true)
 			if err != nil {
 				return reportExit(stderr, err)
@@ -56,6 +70,8 @@ func newExportCmd() *cobra.Command {
 				Out:          out,
 				Force:        force,
 				WithBinaries: withBinaries,
+				Trees:        trees,
+				Ctx:          cmd.Context(),
 				Password:     password,
 				Getenv:       os.Getenv,
 				CorePath:     corePath,
@@ -75,7 +91,27 @@ func newExportCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "replace FILE when it already exists")
 	cmd.Flags().BoolVar(&withBinaries, "with-binaries", false, "also pack this my-workspace and the exported add-ons (same OS and CPU only)")
+	cmd.Flags().StringVar(&withTrees, "with-trees", "", "also pack repo working trees byte for byte: all of them, or only the aliases in --with-trees=a,b (use =)")
+	cmd.Flags().Lookup("with-trees").NoOptDefVal = "*"
 	return cmd
+}
+
+// parseTreeSelection reads the value of --with-trees: "*" (the bare flag) is every
+// tree, otherwise a comma list of aliases. An empty list is a usage error.
+func parseTreeSelection(v string) (*portable.TreeSelection, error) {
+	if v == "*" {
+		return &portable.TreeSelection{All: true, Bare: true}, nil
+	}
+	var ids []string
+	for _, id := range strings.Split(v, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, usageErrorf("--with-trees needs at least one alias after =, or no value to pack every tree")
+	}
+	return &portable.TreeSelection{IDs: ids}, nil
 }
 
 // reportExit prints the message of an exitError on stderr, once, and returns it

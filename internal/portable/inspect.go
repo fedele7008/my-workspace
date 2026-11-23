@@ -1,7 +1,6 @@
 package portable
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -53,15 +52,31 @@ func Inspect(o InspectOptions) error {
 		stderr = io.Discard
 	}
 
-	raw, err := fsutil.ReadResolved(o.Path, bundleFileMax)
+	f, err := fsutil.OpenResolved(o.Path)
 	if err != nil {
 		return fail(exitFailure, "read %s: %s", matcher.Sanitize(o.Path), matcher.Sanitize(unwrapPathError(err)))
 	}
-	c, err := bundle.Read(bytes.NewReader(raw), o.Password)
+	defer f.Close()
+
+	// Trees are streamed to disk while the bundle is read, never buffered; with
+	// --extract they land beneath the extract folder (created on the first tree).
+	var tx *treeExtractor
+	defer func() { tx.close() }()
+	var onTree func(bundle.TreeEntry, io.Reader) error
+	if o.Extract != "" {
+		tx = &treeExtractor{dir: o.Extract}
+		onTree = tx.write
+	}
+	c, err := bundle.ReadStream(f, o.Password, onTree)
 	if err != nil {
+		tx.discard()
+		var xe *ExitError
+		if errors.As(err, &xe) {
+			return err
+		}
 		return fail(exitFailure, "%s", matcher.Sanitize(err.Error()))
 	}
-	if o.Extract != "" {
+	if o.Extract != "" && !tx.started() {
 		if err := checkExtractDir(o.Extract); err != nil {
 			return err
 		}
@@ -108,6 +123,19 @@ func Inspect(o InspectOptions) error {
 			label = strings.Repeat(" ", len(label))
 		}
 		put("%s%s %s (%s)", label, show(a.Name), show(a.Version), show(a.Summary))
+	}
+
+	switch {
+	case len(m.Trees) > 0:
+		for i, t := range m.Trees {
+			label := "trees:     "
+			if i > 0 {
+				label = strings.Repeat(" ", len(label))
+			}
+			put("%s%s (%d files, %s) from %s", label, show(t.ID), t.Files, humanSize(t.Bytes), show(t.Addon))
+		}
+	case m.Format >= bundle.FormatTrees:
+		put("trees:     none")
 	}
 
 	if len(c.Bad) == 0 {
@@ -159,13 +187,16 @@ func Inspect(o InspectOptions) error {
 	}
 
 	if len(c.Bad) > 0 {
+		tx.discard()
 		return fail(exitFailure, "inspect: the bundle does not match its checksums")
 	}
 	if o.Extract != "" {
 		n, err := extract(o.Extract, c)
 		if err != nil {
+			tx.discard()
 			return err
 		}
+		n += tx.count()
 		fmt.Fprintf(stderr, "inspect: extracted %d files to %s\n", n, matcher.Sanitize(o.Extract))
 		if len(m.Secrets.Items) > 0 || len(m.Secrets.Kinds) > 0 {
 			fmt.Fprintf(stderr, "inspect: the extracted files hold secrets in plain text; delete %s when done\n", matcher.Sanitize(o.Extract))
@@ -298,4 +329,82 @@ func extract(dir string, c *bundle.Contents) (int, error) {
 		}
 	}
 	return len(names), nil
+}
+
+// treeExtractor writes each tree entry of a bundle, as it is read, to
+// <dir>/trees/NNNN.tar. It creates dir lazily (the first tree), so a bundle without
+// trees leaves the folder to extract. Every write goes through os.Root. Its methods
+// accept a nil receiver (no --extract).
+type treeExtractor struct {
+	dir     string
+	root    *os.Root
+	madeDir bool
+	written []string
+}
+
+func (t *treeExtractor) started() bool { return t != nil && t.root != nil }
+
+func (t *treeExtractor) count() int {
+	if t == nil {
+		return 0
+	}
+	return len(t.written)
+}
+
+func (t *treeExtractor) write(te bundle.TreeEntry, r io.Reader) error {
+	if t.root == nil {
+		if err := checkExtractDir(t.dir); err != nil {
+			return err
+		}
+		_, serr := os.Stat(t.dir)
+		t.madeDir = errors.Is(serr, os.ErrNotExist)
+		if err := os.MkdirAll(t.dir, 0o700); err != nil {
+			return fail(exitFailure, "inspect: create %s: %s", matcher.Sanitize(t.dir), matcher.Sanitize(unwrapPathError(err)))
+		}
+		root, err := os.OpenRoot(t.dir)
+		if err != nil {
+			return fail(exitFailure, "inspect: open %s: %s", matcher.Sanitize(t.dir), matcher.Sanitize(unwrapPathError(err)))
+		}
+		t.root = root
+		if err := root.MkdirAll("trees", 0o700); err != nil {
+			return fail(exitFailure, "inspect: create trees: %s", matcher.Sanitize(unwrapPathError(err)))
+		}
+	}
+	f, err := t.root.OpenFile(te.Entry, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fail(exitFailure, "inspect: write %s: %s", matcher.Sanitize(te.Entry), matcher.Sanitize(unwrapPathError(err)))
+	}
+	t.written = append(t.written, te.Entry)
+	if _, err := io.Copy(f, r); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fail(exitFailure, "inspect: write %s: %s", matcher.Sanitize(te.Entry), matcher.Sanitize(unwrapPathError(err)))
+	}
+	return nil
+}
+
+// discard removes what write put down (a bundle that failed its checks must leave
+// nothing extracted) and the extract folder when write created it.
+func (t *treeExtractor) discard() {
+	if !t.started() {
+		return
+	}
+	for _, name := range t.written {
+		_ = t.root.Remove(name)
+	}
+	t.written = nil
+	_ = t.root.Remove("trees")
+	t.close()
+	if t.madeDir {
+		_ = os.Remove(t.dir)
+	}
+}
+
+func (t *treeExtractor) close() {
+	if t != nil && t.root != nil {
+		_ = t.root.Close()
+		t.root = nil
+	}
 }

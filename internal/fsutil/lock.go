@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -76,6 +77,44 @@ func ReadResolved(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	return ReadOwnedRegular(resolved, max)
+}
+
+// OpenResolved is ReadResolved's resolution and checks without the read: path is
+// resolved through ResolveForWrite, opened without following a final symlink, and
+// must be a regular file owned by the effective user. It returns the open file with
+// no size cap, for callers that stream (a bundle can be far larger than memory). A
+// missing file is reported as os.ErrNotExist. The caller closes the file.
+func OpenResolved(path string) (*os.File, error) {
+	resolved, err := ResolveForWrite(path)
+	if err != nil {
+		return nil, err
+	}
+	// O_NONBLOCK keeps the open of a FIFO from waiting for a writer; the
+	// regular-file check below then refuses it. It changes nothing for a regular
+	// file.
+	f, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a regular file", resolved)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		_ = f.Close()
+		return nil, errors.New("cannot determine file owner")
+	}
+	if int64(st.Uid) != int64(os.Geteuid()) {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not owned by the current user", resolved)
+	}
+	return f, nil
 }
 
 // UpdateFile is the locked read-modify-write behind every user-file edit
