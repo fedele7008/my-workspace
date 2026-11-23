@@ -1,6 +1,8 @@
 package shelltest
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -203,17 +205,22 @@ func TestRepoPickerAmbiguous(t *testing.T) {
 // writes the Enter while rj is starting, on the cooked terminal, so it reaches
 // the picker as LF in every shell (or as CR if the picker is already raw). The
 // picker's own reader (pendingReader) turns an LF that was already queued when
-// raw mode began into Enter instead of ctrl+j selecting.
+// raw mode began into Enter. "after-draw" waits for the drawn frame first: an LF
+// typed after raw mode is Ctrl-J and moves down to the second ranked row.
 func TestRepoPickerTypeAhead(t *testing.T) {
 	cases := []struct {
 		name string
 		run  func(s *Session) Result
+		want int // index into the ranked directories
 	}{
-		{"same-burst", func(s *Session) Result { return s.RunTypeAhead("rj prod", "\r") }},
+		{"same-burst", func(s *Session) Result { return s.RunTypeAhead("rj prod", "\r") }, 0},
 		{"after-start", func(s *Session) Result {
 			// The format keeps the literal READY out of the command line.
 			return s.RunKeys("printf 'RE%sDY\\n' A; rj prod", Key{WaitFor: "READY", Send: "\r"})
-		}},
+		}, 0},
+		{"after-draw", func(s *Session) Result {
+			return s.RunKeys("rj prod", Key{WaitFor: "> prod", Send: "\n\r"})
+		}, 1},
 	}
 	for _, sh := range pickerShells {
 		t.Run(string(sh), func(t *testing.T) {
@@ -232,10 +239,54 @@ func TestRepoPickerTypeAhead(t *testing.T) {
 					if r.RC != 0 {
 						t.Fatalf("rj prod rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
 					}
-					if want := h.Path("work/" + ranked[0]); r.PWD != want {
-						t.Fatalf("PWD = %q, want the first ranked profile %q (ranking %v)\ntranscript:\n%s", r.PWD, want, ranked, s.Transcript())
+					if want := h.Path("work/" + ranked[c.want]); r.PWD != want {
+						t.Fatalf("PWD = %q, want ranked profile %d %q (ranking %v)\ntranscript:\n%s", r.PWD, c.want, want, ranked, s.Transcript())
 					}
 				})
+			}
+		})
+	}
+}
+
+// TestRepoPickerRestoresTerminal (T-03.1-02): after the picker exits the shell's
+// terminal is back in the mode it had before. The picker switches the terminal
+// to raw mode itself (typeahead_linux.go) and must hand it back: the line
+// discipline flags that raw mode clears (icanon, echo, isig, icrnl, opost) read
+// the same in the next command as in one run before the picker, so the check does
+// not depend on how each shell sets its terminal up.
+func TestRepoPickerRestoresTerminal(t *testing.T) {
+	// One flag per line, sorted, comma separated; written to a file so the
+	// command line is the same in bash, zsh and fish.
+	const flags = `stty -a | tr ' ;' '\n\n' | grep -xE -e '-?(icanon|echo|isig|icrnl|opost)' | sort | tr '\n' , > "$MW_OUT/%s"`
+	for _, sh := range pickerShells {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			seedAmbiguousHome(h)
+			s := Start(t, h, sh, Interactive, StartOpts{})
+			read := func(name string) string {
+				b, err := os.ReadFile(h.Path("out/" + name))
+				if err != nil {
+					t.Fatalf("read %s: %v\ntranscript:\n%s", name, err, s.Transcript())
+				}
+				return string(b)
+			}
+
+			if r := s.Run(fmt.Sprintf(flags, "stty.before")); r.RC != 0 {
+				t.Fatalf("stty before: rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			before := read("stty.before")
+			if !strings.Contains(before, "icanon") || !strings.Contains(before, "echo") {
+				t.Fatalf("cooked flags before the picker = %q, want icanon and echo\ntranscript:\n%s", before, s.Transcript())
+			}
+			if r := s.RunKeys("rj prod", Key{WaitFor: "> prod", Send: "\x1b"}); r.RC != 130 {
+				t.Fatalf("rj prod rc = %d, want 130 (cancelled)\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if r := s.Run(fmt.Sprintf(flags, "stty.after")); r.RC != 0 {
+				t.Fatalf("stty after: rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if after := read("stty.after"); after != before {
+				t.Fatalf("terminal flags after the picker = %q, before = %q\ntranscript:\n%s", after, before, s.Transcript())
 			}
 		})
 	}
