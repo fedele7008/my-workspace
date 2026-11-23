@@ -22,8 +22,8 @@ import (
 func init() {
 	register(subcommand{
 		names: []string{"clone"},
-		usage: "repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]\n" +
-			"                        make a single-branch clone, register it and cd into it",
+		usage: "repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]\n" +
+			"                        clone (all branches; --single-branch for one), register it and cd into it",
 		run: (*App).clone,
 	})
 }
@@ -76,12 +76,13 @@ func importGitEnv() []string {
 // Any failure or interrupt removes the temporary directory; after a successful
 // commit it is removed too. The temp directory is the only thing this function
 // ever removes.
-func cloneInto(stderr io.Writer, url, ref, parent string, commit func(cloned string) error) error {
-	return cloneWith(nil, stderr, url, ref, parent, commit)
+func cloneInto(stderr io.Writer, url, ref, parent string, single bool, commit func(cloned string) error) error {
+	return cloneWith(nil, stderr, url, ref, parent, single, commit)
 }
 
 // cloneWith is cloneInto with an explicit git environment (nil: inherited).
-func cloneWith(env []string, stderr io.Writer, url, ref, parent string, commit func(cloned string) error) error {
+// single makes the clone single-branch (D-07's opt-out) instead of full.
+func cloneWith(env []string, stderr io.Writer, url, ref, parent string, single bool, commit func(cloned string) error) error {
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, cloneSignals...)
 	defer signal.Stop(sigs)
@@ -102,7 +103,7 @@ func cloneWith(env []string, stderr io.Writer, url, ref, parent string, commit f
 		return err
 	}
 	cloned := filepath.Join(tmp, "repo")
-	gitCmd, err := startClone(env, stderr, url, ref, cloned)
+	gitCmd, err := startClone(env, stderr, url, ref, cloned, single)
 	var got os.Signal
 	if err == nil {
 		done := make(chan error, 1)
@@ -184,6 +185,7 @@ func (a *App) clone(args []string) int {
 	refFlag := fs.String("ref", "", "branch or tag to check out (default: pick one, or the remote's default branch)")
 	parentFlag := fs.String("parent", "", "parent directory (default: settings work_root)")
 	noCd := fs.Bool("no-cd", false, "do not cd into the clone")
+	singleFlag := fs.Bool("single-branch", false, "clone only the chosen ref (default: settings single_branch, else all branches)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printUsage(a.Stdout)
@@ -192,7 +194,7 @@ func (a *App) clone(args []string) int {
 		a.errf("repo clone: %v\n", err)
 		return 2
 	}
-	const usage = "repo clone: usage: repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--no-cd]"
+	const usage = "repo clone: usage: repo clone <url> [<ref>] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]"
 	if fs.NArg() != 1 && fs.NArg() != 2 {
 		fmt.Fprintln(a.Stderr, usage)
 		return 2
@@ -217,6 +219,11 @@ func (a *App) clone(args []string) int {
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
 		a.errf("repo: %s\n", w)
+	}
+	// --single-branch[=false] on the call wins over the single_branch setting.
+	single := st.SingleBranch
+	if fs.Changed("single-branch") {
+		single = *singleFlag
 	}
 
 	// With no ref the remote is asked first (one ls-remote call), because the
@@ -334,7 +341,7 @@ func (a *App) clone(args []string) int {
 	// The clone is made in a hidden temporary directory and moved into place by
 	// commit, together with the registration, under the repo.yaml lock.
 	renamed := false
-	err = cloneInto(os.Stderr, url, ref, parent, func(cloned string) error {
+	err = cloneInto(os.Stderr, url, ref, parent, single, func(cloned string) error {
 		_, err := a.Store.Add([]Profile{profile}, AddOptions{InLock: func([]Profile) error {
 			if _, err := os.Lstat(final); err == nil {
 				return fmt.Errorf("target %s already exists; nothing was kept", shown)

@@ -234,16 +234,21 @@ func typeFromLsRemote(out, ref string) (string, error) {
 // (D-20). The command is not placed in its own process group, so the terminal's
 // Ctrl-C reaches it directly.
 func Clone(url, ref, dest string) (*exec.Cmd, error) {
-	return startClone(nil, os.Stderr, url, ref, dest)
+	return startClone(nil, os.Stderr, url, ref, dest, false)
 }
 
 // startClone is Clone with the writer git's output goes to and, when env is not
 // nil, the environment git runs in. The clone is a full one: remote.origin.fetch
 // is +refs/heads/*:refs/remotes/origin/*, a branch ref is checked out on a local
-// branch and a tag detached (D-07).
-func startClone(env []string, out io.Writer, url, ref, dest string) (*exec.Cmd, error) {
-	cmd := exec.Command("git", "-c", "advice.detachedHead=false", "clone",
-		"--branch="+ref, "--", url, filepath.Base(dest))
+// branch and a tag detached (D-07). With single true the clone is made with
+// --single-branch instead: only ref is fetched (D-07's opt-out).
+func startClone(env []string, out io.Writer, url, ref, dest string, single bool) (*exec.Cmd, error) {
+	args := []string{"-c", "advice.detachedHead=false", "clone"}
+	if single {
+		args = append(args, "--single-branch")
+	}
+	args = append(args, "--branch="+ref, "--", url, filepath.Base(dest))
+	cmd := exec.Command("git", args...)
 	cmd.Dir = filepath.Dir(dest)
 	cmd.Env = env
 	cmd.Stdin = os.Stdin

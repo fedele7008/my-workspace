@@ -176,7 +176,7 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 			cands = append(cands, p)
 		}
 	}
-	return restore(req, home, cands, func(p Profile) bool { return added[store.identity(p)] }, res)
+	return restore(req, home, cands, settings.SingleBranch, func(p Profile) bool { return added[store.identity(p)] }, res)
 }
 
 // cloneOut is where progress lines and git's own output go during an import.
@@ -225,11 +225,12 @@ func chooseClones(rows []scanRow, home string) ([]string, error) {
 // replaced (MIG-04). With --dry-run the clones are only announced, with
 // --no-clone or without a terminal and without --yes they are skipped, and with
 // --yes every one is cloned in profile order: one failure is reported and the
-// next clone still runs. fresh says whether this import registered the profile
+// next clone still runs. single makes the re-clones single-branch (the
+// importing machine's single_branch setting). fresh says whether this import registered the profile
 // (a directory that already stood there gets its origin compared and named).
 // Cancelling or interrupting stops the cloning and returns the result with the
 // exit status to end the add-on with.
-func restore(req protocol.ImportRequest, home string, cands []Profile, fresh func(Profile) bool, res protocol.ImportResult) (protocol.ImportResult, error) {
+func restore(req protocol.ImportRequest, home string, cands []Profile, single bool, fresh func(Profile) bool, res protocol.ImportResult) (protocol.ImportResult, error) {
 	type job struct {
 		p     Profile
 		final string
@@ -324,7 +325,7 @@ func restore(req protocol.ImportRequest, home string, cands []Profile, fresh fun
 	for i, j := range jobs {
 		p, final := j.p, j.final
 		fmt.Fprintf(cloneOut, "cloning %s (%s) into %s\n", p.Name(), p.Ref, CollapseHome(final, home))
-		err := cloneWith(importGitEnv(), cloneOut, p.Remote, p.Ref, filepath.Dir(final), func(cloned string) error {
+		err := cloneWith(importGitEnv(), cloneOut, p.Remote, p.Ref, filepath.Dir(final), single, func(cloned string) error {
 			if _, err := os.Lstat(final); err == nil {
 				return fmt.Errorf("%s appeared meanwhile; not replaced", CollapseHome(final, home))
 			} else if !errors.Is(err, os.ErrNotExist) {

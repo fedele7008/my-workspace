@@ -30,6 +30,9 @@ type Settings struct {
 	// QuietJump turns the "→ name (path)" destination line off (D-12). The
 	// sub-folder fallback warning is not affected.
 	QuietJump bool
+	// SingleBranch makes every clone (and import re-clone) fetch only its ref
+	// instead of all branches (D-07's opt-out).
+	SingleBranch bool
 }
 
 // rawSettings is the shape of addons.repo.settings; its json names are the
@@ -39,6 +42,7 @@ type rawSettings struct {
 	DirTemplate  string `json:"dir_template"`
 	VersionRegex string `json:"version_regex"`
 	QuietJump    bool   `json:"quiet_jump"`
+	SingleBranch bool   `json:"single_branch"`
 }
 
 var placeholderRE = regexp.MustCompile(`\{([^{}]*)\}`)
@@ -62,6 +66,7 @@ func LoadSettings(ctx addonsdk.Context, home string) (Settings, []string) {
 		DirTemplate:  DefaultDirTemplate,
 		VersionRegex: defaultVersionRE,
 		QuietJump:    raw.QuietJump,
+		SingleBranch: raw.SingleBranch,
 	}
 	const path = "addons.repo.settings."
 

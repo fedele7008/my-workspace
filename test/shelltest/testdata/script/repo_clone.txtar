@@ -3,7 +3,8 @@
 # the directive channel (D-20), and every failure leaves no directory and no
 # profile behind. The ref is optional (D-08 as amended in Phase 03.1: positional,
 # --ref, or none: the remote's default branch without a terminal, the picker on
-# one, see TestRepoClonePicker) and every clone fetches all branches (D-07).
+# one, see TestRepoClonePicker) and every clone fetches all branches unless --single-branch or
+# the single_branch setting says otherwise (D-07).
 env MW_ADDON_DIR=/opt/mw/addons
 env PATH=/opt/mw/bin:/usr/bin:/bin:$WORK/bin
 env MW_SHELL=bash
@@ -194,6 +195,32 @@ stderr 'addons\.repo\.settings\.dir_template: unknown placeholder \{bogus\}'
 stderr 'addons\.repo\.settings\.version_regex: invalid regular expression, using the default'
 exists home/work/prod-7.10/BRANCH
 
+# --single-branch (D-07's opt-out): only the chosen ref is fetched.
+cp xdg/config/my-workspace/config.yaml.default xdg/config/my-workspace/config.yaml
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --single-branch --dir sb --no-cd
+exec git -C home/work/sb config --get-all remote.origin.fetch
+stdout '^\+refs/heads/release/7\.2:refs/remotes/origin/release/7\.2$'
+
+# single_branch: true makes every clone single-branch; --single-branch=false
+# on one call puts it back to a full clone.
+cp settings-single.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir sb2 --no-cd
+exec git -C home/work/sb2 config --get-all remote.origin.fetch
+stdout '^\+refs/heads/release/7\.10:refs/remotes/origin/release/7\.10$'
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir full2 --single-branch=false --no-cd
+exec git -C home/work/full2 config --get-all remote.origin.fetch
+stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'
+
+# A non-boolean single_branch warns and the clone stays full.
+cp settings-single-bad.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.10 --dir full3 --no-cd
+stderr 'addons\.repo\.settings\.single_branch'
+exec git -C home/work/full3 config --get-all remote.origin.fetch
+stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'
+
+# Restore the default configuration.
+cp xdg/config/my-workspace/config.yaml.default xdg/config/my-workspace/config.yaml
+
 -- df0 --
 -- df1 --
 -- df2 --
@@ -209,6 +236,25 @@ schema: 1
 addons:
   repo:
     enabled: true
+-- xdg/config/my-workspace/config.yaml.default --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- settings-single.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      single_branch: true
+-- settings-single-bad.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      single_branch: "yes"
 -- settings-ok.yaml --
 schema: 1
 addons:
