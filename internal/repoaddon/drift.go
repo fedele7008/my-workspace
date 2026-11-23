@@ -1,9 +1,14 @@
 package repoaddon
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"my-workspace/pkg/protocol"
@@ -21,6 +26,13 @@ var (
 	doctorGitTimeout = time.Second
 	// doctorDeadline is how long the add-on waits for all checkouts together.
 	doctorDeadline = 1500 * time.Millisecond
+
+	// onlineGitTimeout bounds one `git ls-remote` of doctor --online; onlineDeadline
+	// is how long the add-on waits for all of them together. The core gives an
+	// --online __doctor call at least 60 s, and the offline gather's 1.5 s comes
+	// first, so a run ends in about 52 s (T-03.1-22).
+	onlineGitTimeout = 10 * time.Second
+	onlineDeadline   = 50 * time.Second
 )
 
 // doctorWorkers is how many checkouts are looked at at the same time.
@@ -40,6 +52,17 @@ type gitFacts struct {
 	Refs map[string]bool
 	// Err is set when a call failed, timed out or answered unexpectedly.
 	Err error
+	// Online is the remote's own answer about the profile's ref (doctor --online);
+	// nil when the remote was not asked.
+	Online *onlineFacts
+}
+
+// onlineFacts is what `git ls-remote` said about the profile's ref: the type the
+// remote knows it as, or why that is not known (ErrUnknownRef when the remote
+// answered and has no such branch or tag).
+type onlineFacts struct {
+	Type string
+	Err  error
 }
 
 // factsFn gathers the facts of one checkout; tests replace it so no host test
@@ -227,7 +250,14 @@ func driftChecks(p Profile, home string, f gitFacts) []protocol.DoctorCheck {
 			b := RedactURL(checkoutRemoteURL(f))
 			warn(fmt.Sprintf("remote URL changed: profile %s, checkout %s", RedactURL(p.Remote), b), "repo edit "+name+" --remote "+b)
 		}
-		out = append(out, refChecks(p, name, f, r)...)
+		if f.Online == nil {
+			out = append(out, refChecks(p, name, f, r)...)
+		}
+	}
+	// The remote's own answer replaces the local ref lines, so a profile never gets
+	// both (its local remote-tracking ref may be stale).
+	if f.Online != nil {
+		out = append(out, onlineChecks(p, f.Online)...)
 	}
 
 	// D-19: a local work branch (or a detached HEAD) is never drift; it is said
@@ -278,5 +308,119 @@ func refChecks(p Profile, name string, f gitFacts, r string) []protocol.DoctorCh
 			return warn(p.Ref+" is now a branch, profile says tag", "repo edit "+name+" --ref-type branch")
 		}
 		return warn("tag "+p.Ref+" is not in the checkout", "repo edit "+name+" --ref <branch or tag>"+ask)
+	}
+}
+
+// onlineEligible reports whether doctor --online asks the profile's remote: it has
+// a remote and a branch or tag ref, and neither could be read by git as an option
+// or carries a control character. The folder is not consulted: onlineCmd needs no
+// checkout, so a missing folder is asked too (D-15 per repo). No-remote and commit
+// profiles are never asked (D-19).
+func onlineEligible(p Profile) bool {
+	return p.Remote != "" && checksRef(p) && !unsafeArg(p.Remote) && !unsafeArg(p.Ref)
+}
+
+// onlineCmd builds `git ls-remote` for one profile ref; it is built here, not run,
+// so a test can read every setting (T-03.1-21, T-03.1-22):
+//   - Dir is the temp dir, never the checkout: an untrusted checkout's config
+//     (core.sshCommand, url.insteadOf) must not apply, and a profile without a
+//     checkout is asked the same way;
+//   - stdin is closed, GIT_TERMINAL_PROMPT=0, and Setsid leaves ssh without a
+//     controlling terminal, so nothing can prompt;
+//   - on cancel the whole new process group is killed, and WaitDelay stops a
+//     lingering ssh from holding the call.
+//
+// The add-on's environment is the core's explicit lifecycle env, which already
+// forces GIT_ALLOW_PROTOCOL.
+func onlineCmd(ctx context.Context, url, ref string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", "--tags", "--", url, "refs/heads/"+ref, "refs/tags/"+ref)
+	cmd.Dir = os.TempDir()
+	cmd.Stdin = nil
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error {
+		// Setsid made the child a process group leader: -pid is the group.
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 200 * time.Millisecond
+	return cmd
+}
+
+// onlineFn asks one remote; tests replace it so no host test touches the network.
+var onlineFn = onlineType
+
+// onlineType asks the remote at url what ref is: "branch" or "tag", ErrUnknownRef
+// when it is neither, or an error from onlineError when the remote cannot be
+// asked. ls-remote exits 0 for a ref that does not exist, so an empty answer is
+// ErrUnknownRef, and any non-zero exit is "cannot reach".
+func onlineType(ctx context.Context, url, ref string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, onlineGitTimeout)
+	defer cancel()
+	cmd := onlineCmd(cctx, url, ref)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if cctx.Err() != nil {
+		return "", onlineError("", url, true)
+	}
+	if err != nil {
+		return "", onlineError(stderr.String(), url, false)
+	}
+	return typeFromLsRemote(stdout.String(), ref)
+}
+
+// onlineError is why a remote could not be asked: git's first stderr line with the
+// URL redacted (T-03.1-23), cut to 200 runes, or `timed out after 10s`.
+func onlineError(stderr, url string, timedOut bool) error {
+	if timedOut {
+		return fmt.Errorf("timed out after %s", onlineGitTimeout)
+	}
+	line := ""
+	for _, l := range strings.Split(stderr, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		return errors.New("git ls-remote failed")
+	}
+	if url != "" {
+		line = strings.ReplaceAll(line, url, RedactURL(url))
+	}
+	if r := []rune(line); len(r) > 200 {
+		line = string(r[:200])
+	}
+	return errors.New(line)
+}
+
+// onlineChecks is what doctor says from the remote's own answer about the profile's
+// ref (D-15, D-17): the ref gone, of another type, or the remote unreachable. Only
+// warnings (D-18). It is pure and says nothing about the remote URL or HEAD, so
+// doctor also uses it for a profile that has no checkout to look at.
+func onlineChecks(p Profile, o *onlineFacts) []protocol.DoctorCheck {
+	if o == nil {
+		return nil
+	}
+	name := p.Name()
+	remote := RedactURL(p.Remote)
+	warn := func(msg, fix string) []protocol.DoctorCheck {
+		return []protocol.DoctorCheck{{Status: "warn", Message: name + ": " + msg, Fix: fix}}
+	}
+	switch {
+	case errors.Is(o.Err, ErrUnknownRef):
+		return warn(fmt.Sprintf("%s is no longer on %s", p.Ref, remote), "repo edit "+name+" --ref <branch or tag>")
+	case o.Err != nil:
+		reason := o.Err.Error()
+		if p.Remote != "" {
+			reason = strings.ReplaceAll(reason, p.Remote, remote)
+		}
+		return warn(fmt.Sprintf("cannot reach %s: %s", remote, reason), "check the network or your credentials, then run: my-workspace doctor --online")
+	case o.Type == p.RefType || o.Type == "":
+		return nil
+	case o.Type == "tag":
+		return warn(p.Ref+" is now a tag, profile says branch", "repo edit "+name+" --ref-type tag")
+	default:
+		return warn(p.Ref+" is now a branch, profile says tag", "repo edit "+name+" --ref-type branch")
 	}
 }

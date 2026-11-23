@@ -59,6 +59,14 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	// every profile (doctor --online) can use the same loop.
 	facts, unfinished := gatherAll(profiles, home)
 
+	// doctor --online asks the remote of every eligible profile, whether or not its
+	// folder exists (D-15 per repo). Plain doctor schedules no online work.
+	online := make([]*onlineFacts, len(profiles))
+	var onlineUnfinished []Profile
+	if ctx.DoctorOnline {
+		online, onlineUnfinished = onlineAll(profiles)
+	}
+
 	problems := 0
 	for i, p := range profiles {
 		name := p.Name()
@@ -71,19 +79,32 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 			add("warn", fmt.Sprintf("%s: the remote contains a password (%s)", name, RedactURL(p.Remote)),
 				fmt.Sprintf("repo edit %s --remote <an ssh URL>, or use a git credential helper", name))
 		}
+		var checks []protocol.DoctorCheck
 		if facts[i] != nil {
-			for _, c := range driftChecks(p, home, *facts[i]) {
-				if c.Status != "ok" {
-					problems++
-				}
-				add(c.Status, c.Message, c.Fix)
+			f := *facts[i]
+			f.Online = online[i]
+			checks = driftChecks(p, home, f)
+		} else {
+			// No checkout to look at (or no answer in time): the remote's own
+			// answer still stands.
+			checks = onlineChecks(p, online[i])
+		}
+		for _, c := range checks {
+			if c.Status != "ok" {
+				problems++
 			}
+			add(c.Status, c.Message, c.Fix)
 		}
 	}
 	if len(unfinished) > 0 {
 		problems++
 		msg, fix := unfinishedCheck(unfinished)
 		add("warn", msg, fix)
+	}
+	if len(onlineUnfinished) > 0 {
+		problems++
+		add("warn", fmt.Sprintf("online checks did not finish in time for %d profiles: %s", len(onlineUnfinished), nameList(onlineUnfinished)),
+			"run my-workspace doctor --online again")
 	}
 	switch {
 	case len(profiles) == 0:
@@ -179,18 +200,97 @@ collect:
 }
 
 // unfinishedCheck is the one warning for the profiles whose checkout was not
-// looked at in time: the first five names, then an ellipsis.
+// looked at in time.
 func unfinishedCheck(unfinished []Profile) (msg, fix string) {
+	return fmt.Sprintf("git checks did not finish in time for %d profiles: %s", len(unfinished), nameList(unfinished)),
+		"run my-workspace doctor again; if it keeps happening, check those folders with: git -C <path> status"
+}
+
+// nameList is the first five profile names, then an ellipsis.
+func nameList(ps []Profile) string {
 	names := make([]string, 0, 6)
-	for i, p := range unfinished {
+	for i, p := range ps {
 		if i == 5 {
 			names = append(names, "…")
 			break
 		}
 		names = append(names, p.Name())
 	}
-	return fmt.Sprintf("git checks did not finish in time for %d profiles: %s", len(unfinished), strings.Join(names, ", ")),
-		"run my-workspace doctor again; if it keeps happening, check those folders with: git -C <path> status"
+	return strings.Join(names, ", ")
+}
+
+// onlineAll asks the remote of every profile onlineEligible accepts (whatever its
+// folder state: the question needs no checkout), in a pool of doctorWorkers
+// goroutines under one deadline of onlineDeadline (T-03.1-22). The result is
+// addressed by profile position (nil for a profile not asked or not answered);
+// unfinished names the eligible profiles whose answer did not arrive in time. Like
+// gatherAll it stops at the deadline and drops late answers.
+func onlineAll(profiles []Profile) (answers []*onlineFacts, unfinished []Profile) {
+	answers = make([]*onlineFacts, len(profiles))
+	var todo []int
+	for i, p := range profiles {
+		if onlineEligible(p) {
+			todo = append(todo, i)
+		}
+	}
+	if len(todo) == 0 {
+		return answers, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), onlineDeadline)
+	defer cancel()
+	type result struct {
+		i int
+		o onlineFacts
+	}
+	ask := onlineFn // read once: a worker that outlives the deadline must not read the variable later
+	jobs := make(chan int, len(todo))
+	for _, i := range todo {
+		jobs <- i
+	}
+	close(jobs)
+	results := make(chan result, len(todo))
+	for w := 0; w < min(doctorWorkers, len(todo)); w++ {
+		go func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				typ, err := ask(ctx, profiles[i].Remote, profiles[i].Ref)
+				if ctx.Err() != nil {
+					return // too late to trust
+				}
+				results <- result{i, onlineFacts{Type: typ, Err: err}}
+			}
+		}()
+	}
+
+	got := 0
+collect:
+	for got < len(todo) {
+		select {
+		case r := <-results:
+			answers[r.i] = &r.o
+			got++
+		case <-ctx.Done():
+			break collect
+		}
+	}
+	for {
+		select {
+		case r := <-results:
+			answers[r.i] = &r.o
+			continue
+		default:
+		}
+		break
+	}
+	for _, i := range todo {
+		if answers[i] == nil {
+			unfinished = append(unfinished, profiles[i])
+		}
+	}
+	return answers, unfinished
 }
 
 // missingFix is the command that brings a missing checkout back, with the way to

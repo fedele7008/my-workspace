@@ -121,6 +121,43 @@ cmp xdg/config/my-workspace/repo.yaml cfg/repo-e.yaml
 exec git -C home/work/solo remote -v
 stdout 'git@example\.com:team/solo\.git'
 
+# ---- doctor --online (FB-15, D-15): the remote's own answer ----
+# Start from an empty profile list so the earlier fixtures (profiles pointing at
+# example.com) are not asked. The profile records the real bare-repo URL.
+cp cfg/repo-empty.yaml xdg/config/my-workspace/repo.yaml
+exec git clone -q $WORK/remotes/prod.git home/work/q72
+exec git -C home/work/q72 checkout -q release/7.2
+exec my-workspace run repo repo -- add --path $WORK/home/work/q72 --alias q72
+cp xdg/config/my-workspace/repo.yaml snap-q72.yaml
+# The branch is deleted upstream; the checkout still has a stale remote-tracking ref.
+exec git -C remotes/prod.git branch -D release/7.2
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+! grep 'q72: ' out.txt
+exec sh -c 'my-workspace doctor --online > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! q72: release/7\.2 is no longer on' out.txt
+grep 'fix: repo edit q72 --ref' out.txt
+! grep 'timed out' out.txt
+cmp xdg/config/my-workspace/repo.yaml snap-q72.yaml
+
+# The checkout folder is gone: the missing line is unchanged and the remote is
+# still asked, so a re-clone that would fail is visible before it is run.
+mv home/work/q72 home/work/q72.moved
+exec sh -c 'my-workspace doctor --online > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep '! q72: ~/work/q72 is missing' out.txt
+grep '! q72: release/7\.2 is no longer on' out.txt
+! grep 'timed out' out.txt
+# Offline never asks.
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+grep '! q72: ~/work/q72 is missing' out.txt
+! grep 'is no longer on' out.txt
+mv home/work/q72.moved home/work/q72
+cmp xdg/config/my-workspace/repo.yaml snap-q72.yaml
+
+-- cfg/repo-empty.yaml --
+schema: 1
+profiles: []
 -- cfg/bash_profile --
 [ -f ~/.bashrc ] && . ~/.bashrc
 -- cfg/config.yaml --
