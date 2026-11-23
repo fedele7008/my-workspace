@@ -151,7 +151,9 @@ func TestBundlePasswordPrompt(t *testing.T) {
 	hB := NewHome(t)
 	hB.WriteConfig("schema: 1\naddons:\n  repo:\n    enabled: true\n")
 	hB.WriteFile("in/ws.mwbundle", string(raw))
-	code, tr = ptyRun(t, hB, nil, []string{"import", hB.Path("in/ws.mwbundle")}, []Key{
+	// --no-clone: this test pins the password prompt only; without it the
+	// terminal clone checklist (added for re-cloning missing repos) waits for input.
+	code, tr = ptyRun(t, hB, nil, []string{"import", "--no-clone", hB.Path("in/ws.mwbundle")}, []Key{
 		{WaitFor: "Bundle password: ", Send: pwTestPassword + "\r"},
 	})
 	if code != 0 {
