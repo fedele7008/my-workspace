@@ -22,7 +22,7 @@ grep 'dir: solo-x' xdg/config/my-workspace/repo.yaml
 env MW_DIRECTIVE_FILE=$WORK/df1
 exec my-workspace run repo jump -- q72
 grep 'cd -- ''.*/home/work/prod-7.2''$' df1
-! stderr '→'
+stderr '→ q72'
 
 # The old alias is no longer an exact hit: it only matches approximately now.
 env MW_DIRECTIVE_FILE=$WORK/df2

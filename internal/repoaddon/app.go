@@ -20,6 +20,9 @@ type App struct {
 	Stdout, Stderr io.Writer
 	Home           string
 	Store          *Store
+	// quietJump is set by jump from addons.repo.settings.quiet_jump (D-12):
+	// the "→ name (path)" line is not printed.
+	quietJump bool
 }
 
 // subcommand is one word of `repo <word> ...`. Each subcommand file registers

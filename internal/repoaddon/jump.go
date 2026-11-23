@@ -42,6 +42,11 @@ func (a *App) jump(args []string) int {
 		a.errf("repo: no profile matches %q; see: repo ls\n", matcher.Sanitize(res.Query))
 		return 1
 	}
+	st, warns := LoadSettings(a.Ctx, a.Home)
+	for _, w := range warns {
+		a.errf("repo: %s\n", w)
+	}
+	a.quietJump = st.QuietJump
 	rec, rerr := LoadRecent(a.Ctx.StateDir)
 	if rerr != nil {
 		fmt.Fprintln(a.Stderr, "repo: warning: recent.json unreadable, ignoring it")
@@ -53,7 +58,8 @@ func (a *App) jump(args []string) int {
 }
 
 // jumpTo emits the cd directive for the one resolved profile (and its subpath),
-// records the use and, for a fuzzy hit, prints where it went.
+// records the use and prints where it went (D-11) unless quiet_jump is set
+// (D-12). The path shown is the folder actually entered.
 func (a *App) jumpTo(res Resolution) int {
 	p := res.Profile
 	target, code := a.target(p, res.Subpath)
@@ -68,23 +74,30 @@ func (a *App) jumpTo(res Resolution) int {
 	if err := Touch(a.Ctx.StateDir, path, time.Now()); err != nil {
 		a.errf("repo: warning: cannot record recent use: %v\n", err)
 	}
-	if res.Fuzzy {
-		a.errf("→ %s (%s)\n", matcher.Sanitize(p.Name()), matcher.Sanitize(CollapseHome(path, a.Home)))
+	if !a.quietJump {
+		a.errf("→ %s (%s)\n", matcher.Sanitize(p.Name()), matcher.Sanitize(CollapseHome(target, a.Home)))
 	}
 	return 0
 }
 
 // target returns the directory to cd to for p and the subpath inside it, or a
-// non-zero exit code after printing why not: the checkout is missing (D-09), the
-// subpath leaves the repository, or it is not a directory (D-10). Containment is
+// non-zero exit code after printing why not: the checkout is missing (D-09) or
+// the subpath leaves the repository. A subpath that does not exist is not an
+// error (D-10 as amended in Phase 03.1): the walk stops at the deepest existing
+// folder, says so on stderr and the jump goes there with exit 0. Containment is
 // lexical (filepath.Clean then Rel), so a symlinked directory inside the
 // repository still works while "../.." is refused before any directive.
 func (a *App) target(p Profile, sub string) (string, int) {
 	path := p.Path(a.Home)
 	name := matcher.Sanitize(p.Name())
 	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		shown := matcher.Sanitize(CollapseHome(path, a.Home))
+		if p.Remote == "" {
+			a.errf("profile %s: %s missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm %s\n", name, shown, name)
+			return "", 1
+		}
 		a.errf("profile %s: %s missing — re-clone with: repo clone %s %s --parent %s --dir %s, or remove it with: repo rm %s\n",
-			name, matcher.Sanitize(CollapseHome(path, a.Home)), matcher.Sanitize(RedactURL(p.Remote)), matcher.Sanitize(p.Ref),
+			name, shown, matcher.Sanitize(RedactURL(p.Remote)), matcher.Sanitize(p.Ref),
 			matcher.Sanitize(p.Parent), matcher.Sanitize(p.Dir), name)
 		return "", 1
 	}
@@ -97,12 +110,26 @@ func (a *App) target(p Profile, sub string) (string, int) {
 		a.errf("repo: subpath %q escapes %s\n", matcher.Sanitize(sub), name)
 		return "", 1
 	}
-	if fi, err := os.Stat(target); err != nil || !fi.IsDir() {
-		a.errf("repo: no directory %q in %s (%s)\n", matcher.Sanitize(sub), name,
-			matcher.Sanitize(CollapseHome(path, a.Home)))
-		return "", 1
+	if rel == "." {
+		return path, 0
 	}
-	return target, 0
+	// Walk down while each component is a directory (a symlinked one counts).
+	deepest := path
+	for _, c := range strings.Split(rel, string(filepath.Separator)) {
+		next := filepath.Join(deepest, c)
+		if fi, err := os.Stat(next); err != nil || !fi.IsDir() {
+			if deepest == path {
+				a.errf("repo: warning: no %q in %s; stopped at the project root\n", matcher.Sanitize(c), name)
+			} else {
+				at, _ := filepath.Rel(path, deepest)
+				at = matcher.Sanitize(filepath.ToSlash(at))
+				a.errf("repo: warning: no %q in %s; stopped at %s\n", matcher.Sanitize(c), at, at)
+			}
+			return deepest, 0
+		}
+		deepest = next
+	}
+	return deepest, 0
 }
 
 // pickAndJump asks the core to draw the picker over res.Candidates (D-12 order,

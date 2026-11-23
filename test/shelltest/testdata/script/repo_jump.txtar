@@ -1,7 +1,10 @@
 # REPO-05 through the shipped binary: every D-06 target form resolves through the
-# D-07 tiers and cds through the directive channel, a unique fuzzy hit says where
-# it went (D-08), the subpath form stays inside the repository (D-10), ambiguity
-# lists candidates without a directive, and a jump records recent use under
+# D-07 tiers and cds through the directive channel, every jump says where it went
+# (D-08, D-11 as amended in Phase 03.1: exact, fuzzy and sub-folder jumps all
+# print the folder entered), the subpath form stays inside the repository and a
+# missing sub-folder falls back to the deepest existing folder with a warning
+# (D-10 as amended; an escaping subpath is still refused), ambiguity lists
+# candidates without a directive, and a jump records recent use under
 # MW_STATE_DIR without ever writing repo.yaml.
 env MW_ADDON_DIR=/opt/mw/addons
 env MW_SHELL=bash
@@ -12,7 +15,7 @@ cp xdg/config/my-workspace/repo.yaml repo.before
 env MW_DIRECTIVE_FILE=$WORK/df1
 exec my-workspace run repo jump -- prod 7.10
 grep 'cd -- ''.*/home/work/p710''$' df1
-! stderr '→'
+stderr '→ p710 \(~/work/p710\)'
 
 # D-06: one token project-version, project_version or projectversion (tier 3),
 # even though the dir and alias are named otherwise.
@@ -36,22 +39,35 @@ stderr '→ p710 \(~/work/p710\)'
 env MW_DIRECTIVE_FILE=$WORK/df6
 exec my-workspace run repo jump -- solo
 grep 'cd -- ''.*/home/work/solo-x''$' df6
-! stderr '→'
+stderr '→ solo-x \(~/work/solo-x\)'
 
 # D-10: a subpath inside the repository.
 env MW_DIRECTIVE_FILE=$WORK/df7
 exec my-workspace run repo jump -- p72/src/server
 grep 'cd -- ''.*/home/work/prod-7.2/src/server''$' df7
+stderr '→ p72 \(~/work/prod-7\.2/src/server\)'
 
-# D-10: a subpath that does not exist, or escapes the repository, is refused
-# before any directive.
+# D-10 (amended): a sub-folder that does not exist lands in the deepest folder that
+# does, warns where it stopped and exits 0; a file component stops the walk too.
 env MW_DIRECTIVE_FILE=$WORK/df8
-! exec my-workspace run repo jump -- p72/nothere
-stderr 'repo: no directory "nothere" in p72 \(~/work/prod-7.2\)'
-! grep . df8
+exec my-workspace run repo jump -- p72/nothere
+grep 'cd -- ''.*/home/work/prod-7.2''$' df8
+stderr 'repo: warning: no "nothere" in p72; stopped at the project root'
+env MW_DIRECTIVE_FILE=$WORK/df8b
+exec my-workspace run repo jump -- p72/src/nope
+grep 'cd -- ''.*/home/work/prod-7.2/src''$' df8b
+stderr 'repo: warning: no "nope" in src; stopped at src'
+stderr '→ p72 \(~/work/prod-7\.2/src\)'
+env MW_DIRECTIVE_FILE=$WORK/df8c
+exec my-workspace run repo jump -- p72/afile/deeper
+grep 'cd -- ''.*/home/work/prod-7.2''$' df8c
+stderr 'repo: warning: no "afile" in p72; stopped at the project root'
+
+# D-10: a subpath that escapes the repository is still refused before any directive.
+env MW_DIRECTIVE_FILE=$WORK/df8d
 ! exec my-workspace run repo jump -- p72/../..
 stderr 'repo: subpath "\.\./\.\." escapes p72'
-! grep . df8
+! grep . df8d
 
 # An ambiguous tier lists the candidates (project prod has two versions, so tier
 # 4 does not apply and tier 5 matches both) and emits no directive.
@@ -98,6 +114,8 @@ env MW_DIRECTIVE_FILE=$WORK/df13
 stderr 'repo: no repo profiles yet; add one with: repo add, repo clone or repo scan'
 ! grep . df13
 
+-- home/work/prod-7.2/afile --
+not a directory
 -- garbage.json --
 {not json
 -- empty.yaml --
@@ -111,6 +129,9 @@ profiles: []
 -- df6 --
 -- df7 --
 -- df8 --
+-- df8b --
+-- df8c --
+-- df8d --
 -- df9 --
 -- df10 --
 -- df11 --

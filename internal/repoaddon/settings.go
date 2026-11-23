@@ -27,6 +27,9 @@ type Settings struct {
 	WorkRoot     string
 	DirTemplate  string
 	VersionRegex *regexp.Regexp
+	// QuietJump turns the "→ name (path)" destination line off (D-12). The
+	// sub-folder fallback warning is not affected.
+	QuietJump bool
 }
 
 // rawSettings is the shape of addons.repo.settings; its json names are the
@@ -35,6 +38,7 @@ type rawSettings struct {
 	WorkRoot     string `json:"work_root"`
 	DirTemplate  string `json:"dir_template"`
 	VersionRegex string `json:"version_regex"`
+	QuietJump    bool   `json:"quiet_jump"`
 }
 
 var placeholderRE = regexp.MustCompile(`\{([^{}]*)\}`)
@@ -57,6 +61,7 @@ func LoadSettings(ctx addonsdk.Context, home string) (Settings, []string) {
 		WorkRoot:     ExpandHome(DefaultWorkRoot, home),
 		DirTemplate:  DefaultDirTemplate,
 		VersionRegex: defaultVersionRE,
+		QuietJump:    raw.QuietJump,
 	}
 	const path = "addons.repo.settings."
 

@@ -186,17 +186,21 @@ func TestSubpath(t *testing.T) {
 		p := prof("p72", "prod", "7.2", "prod-7.2")
 
 		for _, tc := range []struct {
-			sub     string
-			wantDir string // relative to repo; "" with wantErr
-			wantErr string
+			sub      string
+			wantDir  string // relative to repo; "" with wantErr
+			wantErr  string
+			wantWarn string // a fallback: exit 0, this text on stderr
 		}{
-			{"", ".", ""},
-			{"src/server", "src/server", ""},
-			{"link", "link", ""},
-			{"../..", "", `subpath "../.." escapes p72`},
-			{"..", "", `subpath ".." escapes p72`},
-			{"nothere", "", `no directory "nothere" in p72 (~/work/prod-7.2)`},
-			{"file", "", `no directory "file" in p72`},
+			{sub: "", wantDir: "."},
+			{sub: "src/server", wantDir: "src/server"},
+			{sub: "link", wantDir: "link"},
+			{sub: "../..", wantErr: `subpath "../.." escapes p72`},
+			{sub: "..", wantErr: `subpath ".." escapes p72`},
+			{sub: "nothere", wantDir: ".", wantWarn: `no "nothere" in p72; stopped at the project root`},
+			{sub: "src/nope", wantDir: "src", wantWarn: `no "nope" in src; stopped at src`},
+			{sub: "src/nope/deeper", wantDir: "src", wantWarn: `no "nope" in src; stopped at src`},
+			{sub: "src/server/nope", wantDir: "src/server", wantWarn: `no "nope" in src/server; stopped at src/server`},
+			{sub: "file", wantDir: ".", wantWarn: `no "file" in p72`},
 		} {
 			stderr.Reset()
 			got, code := a.target(p, tc.sub)
@@ -204,12 +208,31 @@ func TestSubpath(t *testing.T) {
 				if code != 0 || got != filepath.Join(repo, tc.wantDir) {
 					t.Errorf("sub %q: got (%q, %d), want (%q, 0); stderr %q", tc.sub, got, code, filepath.Join(repo, tc.wantDir), stderr.String())
 				}
+				if tc.wantWarn == "" && stderr.Len() != 0 {
+					t.Errorf("sub %q: unexpected stderr %q", tc.sub, stderr.String())
+				}
+				if tc.wantWarn != "" && !strings.Contains(stderr.String(), "repo: warning: "+tc.wantWarn) {
+					t.Errorf("sub %q: stderr %q, want the warning %q", tc.sub, stderr.String(), tc.wantWarn)
+				}
 				continue
 			}
 			if code != 1 || got != "" || !strings.Contains(stderr.String(), tc.wantErr) {
 				t.Errorf("sub %q: got (%q, %d) stderr %q, want exit 1 and %q", tc.sub, got, code, stderr.String(), tc.wantErr)
 			}
 		}
+
+		t.Run("missing checkout without a remote (D-01)", func(t *testing.T) {
+			stderr.Reset()
+			gone := prof("gone", "x", "1", "gone-dir")
+			gone.Remote = ""
+			if _, code := a.target(gone, ""); code != 1 {
+				t.Fatalf("code = %d, want 1", code)
+			}
+			out := stderr.String()
+			if !strings.Contains(out, "no remote to re-clone from") || !strings.Contains(out, "repo rm gone") || strings.Contains(out, "repo clone") {
+				t.Errorf("stderr = %q, want the no-remote message and repo rm only", out)
+			}
+		})
 
 		t.Run("missing checkout (D-09)", func(t *testing.T) {
 			stderr.Reset()
@@ -311,6 +334,48 @@ func TestJumpRecordsAndWarns(t *testing.T) {
 	}
 	if strings.Contains(errb.String(), "warning") {
 		t.Errorf("unexpected warning: %q", errb.String())
+	}
+
+	// D-11: an exact jump says where it went.
+	if want := "→ one (~/work/one)"; !strings.Contains(errb.String(), want) {
+		t.Errorf("stderr = %q, want %q", errb.String(), want)
+	}
+
+	// D-11: a sub-folder jump shows the folder entered, not the repository root.
+	if err := os.MkdirAll(filepath.Join(home, "work", "one", "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	errb.Reset()
+	if code := run(ctx, "jump", []string{"one/src"}, &out, &errb); code != 0 {
+		t.Fatalf("sub-folder jump rc = %d, stderr %q", code, errb.String())
+	}
+	if want := "→ one (~/work/one/src)"; !strings.Contains(errb.String(), want) {
+		t.Errorf("stderr = %q, want %q", errb.String(), want)
+	}
+
+	// D-12: quiet_jump drops the line but not the fallback warning.
+	quiet := ctx
+	quiet.Settings = json.RawMessage(`{"quiet_jump": true}`)
+	errb.Reset()
+	if code := run(quiet, "jump", []string{"one/src/nope"}, &out, &errb); code != 0 {
+		t.Fatalf("quiet jump rc = %d, stderr %q", code, errb.String())
+	}
+	if strings.Contains(errb.String(), "→") {
+		t.Errorf("quiet_jump still printed the line: %q", errb.String())
+	}
+	if !strings.Contains(errb.String(), `repo: warning: no "nope" in src; stopped at src`) {
+		t.Errorf("quiet_jump dropped the fallback warning: %q", errb.String())
+	}
+
+	// A non-boolean quiet_jump warns naming the key and keeps the line on.
+	bad := ctx
+	bad.Settings = json.RawMessage(`{"quiet_jump": "yes"}`)
+	errb.Reset()
+	if code := run(bad, "jump", []string{"one"}, &out, &errb); code != 0 {
+		t.Fatalf("bad quiet_jump rc = %d, stderr %q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "repo: addons.repo.settings.quiet_jump: wrong type") || !strings.Contains(errb.String(), "→ one") {
+		t.Errorf("stderr = %q, want the key warning and the line", errb.String())
 	}
 
 	// A corrupt recent.json warns, the jump still succeeds and the file is rewritten.

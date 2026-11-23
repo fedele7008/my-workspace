@@ -3,6 +3,7 @@ package repoaddon
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"my-workspace/pkg/addonsdk"
@@ -37,6 +38,19 @@ func TestLoadSettings(t *testing.T) {
 		}
 		if s, _ = LoadSettings(settingsOf(`{"work_root":"/srv/w/"}`), home); s.WorkRoot != "/srv/w" {
 			t.Errorf("absolute work_root = %q, want /srv/w", s.WorkRoot)
+		}
+	})
+
+	t.Run("quiet_jump", func(t *testing.T) {
+		if s, warns := LoadSettings(settingsOf(`{"quiet_jump":true}`), home); !s.QuietJump || len(warns) != 0 {
+			t.Errorf("true: %+v, warnings %v", s, warns)
+		}
+		if s, warns := LoadSettings(settingsOf(`{}`), home); s.QuietJump || len(warns) != 0 {
+			t.Errorf("absent: %+v, warnings %v", s, warns)
+		}
+		s, warns := LoadSettings(settingsOf(`{"quiet_jump":"yes"}`), home)
+		if s.QuietJump || len(warns) != 1 || !strings.Contains(warns[0], "addons.repo.settings.quiet_jump") {
+			t.Errorf("wrong type: %+v, warnings %v", s, warns)
 		}
 	})
 
