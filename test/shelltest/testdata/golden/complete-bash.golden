@@ -1,0 +1,25 @@
+__mw_complete() {
+  \builtin local IFS=$'\n' __mw_core="$1" __mw_out __mw_n __mw_i __mw_dir=0
+  \builtin local -a __mw_lines
+  \builtin shift
+  COMPREPLY=()
+  __mw_out="$(MW_SHELL=bash "$__mw_core" "$@" -- "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return 0
+  [ -n "$__mw_out" ] || return 0
+  \builtin mapfile -t __mw_lines <<<"$__mw_out"
+  __mw_n=${#__mw_lines[@]}
+  case ${__mw_lines[__mw_n-1]} in
+    :*) __mw_dir=${__mw_lines[__mw_n-1]#:}; \builtin unset '__mw_lines[__mw_n-1]';;
+  esac
+  case $__mw_dir in
+    ''|*[!0-9]*) return 0;;
+  esac
+  [ $((__mw_dir & 1)) -eq 0 ] || return 0
+  [ $((__mw_dir & 2)) -eq 0 ] || \builtin compopt -o nospace 2>/dev/null
+  for __mw_i in "${!__mw_lines[@]}"; do
+    COMPREPLY+=("$(\builtin printf '%q' "${__mw_lines[__mw_i]%%$'\t'*}")")
+  done
+}
+__mw_c_bm() { __mw_complete '/opt/mw/bin/my-workspace' __complete-fn 'example' 'go'; }
+\builtin complete -F __mw_c_bm -- bm 2>/dev/null || :
+__mw_c_rj-2() { __mw_complete '/tmp/mw h/it'\''s' __complete-fn 're'\''po' 'ju$(touch PWNED)mp'; }
+\builtin complete -F __mw_c_rj-2 -- rj-2 2>/dev/null || :
