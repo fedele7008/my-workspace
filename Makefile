@@ -185,10 +185,14 @@ docker-clean:
 #   SANDBOX_LANE   latest (debian:trixie) or min (rockylinux:8)
 #   SANDBOX_SHELL  bash, zsh or fish: the shell make sandbox opens
 #   SANDBOX_NET    1 (default) network on, 0 offline (applies when the container is created)
+#   SANDBOX_SSH    0 (default), 1 forwards Docker Desktop's SSH agent (applies when the container is created)
 SANDBOX_LANES := latest min
 SANDBOX_LANE ?= latest
 SANDBOX_SHELL ?= bash
 SANDBOX_NET ?= 1
+SANDBOX_SSH ?= 0
+# Docker Desktop's forwarded host agent socket: root:root, mode 0660, hence --group-add 0.
+SANDBOX_SSH_SOCK := /run/host-services/ssh-auth.sock
 SANDBOX_REF = mw-sandbox-$(SANDBOX_LANE)
 ifeq ($(SANDBOX_NET),0)
 SANDBOX_NET_FLAGS := --network none -e GOPROXY=off
@@ -197,10 +201,17 @@ else
 SANDBOX_NET_FLAGS :=
 SANDBOX_WANT_NONE := no
 endif
-# No host mounts, no volumes, no added capabilities, never privileged.
+ifeq ($(SANDBOX_SSH),1)
+SANDBOX_SSH_FLAGS := --mount type=bind,src=$(SANDBOX_SSH_SOCK),dst=$(SANDBOX_SSH_SOCK) -e SSH_AUTH_SOCK=$(SANDBOX_SSH_SOCK) --group-add 0
+SANDBOX_WANT_SSH := on
+else
+SANDBOX_SSH_FLAGS :=
+SANDBOX_WANT_SSH := off
+endif
+# No host mounts except the agent socket with SANDBOX_SSH=1, no volumes, no added capabilities, never privileged.
 SANDBOX_RUN_FLAGS := -d --init --name $(SANDBOX_REF) --hostname mw-sandbox \
 	--label $(PROJECT_LABEL) --cap-drop ALL --security-opt no-new-privileges \
-	$(SANDBOX_NET_FLAGS)
+	$(SANDBOX_NET_FLAGS) $(SANDBOX_SSH_FLAGS)
 
 # Validate the knobs; a bad value exits 2.
 SANDBOX_CHECK = case " $(SANDBOX_LANES) " in *" $(SANDBOX_LANE) "*) ;; \
@@ -208,7 +219,9 @@ SANDBOX_CHECK = case " $(SANDBOX_LANES) " in *" $(SANDBOX_LANE) "*) ;; \
 	case " bash zsh fish " in *" $(SANDBOX_SHELL) "*) ;; \
 	*) echo "sandbox: unknown SANDBOX_SHELL '$(SANDBOX_SHELL)' (known: bash zsh fish)" >&2; exit 2 ;; esac; \
 	case " 1 0 " in *" $(SANDBOX_NET) "*) ;; \
-	*) echo "sandbox: unknown SANDBOX_NET '$(SANDBOX_NET)' (known: 1 0)" >&2; exit 2 ;; esac
+	*) echo "sandbox: unknown SANDBOX_NET '$(SANDBOX_NET)' (known: 1 0)" >&2; exit 2 ;; esac; \
+	case " 0 1 " in *" $(SANDBOX_SSH) "*) ;; \
+	*) echo "sandbox: unknown SANDBOX_SSH '$(SANDBOX_SSH)' (known: 0 1)" >&2; exit 2 ;; esac
 # Open a non-login interactive shell (what a terminal emulator starts), or say why not.
 SANDBOX_ENTER = if [ -t 0 ]; then exec $(DOCKER) exec -it -w /home/dev $(SANDBOX_REF) $(SANDBOX_SHELL); \
 	else echo "sandbox: $(SANDBOX_REF) is up; stdin is not a terminal, so no shell was opened (run make sandbox-shell from a terminal)" >&2; fi
@@ -239,8 +252,15 @@ sandbox-up:
 		if { [ "$$mode" = none ] && [ "$(SANDBOX_WANT_NONE)" = no ]; } || { [ "$$mode" != none ] && [ "$(SANDBOX_WANT_NONE)" = yes ]; }; then \
 			echo "sandbox: $(SANDBOX_REF) was created with network mode '$$mode'; make sandbox-reset SANDBOX_NET=$(SANDBOX_NET) recreates it with the requested one" >&2; \
 		fi; \
+		ssh=$$($(DOCKER) container inspect -f '{{range .Mounts}}{{if eq .Destination "$(SANDBOX_SSH_SOCK)"}}on{{end}}{{end}}' $(SANDBOX_REF)); \
+		[ -n "$$ssh" ] || ssh=off; \
+		if [ "$$ssh" != "$(SANDBOX_WANT_SSH)" ]; then \
+			echo "sandbox: $(SANDBOX_REF) was created with SSH agent forwarding $$ssh; make sandbox-reset SANDBOX_SSH=$(SANDBOX_SSH) recreates it with the requested one" >&2; \
+		fi; \
 	else \
-		$(DOCKER) run $(SANDBOX_RUN_FLAGS) $(SANDBOX_REF) sleep infinity >/dev/null || exit 1; \
+		$(DOCKER) run $(SANDBOX_RUN_FLAGS) $(SANDBOX_REF) sleep infinity >/dev/null || { \
+			if [ "$(SANDBOX_SSH)" = 1 ]; then echo "sandbox: SANDBOX_SSH=1 needs Docker Desktop, which provides the SSH agent socket" >&2; fi; \
+			exit 1; }; \
 		echo "sandbox: created $(SANDBOX_REF)" >&2; \
 	fi
 

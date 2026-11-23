@@ -22,7 +22,19 @@ FROM debian:trixie AS latest
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
       bash zsh git tmux vim nano less make procps ca-certificates curl xz-utils openssh-client \
+      tree plocate file wget rsync jq unzip zip htop man-db manpages iputils-ping \
+      bind9-dnsutils iproute2 net-tools ripgrep fd-find bash-completion diffutils \
+      findutils bzip2 lsof strace tzdata \
+ && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && rm -rf /var/lib/apt/lists/*
+# Pin GitHub's host keys, and fail the build unless they carry GitHub's published fingerprints.
+COPY test/sandbox/github_known_hosts /etc/ssh/ssh_known_hosts
+RUN chmod 0644 /etc/ssh/ssh_known_hosts \
+ && ssh-keygen -lf /etc/ssh/ssh_known_hosts > /tmp/fingerprints \
+ && grep -qF 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU' /tmp/fingerprints \
+ && grep -qF 'SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM' /tmp/fingerprints \
+ && grep -qF 'SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s' /tmp/fingerprints \
+ && rm /tmp/fingerprints
 # fish release tarball, verified against the sha256 recorded in the research audit.
 RUN ARCH="$(uname -m)" \
  && case "$ARCH" in \
@@ -49,8 +61,11 @@ ENV PATH=/home/dev/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/
     LANG=C.UTF-8 \
     EDITOR=vim
 LABEL dev.my-workspace.project=my-workspace
-# Last, so a source change rebuilds only this layer.
+# Last, so a source change rebuilds only these layers (the source copy and the locate index).
 COPY --chown=1000:1000 . /home/dev/my-workspace
+# locate is setgid and ignores that under no-new-privileges, so the index must be world-readable.
+RUN updatedb || updatedb.plocate \
+ && chmod 0644 /var/lib/plocate/plocate.db
 USER dev
 WORKDIR /home/dev
 CMD ["sleep", "infinity"]
@@ -59,7 +74,18 @@ CMD ["sleep", "infinity"]
 FROM rockylinux:8 AS min
 RUN dnf -y -q install epel-release \
  && dnf -y -q install zsh fish git tmux vim-enhanced nano less make procps-ng which diffutils \
+      openssh-clients tree mlocate file wget rsync jq unzip zip htop man-db man-pages \
+      iputils bind-utils iproute net-tools ripgrep fd-find bash-completion findutils \
+      tar gzip bzip2 xz lsof strace tzdata \
  && dnf clean all
+# Pin GitHub's host keys, and fail the build unless they carry GitHub's published fingerprints.
+COPY test/sandbox/github_known_hosts /etc/ssh/ssh_known_hosts
+RUN chmod 0644 /etc/ssh/ssh_known_hosts \
+ && ssh-keygen -lf /etc/ssh/ssh_known_hosts > /tmp/fingerprints \
+ && grep -qF 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU' /tmp/fingerprints \
+ && grep -qF 'SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM' /tmp/fingerprints \
+ && grep -qF 'SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s' /tmp/fingerprints \
+ && rm /tmp/fingerprints
 COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
@@ -75,8 +101,12 @@ ENV PATH=/home/dev/.local/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/
     LANG=C.UTF-8 \
     EDITOR=vim
 LABEL dev.my-workspace.project=my-workspace
-# Last, so a source change rebuilds only this layer.
+# Last, so a source change rebuilds only these layers (the source copy and the locate index).
 COPY --chown=1000:1000 . /home/dev/my-workspace
+# locate is setgid and ignores that under no-new-privileges, so the index and its directory must be world-readable.
+RUN updatedb \
+ && chmod 0755 /var/lib/mlocate \
+ && chmod 0644 /var/lib/mlocate/mlocate.db
 USER dev
 WORKDIR /home/dev
 CMD ["sleep", "infinity"]
