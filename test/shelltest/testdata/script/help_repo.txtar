@@ -1,0 +1,68 @@
+# FB-02 and FB-14 through the shipped binary: the repo add-on's add, clone and
+# edit explain themselves (-h, --help, or the word help as the only argument)
+# and report a usage mistake in three stderr lines with exit 2, all in the
+# user's own command names (rp, go2), never the defaults (D-01, D-02, D-04).
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df1
+
+# add: three ways to ask for help, on stdout, exit 0, nothing on stderr.
+exec my-workspace run repo repo -- add -h
+stdout 'usage: rp add'
+stdout '--alias'
+stdout 'examples:'
+stdout 'rp add --path'
+stdout '`rp add help`'
+! stderr .
+
+exec my-workspace run repo repo -- add --help
+stdout 'usage: rp add'
+stdout '--alias'
+stdout 'examples:'
+stdout 'rp add --path'
+! stderr .
+
+exec my-workspace run repo repo -- add help
+stdout 'usage: rp add'
+stdout '--alias'
+stdout 'examples:'
+stdout 'rp add --path'
+! stderr .
+
+# The help never names the default command.
+! stdout 'repo add'
+! stdout 'rj '
+
+# A usage mistake: three lines on stderr, exit 2, stdout empty.
+! exec my-workspace run repo repo -- add --nope
+stderr -count=1 'rp add: unknown flag: --nope'
+stderr 'usage: rp add'
+stderr -count=1 'run ''rp add -h'' for help'
+! stdout .
+! stderr 'repo add'
+
+# An extra argument is a usage mistake as well.
+! exec my-workspace run repo repo -- add extra
+stderr 'rp add: takes at most 0'
+stderr 'usage: rp add'
+! stdout .
+
+-- df1 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    commands:
+      repo: rp
+      jump: go2
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2

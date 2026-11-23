@@ -3,7 +3,6 @@ package repoaddon
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,17 +166,18 @@ func firstLine(s string) string {
 }
 
 // editFailure prints why an editor session produced nothing and returns the exit
-// status: 2 when no editor is configured, 1 otherwise. verb is "add" or "edit".
-func editFailure(w io.Writer, verb string, err error) int {
+// status: 2 when no editor is configured, 1 otherwise. verb is "add" or "edit";
+// the messages speak in the user's names (D-04).
+func (a *App) editFailure(verb string, err error) int {
 	var rej *rejectedError
 	switch {
 	case errors.Is(err, errNoEditor):
-		fmt.Fprintf(w, "repo %s: --editor: %v\n", verb, err)
+		a.errSub(verb, "--editor: %v\n", err)
 		return 2
 	case errors.As(err, &rej):
-		fmt.Fprintf(w, "repo: edited entry rejected: %v; nothing written\n", err)
+		a.errRepo("edited entry rejected: %v; nothing written\n", err)
 	default:
-		fmt.Fprintf(w, "repo: %v; nothing written\n", err)
+		a.errRepo("%v; nothing written\n", err)
 	}
 	return 1
 }

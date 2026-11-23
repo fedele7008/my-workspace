@@ -31,9 +31,25 @@ type subcommand struct {
 	names []string // the first is the canonical name
 	usage string   // one or more usage lines, printed by `repo help`
 	run   func(a *App, args []string) int
+	// spec builds a fresh CommandSpec whose flags are bound to throwaway values,
+	// so flag completion can list them without running the handler. The handler
+	// builds its own spec through the same constructor. Nil for a subcommand not
+	// yet converted to a spec.
+	spec func() addonsdk.CommandSpec
 }
 
 var subcommands []subcommand
+
+// topUsage turns a sub-command's spec into its entry of the add-on's overall
+// usage text (printUsage), which is written with the default command names until
+// the top-level help is converted to the user's names.
+func topUsage(spec addonsdk.CommandSpec) string {
+	return defaultRepoName + " " + spec.Usage + "\n                        " + spec.Summary
+}
+
+// defaultRepoName is the repo command's default name, used only by the overall
+// usage text that is not yet name-aware.
+const defaultRepoName = "repo"
 
 func register(sc subcommand) { subcommands = append(subcommands, sc) }
 
@@ -72,7 +88,7 @@ func Run(ctx addonsdk.Context, cmdID string, args []string) int {
 
 func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Writer) int {
 	if cmdID != "repo" && cmdID != "jump" {
-		fmt.Fprintf(stderr, "repo: unknown command id %q\n", cmdID)
+		fmt.Fprintf(stderr, "%s: unknown command id %q\n", ctx.CommandName("repo"), cmdID)
 		return 2
 	}
 	if cmdID == "repo" && len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
@@ -84,7 +100,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 	ctx.CommandID = cmdID
 	a, err := newApp(ctx, stdout, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "repo: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", ctx.CommandName(cmdID), err)
 		return 1
 	}
 	if cmdID == "repo" && len(args) > 0 {
@@ -113,9 +129,30 @@ func printUsage(w io.Writer) {
 func (a *App) load() ([]Profile, error) {
 	ps, warns, err := a.Store.Load()
 	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "repo: %s\n", matcher.Sanitize(w))
+		fmt.Fprintf(a.Stderr, "%s: %s\n", a.invoked(), matcher.Sanitize(w))
 	}
 	return ps, err
+}
+
+// name is the user's name for the command id (their init's function name; the
+// manifest default or the id without one). Every message that tells the user
+// what to type or who is speaking builds its text from it, never from a literal
+// default (D-04).
+func (a *App) name(id string) string { return a.Ctx.CommandName(id) }
+
+// prefix is "<name of repo> <sub>": the words a message about the sub-command
+// starts with and a copy-paste hint is made of, in the user's names.
+func (a *App) prefix(sub string) string { return a.name("repo") + " " + sub }
+
+// errRepo writes "<repo command's name>: <message>" to stderr through errf, so
+// every argument is sanitised. The message states its own newline.
+func (a *App) errRepo(format string, args ...any) {
+	a.errf("%s: "+format, append([]any{a.name("repo")}, args...)...)
+}
+
+// errSub writes "<repo command's name> <sub>: <message>" to stderr through errf.
+func (a *App) errSub(sub, format string, args ...any) {
+	a.errf("%s: "+format, append([]any{a.prefix(sub)}, args...)...)
 }
 
 // errf writes one message to stderr. Every string and error argument is passed

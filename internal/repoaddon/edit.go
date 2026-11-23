@@ -163,7 +163,7 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 		var err error
 		edited, changed, err = editProfile(target, os.Getenv, tty)
 		if err != nil {
-			return editFailure(a.Stderr, "edit", err)
+			return a.editFailure("edit", err)
 		}
 		if !changed {
 			fmt.Fprintln(a.Stderr, "repo: no changes")
