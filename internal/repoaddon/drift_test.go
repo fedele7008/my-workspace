@@ -3,6 +3,7 @@ package repoaddon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -427,6 +428,50 @@ func TestDriftChecksOnline(t *testing.T) {
 		for _, c := range cases {
 			if got := onlineEligible(driftProfile(c.mut)); got != c.want {
 				t.Errorf("%s: onlineEligible = %v, want %v", c.name, got, c.want)
+			}
+		}
+	})
+}
+
+// TestDriftChecksNames (FB-14, D-04): the command word of every drift fix is the
+// one the caller passes, and nothing else in the text changes.
+func TestDriftChecksNames(t *testing.T) {
+	origin := "git@example.com:team/prod.git"
+	other := "https://example.com/other/prod.git"
+	cases := []struct {
+		name string
+		p    Profile
+		f    gitFacts
+		fix  string // the fix of the first check, with the command word as %s
+	}{
+		{"remote changed", driftProfile(nil), mkFacts(withRemote("origin", other), withHead("release/7.2"), withRefs("refs/remotes/origin/release/7.2")),
+			"%s edit p72 --remote " + other},
+		{"profile has no remote", driftProfile(func(p *Profile) { p.Remote = ""; p.Ref = "main" }), mkFacts(withRemote("origin", origin), withHead("main")),
+			"%s edit p72 --remote " + origin},
+		{"ref gone", driftProfile(nil), mkFacts(withRemote("origin", origin), withHead("release/7.2")),
+			"%s edit p72 --ref <branch or tag> (ask the remote with: my-workspace doctor --online)"},
+		{"ref is now a tag", driftProfile(nil), mkFacts(withRemote("origin", origin), withHead("release/7.2"), withRefs("refs/tags/release/7.2")),
+			"%s edit p72 --ref-type tag"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, cmd := range []string{"repo", "rp"} {
+				got := driftChecks(tc.p, driftHome, tc.f, cmd)
+				if len(got) == 0 || got[0].Fix != fmt.Sprintf(tc.fix, cmd) {
+					t.Errorf("command %q: checks = %+v, want fix %q", cmd, got, fmt.Sprintf(tc.fix, cmd))
+				}
+			}
+		})
+	}
+	t.Run("online answers", func(t *testing.T) {
+		for _, cmd := range []string{"repo", "rp"} {
+			gone := onlineChecks(driftProfile(nil), &onlineFacts{Err: ErrUnknownRef}, cmd)
+			asTag := onlineChecks(driftProfile(nil), &onlineFacts{Type: "tag"}, cmd)
+			if len(gone) != 1 || gone[0].Fix != cmd+" edit p72 --ref <branch or tag>" {
+				t.Errorf("command %q: gone = %+v", cmd, gone)
+			}
+			if len(asTag) != 1 || asTag[0].Fix != cmd+" edit p72 --ref-type tag" {
+				t.Errorf("command %q: type changed = %+v", cmd, asTag)
 			}
 		}
 	})

@@ -645,3 +645,61 @@ profiles:
 		}
 	})
 }
+
+// TestRepoDoctorNames (FB-14, D-04): every fix the doctor prints says the name the
+// user gave the repo command; without a name from the core the text is the
+// default one, byte for byte.
+func TestRepoDoctorNames(t *testing.T) {
+	const profiles = "schema: 1\nprofiles:\n" +
+		"  - alias: gone\n    parent: ~/work\n    dir: gone\n    project: gone\n    remote: git@example.com:team/gone.git\n    ref: main\n" +
+		"  - alias: noremote\n    parent: ~/work\n    dir: noremote\n    project: a\n" +
+		"  - alias: pinned\n    parent: ~/work\n    dir: pinned\n    project: b\n    remote: git@example.com:t/b.git\n    ref: abc1234\n    ref_type: commit\n" +
+		"  - alias: cred\n    parent: ~/work\n    dir: cred\n    project: c\n    remote: " + credentialRemote + "\n    ref: main\n"
+	fixes := func(t *testing.T, names string) string {
+		t.Helper()
+		ctx, home := doctorCtx(t, profiles)
+		if err := os.MkdirAll(filepath.Join(home, "work", "cred"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if names != "" {
+			t.Setenv("MW_COMMAND_NAMES", names)
+			named := addonsdk.FromEnv()
+			named.Addon, named.AddonConfig, named.StateDir, named.Settings = ctx.Addon, ctx.AddonConfig, ctx.StateDir, ctx.Settings
+			ctx = named
+		}
+		var out []string
+		for _, c := range doctorChecks(t, ctx) {
+			if c.Fix != "" {
+				out = append(out, c.Fix)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+
+	renamed := fixes(t, `{"repo":"rp","jump":"go2"}`)
+	for _, want := range []string{
+		"rp clone git@example.com:team/gone.git main --parent ~/work --dir gone (or forget it: rp rm gone)",
+		"copy the folder back from your old machine, or forget it: rp rm noremote",
+		"rp rm pinned",
+		"rp edit cred --remote <an ssh URL>, or use a git credential helper",
+	} {
+		if !strings.Contains(renamed, want) {
+			t.Errorf("renamed fixes lack %q:\n%s", want, renamed)
+		}
+	}
+	if strings.Contains(renamed, "repo ") {
+		t.Errorf("a default command word is left in the renamed fixes:\n%s", renamed)
+	}
+
+	def := fixes(t, "")
+	for _, want := range []string{
+		"repo clone git@example.com:team/gone.git main --parent ~/work --dir gone (or forget it: repo rm gone)",
+		"copy the folder back from your old machine, or forget it: repo rm noremote",
+		"repo rm pinned",
+		"repo edit cred --remote <an ssh URL>, or use a git credential helper",
+	} {
+		if !strings.Contains(def, want) {
+			t.Errorf("default fixes lack %q:\n%s", want, def)
+		}
+	}
+}

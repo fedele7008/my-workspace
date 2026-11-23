@@ -204,6 +204,10 @@ func TestRepoClonePicker(t *testing.T) {
 				if want := h.Path("work/prod-main"); r.PWD != want {
 					t.Fatalf("PWD = %q, want %q\ntranscript:\n%s", r.PWD, want, s.Transcript())
 				}
+				// D-04: the picker names the command the user typed.
+				if !strings.Contains(s.Transcript(), "repo clone: choose a ref") {
+					t.Errorf("the ref picker shows no title\ntranscript:\n%s", s.Transcript())
+				}
 				yaml := readFile(t, h.Path(".config/my-workspace/repo.yaml"))
 				for _, w := range []string{"ref: main", "ref_type: branch"} {
 					if !strings.Contains(yaml, w) {

@@ -823,3 +823,93 @@ func TestPromptBottom(t *testing.T) {
 		t.Errorf("last line = %q, want %q", l[len(l)-1], "> p72")
 	}
 }
+
+// TestTitle (D-04, T-03.2-43): a request Title is drawn as the first line, above
+// the prompt even when the prompt is at the bottom, sanitised and truncated to
+// the width; it is not a row, not part of the count and not in the filter. Without
+// a Title the frame is exactly as before.
+func TestTitle(t *testing.T) {
+	titled := func() protocol.PickRequest {
+		req := threeProfiles()
+		req.Title = "go2: choose a repo"
+		return req
+	}
+	t.Run("first line, above the prompt", func(t *testing.T) {
+		l := lines(send(t, New(titled()), resize(120, 40)))
+		if l[0] != "go2: choose a repo" || l[1] != "> " {
+			t.Errorf("first lines = %q, %q, want the title then the prompt", l[0], l[1])
+		}
+	})
+	t.Run("above the prompt when the prompt is at the bottom", func(t *testing.T) {
+		o := DefaultOptions()
+		o.PromptBottom = true
+		l := lines(send(t, NewWith(titled(), o), resize(120, 40)))
+		if l[0] != "go2: choose a repo" || l[len(l)-1] != "> " {
+			t.Errorf("lines = %q, want the title first and the prompt last", l)
+		}
+	})
+	t.Run("not a row, not counted, not filtered", func(t *testing.T) {
+		m := send(t, New(titled()), resize(120, 40))
+		if got := footer(m); got != "3/3" {
+			t.Errorf("footer = %q, want 3/3", got)
+		}
+		m = send(t, m, typed("choose")...)
+		if got := footer(m); got != "0/3" {
+			t.Errorf("after typing a word of the title, footer = %q, want 0/3 (the title is not in the haystack)", got)
+		}
+	})
+	t.Run("an escape byte in the title is removed", func(t *testing.T) {
+		req := titled()
+		req.Title = "go2: \x1b[31mchoose\x1b[0m a repo"
+		m := New(req)
+		// The ESC byte is gone, so what is left is plain text: the terminal sees no
+		// colour sequence of the add-on's (the picker's own styling still has ESCs).
+		if strings.Contains(m.View().Content, "\x1b[31m") || strings.Contains(m.View().Content, "\x1b[0m") {
+			t.Errorf("the title's escape sequence reached the frame: %q", m.View().Content)
+		}
+		if got := lines(m)[0]; got != "go2: [31mchoose[0m a repo" {
+			t.Errorf("title line = %q, want the text with the ESC bytes removed", got)
+		}
+	})
+	t.Run("truncated to the width", func(t *testing.T) {
+		req := titled()
+		req.Title = strings.Repeat("long title ", 10)
+		m := send(t, New(req), resize(30, 40))
+		for i, line := range strings.Split(m.View().Content, "\n") {
+			if w := lipgloss.Width(line); w > 30 {
+				t.Errorf("line %d is %d cells wide, want at most 30", i, w)
+			}
+		}
+	})
+	t.Run("the title takes one of the terminal's rows", func(t *testing.T) {
+		with := len(lines(send(t, New(titled()), resize(120, 6))))
+		without := len(lines(send(t, New(threeProfiles()), resize(120, 6))))
+		if with > 6 || with != without {
+			t.Errorf("height 6: %d lines with a title, %d without, want both to fill 6 (the title costs an item row)", with, without)
+		}
+	})
+	t.Run("without a title the frame is unchanged", func(t *testing.T) {
+		l := lines(send(t, New(threeProfiles()), resize(120, 40)))
+		if l[0] != "> " {
+			t.Errorf("first line = %q, want the prompt", l[0])
+		}
+	})
+}
+
+// TestWritePlainTitle (D-04): the no-terminal listing prints the title first, plain.
+func TestWritePlainTitle(t *testing.T) {
+	var with, without strings.Builder
+	req := threeProfiles()
+	WritePlain(&without, Sanitized(req))
+	req.Title = "go2: choose a repo"
+	WritePlain(&with, Sanitized(req))
+	if got, want := with.String(), "go2: choose a repo\n"+without.String(); got != want {
+		t.Errorf("with a title:\n%q\nwant\n%q", got, want)
+	}
+	req.Title = "a\x1b[31mb"
+	var esc strings.Builder
+	WritePlain(&esc, Sanitized(req))
+	if strings.ContainsRune(esc.String(), '\x1b') {
+		t.Errorf("escape byte in the plain listing: %q", esc.String())
+	}
+}

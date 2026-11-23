@@ -45,6 +45,7 @@ type styles struct {
 	cursor   lipgloss.Style // the cursor glyph
 	selected lipgloss.Style // text of the cursor row
 	faint    lipgloss.Style
+	title    lipgloss.Style // the request's title line
 	plain    lipgloss.Style
 }
 
@@ -57,7 +58,7 @@ func newStyles(o Options) styles {
 		}
 		return def
 	}
-	st := styles{faint: lipgloss.NewStyle().Faint(true), plain: lipgloss.NewStyle()}
+	st := styles{faint: lipgloss.NewStyle().Faint(true), title: lipgloss.NewStyle().Faint(true).Bold(true), plain: lipgloss.NewStyle()}
 	switch {
 	case o.Mono:
 		st.match = lipgloss.NewStyle().Bold(true).Underline(true)
@@ -169,11 +170,15 @@ func (m Model) refilter() Model {
 
 // visibleRows is how many item rows one frame draws: at most Options.MaxRows,
 // fewer on a short terminal (the prompt, the header and the footer take three
-// lines), never fewer than one.
+// lines, and the title a fourth when the request has one), never fewer than one.
 func (m Model) visibleRows() int {
 	n := m.opts.MaxRows
 	if m.height > 0 {
-		n = min(n, max(m.height-3, 1))
+		chrome := 3
+		if m.req.Title != "" {
+			chrome++
+		}
+		n = min(n, max(m.height-chrome, 1))
 	}
 	return n
 }
@@ -286,6 +291,11 @@ func (m Model) View() tea.View {
 	promptLine := prompt + m.query
 	lead := strings.Repeat(" ", m.gutterWidth()+1)
 	var out []string
+	// The title (D-04, T-03.2-43) is its own faint line above everything else,
+	// sanitised with the rest of the request; it is never a row or in the filter.
+	if m.req.Title != "" {
+		out = append(out, m.st.title.Render(m.req.Title))
+	}
 	if !m.opts.PromptBottom {
 		out = append(out, promptLine)
 	}

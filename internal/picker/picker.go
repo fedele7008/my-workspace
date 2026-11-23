@@ -49,7 +49,7 @@ func Validate(req protocol.PickRequest) error {
 }
 
 // Sanitized returns a copy of req in which every string that can be drawn or
-// matched (header, cells, search parts, marks, prompt, query) has passed
+// matched (header, cells, search parts, marks, prompt, query, title) has passed
 // matcher.Sanitize, so ESC and other control characters from repo.yaml or a
 // remote URL never reach the terminal (T-02-24). IDs are data, returned
 // verbatim, and never drawn.
@@ -66,6 +66,7 @@ func Sanitized(req protocol.PickRequest) protocol.PickRequest {
 		Items:  make([]protocol.PickItem, len(req.Items)),
 		Query:  matcher.Sanitize(req.Query),
 		Prompt: matcher.Sanitize(req.Prompt),
+		Title:  matcher.Sanitize(req.Title),
 	}
 	for i, it := range req.Items {
 		out.Items[i] = protocol.PickItem{

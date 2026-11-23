@@ -1,11 +1,14 @@
 # FB-14 / D-04 through the shipped binary: with the repo add-on's commands renamed
 # (repo -> rp, jump -> go2), no user-facing text names a default command. This
 # script holds the invariant for the places a user reads a command to type:
-# doctor fix hints, and (task 2) help, usage errors, pickers, `help` and `addons`.
+# doctor fix hints, add-on help and usage errors, the jump picker's title, the
+# core's `help` and the `addons` listing.
 #
 # A doctor fix is copy-paste text: after the rename it must read `rp edit ...`.
 env PATH=/opt/mw/bin:/usr/bin:/bin
 env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+env MW_DIRECTIVE_FILE=$WORK/df1
 
 # Doctor: a checkout whose origin no longer matches the profile.
 mkremote remotes/prod.git
@@ -26,6 +29,34 @@ grep 'fix: rp clone git@example\.com:team/prod\.git release/7\.2 .*\(or forget i
 ! grep '(^|[^a-z])repo (add|edit|rm|clone|scan|ls)' doctor2.txt
 ! grep 'rj ' doctor2.txt
 
+# Help and a usage error of the add-on, in rp.
+exec sh -c 'my-workspace run repo repo -- add -h > add-h.txt 2>&1; true'
+grep 'usage: rp add' add-h.txt
+! exec my-workspace run repo repo -- add --nope
+stderr 'run ''rp add -h'' for help'
+exec sh -c 'my-workspace run repo repo -- add --nope > add-err.txt 2>&1; true'
+
+# The jump picker has no terminal here: the listing starts with the title in go2.
+exec sh -c 'my-workspace run repo jump -- p < /dev/null 2> jump.txt; true'
+exec sh -c 'head -n 1 jump.txt > jump-first.txt'
+grep '^go2: choose a repo$' jump-first.txt
+grep 'p710' jump.txt
+
+# The core's help names the functions the user chose, and so does `addons`.
+exec sh -c 'my-workspace help > help.txt 2>&1; true'
+grep '^  rp ' help.txt
+grep '^  go2 ' help.txt
+exec sh -c 'my-workspace addons > addons.txt 2>&1; true'
+grep 'rp, go2' addons.txt
+
+# The invariant over everything captured above: no default command word, and no
+# message that speaks as the default jump command.
+exec sh -c 'cat add-h.txt add-err.txt jump.txt help.txt addons.txt doctor.txt doctor2.txt > all.txt'
+! grep '(^|[^a-z])(repo|rj) (add|edit|rm|clone|scan|ls)' all.txt
+! grep '^rj:' all.txt
+! grep '(^|[^a-z])rj ' all.txt
+
+-- df1 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
@@ -44,4 +75,12 @@ profiles:
     version: "7.2"
     remote: git@example.com:team/prod.git
     ref: release/7.2
+    ref_type: branch
+  - alias: p710
+    parent: ~/work
+    dir: p710
+    project: prod
+    version: "7.10"
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
     ref_type: branch

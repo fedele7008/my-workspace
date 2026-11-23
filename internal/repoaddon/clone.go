@@ -597,6 +597,7 @@ func (a *App) chooseRef(url string) (ref, refType string, code int) {
 		a.errRepo("note: no ref given and no terminal; cloning the default branch %s\n", matcher.Sanitize(ref))
 	} else {
 		req, dropped := refPickRequest(rr)
+		req.Title = a.prefix("clone") + ": choose a ref" // D-04: the user's own command name
 		if len(req.Items) == 0 {
 			a.errSub("clone", "%s has no branches or tags; nothing was cloned\n", shown)
 			return "", "", 1
