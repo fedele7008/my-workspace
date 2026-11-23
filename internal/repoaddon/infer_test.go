@@ -129,3 +129,38 @@ func TestRedactURL(t *testing.T) {
 		}
 	}
 }
+
+// TestNormalizeRemote (D-16): what makes two remote URLs "the same".
+func TestNormalizeRemote(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://ghp_x@github.com/a/b.git":  "https://github.com/a/b",
+		"https://u:pw@h/a/b.git/":           "https://h/a/b",
+		"ssh://git@h/a/b.git":               "ssh://git@h/a/b",
+		"git@h:a/b.git":                     "git@h:a/b",
+		"/srv/x.git/":                       "/srv/x",
+		"https://h/a/b":                     "https://h/a/b",
+		"https://h/a/b.git":                 "https://h/a/b",
+		"ssh://u:pw@h:22/a/b.git":           "ssh://h:22/a/b",
+		"git@h:a/b":                         "git@h:a/b",
+		"":                                  "",
+		"file:///srv/git/prod.git":          "file:///srv/git/prod",
+		"https://h/a/b.git.git":             "https://h/a/b.git",
+		"https://ghp_x@github.com/a/b.git/": "https://github.com/a/b",
+	} {
+		got := NormalizeRemote(in)
+		if got != want {
+			t.Errorf("NormalizeRemote(%q) = %q, want %q", in, got, want)
+		}
+		if strings.Contains(got, "pw") || strings.Contains(got, "ghp_x") {
+			t.Errorf("NormalizeRemote(%q) = %q keeps a secret", in, got)
+		}
+	}
+	// https and ssh forms of one repository stay different on purpose.
+	if NormalizeRemote("https://h/a/b") == NormalizeRemote("git@h:a/b") {
+		t.Error("https and scp-like forms normalise to the same string")
+	}
+	// A secret and a non-secret spelling of the same URL are the same.
+	if NormalizeRemote("https://tok@h/a/b.git") != NormalizeRemote("https://h/a/b/") {
+		t.Error("credentials make two otherwise equal URLs differ")
+	}
+}

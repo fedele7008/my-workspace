@@ -105,22 +105,7 @@ func gatherFacts(ctx context.Context, dir string, p Profile) gitFacts {
 	}
 	switch res.code {
 	case 0:
-		for _, line := range strings.Split(res.out, "\n") {
-			key, url, _ := strings.Cut(line, " ")
-			name, ok := strings.CutPrefix(key, "remote.")
-			if !ok {
-				continue
-			}
-			name, ok = strings.CutSuffix(name, ".url")
-			if !ok || name == "" {
-				continue
-			}
-			if _, dup := f.Remotes[name]; dup {
-				continue
-			}
-			f.Remotes[name] = url
-			f.RemoteOrder = append(f.RemoteOrder, name)
-		}
+		f.Remotes, f.RemoteOrder = parseRemoteURLs(res.out)
 	case 1:
 	default:
 		f.Err = res.failure("config")
@@ -177,6 +162,31 @@ func gatherFacts(ctx context.Context, dir string, p Profile) gitFacts {
 		}
 	}
 	return f
+}
+
+// parseRemoteURLs reads the output of `git config --get-regexp ^remote\..*\.url$`:
+// lines `remote.<name>.url <url>`. The name is what lies between the prefix and the
+// suffix, so a dotted remote name works; the first url of a remote wins.
+func parseRemoteURLs(out string) (map[string]string, []string) {
+	remotes := map[string]string{}
+	var order []string
+	for _, line := range strings.Split(out, "\n") {
+		key, url, _ := strings.Cut(line, " ")
+		name, ok := strings.CutPrefix(key, "remote.")
+		if !ok {
+			continue
+		}
+		name, ok = strings.CutSuffix(name, ".url")
+		if !ok || name == "" {
+			continue
+		}
+		if _, dup := remotes[name]; dup {
+			continue
+		}
+		remotes[name] = url
+		order = append(order, name)
+	}
+	return remotes, order
 }
 
 // driftChecks is the decision: what doctor says about one checkout that exists,
