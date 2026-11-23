@@ -418,3 +418,58 @@ func TestRepoFormCtrlZLineMode(t *testing.T) {
 		})
 	}
 }
+
+// TestRepoFormTypeAhead (user decision 2026-11-23, "Ignore typed-ahead Enter"):
+// `repo add` is written in one burst together with an Enter typed ahead. The
+// form must never see that Enter: after it has drawn, the alias is typed and the
+// profile registered with that alias and the values the checkout gave, never an
+// unseen form submitted as it stood. Without the discard it fails per shell
+// because the typed-ahead Enter reaches the form differently: bash leaves the
+// terminal's ICRNL off while its line editor runs, so the byte stays a CR, which
+// submits the prefilled form at once (no alias); zsh keeps ICRNL on, so the same
+// key is queued as LF, which D-13 reads as "next field", and the alias lands in
+// Project. Both modes are covered: full-screen (TERM=xterm-256color for the one
+// command, see fullScreenCmd) and huh's line mode (the harness default TERM=dumb).
+func TestRepoFormTypeAhead(t *testing.T) {
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			for _, mode := range []string{"full-screen", "line"} {
+				t.Run(mode, func(t *testing.T) {
+					RequireContainer(t)
+					h := NewHome(t)
+					enableRepo(h)
+					dest := cloneFixture(t, h)
+					s := Start(t, h, sh, Interactive, StartOpts{})
+
+					if r := s.Run("cd ~/work/prod-7.2"); r.RC != 0 || r.PWD != dest {
+						t.Fatalf("cd rc = %d, PWD = %q\ntranscript:\n%s", r.RC, r.PWD, s.Transcript())
+					}
+					cmd := "repo add"
+					keys := []Key{{"Alias", "p72\r"}}
+					if mode == "full-screen" {
+						cmd = fullScreenCmd(sh, cmd)
+					} else {
+						// Line mode asks the fields one by one: Enter accepts each default.
+						for _, title := range []string{"Project", "Version", "Remote URL", "Branch or tag", "Ref type"} {
+							keys = append(keys, Key{title, "\r"})
+						}
+					}
+					r := s.runWith(cmd, keys, "\r")
+					if r.RC != 0 {
+						t.Fatalf("repo add rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+					}
+					wantYAML(t, h, "alias: p72", `version: "7.2"`, "ref: release/7.2")
+					var project []string
+					for _, line := range strings.Split(readFile(t, h.Path(".config/my-workspace/repo.yaml")), "\n") {
+						if strings.Contains(line, "project:") {
+							project = append(project, strings.TrimSpace(line))
+						}
+					}
+					if len(project) != 1 || project[0] != "project: prod" {
+						t.Errorf("project lines = %q, want exactly [\"project: prod\"]\ntranscript:\n%s", project, s.Transcript())
+					}
+				})
+			}
+		})
+	}
+}

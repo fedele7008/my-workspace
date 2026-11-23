@@ -387,8 +387,24 @@ func runForm(tty *os.File, f *huh.Form, onResize func(width int)) error {
 	return runFormBody(tty, f, formFilter(onResize))
 }
 
-// runFormWith runs a profile form f on tty with filter (profileFormFilter).
+// discardTypeAhead throws away the input already queued on tty, before a profile
+// form draws (user decision 2026-11-23, "Ignore typed-ahead Enter"). It is a
+// variable, like holdSuspendKey, so host tests can observe it; the default does
+// nothing, and formflush_linux.go installs the real one on Linux, the only
+// platform the tool supports.
+var discardTypeAhead = func(tty *os.File) error { return nil }
+
+// runFormWith is the runner of the profile forms (add, edit, the clone questions,
+// the duplicate-alias prompt): it discards the input typed ahead on tty, so a
+// quick Enter typed before the form appeared never submits or moves a form the
+// user has not seen (user decision 2026-11-23), then runs f with filter
+// (profileFormFilter) in either mode. If the discard fails the form is not
+// opened, so nothing is drawn or written (fail closed). The scan and import
+// multi-selects use runForm, which keeps the input.
 func runFormWith(tty *os.File, f *huh.Form, filter func(tea.Model, tea.Msg) tea.Msg) error {
+	if err := discardTypeAhead(tty); err != nil {
+		return fmt.Errorf("discard typed-ahead input: %w", err)
+	}
 	return runFormBody(tty, f, filter)
 }
 

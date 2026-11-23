@@ -391,3 +391,84 @@ func TestLineModeRestoresOnPanic(t *testing.T) {
 		t.Errorf("events = %v, want [hold restore stop]", got)
 	}
 }
+
+// TestFormTypeAheadDiscard (user decision 2026-11-23, "Ignore typed-ahead Enter"):
+// the profile-form runner throws the queued input away before the form reads
+// anything, fails closed when it cannot, and the multi-selects never discard.
+// No terminal is used: a pipe end stands in for the tty and TERM=dumb selects line
+// mode; the form's first validation proves it has read, and the discard must come
+// first.
+func TestFormTypeAheadDiscard(t *testing.T) {
+	t.Setenv("TERM", "dumb")
+	// tty returns the read end of a pipe that holds content; the write end stays
+	// open, so the form never sees end of input. Nothing but reads is done on it.
+	tty := func(t *testing.T, content string) *os.File {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close(); w.Close() })
+		if _, err := w.WriteString(content); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	stub := func(t *testing.T, fn func(*os.File) error) {
+		t.Helper()
+		old := discardTypeAhead
+		discardTypeAhead = fn
+		t.Cleanup(func() { discardTypeAhead = old })
+	}
+	oneInput := func(v *string) *huh.Form {
+		return huh.NewForm(huh.NewGroup(huh.NewInput().Title("x").Value(v)))
+	}
+
+	t.Run("runFormWith discards once, before the form reads", func(t *testing.T) {
+		f := tty(t, "x\n")
+		var mu sync.Mutex
+		var order []string
+		note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+		var gotTTY *os.File
+		stub(t, func(tt *os.File) error {
+			note("discard")
+			gotTTY = tt
+			return nil
+		})
+		var v string
+		in := huh.NewInput().Title("x").Value(&v).Validate(func(string) error { note("read"); return nil })
+		if err := runFormWith(f, huh.NewForm(huh.NewGroup(in)), nil); err != nil {
+			t.Fatal(err)
+		}
+		if gotTTY != f || !slices.Equal(order, []string{"discard", "read"}) {
+			t.Errorf("order = %v, tty is the form's: %v; want [discard read] with the form's tty", order, gotTTY == f)
+		}
+	})
+	t.Run("a failed discard stops profileForm", func(t *testing.T) {
+		f := tty(t, "")
+		boom := errors.New("boom")
+		stub(t, func(*os.File) error { return boom })
+		p := fullProfile()
+		err := profileForm(f, "Register", &p, allFields)
+		if !errors.Is(err, boom) || errors.Is(err, ErrFormCancelled) {
+			t.Errorf("err = %v, want one wrapping the discard error", err)
+		}
+		if p != fullProfile() {
+			t.Errorf("profile changed to %+v", p)
+		}
+		if out, _ := os.ReadFile(f.Name()); strings.Contains(string(out), "Alias") {
+			t.Errorf("a field was asked after the discard failed:\n%s", out)
+		}
+	})
+	t.Run("runForm never discards", func(t *testing.T) {
+		var calls int
+		stub(t, func(*os.File) error { calls++; return nil })
+		var v string
+		if err := runForm(tty(t, "x\n"), oneInput(&v), nil); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 0 {
+			t.Errorf("runForm called the discard %d times, want 0 (the multi-selects keep the input)", calls)
+		}
+	})
+}
