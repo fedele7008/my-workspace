@@ -64,7 +64,7 @@ func TestRunRestoresTerminalAfterKilledAddon(t *testing.T) {
 			h := NewHome(t)
 			h.WriteConfig("schema: 1\naddons:\n  waiter:\n    enabled: true\n")
 			ready := h.Path("waiter.ready")
-			h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\n"+modify+": > '"+ready+"'\n"+tc.body)
+			h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\n"+manifestPrelude("waiter")+modify+": > '"+ready+"'\n"+tc.body)
 			if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +165,7 @@ func TestRunLeavesTerminalAloneInBackground(t *testing.T) {
 	// The add-on does not touch the terminal. It reports its parent (core) pid
 	// through an atomic rename, waits until the test has inspected core (core must
 	// still be alive for that), then ends itself with SIGKILL.
-	h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\necho $PPID > '"+ready+".tmp'\nmv '"+ready+".tmp' '"+ready+"'\nwhile [ ! -e '"+release+"' ]; do sleep 0.02; done\nkill -KILL $$\n")
+	h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\n"+manifestPrelude("waiter")+"echo $PPID > '"+ready+".tmp'\nmv '"+ready+".tmp' '"+ready+"'\nwhile [ ! -e '"+release+"' ]; do sleep 0.02; done\nkill -KILL $$\n")
 	if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {
 		t.Fatal(err)
 	}

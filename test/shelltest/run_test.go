@@ -292,6 +292,18 @@ func TestRunNonZeroAddonKeepsDirectives(t *testing.T) {
 	}
 }
 
+// manifestPrelude is the first lines of a fake add-on script: it answers the
+// __manifest handshake `run` makes for the user's command names (Phase 03.2) and
+// exits, so the rest of the script only ever runs as the `run` call the test
+// signals. Without it the handshake would run the script's own body, and a
+// readiness marker would be written before core has installed its signal
+// handlers.
+func manifestPrelude(name string) string {
+	return "if [ \"$1\" = __manifest ]; then\n" +
+		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"" + name + "\",\"version\":\"1\",\"commands\":[{\"id\":\"main\",\"default_name\":\"" + name + "\"}]}'\n" +
+		"  exit 0\nfi\n"
+}
+
 // TestRunCtrlCReachesAddon: SIGINT sent to the add-on's process group reaches
 // the add-on (the core must not leave it deaf to Ctrl-C), and the core maps the
 // signal death to 128+SIGINT.
@@ -299,7 +311,7 @@ func TestRunCtrlCReachesAddon(t *testing.T) {
 	h := NewHome(t)
 	h.WriteConfig("schema: 1\naddons:\n  waiter:\n    enabled: true\n")
 	ready := h.Path("waiter.ready")
-	h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\n: > '"+ready+"'\nexec sleep 30\n")
+	h.WriteFile("addons/my-workspace-waiter", "#!/bin/sh\n"+manifestPrelude("waiter")+": > '"+ready+"'\nexec sleep 30\n")
 	if err := os.Chmod(h.Path("addons/my-workspace-waiter"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +366,7 @@ const selfExitBound = coreKillGrace / 2
 // ignoreAddon catches the named signal (TERM or INT) only to log it and keeps
 // running: the add-on that ignores the request.
 func ignoreAddon(ready, log, sig string) string {
-	return "#!/bin/sh\n" +
+	return "#!/bin/sh\n" + manifestPrelude("waiter") +
 		"log='" + log + "'\n" +
 		"trap 'echo " + sig + " >> \"$log\"' " + sig + "\n" +
 		": > '" + ready + "'\n" +
@@ -371,7 +383,7 @@ func ignoreAddon(ready, log, sig string) string {
 // trapped signal interrupts wait; the sleep 1 window lets a duplicate SIGINT be
 // logged a second time.
 func trapAddon(ready, held, release, log string) string {
-	return "#!/bin/sh\n" +
+	return "#!/bin/sh\n" + manifestPrelude("waiter") +
 		"log='" + log + "'\nheld='" + held + "'\nrelease='" + release + "'\npid=\n" +
 		"hold() { : > \"$held\"; while [ ! -e \"$release\" ]; do sleep 0.05; done; }\n" +
 		"trap 'hold; echo TERM >> \"$log\"; kill $pid 2>/dev/null; exit 143' TERM\n" +
@@ -419,7 +431,7 @@ func TestRunSignalsReachAddon(t *testing.T) {
 			h := NewHome(t)
 			h.WriteConfig("schema: 1\naddons:\n  waiter:\n    enabled: true\n")
 			ready, held, release, log := h.Path("waiter.ready"), h.Path("waiter.held"), h.Path("waiter.release"), h.Path("waiter.log")
-			script := "#!/bin/sh\n: > '" + ready + "'\nexec sleep 30\n"
+			script := "#!/bin/sh\n" + manifestPrelude("waiter") + ": > '" + ready + "'\nexec sleep 30\n"
 			switch tc.kind {
 			case "trap":
 				script = trapAddon(ready, held, release, log)
@@ -547,7 +559,7 @@ func TestRunKeepsInheritedHupIgnore(t *testing.T) {
 			h := NewHome(t)
 			h.WriteConfig("schema: 1\naddons:\n  probe:\n    enabled: true\n")
 			status := h.Path("probe.status")
-			h.WriteFile("addons/my-workspace-probe", "#!/bin/sh\ncp /proc/$$/status '"+status+"'\n")
+			h.WriteFile("addons/my-workspace-probe", "#!/bin/sh\n"+manifestPrelude("probe")+"cp /proc/$$/status '"+status+"'\n")
 			if err := os.Chmod(h.Path("addons/my-workspace-probe"), 0o755); err != nil {
 				t.Fatal(err)
 			}
