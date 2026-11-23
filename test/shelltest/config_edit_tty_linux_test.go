@@ -4,6 +4,7 @@ package shelltest
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,28 @@ func TestConfigEditTTY(t *testing.T) {
 		}
 		if b := editBackups(t, h); len(b) != 0 {
 			t.Errorf("backup folders left behind: %v", b)
+		}
+	})
+
+	t.Run("broken-restore", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig(editStart)
+		ed := editorScript(t, h, "break", "for f; do :; done\nprintf 'schema: [\\n' > \"$f\"\n")
+		code, tr := ptyRun(t, h, []string{"EDITOR=" + ed}, []string{"config", "edit"}, []Key{
+			{WaitFor: "[e]dit again", Send: "r\r"},
+		})
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, tr)
+		}
+		got, err := os.ReadFile(filepath.Join(h.Dir, ".config/my-workspace/config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != editStart {
+			t.Errorf("config.yaml = %q, want the original %q", got, editStart)
+		}
+		if !strings.Contains(tr, "restored config.yaml from") {
+			t.Errorf("transcript lacks the restore message:\n%s", tr)
 		}
 	})
 }

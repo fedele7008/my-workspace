@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,6 +37,45 @@ func newConfigEditCmd() *cobra.Command {
 			return runConfigEdit(cmd.ErrOrStderr())
 		},
 	}
+}
+
+// editChoice asks what to do with a config.yaml that does not load and returns
+// 'e' (edit again), 'r' (restore the backup) or 'k' (keep it). It is a variable
+// so tests answer without a terminal.
+var editChoice = askEditChoice
+
+// editQuestion is the prompt shown on the terminal after a broken edit.
+const editQuestion = "config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e] "
+
+// editMaxAsks is how often an unrecognised answer is asked again before the file
+// is kept as it is.
+const editMaxAsks = 3
+
+// askEditChoice asks on the terminal itself.
+func askEditChoice(tty *os.File) byte { return askChoice(tty, tty) }
+
+// askChoice writes the question to w and reads one line from r. Empty means e;
+// an unrecognised answer asks again, and after editMaxAsks tries, like end of
+// input, the answer is k: the file is left as the user saved it, never changed by
+// a guess.
+func askChoice(r io.Reader, w io.Writer) byte {
+	br := bufio.NewReader(r)
+	for range editMaxAsks {
+		fmt.Fprint(w, editQuestion)
+		line, err := br.ReadString('\n')
+		if err != nil && line == "" {
+			return 'k'
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "", "e", "edit":
+			return 'e'
+		case "r", "restore":
+			return 'r'
+		case "k", "keep":
+			return 'k'
+		}
+	}
+	return 'k'
 }
 
 func runConfigEdit(stderr io.Writer) error {
@@ -67,28 +108,67 @@ func runConfigEdit(stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-
 	argv := formrun.ChooseEditor(os.Getenv, "vi")
-	if err := formrun.RunEditor(argv, cfgPath, 0, tty); err != nil {
-		return err
-	}
 
-	after, err := fsutil.ReadResolved(cfgPath, config.MaxFileBytes)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", cfgPath, err)
-	}
-	if bytes.Equal(before, after) {
-		if saved {
-			_ = os.RemoveAll(session.Dir())
+	for {
+		runErr := formrun.RunEditor(argv, cfgPath, 0, tty)
+		interrupted := errors.Is(runErr, formrun.ErrInterrupted)
+		if runErr != nil && !interrupted {
+			return runErr
 		}
-		fmt.Fprintln(stderr, "no changes")
-		return nil
+
+		after, err := fsutil.ReadResolved(cfgPath, config.MaxFileBytes)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("read %s: %w", cfgPath, err)
+		}
+		if bytes.Equal(before, after) && !interrupted {
+			if saved {
+				_ = os.RemoveAll(session.Dir())
+			}
+			fmt.Fprintln(stderr, "no changes")
+			return nil
+		}
+
+		_, warns, err := config.Load(dirs.Config)
+		var broken *config.BrokenError
+		switch {
+		case err == nil:
+			diag.Write(stderr, warns)
+			fmt.Fprintf(stderr, "config.yaml checked: ok (backup: %s)\n", session.Dir())
+			if interrupted {
+				return &exitError{code: exitInterrupted, msg: "interrupted"}
+			}
+			return nil
+		case !errors.As(err, &broken):
+			return err
+		}
+
+		fmt.Fprintf(stderr, "my-workspace: %v\n", broken)
+		if interrupted {
+			fmt.Fprintf(stderr, "my-workspace: interrupted; config.yaml is still broken, new shells replay the last good init until it is fixed; the file before your edit is in %s\n", session.Dir())
+			return &exitError{code: exitInterrupted, msg: "interrupted"}
+		}
+		switch editChoice(tty) {
+		case 'e':
+			continue
+		case 'r':
+			err := fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func([]byte) ([]byte, error) { return before, nil })
+			if err != nil {
+				return fmt.Errorf("restore %s: %w", cfgPath, err)
+			}
+			fmt.Fprintf(stderr, "restored config.yaml from %s\n", filepath.Join(session.Dir(), config.FileName))
+			return nil
+		default:
+			where := "config.yaml"
+			if broken.Line > 0 {
+				where = fmt.Sprintf("config.yaml line %d", broken.Line)
+			}
+			fmt.Fprintf(stderr, "my-workspace: kept as it is, still broken at %s; new shells replay the last good init until it is fixed; the file before your edit is in %s\n", where, session.Dir())
+			return &exitError{code: 1, msg: "config.yaml is broken"}
+		}
 	}
-	_, warns, err := config.Load(dirs.Config)
-	if err != nil {
-		return err
-	}
-	diag.Write(stderr, warns)
-	fmt.Fprintf(stderr, "config.yaml checked: ok (backup: %s)\n", session.Dir())
-	return nil
 }
+
+// exitInterrupted is the status of a command ended by Ctrl-C or SIGTERM
+// (128 + SIGINT).
+const exitInterrupted = 130

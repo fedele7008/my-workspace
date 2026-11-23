@@ -1,0 +1,17 @@
+# FB-08, D-15: `config edit` needs a terminal to run the editor on. Without one it
+# refuses with exit 1, names the file to edit by hand, writes nothing (no backup,
+# the config untouched) and never starts the editor.
+env EDITOR=touch-marker
+mkdir xdg/config/my-workspace
+cp config.yaml xdg/config/my-workspace/config.yaml
+! exec my-workspace config edit
+! stdout .
+stderr 'needs a terminal'
+stderr 'xdg/config/my-workspace/config.yaml'
+cmp xdg/config/my-workspace/config.yaml config.yaml
+! exists xdg/state/my-workspace/backups
+
+-- config.yaml --
+schema: 1
+core:
+  entry_name: mw
