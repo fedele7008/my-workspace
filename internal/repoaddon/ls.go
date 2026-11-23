@@ -2,14 +2,32 @@ package repoaddon
 
 import (
 	"fmt"
+
+	"github.com/spf13/pflag"
+
+	"my-workspace/pkg/addonsdk"
 )
 
 func init() {
 	register(subcommand{
 		names: []string{"ls", "list"},
-		usage: "repo ls             list every profile (recently used first), with its remote; ✗ marks a missing directory",
 		run:   runLs,
+		spec:  lsSpec,
 	})
+}
+
+// lsSpec is the one definition of `repo ls`: the text of its help and usage
+// errors (D-01, D-02). It takes no flag and no argument.
+func lsSpec() addonsdk.CommandSpec {
+	return addonsdk.CommandSpec{
+		Sub:      "ls",
+		Summary:  "list every profile (recently used first) with its remote; a mark shows a missing folder",
+		Usage:    "ls",
+		Examples: []string{"ls"},
+		Flags:    pflag.NewFlagSet("ls", pflag.ContinueOnError),
+		MinArgs:  0,
+		MaxArgs:  0,
+	}
 }
 
 // lsHeader is the picker's columns plus the remote (REPO-07).
@@ -19,13 +37,12 @@ var lsHeader = append(append([]string(nil), Header...), "remote")
 // order the picker uses, a ✗ in front of the ones whose directory is missing
 // (D-09). The remote is shown with any password masked.
 func runLs(a *App, args []string) int {
-	if len(args) > 0 {
-		fmt.Fprintf(a.Stderr, "repo ls: unexpected argument %q\n", args[0])
-		return 2
+	if _, code, done := lsSpec().Parse(a.Ctx, "repo", args, a.Stdout, a.Stderr); done {
+		return code
 	}
 	ps, err := a.load()
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	if len(ps) == 0 {
@@ -34,7 +51,7 @@ func runLs(a *App, args []string) int {
 	}
 	rec, rerr := LoadRecent(a.Ctx.StateDir)
 	if rerr != nil {
-		fmt.Fprintln(a.Stderr, "repo: warning: recent.json unreadable, ignoring it")
+		a.errRepo("warning: recent.json unreadable, ignoring it\n")
 	}
 	ordered := Order(ps, rec, a.Home)
 	rows := make([][]string, len(ordered))

@@ -574,3 +574,111 @@ func TestPickerQueryMatchesEveryCandidate(t *testing.T) {
 		t.Fatalf("setup: prod-7.2 resolved to kind=%d tier=%d, want KindMany tier 3", res.Kind, res.Tier)
 	}
 }
+
+// renamedJumpCtx is ctx with the user's names (rp for the repo command, go2 for
+// the jump command) as the core hands them to an add-on.
+func renamedJumpCtx(t *testing.T, ctx addonsdk.Context) addonsdk.Context {
+	t.Helper()
+	t.Setenv("MW_COMMAND_NAMES", `{"repo":"rp","jump":"go2"}`)
+	out := addonsdk.FromEnv()
+	out.Addon, out.AddonConfig, out.Directives, out.StateDir, out.Core = ctx.Addon, ctx.AddonConfig, ctx.Directives, ctx.StateDir, ctx.Core
+	return out
+}
+
+// TestJumpHelpAndUsageErrors pins D-01 and D-02 for the jump function: help three
+// ways on stdout (exit 0), a mistake as three lines on stderr (exit 2), in the
+// user's name for the jump command.
+func TestJumpHelpAndUsageErrors(t *testing.T) {
+	ctx, _, _ := jumpEnv(t, "one")
+	ctx = renamedJumpCtx(t, ctx)
+	for _, arg := range []string{"-h", "--help", "help"} {
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", []string{arg}, &out, &errb); code != 0 {
+			t.Fatalf("go2 %s rc = %d, stderr %q", arg, code, errb.String())
+		}
+		for _, want := range []string{"usage: go2 ", "examples:", "go2 p72/src/main", "go2 prod 7.2"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("go2 %s: stdout lacks %q:\n%s", arg, want, out.String())
+			}
+		}
+		if errb.Len() != 0 {
+			t.Errorf("go2 %s wrote stderr: %q", arg, errb.String())
+		}
+	}
+	for _, args := range [][]string{{"--nope"}, {"a", "b", "c"}} {
+		var out, errb bytes.Buffer
+		if code := run(ctx, "jump", args, &out, &errb); code != 2 {
+			t.Errorf("go2 %v rc = %d, want 2", args, code)
+		}
+		lines := strings.Split(strings.TrimRight(errb.String(), "\n"), "\n")
+		if len(lines) != 3 || !strings.HasPrefix(lines[0], "go2: ") || !strings.HasPrefix(lines[1], "usage: go2 ") || lines[2] != "run 'go2 -h' for help" {
+			t.Errorf("go2 %v: not the three D-02 lines:\n%s", args, errb.String())
+		}
+		if out.Len() != 0 {
+			t.Errorf("go2 %v wrote stdout: %q", args, out.String())
+		}
+	}
+	// Through the repo command the overview answers -h, with every name the user chose.
+	var out, errb bytes.Buffer
+	if code := run(ctx, "repo", []string{"-h"}, &out, &errb); code != 0 || errb.Len() != 0 {
+		t.Fatalf("rp -h rc = %d, stderr %q", code, errb.String())
+	}
+	for _, want := range []string{"usage: rp <sub-command> [args]", "rp add ", "rp clone ", "rp ls ", "(also: list)", "rp rm ", "(also: remove)", "rp scan ", "rp <alias>", "go2 <alias>", "run 'rp <sub-command> -h' for its options"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("rp -h: stdout lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "repo add") || strings.Contains(out.String(), "rj ") {
+		t.Errorf("rp -h names a default command:\n%s", out.String())
+	}
+}
+
+// TestJumpMessagesUseNames pins D-04 for jump: the no-profiles message, the
+// no-match hint, the missing-checkout hints and the picker title name the user's
+// commands.
+func TestJumpMessagesUseNames(t *testing.T) {
+	ctx, home, _ := jumpEnv(t, "one", "two")
+	ctx = renamedJumpCtx(t, ctx)
+	if err := os.RemoveAll(filepath.Join(home, "work", "two")); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run(ctx, "jump", []string{"two"}, &out, &errb); code != 1 {
+		t.Fatalf("go2 two rc = %d, stderr %q", code, errb.String())
+	}
+	for _, want := range []string{"remove it with: rp rm two", "re-clone with: rp clone r main"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("a missing checkout: stderr lacks %q:\n%s", want, errb.String())
+		}
+	}
+	errb.Reset()
+	if code := run(ctx, "jump", []string{"zzzz"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), `go2: no profile matches "zzzz"; see: rp ls`) {
+		t.Errorf("no match: rc %d, stderr %q", code, errb.String())
+	}
+	if strings.Contains(errb.String(), "repo") || strings.Contains(errb.String(), "rj") {
+		t.Errorf("a message names a default command: %q", errb.String())
+	}
+
+	// The picker the core draws is titled with the name the user typed.
+	for _, tc := range []struct{ id, want string }{{"jump", "go2: choose a repo"}, {"repo", "rp: choose a repo"}} {
+		core, req := fakeCore(t)
+		ctx.Core = core
+		t.Setenv("FAKE_MODE", "notty")
+		out.Reset()
+		errb.Reset()
+		if code := run(ctx, tc.id, []string{"o"}, &out, &errb); code != 75 {
+			t.Fatalf("%s: rc = %d, stderr %q", tc.id, code, errb.String())
+		}
+		var pr protocol.PickRequest
+		data, err := os.ReadFile(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &pr); err != nil {
+			t.Fatal(err)
+		}
+		if pr.Title != tc.want {
+			t.Errorf("%s: Title = %q, want %q", tc.id, pr.Title, tc.want)
+		}
+	}
+}

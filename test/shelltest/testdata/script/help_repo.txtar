@@ -161,6 +161,70 @@ exec my-workspace run repo repo -- help
 stdout 'rp scan'
 ! stderr .
 
+# ls, rm and scan: help three ways each, and one usage mistake each, in rp.
+exec my-workspace run repo repo -- ls -h
+stdout 'usage: rp ls'
+stdout 'examples:'
+! stderr .
+exec my-workspace run repo repo -- ls --help
+stdout 'usage: rp ls'
+! stderr .
+exec my-workspace run repo repo -- ls help
+stdout 'usage: rp ls'
+! stderr .
+! stdout 'repo ls'
+
+! exec my-workspace run repo repo -- ls extra
+stderr -count=1 'rp ls: takes at most 0 arguments, received 1'
+stderr 'usage: rp ls'
+stderr -count=1 'run ''rp ls -h'' for help'
+! stdout .
+
+exec my-workspace run repo repo -- rm -h
+stdout 'usage: rp rm <target>'
+stdout 'rp rm p72'
+! stderr .
+exec my-workspace run repo repo -- rm --help
+stdout 'usage: rp rm <target>'
+! stderr .
+exec my-workspace run repo repo -- rm help
+stdout 'usage: rp rm <target>'
+! stderr .
+! stdout 'repo rm'
+
+! exec my-workspace run repo repo -- rm
+stderr 'rp rm: missing <target>'
+stderr 'usage: rp rm <target>'
+stderr -count=1 'run ''rp rm -h'' for help'
+! stdout .
+
+exec my-workspace run repo repo -- scan -h
+stdout 'usage: rp scan \[DIR\] \[--depth N\] \[--yes\]'
+stdout '--depth'
+stdout 'how many levels below DIR a clone may be'
+stdout '--yes'
+stdout 'register every new clone without asking'
+stdout 'rp scan ~/src --depth 3'
+! stderr .
+exec my-workspace run repo repo -- scan --help
+stdout 'usage: rp scan'
+! stderr .
+exec my-workspace run repo repo -- scan help
+stdout 'usage: rp scan'
+! stderr .
+! stdout 'repo scan'
+
+! exec my-workspace run repo repo -- scan --depth x
+stderr -count=1 'rp scan: invalid argument'
+stderr 'usage: rp scan'
+stderr -count=1 'run ''rp scan -h'' for help'
+! stdout .
+
+# A refusal after the arguments parsed names the user's commands too.
+! exec my-workspace run repo repo -- scan --depth 0
+stderr 'rp scan: --depth must be at least 1, got 0'
+! stderr 'repo scan'
+
 -- df1 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1

@@ -300,3 +300,77 @@ func TestScanDefaultsToWorkRoot(t *testing.T) {
 		t.Errorf("scan without a directory should scan ~/work:\n%s", data)
 	}
 }
+
+// TestScanHelpAndUsageErrors pins D-01 and D-02 for scan: help lists --depth and
+// --yes with their descriptions, in the default names and the user's (D-04); a
+// mistake prints three lines on stderr, exit 2, and registers nothing.
+func TestScanHelpAndUsageErrors(t *testing.T) {
+	for _, names := range []struct{ name, cmd string }{{"default", "repo"}, {"renamed", "rp"}} {
+		t.Run(names.name, func(t *testing.T) {
+			a, out, errb, file := manageApp(t, "", "work/p")
+			if names.cmd == "rp" {
+				renameCtx(t, a)
+			}
+			for _, arg := range []string{"-h", "--help", "help"} {
+				out.Reset()
+				errb.Reset()
+				if code := runScan(a, []string{arg}); code != 0 {
+					t.Fatalf("scan %s rc = %d, want 0", arg, code)
+				}
+				for _, want := range []string{
+					"usage: " + names.cmd + " scan [DIR] [--depth N] [--yes]",
+					"--depth int", "how many levels below DIR a clone may be",
+					"--yes", "register every new clone without asking",
+					"examples:", names.cmd + " scan ~/src --depth 3",
+				} {
+					if !strings.Contains(out.String(), want) {
+						t.Errorf("scan %s: stdout lacks %q:\n%s", arg, want, out.String())
+					}
+				}
+				if errb.Len() != 0 {
+					t.Errorf("scan %s wrote stderr: %q", arg, errb.String())
+				}
+			}
+			for _, tc := range []struct {
+				args []string
+				want string
+			}{
+				{[]string{"--depth", "x"}, names.cmd + " scan: invalid argument"},
+				{[]string{"--nope"}, names.cmd + " scan: unknown flag: --nope"},
+				{[]string{"a", "b"}, names.cmd + " scan: takes at most 1 argument, received 2"},
+			} {
+				out.Reset()
+				errb.Reset()
+				if code := runScan(a, tc.args); code != 2 {
+					t.Errorf("scan %v rc = %d, want 2", tc.args, code)
+				}
+				lines := strings.Split(strings.TrimRight(errb.String(), "\n"), "\n")
+				if len(lines) != 3 || !strings.HasPrefix(lines[0], tc.want) || lines[2] != "run '"+names.cmd+" scan -h' for help" {
+					t.Errorf("scan %v: not the three D-02 lines:\n%s", tc.args, errb.String())
+				}
+				if out.Len() != 0 {
+					t.Errorf("a usage error wrote stdout: %q", out.String())
+				}
+			}
+			if _, err := os.Stat(file); err == nil {
+				t.Error("help or a usage error wrote repo.yaml")
+			}
+		})
+	}
+}
+
+// TestScanMessagesUseNames pins D-04 for scan: every refusal and warning is said
+// under the user's name for the repo command.
+func TestScanMessagesUseNames(t *testing.T) {
+	a, _, errs, _ := scanApp(t, branchFacts(""), "p")
+	renameCtx(t, a)
+	if code := runScan(a, []string{"--depth", "0"}); code != 2 || !strings.Contains(errs(), "rp scan: --depth must be at least 1, got 0") {
+		t.Errorf("depth 0: rc %d, stderr %q", code, errs())
+	}
+	if code := runScan(a, []string{filepath.Join(a.Home, "nope")}); code != 1 || !strings.Contains(errs(), "rp scan: ~/nope is not a directory") {
+		t.Errorf("missing directory: rc %d, stderr %q", code, errs())
+	}
+	if strings.Contains(errs(), "repo") {
+		t.Errorf("a message names the default command: %q", errs())
+	}
+}

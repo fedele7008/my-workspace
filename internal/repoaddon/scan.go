@@ -12,15 +12,39 @@ import (
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/pkg/addonsdk"
 )
 
 func init() {
 	register(subcommand{
 		names: []string{"scan"},
-		usage: "repo scan [DIR] [--depth N] [--yes]\n" +
-			"                        find existing clones under DIR (default: work_root) and register the new ones with --yes",
-		run: runScan,
+		run:   runScan,
+		spec:  func() addonsdk.CommandSpec { return scanSpec(&scanOptions{}) },
 	})
+}
+
+// scanOptions holds the values of `repo scan`'s flags.
+type scanOptions struct {
+	depth int
+	yes   bool
+}
+
+// scanSpec is the one definition of `repo scan`: its flag set bound to o, and the
+// text of its help and usage errors (D-01, D-02).
+func scanSpec(o *scanOptions) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("scan", pflag.ContinueOnError)
+	fs.SetInterspersed(true)
+	fs.IntVar(&o.depth, "depth", defaultScanDepth, "how many levels below DIR a clone may be")
+	fs.BoolVar(&o.yes, "yes", false, "register every new clone without asking")
+	return addonsdk.CommandSpec{
+		Sub:      "scan",
+		Summary:  "find existing clones under DIR (default: work_root) and register the new ones with --yes",
+		Usage:    "scan [DIR] [--depth N] [--yes]",
+		Examples: []string{"scan", "scan ~/src --depth 3", "scan --yes"},
+		Flags:    fs,
+		MinArgs:  0,
+		MaxArgs:  1,
+	}
 }
 
 // inspectFn is Inspect; unit tests replace it so they never run git.
@@ -215,50 +239,39 @@ func selectClones(tty *os.File, rows []scanRow, home string) ([]string, error) {
 // write: all of them with --yes, the ones picked in a pre-checked multi-select on
 // a terminal, none without either.
 func runScan(a *App, args []string) int {
-	fs := pflag.NewFlagSet("repo scan", pflag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
-	fs.SetInterspersed(true)
-	fs.Usage = func() {}
-	depth := fs.Int("depth", defaultScanDepth, "how many levels below DIR a clone may be")
-	yes := fs.Bool("yes", false, "register every new clone without asking")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
-			printUsage(a.Stdout, a.Ctx)
-			return 0
-		}
-		a.errf("repo scan: %v\n", err)
-		return 2
+	var o scanOptions
+	spec := scanSpec(&o)
+	rest, code, done := spec.Parse(a.Ctx, "repo", args, a.Stdout, a.Stderr)
+	if done {
+		return code
 	}
-	if fs.NArg() > 1 {
-		a.errf("repo scan: unexpected argument %q (usage: repo scan [DIR] [--depth N] [--yes])\n", fs.Arg(1))
-		return 2
-	}
+	depth, yes := &o.depth, &o.yes
 	if *depth < 1 {
-		a.errf("repo scan: --depth must be at least 1, got %d\n", *depth)
+		a.errSub("scan", "--depth must be at least 1, got %d\n", *depth)
 		return 2
 	}
 
 	st, warns := LoadSettings(a.Ctx, a.Home)
 	for _, w := range warns {
-		a.errf("repo: %s\n", w)
+		a.errRepo("%s\n", w)
 	}
 	root := st.WorkRoot
-	if fs.NArg() == 1 {
-		root = ExpandHome(fs.Arg(0), a.Home)
+	if len(rest) == 1 {
+		root = ExpandHome(rest[0], a.Home)
 	}
 	root, err := filepath.Abs(root)
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
-		a.errf("repo scan: %s is not a directory\n", CollapseHome(root, a.Home))
+		a.errSub("scan", "%s is not a directory\n", CollapseHome(root, a.Home))
 		return 1
 	}
 
 	profiles, err := a.load()
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	registered := make(map[string]bool, len(profiles))
@@ -268,7 +281,7 @@ func runScan(a *App, args []string) int {
 
 	clones, walkWarns := walkClones(root, *depth)
 	for _, w := range walkWarns {
-		a.errf("repo: warning: %s\n", w)
+		a.errRepo("warning: %s\n", w)
 	}
 	if len(clones) == 0 {
 		a.errf("no git clones found under %s (depth %d)\n", CollapseHome(root, a.Home), *depth)
@@ -287,7 +300,7 @@ func runScan(a *App, args []string) int {
 		fresh = append(fresh, r.profileOf(a.Home))
 		freshRows = append(freshRows, r)
 		if HasPassword(r.Remote) {
-			a.errf("repo: warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(filepath.Base(r.Path)))
+			a.errRepo("warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(filepath.Base(r.Path)))
 		}
 	}
 	WriteTable(a.Stderr, scanHeader, cells, nil)
@@ -305,11 +318,11 @@ func runScan(a *App, args []string) int {
 		chosen, err := selectClones(tty, freshRows, a.Home)
 		_ = tty.Close()
 		if errors.Is(err, ErrFormCancelled) {
-			fmt.Fprintln(a.Stderr, "repo scan: cancelled; nothing registered")
+			a.errSub("scan", "cancelled; nothing registered\n")
 			return exitCancelled
 		}
 		if err != nil {
-			a.errf("repo scan: %v\n", err)
+			a.errSub("scan", "%v\n", err)
 			return 1
 		}
 		picked := make(map[string]bool, len(chosen))
@@ -333,7 +346,7 @@ func runScan(a *App, args []string) int {
 	// since the walk is skipped inside the lock, not added twice.
 	added, err := a.Store.Add(fresh, AddOptions{SkipRegistered: true})
 	if err != nil {
-		a.errf("repo: %v\n", err)
+		a.errRepo("%v\n", err)
 		return 1
 	}
 	a.errf("registered %d new clone(s)\n", len(added))

@@ -2,6 +2,7 @@ package repoaddon
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -497,5 +498,91 @@ func TestEditMessagesUseNames(t *testing.T) {
 	}
 	if strings.Contains(errb.String(), "repo edit") || strings.Contains(errb.String(), "repo:") {
 		t.Errorf("a message names the default command: %q", errb.String())
+	}
+}
+
+// TestLsRmHelpAndUsageErrors pins D-01 and D-02 for ls and rm, in the default
+// names and in a renamed context (D-04): -h, --help and help print the help on
+// stdout (exit 0, nothing on stderr); a mistake prints three lines on stderr
+// (exit 2, nothing on stdout) and changes nothing.
+func TestLsRmHelpAndUsageErrors(t *testing.T) {
+	type tc struct {
+		name, sub, usage, example string
+		run                       func(a *App, args []string) int
+		bad                       []string
+		wantErr                   string
+	}
+	for _, c := range []tc{
+		{"ls", "ls", "usage: %s ls", "%s ls", runLs, []string{"extra"}, "takes at most 0 arguments, received 1"},
+		{"rm", "rm", "usage: %s rm <target>", "%s rm p72", runRm, nil, "missing <target>"},
+	} {
+		for _, names := range []struct{ name, cmd string }{{"default", "repo"}, {"renamed", "rp"}} {
+			t.Run(c.name+"/"+names.name, func(t *testing.T) {
+				a, out, errb, file := manageApp(t, manageYAML, "work/prod-7.2")
+				if names.cmd == "rp" {
+					renameCtx(t, a)
+				}
+				before := fileText(t, file)
+				for _, arg := range []string{"-h", "--help", "help"} {
+					out.Reset()
+					errb.Reset()
+					if code := c.run(a, []string{arg}); code != 0 {
+						t.Fatalf("%s %s rc = %d, want 0", c.name, arg, code)
+					}
+					for _, want := range []string{fmt.Sprintf(c.usage, names.cmd), "examples:", fmt.Sprintf(c.example, names.cmd)} {
+						if !strings.Contains(out.String(), want) {
+							t.Errorf("%s %s: stdout lacks %q:\n%s", c.name, arg, want, out.String())
+						}
+					}
+					if errb.Len() != 0 {
+						t.Errorf("%s %s wrote stderr: %q", c.name, arg, errb.String())
+					}
+				}
+				out.Reset()
+				errb.Reset()
+				if code := c.run(a, c.bad); code != 2 {
+					t.Errorf("%s %v rc = %d, want 2 (stderr %q)", c.name, c.bad, code, errb.String())
+				}
+				lines := strings.Split(strings.TrimRight(errb.String(), "\n"), "\n")
+				if len(lines) != 3 || !strings.HasPrefix(lines[0], names.cmd+" "+c.sub+": "+c.wantErr) ||
+					!strings.HasPrefix(lines[1], "usage: "+names.cmd+" "+c.sub) ||
+					lines[2] != "run '"+names.cmd+" "+c.sub+" -h' for help" {
+					t.Errorf("%s usage error is not the three D-02 lines:\n%s", c.name, errb.String())
+				}
+				if out.Len() != 0 {
+					t.Errorf("a usage error wrote stdout: %q", out.String())
+				}
+				errb.Reset()
+				if code := runRm(a, []string{"a", "b"}); code != 2 || !strings.Contains(errb.String(), names.cmd+" rm: takes at most 1 argument, received 2") {
+					t.Errorf("rm with two targets rc = %d, stderr %q", code, errb.String())
+				}
+				if fileText(t, file) != before {
+					t.Error("help or a usage error changed repo.yaml")
+				}
+			})
+		}
+	}
+}
+
+// TestLsRmMessagesUseNames pins D-04 for ls and rm: the empty-store hint and the
+// refusals name the user's commands, never the default text.
+func TestLsRmMessagesUseNames(t *testing.T) {
+	a, _, errb, _ := manageApp(t, "")
+	renameCtx(t, a)
+	if code := runLs(a, nil); code != 0 || errb.String() != "rp: no repo profiles yet; add one with: rp add, rp clone or rp scan\n" {
+		t.Errorf("ls on an empty store: rc %d, stderr %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := runRm(a, []string{"nosuch"}); code != 1 || !strings.Contains(errb.String(), `rp: no profile matches "nosuch"`) {
+		t.Errorf("rm without a match: rc %d, stderr %q", code, errb.String())
+	}
+	if strings.Contains(errb.String(), "repo") {
+		t.Errorf("a message names the default command: %q", errb.String())
+	}
+
+	a, _, errb, _ = manageApp(t, adjacentYAML, "work/prod", "work2/prod")
+	renameCtx(t, a)
+	if code := runRm(a, []string{"prod"}); code != 2 || !strings.Contains(errb.String(), "rp: rm: ") {
+		t.Errorf("rm with several matches: rc %d, stderr %q", code, errb.String())
 	}
 }
