@@ -184,18 +184,18 @@ docker-clean:
 # configuring my-workspace by hand. Image and container are both mw-sandbox-<lane>.
 #   SANDBOX_LANE   latest (debian:trixie) or min (rockylinux:8)
 #   SANDBOX_SHELL  bash, zsh or fish: the shell make sandbox opens
-#   SANDBOX_NET=1  allow network (applies when the container is created)
+#   SANDBOX_NET    1 (default) network on, 0 offline (applies when the container is created)
 SANDBOX_LANES := latest min
 SANDBOX_LANE ?= latest
 SANDBOX_SHELL ?= bash
-SANDBOX_NET ?=
+SANDBOX_NET ?= 1
 SANDBOX_REF = mw-sandbox-$(SANDBOX_LANE)
-ifeq ($(SANDBOX_NET),1)
-SANDBOX_NET_FLAGS :=
-SANDBOX_WANT_NONE := no
-else
+ifeq ($(SANDBOX_NET),0)
 SANDBOX_NET_FLAGS := --network none -e GOPROXY=off
 SANDBOX_WANT_NONE := yes
+else
+SANDBOX_NET_FLAGS :=
+SANDBOX_WANT_NONE := no
 endif
 # No host mounts, no volumes, no added capabilities, never privileged.
 SANDBOX_RUN_FLAGS := -d --init --name $(SANDBOX_REF) --hostname mw-sandbox \
@@ -206,7 +206,9 @@ SANDBOX_RUN_FLAGS := -d --init --name $(SANDBOX_REF) --hostname mw-sandbox \
 SANDBOX_CHECK = case " $(SANDBOX_LANES) " in *" $(SANDBOX_LANE) "*) ;; \
 	*) echo "sandbox: unknown SANDBOX_LANE '$(SANDBOX_LANE)' (known: $(SANDBOX_LANES))" >&2; exit 2 ;; esac; \
 	case " bash zsh fish " in *" $(SANDBOX_SHELL) "*) ;; \
-	*) echo "sandbox: unknown SANDBOX_SHELL '$(SANDBOX_SHELL)' (known: bash zsh fish)" >&2; exit 2 ;; esac
+	*) echo "sandbox: unknown SANDBOX_SHELL '$(SANDBOX_SHELL)' (known: bash zsh fish)" >&2; exit 2 ;; esac; \
+	case " 1 0 " in *" $(SANDBOX_NET) "*) ;; \
+	*) echo "sandbox: unknown SANDBOX_NET '$(SANDBOX_NET)' (known: 1 0)" >&2; exit 2 ;; esac
 # Open a non-login interactive shell (what a terminal emulator starts), or say why not.
 SANDBOX_ENTER = if [ -t 0 ]; then exec $(DOCKER) exec -it -w /home/dev $(SANDBOX_REF) $(SANDBOX_SHELL); \
 	else echo "sandbox: $(SANDBOX_REF) is up; stdin is not a terminal, so no shell was opened (run make sandbox-shell from a terminal)" >&2; fi

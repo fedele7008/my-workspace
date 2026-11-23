@@ -21,7 +21,7 @@ RUN GOPROXY=off go list -deps -test ./... >/dev/null
 FROM debian:trixie AS latest
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      bash zsh git tmux vim nano less make procps ca-certificates curl xz-utils \
+      bash zsh git tmux vim nano less make procps ca-certificates curl xz-utils openssh-client \
  && rm -rf /var/lib/apt/lists/*
 # fish release tarball, verified against the sha256 recorded in the research audit.
 RUN ARCH="$(uname -m)" \
