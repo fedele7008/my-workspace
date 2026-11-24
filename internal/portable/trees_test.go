@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"my-workspace/internal/bundle"
+	"my-workspace/internal/formrun"
 	"my-workspace/pkg/protocol"
 )
 
@@ -559,4 +563,430 @@ func TestInspectNoTreesLine(t *testing.T) {
 	if strings.Contains(out.String(), "trees:") {
 		t.Errorf("a format 1 bundle shows a trees line:\n%s", out.String())
 	}
+}
+
+func TestHumanSize(t *testing.T) {
+	for _, c := range []struct {
+		n    int64
+		want string
+	}{
+		{0, "0 B"},
+		{999, "999 B"},
+		{1000, "1.0 kB"},
+		{1200, "1.2 kB"},
+		{999_949, "999.9 kB"},
+		{999_950, "1.0 MB"}, // 999.95 kB must not print as 1000.0 kB
+		{1_200_000, "1.2 MB"},
+		{3_400_000_000, "3.4 GB"},
+		{2_500_000_000_000, "2.5 TB"},
+	} {
+		if got := humanSize(c.n); got != c.want {
+			t.Errorf("humanSize(%d) = %q, want %q", c.n, got, c.want)
+		}
+	}
+}
+
+// TestProgressLine (D-20): on a terminal one line is rewritten in place, at most
+// every 100 ms, and ended with a newline; without a terminal there is one plain
+// line when packing starts and nothing more.
+func TestProgressLine(t *testing.T) {
+	t.Run("terminal", func(t *testing.T) {
+		var buf bytes.Buffer
+		clock := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+		p := &progressLine{w: &buf, tty: true, now: func() time.Time { return clock }}
+		p.begin("p72", 3_400_000_000)
+		if got, want := buf.String(), "\rpacking p72  0 B / 3.4 GB\x1b[K"; got != want {
+			t.Fatalf("begin wrote %q, want %q", got, want)
+		}
+		buf.Reset()
+		clock = clock.Add(50 * time.Millisecond)
+		p.update(500_000_000)
+		if buf.Len() != 0 {
+			t.Errorf("an update after 50 ms wrote %q, want nothing", buf.String())
+		}
+		clock = clock.Add(60 * time.Millisecond)
+		p.update(1_200_000_000)
+		if got, want := buf.String(), "\rpacking p72  1.2 GB / 3.4 GB\x1b[K"; got != want {
+			t.Errorf("update wrote %q, want %q", got, want)
+		}
+		buf.Reset()
+		p.update(1_300_000_000) // no time has passed since the last rewrite
+		if buf.Len() != 0 {
+			t.Errorf("a second update in the same instant wrote %q", buf.String())
+		}
+		p.end(3_400_000_000)
+		if got, want := buf.String(), "\rpacking p72  3.4 GB / 3.4 GB\x1b[K\n"; got != want {
+			t.Errorf("end wrote %q, want %q", got, want)
+		}
+		buf.Reset()
+		p.end(0) // ending twice writes nothing more
+		p.update(1)
+		if buf.Len() != 0 {
+			t.Errorf("after end: %q", buf.String())
+		}
+	})
+	t.Run("no terminal", func(t *testing.T) {
+		var buf bytes.Buffer
+		p := &progressLine{w: &buf}
+		p.begin("p72", 3_400_000_000)
+		p.update(1_000_000_000)
+		p.end(3_400_000_000)
+		if got, want := buf.String(), "export: packing p72 (3.4 GB)\n"; got != want {
+			t.Errorf("wrote %q, want %q", got, want)
+		}
+	})
+}
+
+// TestPackTreesProgress: packTrees names each tree before and after packing on a
+// writer that is not a terminal, and the spool is removed once its source has been
+// read.
+func TestPackTreesProgress(t *testing.T) {
+	root := mkdir(t, filepath.Join(t.TempDir(), "p72"))
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	var out bytes.Buffer
+	src, cleanup, err := packTrees(context.Background(), []declared{{Addon: "repo", Decl: protocol.TreeDecl{ID: "p72", Path: root}}}, []int64{5}, dir, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if got := out.String(); !strings.HasPrefix(got, "export: packing p72 (5 B)\nexport: packed p72 (1 files, 5 B)\n") {
+		t.Errorf("output:\n%s", got)
+	}
+	rc, err := src[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, rc); err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if got := ls(t, dir); len(got) != 0 {
+		t.Errorf("the spool outlived its entry: %v", got)
+	}
+}
+
+// TestCtxSpool: reading a spool stops when the context is cancelled, and closing
+// it still removes the file.
+func TestCtxSpool(t *testing.T) {
+	root := mkdir(t, filepath.Join(t.TempDir(), "t"))
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	src, cleanup, err := packTrees(ctx, []declared{{Addon: "repo", Decl: protocol.TreeDecl{ID: "t", Path: root}}}, nil, dir, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	rc, err := src[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := rc.Read(make([]byte, 16)); !errors.Is(err, context.Canceled) {
+		t.Errorf("Read after cancel: %v, want context.Canceled", err)
+	}
+	rc.Close()
+	if got := ls(t, dir); len(got) != 0 {
+		t.Errorf("closing left %v", got)
+	}
+}
+
+// exportRig is a home with an enabled fake add-on that offers one working tree
+// per entry of sizes (a sparse file of that many bytes in a folder under HOME),
+// and an empty output folder.
+type exportRig struct {
+	opts ExportOptions
+	out  string // the output folder
+	errs *bytes.Buffer
+}
+
+func newExportRig(t *testing.T, sizes map[string]int64) *exportRig {
+	t.Helper()
+	home := t.TempDir()
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	cfgDir := mkdir(t, filepath.Join(home, ".config", "my-workspace"))
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("schema: 1\naddons:\n  fake:\n    enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var decls []protocol.TreeDecl
+	for id, size := range sizes {
+		folder := mkdir(t, filepath.Join(home, "work", id))
+		f, err := os.Create(filepath.Join(folder, "data.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		decls = append(decls, protocol.TreeDecl{ID: id, Path: folder})
+	}
+	sort.Slice(decls, func(i, j int) bool { return decls[i].ID < decls[j].ID })
+	answer, err := json.Marshal(protocol.ExportResult{Schema: 1, PayloadSchema: 1, Summary: "fake", Files: []protocol.PayloadFile{}, Trees: decls})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := mkdir(t, filepath.Join(home, "addons"))
+	if err := os.WriteFile(filepath.Join(bin, "export.json"), answer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"__manifest) echo '{\"protocol\":1,\"name\":\"fake\",\"version\":\"1\",\"commands\":[{\"id\":\"main\",\"default_name\":\"fake\"}],\"lifecycle\":[\"export\"]}' ;;\n" +
+		"__export) cat >/dev/null; cat '" + filepath.Join(bin, "export.json") + "' ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "my-workspace-fake"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"HOME":           home,
+		"PATH":           "/usr/bin:/bin",
+		"MW_ADDON_DIR":   bin,
+		"XDG_CACHE_HOME": filepath.Join(home, ".cache"),
+	}
+	out := mkdir(t, filepath.Join(home, "out"))
+	errs := &bytes.Buffer{}
+	return &exportRig{
+		out:  out,
+		errs: errs,
+		opts: ExportOptions{
+			Out:         filepath.Join(out, "ws.mwbundle"),
+			Password:    importPassword,
+			Getenv:      func(k string) string { return env[k] },
+			CoreVersion: "test",
+			Trees:       &TreeSelection{All: true},
+			Stdout:      io.Discard,
+			Stderr:      errs,
+		},
+	}
+}
+
+func setFreeBytes(t *testing.T, f func(string) (uint64, bool)) {
+	t.Helper()
+	old := freeBytes
+	freeBytes = f
+	t.Cleanup(func() { freeBytes = old })
+}
+
+// TestExportInterrupted (D-20, T-03.2-45): a context cancelled while a tree is
+// being packed ends the export with exit 130 and `export: interrupted; nothing
+// written`, and nothing is left in the output folder: no bundle, no temporary
+// file, no spool.
+func TestExportInterrupted(t *testing.T) {
+	setFreeBytes(t, func(string) (uint64, bool) { return 1 << 40, true })
+	rig := newExportRig(t, map[string]int64{"big": 2 << 30}) // sparse: no disk, a long read
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rig.opts.Ctx = ctx
+
+	// Cancel as soon as the spool exists, that is, while the tree is being packed.
+	go func() {
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			if ents, _ := os.ReadDir(rig.out); len(ents) > 0 {
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
+
+	_, err := Export(rig.opts)
+	var xe *ExitError
+	if !errors.As(err, &xe) || xe.Code != 130 || xe.Msg != "export: interrupted; nothing written" {
+		t.Fatalf("err = %v, want ExitError{130, interrupted; nothing written}", err)
+	}
+	if got := ls(t, rig.out); len(got) != 0 {
+		t.Errorf("the output folder holds %v after an interrupted export", got)
+	}
+	if !strings.Contains(rig.errs.String(), "packing big") {
+		t.Errorf("the export was stopped before it began packing:\n%s", rig.errs.String())
+	}
+}
+
+// TestFreeSpace (T-03.2-48): the check is against the SUM of the selected trees
+// (every tree is spooled before the bundle is written), refuses below sum plus
+// 64 MiB with both sizes named, and warns once below sum plus the largest tree.
+func TestFreeSpace(t *testing.T) {
+	const margin = 64 << 20
+	t.Run("verdicts", func(t *testing.T) {
+		sizes := []int64{1_000_000, 3_000_000}
+		sum := uint64(4_000_000)
+		for _, c := range []struct {
+			name string
+			free uint64
+			want spaceVerdict
+		}{
+			{"below the floor", sum + margin - 1, spaceShort},
+			{"at the floor", sum + margin, spaceTight},
+			{"below the worst case", sum + 3_000_000 + margin - 1, spaceTight},
+			{"at the worst case", sum + 3_000_000 + margin, spaceOK},
+			{"plenty", 1 << 40, spaceOK},
+		} {
+			if got, _ := checkSpace(c.free, sizes); got != c.want {
+				t.Errorf("%s: verdict %d, want %d", c.name, got, c.want)
+			}
+		}
+		// Two trees of 3 MB must count as 6 MB, not as the largest one: a free
+		// space that fits the largest tree alone is still short.
+		if got, _ := checkSpace(3_000_000+margin+1, []int64{3_000_000, 3_000_000}); got != spaceShort {
+			t.Errorf("free space for one of two equal trees is verdict %d, want short", got)
+		}
+		if got, _ := checkSpace(0, nil); got != spaceShort {
+			t.Errorf("no trees and no space: %d, want short (the 64 MiB margin)", got)
+		}
+	})
+
+	t.Run("refuses before packing", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1_000_000, "b": 3_000_000})
+		setFreeBytes(t, func(string) (uint64, bool) { return 1_000_000, true })
+		_, err := Export(rig.opts)
+		var xe *ExitError
+		if !errors.As(err, &xe) || xe.Code != 1 {
+			t.Fatalf("err = %v, want ExitError 1", err)
+		}
+		for _, want := range []string{"not enough free space", "1.0 MB free", "71.1 MB needed", "4.0 MB of trees", "2 repos"} {
+			if !strings.Contains(xe.Msg, want) {
+				t.Errorf("message lacks %q: %s", want, xe.Msg)
+			}
+		}
+		if got := ls(t, rig.out); len(got) != 0 {
+			t.Errorf("a refused export left %v", got)
+		}
+		if strings.Contains(rig.errs.String(), "packing") {
+			t.Errorf("packing began before the refusal:\n%s", rig.errs.String())
+		}
+	})
+
+	t.Run("warns once and goes on", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1_000_000, "b": 3_000_000})
+		setFreeBytes(t, func(string) (uint64, bool) { return 72_000_000, true })
+		if _, err := Export(rig.opts); err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(rig.errs.String(), "warning:"); n != 1 {
+			t.Errorf("%d warnings, want 1:\n%s", n, rig.errs.String())
+		}
+		if !strings.Contains(rig.errs.String(), "export: wrote ") {
+			t.Errorf("the export did not finish:\n%s", rig.errs.String())
+		}
+	})
+
+	t.Run("plenty of space says nothing", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1_000_000})
+		setFreeBytes(t, func(string) (uint64, bool) { return 1 << 40, true })
+		if _, err := Export(rig.opts); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(rig.errs.String(), "warning") {
+			t.Errorf("a warning with plenty of space:\n%s", rig.errs.String())
+		}
+	})
+
+	t.Run("unknown space is not checked", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1_000_000})
+		setFreeBytes(t, func(string) (uint64, bool) { return 0, false })
+		if _, err := Export(rig.opts); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestExportChecklistSeam: with a terminal, a bare selection goes through the
+// checklist and only the ticked trees are packed; unticking everything writes a
+// bundle without trees (format 1); an id list or no terminal never asks; a
+// cancelled checklist exits 1 and writes nothing.
+func TestExportChecklistSeam(t *testing.T) {
+	setFreeBytes(t, func(string) (uint64, bool) { return 1 << 40, true })
+	old := chooseTreesFn
+	t.Cleanup(func() { chooseTreesFn = old })
+	tty := &os.File{} // never used: the seam stands in for the terminal
+
+	var asked [][]string
+	pick := func(keep ...string) func(*os.File, []declared, []int64, string) ([]declared, error) {
+		return func(_ *os.File, d []declared, sizes []int64, marker string) ([]declared, error) {
+			var ids []string
+			for _, x := range d {
+				ids = append(ids, x.Decl.ID)
+			}
+			asked = append(asked, append(ids, fmt.Sprint(sizes), marker))
+			var out []declared
+			for _, x := range d {
+				for _, k := range keep {
+					if x.Decl.ID == k {
+						out = append(out, x)
+					}
+				}
+			}
+			return out, nil
+		}
+	}
+
+	t.Run("one ticked", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1000, "b": 2000})
+		rig.opts.TTY = tty
+		chooseTreesFn = pick("b")
+		if _, err := Export(rig.opts); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(rig.errs.String(), "export: packed b ") || strings.Contains(rig.errs.String(), "packed a ") {
+			t.Errorf("only b should be packed:\n%s", rig.errs.String())
+		}
+		last := asked[len(asked)-1]
+		if fmt.Sprint(last) != "[a b [1000 2000] •]" {
+			t.Errorf("the checklist was asked %v, want ids a b, sizes 1000 2000 and the default marker", last)
+		}
+	})
+	t.Run("none ticked", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1000})
+		rig.opts.TTY = tty
+		chooseTreesFn = pick()
+		if _, err := Export(rig.opts); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(rig.errs.String(), "no working trees to pack") || strings.Contains(rig.errs.String(), "packing") {
+			t.Errorf("unticking everything should pack nothing:\n%s", rig.errs.String())
+		}
+	})
+	t.Run("ids or no terminal never ask", func(t *testing.T) {
+		chooseTreesFn = func(*os.File, []declared, []int64, string) ([]declared, error) {
+			t.Error("the checklist was opened")
+			return nil, nil
+		}
+		rig := newExportRig(t, map[string]int64{"a": 1000, "b": 2000})
+		rig.opts.TTY = tty
+		rig.opts.Trees = &TreeSelection{IDs: []string{"a"}}
+		if _, err := Export(rig.opts); err != nil {
+			t.Fatal(err)
+		}
+		rig = newExportRig(t, map[string]int64{"a": 1000})
+		if _, err := Export(rig.opts); err != nil { // TTY nil
+			t.Fatal(err)
+		}
+		if !strings.Contains(rig.errs.String(), "export: packed a ") {
+			t.Errorf("without a terminal every tree is packed:\n%s", rig.errs.String())
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		rig := newExportRig(t, map[string]int64{"a": 1000})
+		rig.opts.TTY = tty
+		chooseTreesFn = func(*os.File, []declared, []int64, string) ([]declared, error) {
+			return nil, formrun.ErrFormCancelled
+		}
+		_, err := Export(rig.opts)
+		var xe *ExitError
+		if !errors.As(err, &xe) || xe.Code != 1 || xe.Msg != "export: cancelled; nothing written" {
+			t.Fatalf("err = %v, want ExitError{1, cancelled; nothing written}", err)
+		}
+		if got := ls(t, rig.out); len(got) != 0 {
+			t.Errorf("a cancelled checklist left %v", got)
+		}
+	})
 }
