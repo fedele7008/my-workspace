@@ -796,7 +796,7 @@ repo
 </tr>
 <tr>
 <td><code>--with-binaries</code></td>
-<td>이 <code>my-workspace</code>와 내보낸 애드온도 함께 담아요. 가져오기는 복사만 하고 실행하지 않아요. 운영체제와 CPU가 같을 때만 써요.</td>
+<td>이 <code>my-workspace</code>와 내보낸 애드온도 함께 담아요. 가져오기는 번들의 애드온 프로그램을 설치하고 실행하기 전에 물어봐요. <code>--yes</code>를 붙이면 대신 예라고 답해요. 운영체제와 CPU가 같을 때만 써요.</td>
 <td>꺼짐</td>
 </tr>
 <tr>
@@ -857,7 +857,7 @@ Repeat password:
 </tr>
 <tr>
 <td><code>--resume</code></td>
-<td>이전 가져오기에서 따로 보관해 둔 데이터를, 이제 설치되고 켜진 애드온에 적용해요. FILE을 받지 않고, 가져오기와 같은 플래그를 받아요.</td>
+<td>이전 가져오기에서 따로 보관해 둔 데이터를, 이제 설치되고 켜진 애드온에 적용해요. 보관해 둔 번들에 프로그램이 들어 있는 켜진 애드온이라면, 먼저 가져오기와 같은 질문을 해요(<code>--yes</code>를 붙이면 대신 답해요). 코어는 절대 설치하지 않아요. FILE을 받지 않고, 가져오기와 같은 플래그를 받아요.</td>
 <td>꺼짐</td>
 </tr>
 <tr>
@@ -872,7 +872,7 @@ Repeat password:
 </tr>
 <tr>
 <td><code>--yes</code></td>
-<td>묻지 않고 없는 저장소를 모두 클론하고 셸 훅을 설치해요.</td>
+<td>묻지 않고 없는 저장소를 모두 클론하고, 셸 훅을 설치하고, 번들에 들어 있는 켜진 애드온의 프로그램을 설치하고 실행해요.</td>
 <td>꺼짐</td>
 </tr>
 </tbody>
@@ -898,6 +898,7 @@ Bundle password:
 <li>내 데이터가 우선이에요. 가져오기는 없는 것을 더하고, 이미 있는 것은 바꾸지 않아요. 바꾸는 파일은 먼저 상태 디렉터리 아래의 시각이 붙은 폴더에 복사해 둬요.</li>
 <li>터미널에서는 클론할 저장소를 체크하고 훅을 확인해요. 터미널이 없고 <code>--yes</code>도 없으면 프로필과 설정만 가져오고 아무것도 클론하지 않아요. 이미 있는 폴더에는 조용히 쓰는 일이 없어요.</li>
 <li>비밀번호는 <code>MW_BUNDLE_PASSWORD</code> 환경 변수나 터미널 입력으로 받아요. 설치되지 않았거나 꺼져 있는 애드온의 데이터는 암호화해서 따로 보관해 두었다가 <code>import --resume</code>이 적용해요.</li>
+<li><code>--with-binaries</code> 번들의 프로그램은 질문 <code>Install and run these programs from the bundle? [y/N]</code>에 예라고 답했거나 <code>--yes</code>를 붙였을 때만 설치하고 실행해요. 그렇지 않으면 그 데이터는 <code>import --resume</code>을 기다려요. 전체 설명은 <a href="install.html#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a>에 있어요.</li>
 <li>종료 코드는 <a href="install.html#export-and-import-exit-codes">종료 코드</a>의 것과 같아요. 옮기는 전체 과정은 <a href="install.html#import-on-the-new-machine">새 컴퓨터에서 가져오기</a>에 있어요.</li>
 </ul>
 <h3 id="cmd-inspect"><a class="anchor" href="#cmd-inspect">inspect</a></h3>

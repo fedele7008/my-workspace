@@ -796,7 +796,7 @@ repo
 </tr>
 <tr>
 <td><code>--with-binaries</code></td>
-<td>Also packs this <code>my-workspace</code> and the exported add-ons. Import only copies them and never runs them. Same operating system and CPU only.</td>
+<td>Also packs this <code>my-workspace</code> and the exported add-ons. Import asks before it installs and runs an add-on program from the bundle; <code>--yes</code> answers yes. Same operating system and CPU only.</td>
 <td>off</td>
 </tr>
 <tr>
@@ -857,7 +857,7 @@ Repeat password:
 </tr>
 <tr>
 <td><code>--resume</code></td>
-<td>Applies the data that earlier imports kept aside for add-ons that are now installed and enabled. It takes no FILE and the same flags as import.</td>
+<td>Applies the data that earlier imports kept aside for add-ons that are now installed and enabled. For an enabled add-on whose program the kept bundle carries, it first asks the same question as import (<code>--yes</code> answers it); it never installs the core. It takes no FILE and the same flags as import.</td>
 <td>off</td>
 </tr>
 <tr>
@@ -872,7 +872,7 @@ Repeat password:
 </tr>
 <tr>
 <td><code>--yes</code></td>
-<td>Clones every missing repository and installs the shell hook without asking.</td>
+<td>Clones every missing repository, installs the shell hook, and installs and runs the add-on programs the bundle carries for enabled add-ons, without asking.</td>
 <td>off</td>
 </tr>
 </tbody>
@@ -898,6 +898,7 @@ Bundle password:
 <li>Your data wins: the import adds what is missing and never replaces what you have. A file it changes is copied into a timestamped folder under the state directory first.</li>
 <li>On a terminal you tick the repositories to clone and confirm the hook. Without a terminal and without <code>--yes</code>, only profiles and settings are imported and nothing is cloned. A folder that already exists is never written into silently.</li>
 <li>The password comes from <code>MW_BUNDLE_PASSWORD</code> or a terminal prompt. Data for an add-on that is not installed or not enabled is kept aside, encrypted, until <code>import --resume</code> applies it.</li>
+<li>A program from a <code>--with-binaries</code> bundle is installed and run only after a yes to the question <code>Install and run these programs from the bundle? [y/N]</code> or with <code>--yes</code>. Without one, its data waits for <code>import --resume</code>. <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a> has the full story.</li>
 <li>The exit codes are the ones in <a href="install.html#export-and-import-exit-codes">Exit codes</a>. The whole move is in <a href="install.html#import-on-the-new-machine">Import on the new machine</a>.</li>
 </ul>
 <h3 id="cmd-inspect"><a class="anchor" href="#cmd-inspect">inspect</a></h3>

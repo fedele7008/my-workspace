@@ -28,10 +28,15 @@ func newExportCmd() *cobra.Command {
 		Long: "Write config.yaml and the state of every enabled add-on into one encrypted\n" +
 			"bundle (FILE, default my-workspace-<date>-<time>.mwbundle in the current\n" +
 			"directory). An existing FILE is never replaced unless --force is given.\n\n" +
-			"--with-binaries also packs this my-workspace and the add-ons that were\n" +
-			"exported, so a machine with the same operating system and CPU can install\n" +
-			"them from the bundle on import. The bundle then holds programs, which\n" +
-			"import only copies and never runs.\n\n" +
+			"--with-binaries also packs this my-workspace and the exported add-ons, so a\n" +
+			"machine with the same operating system and CPU can install them from the\n" +
+			"bundle on import. Import never replaces a program you have. Import\n" +
+			"asks before it installs and runs an add-on program from the bundle (--yes\n" +
+			"answers yes), and the program of an add-on that is off in config.yaml is\n" +
+			"not installed. Without a yes the program is neither installed nor run, and\n" +
+			"the add-on's data waits for `my-workspace import --resume`. The core\n" +
+			"program is copied to ~/.local/bin/my-workspace when missing, and import\n" +
+			"never runs it.\n\n" +
 			"--with-trees also packs repo working trees byte for byte: everything in the\n" +
 			"folder, .git, untracked and ignored files included. Bare --with-trees packs\n" +
 			"every repo; on a terminal it first shows a checklist with every repo ticked\n" +
@@ -103,7 +108,7 @@ func newExportCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "replace FILE when it already exists")
-	cmd.Flags().BoolVar(&withBinaries, "with-binaries", false, "also pack this my-workspace and the exported add-ons (same OS and CPU only)")
+	cmd.Flags().BoolVar(&withBinaries, "with-binaries", false, "also pack this my-workspace and the exported add-ons (same OS and CPU only; import asks before it installs and runs an add-on from the bundle)")
 	cmd.Flags().StringVar(&withTrees, "with-trees", "", "also pack repo working trees byte for byte: all of them, or only the aliases in --with-trees=a,b (use =)")
 	cmd.Flags().Lookup("with-trees").NoOptDefVal = "*"
 	return cmd

@@ -48,11 +48,22 @@ func newImportCmd() *cobra.Command {
 			"terminal, and with --yes, it is skipped and reported.\n\n" +
 			"With --dry-run nothing is changed: the report shows what an import would do,\n" +
 			"and no file, folder or backup is created.\n\n" +
+			"A bundle written with `export --with-binaries` carries programs. The program\n" +
+			"of an enabled add-on that this machine does not have yet is installed and\n" +
+			"run only after you say yes: y at the question on the terminal, or --yes.\n" +
+			"Without a yes it is neither installed nor run, and the add-on's data is kept\n" +
+			"aside like that of any add-on that cannot take it yet. The program of an\n" +
+			"add-on that is off is not installed. --dry-run says it would ask. The core\n" +
+			"program is copied to ~/.local/bin/my-workspace when that file is missing;\n" +
+			"import never runs it.\n\n" +
 			"An add-on whose data cannot be imported yet (not installed, disabled in\n" +
-			"config.yaml, or without an import hook) has its data kept aside, encrypted,\n" +
-			"in the state directory. Once you have installed and enabled it, run\n" +
-			"`my-workspace import --resume` (no FILE) to apply the kept data; it takes the\n" +
-			"same flags as import.\n\n" +
+			"config.yaml, without an import hook, or its program from the bundle not\n" +
+			"confirmed) has its data kept aside, encrypted, in the state directory. Once\n" +
+			"you have installed and enabled it, run `my-workspace import --resume` (no\n" +
+			"FILE) to apply the kept data; it takes the same flags as import. When the\n" +
+			"kept bundle carries the add-on's program and the add-on is enabled but not\n" +
+			"installed, --resume asks the same question before it installs and runs that\n" +
+			"program (--yes answers yes), and it never installs the core.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
 			"(or a terminal prompt); it is never taken as an argument.",
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -130,8 +141,8 @@ func newImportCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change the import would make, and change nothing")
-	cmd.Flags().BoolVar(&yes, "yes", false, "clone every missing repository and install the shell hook without asking")
-	cmd.Flags().BoolVar(&resume, "resume", false, "apply the data earlier imports kept aside for add-ons that are now installed and enabled (takes no FILE)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "clone every missing repository, install the shell hook, and install and run the add-on programs the bundle carries for enabled add-ons, without asking")
+	cmd.Flags().BoolVar(&resume, "resume", false, "apply the data earlier imports kept aside, for add-ons that are now installed and enabled, and (after the same question as import, or --yes) for enabled add-ons whose program the kept bundle carries; takes no FILE")
 	cmd.Flags().BoolVar(&noClone, "no-clone", false, "register the profiles without cloning the missing repositories")
 	cmd.Flags().StringVar(&shellList, "shell", "", "install the hook for these shells (`LIST` of bash, zsh, fish, comma-separated) instead of the ones the bundle recorded")
 	cmd.Flags().StringVar(&workRoot, "work-root", "", "put imported profiles that were under the bundle's work root under `DIR` (absolute, or starting with ~) instead of this machine's work_root; the work_root setting itself is not changed")
