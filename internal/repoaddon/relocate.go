@@ -121,7 +121,7 @@ func runRelocate(a *App, args []string) int {
 			for _, p := range ps {
 				if filepath.Clean(p.Path(a.Home)) == oldDir {
 					msg += fmt.Sprintf("; %s is the folder of %s itself: use %s edit %s --path <new-folder>",
-						oldShown, p.Name(), a.name("repo"), p.Name())
+						oldShown, p.Name(), a.name("repo"), ShellArg(p.Name()))
 					break
 				}
 			}

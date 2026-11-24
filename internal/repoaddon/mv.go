@@ -133,7 +133,7 @@ func runMv(a *App, args []string) int {
 	if err := renameDir(src, dst); err != nil {
 		if errors.Is(err, syscall.EXDEV) {
 			a.errSub("mv", "%s and %s are on different file systems, so the folder cannot be renamed; copy it yourself, then run %s edit %s --path <new-folder>\n",
-				srcShown, dstShown, a.name("repo"), name)
+				srcShown, dstShown, a.name("repo"), ShellArg(name))
 		} else {
 			a.errSub("mv", "%v; nothing was moved\n", err)
 		}
@@ -150,7 +150,7 @@ func runMv(a *App, args []string) int {
 				_ = a.Ctx.Cd(filepath.Join(dst, filepath.FromSlash(rel)))
 			}
 			a.errSub("mv", "cannot update the profile (%v) and cannot move the folder back (%v); it is now at %s: run %s edit %s --path %s\n",
-				err, rerr, dstShown, a.name("repo"), name, dstShown)
+				err, rerr, dstShown, a.name("repo"), ShellArg(name), ShellArg(dstShown))
 			return 1
 		}
 		a.errSub("mv", "cannot update the profile (%v); the folder was moved back to %s\n", err, srcShown)
@@ -181,10 +181,10 @@ func (a *App) mvRefusal(target Profile, src, dst string) string {
 	switch {
 	case err != nil:
 		return fmt.Sprintf("%s does not exist; if you renamed or moved it by hand: %s edit %s --path <new-folder>",
-			srcShown, a.name("repo"), target.Name())
+			srcShown, a.name("repo"), ShellArg(target.Name()))
 	case fi.Mode()&os.ModeSymlink != 0:
 		return srcShown + " is a symbolic link; move the folder it points to yourself, then run " +
-			a.name("repo") + " edit " + target.Name() + " --path <new-folder>"
+			a.name("repo") + " edit " + ShellArg(target.Name()) + " --path <new-folder>"
 	case !fi.IsDir():
 		return srcShown + " is not a directory"
 	}
@@ -204,7 +204,7 @@ func (a *App) mvRefusal(target Profile, src, dst string) string {
 	if _, err := os.Lstat(dst); err == nil {
 		msg := dstShown + " already exists; nothing was moved"
 		if di, err := os.Stat(dst); err == nil && di.IsDir() {
-			msg += "; to move the folder into it, give the full new path, for example " + dstShown + "/" + filepath.Base(src)
+			msg += "; to move the folder into it, give the full new path, for example " + ShellArg(dstShown+"/"+filepath.Base(src))
 		}
 		return msg
 	}

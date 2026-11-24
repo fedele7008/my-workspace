@@ -136,11 +136,11 @@ func TestDriftChecks(t *testing.T) {
 			driftProfile(func(p *Profile) { p.Remote = "https://bob:s3cr3tpass@example.com/team/prod.git" }),
 			mkFacts(withRemote("origin", "https://tok3n@example.com/other.git"), withHead("release/7.2"), withRefs("refs/remotes/origin/release/7.2")),
 			[]wantCheck{{"warn", "p72: remote URL changed: profile https://bob:***@example.com/team/prod.git, checkout https://***@example.com/other.git",
-				"repo edit p72 --remote https://***@example.com/other.git"}}},
+				"repo edit p72 --remote 'https://***@example.com/other.git'"}}},
 		{"no remote in the checkout, profile has a password remote",
 			driftProfile(func(p *Profile) { p.Remote = "https://bob:s3cr3tpass@example.com/x.git" }), mkFacts(withHead("release/7.2")),
 			[]wantCheck{{"warn", "p72: checkout has no remote, profile has https://bob:***@example.com/x.git",
-				"git -C ~/work/p72 remote add origin https://bob:***@example.com/x.git"}}},
+				"git -C ~/work/p72 remote add origin 'https://bob:***@example.com/x.git'"}}},
 
 		{"no-remote profile whose checkout gained a remote (D-04)",
 			driftProfile(func(p *Profile) { p.Remote = ""; p.Ref = "main" }), mkFacts(withRemote("origin", origin), withHead("main")),

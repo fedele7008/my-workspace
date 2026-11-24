@@ -229,7 +229,7 @@ func driftChecks(p Profile, home string, f gitFacts, cmd string) []protocol.Doct
 	}
 
 	if f.Err != nil {
-		warn("git checks failed: "+f.Err.Error(), "check the checkout with: git -C "+path+" status")
+		warn("git checks failed: "+f.Err.Error(), "check the checkout with: git -C "+ShellArg(path)+" status")
 		return out
 	}
 
@@ -238,17 +238,17 @@ func driftChecks(p Profile, home string, f gitFacts, cmd string) []protocol.Doct
 		// D-04: a profile that never had a remote, in a checkout that gained one.
 		if len(f.RemoteOrder) > 0 {
 			x := RedactURL(checkoutRemoteURL(f))
-			warn(fmt.Sprintf("checkout has remote %s, profile has none", x), cmd+" edit "+name+" --remote "+x)
+			warn(fmt.Sprintf("checkout has remote %s, profile has none", x), cmd+" edit "+ShellArg(name)+" --remote "+ShellArg(x))
 		}
 	case len(f.RemoteOrder) == 0:
 		a := RedactURL(p.Remote)
-		warn(fmt.Sprintf("checkout has no remote, profile has %s", a), "git -C "+path+" remote add origin "+a)
+		warn(fmt.Sprintf("checkout has no remote, profile has %s", a), "git -C "+ShellArg(path)+" remote add origin "+ShellArg(a))
 	default:
 		r, matches := matchingRemote(p, f)
 		if !matches {
 			r = "origin"
 			b := RedactURL(checkoutRemoteURL(f))
-			warn(fmt.Sprintf("remote URL changed: profile %s, checkout %s", RedactURL(p.Remote), b), cmd+" edit "+name+" --remote "+b)
+			warn(fmt.Sprintf("remote URL changed: profile %s, checkout %s", RedactURL(p.Remote), b), cmd+" edit "+ShellArg(name)+" --remote "+ShellArg(b))
 		}
 		if f.Online == nil {
 			out = append(out, refChecks(p, name, f, r, cmd)...)
@@ -296,18 +296,18 @@ func refChecks(p Profile, name string, f gitFacts, r string, cmd string) []proto
 		case branch:
 			return nil
 		case tag:
-			return warn(p.Ref+" is now a tag, profile says branch", cmd+" edit "+name+" --ref-type tag")
+			return warn(p.Ref+" is now a tag, profile says branch", cmd+" edit "+ShellArg(name)+" --ref-type tag")
 		}
 		return warn(fmt.Sprintf("%s is not on %s (no refs/remotes/%s/%s; deleted upstream, or a local branch only?)", p.Ref, r, r, p.Ref),
-			cmd+" edit "+name+" --ref <branch or tag>"+ask)
+			cmd+" edit "+ShellArg(name)+" --ref <branch or tag>"+ask)
 	default: // tag
 		switch {
 		case tag:
 			return nil
 		case branch:
-			return warn(p.Ref+" is now a branch, profile says tag", cmd+" edit "+name+" --ref-type branch")
+			return warn(p.Ref+" is now a branch, profile says tag", cmd+" edit "+ShellArg(name)+" --ref-type branch")
 		}
-		return warn("tag "+p.Ref+" is not in the checkout", cmd+" edit "+name+" --ref <branch or tag>"+ask)
+		return warn("tag "+p.Ref+" is not in the checkout", cmd+" edit "+ShellArg(name)+" --ref <branch or tag>"+ask)
 	}
 }
 
@@ -409,7 +409,7 @@ func onlineChecks(p Profile, o *onlineFacts, cmd string) []protocol.DoctorCheck 
 	}
 	switch {
 	case errors.Is(o.Err, ErrUnknownRef):
-		return warn(fmt.Sprintf("%s is no longer on %s", p.Ref, remote), cmd+" edit "+name+" --ref <branch or tag>")
+		return warn(fmt.Sprintf("%s is no longer on %s", p.Ref, remote), cmd+" edit "+ShellArg(name)+" --ref <branch or tag>")
 	case o.Err != nil:
 		reason := o.Err.Error()
 		if p.Remote != "" {
@@ -419,8 +419,8 @@ func onlineChecks(p Profile, o *onlineFacts, cmd string) []protocol.DoctorCheck 
 	case o.Type == p.RefType || o.Type == "":
 		return nil
 	case o.Type == "tag":
-		return warn(p.Ref+" is now a tag, profile says branch", cmd+" edit "+name+" --ref-type tag")
+		return warn(p.Ref+" is now a tag, profile says branch", cmd+" edit "+ShellArg(name)+" --ref-type tag")
 	default:
-		return warn(p.Ref+" is now a branch, profile says tag", cmd+" edit "+name+" --ref-type branch")
+		return warn(p.Ref+" is now a branch, profile says tag", cmd+" edit "+ShellArg(name)+" --ref-type branch")
 	}
 }

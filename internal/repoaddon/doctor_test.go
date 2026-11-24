@@ -988,3 +988,38 @@ func TestRepoDoctorMissingRoot(t *testing.T) {
 		}
 	})
 }
+
+// TestRepoDoctorFixesAreQuoted (WR-04): a folder or name with a space or a shell
+// metacharacter is one quoted word in every fix line, so pasting the line cannot
+// run part of the name.
+func TestRepoDoctorFixesAreQuoted(t *testing.T) {
+	const remote = "git@example.com:team/gone.git"
+	ctx, home := doctorCtx(t, "schema: 1\nprofiles:\n"+
+		"  - parent: ~/my work\n    dir: 'a;b $(x)'\n    project: gone\n    remote: "+remote+"\n    ref: main\n"+
+		"  - alias: ren\n    parent: ~/work\n    dir: ren\n    project: ren\n    remote: git@example.com:team/ren.git\n    ref: main\n")
+	renamed := filepath.Join(home, "work", "it's here")
+	writeGitConfig(t, renamed, remoteConfig("git@example.com:team/ren.git"))
+	writeHead(t, renamed, "ref: refs/heads/main\n")
+
+	checks := doctorChecks(t, ctx)
+	c, ok := hasCheck(checks, "warn", " is missing")
+	if !ok {
+		t.Fatal("no missing-directory check")
+	}
+	want := `repo clone git@example.com:team/gone.git main --parent ~/'my work' --dir 'a;b $(x)'`
+	if got := c.Fix; len(got) < len(want) || got[:len(want)] != want {
+		t.Errorf("fix = %q, want it to start with %q", got, want)
+	}
+	if !strings.Contains(c.Fix, `repo edit 'a;b $(x)' --path <new-folder>`) || !strings.Contains(c.Fix, `repo rm 'a;b $(x)'`) {
+		t.Errorf("the name is not quoted in %q", c.Fix)
+	}
+	var got string
+	for _, c := range checks {
+		if strings.HasPrefix(c.Message, "ren: ") && strings.Contains(c.Fix, "--path") {
+			got = c.Fix
+		}
+	}
+	if want := `repo edit ren --path ~/'work/it'\''s here' (it looks renamed:`; !strings.HasPrefix(got, want) {
+		t.Errorf("guess fix = %q, want prefix %q", got, want)
+	}
+}

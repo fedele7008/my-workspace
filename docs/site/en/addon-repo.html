@@ -1037,12 +1037,12 @@ tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7
 </figure>
 <p>With no terminal, with <code>--yes</code> and with <code>--dry-run</code>, import never asks. It skips an existing folder and says <code>folder exists — tree not restored</code>, and a dry run says <code>would restore</code> for the others. Running import again is safe: restored folders exist by then, so they are skipped.</p>
 <h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">What the repo doctor checks</a></h3>
-<p><code>my-workspace doctor</code> asks the repo add-on for its own checks and shows them under the heading <code>repo</code>. It only looks, and it never clones or deletes anything. Each problem has a <code>fix:</code> line. The full report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</p>
+<p><code>my-workspace doctor</code> asks the repo add-on for its own checks and shows them under the heading <code>repo</code>. It only looks, and it never clones or deletes anything. Each problem has a <code>fix:</code> line. A folder, name or URL in it that has a space or another character special to a shell is put in single quotes, so you can paste the line into bash, zsh or fish and it still means exactly that folder. A name with control characters is shown as a placeholder that you fill in yourself. The full report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor
 repo
   ! prod-7.3: ~/work/prod-7.3 is missing
-    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or, if you renamed or moved it: repo edit prod-7.3 --path &lt;new-folder&gt;; or forget it: repo rm prod-7.3)
+    fix: repo clone 'https://alice:***@example.com/acme/prod.git' 7.3 --parent ~/work --dir prod-7.3 (or, if you renamed or moved it: repo edit prod-7.3 --path &lt;new-folder&gt;; or forget it: repo rm prod-7.3)
   ! prod-7.3: the remote contains a password (https://alice:***@example.com/acme/prod.git)
     fix: repo edit prod-7.3 --remote &lt;an ssh URL&gt;, or use a git credential helper</code></pre>
 <figcaption>Only the repo section of the report is shown.</figcaption>

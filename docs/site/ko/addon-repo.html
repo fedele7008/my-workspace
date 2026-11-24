@@ -1037,12 +1037,12 @@ tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7
 </figure>
 <p>터미널이 없을 때, <code>--yes</code>를 쓸 때, <code>--dry-run</code>일 때는 가져오기가 묻지 않아요. 이미 있는 폴더는 건너뛰고 <code>folder exists — tree not restored</code>라고 알려 줘요. 드라이 런은 나머지에 <code>would restore</code>라고 알려 줘요. 가져오기를 다시 실행해도 안전해요. 그때는 되돌려 놓은 폴더가 이미 있어서 건너뛰거든요.</p>
 <h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">repo 점검이 확인하는 것</a></h3>
-<p><code>my-workspace doctor</code>는 repo 애드온에 자체 점검을 요청해서, 제목 <code>repo</code> 아래에 보여 줘요. 살펴보기만 하고, 클론하거나 지우는 일은 절대 없어요. 문제마다 <code>fix:</code> 줄이 붙어요. 전체 보고서는 <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>에서 설명해요.</p>
+<p><code>my-workspace doctor</code>는 repo 애드온에 자체 점검을 요청해서, 제목 <code>repo</code> 아래에 보여 줘요. 살펴보기만 하고, 클론하거나 지우는 일은 절대 없어요. 문제마다 <code>fix:</code> 줄이 붙어요. 줄 안의 폴더, 이름, URL에 공백이나 셸에서 특별한 뜻을 가진 문자가 있으면 작은따옴표로 감싸요. 그래서 bash, zsh, fish 어디에 붙여 넣어도 정확히 그 폴더를 가리켜요. 제어 문자가 든 이름은 직접 채워 넣어야 하는 자리 표시자로 보여 줘요. 전체 보고서는 <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>에서 설명해요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor
 repo
   ! prod-7.3: ~/work/prod-7.3 is missing
-    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or, if you renamed or moved it: repo edit prod-7.3 --path &lt;new-folder&gt;; or forget it: repo rm prod-7.3)
+    fix: repo clone 'https://alice:***@example.com/acme/prod.git' 7.3 --parent ~/work --dir prod-7.3 (or, if you renamed or moved it: repo edit prod-7.3 --path &lt;new-folder&gt;; or forget it: repo rm prod-7.3)
   ! prod-7.3: the remote contains a password (https://alice:***@example.com/acme/prod.git)
     fix: repo edit prod-7.3 --remote &lt;an ssh URL&gt;, or use a git credential helper</code></pre>
 <figcaption>보고서 중 repo 부분만 보여 줘요.</figcaption>

@@ -108,7 +108,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		if HasPassword(p.Remote) {
 			problems++
 			add("warn", fmt.Sprintf("%s: the remote contains a password (%s)", name, RedactURL(p.Remote)),
-				fmt.Sprintf("%s edit %s --remote <an ssh URL>, or use a git credential helper", cmd, name))
+				fmt.Sprintf("%s edit %s --remote <an ssh URL>, or use a git credential helper", cmd, ShellArg(name)))
 		}
 		var checks []protocol.DoctorCheck
 		if facts[i] != nil {
@@ -144,7 +144,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		problems++
 		shown := CollapseHome(r, home)
 		add("warn", fmt.Sprintf("%d profiles live in %s, which is missing", counts[r], shown),
-			fmt.Sprintf("if you renamed or moved it: %s relocate %s <new-folder>", cmd, shown))
+			fmt.Sprintf("if you renamed or moved it: %s relocate %s <new-folder>", cmd, ShellArg(shown)))
 	}
 	if len(unfinished) > 0 {
 		problems++
@@ -378,14 +378,16 @@ collect:
 // only be repointed or forgotten; with no remote the only way back is the old copy
 // of the folder (D-03). <new-folder> is a literal placeholder for the user to fill.
 func missingFix(p Profile, cmd string, g guess) string {
-	name := p.Name()
+	// Every path and name goes through ShellArg: they come from disk and from
+	// repo.yaml, and the line is meant to be pasted into a shell (WR-04).
+	name, gpath := ShellArg(p.Name()), ShellArg(g.path)
 	switch {
 	case g.path != "" && g.confirmed:
 		return fmt.Sprintf("%s edit %s --path %s (it looks renamed: %s is a clone of the same remote; or forget it: %s rm %s)",
-			cmd, name, g.path, g.path, cmd, name)
+			cmd, name, gpath, g.path, cmd, name)
 	case g.path != "":
 		return fmt.Sprintf("%s edit %s --path %s (it might be renamed: %s is a clone of the same remote, but its checked-out ref could not be checked against the profile's; or forget it: %s rm %s)",
-			cmd, name, g.path, g.path, cmd, name)
+			cmd, name, gpath, g.path, cmd, name)
 	case p.Remote == "":
 		return fmt.Sprintf("copy the folder back from your old machine, or if you renamed or moved it: %s edit %s --path <new-folder> (or forget it: %s rm %s)",
 			cmd, name, cmd, name)
@@ -393,7 +395,7 @@ func missingFix(p Profile, cmd string, g guess) string {
 		return fmt.Sprintf("%s edit %s --path <new-folder> if you renamed or moved it (or forget it: %s rm %s)", cmd, name, cmd, name)
 	}
 	return fmt.Sprintf("%s clone %s %s --parent %s --dir %s (or, if you renamed or moved it: %s edit %s --path <new-folder>; or forget it: %s rm %s)",
-		cmd, RedactURL(p.Remote), p.Ref, p.Parent, p.Dir, cmd, name, cmd, name)
+		cmd, ShellArg(RedactURL(p.Remote)), ShellArg(p.Ref), ShellArg(p.Parent), ShellArg(p.Dir), cmd, name, cmd, name)
 }
 
 // Limits of renamedGuess (T-Q414-06): doctor runs inside the core's 2 s add-on
