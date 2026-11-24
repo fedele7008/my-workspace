@@ -401,6 +401,99 @@ func TestEditRules(t *testing.T) {
 	}
 }
 
+// answerForm replaces runProfileForm with a fake that applies set to the profile
+// and the extra Folder value, as a user's answers would, and openTTY with a file
+// that is only there to be closed. Both are restored at cleanup.
+func answerForm(t *testing.T, set func(p *Profile, folder *string)) {
+	t.Helper()
+	oldForm, oldTTY := runProfileForm, openTTY
+	t.Cleanup(func() { runProfileForm, openTTY = oldForm, oldTTY })
+	openTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+	runProfileForm = func(_ *os.File, _ string, p *Profile, _ []string, extra ...fieldSpec) error {
+		if len(extra) != 1 || extra[0].Name != fieldFolder || extra[0].Title != "Folder" {
+			t.Errorf("extra specs = %+v, want the one Folder field", extra)
+			return nil
+		}
+		set(p, extra[0].Value)
+		return nil
+	}
+}
+
+// TestEditFormFolder: the edit form's Folder field repoints the profile to an
+// existing clone (parent and dir in ~ form, recent-use entry moved, comments and
+// unknown keys kept); left as it is it never touches parent or dir, even when the
+// old folder is gone.
+func TestEditFormFolder(t *testing.T) {
+	t.Run("a changed folder repoints the profile", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML, "work/prod-renamed")
+		oldPath := filepath.Join(a.Home, "work", "prod-7.2") // missing
+		newPath := filepath.Join(a.Home, "work", "prod-renamed")
+		when := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+		if err := Touch(a.Ctx.StateDir, oldPath, when); err != nil {
+			t.Fatal(err)
+		}
+		var prefilled string
+		answerForm(t, func(p *Profile, folder *string) {
+			prefilled = *folder
+			*folder = "~/work/prod-renamed"
+		})
+		if code := runEdit(a, []string{"q72"}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		if prefilled != "~/work/prod-7.2" {
+			t.Errorf("Folder was prefilled with %q, want ~/work/prod-7.2", prefilled)
+		}
+		yaml := fileText(t, file)
+		for _, want := range []string{"parent: ~/work\n", "dir: prod-renamed\n", "alias: q72 # line comment", "notes: keep me", "version: 7.10", "# head"} {
+			if !strings.Contains(yaml, want) {
+				t.Errorf("repo.yaml lacks %q:\n%s", want, yaml)
+			}
+		}
+		if strings.Contains(yaml, "prod-7.2") {
+			t.Errorf("the old folder name is still in repo.yaml:\n%s", yaml)
+		}
+		if got := errb.String(); !strings.Contains(got, "updated q72") {
+			t.Errorf("stderr = %q, want updated q72", got)
+		}
+		rec, err := LoadRecent(a.Ctx.StateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := rec.LastUsed[oldPath]; ok {
+			t.Error("the old recent entry is still there")
+		}
+		if got, ok := rec.LastUsed[newPath]; !ok || !got.Equal(when) {
+			t.Errorf("recent[%s] = %v, %v; want %v", newPath, got, ok, when)
+		}
+	})
+
+	t.Run("an untouched folder keeps parent and dir even when the old folder is gone", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML) // work/prod-7.2 is missing
+		answerForm(t, func(p *Profile, folder *string) { p.Version = "7.11" })
+		if code := runEdit(a, []string{"q72"}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		yaml := fileText(t, file)
+		for _, want := range []string{"parent: ~/work\n", "dir: prod-7.2\n", `version: "7.11"`, "notes: keep me", "alias: q72 # line comment"} {
+			if !strings.Contains(yaml, want) {
+				t.Errorf("repo.yaml lacks %q:\n%s", want, yaml)
+			}
+		}
+	})
+
+	t.Run("nothing changed writes nothing", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML)
+		before := fileText(t, file)
+		answerForm(t, func(*Profile, *string) {})
+		if code := runEdit(a, []string{"q72"}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		if !strings.Contains(errb.String(), "no changes") || fileText(t, file) != before {
+			t.Errorf("stderr %q, file changed: %v", errb.String(), fileText(t, file) != before)
+		}
+	})
+}
+
 func TestEditRefusesGuesses(t *testing.T) {
 	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
 	before := fileText(t, file)

@@ -76,7 +76,7 @@ func TestRepoDoctor(t *testing.T) {
 		if !ok {
 			t.Fatalf("checks = %+v", got)
 		}
-		if want := "repo clone git@example.com:team/gone.git main --parent ~/work --dir gone (or forget it: repo rm gone)"; c.Fix != want {
+		if want := "repo clone git@example.com:team/gone.git main --parent ~/work --dir gone (or, if you renamed or moved it: repo edit gone --path <new-folder>; or forget it: repo rm gone)"; c.Fix != want {
 			t.Errorf("fix = %q, want %q", c.Fix, want)
 		}
 		if _, ok := hasCheck(got, "warn", "here"); ok {
@@ -97,10 +97,10 @@ func TestRepoDoctor(t *testing.T) {
 			"  - alias: noref\n    parent: ~/work\n    dir: noref\n    project: c\n    remote: git@example.com:t/c.git\n")
 		got := doctorChecks(t, ctx)
 		for _, n := range []string{"noremote", "pinned", "noref"} {
-			want := "repo rm " + n
+			want := "repo edit " + n + " --path <new-folder> if you renamed or moved it (or forget it: repo rm " + n + ")"
 			if n == "noremote" {
 				// D-03: nothing to clone from, so the only way back is the old copy.
-				want = "copy the folder back from your old machine, or forget it: repo rm noremote"
+				want = "copy the folder back from your old machine, or if you renamed or moved it: repo edit noremote --path <new-folder> (or forget it: repo rm noremote)"
 			}
 			c, ok := hasCheck(got, "warn", n+": ~/work/"+n+" is missing")
 			if !ok || c.Fix != want {
@@ -678,9 +678,9 @@ func TestRepoDoctorNames(t *testing.T) {
 
 	renamed := fixes(t, `{"repo":"rp","jump":"go2"}`)
 	for _, want := range []string{
-		"rp clone git@example.com:team/gone.git main --parent ~/work --dir gone (or forget it: rp rm gone)",
-		"copy the folder back from your old machine, or forget it: rp rm noremote",
-		"rp rm pinned",
+		"rp clone git@example.com:team/gone.git main --parent ~/work --dir gone (or, if you renamed or moved it: rp edit gone --path <new-folder>; or forget it: rp rm gone)",
+		"copy the folder back from your old machine, or if you renamed or moved it: rp edit noremote --path <new-folder> (or forget it: rp rm noremote)",
+		"rp edit pinned --path <new-folder> if you renamed or moved it (or forget it: rp rm pinned)",
 		"rp edit cred --remote <an ssh URL>, or use a git credential helper",
 	} {
 		if !strings.Contains(renamed, want) {
@@ -693,13 +693,159 @@ func TestRepoDoctorNames(t *testing.T) {
 
 	def := fixes(t, "")
 	for _, want := range []string{
-		"repo clone git@example.com:team/gone.git main --parent ~/work --dir gone (or forget it: repo rm gone)",
-		"copy the folder back from your old machine, or forget it: repo rm noremote",
-		"repo rm pinned",
+		"repo clone git@example.com:team/gone.git main --parent ~/work --dir gone (or, if you renamed or moved it: repo edit gone --path <new-folder>; or forget it: repo rm gone)",
+		"copy the folder back from your old machine, or if you renamed or moved it: repo edit noremote --path <new-folder> (or forget it: repo rm noremote)",
+		"repo edit pinned --path <new-folder> if you renamed or moved it (or forget it: repo rm pinned)",
 		"repo edit cred --remote <an ssh URL>, or use a git credential helper",
 	} {
 		if !strings.Contains(def, want) {
 			t.Errorf("default fixes lack %q:\n%s", want, def)
 		}
 	}
+}
+
+// writeGitConfig writes a hand-made .git/config under dir (no git is run) with
+// the given content, creating the directories.
+func writeGitConfig(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remoteConfig(url string) string {
+	return "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = " + url + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+}
+
+// TestRepoDoctorRenamedGuess: a missing checkout whose sibling clone has the same
+// remote is named as the fix; every ambiguous or unsafe case guesses nothing.
+// No git runs: the clones are hand-written .git/config files.
+func TestRepoDoctorRenamedGuess(t *testing.T) {
+	const profile = "schema: 1\nprofiles:\n" +
+		"  - alias: gone\n    parent: ~/work\n    dir: gone\n    project: gone\n    remote: git@example.com:team/gone.git\n    ref: main\n"
+	const remote = "git@example.com:team/gone.git"
+	fix := func(t *testing.T, ctx addonsdk.Context) string {
+		t.Helper()
+		c, ok := hasCheck(doctorChecks(t, ctx), "warn", "gone: ~/work/gone is missing")
+		if !ok {
+			t.Fatal("no missing-directory check")
+		}
+		return c.Fix
+	}
+	guessed := "repo edit gone --path ~/work/gone-renamed (it looks renamed: ~/work/gone-renamed is a clone of the same remote; or forget it: repo rm gone)"
+	clonable := "repo clone git@example.com:team/gone.git main --parent ~/work --dir gone (or, if you renamed or moved it: repo edit gone --path <new-folder>; or forget it: repo rm gone)"
+
+	t.Run("a single sibling clone with the same remote is the fix", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		// A trailing .git and a different case of nothing else must not matter.
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig("git@example.com:team/gone"))
+		writeGitConfig(t, filepath.Join(home, "work", "other"), remoteConfig("git@example.com:team/other.git"))
+		if got := fix(t, ctx); got != guessed {
+			t.Errorf("fix = %q, want %q", got, guessed)
+		}
+	})
+
+	t.Run("a quoted url and a second remote section are read", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"),
+			"# comment\n[remote \"upstream\"]\n\turl = git@example.com:other/x.git\n[remote \"fork\"]\n\turl = \""+remote+"/\"\n")
+		if got := fix(t, ctx); got != guessed {
+			t.Errorf("fix = %q, want %q", got, guessed)
+		}
+	})
+
+	t.Run("a url outside a remote section is not a remote", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), "[url \"x\"]\n\turl = "+remote+"\n")
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("two matching clones are ambiguous", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		writeGitConfig(t, filepath.Join(home, "work", "gone-a"), remoteConfig(remote))
+		writeGitConfig(t, filepath.Join(home, "work", "gone-b"), remoteConfig(remote))
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("a clone another profile owns is not offered", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile+
+			"  - alias: owner\n    parent: ~/work\n    dir: gone-renamed\n    project: gone\n    remote: "+remote+"\n    ref: main\n")
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig(remote))
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("a .git file is not a clone to offer", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		dir := filepath.Join(home, "work", "gone-renamed")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("an oversized config is not read", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"),
+			strings.Repeat("# padding\n", 7000)+remoteConfig(remote))
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("more than 64 clones to look at gives up", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		for i := 0; i < guessMaxCandidates+1; i++ {
+			writeGitConfig(t, filepath.Join(home, "work", fmt.Sprintf("c%03d", i)), remoteConfig("git@example.com:team/c.git"))
+		}
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig(remote))
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("a profile without a remote guesses nothing", func(t *testing.T) {
+		ctx, home := doctorCtx(t, "schema: 1\nprofiles:\n  - alias: gone\n    parent: ~/work\n    dir: gone\n    project: gone\n")
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig(remote))
+		want := "copy the folder back from your old machine, or if you renamed or moved it: repo edit gone --path <new-folder> (or forget it: repo rm gone)"
+		if got := fix(t, ctx); got != want {
+			t.Errorf("fix = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("an unreadable parent guesses nothing", func(t *testing.T) {
+		ctx, _ := doctorCtx(t, profile) // ~/work does not exist
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+	})
+
+	t.Run("the user's command name is used and no default word is left", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig(remote))
+		t.Setenv("MW_COMMAND_NAMES", `{"repo":"rp"}`)
+		named := addonsdk.FromEnv()
+		named.Addon, named.AddonConfig, named.StateDir, named.Settings = ctx.Addon, ctx.AddonConfig, ctx.StateDir, ctx.Settings
+		got := fix(t, named)
+		want := "rp edit gone --path ~/work/gone-renamed (it looks renamed: ~/work/gone-renamed is a clone of the same remote; or forget it: rp rm gone)"
+		if got != want {
+			t.Errorf("fix = %q, want %q", got, want)
+		}
+		if strings.Contains(got, "repo ") {
+			t.Errorf("a default command word is left: %q", got)
+		}
+	})
 }

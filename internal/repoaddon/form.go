@@ -41,7 +41,14 @@ const (
 	fieldRefType = "ref_type"
 )
 
-// allFields is every field of the add and edit forms.
+// fieldFolder is the extra input of the edit form only: the checkout's own path.
+// It is not a profile key and is not in allFields (the register form and the
+// editor's key allowlist use that list); editInteractive passes it as an extra
+// spec to profileForm.
+const fieldFolder = "folder"
+
+// allFields is every key a profile form can ask for (the add and edit forms; the
+// edit form adds fieldFolder on top).
 var allFields = []string{fieldAlias, fieldProject, fieldVersion, fieldRemote, fieldRef, fieldRefType}
 
 // fieldSpec is one input of a profile form: its title, the profile field its
@@ -98,17 +105,25 @@ func formSpecs(p *Profile, names []string, accessible bool) []fieldSpec {
 			continue
 		}
 		if accessible {
-			value, check := s.Value, s.Validate
-			s.Validate = func(in string) error {
-				if in == "" {
-					in = *value
-				}
-				return check(in)
-			}
+			s = lineModeSpec(s)
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+// lineModeSpec wraps the rule of s for huh's line mode: the raw line is checked
+// before an empty one becomes the prefilled value, so an empty answer is judged as
+// the value it will become.
+func lineModeSpec(s fieldSpec) fieldSpec {
+	value, check := s.Value, s.Validate
+	s.Validate = func(in string) error {
+		if in == "" {
+			in = *value
+		}
+		return check(in)
+	}
+	return s
 }
 
 // isAccessible reports whether huh will use its line-based mode: it does so
@@ -117,8 +132,10 @@ func isAccessible() bool { return formrun.IsAccessible() }
 
 // profileForm asks for the named fields of p on tty, prefilled with their
 // current values, and stores the answers in p. title heads the form. A
-// password in the remote is shown masked and restored if the user keeps it.
-func profileForm(tty *os.File, title string, p *Profile, fields []string) error {
+// password in the remote is shown masked and restored if the user keeps it. extra
+// are further inputs asked after the profile's own (the edit form's Folder); they
+// are bound to their own values, not to p, and trimmed like the profile fields.
+func profileForm(tty *os.File, title string, p *Profile, fields []string, extra ...fieldSpec) error {
 	accessible := isAccessible()
 	secret, shown := p.Remote, RedactURL(p.Remote)
 	masked := HasPassword(secret) && slices.Contains(fields, fieldRemote)
@@ -127,6 +144,12 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string) error 
 	}
 	var inputs []huh.Field
 	specs := formSpecs(p, fields, accessible)
+	for _, e := range extra {
+		if accessible {
+			e = lineModeSpec(e)
+		}
+		specs = append(specs, e)
+	}
 	for _, s := range specs {
 		inputs = append(inputs, newHintedInput(huh.NewInput().Title(s.Title).Value(s.Value).Validate(s.Validate), len(specs)))
 	}
@@ -142,7 +165,7 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string) error 
 	if err != nil {
 		return err
 	}
-	for _, s := range formSpecs(p, fields, false) {
+	for _, s := range slices.Concat(formSpecs(p, fields, false), extra) {
 		*s.Value = strings.TrimSpace(*s.Value)
 	}
 	return nil

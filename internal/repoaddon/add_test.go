@@ -220,7 +220,7 @@ profiles:
 func TestEditFormChangesOnlyTheChangedField(t *testing.T) {
 	a, _, errb, file := manageApp(t, editYAML, "work/prod-7.2")
 	master := fakeTTY(t)
-	if _, err := master.WriteString("\n\n7.20\n\n\n\n"); err != nil {
+	if _, err := master.WriteString("\n\n7.20\n\n\n\n\n"); err != nil { // seven answers: six fields and Folder
 		t.Fatal(err)
 	}
 	if code := runEdit(a, []string{"q72"}); code != 0 {
@@ -238,7 +238,7 @@ func TestEditFormUnchangedWritesNothing(t *testing.T) {
 	a, _, errb, file := manageApp(t, editYAML, "work/prod-7.2")
 	before := fileText(t, file)
 	master := fakeTTY(t)
-	if _, err := master.WriteString("\n\n\n\n\n\n"); err != nil {
+	if _, err := master.WriteString("\n\n\n\n\n\n\n"); err != nil { // seven answers: six fields and Folder
 		t.Fatal(err)
 	}
 	if code := runEdit(a, []string{"q72"}); code != 0 {

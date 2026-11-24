@@ -25,7 +25,7 @@ grep 'fix: rp edit p72 --remote https://example\.com/other/prod\.git' doctor.txt
 exec git -C home/work/p72 remote set-url origin git@example.com:team/prod.git
 exec rm -rf home/work/p72
 exec sh -c 'my-workspace doctor > doctor2.txt 2>&1; true'
-grep 'fix: rp clone git@example\.com:team/prod\.git release/7\.2 .*\(or forget it: rp rm p72\)' doctor2.txt
+grep 'fix: rp clone git@example\.com:team/prod\.git release/7\.2 .*\(or, if you renamed or moved it: rp edit p72 --path <new-folder>; or forget it: rp rm p72\)' doctor2.txt
 ! grep '(^|[^a-z])repo (add|edit|rm|clone|scan|ls)' doctor2.txt
 ! grep 'rj ' doctor2.txt
 

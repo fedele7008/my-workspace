@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,12 +69,18 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		online, onlineUnfinished = onlineAll(profiles)
 	}
 
+	registered := make(map[string]bool, len(profiles))
+	for _, p := range profiles {
+		registered[filepath.Clean(p.Path(home))] = true
+	}
+
 	problems := 0
 	for i, p := range profiles {
 		name := p.Name()
 		if Missing(p, home) {
 			problems++
-			add("warn", fmt.Sprintf("%s: %s is missing", name, CollapseHome(p.Path(home), home)), missingFix(p, cmd))
+			add("warn", fmt.Sprintf("%s: %s is missing", name, CollapseHome(p.Path(home), home)),
+				missingFix(p, cmd, renamedGuess(p, home, registered)))
 		}
 		if HasPassword(p.Remote) {
 			problems++
@@ -294,18 +301,126 @@ collect:
 	return answers, unfinished
 }
 
-// missingFix is the command that brings a missing checkout back, with the way to
-// forget the profile instead. A profile with no ref, or one that stands for a
-// commit (no branch or tag to clone), can only be forgotten; with no remote the
-// only way back is the old copy of the folder (D-03).
-func missingFix(p Profile, cmd string) string {
+// missingFix is the command that brings a missing checkout back, the way to
+// repoint the profile when the folder was only renamed or moved, and the way to
+// forget the profile instead. guess is the folder renamedGuess found, in ~ form
+// (empty when none): when there is one it is the fix, since the clone is already
+// on disk. Otherwise a profile with a clonable ref names the clone command; one
+// with no ref, or one that stands for a commit (no branch or tag to clone), can
+// only be repointed or forgotten; with no remote the only way back is the old copy
+// of the folder (D-03). <new-folder> is a literal placeholder for the user to fill.
+func missingFix(p Profile, cmd, guess string) string {
 	name := p.Name()
+	switch {
+	case guess != "":
+		return fmt.Sprintf("%s edit %s --path %s (it looks renamed: %s is a clone of the same remote; or forget it: %s rm %s)",
+			cmd, name, guess, guess, cmd, name)
+	case p.Remote == "":
+		return fmt.Sprintf("copy the folder back from your old machine, or if you renamed or moved it: %s edit %s --path <new-folder> (or forget it: %s rm %s)",
+			cmd, name, cmd, name)
+	case p.Ref == "" || p.RefType == "commit":
+		return fmt.Sprintf("%s edit %s --path <new-folder> if you renamed or moved it (or forget it: %s rm %s)", cmd, name, cmd, name)
+	}
+	return fmt.Sprintf("%s clone %s %s --parent %s --dir %s (or, if you renamed or moved it: %s edit %s --path <new-folder>; or forget it: %s rm %s)",
+		cmd, RedactURL(p.Remote), p.Ref, p.Parent, p.Dir, cmd, name, cmd, name)
+}
+
+// Limits of renamedGuess (T-Q414-06): doctor runs inside the core's 2 s add-on
+// timeout, so the guess reads a few small files and never runs git.
+const (
+	// guessMaxCandidates is how many unregistered clones in the parent are looked at.
+	guessMaxCandidates = 64
+	// guessMaxConfig is the largest .git/config that is read.
+	guessMaxConfig = 64 << 10
+)
+
+// renamedGuess is the folder a profile whose checkout is missing was most likely
+// renamed to, in ~ form: the single unregistered clone in the profile's own parent
+// folder whose remote is the profile's (compared with NormalizeRemote). registered
+// holds the cleaned path of every profile, so a clone that already belongs to
+// another profile is never offered. It returns "" when the profile has no remote,
+// the parent cannot be read, no clone or several match, there are more than
+// guessMaxCandidates clones to look at, or a candidate's .git is a file. It reads
+// one directory and each candidate's .git/config (at most guessMaxConfig bytes);
+// it runs no git, so a repository's own configuration cannot start anything.
+func renamedGuess(p Profile, home string, registered map[string]bool) string {
 	if p.Remote == "" {
-		return "copy the folder back from your old machine, or forget it: " + cmd + " rm " + name
+		return ""
 	}
-	if p.Ref == "" || p.RefType == "commit" {
-		return cmd + " rm " + name
+	parent := ExpandHome(p.Parent, home)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return ""
 	}
-	return fmt.Sprintf("%s clone %s %s --parent %s --dir %s (or forget it: %s rm %s)",
-		cmd, RedactURL(p.Remote), p.Ref, p.Parent, p.Dir, cmd, name)
+	want := NormalizeRemote(p.Remote)
+	var found []string
+	candidates := 0
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") { // IsDir is false for a symlink
+			continue
+		}
+		dir := filepath.Join(parent, e.Name())
+		if registered[filepath.Clean(dir)] {
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.IsDir() {
+			continue
+		}
+		if candidates++; candidates > guessMaxCandidates {
+			return ""
+		}
+		for _, u := range gitConfigRemoteURLs(filepath.Join(dir, ".git", "config")) {
+			if NormalizeRemote(u) == want {
+				found = append(found, dir)
+				break
+			}
+		}
+	}
+	if len(found) != 1 {
+		return ""
+	}
+	return CollapseHome(found[0], home)
+}
+
+// gitConfigRemoteURLs are the url values of the [remote "..."] sections of a git
+// config file, in file order: a minimal reader (section headers, key = value,
+// # and ; comments, an optionally double-quoted value) that needs no git. A file
+// that is missing, unreadable or larger than guessMaxConfig gives none.
+func gitConfigRemoteURLs(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > guessMaxConfig {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, guessMaxConfig+1))
+	if err != nil || len(data) > guessMaxConfig {
+		return nil
+	}
+	var urls []string
+	inRemote := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "" || line[0] == '#' || line[0] == ';':
+		case line[0] == '[':
+			head := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "[")))
+			inRemote = strings.HasPrefix(head, "remote ") || strings.HasPrefix(head, "remote\t") || strings.HasPrefix(head, "remote\"")
+		case inRemote:
+			key, val, ok := strings.Cut(line, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(key), "url") {
+				continue
+			}
+			val = strings.TrimSpace(val)
+			if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+				val = val[1 : len(val)-1]
+			}
+			if val != "" {
+				urls = append(urls, val)
+			}
+		}
+	}
+	return urls
 }

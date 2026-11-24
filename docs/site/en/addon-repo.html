@@ -421,6 +421,7 @@ addons:
 <li>Clearing keeps the key: <code>alias: ""</code> loads exactly like a profile without an alias, so nothing else changes. The Remote URL field of the form may stay empty, for a checkout that has no remote.</li>
 <li>A fuzzy-only match is refused with "only matches X approximately; use its alias or exact name". Several matches print the candidates and exit with 2. Esc or Ctrl-C in the form writes nothing and exits with 130.</li>
 <li>When the tool writes the entry, it also adds any of the eight keys the entry lacks, empty. Your comments, unknown keys and the spelling of values such as <code>7.10</code> stay, see <a href="#profiles">The profile file</a>. There is no separate <code>repo path</code> command: moving a checkout is <code>--path</code> here.</li>
+<li>The last field of the form, <code>Folder</code>, holds the checkout's path. Change it to point the profile at a clone you renamed or moved: the new folder must exist and hold a <code>.git</code>. Leaving it as it is never changes the path, even when the old folder is gone. <code>--path DIR</code> does the same without the form, and <code>--editor</code> has no folder key.</li>
 </ul>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>Forgets a profile you no longer want in your list. It removes the profile only, and the files stay on disk. It is also spelled <code>repo remove</code>.</p>
@@ -934,13 +935,13 @@ tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7
 <pre><code><span class="p">$ </span>my-workspace doctor
 repo
   ! prod-7.3: ~/work/prod-7.3 is missing
-    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or forget it: repo rm prod-7.3)
+    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or, if you renamed or moved it: repo edit prod-7.3 --path &lt;new-folder&gt;; or forget it: repo rm prod-7.3)
   ! prod-7.3: the remote contains a password (https://alice:***@example.com/acme/prod.git)
     fix: repo edit prod-7.3 --remote &lt;an ssh URL&gt;, or use a git credential helper</code></pre>
 <figcaption>Only the repo section of the report is shown.</figcaption>
 </figure>
 <ul>
-<li>A profile whose directory is missing. The fix is a <code>repo clone</code> command with the right remote, branch and folder, or <code>repo rm</code> to forget the profile. A profile with no remote or branch, or one that stands for a commit, can only be forgotten.</li>
+<li>A profile whose directory is missing. The fix is a <code>repo clone</code> command with the right remote, branch and folder, <code>repo edit NAME --path &lt;new-folder&gt;</code> if you only renamed or moved the folder, or <code>repo rm</code> to forget the profile. When exactly one unregistered clone in the same folder has the same remote, doctor names that folder in the <code>--path</code> fix, and it reads only its <code>.git/config</code> to find it. A profile with no remote or branch, or one that stands for a commit, cannot be cloned again: it can only be repointed or forgotten.</li>
 <li>A remote that holds a password. The report hides the password. The fix is <code>repo edit</code> with an ssh remote, or a git credential helper.</li>
 <li>A file it cannot use. A <code>repo.yaml</code> that cannot be read is one error, and nothing else is checked. An entry it ignores, or an unreadable jump history, is a warning.</li>
 </ul>

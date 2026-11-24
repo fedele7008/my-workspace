@@ -80,7 +80,7 @@ stdout '^rc=1$'
 ! grep 'install the hook' out2.txt
 grep 'refresh the init snapshot for bash' out2.txt
 grep '! gone: ~/work/gone is missing' out2.txt
-grep 'fix: repo clone git@example\.com:team/gone\.git main --parent ~/work --dir gone \(or forget it: repo rm gone\)' out2.txt
+grep 'fix: repo clone git@example\.com:team/gone\.git main --parent ~/work --dir gone \(or, if you renamed or moved it: repo edit gone --path <new-folder>; or forget it: repo rm gone\)' out2.txt
 ! exists home/work/gone
 cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
 

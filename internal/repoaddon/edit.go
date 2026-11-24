@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -96,21 +97,12 @@ func runEdit(a *App, args []string) int {
 	}
 	var newParent, newDir string
 	if fs.Changed("path") {
-		dir := ExpandHome(o.path, a.Home)
-		dir, err := filepath.Abs(dir)
+		var err error
+		newParent, newDir, err = cloneLocation(o.path, a.Home)
 		if err != nil {
 			a.errRepo("%v\n", err)
 			return 1
 		}
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			a.errRepo("%s is not a directory\n", dir)
-			return 1
-		}
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-			a.errRepo("%s is not a git clone (no .git)\n", dir)
-			return 1
-		}
-		newParent, newDir = CollapseHome(filepath.Dir(dir), a.Home), filepath.Base(dir)
 	}
 
 	return a.applyEdit(target, func(p *Profile) error {
@@ -139,6 +131,49 @@ func runEdit(a *App, args []string) int {
 	}, fs.Changed("remote"))
 }
 
+// cloneLocation is where an existing clone lives as a profile stores it: the
+// parent folder (in ~ form when it is under home) and the folder's own name. raw
+// is expanded (~), made absolute against the current directory and must be an
+// existing directory with a .git entry (a file there, as in a linked worktree,
+// counts: only the entry's presence is checked). The errors are the texts `edit
+// --path` and the form's Folder field print.
+func cloneLocation(raw, home string) (parent, dir string, err error) {
+	abs, err := filepath.Abs(ExpandHome(raw, home))
+	if err != nil {
+		return "", "", err
+	}
+	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+		return "", "", fmt.Errorf("%s is not a directory", abs)
+	}
+	if _, err := os.Lstat(filepath.Join(abs, ".git")); err != nil {
+		return "", "", fmt.Errorf("%s is not a git clone (no .git)", abs)
+	}
+	return CollapseHome(filepath.Dir(abs), home), filepath.Base(abs), nil
+}
+
+// folderRule is the rule of the edit form's Folder field. original is the value the
+// field was prefilled with: leaving it as it is is always accepted, even when that
+// folder is gone (the very case the field exists for), and never changes the
+// profile's parent or dir. Any other value must be an existing git clone
+// (cloneLocation).
+func folderRule(original, home string) func(string) error {
+	return func(in string) error {
+		if err := required("folder")(in); err != nil {
+			return err
+		}
+		in = strings.TrimSpace(in)
+		if in == original {
+			return nil
+		}
+		_, _, err := cloneLocation(in, home)
+		return err
+	}
+}
+
+// runProfileForm is the profile form of `repo edit`; a variable so host tests can
+// answer it without a terminal.
+var runProfileForm = profileForm
+
 // applyEdit changes the stored profile that was target through the node-editing
 // Update, moves its recent-use entry when its path changed, and reports it.
 func (a *App) applyEdit(target Profile, mutate func(*Profile) error, remoteChanged bool) int {
@@ -161,15 +196,17 @@ func (a *App) applyEdit(target Profile, mutate func(*Profile) error, remoteChang
 }
 
 // editInteractive is `repo edit <target>` with no field flags: the form prefilled
-// with the stored values on a terminal, or with useEditor the entry in the user's
-// editor. Only the fields the user changed reach Store.Update; a cancelled form,
-// a rejected entry or a failing editor writes nothing.
+// with the stored values and, as its last field, the checkout's folder, on a
+// terminal; or with useEditor the entry in the user's editor (which has no folder
+// key). Only the fields the user changed reach Store.Update; a cancelled form, a
+// rejected entry or a failing editor writes nothing.
 func (a *App) editInteractive(target Profile, useEditor bool) int {
 	tty, terr := openTTY()
 	if terr == nil {
 		defer tty.Close()
 	}
 	var edited Profile
+	moved := false // the Folder field was changed
 	if useEditor {
 		var changed bool
 		var err error
@@ -187,7 +224,10 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 			return 2
 		}
 		edited = target
-		err := profileForm(tty, "Edit "+matcher.Sanitize(target.Name()), &edited, allFields)
+		original := CollapseHome(target.Path(a.Home), a.Home)
+		folder := original
+		err := runProfileForm(tty, "Edit "+matcher.Sanitize(target.Name()), &edited, allFields,
+			fieldSpec{fieldFolder, "Folder", &folder, folderRule(original, a.Home)})
 		if errors.Is(err, ErrFormCancelled) {
 			a.errSub("edit", "cancelled; nothing written\n")
 			return exitCancelled
@@ -195,6 +235,15 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 		if err != nil {
 			a.errSub("edit", "%v\n", err)
 			return 1
+		}
+		// An untouched Folder never changes parent or dir, even when the old folder
+		// is missing; a changed one repoints the profile.
+		if folder = strings.TrimSpace(folder); folder != original {
+			if edited.Parent, edited.Dir, err = cloneLocation(folder, a.Home); err != nil {
+				a.errSub("edit", "%v\n", err)
+				return 1
+			}
+			moved = true
 		}
 		if edited == target {
 			a.errRepo("no changes\n")
@@ -204,6 +253,9 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 	return a.applyEdit(target, func(p *Profile) error {
 		p.Alias, p.Project, p.Version = edited.Alias, edited.Project, edited.Version
 		p.Remote, p.Ref, p.RefType = edited.Remote, edited.Ref, edited.RefType
+		if moved {
+			p.Parent, p.Dir = edited.Parent, edited.Dir
+		}
 		return nil
 	}, edited.Remote != target.Remote)
 }

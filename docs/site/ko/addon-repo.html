@@ -421,6 +421,7 @@ addons:
 <li>지워도 키는 남아요. <code>alias: ""</code>는 별칭이 없는 프로필과 똑같이 읽히므로 다른 것은 바뀌지 않아요. 리모트가 없는 체크아웃이라면 폼의 Remote URL 칸은 비워 둬도 돼요.</li>
 <li>퍼지 매칭으로만 맞는 이름은 "only matches X approximately; use its alias or exact name"이라며 거부해요. 맞는 것이 여러 개면 후보를 보여 주고 종료 코드 2로 끝나요. 폼에서 Esc나 Ctrl-C를 누르면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</li>
 <li>도구가 항목을 쓸 때는 항목에 빠진 여덟 개 키도 빈 값으로 채워 넣어요. 주석, 모르는 키, <code>7.10</code> 같은 값의 표기는 그대로 남아요. <a href="#profiles">프로필 파일</a>을 보세요. <code>repo path</code>라는 별도 명령은 없어요. 체크아웃을 옮겼다면 여기서 <code>--path</code>를 쓰세요.</li>
+<li>폼의 마지막 칸 <code>Folder</code>는 체크아웃의 경로예요. 이름을 바꾸거나 옮긴 클론을 프로필이 가리키게 하려면 이 칸을 바꾸세요. 새 폴더가 있어야 하고 <code>.git</code>이 들어 있어야 해요. 그대로 두면 예전 폴더가 없어도 경로는 바뀌지 않아요. <code>--path DIR</code>은 폼 없이 같은 일을 하고, <code>--editor</code>에는 폴더 키가 없어요.</li>
 </ul>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>더 이상 목록에 두고 싶지 않은 프로필을 지워요. 프로필만 지우고, 파일은 디스크에 그대로 남아요. <code>repo remove</code>로도 쓸 수 있어요.</p>
@@ -934,13 +935,13 @@ tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7
 <pre><code><span class="p">$ </span>my-workspace doctor
 repo
   ! prod-7.3: ~/work/prod-7.3 is missing
-    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or forget it: repo rm prod-7.3)
+    fix: repo clone https://alice:***@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3 (or, if you renamed or moved it: repo edit prod-7.3 --path &lt;new-folder&gt;; or forget it: repo rm prod-7.3)
   ! prod-7.3: the remote contains a password (https://alice:***@example.com/acme/prod.git)
     fix: repo edit prod-7.3 --remote &lt;an ssh URL&gt;, or use a git credential helper</code></pre>
 <figcaption>보고서 중 repo 부분만 보여 줘요.</figcaption>
 </figure>
 <ul>
-<li>디렉터리가 없는 프로필. 해결 방법은 알맞은 원격, 브랜치, 폴더를 담은 <code>repo clone</code> 명령이거나, 프로필을 잊는 <code>repo rm</code>이에요. 원격이나 브랜치가 없는 프로필, 커밋을 가리키는 프로필은 잊는 수밖에 없어요.</li>
+<li>디렉터리가 없는 프로필. 해결 방법은 알맞은 원격, 브랜치, 폴더를 담은 <code>repo clone</code> 명령이거나, 폴더 이름만 바꾸거나 옮겼다면 <code>repo edit NAME --path &lt;new-folder&gt;</code>이거나, 프로필을 잊는 <code>repo rm</code>이에요. 같은 폴더 안에서 등록되지 않은 클론 하나만 같은 원격을 가지고 있으면, doctor는 <code>--path</code> 해결 방법에 그 폴더를 알려 줘요. 그 클론을 찾으려고 읽는 것은 <code>.git/config</code> 하나뿐이에요. 원격이나 브랜치가 없는 프로필, 커밋을 가리키는 프로필은 다시 클론할 수 없어요. 경로를 다시 가리키게 하거나 잊는 수밖에 없어요.</li>
 <li>비밀번호가 든 원격. 보고서는 비밀번호를 가려서 보여 줘요. 해결 방법은 ssh 원격과 함께 쓰는 <code>repo edit</code>이거나, git 자격 증명 도우미예요.</li>
 <li>쓸 수 없는 파일. 읽을 수 없는 <code>repo.yaml</code>은 오류 하나이고, 다른 것은 더 확인하지 않아요. 무시한 항목이나 읽을 수 없는 이동 기록은 경고예요.</li>
 </ul>

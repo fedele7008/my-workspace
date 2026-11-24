@@ -30,7 +30,7 @@ exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
 stdout '^rc=1$'
 grep '^repo$' out.txt
 grep '! gone: ~/work/gone is missing' out.txt
-grep 'fix: repo clone git@example\.com:team/gone\.git main --parent ~/work --dir gone \(or forget it: repo rm gone\)' out.txt
+grep 'fix: repo clone git@example\.com:team/gone\.git main --parent ~/work --dir gone \(or, if you renamed or moved it: repo edit gone --path <new-folder>; or forget it: repo rm gone\)' out.txt
 ! grep 'p72: ' out.txt
 grep '^example$' out.txt
 grep '✓ no doctor checks \(this add-on has no __doctor\)' out.txt

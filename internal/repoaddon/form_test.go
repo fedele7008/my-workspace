@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -336,5 +337,118 @@ func TestFormTypeAheadDiscard(t *testing.T) {
 	}
 	if p != fullProfile() {
 		t.Errorf("profile changed to %+v", p)
+	}
+}
+
+// TestFolderRule: the Folder field of the edit form accepts its prefilled value as
+// it is (even when that folder is gone) and any other value only when it is an
+// existing git clone.
+func TestFolderRule(t *testing.T) {
+	home := t.TempDir()
+	clone := filepath.Join(home, "work", "new")
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(home, "work", "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rule := folderRule("~/work/gone", home) // the original folder does not exist
+	for _, c := range []struct {
+		name, in, want string // want is a substring of the error; "" accepts
+	}{
+		{"unchanged but missing", "~/work/gone", ""},
+		{"unchanged with spaces around", "  ~/work/gone  ", ""},
+		{"empty", "", "folder is required"},
+		{"blank", "   ", "folder is required"},
+		{"control character", "~/work/a\x1bb", "control characters"},
+		{"an existing clone", "~/work/new", ""},
+		{"an existing clone by absolute path", clone, ""},
+		{"a missing path", "~/work/nothere", filepath.Join(home, "work", "nothere") + " is not a directory"},
+		{"a directory without .git", "~/work/plain", plain + " is not a git clone (no .git)"},
+	} {
+		err := rule(c.in)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: err = %v, want one containing %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestCloneLocation(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "work", "new", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "elsewhere", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A linked worktree's .git is a file: it still counts as a clone.
+	if err := os.MkdirAll(filepath.Join(home, "work", "wt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "work", "wt", ".git"), []byte("gitdir: /x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct{ in, parent, dir string }{
+		{"~/work/new", "~/work", "new"},
+		{filepath.Join(home, "work", "new"), "~/work", "new"},
+		{"~/work/wt", "~/work", "wt"},
+		{filepath.Join(outside, "elsewhere"), outside, "elsewhere"},
+	} {
+		parent, dir, err := cloneLocation(c.in, home)
+		if err != nil || parent != c.parent || dir != c.dir {
+			t.Errorf("cloneLocation(%q) = %q, %q, %v; want %q, %q", c.in, parent, dir, err, c.parent, c.dir)
+		}
+	}
+
+	// A relative input is resolved against the current directory.
+	t.Chdir(filepath.Join(home, "work"))
+	if parent, dir, err := cloneLocation("new", home); err != nil || parent != "~/work" || dir != "new" {
+		t.Errorf("relative: %q, %q, %v", parent, dir, err)
+	}
+	if _, _, err := cloneLocation("missing", home); err == nil || !strings.HasSuffix(err.Error(), "is not a directory") {
+		t.Errorf("missing relative: %v", err)
+	}
+}
+
+// TestProfileFormExtraField: the edit form is the profile's six inputs plus the
+// Folder field, last (line mode, so the prompts are plain text and the answers
+// come from a pty). An empty answer keeps the prefilled folder; a typed one
+// replaces it; allFields itself is still the six profile keys.
+func TestProfileFormExtraField(t *testing.T) {
+	if len(allFields) != 6 {
+		t.Fatalf("allFields has %d keys, want the 6 profile keys: %v", len(allFields), allFields)
+	}
+	for _, c := range []struct {
+		name, answers, want string
+	}{
+		{"keeps the prefilled folder", "\n\n\n\n\n\n\n", "~/work/old"},
+		{"takes a typed folder", "\n\n\n\n\n\n~/work/new\n", "~/work/new"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			master := fakeTTY(t)
+			if _, err := master.WriteString(c.answers); err != nil {
+				t.Fatal(err)
+			}
+			tty, _ := openTTY()
+			p := fullProfile()
+			folder := "~/work/old"
+			err := profileForm(tty, "Edit p72", &p, allFields,
+				fieldSpec{fieldFolder, "Folder", &folder, func(string) error { return nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if folder != c.want {
+				t.Errorf("folder = %q, want %q", folder, c.want)
+			}
+			if p != fullProfile() {
+				t.Errorf("profile changed to %+v", p)
+			}
+		})
 	}
 }

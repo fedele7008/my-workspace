@@ -162,6 +162,34 @@ func TestRepoEditForm(t *testing.T) {
 	}
 }
 
+// TestRepoEditFormFolder (Q414-EDITPATH): the last field of the edit form is the
+// checkout's folder. The old folder is a stand-in; work/prod-new is the clone it
+// was renamed to. Ctrl-N six times reaches Folder, Ctrl-E and Ctrl-U clear the
+// prefilled ~/work/prod-7.2, the new path is typed and one Enter saves: parent and
+// dir follow, every other value and comment stays.
+func TestRepoEditFormFolder(t *testing.T) {
+	for _, sh := range []Shell{Bash} {
+		t.Run(string(sh), func(t *testing.T) {
+			RequireContainer(t)
+			h := NewHome(t)
+			seedEditHome(h)
+			h.WriteFile("work/prod-new/.git/HEAD", "ref: refs/heads/release/7.2\n")
+			s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{"TERM=xterm-256color"}})
+
+			r := s.RunKeys("repo edit p72",
+				Key{"Folder", "\x0e\x0e\x0e\x0e\x0e\x0e\x05\x15~/work/prod-new\r"})
+			if r.RC != 0 {
+				t.Fatalf("repo edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			wantYAML(t, h, "dir: prod-new", "parent: ~/work", "alias: p72", "notes: keep me",
+				"# production, kept by hand", "project: prod", "ref: release/7.2")
+			if y := readFile(t, h.Path(".config/my-workspace/repo.yaml")); strings.Contains(y, "prod-7.2") {
+				t.Errorf("the old folder is still in repo.yaml:\n%s", y)
+			}
+		})
+	}
+}
+
 // TestRepoEditFormKeys (D-13): Ctrl-N three times reaches Remote URL, Ctrl-A puts
 // the cursor at the start of its text, and Ctrl-K moves up to Version instead of
 // deleting the text (a kill-line there would empty the remote). One Enter then

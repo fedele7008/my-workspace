@@ -1,0 +1,69 @@
+# Q414-EDITPATH through the shipped binary: a checkout folder was renamed by hand.
+# `my-workspace doctor` finds the one unregistered clone next to the profile that
+# has the same remote (it only reads its .git/config, no git runs) and names the
+# exact `repo edit --path` fix; running that fix repoints the profile and keeps
+# every comment and unknown key of the hand-written repo.yaml.
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+# The renamed clone: a hand-written .git/config, no real repository.
+mkdir home/work/prod-renamed/.git
+cp cfg/gitconfig home/work/prod-renamed/.git/config
+# Another clone with a different remote must not be offered.
+mkdir home/work/other/.git
+cp cfg/gitconfig-other home/work/other/.git/config
+
+# The old folder is gone: doctor warns and names the renamed clone.
+! exists home/work/prod-7.2
+exec sh -c 'my-workspace doctor > out.txt 2>&1; true'
+grep '! p72: ~/work/prod-7.2 is missing' out.txt
+grep 'fix: repo edit p72 --path ~/work/prod-renamed \(it looks renamed: ~/work/prod-renamed is a clone of the same remote; or forget it: repo rm p72\)' out.txt
+! grep 'work/other' out.txt
+# Doctor only looked.
+cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
+! exists home/work/prod-7.2
+
+# The printed fix repoints the profile; comments and unknown keys stay.
+exec my-workspace run repo repo -- edit p72 --path ~/work/prod-renamed
+stderr 'updated p72'
+grep 'dir: prod-renamed' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work$' xdg/config/my-workspace/repo.yaml
+! grep 'prod-7\.2' xdg/config/my-workspace/repo.yaml
+grep '^# head comment$' xdg/config/my-workspace/repo.yaml
+grep 'p72 # line comment' xdg/config/my-workspace/repo.yaml
+grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+
+# Nothing is missing any more.
+exec sh -c 'my-workspace doctor > out2.txt 2>&1; true'
+! grep 'is missing' out2.txt
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/repo.yaml --
+# head comment
+schema: 1
+profiles:
+  - alias: p72 # line comment
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: 7.10
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+    notes: keep me
+-- cfg/gitconfig --
+[core]
+	repositoryformatversion = 0
+[remote "origin"]
+	url = git@example.com:team/prod
+	fetch = +refs/heads/*:refs/remotes/origin/*
+-- cfg/gitconfig-other --
+[remote "origin"]
+	url = git@example.com:team/other.git
