@@ -591,7 +591,7 @@ repo
 </figure>
 <p>내가 만든 작업 브랜치에 있거나 detached HEAD인 체크아웃은 드리프트가 아니에요. 점검은 위 보고서의 마지막 줄처럼 <code>✓</code>가 붙은 중립적인 한 줄로만 보여 주고, 문제로 세지 않아요. 드리프트는 경고일 뿐이라서 점검이 종료 코드 1로 끝나고, 프로필은 절대 고치지 않아요. <code>fix:</code> 줄은 직접 실행하라고 알려 주는 거예요.</p>
 <p>평소의 점검은 내 디스크만 봐요. <code>my-workspace doctor --online</code>은 프로필마다 리모트에 <code>git ls-remote</code>로 브랜치나 태그가 아직 있는지, 종류가 무엇인지도 물어봐요. 리모트와 브랜치나 태그가 있는 프로필은 모두 물어보고, 폴더가 없어도 물어봐요. 시간이 더 걸려서, 리모트가 느리면 1분 가까이 걸릴 수 있어요. 비밀번호는 절대 묻지 않아요. 닿을 수 없는 리모트는, 비밀번호가 필요한 경우를 포함해, 경고로 알려 줘요.</p>
-<p>문제가 없으면 이 절에 <code>2 profiles, all directories present</code>라고 나와요. 해결 방법 줄은 기본 명령 이름 <code>repo</code>를 써요. 코어는 내가 고른 이름을 모르기 때문이에요.</p>
+<p>문제가 없으면 이 절에 <code>2 profiles, all directories present</code>라고 나와요. 해결 방법 줄은 내가 고른 명령 이름을 써요. 그래서 기본 이름을 그대로 둘 때만 <code>repo</code>가 나와요.</p>
 <p class="deep-note">여기부터는 자세한 참고 내용이에요. 평소에 쓸 때는 몰라도 괜찮아요.</p>
 <h2 id="command-details"><a class="anchor" href="#command-details">체크아웃 추가 자세히 보기</a></h2>
 <p>예상과 다르게 동작할 때 참고할 수 있도록 <code>repo clone</code>과 <code>repo add</code>의 정확한 규칙을 모았어요. 아래는 <code>repo -h</code>가 출력하는 개요이고, <code>repo clone -h</code> 같은 각 명령의 도움말에는 옵션과 예시가 더 나와요.</p>

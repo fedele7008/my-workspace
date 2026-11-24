@@ -591,7 +591,7 @@ repo
 </figure>
 <p>A checkout that sits on a branch of your own, or on a detached HEAD, is not drift. Doctor shows one neutral line with a <code>✓</code>, like the last line above, and never counts it as a problem. Drift is only a warning, so it makes doctor exit 1, and doctor never edits your profiles: the <code>fix:</code> line is for you to run.</p>
 <p>Plain doctor looks only at your disk. <code>my-workspace doctor --online</code> also asks each profile's remote, with <code>git ls-remote</code>, whether the branch or tag still exists and what type it is. It asks every profile that has a remote and a branch or tag, even when its folder is missing. It takes longer, up to about a minute when remotes are slow. It never prompts for a password: a remote it cannot reach, for example because it needs one, is a warning.</p>
-<p>When all is well, the section says <code>2 profiles, all directories present</code>. The fix lines use the default command name <code>repo</code>, because the core does not know the names you chose.</p>
+<p>When all is well, the section says <code>2 profiles, all directories present</code>. The fix lines use the command names you chose, so they show <code>repo</code> only when you kept the default name.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="command-details"><a class="anchor" href="#command-details">Adding checkouts in detail</a></h2>
 <p>These are the exact rules behind <code>repo clone</code> and <code>repo add</code>, for when something surprises you. <code>repo -h</code> prints the overview below, and <code>repo clone -h</code> and the other commands add their flags and examples:</p>
