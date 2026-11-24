@@ -287,8 +287,18 @@ func parentIsAbsolute(parent, home string) bool {
 	return filepath.IsAbs(ExpandHome(parent, home))
 }
 
-// validate checks one profile's own fields.
+// validateProfile checks one profile's own fields, as a new profile: its alias
+// must pass ValidateAlias.
 func validateProfile(p Profile, home string) error {
+	return validateProfileChange(p, "", home)
+}
+
+// validateProfileChange checks the profile p that replaces one whose alias was
+// origAlias. The reserved-word rule applies only to an alias being set or changed:
+// a stored alias that a later release reserved stays editable, so the entry can
+// still be edited, moved or repointed (WR-01). Its charset and length are still
+// checked.
+func validateProfileChange(p Profile, origAlias, home string) error {
 	if p.Parent == "" {
 		return errors.New("parent directory is empty")
 	}
@@ -311,7 +321,11 @@ func validateProfile(p Profile, home string) error {
 		return errors.New("project is required")
 	}
 	if p.Alias != "" {
-		if err := ValidateAlias(p.Alias); err != nil {
+		check := ValidateAlias
+		if p.Alias == origAlias {
+			check = validateAliasShape
+		}
+		if err := check(p.Alias); err != nil {
 			return err
 		}
 	}
@@ -561,6 +575,8 @@ type SkippedProfile struct {
 }
 
 // AliasLoss says which alias an AliasDropped profile gave up and who holds it.
+// UsedBy is empty when the alias was dropped because it is a reserved subcommand
+// name, not because another entry has it.
 type AliasLoss struct{ Alias, UsedBy string }
 
 // MergeResult classifies the bundle's profiles. A profile is in exactly one of
@@ -582,7 +598,8 @@ type MergeResult struct {
 // registered entry is never changed. One whose path is new is Added, or, when its
 // alias is taken by another entry (registered or added earlier in this call),
 // added without the alias and listed in AliasDropped: losing a nickname is better
-// than losing a registration. Nothing to append means no write and no Backup;
+// than losing a registration. The same goes for a reserved alias (a subcommand
+// name), which an older repo.yaml may hold. Nothing to append means no write and no Backup;
 // otherwise Backup runs before the write, and with DryRun neither happens: a dry
 // run reads the file without locking it, so not even a lock file appears.
 func (s *Store) Merge(ps []Profile, o MergeOptions) (MergeResult, error) {
@@ -606,7 +623,13 @@ func (s *Store) Merge(ps []Profile, o MergeOptions) (MergeResult, error) {
 		}
 		var fresh []Profile
 		for _, p := range ps {
-			if err := validateProfile(p, s.Home); err != nil {
+			// A reserved alias costs the nickname, not the registration (WR-01).
+			reserved := isReservedAlias(p.Alias)
+			check := p
+			if reserved {
+				check.Alias = ""
+			}
+			if err := validateProfile(check, s.Home); err != nil {
 				res.Skipped = append(res.Skipped, SkippedProfile{Profile: p, Reason: matcher.Sanitize(err.Error())})
 				continue
 			}
@@ -620,7 +643,11 @@ func (s *Store) Merge(ps []Profile, o MergeOptions) (MergeResult, error) {
 				continue
 			}
 			add := p
-			if holder, taken := aliases[p.Alias]; p.Alias != "" && taken {
+			if reserved {
+				add.Alias = ""
+				res.AliasDropped = append(res.AliasDropped, add)
+				res.AliasLost = append(res.AliasLost, AliasLoss{Alias: p.Alias})
+			} else if holder, taken := aliases[p.Alias]; p.Alias != "" && taken {
 				add.Alias = ""
 				res.AliasDropped = append(res.AliasDropped, add)
 				res.AliasLost = append(res.AliasLost, AliasLoss{Alias: p.Alias, UsedBy: holder.Dir})
@@ -712,7 +739,7 @@ func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (P
 		if err := mutate(&p); err != nil {
 			return false, err
 		}
-		if err := validateProfile(p, s.Home); err != nil {
+		if err := validateProfileChange(p, orig.Alias, s.Home); err != nil {
 			return false, err
 		}
 		if err := s.checkUnique(p, es, i); err != nil {
@@ -791,7 +818,7 @@ func (s *Store) UpdateEach(fn func(Profile) (Profile, error), dryRun bool) ([]Ea
 				continue
 			}
 			if err == nil {
-				if err = validateProfile(p, s.Home); err == nil {
+				if err = validateProfileChange(p, e.p.Alias, s.Home); err == nil {
 					err = s.checkUnique(p, work, i)
 				}
 			}

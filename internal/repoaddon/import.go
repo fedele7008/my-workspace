@@ -128,7 +128,11 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	}
 	for i, p := range merged.AliasDropped {
 		lost := merged.AliasLost[i]
-		put(p, protocol.Change{Action: "add", Note: "alias " + lost.Alias + " is used by " + lost.UsedBy + "; added without an alias"})
+		note := "alias " + lost.Alias + " is used by " + lost.UsedBy + "; added without an alias"
+		if lost.UsedBy == "" {
+			note = "alias " + lost.Alias + " is a repo subcommand name; added without an alias"
+		}
+		put(p, protocol.Change{Action: "add", Note: note})
 	}
 	for _, p := range merged.Same {
 		put(p, protocol.Change{Action: "same"})

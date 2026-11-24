@@ -47,13 +47,29 @@ var aliasRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]{0,63}$`)
 // charset keeps an alias a single shell word that can never look like a flag, a
 // path or a hidden directory.
 func ValidateAlias(a string) error {
-	if !aliasRE.MatchString(a) {
-		return fmt.Errorf("invalid alias %q: use 1-64 characters from letters, digits, '.', '_', '+' and '-', starting with a letter, digit or '_'", a)
+	if err := validateAliasShape(a); err != nil {
+		return err
 	}
 	if slices.Contains(ReservedAliases, a) {
 		return fmt.Errorf("alias %q is reserved: it is a repo subcommand (%s)", a, strings.Join(ReservedAliases, ", "))
 	}
 	return nil
+}
+
+// validateAliasShape is ValidateAlias without the reserved-word rule: the
+// charset and length only.
+func validateAliasShape(a string) error {
+	if !aliasRE.MatchString(a) {
+		return fmt.Errorf("invalid alias %q: use 1-64 characters from letters, digits, '.', '_', '+' and '-', starting with a letter, digit or '_'", a)
+	}
+	return nil
+}
+
+// isReservedAlias reports whether a is well-formed and fails ValidateAlias only
+// because it is a subcommand name. A repo.yaml written before a word was added to
+// ReservedAliases can hold such an alias (WR-01).
+func isReservedAlias(a string) bool {
+	return a != "" && validateAliasShape(a) == nil && slices.Contains(ReservedAliases, a)
 }
 
 // ValidateDir checks a directory name: one path component.
