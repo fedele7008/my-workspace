@@ -91,12 +91,21 @@ install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></
 <p>my-workspace는 설정을 <code>config.yaml</code> 파일 하나에서 읽어요. 다음 명령으로 주석이 달린 시작용 파일을 만들 수 있어요.</p>
 <pre><code>my-workspace config init</code></pre>
 <p>새 파일의 경로를 출력하고, 이미 있는 파일은 절대 덮어쓰지 않아요. 파일은 설정 디렉터리에 생겨요. <code>MW_CONFIG_DIR</code> 또는 <code>XDG_CONFIG_HOME</code>으로 다른 곳을 정하지 않았다면 <code>~/.config/my-workspace</code>예요.</p>
-<p>애드온은 처음에 모두 꺼져 있어서, 직접 켜지 않은 것은 실행되지 않아요. repo 애드온이 켜지도록 파일을 고치세요.</p>
+<p>애드온은 처음에 모두 꺼져 있어서, 직접 켜지 않은 것은 실행되지 않아요. 명령 하나로 repo 애드온을 켤 수 있어요. 애드온이 추가하는 함수를 보여 주고, 터미널에서 y/N을 물어본 뒤(터미널이 없으면 <code>--yes</code>를 붙이세요), 내 주석과 파일의 순서는 그대로 두고 <code>config.yaml</code>에 <code>enabled: true</code>를 써 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes
+my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+  repo  manage repo profiles or jump to one  (command repo)
+  rj  jump to a repo profile  (command jump)
+<span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
+<figcaption>Without --yes, a terminal asks for a y/N after the list.</figcaption>
+</figure>
+<p>다른 함수 이름을 바로 고르려면 <code>--name jump=go2</code>를 붙이세요. 파일을 직접 고쳐도 결과는 같아요.</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
     enabled: true</code></pre>
-<p>그러면 repo 애드온이 <code>repo</code>와 <code>rj</code> 함수 두 개를 정의해요. 이 두 함수와 진입 함수 <code>mw</code>의 이름은 같은 파일에서 바꿀 수 있어요. <a href="configuration.html">설정</a>을 보세요.</p>
+<p>그러면 repo 애드온이 <code>repo</code>와 <code>rj</code> 함수 두 개를 정의해요. 이 두 함수와 진입 함수 <code>mw</code>의 이름은 같은 파일에서, 또는 <code>mw addons rename</code>으로 바꿀 수 있어요. <a href="configuration.html">설정</a>과 <a href="addon-repo.html#renaming-the-functions">함수 이름 바꾸기</a>를 보세요.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">rc 파일에 한 줄 추가하기</a></h2>
 <p>my-workspace와 셸을 이어 주는 줄이에요. 가장 쉬운 방법은 my-workspace가 직접 넣게 하는 거예요. 쓰는 셸에 맞는 명령을 실행하세요. 바뀌는 내용을 먼저 보여 주고, 파일에 쓰기 전에 물어봐요.</p>
 <figure class="term" data-ui>
@@ -163,8 +172,14 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <p>셸에 생긴 문제가 my-workspace 때문인 것 같다면, my-workspace를 끈 셸을 열어 보세요. <code>MW_DISABLE</code>을 비어 있지 않고 <code>0</code>도 아닌 값으로 설정하면 돼요. 그러면 <code>init</code>이 아무것도 읽지 않고 출력하지도 않아서 함수가 하나도 정의되지 않아요.</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>
 <h2 id="tab-completion"><a class="anchor" href="#tab-completion">탭 완성</a></h2>
-<p>코어는 자기 명령(<code>addons</code>, <code>config</code>, <code>init</code>, <code>version</code>)의 탭 완성 스크립트를 출력할 수 있어요. 다만 <code>rj</code> 같은 함수의 이름이나 인자는 완성해 주지 않아요.</p>
-<pre><code>my-workspace completion bash</code></pre>
+<p>탭 완성을 위해 따로 설정할 것은 없어요. rc 파일에 넣은 한 줄이 bash, zsh, fish에서 탭 완성을 등록해 줘요. 진입 함수 <code>mw</code>와 켜진 모든 애드온의 함수가, 내가 정한 이름 그대로 완성돼요. 따로 실행할 완성 명령은 없어요. <code>mw ad</code>를 입력하고 Tab을 누르면 <code>mw addons</code>가 되고, <code>rj p72/</code>를 입력하고 Tab을 누르면 그 체크아웃의 폴더가 보여요.</p>
+<ul>
+<li>bash 4.4 이상에서는 추가 패키지가 필요 없어요. bash-completion 패키지는 필요하지 않아요.</li>
+<li>zsh는 어떤 완성이든 그렇듯 <code>compinit</code>이 필요해요. <code>.zshrc</code> 어디에나, my-workspace 줄보다 앞이든 뒤든 넣으면 어느 쪽이든 완성이 등록돼요. init 줄이 <code>compinit</code>을 대신 실행하지는 않아요. 없으면 zsh는 my-workspace의 후보를 보여 주지 않고 오류도 출력하지 않아요.</li>
+<li>zsh와 fish는 각 후보 옆에 짧은 설명을 보여 줘요. 예를 들어 프로필의 프로젝트, 버전, 경로예요. bash는 이름만 보여 줘요.</li>
+<li>fish는 더 필요한 것이 없어요.</li>
+</ul>
+<p>Tab을 누를 때마다 my-workspace에 후보를 물어봐요. 그래서 새 프로필은 바로 완성되고, 꺼 둔 애드온은 바로 후보를 내지 않아요. 함수 자체는 셸이 시작될 때 만들어지니, 애드온을 켜거나 함수 이름을 새로 정한 뒤에는 새 셸을 여세요. 반 초 안에 답하지 못하는 애드온이나 완성을 지원하지 않는 애드온은 아무것도 보여 주지 않고, 셸은 완성이 없는 것처럼 그냥 이어져요. repo 애드온의 명령은 <a href="addon-repo.html#tab-completion-for-repos">repo 탭 완성</a>에 정리했어요.</p>
 <h2 id="rebuilding-or-moving-the-core"><a class="anchor" href="#rebuilding-or-moving-the-core">코어를 다시 빌드하거나 옮길 때</a></h2>
 <p>함수는 심볼릭 링크를 끝까지 따라간 코어의 전체 경로로 코어를 불러요. 코어를 옮기기 전에 시작한 셸은 계속 예전 경로를 부르기 때문에, 옮긴 뒤에는 새 셸을 여세요.</p>
 <p>그냥 빌드하면 버전이 <code>dev</code>로 나와요. 릴리스 빌드에서는 <code>-ldflags "-X main.version=..."</code>로 버전을 넣을 수 있어요.</p>
@@ -177,7 +192,7 @@ my-workspace import alice.mwbundle</code></pre>
 <p>번들에는 <code>config.yaml</code>과, 내보낼 수 있는 모든 켜진 <a href="glossary.html#add-on">애드온(add-on)</a>의 저장 데이터가 들어가요. repo 애드온이라면 <a href="glossary.html#profile">프로필(profile)</a> 목록이 그 데이터예요.</p>
 <ul>
 <li>들어가는 것: <code>config.yaml</code>, 원격과 브랜치가 적힌 프로필, 훅을 설치한 셸의 이름이에요.</li>
-<li>들어가지 않는 것: 체크아웃 안의 파일이에요. 가져올 때 원격에서 다시 클론해요.</li>
+<li>들어가지 않는 것: 체크아웃 안의 파일이에요. 가져올 때 원격에서 다시 클론해요. 원격이 없는 저장소라면 <code>--with-trees</code>를 붙여 폴더 자체를 담을 수 있어요. <a href="addon-repo.html#moving-working-trees">작업 트리 옮기기</a>를 보세요.</li>
 <li>rc 파일, ssh 키, git 자격 증명도 들어가지 않아요. <code>--with-binaries</code>를 쓰지 않으면 프로그램도 들어가지 않아요.</li>
 </ul>
 <p>그래서 새 컴퓨터에는 먼저 평소처럼 my-workspace를 설치하세요. 가져오기는 설정을 옮기는 것이지 프로그램을 옮기는 게 아니에요.</p>
@@ -196,6 +211,19 @@ Repeat password:
 <p>비밀번호를 두 번 입력하면 파일의 전체 경로가 나와요. 스크립트가 그대로 쓸 수 있어요. 흐릿한 줄은 보고서예요. 애드온과 파일이 몇 개인지 세고, 번들 안의 비밀 정보를 나열해요.</p>
 <p>여기서는 <code>prod</code> 프로필의 원격 주소에 비밀번호가 들어 있어요. 보고서는 비밀 정보의 종류와 위치만 알려 주고 값은 절대 출력하지 않아요. 비밀 정보가 없으면 <code>export: bundle contains no secrets</code>라고 나와요.</p>
 <p>이미 있는 파일은 <code>--force</code>를 붙이기 전에는 덮어쓰지 않아요. 꺼져 있거나 내보낼 수 없는 애드온은 보고서에 이름이 나오고 번들에서는 빠져요. 원격 주소에 넣은 비밀번호는 ssh 원격이나 git 자격 증명 도우미로 바꾸는 편이 좋아요.</p>
+<p>한 번도 푸시하지 않은 저장소는 클론할 원격이 없고, 그 커밋이 다른 곳에는 없을 수도 있어요. <code>--with-trees</code>를 붙이면 폴더가 번들 안에 바이트 하나하나 그대로, <code>.git</code>과 추적하지 않는 파일, 무시하는 파일까지 함께 옮겨져요.</p>
+<pre><code>my-workspace export alice.mwbundle --with-trees</code></pre>
+<p>터미널에서는 내보내기가 먼저 저장소가 모두 선택된 체크 목록을 크기와 함께 보여 주고, 선택한 것의 합계가 따라 바뀌어요. 뺄 저장소의 선택을 풀고 Enter를 누르세요.</p>
+<figure class="term" data-ui>
+<pre><code>┃ pack these repos (untick to leave out)
+┃ total: 27.0 kB of 53.9 kB
+┃   [•] notes  ~/work/notes  27.0 kB
+┃ > [ ] p72  ~/work/prod-7.2  26.9 kB
+
+x toggle • ↑ up • ↓ down • / filter • enter submit • ctrl+a select none</code></pre>
+<figcaption>The checklist of a bare --with-trees, after p72 was unticked. The total follows what is ticked.</figcaption>
+</figure>
+<p>체크 목록을 건너뛰려면 저장소를 직접 지정하세요. <code>--with-trees=p72,notes</code>처럼 <code>=</code>를 써야 해요. 터미널이 없으면 <code>--with-trees</code>만 써도 모든 저장소를 담아요. 크기 제한은 없어요. 내보내기는 진행 상황을 보여 주고, Ctrl-C를 누르면 쓴 것을 모두 지워요. 자세한 내용은 <a href="addon-repo.html#moving-working-trees">작업 트리 옮기기</a>에 있어요.</p>
 <h3 id="the-bundle-password"><a class="anchor" href="#the-bundle-password">번들 비밀번호</a></h3>
 <p>내보내기는 터미널에서 비밀번호를 두 번 물어요. 비밀번호는 12자 이상이어야 해요. 가져오기와 살펴보기는 한 번만 물어요. 입력하는 글자는 화면에 보이지 않아요.</p>
 <p>스크립트에서는 대신 <code>MW_BUNDLE_PASSWORD</code>를 설정하세요. 프로그램은 이 값을 한 번 읽고 자기 환경에서 지워요. 그래서 프로그램이 실행하는 다른 프로세스는 값을 볼 수 없어요. 내보내기는 이 값에도 12자 최소 길이를 적용해요. 아래는 bash에서 쓰는 예예요.</p>
@@ -207,6 +235,7 @@ my-workspace export alice.mwbundle</code></pre>
 <h3 id="how-safe-is-a-bundle"><a class="anchor" href="#how-safe-is-a-bundle">번들은 얼마나 안전한가요</a></h3>
 <p>번들은 항상 암호화되고, 비밀 정보는 그 암호화 안에만 들어 있어요. 비밀번호 없이는 읽을 수 없어요. 하지만 안전한 정도는 비밀번호만큼이에요. 파일을 손에 넣은 사람은 오프라인에서 계속 비밀번호를 대입해 볼 수 있어요.</p>
 <p>비밀번호는 scrypt라는 느린 방식으로 처리되어서 한 번 시도할 때마다 시간이 들어요. 그래도 짧거나 흔한 비밀번호는 뚫릴 수 있어요. 긴 문장을 쓰고, 옮기고 나면 번들을 지우세요.</p>
+<p><code>--with-trees</code>를 쓰면 번들에 그 폴더의 모든 파일이 들어가서, <code>.env</code> 파일, 키, 자격 증명도 들어갈 수 있어요. 내보내기는 비밀처럼 보이는 파일을 보고서에 적어 주고, <code>inspect</code>도 같은 목록을 종류와 위치로 보여 줘요. 값은 절대 보여 주지 않아요. 아무것도 지우지 않아요. 비밀은 번들 안에서 암호화된 채 옮겨지니, 그 비밀을 지키듯 비밀번호를 지키세요.</p>
 <p>암호화되지 않은 사본도 있으니 어디에 있는지 알아 두세요.</p>
 <ul>
 <li><code>inspect --show-secrets</code>는 자격 증명을 화면에 출력해요. <code>inspect --extract</code>는 자격 증명을 일반 텍스트 파일로 써요.</li>
@@ -259,7 +288,7 @@ Bundle password:
 </figure>
 <p>실제 가져오기는 다음 순서로 진행돼요. 먼저 <code>config.yaml</code>을 쓰거나, 이미 있으면 합쳐요. 켜진 애드온마다 자기 몫의 데이터를 넘기고, repo 애드온은 프로필을 등록해요.</p>
 <p>그다음 폴더가 없는 저장소를 프로필에 적힌 원격과 브랜치로 클론해요. 마지막으로, 번들에 기록된 셸에 훅을 다시 넣을지 물어요.</p>
-<p>터미널에서는 <code>Clone these repositories?</code>라는 목록에서 클론할 저장소를 골라요. 이어서 <code>Install the shell hook in these files? [y/N]</code>에 답해요. 이미 있는 폴더에는 절대 쓰지 않아요.</p>
+<p>터미널에서는 <code>Clone these repositories?</code>라는 목록에서 클론할 저장소를 골라요. 이어서 <code>Install the shell hook in these files? [y/N]</code>에 답해요. 클론은 이미 있는 폴더에 절대 쓰지 않아요. 번들에 담긴 작업 트리는 내가 그러자고 할 때만 쓸 수 있어요. <a href="#when-something-is-already-there">이미 있는 것이 있을 때</a>를 보세요.</p>
 <p><code>~</code>로 쓴 경로는 새 홈 디렉터리를 따라가요. 경로가 옮겨지면 <code>path moved from the old home into yours</code>라고 알려 줘요. 홈 밖의 경로라면 <code>points outside your home</code>이라고 나오니, 그 폴더가 여기 있는지 확인하세요.</p>
 <p>다음 플래그로 가져오기의 동작을 바꿀 수 있어요.</p>
 <div class="table-wrap">
@@ -313,6 +342,25 @@ Bundle password:
 <p>각 숫자의 뜻은 이래요. added는 여기에 새로 생긴 것, unchanged는 이미 똑같던 것, kept는 서로 달라서 내 쪽을 남긴 것이에요.</p>
 <p>이미 있는 파일을 바꾸기 전에 가져오기는 원래 파일을 백업 폴더에 복사해요. 그리고 <code>import: backups in ~/.local/state/my-workspace/backups/20261122T093000Z</code>처럼 알려 줘요. 폴더 안에는 <code>core/config.yaml</code>, <code>repo/repo.yaml</code>, 셸별로 나뉜 rc 파일이 들어 있어요.</p>
 <p>백업 폴더는 자동으로 지워지지 않아요. 더 필요 없으면 직접 지우세요.</p>
+<p><code>--with-trees</code>로 담은 작업 트리는 그 프로필의 폴더에 되돌려 놓아요. 그 폴더가 이미 있으면 터미널에서는 가져오기가 저장소마다 한 번씩 물어봐요.</p>
+<ul>
+<li><code>s</code>나 그냥 Enter는 건너뛰고 폴더를 그대로 둬요.</li>
+<li><code>n</code>은 트리를 <code>&lt;folder&gt;.imported</code> 이름으로 옆에 되돌려 놓아요. 그 이름이 이미 있으면 <code>.imported.2</code>부터 <code>.imported.9</code>까지 써요.</li>
+<li><code>o</code>는 덮어써요. 새 사본을 먼저 풀어서 확인한 뒤에 예전 폴더를 이번 가져오기의 백업 폴더로 옮겨요. 지우지는 않아요.</li>
+</ul>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
+Bundle password:
+<span class="e">import: config.yaml: 0 added, 2 unchanged, 0 kept</span>
+<span class="e">import: repo: 0 added, 2 unchanged, 0 kept</span>
+tree notes: ~/work/notes already exists. [s]kip, restore [n]ext to it as notes.imported, or [o]verwrite (the old folder moves to the backup)? [s] n
+tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7.2.imported, or [o]verwrite (the old folder moves to the backup)? [s] o
+<span class="e">import: tree notes: restored next to it as ~/work/notes.imported</span>
+<span class="e">import: tree p72: restored; the old folder is in ~/.local/state/my-workspace/backups/20261124T013607Z/trees/p72</span>
+<span class="e">import: backups in ~/.local/state/my-workspace/backups/20261124T013607Z</span></code></pre>
+<figcaption>Both folders were already there. The answers are n for notes and o for p72.</figcaption>
+</figure>
+<p><code>o</code>만 덮어쓰고, 알 수 없는 답은 다시 물어봐요. 터미널이 없을 때, <code>--yes</code>를 쓸 때, <code>--dry-run</code>일 때는 가져오기가 묻지 않아요. 그 폴더는 건너뛰고 <code>folder exists — tree not restored</code>라고 알려 줘요.</p>
 <h3 id="running-import-again"><a class="anchor" href="#running-import-again">가져오기를 다시 실행하기</a></h3>
 <p>가져오기는 다시 실행해도 안전해요. 앞서 가져온 것은 두 번 건드리지 않아요. 아직 없는 저장소는 다시 물어봐요. 건너뛰었거나 클론이 실패했을 때가 그래요.</p>
 <figure class="term" data-ui>
@@ -325,7 +373,7 @@ Bundle password:
 </figure>
 <p>할 일이 남지 않으면 <code>import: nothing to change</code>로 끝나요. 애드온 데이터를 나중을 위해 남겨 뒀다면 기다리는 일이 있으니 이 줄은 나오지 않아요.</p>
 <h3 id="without-a-terminal"><a class="anchor" href="#without-a-terminal">터미널이 없을 때</a></h3>
-<p>터미널이 없는 <code>ssh</code>나 스크립트에서도 가져오기는 동작해요. 이때는 프로필과 설정만 가져와요. 질문에 답할 사람이 없으니 클론은 하지 않고 rc 파일도 건드리지 않아요.</p>
+<p>터미널이 없는 <code>ssh</code>나 스크립트에서도 가져오기는 동작해요. 이때는 프로필과 설정만 가져와요. 질문에 답할 사람이 없으니 클론은 하지 않고 rc 파일도 건드리지 않아요. 폴더가 아직 없는 작업 트리는 답이 필요 없으니 그대로 되돌려 놓아요. 이미 있는 폴더는 건너뛰어요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
 <span class="e">import: config.yaml written from the bundle</span>
@@ -349,6 +397,7 @@ Bundle password:
 <figcaption>애드온이 준비될 때까지 데이터는 상태 디렉터리에서 기다려요.</figcaption>
 </figure>
 <p>애드온을 설치하고 켠 다음 <code>my-workspace import --resume</code>을 실행하세요. 비밀번호를 다시 묻고, 남겨 둔 데이터를 가져오기와 같은 규칙으로 적용해요. 플래그도 같지만 파일 이름은 받지 않아요.</p>
+<p>작업 트리는 번들 파일 자체를 기다려요. 애드온이 없는 동안 가져오기는 <code>tree notes: not restored: add-on repo did not take its data; import the bundle again once it does</code>라고 알려 줘요. 애드온을 설치하고 <code>import --resume</code>으로 그 데이터를 등록한 뒤, <code>my-workspace import alice.mwbundle</code>을 한 번 더 실행하면 트리가 되돌려져요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import --resume --no-clone
 Bundle password:

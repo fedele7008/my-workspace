@@ -91,12 +91,21 @@ install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></
 <p>my-workspace reads your settings from one file, <code>config.yaml</code>. This command creates a commented starter file:</p>
 <pre><code>my-workspace config init</code></pre>
 <p>It prints the path of the new file and never overwrites a file that already exists. The file goes in your config directory: <code>~/.config/my-workspace</code>, unless <code>MW_CONFIG_DIR</code> or <code>XDG_CONFIG_HOME</code> point somewhere else.</p>
-<p>Add-ons start switched off, so nothing runs that you did not ask for. Edit the file so that it turns the repo add-on on:</p>
+<p>Add-ons start switched off, so nothing runs that you did not ask for. One command turns the repo add-on on. It shows the functions the add-on adds, asks for a y/N on the terminal (add <code>--yes</code> when there is none), and sets <code>enabled: true</code> in <code>config.yaml</code> without disturbing your comments or the order of the file:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes
+my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+  repo  manage repo profiles or jump to one  (command repo)
+  rj  jump to a repo profile  (command jump)
+<span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
+<figcaption>Without --yes, a terminal asks for a y/N after the list.</figcaption>
+</figure>
+<p>Add <code>--name jump=go2</code> to pick another function name right away. Or edit the file yourself, which has the same result:</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
     enabled: true</code></pre>
-<p>The repo add-on then defines two functions, <code>repo</code> and <code>rj</code>. You can rename them in the same file, together with the entry function <code>mw</code>. See <a href="configuration.html">Configuration</a>.</p>
+<p>The repo add-on then defines two functions, <code>repo</code> and <code>rj</code>. You can rename them in the same file, together with the entry function <code>mw</code>, or with <code>mw addons rename</code>. See <a href="configuration.html">Configuration</a> and <a href="addon-repo.html#renaming-the-functions">Renaming the functions</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">Add one line to your rc file</a></h2>
 <p>This line connects my-workspace to your shell. The easiest way is to let my-workspace add it for you. Run the command for your shell. It shows the change and asks before it writes anything.</p>
 <figure class="term" data-ui>
@@ -163,8 +172,14 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <p>When you suspect my-workspace is causing a shell problem, start a shell with it switched off. Set <code>MW_DISABLE</code> to any value other than empty or <code>0</code>. Then <code>init</code> reads nothing and prints nothing, so none of your functions are defined:</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>
 <h2 id="tab-completion"><a class="anchor" href="#tab-completion">Tab completion</a></h2>
-<p>The core can print a tab-completion script for its own commands (<code>addons</code>, <code>config</code>, <code>init</code>, <code>version</code>). It does not complete your functions such as <code>rj</code>, or their arguments.</p>
-<pre><code>my-workspace completion bash</code></pre>
+<p>There is nothing to set up for Tab completion. The line you added to your rc file registers it, in bash, zsh and fish. It covers the entry function <code>mw</code> and the function of every enabled add-on, under the names you chose. There is no separate completion command to run. Type <code>mw ad</code> and press Tab to get <code>mw addons</code>, or type <code>rj p72/</code> and press Tab to see the folders of a checkout.</p>
+<ul>
+<li>bash 4.4 or newer needs no extra package. You do not need the bash-completion package.</li>
+<li>zsh needs <code>compinit</code>, as for any completion. Put it anywhere in your <code>.zshrc</code>, before or after the my-workspace line, and the completion is registered either way. The init line never runs <code>compinit</code> for you. Without it, zsh offers nothing from my-workspace and prints no error.</li>
+<li>zsh and fish show a short description beside each choice, for example the project, version and path of a profile. bash shows the names only.</li>
+<li>fish needs nothing more.</li>
+</ul>
+<p>Every Tab asks my-workspace for the choices, so a new profile completes at once, and an add-on you switch off stops offering choices at once. The functions themselves are made when a shell starts, so after you enable an add-on or choose a new function name, open a new shell. An add-on that does not answer within half a second, or that does not support completion, offers nothing, and your shell goes on as if there were no completion. The commands of the repo add-on are listed in <a href="addon-repo.html#tab-completion-for-repos">Tab completion for repos</a>.</p>
 <h2 id="rebuilding-or-moving-the-core"><a class="anchor" href="#rebuilding-or-moving-the-core">Rebuilding or moving the core</a></h2>
 <p>Your functions call the core by its full path, with symlinks resolved. A shell that started before you moved the core keeps calling the old path, so open a new shell after a move.</p>
 <p>A plain build reports its version as <code>dev</code>. A release build can set the version with <code>-ldflags "-X main.version=..."</code>.</p>
@@ -177,7 +192,7 @@ my-workspace import alice.mwbundle</code></pre>
 <p>A bundle holds your <code>config.yaml</code> and the saved data of every enabled <a href="glossary.html#add-on">add-on</a> that can export. For the repo add-on, that is your list of <a href="glossary.html#profile">profiles</a>.</p>
 <ul>
 <li>It carries <code>config.yaml</code>, each profile with its remote and branch, and the names of the shells where you installed the hook.</li>
-<li>It does not carry the files inside your checkouts. Import clones them again from the remote.</li>
+<li>It does not carry the files inside your checkouts. Import clones them again from the remote. Add <code>--with-trees</code> to carry the folders themselves, for repos that have no remote: see <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</li>
 <li>It does not carry your rc files, ssh keys or git credentials, and it carries no programs unless you ask for <code>--with-binaries</code>.</li>
 </ul>
 <p>So install my-workspace on the new machine the usual way first. Import brings your settings, not the programs.</p>
@@ -196,6 +211,19 @@ Repeat password:
 <p>After the two passwords, the command prints the full path of the file, so a script can use it. The dimmed lines are a report. It counts the add-ons and files. Then it lists the secrets inside the bundle.</p>
 <p>Here the secret is a password written inside the remote address of the profile <code>prod</code>. The report names the secret and says where it sits. It never prints the value. When nothing secret is found, it says <code>export: bundle contains no secrets</code>.</p>
 <p>An existing file is never replaced unless you add <code>--force</code>. An add-on that is switched off, or that cannot export, is named in the report and left out. A password inside a remote address is better replaced by an ssh remote or a git credential helper.</p>
+<p>A repository that was never pushed has no remote to clone from, and its commits may exist nowhere else. Add <code>--with-trees</code> and the folders travel inside the bundle, byte for byte, with <code>.git</code> and the untracked and ignored files:</p>
+<pre><code>my-workspace export alice.mwbundle --with-trees</code></pre>
+<p>On a terminal, export first shows a checklist with every repo ticked and its size, and a total that follows what you tick. Untick the repos to leave out, then press Enter.</p>
+<figure class="term" data-ui>
+<pre><code>┃ pack these repos (untick to leave out)
+┃ total: 27.0 kB of 53.9 kB
+┃   [•] notes  ~/work/notes  27.0 kB
+┃ > [ ] p72  ~/work/prod-7.2  26.9 kB
+
+x toggle • ↑ up • ↓ down • / filter • enter submit • ctrl+a select none</code></pre>
+<figcaption>The checklist of a bare --with-trees, after p72 was unticked. The total follows what is ticked.</figcaption>
+</figure>
+<p>To skip the checklist, name the repos: <code>--with-trees=p72,notes</code>, with the <code>=</code>. Without a terminal, a bare <code>--with-trees</code> packs every repo. There is no size limit. Export shows its progress, and Ctrl-C removes everything it wrote. The details are in <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</p>
 <h3 id="the-bundle-password"><a class="anchor" href="#the-bundle-password">The bundle password</a></h3>
 <p>Export asks for the password on your terminal, twice, and it must have at least 12 characters. Import and inspect ask once. Nothing you type is shown.</p>
 <p>In a script, set <code>MW_BUNDLE_PASSWORD</code> instead. The program reads it once and removes it from its own environment, so nothing it starts can see it. Export applies the same 12-character minimum to it. These lines work in bash:</p>
@@ -207,6 +235,7 @@ my-workspace export alice.mwbundle</code></pre>
 <h3 id="how-safe-is-a-bundle"><a class="anchor" href="#how-safe-is-a-bundle">How safe is a bundle</a></h3>
 <p>A bundle is always encrypted, and your secrets are only ever inside that encryption. Without the password, the file is unreadable. But it is only as safe as its password: anyone who gets the file can keep guessing offline.</p>
 <p>The password is stretched with a slow method called scrypt, so every guess costs time. A short or common password can still fall. Use a long phrase, and delete the bundle when the move is done.</p>
+<p>With <code>--with-trees</code>, the bundle also holds every file of those folders, so it can hold <code>.env</code> files, keys and credentials. Export lists files that look like secrets in its report, and <code>inspect</code> shows the same list, with the kind and the place and never the value. Nothing is removed. They travel encrypted inside the bundle, so guard the password as you would guard those secrets.</p>
 <p>Some copies are not encrypted, so know where they are:</p>
 <ul>
 <li><code>inspect --show-secrets</code> prints credentials on your screen. <code>inspect --extract</code> writes them to files in plain text.</li>
@@ -259,7 +288,7 @@ Bundle password:
 </figure>
 <p>A real import does these things in order. It writes <code>config.yaml</code>, or merges into the one you have. It gives each enabled add-on its part, and the repo add-on registers the profiles.</p>
 <p>Then it clones the repositories whose folder is missing, using the remote and branch in the profile. Last, it offers to put the hook back for the shells the bundle recorded.</p>
-<p>On a terminal, you tick the repositories to clone in a list headed <code>Clone these repositories?</code>. Then you answer <code>Install the shell hook in these files? [y/N]</code>. A folder that already exists is never written into.</p>
+<p>On a terminal, you tick the repositories to clone in a list headed <code>Clone these repositories?</code>. Then you answer <code>Install the shell hook in these files? [y/N]</code>. A clone never writes into a folder that already exists. A working tree from the bundle may, but only if you say so, see <a href="#when-something-is-already-there">When something is already there</a>.</p>
 <p>Paths written with <code>~</code> follow your new home directory. When a path moved, import says <code>path moved from the old home into yours</code>. For a path outside your home it says <code>points outside your home</code>, so check that the folder exists here.</p>
 <p>These flags change what import does:</p>
 <div class="table-wrap">
@@ -313,6 +342,25 @@ Bundle password:
 <p>In each count, added means new here, unchanged means already identical, and kept means different, so your version stayed.</p>
 <p>Before import changes a file you already have, it copies the old file into a backup folder. It then says <code>import: backups in ~/.local/state/my-workspace/backups/20261122T093000Z</code>. Inside are <code>core/config.yaml</code>, <code>repo/repo.yaml</code> and your rc files, in folders by shell.</p>
 <p>Nothing deletes a backup folder for you. Remove it yourself when you no longer need it.</p>
+<p>Working trees from <code>--with-trees</code> are restored into the folder of their profile. When that folder already exists, import asks once per repo on a terminal:</p>
+<ul>
+<li><code>s</code>, or just Enter, skips it and leaves the folder alone.</li>
+<li><code>n</code> restores the tree next to it as <code>&lt;folder&gt;.imported</code>, and as <code>.imported.2</code> up to <code>.imported.9</code> when that name is taken.</li>
+<li><code>o</code> overwrites. The new copy is unpacked and checked first, and then the old folder moves into the backup folder of this import. It is never deleted.</li>
+</ul>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
+Bundle password:
+<span class="e">import: config.yaml: 0 added, 2 unchanged, 0 kept</span>
+<span class="e">import: repo: 0 added, 2 unchanged, 0 kept</span>
+tree notes: ~/work/notes already exists. [s]kip, restore [n]ext to it as notes.imported, or [o]verwrite (the old folder moves to the backup)? [s] n
+tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7.2.imported, or [o]verwrite (the old folder moves to the backup)? [s] o
+<span class="e">import: tree notes: restored next to it as ~/work/notes.imported</span>
+<span class="e">import: tree p72: restored; the old folder is in ~/.local/state/my-workspace/backups/20261124T013607Z/trees/p72</span>
+<span class="e">import: backups in ~/.local/state/my-workspace/backups/20261124T013607Z</span></code></pre>
+<figcaption>Both folders were already there. The answers are n for notes and o for p72.</figcaption>
+</figure>
+<p>Only <code>o</code> overwrites, and an unclear answer is asked again. With no terminal, with <code>--yes</code> and with <code>--dry-run</code>, import never asks: it skips the folder and says <code>folder exists — tree not restored</code>.</p>
 <h3 id="running-import-again"><a class="anchor" href="#running-import-again">Running import again</a></h3>
 <p>Running import again is safe. Anything imported earlier is not touched a second time. Repositories that are still missing are offered again, for example after you skipped them or a clone failed.</p>
 <figure class="term" data-ui>
@@ -325,7 +373,7 @@ Bundle password:
 </figure>
 <p>When nothing is left to do, import ends with <code>import: nothing to change</code>. An import that kept add-on data for later never says that, because something is still waiting.</p>
 <h3 id="without-a-terminal"><a class="anchor" href="#without-a-terminal">Without a terminal</a></h3>
-<p>Import also works over <code>ssh</code> without a terminal, or in a script. It then imports only profiles and settings. It clones nothing and leaves your rc files alone, because a question needs someone to answer it.</p>
+<p>Import also works over <code>ssh</code> without a terminal, or in a script. It then imports only profiles and settings. It clones nothing and leaves your rc files alone, because a question needs someone to answer it. Working trees whose folder does not exist yet are still restored, because that needs no answer. A folder that already exists is skipped.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
 <span class="e">import: config.yaml written from the bundle</span>
@@ -349,6 +397,7 @@ Bundle password:
 <figcaption>The data waits in the state directory until the add-on is ready.</figcaption>
 </figure>
 <p>Install and enable the add-on, then run <code>my-workspace import --resume</code>. It asks for the password again and applies the kept data by the same rules as import. It takes the same flags, but no file name.</p>
+<p>Working trees wait for the bundle itself. While the add-on is missing, import says <code>tree notes: not restored: add-on repo did not take its data; import the bundle again once it does</code>. After the add-on is installed and <code>import --resume</code> has registered its data, run <code>my-workspace import alice.mwbundle</code> once more to restore the trees.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import --resume --no-clone
 Bundle password:
