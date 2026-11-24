@@ -493,3 +493,50 @@ func TestRenderComplete(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderEntryComplete (T-01-01, FB-03): the entry stub names the core's own
+// __complete, splices only a name that passes the charset, quotes the core path and
+// is wired to the entry name in every shell.
+func TestRenderEntryComplete(t *testing.T) {
+	for _, sh := range allShells {
+		t.Run(string(sh), func(t *testing.T) {
+			for _, bad := range []string{"m w; touch x", "", "1mw", "mw$(x)", "m'w"} {
+				if _, err := sh.RenderEntryComplete("/c", bad); err == nil {
+					t.Errorf("name %q fails the charset and must be refused", bad)
+				}
+			}
+			core := "/o'dd/co re"
+			got, err := sh.RenderEntryComplete(core, "mw")
+			if err != nil {
+				t.Fatal(err)
+			}
+			qc, _ := sh.Quote(core)
+			if want := qc + " __complete"; !strings.Contains(got, want) {
+				t.Errorf("RenderEntryComplete lacks %q:\n%s", want, got)
+			}
+			if strings.Contains(got, core) || strings.Contains(got, "__complete-fn") {
+				t.Errorf("an unquoted core path or an add-on call reached the entry stub:\n%s", got)
+			}
+			switch sh {
+			case Bash:
+				want := `__mw_e_mw() { __mw_complete '/o'\''dd/co re' __complete; }` + "\n" +
+					`\builtin complete -F __mw_e_mw -- mw 2>/dev/null || :` + "\n"
+				if got != want {
+					t.Errorf("RenderEntryComplete = %q, want %q", got, want)
+				}
+			case Zsh:
+				for _, need := range []string{"__mw_e_mw()", "__mw_register mw e"} {
+					if !strings.Contains(got, need) {
+						t.Errorf("RenderEntryComplete lacks %q:\n%s", need, got)
+					}
+				}
+			case Fish:
+				for _, need := range []string{"function __mw_e_mw", "complete -c mw -e", "complete -c mw -f -a '(__mw_e_mw)'"} {
+					if !strings.Contains(got, need) {
+						t.Errorf("RenderEntryComplete lacks %q:\n%s", need, got)
+					}
+				}
+			}
+		})
+	}
+}

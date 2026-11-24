@@ -33,7 +33,11 @@ func generatedText(t *testing.T, sh Shell) string {
 		if err != nil {
 			t.Fatalf("RenderComplete: %v", err)
 		}
-		b.WriteString(pre + comp)
+		ecomp, err := sh.RenderEntryComplete("/opt/mw/bin/my-workspace", "mw")
+		if err != nil {
+			t.Fatalf("RenderEntryComplete: %v", err)
+		}
+		b.WriteString(pre + comp + ecomp)
 	}
 	for _, render := range []func() (string, error){
 		func() (string, error) { return sh.RenderPathPrepend("/x") },

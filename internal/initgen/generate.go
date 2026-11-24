@@ -384,7 +384,7 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 			script.WriteString(prelude)
 		}
 	}
-	if withCompletion && entryName != "" && o.Shell == dialect.Bash {
+	if withCompletion && entryName != "" {
 		comp, cerr := o.Shell.RenderEntryComplete(o.CorePath, entryName)
 		if cerr != nil {
 			ws.tail = append(ws.tail, diag.Warning{

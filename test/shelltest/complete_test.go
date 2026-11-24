@@ -598,14 +598,15 @@ func TestCompleteHostile(t *testing.T) {
 	}
 }
 
-// completeEntryShells are the shells whose entry function is checked; Plan 03.2-21
-// adds zsh and fish to bash.
-var completeEntryShells = []Shell{Bash}
+// completeEntryShells are the shells whose entry function is checked.
+var completeEntryShells = []Shell{Bash, Zsh, Fish}
 
 // TestCompleteEntry (FB-03, SHELL-09, D-05): the entry function completes the
 // core's own commands through cobra's `__complete`. The example add-on sits in the
 // add-on directory without being enabled and repo is enabled, so the add-on names
 // that `addons enable` offers show what Tab may find without running anything.
+// The file-fallback subtest checks that a command taking a file falls back to the
+// shell's own file completion and that --work-root asks for folders only.
 func TestCompleteEntry(t *testing.T) {
 	RequireContainer(t)
 	for _, sh := range completeEntryShells {
@@ -628,6 +629,26 @@ func TestCompleteEntry(t *testing.T) {
 			if strings.Contains(listing, "repo") {
 				t.Errorf("`mw addons enable <Tab>` offers the enabled add-on repo:\n%s", listing)
 			}
+
+			t.Run("file-fallback", func(t *testing.T) {
+				h.WriteFile("ws.mwbundle", "x")
+				h.WriteFile("wfile.txt", "x")
+				listing := s.TabList("mw import ws", "ws.mwbundle")
+				if !strings.Contains(listing, "ws.mwbundle") {
+					t.Errorf("`mw import ws<Tab>` does not complete the file:\n%s", listing)
+				}
+				// A folder-only value: the work folder, not the plain file next to it.
+				listing = s.TabList("mw import --work-root w", "work/")
+				if !strings.Contains(listing, "work/") || strings.Contains(listing, "wfile.txt") {
+					t.Errorf("`mw import --work-root w<Tab>` must offer folders only:\n%s", listing)
+				}
+				// A command without a file argument offers none: Tab leaves the line as typed
+				// (Enter then runs it and doctor refuses the stray argument).
+				s.RunTab("mw doctor w", "")
+				if got := offeredNothing(t, s, "mw doctor w"); strings.Trim(got, "\a") != "" {
+					t.Errorf("`mw doctor w<Tab>` wrote %q onto the line, want nothing", got)
+				}
+			})
 		})
 	}
 }

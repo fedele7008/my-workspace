@@ -90,14 +90,16 @@ func ReservedOrBuiltin(sh Shell, name string) (kind string, ok bool) {
 // that only appear behind a prefix (printf, cd, rm, mktemp) are not listed (nor are
 // the fish completer's commandline, complete, string and count, which it calls
 // as `builtin ...`); compadd and compdef are listed because zsh offers no way to
-// protect them from a function of the same name; local
+// protect them from a function of the same name, and so is the fish entry
+// completer's math (it also calls fish's own __fish_complete_* helpers, whose names
+// no user-chosen name can match); local
 // and unalias are, as the research's conservative set, although \builtin protects
 // them. Each word must occur in the generated code of that shell, which
 // TestTemplateWords asserts, so the list cannot drift from the templates.
 var templateWords = map[Shell][]string{
 	Bash: {"[", "break", "builtin", "case", "command", "continue", "do", "done", "esac", "export", "fi", "for", "function", "if", "local", "return", "then", "unalias"},
 	Zsh:  {"[", "break", "builtin", "case", "command", "compadd", "compdef", "continue", "do", "done", "else", "emulate", "esac", "export", "fi", "for", "function", "if", "local", "return", "then", "unalias"},
-	Fish: {"and", "break", "builtin", "command", "contains", "continue", "end", "for", "function", "if", "or", "return", "set", "source", "test"},
+	Fish: {"and", "break", "builtin", "command", "contains", "continue", "end", "for", "function", "if", "math", "or", "return", "set", "source", "test"},
 }
 
 // TemplateWords returns the sorted template-internal words of sh (see

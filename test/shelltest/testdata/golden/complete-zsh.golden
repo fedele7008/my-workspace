@@ -1,10 +1,17 @@
 __mw_complete() {
   emulate -L zsh
-  local __mw_core=$1 __mw_raw __mw_line __mw_name __mw_desc __mw_dir=0
+  local __mw_core=$1 __mw_raw __mw_line __mw_name __mw_desc __mw_dir=0 __mw_entry=0
   local -a __mw_out __mw_cand __mw_disp __mw_tcand __mw_tdisp __mw_sfx
   local __mw_ret=1
   \builtin shift
-  __mw_raw="$(MW_SHELL=zsh $__mw_core "$@" -- "${(@)words[2,CURRENT]}" 2>/dev/null)" || return 1
+  # The entry stub asks cobra's own __complete, which takes the words as they are;
+  # an add-on stub asks __complete-fn, which wants a -- before them.
+  [[ $1 == __complete ]] && __mw_entry=1
+  if (( __mw_entry )); then
+    __mw_raw="$(MW_SHELL=zsh $__mw_core "$@" "${(@)words[2,CURRENT]}" 2>/dev/null)" || return 1
+  else
+    __mw_raw="$(MW_SHELL=zsh $__mw_core "$@" -- "${(@)words[2,CURRENT]}" 2>/dev/null)" || return 1
+  fi
   [[ -n $__mw_raw ]] || return 1
   __mw_out=("${(@f)__mw_raw}")
   if [[ ${__mw_out[-1]} == :* ]]; then
@@ -13,6 +20,21 @@ __mw_complete() {
   fi
   [[ $__mw_dir == <-> ]] || return 1
   (( __mw_dir & 1 )) && return 1
+  if (( __mw_entry && ! $#__mw_out )); then
+    # Only the entry stub falls back to files: folders when cobra says so, any
+    # file when it says nothing and there is no candidate.
+    # _files needs the options the completion system set up (extendedglob,
+    # no_nomatch, ...), which emulate -L zsh has just reset.
+    if (( __mw_dir & 16 )); then
+      (( $#_comp_options )) && setopt ${_comp_options[@]}
+      _files -/
+      return
+    elif (( ! (__mw_dir & 4) )); then
+      (( $#_comp_options )) && setopt ${_comp_options[@]}
+      _files
+      return
+    fi
+  fi
   (( $#__mw_out )) || return 1
   for __mw_line in "${__mw_out[@]}"; do
     __mw_name=${__mw_line%%$'\t'*}
@@ -44,11 +66,12 @@ __mw_complete() {
 }
 __mw_register() {
   emulate -L zsh
+  local __mw_k=${2:-c}
   if (( $+functions[compdef] )); then
-    compdef "__mw_c_$1" "$1"
+    compdef "__mw_${__mw_k}_$1" "$1"
     return 0
   fi
-  (( ${__mw_pending[(I)$1]} )) || __mw_pending+=("$1")
+  (( ${__mw_pending[(I)$__mw_k:$1]} )) || __mw_pending+=("$__mw_k:$1")
   (( ${precmd_functions[(I)__mw_complete_late]} )) || precmd_functions+=(__mw_complete_late)
   return 0
 }
@@ -57,7 +80,7 @@ __mw_complete_late() {
   (( $+functions[compdef] )) || return 0
   local __mw_n
   for __mw_n in "${__mw_pending[@]}"; do
-    compdef "__mw_c_$__mw_n" "$__mw_n"
+    compdef "__mw_${__mw_n%%:*}_${__mw_n#*:}" "${__mw_n#*:}"
   done
   __mw_pending=()
   precmd_functions=("${(@)precmd_functions:#__mw_complete_late}")

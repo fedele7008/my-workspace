@@ -4,14 +4,36 @@ function __mw_complete
     set -l __mw_words (builtin commandline -opc)
     set -l __mw_cur (builtin commandline -ct)
     set -e __mw_words[1]
-    set -l __mw_out (MW_SHELL=fish command $__mw_core $__mw_args -- $__mw_words "$__mw_cur" 2>/dev/null)
+    # The entry stub asks cobra's own __complete, which takes the words as they
+    # are; an add-on stub asks __complete-fn, which wants a -- before them.
+    set -l __mw_entry 0
+    test "$__mw_args[1]" = __complete; and set __mw_entry 1
+    set -l __mw_out
+    if test $__mw_entry = 1
+        set __mw_out (MW_SHELL=fish command $__mw_core $__mw_args $__mw_words "$__mw_cur" 2>/dev/null)
+    else
+        set __mw_out (MW_SHELL=fish command $__mw_core $__mw_args -- $__mw_words "$__mw_cur" 2>/dev/null)
+    end
     test (builtin count $__mw_out) -gt 0; or return 0
     builtin string match -qr '^:[0-9]*$' -- $__mw_out[-1]; or return 0
     if builtin string match -qr '^:[0-9]*[13579]$' -- $__mw_out[-1]
         return 0
     end
+    set -l __mw_dir (builtin string sub -s 2 -- $__mw_out[-1])
+    test -n "$__mw_dir"; or set __mw_dir 0
     set -e __mw_out[-1]
-    test (builtin count $__mw_out) -gt 0; or return 0
+    if test (builtin count $__mw_out) -eq 0
+        # Only the entry stub falls back to files: folders when cobra says so, any
+        # file when it says nothing and there is no candidate.
+        if test $__mw_entry = 1
+            if test (math "floor($__mw_dir / 16) % 2") = 1
+                __fish_complete_directories "$__mw_cur"
+            else if test (math "floor($__mw_dir / 4) % 2") = 0
+                __fish_complete_path "$__mw_cur"
+            end
+        end
+        return 0
+    end
     builtin printf '%s\n' $__mw_out
 end
 function __mw_c_bm
