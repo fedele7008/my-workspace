@@ -136,17 +136,19 @@ func refTypeValues(prefix string) []protocol.CompleteCandidate {
 }
 
 // repoPositional completes the positional arguments of one sub-command: edit and
-// rm take one profile target, scan one folder; every other sub-command takes
-// nothing completable (clone's URL and ref live on a remote, which Tab never asks).
+// rm take one profile target, scan one folder, mv a profile target and then a new
+// name or path (a folder is offered only once the word looks like a path, with a
+// "/" or a leading "~": a bare new name completes nothing); every other
+// sub-command takes nothing completable (clone's URL and ref live on a remote,
+// which Tab never asks).
 func repoPositional(sub string, profiles []Profile, home string) func(int, string) []protocol.CompleteCandidate {
 	return func(index int, prefix string) []protocol.CompleteCandidate {
-		if index != 0 {
-			return nil
-		}
-		switch sub {
-		case "edit", "rm":
+		switch {
+		case index == 0 && (sub == "edit" || sub == "rm" || sub == "mv"):
 			return profileTargets(profiles, home, prefix)
-		case "scan":
+		case index == 0 && sub == "scan":
+			return dirValues(home, prefix)
+		case index == 1 && sub == "mv" && (strings.Contains(prefix, "/") || strings.HasPrefix(prefix, "~")):
 			return dirValues(home, prefix)
 		}
 		return nil

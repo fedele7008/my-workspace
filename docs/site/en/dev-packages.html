@@ -285,7 +285,7 @@
 </tbody>
 </table>
 </div>
-<p>A profile is one saved entry for a repository checkout. The package has one file per subcommand: <code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code> and <code>rm.go</code>. Then:</p>
+<p>A profile is one saved entry for a repository checkout. The package has one file per subcommand: <code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code>, <code>mv.go</code> and <code>rm.go</code>. Then:</p>
 <ul>
 <li><code>resolve.go</code> holds the matching rules a jump tries in order.</li>
 <li><code>jump.go</code> holds the jump and the picker flow, and <code>resolvepath.go</code> the <code>repo.resolve</code> answer. A sub-folder that does not exist no longer fails the jump: it stops at the deepest folder that does exist and warns. A jump also prints one <code>→ alias (folder)</code> line unless <code>quiet_jump</code> is set.</li>

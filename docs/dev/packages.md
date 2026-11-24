@@ -90,7 +90,7 @@ The repo add-on keeps your repository list and moves your shell to a checkout.
 | --- | --- | --- |
 | `internal/repoaddon` | Saves repository [profiles](../site/en/glossary.html#profile) in `repo.yaml` and jumps to them. | `Run`, `Query`, `Store`, `Resolve`, `ResolvePath`, `LoadSettings`, `Order` |
 
-A profile is one saved entry for a repository checkout. The package has one file per subcommand: `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go` and `rm.go`. Then:
+A profile is one saved entry for a repository checkout. The package has one file per subcommand: `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `mv.go` and `rm.go`. Then:
 
 - `resolve.go` holds the matching rules a jump tries in order.
 - `jump.go` holds the jump and the picker flow, and `resolvepath.go` the `repo.resolve` answer. A sub-folder that does not exist no longer fails the jump: it stops at the deepest folder that does exist and warns. A jump also prints one `→ alias (folder)` line unless `quiet_jump` is set.

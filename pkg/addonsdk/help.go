@@ -35,8 +35,9 @@ type CommandSpec struct {
 	// Summary is the one-line description printed under the usage line.
 	Summary string
 	// Usage is the usage text after the command's name: it starts with Sub when
-	// Sub is set ("add [--path DIR] ...", "clone <url> [<ref>] ..."). The first
-	// <placeholder> in it names the argument reported as missing.
+	// Sub is set ("add [--path DIR] ...", "clone <url> [<ref>] ..."). The
+	// <placeholder> in it that matches the number of arguments given names the
+	// argument reported as missing.
 	Usage string
 	// Examples are 1 to 3 real invocations after the command's name.
 	Examples []string
@@ -82,7 +83,7 @@ func (s CommandSpec) Parse(ctx Context, cmdID string, args []string, stdout, std
 	}
 	rest = s.Flags.Args()
 	if len(rest) < s.MinArgs {
-		return nil, s.UsageError(stderr, ctx, cmdID, errors.New("missing "+s.firstPlaceholder())), true
+		return nil, s.UsageError(stderr, ctx, cmdID, errors.New("missing "+s.placeholder(len(rest)))), true
 	}
 	if s.MaxArgs >= 0 && len(rest) > s.MaxArgs {
 		noun := "arguments"
@@ -95,12 +96,22 @@ func (s CommandSpec) Parse(ctx Context, cmdID string, args []string, stdout, std
 	return rest, 0, false
 }
 
-// firstPlaceholder is the first <name> of Usage, or a generic phrase.
-func (s CommandSpec) firstPlaceholder() string {
+// placeholder is the (n+1)-th <name> of Usage: the argument reported as missing
+// when n positional arguments were given. With fewer placeholders than that it is
+// the last one found; without any, a generic phrase.
+func (s CommandSpec) placeholder(n int) string {
+	found := ""
 	for _, f := range strings.Fields(s.Usage) {
 		if strings.HasPrefix(f, "<") {
-			return strings.TrimRight(f, "]")
+			found = strings.TrimRight(f, "]")
+			if n == 0 {
+				return found
+			}
+			n--
 		}
+	}
+	if found != "" {
+		return found
 	}
 	return "an argument"
 }

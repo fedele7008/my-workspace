@@ -82,6 +82,32 @@ func TestCommandSpecParse(t *testing.T) {
 	}
 }
 
+// TestMissingSecondArgument: a spec that needs two arguments names the one that
+// is missing, not always the first placeholder.
+func TestMissingSecondArgument(t *testing.T) {
+	spec := CommandSpec{
+		Sub:     "mv",
+		Summary: "rename a checkout",
+		Usage:   "mv <target> <name-or-path>",
+		Flags:   pflag.NewFlagSet("mv", pflag.ContinueOnError),
+		MinArgs: 2,
+		MaxArgs: 2,
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "rp mv: missing <target>"},
+		{[]string{"p72"}, "rp mv: missing <name-or-path>"},
+	} {
+		var out, errb bytes.Buffer
+		_, code, done := spec.Parse(renamed(), "repo", c.args, &out, &errb)
+		if code != 2 || !done || !strings.Contains(errb.String(), c.want) {
+			t.Errorf("Parse(%q) = %d, %v, stderr %q; want 2, true, %q", c.args, code, done, errb.String(), c.want)
+		}
+	}
+}
+
 func TestWriteHelp(t *testing.T) {
 	spec := helpSpec()
 	var b bytes.Buffer

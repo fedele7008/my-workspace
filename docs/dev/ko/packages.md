@@ -92,7 +92,7 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 | --- | --- | --- |
 | `internal/repoaddon` | 저장소 [프로필(profile)](../../site/ko/glossary.html#profile)을 `repo.yaml`에 저장하고 그곳으로 이동 | `Run`, `Query`, `Store`, `Resolve`, `ResolvePath`, `LoadSettings`, `Order` |
 
-프로필은 저장소 체크아웃 하나를 저장해 둔 항목이에요. 이 패키지는 하위 명령마다 파일이 하나씩 있어요. `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `rm.go`예요. 그 밖에는 다음과 같아요.
+프로필은 저장소 체크아웃 하나를 저장해 둔 항목이에요. 이 패키지는 하위 명령마다 파일이 하나씩 있어요. `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `mv.go`, `rm.go`예요. 그 밖에는 다음과 같아요.
 
 - `resolve.go`에는 이동할 때 차례로 시도하는 매칭 규칙이 있어요.
 - `jump.go`에는 이동과 피커 흐름이, `resolvepath.go`에는 `repo.resolve` 응답이 있어요. 없는 하위 폴더도 이동을 실패시키지 않아요. 실제로 있는 가장 깊은 폴더에서 멈추고 경고해요. 이동할 때는 `quiet_jump`를 켜지 않은 한 `→ alias (folder)` 한 줄도 출력해요.

@@ -293,7 +293,7 @@ func TestRepoComplete(t *testing.T) {
 	t.Run("first word offers sub-commands and aliases", func(t *testing.T) {
 		ans := completeWords(t, ctx, "repo", "")
 		got := candValues(ans.Candidates)
-		for _, want := range []string{"add", "register", "clone", "edit", "ls", "list", "rm", "remove", "scan", "notes", "p72"} {
+		for _, want := range []string{"add", "register", "clone", "edit", "ls", "list", "mv", "move", "rm", "remove", "scan", "notes", "p72"} {
 			if !slices.Contains(got, want) {
 				t.Errorf("repo <Tab> lacks %q: %q", want, got)
 			}
@@ -352,6 +352,34 @@ func TestRepoComplete(t *testing.T) {
 		}
 		if got := candValues(completeWords(t, ctx, "repo", "edit", "--alias", "x", "p").Candidates); !reflect.DeepEqual(got, []string{"p72"}) {
 			t.Errorf("a flag and its value before the target are not positionals: %q", got)
+		}
+	})
+
+	t.Run("mv: a target, then a folder only for a path", func(t *testing.T) {
+		for _, sub := range []string{"mv", "move"} {
+			if got := candValues(completeWords(t, ctx, "repo", sub, "p7").Candidates); !reflect.DeepEqual(got, []string{"p72"}) {
+				t.Errorf("repo %s p7 = %q", sub, got)
+			}
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "mv", "").Candidates); !reflect.DeepEqual(got, []string{"notes", "p72"}) {
+			t.Errorf("repo mv <Tab> = %q", got)
+		}
+		ans := completeWords(t, ctx, "repo", "mv", "p72", "~/wo")
+		if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"~/work/"}) || !ans.NoSpace {
+			t.Errorf("repo mv p72 ~/wo = %q (no space %v), want [~/work/] with no space", got, ans.NoSpace)
+		}
+		ans = completeWords(t, ctx, "repo", "mv", "p72", "~/work/n")
+		if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"~/work/notes/"}) {
+			t.Errorf("repo mv p72 ~/work/n = %q", got)
+		}
+		if got := completeWords(t, ctx, "repo", "mv", "p72", "pro"); len(got.Candidates) != 0 {
+			t.Errorf("a bare new name completes nothing: %q", candValues(got.Candidates))
+		}
+		if got := completeWords(t, ctx, "repo", "mv", "p72", "x", ""); len(got.Candidates) != 0 {
+			t.Errorf("mv takes two arguments: %q", candValues(got.Candidates))
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "m").Candidates); !reflect.DeepEqual(got, []string{"move", "mv"}) {
+			t.Errorf("repo m = %q, want move and mv", got)
 		}
 	})
 

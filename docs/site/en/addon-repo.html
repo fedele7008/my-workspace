@@ -62,6 +62,7 @@
 <li><a href="#repo-scan">repo scan</a></li>
 <li><a href="#repo-ls">repo ls</a></li>
 <li><a href="#repo-edit">repo edit</a></li>
+<li><a href="#repo-mv">repo mv</a></li>
 <li><a href="#repo-rm">repo rm</a></li>
 <li><a href="#repo-jump">jump: rj and repo TARGET</a></li>
 <li><a href="#repo-help">repo help</a></li>
@@ -105,7 +106,7 @@ addons:
 </ul>
 <p>New here? <a href="getting-started.html">Getting started</a> walks through all of this step by step.</p>
 <h2 id="repo-commands"><a class="anchor" href="#repo-commands">Commands</a></h2>
-<p>Every command of the repo add-on has one section below, built the same way: what it is for, its usage, its options, an example and notes. <code>ls</code> is also spelled <code>list</code>, <code>rm</code> is <code>remove</code>, and <code>add</code> is <code>register</code>. Every command also accepts <code>-h</code>, see <a href="#repo-help">repo help</a>. <a href="getting-started.html#all-commands">All commands at a glance</a> lists them with the core's commands.</p>
+<p>Every command of the repo add-on has one section below, built the same way: what it is for, its usage, its options, an example and notes. <code>ls</code> is also spelled <code>list</code>, <code>rm</code> is <code>remove</code>, <code>mv</code> is <code>move</code>, and <code>add</code> is <code>register</code>. Every command also accepts <code>-h</code>, see <a href="#repo-help">repo help</a>. <a href="getting-started.html#all-commands">All commands at a glance</a> lists them with the core's commands.</p>
 <p>A checkout needs a profile before you can jump to it. There are three ways to make one, depending on whether the checkout is on your disk yet: <a href="#repo-clone">repo clone</a> when it is not, <a href="#repo-add">repo add</a> for one you have, and <a href="#repo-scan">repo scan</a> for many.</p>
 <h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone</a></h3>
 <p>Gets a repository that is not on your disk yet. It clones the repository, checks out the branch or tag you choose, saves a profile and moves your shell into the new checkout.</p>
@@ -420,8 +421,51 @@ addons:
 <li>Now <code>rj p72</code> jumps there. With no options at all, a terminal opens a form with the stored values, see <a href="#forms-and-the-editor">Forms and the editor</a>. Without a terminal, it exits with 2 and asks for flags.</li>
 <li>Clearing keeps the key: <code>alias: ""</code> loads exactly like a profile without an alias, so nothing else changes. The Remote URL field of the form may stay empty, for a checkout that has no remote.</li>
 <li>A fuzzy-only match is refused with "only matches X approximately; use its alias or exact name". Several matches print the candidates and exit with 2. Esc or Ctrl-C in the form writes nothing and exits with 130.</li>
-<li>When the tool writes the entry, it also adds any of the eight keys the entry lacks, empty. Your comments, unknown keys and the spelling of values such as <code>7.10</code> stay, see <a href="#profiles">The profile file</a>. There is no separate <code>repo path</code> command: moving a checkout is <code>--path</code> here.</li>
+<li>When the tool writes the entry, it also adds any of the eight keys the entry lacks, empty. Your comments, unknown keys and the spelling of values such as <code>7.10</code> stay, see <a href="#profiles">The profile file</a>. <code>--path</code> only points the profile at a folder you already moved, and <a href="#repo-mv">repo mv</a> renames or moves the folder itself.</li>
 <li>The last field of the form, <code>Folder</code>, holds the checkout's path. Change it to point the profile at a clone you renamed or moved: the new folder must exist and hold a <code>.git</code>. Leaving it as it is never changes the path, even when the old folder is gone. <code>--path DIR</code> does the same without the form, and <code>--editor</code> has no folder key.</li>
+</ul>
+<h3 id="repo-mv"><a class="anchor" href="#repo-mv">repo mv</a></h3>
+<p>Renames or moves a profile's checkout folder on disk and points the profile at the new place. It is also spelled <code>repo move</code>. The alias never changes.</p>
+<p><strong>Usage</strong></p>
+<pre><code>repo mv &lt;target&gt; &lt;name-or-path&gt;</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;target&gt;</code></td>
+<td>The profile whose folder to move. It must name exactly one profile by alias, folder name, or project and version.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>&lt;name-or-path&gt;</code></td>
+<td>Where the folder goes. A bare name renames it in the same parent folder. Anything with a <code>/</code> in it, or <code>~</code> alone, is a path, and a relative path starts from the folder you are in, as with <code>mv</code>. The parent folder of the new path must exist.</td>
+<td>required</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo mv p72 prod-7.2-old
+<span class="e">moved p72: ~/work/prod-7.2 → ~/work/prod-7.2-old</span></code></pre>
+<figcaption>The folder was renamed on disk, and the profile follows. The alias is still p72.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>Both spellings work: <code>repo mv p72 prod-7.2-old</code> renames the folder where it is, and <code>repo mv p72 ~/archive/prod-7.2</code> moves it to another folder. The profile's parent and folder name change, and so does its entry of recent use. The alias stays, so <code>rj p72</code> keeps working. A profile without an alias is called by its folder name, so the message then adds that it has a new name.</li>
+<li>The command refuses and moves nothing when the destination already exists (for a folder that exists, it suggests the full new path), when the destination's parent folder is missing, when the checkout is missing, is a symbolic link or has no <code>.git</code>, when the destination is inside the checkout, when another profile already uses the destination, or when the destination is on another file system. For the last case, copy the folder yourself, then run <code>repo edit NAME --path &lt;new-folder&gt;</code>.</li>
+<li>A linked worktree or submodule (its <code>.git</code> is a file) and a checkout that has linked worktrees are refused too, because a plain rename breaks the links between them. Use <code>git worktree move</code>, or run <code>git worktree repair</code> after moving with git.</li>
+<li>If the profile cannot be saved after the folder was renamed, the folder is renamed back and the command exits with 1. If even that fails, the message says where the folder is now and which <code>repo edit</code> command points the profile at it.</li>
+<li>If your shell was inside the folder, it goes to the same place under the new folder, since the old path no longer exists. A shell outside the folder stays where it is.</li>
+<li>To point a profile at a folder you already renamed by hand, use <code>repo edit --path</code>, see <a href="#repo-edit">repo edit</a>. For a whole parent folder you renamed, see <code>repo relocate</code>.</li>
 </ul>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>Forgets a profile you no longer want in your list. It removes the profile only, and the files stay on disk. It is also spelled <code>repo remove</code>.</p>
@@ -524,6 +568,7 @@ sub-commands:
   repo clone  clone a repo (all branches; --single-branch for one), register it and cd into it
   repo edit   change fields of a profile (an empty --alias or --version clears it)
   repo ls     list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
+  repo mv     rename or move a profile's checkout folder and update the profile (also: move)
   repo rm     unregister a profile; the folder is never touched (also: remove)
   repo scan   find existing clones under DIR (default: work_root) and register the new ones with --yes
 
@@ -627,7 +672,7 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <li>After <code>rj p72/</code>, Tab lists the folders inside that checkout, one level at a time. <code>rj p72/s</code> and Tab becomes <code>rj p72/src/</code> with the cursor right behind the slash, and the next Tab lists the folders in <code>src</code>. Press Enter to jump there.</li>
 <li>Folders whose names start with a dot stay hidden until you type the dot, as in <code>rj p72/.</code>. A path that leaves the checkout, or a link that points outside it, lists nothing.</li>
 <li>After <code>repo</code>, Tab also offers the sub-commands with a short summary. After a command, <code>--</code> and Tab lists its flags with a line of help each, and <code>--ref-type</code> offers <code>branch</code>, <code>tag</code> and <code>commit</code>.</li>
-<li><code>repo edit</code> and <code>repo rm</code> complete profile names. <code>--path</code>, <code>--parent</code> and the folder of <code>repo scan</code> complete folders.</li>
+<li><code>repo edit</code>, <code>repo rm</code> and <code>repo mv</code> complete profile names, and <code>repo mv</code> completes the new folder once the word has a <code>/</code> or starts with <code>~</code>. <code>--path</code>, <code>--parent</code> and the folder of <code>repo scan</code> complete folders.</li>
 </ul>
 <p>The branches and tags of a remote are not completed, because that would need the network. <code>repo clone URL</code> and <code>--ref</code> offer nothing.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">Missing directories</a></h3>
@@ -812,7 +857,7 @@ profiles:
 <p>These rules matter when you edit <code>repo.yaml</code> or the settings by hand.</p>
 <ul>
 <li>An alias has 1 to 64 characters: letters, digits, <code>.</code>, <code>_</code>, <code>+</code> and <code>-</code>. It starts with a letter, a digit or <code>_</code>.</li>
-<li>An alias may not be a command word: <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>path</code>, <code>help</code>.</li>
+<li>An alias may not be a command word: <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>mv</code>, <code>move</code>, <code>path</code>, <code>help</code>.</li>
 <li>A relative <code>parent</code> or <code>~user/...</code> is refused. <code>dir</code> is one path component. Two profiles may not point at the same directory.</li>
 <li><code>ref_type: commit</code> is written only by <code>repo scan</code>, for a detached HEAD that is not at a tag.</li>
 <li>An entry that is not a mapping, lacks <code>parent</code> or <code>dir</code>, has a relative parent, repeats a key or holds a nested value is ignored. The add-on warns and leaves that entry untouched in the file.</li>
@@ -972,7 +1017,7 @@ repo
 <li><strong>Where they are hidden.</strong> Every message, <code>repo ls</code>, the scan table and answers to other add-ons hide them. <code>repo.yaml</code> keeps what you stored. The add-on warns when a remote contains a password, so prefer an ssh remote or a git credential helper.</li>
 <li><strong>Terminal output.</strong> Control characters in profile text, folder names and remotes are removed before anything is printed.</li>
 <li><strong>Several terminals.</strong> Every write to <code>repo.yaml</code> happens under a file lock, so registering from two terminals at once never loses entries. A lock held for more than 5 seconds gives up with an error.</li>
-<li><strong>Your files.</strong> <code>repo rm</code> never deletes a directory.</li>
+<li><strong>Your files.</strong> <code>repo rm</code> never deletes a directory. <code>repo mv</code> is the only repo command that renames a folder: it refuses when anything is in the way, and it moves the folder back when it cannot save the profile.</li>
 <li><strong>Working trees.</strong> A bundle made with <code>--with-trees</code> holds everything in those folders, secrets included. They are reported, never stripped, and they stay inside the encrypted bundle. Import overwrites a folder only when you answer <code>o</code>, and it moves the old one into the backup first.</li>
 </ul>
 <h2 id="used-by-other-add-ons"><a class="anchor" href="#used-by-other-add-ons">Used by other add-ons</a></h2>

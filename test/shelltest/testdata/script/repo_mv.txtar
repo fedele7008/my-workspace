@@ -1,0 +1,111 @@
+# Q414-MV through the shipped binary: `repo mv` renames the checkout folder on disk
+# and repoints the profile (parent and dir, never the alias), keeping every comment
+# and unknown key of the hand-written repo.yaml. Unsafe cases are refused with
+# nothing moved. A shell that was inside the folder is taken along (cd directive).
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+mkdir home/work/prod-7.2/.git
+mkdir home/work/other/.git
+
+# Tracer: a bare name renames the folder in place.
+exec my-workspace run repo repo -- mv p72 prod-old
+stderr 'moved p72: ~/work/prod-7\.2 → ~/work/prod-old'
+! exists home/work/prod-7.2
+exists home/work/prod-old/.git
+cmp home/work/prod-old/keep.txt keep.expected
+grep 'dir: prod-old' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work$' xdg/config/my-workspace/repo.yaml
+grep 'alias: p72' xdg/config/my-workspace/repo.yaml
+! grep 'prod-7\.2' xdg/config/my-workspace/repo.yaml
+grep '^# head comment$' xdg/config/my-workspace/repo.yaml
+grep 'p72 # line comment' xdg/config/my-workspace/repo.yaml
+grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+
+# The same alias now jumps to the renamed folder.
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo jump -- p72
+grep 'cd -- ''.*/home/work/prod-old''$' df1
+
+# The core wants an empty directive file per run. The runs below that start outside
+# the folder write no directive, so one file serves them all.
+env MW_DIRECTIVE_FILE=$WORK/df4
+
+# A refusal changes nothing: the destination exists.
+cp xdg/config/my-workspace/repo.yaml repo.before
+! exec my-workspace run repo repo -- mv p72 other
+stderr 'repo mv: ~/work/other already exists'
+stderr 'give the full new path, for example ~/work/other/prod-old'
+cmp xdg/config/my-workspace/repo.yaml repo.before
+exists home/work/prod-old/.git
+exists home/work/other/.git
+
+# A refusal changes nothing: the destination's parent is missing.
+! exec my-workspace run repo repo -- mv p72 ~/nowhere/x
+stderr 'repo mv: ~/nowhere does not exist'
+cmp xdg/config/my-workspace/repo.yaml repo.before
+! exists home/nowhere
+exists home/work/prod-old/.git
+
+# A refusal changes nothing: a folder cannot move into itself.
+! exec my-workspace run repo repo -- mv p72 ~/work/prod-old/inside
+stderr 'is inside ~/work/prod-old'
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
+# A refusal changes nothing: an invalid name is a usage error.
+! exec my-workspace run repo repo -- mv p72 ..
+stderr 'invalid directory name'
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
+# A path moves the folder out of its parent.
+mkdir home/archive
+exec my-workspace run repo repo -- mv p72 ~/archive/prod-7.2
+stderr 'moved p72: ~/work/prod-old → ~/archive/prod-7\.2'
+exists home/archive/prod-7.2/.git
+! exists home/work/prod-old
+grep 'parent: ~/archive$' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-7.2' xdg/config/my-workspace/repo.yaml
+
+# The shell follows the move: run from inside the folder, a cd directive to the same
+# place under the new folder is written; from outside, nothing is.
+mkdir home/archive/prod-7.2/sub
+env MW_DIRECTIVE_FILE=$WORK/df2
+cd home/archive/prod-7.2/sub
+exec my-workspace run repo repo -- mv p72 ~/archive/prod-new
+cd $WORK
+grep 'cd -- ''.*/home/archive/prod-new/sub''$' df2
+exists home/archive/prod-new/sub
+
+env MW_DIRECTIVE_FILE=$WORK/df3
+exec my-workspace run repo repo -- mv p72 prod-last
+! grep cd df3
+
+# The argument count is a usage error (exit 2) naming the missing argument.
+! exec my-workspace run repo repo -- mv p72
+stderr 'repo mv: missing <name-or-path>'
+
+-- home/work/prod-7.2/keep.txt --
+precious
+-- keep.expected --
+precious
+-- df1 --
+-- df2 --
+-- df3 --
+-- df4 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+# head comment
+schema: 1
+profiles:
+  - alias: p72   # line comment
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: 7.10
+    remote: git@example.com:team/prod.git
+    ref: release/7.10
+    notes: keep me

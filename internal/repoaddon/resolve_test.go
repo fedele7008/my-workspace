@@ -623,7 +623,7 @@ func TestJumpHelpAndUsageErrors(t *testing.T) {
 	if code := run(ctx, "repo", []string{"-h"}, &out, &errb); code != 0 || errb.Len() != 0 {
 		t.Fatalf("rp -h rc = %d, stderr %q", code, errb.String())
 	}
-	for _, want := range []string{"usage: rp <sub-command> [args]", "rp add ", "rp clone ", "rp ls ", "(also: list)", "rp rm ", "(also: remove)", "rp scan ", "rp <alias>", "go2 <alias>", "run 'rp <sub-command> -h' for its options"} {
+	for _, want := range []string{"usage: rp <sub-command> [args]", "rp add ", "rp clone ", "rp ls ", "(also: list)", "rp mv ", "(also: move)", "rp rm ", "(also: remove)", "rp scan ", "rp <alias>", "go2 <alias>", "run 'rp <sub-command> -h' for its options"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("rp -h: stdout lacks %q:\n%s", want, out.String())
 		}

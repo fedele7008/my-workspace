@@ -62,6 +62,7 @@
 <li><a href="#repo-scan">repo scan</a></li>
 <li><a href="#repo-ls">repo ls</a></li>
 <li><a href="#repo-edit">repo edit</a></li>
+<li><a href="#repo-mv">repo mv</a></li>
 <li><a href="#repo-rm">repo rm</a></li>
 <li><a href="#repo-jump">jump: rj and repo TARGET</a></li>
 <li><a href="#repo-help">repo help</a></li>
@@ -105,7 +106,7 @@ addons:
 </ul>
 <p>처음이라면 <a href="getting-started.html">시작하기</a>에서 이 과정을 한 단계씩 따라 해 보세요.</p>
 <h2 id="repo-commands"><a class="anchor" href="#repo-commands">명령</a></h2>
-<p>repo 애드온의 명령마다 아래에 같은 모양의 절이 하나씩 있어요. 무엇에 쓰는지, 사용법, 옵션, 예시, 참고 순서예요. <code>ls</code>는 <code>list</code>, <code>rm</code>은 <code>remove</code>, <code>add</code>는 <code>register</code>로도 쓸 수 있어요. 모든 명령은 <code>-h</code>도 받아요. <a href="#repo-help">repo help</a>를 보세요. <a href="getting-started.html#all-commands">한눈에 보는 모든 명령</a>에는 코어의 명령과 함께 정리되어 있어요.</p>
+<p>repo 애드온의 명령마다 아래에 같은 모양의 절이 하나씩 있어요. 무엇에 쓰는지, 사용법, 옵션, 예시, 참고 순서예요. <code>ls</code>는 <code>list</code>, <code>rm</code>은 <code>remove</code>, <code>mv</code>는 <code>move</code>, <code>add</code>는 <code>register</code>로도 쓸 수 있어요. 모든 명령은 <code>-h</code>도 받아요. <a href="#repo-help">repo help</a>를 보세요. <a href="getting-started.html#all-commands">한눈에 보는 모든 명령</a>에는 코어의 명령과 함께 정리되어 있어요.</p>
 <p>체크아웃으로 이동하려면 먼저 프로필이 있어야 해요. 체크아웃이 이미 디스크에 있는지에 따라 프로필을 만드는 방법이 세 가지 있어요. 없으면 <a href="#repo-clone">repo clone</a>, 이미 있으면 <a href="#repo-add">repo add</a>, 여러 개면 <a href="#repo-scan">repo scan</a>을 쓰세요.</p>
 <h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone</a></h3>
 <p>아직 디스크에 없는 저장소를 받아요. 저장소를 클론하고, 고른 브랜치나 태그를 체크아웃하고, 프로필을 저장한 다음, 셸을 새 체크아웃 안으로 옮겨 줘요.</p>
@@ -420,8 +421,51 @@ addons:
 <li>이제 <code>rj p72</code>로 그곳에 이동할 수 있어요. 옵션을 하나도 주지 않으면 터미널에서는 저장된 값이 채워진 폼이 열려요. <a href="#forms-and-the-editor">폼과 편집기</a>를 보세요. 터미널이 없으면 종료 코드 2로 끝나고 옵션을 달라고 해요.</li>
 <li>지워도 키는 남아요. <code>alias: ""</code>는 별칭이 없는 프로필과 똑같이 읽히므로 다른 것은 바뀌지 않아요. 리모트가 없는 체크아웃이라면 폼의 Remote URL 칸은 비워 둬도 돼요.</li>
 <li>퍼지 매칭으로만 맞는 이름은 "only matches X approximately; use its alias or exact name"이라며 거부해요. 맞는 것이 여러 개면 후보를 보여 주고 종료 코드 2로 끝나요. 폼에서 Esc나 Ctrl-C를 누르면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</li>
-<li>도구가 항목을 쓸 때는 항목에 빠진 여덟 개 키도 빈 값으로 채워 넣어요. 주석, 모르는 키, <code>7.10</code> 같은 값의 표기는 그대로 남아요. <a href="#profiles">프로필 파일</a>을 보세요. <code>repo path</code>라는 별도 명령은 없어요. 체크아웃을 옮겼다면 여기서 <code>--path</code>를 쓰세요.</li>
+<li>도구가 항목을 쓸 때는 항목에 빠진 여덟 개 키도 빈 값으로 채워 넣어요. 주석, 모르는 키, <code>7.10</code> 같은 값의 표기는 그대로 남아요. <a href="#profiles">프로필 파일</a>을 보세요. <code>--path</code>는 이미 옮긴 폴더를 프로필이 가리키게 할 뿐이고, 폴더 자체의 이름을 바꾸거나 옮기는 것은 <a href="#repo-mv">repo mv</a>예요.</li>
 <li>폼의 마지막 칸 <code>Folder</code>는 체크아웃의 경로예요. 이름을 바꾸거나 옮긴 클론을 프로필이 가리키게 하려면 이 칸을 바꾸세요. 새 폴더가 있어야 하고 <code>.git</code>이 들어 있어야 해요. 그대로 두면 예전 폴더가 없어도 경로는 바뀌지 않아요. <code>--path DIR</code>은 폼 없이 같은 일을 하고, <code>--editor</code>에는 폴더 키가 없어요.</li>
+</ul>
+<h3 id="repo-mv"><a class="anchor" href="#repo-mv">repo mv</a></h3>
+<p>프로필의 체크아웃 폴더를 디스크에서 이름을 바꾸거나 옮기고, 프로필이 새 위치를 가리키게 해요. <code>repo move</code>로도 쓸 수 있어요. 별칭은 바뀌지 않아요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>repo mv &lt;target&gt; &lt;name-or-path&gt;</code></pre>
+<p><strong>옵션</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>하는 일</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;target&gt;</code></td>
+<td>폴더를 옮길 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 정확히 한 프로필을 가리켜야 해요.</td>
+<td>필수</td>
+</tr>
+<tr>
+<td><code>&lt;name-or-path&gt;</code></td>
+<td>폴더가 갈 곳이에요. 이름만 쓰면 같은 상위 폴더 안에서 이름만 바꿔요. <code>/</code>가 들어 있거나 <code>~</code> 하나만 쓰면 경로예요. 상대 경로는 <code>mv</code>처럼 지금 있는 폴더에서 시작해요. 새 경로의 상위 폴더는 있어야 해요.</td>
+<td>필수</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo mv p72 prod-7.2-old
+<span class="e">moved p72: ~/work/prod-7.2 → ~/work/prod-7.2-old</span></code></pre>
+<figcaption>디스크에서 폴더 이름이 바뀌고 프로필이 따라가요. 별칭은 그대로 p72예요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li>두 가지 방식이 있어요. <code>repo mv p72 prod-7.2-old</code>는 폴더를 그 자리에서 이름만 바꾸고, <code>repo mv p72 ~/archive/prod-7.2</code>는 다른 폴더로 옮겨요. 프로필의 상위 폴더와 폴더 이름이 바뀌고, 최근 사용 기록도 따라가요. 별칭은 그대로여서 <code>rj p72</code>는 계속 동작해요. 별칭이 없는 프로필은 폴더 이름으로 불리므로, 이때는 메시지에 새 이름이 생겼다는 말이 덧붙어요.</li>
+<li>목적지가 이미 있을 때(폴더가 있으면 새 경로 전체를 쓰라고 알려 줘요), 목적지의 상위 폴더가 없을 때, 체크아웃이 없거나 심볼릭 링크이거나 <code>.git</code>이 없을 때, 목적지가 체크아웃 안쪽일 때, 다른 프로필이 이미 그 목적지를 쓰고 있을 때, 목적지가 다른 파일 시스템에 있을 때는 아무것도 옮기지 않고 거부해요. 마지막 경우에는 폴더를 직접 복사한 다음 <code>repo edit NAME --path &lt;new-folder&gt;</code>를 실행하세요.</li>
+<li>연결된 워크트리나 서브모듈(<code>.git</code>이 파일인 경우)과, 연결된 워크트리가 있는 체크아웃도 거부해요. 단순한 이름 변경은 그 연결을 끊기 때문이에요. <code>git worktree move</code>를 쓰거나, git으로 옮긴 뒤 <code>git worktree repair</code>를 실행하세요.</li>
+<li>폴더 이름을 바꾼 뒤 프로필을 저장하지 못하면 폴더를 원래 이름으로 되돌리고 종료 코드 1로 끝나요. 되돌리는 것마저 실패하면, 메시지가 폴더의 현재 위치와 프로필을 그곳으로 가리키게 하는 <code>repo edit</code> 명령을 알려 줘요.</li>
+<li>셸이 그 폴더 안에 있었다면, 예전 경로가 사라졌으므로 새 폴더 아래의 같은 위치로 옮겨 가요. 폴더 밖에 있던 셸은 그대로 있어요.</li>
+<li>직접 이름을 바꾼 폴더를 프로필이 가리키게 하려면 <code>repo edit --path</code>를 쓰세요. <a href="#repo-edit">repo edit</a>를 보세요. 상위 폴더 전체의 이름을 바꿨다면 <code>repo relocate</code>를 보세요.</li>
 </ul>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>더 이상 목록에 두고 싶지 않은 프로필을 지워요. 프로필만 지우고, 파일은 디스크에 그대로 남아요. <code>repo remove</code>로도 쓸 수 있어요.</p>
@@ -524,6 +568,7 @@ sub-commands:
   repo clone  clone a repo (all branches; --single-branch for one), register it and cd into it
   repo edit   change fields of a profile (an empty --alias or --version clears it)
   repo ls     list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
+  repo mv     rename or move a profile's checkout folder and update the profile (also: move)
   repo rm     unregister a profile; the folder is never touched (also: remove)
   repo scan   find existing clones under DIR (default: work_root) and register the new ones with --yes
 
@@ -627,7 +672,7 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <li><code>rj p72/</code> 뒤에서 Tab을 누르면 그 체크아웃 안의 폴더를 한 단계씩 보여 줘요. <code>rj p72/s</code>에서 Tab을 누르면 <code>rj p72/src/</code>가 되고 커서는 슬래시 바로 뒤에 놓여요. 다음 Tab은 <code>src</code> 안의 폴더를 보여 줘요. Enter를 누르면 그곳으로 이동해요.</li>
 <li>이름이 점으로 시작하는 폴더는 점을 직접 입력하기 전까지 숨겨져 있어요. <code>rj p72/.</code>처럼요. 체크아웃 밖으로 나가는 경로나 밖을 가리키는 링크는 아무것도 보여 주지 않아요.</li>
 <li><code>repo</code> 뒤에서는 Tab이 하위 명령도 짧은 설명과 함께 보여 줘요. 명령 뒤에서 <code>--</code>와 Tab을 누르면 옵션이 한 줄 설명과 함께 나오고, <code>--ref-type</code> 뒤에서는 <code>branch</code>, <code>tag</code>, <code>commit</code>이 나와요.</li>
-<li><code>repo edit</code>와 <code>repo rm</code>은 프로필 이름을 완성해요. <code>--path</code>, <code>--parent</code>, <code>repo scan</code>의 폴더 자리는 폴더를 완성해요.</li>
+<li><code>repo edit</code>, <code>repo rm</code>, <code>repo mv</code>는 프로필 이름을 완성하고, <code>repo mv</code>는 단어에 <code>/</code>가 있거나 <code>~</code>로 시작하면 새 폴더도 완성해요. <code>--path</code>, <code>--parent</code>, <code>repo scan</code>의 폴더 자리는 폴더를 완성해요.</li>
 </ul>
 <p>리모트의 브랜치와 태그는 완성하지 않아요. 네트워크가 필요하기 때문이에요. <code>repo clone URL</code> 뒤와 <code>--ref</code> 뒤에서는 아무것도 나오지 않아요.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">디렉터리가 없을 때</a></h3>
@@ -812,7 +857,7 @@ profiles:
 <p><code>repo.yaml</code>이나 설정을 손으로 고칠 때 아래 규칙을 확인하세요.</p>
 <ul>
 <li>별칭은 1자에서 64자 사이이고, 글자, 숫자, <code>.</code>, <code>_</code>, <code>+</code>, <code>-</code>로 써요. 첫 글자는 글자, 숫자, <code>_</code> 중 하나여야 해요.</li>
-<li>별칭으로 명령 단어는 쓸 수 없어요. <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>path</code>, <code>help</code>가 여기에 해당해요.</li>
+<li>별칭으로 명령 단어는 쓸 수 없어요. <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>mv</code>, <code>move</code>, <code>path</code>, <code>help</code>가 여기에 해당해요.</li>
 <li>상대 경로인 <code>parent</code>나 <code>~user/...</code>는 거부해요. <code>dir</code>는 경로 한 단계짜리 이름이에요. 두 프로필이 같은 디렉터리를 가리킬 수는 없어요.</li>
 <li><code>ref_type: commit</code>은 <code>repo scan</code>만 써요. 태그에 있지 않은 detached HEAD를 만났을 때예요.</li>
 <li>매핑이 아니거나, <code>parent</code>나 <code>dir</code>가 없거나, parent가 상대 경로거나, 같은 키가 두 번 나오거나, 중첩된 값을 담은 항목은 무시해요. 애드온은 경고만 하고 파일의 그 항목은 건드리지 않아요.</li>
@@ -972,7 +1017,7 @@ repo
 <li><strong>가려지는 곳.</strong> 모든 메시지, <code>repo ls</code>, scan 표, 다른 애드온에 주는 답에서 가려져요. <code>repo.yaml</code>에는 저장한 그대로 남아요. 리모트에 비밀번호가 있으면 애드온이 경고해요. 되도록 ssh 리모트나 git 인증 도우미(credential helper)를 쓰는 편이 좋아요.</li>
 <li><strong>터미널 출력.</strong> 프로필 내용, 폴더 이름, 리모트에 든 제어 문자는 출력하기 전에 지워요.</li>
 <li><strong>여러 터미널.</strong> <code>repo.yaml</code>에 쓸 때는 항상 파일 잠금을 걸어요. 그래서 두 터미널에서 동시에 등록해도 항목이 사라지지 않아요. 잠금이 5초 넘게 풀리지 않으면 오류를 내고 포기해요.</li>
-<li><strong>내 파일.</strong> <code>repo rm</code>은 디렉터리를 절대 지우지 않아요.</li>
+<li><strong>내 파일.</strong> <code>repo rm</code>은 디렉터리를 절대 지우지 않아요. 폴더 이름을 바꾸는 repo 명령은 <code>repo mv</code>뿐이에요. 길을 막는 것이 있으면 거부하고, 프로필을 저장하지 못하면 폴더를 원래대로 되돌려요.</li>
 <li><strong>작업 트리.</strong> <code>--with-trees</code>로 만든 번들에는 그 폴더 안의 모든 것이 들어 있고, 비밀도 포함돼요. 비밀은 알려 주기만 하고 지우지 않으며, 암호화된 번들 안에 있어요. 가져오기는 <code>o</code>라고 답할 때만 폴더를 덮어쓰고, 그때도 예전 폴더를 먼저 백업으로 옮겨요.</li>
 </ul>
 <h2 id="used-by-other-add-ons"><a class="anchor" href="#used-by-other-add-ons">다른 애드온에서 쓰는 방식</a></h2>
