@@ -279,3 +279,208 @@ func TestPendingResumeWrongPassword(t *testing.T) {
 		t.Errorf("pending = %+v, want the entry kept", list)
 	}
 }
+
+// TestResumeGatesBundledPrograms pins D-24 as amended (G-03-2) on the resume side:
+// a program the kept bundle carries is installed, and so run, only after --yes or a
+// y on the terminal, only for an add-on that is enabled and missing, and never the
+// core. Like TestImportGatesBundledPrograms, every path is under t.TempDir, the
+// environment is the importHome map and fakeRun never starts __import.
+func TestResumeGatesBundledPrograms(t *testing.T) {
+	type held struct {
+		h              *importHome
+		gCalls, coreCl string
+		state          string
+	}
+	// heldSetup imports a bundle with a core and a program for g with no terminal
+	// and no --yes: g is pending with ReasonNotConfirmed, and the core copy the
+	// import made is removed again.
+	heldSetup := func(t *testing.T) held {
+		tmp := t.TempDir()
+		s := held{h: newImportHome(t), gCalls: filepath.Join(tmp, "g.calls"), coreCl: filepath.Join(tmp, "core.calls")}
+		core := "#!/bin/sh\nprintf run >> '" + s.coreCl + "'\n"
+		path := programBundle(t, gateCfgG, map[string]string{
+			"bin/my-workspace":   core,
+			"bin/my-workspace-g": markerProgram("g", s.gCalls),
+		}, "g")
+		if g := runGate(t, s.h, path, ImportOptions{}, nil); g.err != nil || len(g.ran) != 0 {
+			t.Fatalf("setup import: %v, ran %v\n%s", g.err, g.ran, g.out)
+		}
+		list := pendingOf(t, s.h)
+		if len(list) != 1 || list[0].Addon != "g" || list[0].Reason != ReasonNotConfirmed {
+			t.Fatalf("setup pending = %+v, want g with ReasonNotConfirmed", list)
+		}
+		if err := os.Remove(s.h.path(".local/bin/my-workspace")); err != nil {
+			t.Fatal(err)
+		}
+		s.state = s.h.path(".local/state/my-workspace")
+		return s
+	}
+	// resume runs Resume of s's home; ask answers the question (nil: none expected).
+	type resumed struct {
+		out     string
+		ran     []string
+		prompts []string
+		err     error
+	}
+	resume := func(t *testing.T, h *importHome, o ImportOptions, ask func(string) (bool, bool)) resumed {
+		var r resumed
+		var stderr bytes.Buffer
+		o.Password, o.Getenv, o.Stderr = importPassword, h.getenv, &stderr
+		o.Now = func() time.Time { return importNow }
+		o.Run = fakeRun(t, h, nil, map[string]string{"g": gateResult, "k": `{"schema":1,"changes":[{"action":"add","kind":"x","subject":"k1"}]}`}, &r.ran)
+		o.Confirm = func(prompt string) (bool, bool) {
+			r.prompts = append(r.prompts, prompt)
+			if ask == nil {
+				t.Errorf("a question was asked, want none: %q", prompt)
+				return false, false
+			}
+			return ask(prompt)
+		}
+		_, r.err = Resume(o)
+		r.out = stderr.String()
+		return r
+	}
+	noKeptBundles := func(t *testing.T, s held) {
+		t.Helper()
+		files, _ := filepath.Glob(filepath.Join(PendingDir(s.state), "*.mwbundle"))
+		if len(files) != 0 {
+			t.Errorf("kept bundles left behind: %v", files)
+		}
+	}
+	installed := func(t *testing.T, s held, r resumed) {
+		t.Helper()
+		if r.err != nil {
+			t.Fatalf("Resume: %v\n%s", r.err, r.out)
+		}
+		if !s.h.exists("addons/my-workspace-g") || !strings.Contains(readFile(t, s.gCalls), "__manifest") {
+			t.Errorf("the program was not installed and asked for its manifest:\n%s", r.out)
+		}
+		if strings.Join(r.ran, ",") != "g" || len(pendingOf(t, s.h)) != 0 {
+			t.Errorf("ran = %v, pending = %+v; want g run and nothing pending", r.ran, pendingOf(t, s.h))
+		}
+		noKeptBundles(t, s)
+		if s.h.exists(".local/bin/my-workspace") || fileExists(s.coreCl) {
+			t.Errorf("resume put the core program back or ran it")
+		}
+		mustHave(t, r.out, "import --resume: program my-workspace-g: install", "import --resume: g: 1 added")
+	}
+	stillHeld := func(t *testing.T, s held, r resumed) {
+		t.Helper()
+		if r.err != nil {
+			t.Fatalf("Resume: %v\n%s", r.err, r.out)
+		}
+		if s.h.exists("addons/my-workspace-g") || fileExists(s.gCalls) || len(r.ran) != 0 {
+			t.Errorf("a program was written or run without a yes (ran %v)", r.ran)
+		}
+		if s.h.exists(".local/bin/my-workspace") || fileExists(s.coreCl) {
+			t.Errorf("resume put the core program back or ran it")
+		}
+		if list := pendingOf(t, s.h); len(list) != 1 || list[0].Addon != "g" || list[0].Reason != ReasonNotConfirmed {
+			t.Errorf("pending = %+v, want g kept", list)
+		}
+	}
+
+	t.Run("no-terminal", func(t *testing.T) {
+		s := heldSetup(t)
+		r := resume(t, s.h, ImportOptions{}, nil)
+		stillHeld(t, s, r)
+		mustHave(t, r.out, "import --resume: "+gateS5, "still pending: g (its program from the bundle was not confirmed)")
+	})
+
+	t.Run("declined", func(t *testing.T) {
+		s := heldSetup(t)
+		r := resume(t, s.h, ImportOptions{Interactive: true}, func(string) (bool, bool) { return false, true })
+		stillHeld(t, s, r)
+		if len(r.prompts) != 1 || r.prompts[0] != gateQuestion {
+			t.Fatalf("prompts = %q, want exactly %q", r.prompts, gateQuestion)
+		}
+		mustHave(t, r.out, gateS1g, gateS4, "still pending: g (its program from the bundle was not confirmed)")
+		mustNotHave(t, r.out, "my-workspace-g, my-workspace", "program my-workspace:")
+	})
+
+	t.Run("yes", func(t *testing.T) {
+		s := heldSetup(t)
+		installed(t, s, resume(t, s.h, ImportOptions{Yes: true}, nil))
+	})
+
+	t.Run("accepted", func(t *testing.T) {
+		s := heldSetup(t)
+		r := resume(t, s.h, ImportOptions{Interactive: true}, func(string) (bool, bool) { return true, true })
+		installed(t, s, r)
+		if len(r.prompts) != 1 {
+			t.Errorf("prompts = %q, want one", r.prompts)
+		}
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		s := heldSetup(t)
+		r := resume(t, s.h, ImportOptions{DryRun: true, Interactive: true}, nil)
+		stillHeld(t, s, r)
+		mustHave(t, r.out, "import --resume (dry run): "+gateS6, "import --resume (dry run): "+gateS9g)
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		s := heldSetup(t)
+		s.h.write(t, ".config/my-workspace/config.yaml", "schema: 1\naddons:\n  g:\n    enabled: false\n")
+		r := resume(t, s.h, ImportOptions{Yes: true}, nil)
+		if r.err != nil {
+			t.Fatalf("Resume: %v\n%s", r.err, r.out)
+		}
+		if s.h.exists("addons/my-workspace-g") || len(r.ran) != 0 || len(pendingOf(t, s.h)) != 1 {
+			t.Errorf("a disabled add-on got its program or data (ran %v)", r.ran)
+		}
+		mustHave(t, r.out, "still pending: g (disabled in config.yaml)")
+	})
+
+	t.Run("user-installed", func(t *testing.T) {
+		s := heldSetup(t)
+		own := filepath.Join(t.TempDir(), "own.calls")
+		script := markerProgram("g", own)
+		s.h.write(t, "addons/my-workspace-g", script)
+		if err := os.Chmod(s.h.path("addons/my-workspace-g"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r := resume(t, s.h, ImportOptions{}, nil)
+		if r.err != nil {
+			t.Fatalf("Resume: %v\n%s", r.err, r.out)
+		}
+		if !strings.Contains(readFile(t, own), "__manifest") || fileExists(s.gCalls) || strings.Join(r.ran, ",") != "g" {
+			t.Errorf("the user's own program must run, not the bundle's (ran %v)", r.ran)
+		}
+		if readFile(t, s.h.path("addons/my-workspace-g")) != script || len(pendingOf(t, s.h)) != 0 {
+			t.Errorf("the user's program was replaced or the entry stayed")
+		}
+	})
+
+	// Plan 03-17 never writes a disabled add-on's program. Once the user enables
+	// the add-on, resume offers it.
+	t.Run("enabled-later", func(t *testing.T) {
+		tmp := t.TempDir()
+		kCalls := filepath.Join(tmp, "k.calls")
+		h := newImportHome(t)
+		path := programBundle(t, gateCfgGOnly, map[string]string{
+			"bin/my-workspace-g": markerProgram("g", filepath.Join(tmp, "g.calls")),
+			"bin/my-workspace-k": markerProgram("k", kCalls),
+		}, "g", "k")
+		if g := runGate(t, h, path, ImportOptions{Yes: true}, nil); g.err != nil {
+			t.Fatalf("setup import: %v\n%s", g.err, g.out)
+		}
+		list := pendingOf(t, h)
+		if len(list) != 1 || list[0].Addon != "k" || list[0].Reason != "disabled in config.yaml" || h.exists("addons/my-workspace-k") {
+			t.Fatalf("setup pending = %+v (k program present: %v), want k disabled and not installed", list, h.exists("addons/my-workspace-k"))
+		}
+		h.write(t, ".config/my-workspace/config.yaml", gateCfgGK)
+		r := resume(t, h, ImportOptions{Interactive: true}, func(string) (bool, bool) { return true, true })
+		if r.err != nil {
+			t.Fatalf("Resume: %v\n%s", r.err, r.out)
+		}
+		if len(r.prompts) != 1 {
+			t.Fatalf("prompts = %q, want one", r.prompts)
+		}
+		mustHave(t, r.out, "the bundle carries add-on programs that are not installed here: my-workspace-k\n", "program my-workspace-k: install", "import --resume: k: 1 added")
+		mustNotHave(t, r.out, "my-workspace-g")
+		if !h.exists("addons/my-workspace-k") || !strings.Contains(readFile(t, kCalls), "__manifest") || strings.Join(r.ran, ",") != "k" || len(pendingOf(t, h)) != 0 {
+			t.Errorf("k was not installed from the kept bundle and run (ran %v, pending %+v)", r.ran, pendingOf(t, h))
+		}
+	})
+}
