@@ -25,34 +25,38 @@ These packages make up the core: commands, config, init and the calls to add-ons
 | Directory | What it is for | Start with |
 | --- | --- | --- |
 | `internal/cli` | The core's commands, built with cobra. | `NewRoot`, `Run`, `Main` |
-| `internal/config` | Loads and checks `config.yaml`. | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError` |
+| `internal/config` | Loads and checks `config.yaml`, including the `ui:` display section. | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError`, `LoadUI`, `ResolveSymbols` |
 | `internal/paths` | Works out where the config, state, cache and add-on directories are. | `Resolve`, `Dirs` |
-| `internal/initgen` | Generates the init script that defines the [shell functions](../site/en/glossary.html#shell-function). | `Generate`, `Check`, `ReadLastGood`, `HandshakeEnv` |
-| `internal/addon` | Finds add-ons and runs the calls the core makes to them. | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv`, `RunExport`, `PrepareImport`, `RunDoctor` |
+| `internal/initgen` | Generates the init script that defines the [shell functions](../site/en/glossary.html#shell-function) and their completer stubs. | `Generate`, `Check`, `ReadLastGood`, `HandshakeEnv`, `ResolvedNames`, `CheckName` |
+| `internal/addon` | Finds add-ons and runs the calls the core makes to them. | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv`, `RunExport`, `PrepareImport`, `RunDoctor`, `RunComplete`, `RunValidate`, `NamesEnv`, `UIEnv` |
 | `internal/directive` | Checks the changes add-ons ask for and turns them into shell code. | `Parse`, `Validate`, `RenderAllFor`, `Finalize` |
-| `internal/dialect` | Writes code for each shell, including all quoting. | `Parse`, `Shell` and its `Render*` methods, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
-| `internal/dialect/templates` | The bash, zsh and fish templates for the generated functions. | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
+| `internal/dialect` | Writes code for each shell, including all quoting and the completer stubs. | `Parse`, `Shell` and its `Render*` methods, `HasCompletion`, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
+| `internal/dialect/templates` | The bash, zsh and fish templates for the generated functions and their completers. | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
 | `internal/dialect/shellnames` | Each shell's builtins and reserved words, generated from the real shells. | `README.md` |
 | `internal/diag` | Prints one-line warnings to stderr. | `Warning`, `Write` |
 | `internal/fsutil` | Safe file helpers. | `WriteFileAtomic`, `ReadOwnedRegular`, `ReadResolved`, `UpdateFile`, `GCStaleMatching` |
-| `internal/yamlio` | The one wrapper around the YAML library. | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend` |
+| `internal/yamlio` | The one wrapper around the YAML library. | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend`, `SetScalar` |
 | `internal/matcher` | Fuzzy matching and cleaning text for display. | `Find`, `Join`, `Sanitize` |
-| `internal/picker` | The interactive list for choosing one item. | `Run`, `New`, `Validate`, `Sanitized`, `WritePlain` |
+| `internal/picker` | The interactive list for choosing one item. | `Run`, `RunWith`, `New`, `NewWith`, `Options`, `DefaultOptions`, `Validate`, `Sanitized`, `WritePlain` |
+| `internal/formrun` | The editor launcher and the form runner that the core and the repo add-on share: Ctrl-Z is ignored and typed-ahead input is discarded. | `RunForm`, `RunFormWith`, `RunEditor`, `ChooseEditor` |
+| `internal/namecheck` | The scans for what a function name would hide: a command on `PATH`, an rc alias, a fish function file. `doctor` and `addons enable` share them. | `PathCommand`, `RCAliasFiles`, `FindAlias`, `FishFunctionFile` |
 
 Notes:
 
-- **`internal/cli`** has the public `init`, `config init`, `addons`, `export`, `import`, `inspect`, `hook`, `doctor` and `version`, and the hidden `run`, `query` and `pick` that generated code calls. Failures map to exit codes 2 (usage), 65, 70, 78, and 127 for `run`. The new commands also use 75 when they need a password or an answer and there is no terminal.
-- **`internal/config`** covers declared and unknown keys, duplicate keys, add-on settings and the starter file text.
+- **`internal/cli`** has the public `init`, `config init`, `config edit`, `addons` (with `enable`, `disable` and `rename`), `export`, `import`, `inspect`, `hook`, `doctor`, `help` and `version`, and the hidden `run`, `query`, `pick` and `__complete-fn` that generated code calls. Failures map to exit codes 2 (usage), 65, 70, 78, and 127 for `run`. The new commands also use 75 when they need a password or an answer and there is no terminal. Cobra's own `completion` command is off. `help.go` builds `mw help` and the entry name, `complete.go` is `__complete-fn`, and `complete_entry.go` attaches the value completers of cobra's `__complete` for the entry function. `addons_enable.go` holds enable, disable, rename, the clash check and the config patch, and `config_edit.go` holds `config edit` with its recovery loop. `askTree` in `import.go` asks the per-folder question for working trees.
+- **`internal/config`** covers declared and unknown keys, duplicate keys, add-on settings and the starter file text. `ui.go` holds the `ui:` section (`UI`, `DefaultUI`, `WithDefaults`, `LoadUI`, `ResolveSymbols`). It is parsed key by key, so a bad display value only warns and never breaks the file.
 - **`internal/paths`** reads the environment through an injected lookup and never uses `os/user` or `os.UserConfigDir`.
-- **`internal/initgen`** decides function names, renders the script and replays the last good snapshot when needed. `Check` does the same work as `Generate` but writes nothing, so `doctor` can look at a setup without changing it.
-- **`internal/addon`** runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details. `lifecycle.go` holds the export and import calls and the environment they get, and `doctor.go` holds the `__doctor` call.
+- **`internal/initgen`** decides function names, renders the script and replays the last good snapshot when needed. `Check` does the same work as `Generate` but writes nothing, so `doctor` can look at a setup without changing it. `names.go` holds `ResolvedNames`, the names an add-on is told, and `CheckName`, the refusal text for one name in one shell. `generate.go` also writes the completer prelude once and a stub after each function.
+- **`internal/addon`** runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details. `lifecycle.go` holds the export and import calls and the environment they get, and `doctor.go` holds the `__doctor` call. `names.go` renders `MW_COMMAND_NAMES`, `complete.go` is the `__complete` call (`RunComplete`, bounded by `CompleteTimeout`), `validate.go` is the `__validate` call and `uienv.go` renders `MW_UI`.
 - **`internal/directive`** handles [directives](../site/en/glossary.html#directive), the changes an add-on asks the shell to make. Validation is all or nothing, and it owns the denied names and the safe write into the shell's temporary file.
-- **`internal/dialect`** is the only place that quotes values or splices a function name into code.
+- **`internal/dialect`** is the only place that quotes values or splices a function name into code. It also renders the completer stubs (`RenderCompletePrelude`, `RenderComplete`, `RenderEntryComplete`), and `HasCompletion` says which shells have them.
 - **`internal/dialect/shellnames`** holds 18 lists named `<lane>-<shell>-builtins` or `-reserved`. Regenerate them with `make gen-shell-names`, never by hand.
 - **`internal/fsutil`** offers atomic writes, reads that trust only your own regular files, and the locked read-modify-write `UpdateFile`.
-- **`internal/yamlio`** is the only non-test package that imports the YAML library, and it can edit YAML without losing comments.
+- **`internal/yamlio`** is the only non-test package that imports the YAML library, and it can edit YAML without losing comments. `patch.go` changes one scalar in the original bytes and leaves everything else as it was (`SetScalar`, which refuses with `ErrUnsupportedLayout` rather than guess), with a node-tree fallback that tags values correctly (`SetPathTagged`, `MapSetTagged`).
 - **`internal/matcher`** holds the [fuzzy matching](../site/en/glossary.html#fuzzy-match) shared by the repo add-on's jump and the picker. `Sanitize` strips control and bidirectional characters.
-- **`internal/picker`** is the core's [picker](../site/en/glossary.html#picker), built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on `/dev/tty`. Three small files handle an Enter typed before the picker appeared. `typeahead.go` holds `pendingReader`, which turns that queued Enter into a selection on every system. `typeahead_linux.go` switches the terminal to raw mode itself and counts the bytes already queued with `TIOCINQ`. `typeahead_other.go` is the stub for other systems, which counts none.
+- **`internal/picker`** is the core's [picker](../site/en/glossary.html#picker), built with Bubble Tea, plus its plain-text fallback. Only the core draws it, on `/dev/tty`. Three small files handle an Enter typed before the picker appeared. `typeahead.go` holds `pendingReader`, which turns that queued Enter into a selection on every system. `typeahead_linux.go` switches the terminal to raw mode itself and counts the bytes already queued with `TIOCINQ`. `typeahead_other.go` is the stub for other systems, which counts none. `Options` and `DefaultOptions` hold the display settings (rows, layout, prompt, cursor, marker, colours) that `RunWith` and `NewWith` take, and a request `Title` is drawn as the first line and printed first by `WritePlain`.
+- **`internal/formrun`** is what the core and the repo add-on both use to open an editor or a form. `editor.go` runs `$VISUAL` or `$EDITOR` by argument list, never through a shell. `form.go` runs huh forms with the Ctrl-Z rules, `suspend_linux.go` holds the terminal's suspend character off and `flush_linux.go` discards typed-ahead input. It prints nothing and never exits: a line-mode form that was interrupted returns `InterruptedError` to its caller. `cmd/my-workspace-repo/boundary_test.go` lists it among the packages the repo add-on may import.
+- **`internal/namecheck`** is text scans and stats only: nothing is sourced, started or executed. `PathCommand` looks for a command on `PATH` with a timeout, `RCAliasFiles` and `FindAlias` look for an alias in each shell's rc files, and `FishFunctionFile` for a fish function file. `doctor` (`names.go`) and `addons enable` and `addons rename` share it, so they agree on what a clash is.
 
 ## Moving and checking a workspace
 
@@ -61,22 +65,22 @@ These packages carry a workspace to another machine and check that the setup is 
 | Directory | What it is for | Start with |
 | --- | --- | --- |
 | `internal/portable` | The export, import and inspect flows, and the config merge between them. | `Export`, `Import`, `Resume`, `Inspect`, `MergeConfig` |
-| `internal/bundle` | The bundle file: its format, password envelope and size limits. | `Write`, `Read`, `Manifest`, `Contents` |
-| `internal/backup` | The timestamped folder that holds the old copy of every file an import changes. | `New`, `Session.Save` |
-| `internal/secrets` | Finds secrets in text and masks them. | `Scan`, `Mask` |
+| `internal/bundle` | The bundle file: its format, password envelope and size limits. | `Write`, `Read`, `WriteStream`, `ReadStream`, `Manifest`, `Contents` |
+| `internal/backup` | The timestamped folder that holds the old copy of every file an import changes. | `New`, `Session.Save`, `Session.MoveIn` |
+| `internal/secrets` | Finds secrets in text and masks them. | `Scan`, `Mask`, `ScanTreeFile` |
 | `internal/rchook` | The only code that edits a user's [rc file](../site/en/glossary.html#rc-file). | `PlanInstall`, `PlanRemove`, `Compute`, `Preview`, `Apply`, `Detect` |
 | `internal/ttyio` | Questions and password prompts on `/dev/tty`. | `Confirm`, `ReadPassword` |
 | `internal/doctor` | The checks of `doctor` and the repairs of `doctor --fix`. | `Run`, `Register`, `PlanFixes`, `ExitCode` |
 
 Notes:
 
-- **`internal/portable`** speaks to add-ons only through the lifecycle calls in `internal/addon`. The bundle is reached only through `internal/bundle`. The files `export.go`, `import.go` and `inspect.go` are the three commands. The config is handled in `merge.go` and `configpaths.go`, the programs inside a bundle in `binaries.go`, and the data that waits for `import --resume` in `pending.go` and `step.go`.
-- **`internal/bundle`** reads and writes with the same limits, so a bundle that `Write` makes is always one `Read` accepts. `Read` refuses a wrong password and a damaged or newer file, and it stops a decompression bomb at the size cap. It lists files whose checksum does not match instead of failing.
-- **`internal/backup`** creates nothing until the first copy, never deletes anything, and keeps the first copy of a file when the same import saves it twice.
-- **`internal/secrets`** is the core's own scanner. It finds passwords in URLs, keys named like secrets and PEM private keys. A clean scan means nothing it knows, not nothing secret.
+- **`internal/portable`** speaks to add-ons only through the lifecycle calls in `internal/addon`. The bundle is reached only through `internal/bundle`. The files `export.go`, `import.go` and `inspect.go` are the three commands. The config is handled in `merge.go` and `configpaths.go`, the programs inside a bundle in `binaries.go`, and the data that waits for `import --resume` in `pending.go` and `step.go`. Working trees have their own files: `trees.go` declares, selects, measures and packs them (with the export checklist and the progress line), `restore.go` unpacks them through `os.Root` and places them, and `space_linux.go` answers the free-space question, where `space_other.go` says it cannot tell.
+- **`internal/bundle`** reads and writes with the same limits, so a bundle that `Write` makes is always one `Read` accepts. `Read` refuses a wrong password and a damaged or newer file, and it stops a decompression bomb at the size cap. It lists files whose checksum does not match instead of failing. `stream.go` is format 2: `WriteStream` and `ReadStream` carry working trees as streamed `trees/NNNN.tar` entries after the in-memory ones, and a bundle without trees stays format 1.
+- **`internal/backup`** creates nothing until the first copy, never deletes anything, and keeps the first copy of a file when the same import saves it twice. `MoveIn` moves a whole folder into the session instead of copying it, for a working tree that an import overwrites, and refuses to cross devices (`ErrCrossDevice`).
+- **`internal/secrets`** is the core's own scanner. It finds passwords in URLs, keys named like secrets and PEM private keys. A clean scan means nothing it knows, not nothing secret. `files.go` (`ScanTreeFile`) judges one file of a working tree by its name and content.
 - **`internal/rchook`** owns every byte the core writes into an rc file. `Compute` and `ComputeRemove` are pure functions on the file's text, and `Apply` writes the result atomically after saving the old file.
 - **`internal/ttyio`** never touches stdin or stdout, because a shell function may be capturing stdout and a pipeline may feed stdin. `ReadPassword` restores the terminal on Ctrl-C and ignores Ctrl-Z.
-- **`internal/doctor`** has one section per area, each added with `Register`. The core's checks are in `core.go`, `names.go`, `pathscan.go` and `pending.go`. `addons.go` runs the add-ons' own checks in parallel, and `fix.go` plans the repairs. `render.go` prints the text and JSON reports.
+- **`internal/doctor`** has one section per area, each added with `Register`. The core's checks are in `core.go`, `names.go`, `pathscan.go` and `pending.go`. `addons.go` runs the add-ons' own checks in parallel, and `fix.go` plans the repairs. `render.go` prints the text and JSON reports. `core.go` also warns when an enabled add-on declares neither `help` nor `complete`.
 
 ## The repo add-on
 
@@ -95,7 +99,9 @@ A profile is one saved entry for a repository checkout. The package has one file
 - `infer.go` guesses project and version and hides secrets in URLs, and `gitx.go` makes the git calls.
 - `export.go`, `import.go` and `doctor.go` answer the three lifecycle verbs. Export writes `repo.yaml` and the recent history with portable paths and lists the secrets in it. Import merges profiles with `Store.Merge`, asks which missing repositories to clone again and clones them with the code of `repo clone`. Doctor only reads and reports missing checkouts.
 - `drift.go` is doctor's check for git drift. Three read-only git calls gather the facts of a checkout (`gatherFacts`), and `driftChecks` decides from them without running git. With `doctor --online` it also asks the remote with `git ls-remote`.
-- `form.go` and `formflush_linux.go` hold the profile form's keys and the flush of an Enter typed before the form appeared.
+- `complete.go` answers `__complete` for the repo add-on (sub-commands, flags, profile targets and folders, built on `CompleteArgs`), and `validate.go` answers `__validate` for `repo.yaml` with the store's own decoder.
+- `rows.go` holds the columns of the picker and `repo ls` (`ParseColumns`, `CellsFor`) and the marks that follow the user's symbol setting.
+- `form.go` holds the profile form's keys. The form runner, the editor launcher and the typed-ahead flush live in `internal/formrun`, and `editor.go` and the `runForm` wrappers only keep this add-on's old names for them.
 
 ## Public surface for add-on authors
 
@@ -103,12 +109,12 @@ The public surface is the set of packages that add-on authors may import. Treat 
 
 | Directory | What it is for | Start with |
 | --- | --- | --- |
-| `pkg/protocol` | The shared rules between the core and add-ons. | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest` |
-| `pkg/addonsdk` | The Go SDK that add-ons are built with. | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `DecodeSettings`, `PortablePaths`, `BackupFile`, `ExitCode` |
+| `pkg/protocol` | The shared rules between the core and add-ons. | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest`, `CompleteAnswer`, `ValidateRequest`, `Symbols`, `TreeDecl` |
+| `pkg/addonsdk` | The Go SDK that add-ons are built with. | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `Handlers`, `CommandSpec`, `CompleteArgs`, `DecodeSettings`, `PortablePaths`, `BackupFile`, `ExitCode` |
 
-`pkg/protocol` holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. `lifecycle.go` has the export, import and doctor types and the limits that fit together. Changes follow the compatibility policy in [Add-on protocol and SDK](addon-protocol.md#compatibility-policy).
+`pkg/protocol` holds the version, verbs, directive ops, environment variable names and manifest types. It also has the query and pick request and answer types, exit codes and limits. `lifecycle.go` has the export, import and doctor types (the working-tree declarations among them) and the limits that fit together. `complete.go` has the `__complete` and `__validate` verbs, the `help`, `complete` and `validate` features, the declared files, the answer types and their limits, and the `Symbols` that `MW_UI` carries. Changes follow the compatibility policy in [Add-on protocol and SDK](addon-protocol.md#compatibility-policy).
 
-`pkg/addonsdk` reads the environment, including `Context.DoctorOnline`, which is true when `doctor --online` made the call (the core sets `protocol.EnvDoctorOnline` for it). It appends directives and dispatches `__manifest`, `__init`, `run`, `__query`, `__export`, `__import` and `__doctor`. It also offers `Pick`, `Query` and `DecodeSettings`. `PortablePaths` and `BackupFile` in `lifecycle.go` help an add-on move its paths and back up its files.
+`pkg/addonsdk` reads the environment, including `Context.DoctorOnline`, which is true when `doctor --online` made the call (the core sets `protocol.EnvDoctorOnline` for it). It appends directives and dispatches `__manifest`, `__init`, `run`, `__query`, `__export`, `__import`, `__doctor`, `__complete` and `__validate`. It also offers `Pick`, `Query` and `DecodeSettings`. `Context.CommandName` and `Context.Symbols` give an add-on the user's command names and message marks. `Handlers.Complete` and `Handlers.Validate` serve the two newer verbs, and the SDK adds the matching feature to the manifest it prints. `help.go` holds `CommandSpec`, one definition of a command's flags that yields help, usage errors and flag candidates, and `completeargs.go` holds `CompleteArgs`, which completes flags, flag values and positionals from it. `PortablePaths` and `BackupFile` in `lifecycle.go` help an add-on move its paths and back up its files.
 
 ## Tests and tools
 

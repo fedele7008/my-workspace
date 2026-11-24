@@ -27,34 +27,38 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 | 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
 | `internal/cli` | cobra로 만든 코어 명령 | `NewRoot`, `Run`, `Main` |
-| `internal/config` | `config.yaml` 불러오기와 검사 | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError` |
+| `internal/config` | `config.yaml` 불러오기와 검사, `ui:` 표시 절 포함 | `Load`, `Default`, `StarterYAML`, `ValidAddonName`, `BrokenError`, `LoadUI`, `ResolveSymbols` |
 | `internal/paths` | 설정, 상태, 캐시, 애드온 디렉터리 위치 계산 | `Resolve`, `Dirs` |
-| `internal/initgen` | [셸 함수(shell function)](../../site/ko/glossary.html#shell-function)를 정의하는 init 스크립트 생성 | `Generate`, `Check`, `ReadLastGood`, `HandshakeEnv` |
-| `internal/addon` | 애드온 찾기와 코어가 애드온에 거는 호출 실행 | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv`, `RunExport`, `PrepareImport`, `RunDoctor` |
+| `internal/initgen` | [셸 함수(shell function)](../../site/ko/glossary.html#shell-function)와 그 완성기 스텁을 정의하는 init 스크립트 생성 | `Generate`, `Check`, `ReadLastGood`, `HandshakeEnv`, `ResolvedNames`, `CheckName` |
+| `internal/addon` | 애드온 찾기와 코어가 애드온에 거는 호출 실행 | `Resolve`, `Discover`, `LoadManifest`, `Handshake`, `InitDirectives`, `RunQuery`, `ParseManifest`, `ContractEnv`, `RunExport`, `PrepareImport`, `RunDoctor`, `RunComplete`, `RunValidate`, `NamesEnv`, `UIEnv` |
 | `internal/directive` | 애드온이 요청한 변경을 검사하고 셸 코드로 바꾸기 | `Parse`, `Validate`, `RenderAllFor`, `Finalize` |
-| `internal/dialect` | 셸별 코드 작성과 모든 인용 처리 | `Parse`, `Shell`과 그 `Render*` 메서드, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
-| `internal/dialect/templates` | 생성되는 함수의 bash, zsh, fish 템플릿 | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
+| `internal/dialect` | 셸별 코드 작성과 모든 인용 처리, 완성기 스텁 | `Parse`, `Shell`과 그 `Render*` 메서드, `HasCompletion`, `QuotePOSIX`, `QuoteFish`, `ReservedOrBuiltin`, `TemplateWords` |
+| `internal/dialect/templates` | 생성되는 함수와 그 완성기의 bash, zsh, fish 템플릿 | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
 | `internal/dialect/shellnames` | 실제 셸에서 뽑아 낸 셸별 내장 명령과 예약어 | `README.md` |
 | `internal/diag` | stderr에 한 줄 경고 출력 | `Warning`, `Write` |
 | `internal/fsutil` | 안전한 파일 도우미 | `WriteFileAtomic`, `ReadOwnedRegular`, `ReadResolved`, `UpdateFile`, `GCStaleMatching` |
-| `internal/yamlio` | YAML 라이브러리를 감싸는 유일한 래퍼 | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend` |
+| `internal/yamlio` | YAML 라이브러리를 감싸는 유일한 래퍼 | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend`, `SetScalar` |
 | `internal/matcher` | 퍼지 매칭과 화면 표시용 텍스트 정리 | `Find`, `Join`, `Sanitize` |
-| `internal/picker` | 항목 하나를 고르는 대화형 목록 | `Run`, `New`, `Validate`, `Sanitized`, `WritePlain` |
+| `internal/picker` | 항목 하나를 고르는 대화형 목록 | `Run`, `RunWith`, `New`, `NewWith`, `Options`, `DefaultOptions`, `Validate`, `Sanitized`, `WritePlain` |
+| `internal/formrun` | 코어와 repo 애드온이 함께 쓰는 편집기 실행기와 폼 실행기. Ctrl-Z는 무시하고 미리 친 입력은 버려요. | `RunForm`, `RunFormWith`, `RunEditor`, `ChooseEditor` |
+| `internal/namecheck` | 함수 이름이 가릴 수 있는 것을 찾는 검사. `PATH`의 명령, rc 별칭, fish 함수 파일이에요. `doctor`와 `addons enable`이 함께 써요. | `PathCommand`, `RCAliasFiles`, `FindAlias`, `FishFunctionFile` |
 
 메모:
 
-- **`internal/cli`**에는 공개 명령 `init`, `config init`, `addons`, `export`, `import`, `inspect`, `hook`, `doctor`, `version`과, 생성된 코드가 부르는 숨겨진 명령 `run`, `query`, `pick`이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, `run`은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요.
-- **`internal/config`**는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요.
+- **`internal/cli`**에는 공개 명령 `init`, `config init`, `config edit`, `addons`(`enable`, `disable`, `rename` 포함), `export`, `import`, `inspect`, `hook`, `doctor`, `help`, `version`과, 생성된 코드가 부르는 숨겨진 명령 `run`, `query`, `pick`, `__complete-fn`이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, `run`은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 `completion` 명령은 꺼 두었어요. `help.go`는 `mw help`와 진입 이름을, `complete.go`는 `__complete-fn`을 만들고, `complete_entry.go`는 진입 함수가 쓰는 cobra `__complete`의 값 완성기를 붙여요. `addons_enable.go`에는 enable, disable, rename, 충돌 검사, 설정 패치가, `config_edit.go`에는 복구 루프가 있는 `config edit`이 있어요. `import.go`의 `askTree`는 작업 트리의 폴더별 질문을 해요.
+- **`internal/config`**는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요. `ui.go`에는 `ui:` 절(`UI`, `DefaultUI`, `WithDefaults`, `LoadUI`, `ResolveSymbols`)이 있어요. 이 절은 키 하나씩 파싱해서, 잘못된 표시 값은 경고만 내고 파일을 깨뜨리지 않아요.
 - **`internal/paths`**는 주입받은 조회 함수로 환경 변수를 읽고, `os/user`나 `os.UserConfigDir`은 절대 쓰지 않아요.
-- **`internal/initgen`**은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. `Check`는 `Generate`와 같은 일을 하지만 아무것도 쓰지 않아서, `doctor`가 설정을 바꾸지 않고 살펴볼 수 있어요.
-- **`internal/addon`**은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요. `lifecycle.go`에는 export, import 호출과 그 호출이 받는 환경이, `doctor.go`에는 `__doctor` 호출이 있어요.
+- **`internal/initgen`**은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. `Check`는 `Generate`와 같은 일을 하지만 아무것도 쓰지 않아서, `doctor`가 설정을 바꾸지 않고 살펴볼 수 있어요. `names.go`에는 애드온에 알려 주는 이름인 `ResolvedNames`와, 이름 하나를 셸 하나에서 거부하는 문구인 `CheckName`이 있어요. `generate.go`는 완성기 prelude도 한 번 쓰고 함수마다 스텁을 뒤에 써요.
+- **`internal/addon`**은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요. `lifecycle.go`에는 export, import 호출과 그 호출이 받는 환경이, `doctor.go`에는 `__doctor` 호출이 있어요. `names.go`는 `MW_COMMAND_NAMES`를 만들고, `complete.go`는 `__complete` 호출(`RunComplete`, `CompleteTimeout`이 한도예요)이고, `validate.go`는 `__validate` 호출이고, `uienv.go`는 `MW_UI`를 만들어요.
 - **`internal/directive`**는 애드온이 셸에 요청하는 변경인 [디렉티브(directive)](../../site/ko/glossary.html#directive)를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.
-- **`internal/dialect`**는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요.
+- **`internal/dialect`**는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요. 완성기 스텁도 렌더링하고(`RenderCompletePrelude`, `RenderComplete`, `RenderEntryComplete`), `HasCompletion`은 어느 셸에 스텁이 있는지 알려 줘요.
 - **`internal/dialect/shellnames`**에는 `<lane>-<shell>-builtins` 또는 `-reserved`라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 `make gen-shell-names`로 다시 만드세요.
 - **`internal/fsutil`**은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 `UpdateFile`을 제공해요.
-- **`internal/yamlio`**는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요.
+- **`internal/yamlio`**는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요. `patch.go`는 원본 바이트의 스칼라 하나만 바꾸고 나머지는 그대로 둬요(`SetScalar`는 짐작하는 대신 `ErrUnsupportedLayout`으로 거부해요). 값에 알맞은 태그를 붙이는 노드 트리 대체 경로도 있어요(`SetPathTagged`, `MapSetTagged`).
 - **`internal/matcher`**에는 repo 애드온의 이동과 피커가 함께 쓰는 [퍼지 매칭(fuzzy matching)](../../site/ko/glossary.html#fuzzy-match)이 있어요. `Sanitize`는 제어 문자와 양방향 문자를 없애요.
-- **`internal/picker`**는 Bubble Tea로 만든 코어의 [피커(picker)](../../site/ko/glossary.html#picker)와 일반 텍스트 대체 출력이에요. 피커는 코어만, `/dev/tty`에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. `typeahead.go`의 `pendingReader`는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. `typeahead_linux.go`는 터미널을 직접 raw 모드로 바꾸고 `TIOCINQ`로 이미 큐에 있는 바이트 수를 세요. `typeahead_other.go`는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요.
+- **`internal/picker`**는 Bubble Tea로 만든 코어의 [피커(picker)](../../site/ko/glossary.html#picker)와 일반 텍스트 대체 출력이에요. 피커는 코어만, `/dev/tty`에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. `typeahead.go`의 `pendingReader`는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. `typeahead_linux.go`는 터미널을 직접 raw 모드로 바꾸고 `TIOCINQ`로 이미 큐에 있는 바이트 수를 세요. `typeahead_other.go`는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요. `Options`와 `DefaultOptions`에는 `RunWith`와 `NewWith`가 받는 표시 설정(행 수, 레이아웃, 프롬프트, 커서, 표시, 색)이 있고, 요청의 `Title`은 첫 줄로 그려지며 `WritePlain`도 가장 먼저 출력해요.
+- **`internal/formrun`**은 코어와 repo 애드온이 편집기나 폼을 열 때 함께 쓰는 곳이에요. `editor.go`는 `$VISUAL`이나 `$EDITOR`를 인자 목록으로 실행하고 셸은 거치지 않아요. `form.go`는 Ctrl-Z 규칙을 지키며 huh 폼을 실행하고, `suspend_linux.go`는 터미널의 일시 중지 문자를 꺼 두고, `flush_linux.go`는 미리 친 입력을 버려요. 아무것도 출력하지 않고 스스로 끝내지도 않아요. 중단된 줄 단위 폼은 호출한 쪽에 `InterruptedError`를 돌려줘요. `cmd/my-workspace-repo/boundary_test.go`는 이 패키지를 repo 애드온이 import해도 되는 패키지로 꼽아요.
+- **`internal/namecheck`**는 텍스트 검사와 stat뿐이에요. 아무것도 source하거나 시작하거나 실행하지 않아요. `PathCommand`는 시간 제한을 두고 `PATH`의 명령을 찾고, `RCAliasFiles`와 `FindAlias`는 셸별 rc 파일의 별칭을, `FishFunctionFile`은 fish 함수 파일을 찾아요. `doctor`(`names.go`)와 `addons enable`, `addons rename`이 함께 써서 무엇이 충돌인지 같게 판단해요.
 
 ## 워크스페이스 옮기기와 점검하기
 
@@ -63,22 +67,22 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 | 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
 | `internal/portable` | export, import, inspect 흐름과 그 사이의 설정 합치기 | `Export`, `Import`, `Resume`, `Inspect`, `MergeConfig` |
-| `internal/bundle` | 번들 파일의 형식, 비밀번호 봉투, 크기 한도 | `Write`, `Read`, `Manifest`, `Contents` |
-| `internal/backup` | import가 바꾸는 모든 파일의 옛 사본을 담는 타임스탬프 폴더 | `New`, `Session.Save` |
-| `internal/secrets` | 텍스트에서 비밀을 찾고 가리기 | `Scan`, `Mask` |
+| `internal/bundle` | 번들 파일의 형식, 비밀번호 봉투, 크기 한도 | `Write`, `Read`, `WriteStream`, `ReadStream`, `Manifest`, `Contents` |
+| `internal/backup` | import가 바꾸는 모든 파일의 옛 사본을 담는 타임스탬프 폴더 | `New`, `Session.Save`, `Session.MoveIn` |
+| `internal/secrets` | 텍스트에서 비밀을 찾고 가리기 | `Scan`, `Mask`, `ScanTreeFile` |
 | `internal/rchook` | 사용자의 [rc 파일](../../site/ko/glossary.html#rc-file)을 고치는 유일한 코드 | `PlanInstall`, `PlanRemove`, `Compute`, `Preview`, `Apply`, `Detect` |
 | `internal/ttyio` | `/dev/tty`에서 묻는 질문과 비밀번호 입력 | `Confirm`, `ReadPassword` |
 | `internal/doctor` | `doctor`의 점검과 `doctor --fix`의 수리 | `Run`, `Register`, `PlanFixes`, `ExitCode` |
 
 메모:
 
-- **`internal/portable`**은 애드온과는 `internal/addon`의 생명주기 호출로만, 번들과는 `internal/bundle`로만 이야기해요. `export.go`, `import.go`, `inspect.go`가 세 명령이에요. `merge.go`와 `configpaths.go`는 설정을, `binaries.go`는 번들 속 프로그램을, `pending.go`와 `step.go`는 `import --resume`을 기다리는 데이터를 다뤄요.
-- **`internal/bundle`**은 읽을 때와 쓸 때 같은 한도를 써요. 그래서 `Write`가 만든 번들은 언제나 `Read`가 받아들여요. `Read`는 틀린 비밀번호와 손상되거나 더 새로운 파일을 거부하고, 압축 폭탄은 크기 한도에서 멈춰요. 체크섬이 맞지 않는 파일은 실패하는 대신 목록으로 알려 줘요.
-- **`internal/backup`**은 첫 복사 전에는 아무것도 만들지 않고, 아무것도 지우지 않아요. 같은 import가 한 파일을 두 번 저장하려 하면 첫 사본을 지켜요.
-- **`internal/secrets`**는 코어의 자체 스캐너예요. URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 깨끗하게 나왔다는 말은 스캐너가 아는 것이 없다는 뜻이지, 비밀이 없다는 뜻이 아니에요.
+- **`internal/portable`**은 애드온과는 `internal/addon`의 생명주기 호출로만, 번들과는 `internal/bundle`로만 이야기해요. `export.go`, `import.go`, `inspect.go`가 세 명령이에요. `merge.go`와 `configpaths.go`는 설정을, `binaries.go`는 번들 속 프로그램을, `pending.go`와 `step.go`는 `import --resume`을 기다리는 데이터를 다뤄요. 작업 트리에는 전용 파일이 있어요. `trees.go`는 트리를 선언받고, 고르고, 크기를 재고, 담아요(export 체크리스트와 진행 줄 포함). `restore.go`는 `os.Root`를 거쳐 풀고 제자리에 놓아요. `space_linux.go`는 빈 공간 질문에 답하고, `space_other.go`는 알 수 없다고 답해요.
+- **`internal/bundle`**은 읽을 때와 쓸 때 같은 한도를 써요. 그래서 `Write`가 만든 번들은 언제나 `Read`가 받아들여요. `Read`는 틀린 비밀번호와 손상되거나 더 새로운 파일을 거부하고, 압축 폭탄은 크기 한도에서 멈춰요. 체크섬이 맞지 않는 파일은 실패하는 대신 목록으로 알려 줘요. `stream.go`는 형식 2예요. `WriteStream`과 `ReadStream`은 작업 트리를 메모리에 올리는 항목들 뒤에 스트리밍되는 `trees/NNNN.tar` 항목으로 실어 나르고, 트리가 없는 번들은 형식 1 그대로예요.
+- **`internal/backup`**은 첫 복사 전에는 아무것도 만들지 않고, 아무것도 지우지 않아요. 같은 import가 한 파일을 두 번 저장하려 하면 첫 사본을 지켜요. `MoveIn`은 import가 덮어쓰는 작업 트리의 폴더 전체를 복사하는 대신 세션으로 옮기고, 다른 장치로는 넘어가지 않고 거부해요(`ErrCrossDevice`).
+- **`internal/secrets`**는 코어의 자체 스캐너예요. URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 깨끗하게 나왔다는 말은 스캐너가 아는 것이 없다는 뜻이지, 비밀이 없다는 뜻이 아니에요. `files.go`(`ScanTreeFile`)는 작업 트리의 파일 하나를 이름과 내용으로 판단해요.
 - **`internal/rchook`**은 코어가 rc 파일에 쓰는 모든 바이트를 책임져요. `Compute`와 `ComputeRemove`는 파일 텍스트에 대한 순수 함수이고, `Apply`는 옛 파일을 저장한 뒤 결과를 원자적으로 써요.
 - **`internal/ttyio`**는 stdin과 stdout을 절대 건드리지 않아요. 셸 함수가 stdout을 캡처하고 있을 수 있고, 파이프라인이 stdin을 채우고 있을 수 있기 때문이에요. `ReadPassword`는 Ctrl-C가 오면 터미널을 복원하고, Ctrl-Z는 무시해요.
-- **`internal/doctor`**는 영역마다 섹션 하나를 두고, 섹션은 `Register`로 추가해요. `core.go`, `names.go`, `pathscan.go`, `pending.go`에 코어의 점검이, `addons.go`에는 애드온 자체 점검을 병렬로 돌리는 코드가, `fix.go`에는 수리 계획이 있어요. `render.go`는 텍스트와 JSON 보고서를 출력해요.
+- **`internal/doctor`**는 영역마다 섹션 하나를 두고, 섹션은 `Register`로 추가해요. `core.go`, `names.go`, `pathscan.go`, `pending.go`에 코어의 점검이, `addons.go`에는 애드온 자체 점검을 병렬로 돌리는 코드가, `fix.go`에는 수리 계획이 있어요. `render.go`는 텍스트와 JSON 보고서를 출력해요. `core.go`는 켜진 애드온이 `help`도 `complete`도 선언하지 않을 때 경고도 해요.
 
 ## repo 애드온
 
@@ -97,7 +101,9 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 - `infer.go`는 프로젝트와 버전을 추측하고 URL 속 비밀 정보를 가려요. `gitx.go`는 git을 호출해요.
 - `export.go`, `import.go`, `doctor.go`는 생명주기 동사 세 개에 답해요. export는 `repo.yaml`과 최근 기록을 이동 가능한 경로로 써서 보내고, 그 안의 비밀을 나열해요. import는 프로필을 `Store.Merge`로 합치고, 없는 저장소 가운데 다시 클론할 것을 묻고, `repo clone`의 코드로 클론해요. doctor는 읽기만 하고 없는 체크아웃을 알려 줘요.
 - `drift.go`는 doctor의 git 드리프트 검사예요. 읽기 전용 git 호출 세 개로 체크아웃의 사실을 모으고(`gatherFacts`), `driftChecks`가 git을 돌리지 않고 그 사실만으로 판단해요. `doctor --online`일 때는 `git ls-remote`로 원격에도 물어봐요.
-- `form.go`와 `formflush_linux.go`에는 프로필 폼의 키 처리와, 폼이 뜨기 전에 미리 친 Enter를 비우는 코드가 있어요.
+- `complete.go`는 repo 애드온의 `__complete`에 답하고(하위 명령, 플래그, 프로필 대상, 폴더이고 `CompleteArgs`를 바탕으로 해요), `validate.go`는 저장소 자체의 디코더로 `repo.yaml`에 대한 `__validate`에 답해요.
+- `rows.go`에는 피커와 `repo ls`의 열(`ParseColumns`, `CellsFor`)과, 사용자의 기호 설정을 따르는 표시가 있어요.
+- `form.go`에는 프로필 폼의 키 처리가 있어요. 폼 실행기, 편집기 실행기, 미리 친 입력을 비우는 코드는 `internal/formrun`에 있고, `editor.go`와 `runForm` 래퍼는 이 애드온의 옛 이름만 남겨 둔 것이에요.
 
 ## 애드온 작성자를 위한 공개 표면
 
@@ -105,12 +111,12 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 
 | 디렉터리 | 용도 | 읽기 시작할 곳 |
 | --- | --- | --- |
-| `pkg/protocol` | 코어와 애드온이 함께 따르는 규칙 | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest` |
-| `pkg/addonsdk` | 애드온을 만들 때 쓰는 Go SDK | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `DecodeSettings`, `PortablePaths`, `BackupFile`, `ExitCode` |
+| `pkg/protocol` | 코어와 애드온이 함께 따르는 규칙 | `Version`, `Manifest`, `Directive`, `PickRequest`, `RepoResolveRequest`, `CompleteAnswer`, `ValidateRequest`, `Symbols`, `TreeDecl` |
+| `pkg/addonsdk` | 애드온을 만들 때 쓰는 Go SDK | `Main`, `MainWithInit`, `MainFull`, `FromEnv`, `Context`, `Handlers`, `CommandSpec`, `CompleteArgs`, `DecodeSettings`, `PortablePaths`, `BackupFile`, `ExitCode` |
 
-`pkg/protocol`에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. `lifecycle.go`에는 export, import, doctor 타입과 서로 맞물리는 한도가 있어요. 바꿀 때는 [애드온 프로토콜과 SDK](addon-protocol.md#compatibility-policy)의 호환성 정책을 따르세요.
+`pkg/protocol`에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. `lifecycle.go`에는 export, import, doctor 타입(작업 트리 선언도 여기에 있어요)과 서로 맞물리는 한도가 있어요. `complete.go`에는 `__complete`와 `__validate` 동사, `help`, `complete`, `validate` 기능, 선언된 파일, 응답 타입과 그 한도, `MW_UI`가 싣는 `Symbols`가 있어요. 바꿀 때는 [애드온 프로토콜과 SDK](addon-protocol.md#compatibility-policy)의 호환성 정책을 따르세요.
 
-`pkg/addonsdk`는 환경 변수를 읽어요. 여기에는 `doctor --online`이 호출했을 때 true인 `Context.DoctorOnline`도 있어요(코어가 이를 위해 `protocol.EnvDoctorOnline`을 설정해요). 또 디렉티브를 덧붙이고, `__manifest`, `__init`, `run`, `__query`, `__export`, `__import`, `__doctor`로 분기해요. `Pick`, `Query`, `DecodeSettings`도 제공해요. `lifecycle.go`의 `PortablePaths`와 `BackupFile`은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.
+`pkg/addonsdk`는 환경 변수를 읽어요. 여기에는 `doctor --online`이 호출했을 때 true인 `Context.DoctorOnline`도 있어요(코어가 이를 위해 `protocol.EnvDoctorOnline`을 설정해요). 또 디렉티브를 덧붙이고, `__manifest`, `__init`, `run`, `__query`, `__export`, `__import`, `__doctor`, `__complete`, `__validate`로 분기해요. `Pick`, `Query`, `DecodeSettings`도 제공해요. `Context.CommandName`과 `Context.Symbols`는 애드온에 사용자가 정한 명령 이름과 메시지 기호를 알려 줘요. `Handlers.Complete`와 `Handlers.Validate`는 새로 생긴 두 동사에 답하고, SDK가 출력하는 매니페스트에 알맞은 기능을 넣어 줘요. `help.go`의 `CommandSpec`은 명령의 플래그를 한 번 정의해서 도움말, 사용법 오류, 플래그 후보를 만들어 내고, `completeargs.go`의 `CompleteArgs`는 그 정의로 플래그, 플래그 값, 위치 인자를 완성해요. `lifecycle.go`의 `PortablePaths`와 `BackupFile`은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.
 
 ## 테스트와 도구
 
