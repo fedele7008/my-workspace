@@ -303,6 +303,19 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	for _, ba := range addons {
 		name := ba.Name
 		exe, env, why := step.ready(name)
+		if why == reasonNotInstalled && prog.gated[name] {
+			// A dry run writes no program, so ready() cannot find it: say what a real
+			// run would do instead of that the add-on is not installed.
+			switch {
+			case o.DryRun && prog.consent == consentYes:
+				say("add-on %s: would take its data once its program is installed from the bundle", clean(name))
+				continue
+			case prog.consent == consentDryRun:
+				say("add-on %s: a real import asks before it installs and runs its program; on yes the add-on takes its data, otherwise its data is kept for later", clean(name))
+				kept++
+				continue
+			}
+		}
 		if why == reasonNotInstalled && prog.held[name] {
 			why = ReasonNotConfirmed
 		}

@@ -43,6 +43,8 @@ mkdir d-addons
 mkdir d/work/x/.git
 exec my-workspace import --dry-run $WORK/a.mwbundle --no-clone
 stderr 'program my-workspace-repo: hold: a real import asks before installing and running it'
+stderr 'add-on repo: a real import asks before it installs and runs its program; on yes the add-on takes its data, otherwise its data is kept for later'
+! stderr 'is not installed'
 ! exists d-addons/my-workspace-repo
 exec my-workspace import $WORK/a.mwbundle --no-clone
 stderr 'program my-workspace-repo: hold: not installed and not run \(no terminal to ask; use --yes\)'

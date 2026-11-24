@@ -86,8 +86,24 @@ func (s *addonStep) installPrograms(c *bundle.Contents, want func(file string) b
 		out.consent = consentDryRun
 	default:
 		out.consent = consentNoTerminal
-		// Task 2 adds the terminal question here; until then an interactive
-		// import is treated as having no terminal, which is fail-safe.
+		if s.o.Interactive && s.o.Confirm != nil {
+			shown := make([]string, len(asked))
+			for i, f := range asked {
+				shown[i] = clean(f)
+			}
+			s.say("the bundle carries add-on programs that are not installed here: %s", strings.Join(shown, ", "))
+			s.say("on yes they go into %s and run: now, to take their data, and at every new shell while enabled",
+				collapseHome(s.dirs.Addon, s.home))
+			yes, haveTTY := s.o.Confirm("Install and run these programs from the bundle? [y/N] ")
+			switch {
+			case !haveTTY:
+				out.consent = consentNoTerminal
+			case !yes:
+				out.consent = consentDeclined
+			default:
+				out.consent = consentYes
+			}
+		}
 	}
 
 	allow := func(file string) bool {
