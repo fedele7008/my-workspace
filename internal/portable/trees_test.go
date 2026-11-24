@@ -22,6 +22,7 @@ import (
 
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/formrun"
+	"my-workspace/internal/secrets"
 	"my-workspace/pkg/protocol"
 )
 
@@ -105,7 +106,7 @@ func TestPackTree(t *testing.T) {
 	must(syscall.Mkfifo(filepath.Join(root, "pipe"), 0o644))
 
 	var progressed int64
-	spool, te, notes, err := packTree(context.Background(), root, spoolDir, func(done, total int64) { progressed = done })
+	spool, te, notes, _, err := packTree(context.Background(), root, spoolDir, func(done, total int64) { progressed = done })
 	if err != nil {
 		t.Fatalf("packTree: %v", err)
 	}
@@ -186,7 +187,7 @@ func TestPackTreeCancelAndFailure(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if spool, _, _, err := packTree(ctx, root, spoolDir, nil); !errors.Is(err, context.Canceled) || spool != "" {
+	if spool, _, _, _, err := packTree(ctx, root, spoolDir, nil); !errors.Is(err, context.Canceled) || spool != "" {
 		t.Errorf("cancelled: spool %q err %v, want context.Canceled and no spool", spool, err)
 	}
 	if got := ls(t, spoolDir); len(got) != 0 {
@@ -196,7 +197,7 @@ func TestPackTreeCancelAndFailure(t *testing.T) {
 	// Cancelled in the middle of the walk.
 	ctx, cancel = context.WithCancel(context.Background())
 	var n atomic.Int32
-	_, _, _, err := packTree(ctx, root, spoolDir, func(int64, int64) {
+	_, _, _, _, err := packTree(ctx, root, spoolDir, func(int64, int64) {
 		if n.Add(1) == 3 {
 			cancel()
 		}
@@ -213,7 +214,7 @@ func TestPackTreeCancelAndFailure(t *testing.T) {
 		if err := os.WriteFile(bad, []byte("secret"), 0o000); err != nil {
 			t.Fatal(err)
 		}
-		_, _, _, err := packTree(context.Background(), root, spoolDir, nil)
+		_, _, _, _, err := packTree(context.Background(), root, spoolDir, nil)
 		if err == nil || !strings.Contains(err.Error(), "unreadable") {
 			t.Errorf("unreadable file: err %v, want it named", err)
 		}
@@ -233,7 +234,7 @@ func TestPackTreeSpoolInsideTree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	spool, te, _, err := packTree(context.Background(), root, root, nil)
+	spool, te, _, _, err := packTree(context.Background(), root, root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +428,7 @@ func TestLargeTree(t *testing.T) {
 		}
 	}()
 
-	spool, te, _, err := packTree(context.Background(), root, spoolDir, nil)
+	spool, te, _, _, err := packTree(context.Background(), root, spoolDir, nil)
 	if err != nil {
 		close(stop)
 		<-done
@@ -647,7 +648,7 @@ func TestPackTreesProgress(t *testing.T) {
 	}
 	dir := t.TempDir()
 	var out bytes.Buffer
-	src, cleanup, err := packTrees(context.Background(), []declared{{Addon: "repo", Decl: protocol.TreeDecl{ID: "p72", Path: root}}}, []int64{5}, dir, &out)
+	src, _, cleanup, err := packTrees(context.Background(), []declared{{Addon: "repo", Decl: protocol.TreeDecl{ID: "p72", Path: root}}}, []int64{5}, dir, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +678,7 @@ func TestCtxSpool(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	src, cleanup, err := packTrees(ctx, []declared{{Addon: "repo", Decl: protocol.TreeDecl{ID: "t", Path: root}}}, nil, dir, io.Discard)
+	src, _, cleanup, err := packTrees(ctx, []declared{{Addon: "repo", Decl: protocol.TreeDecl{ID: "t", Path: root}}}, nil, dir, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,6 +702,7 @@ func TestCtxSpool(t *testing.T) {
 // and an empty output folder.
 type exportRig struct {
 	opts ExportOptions
+	home string
 	out  string // the output folder
 	errs *bytes.Buffer
 }
@@ -753,6 +755,7 @@ func newExportRig(t *testing.T, sizes map[string]int64) *exportRig {
 	out := mkdir(t, filepath.Join(home, "out"))
 	errs := &bytes.Buffer{}
 	return &exportRig{
+		home: home,
 		out:  out,
 		errs: errs,
 		opts: ExportOptions{
@@ -989,4 +992,137 @@ func TestExportChecklistSeam(t *testing.T) {
 			t.Errorf("a cancelled checklist left %v", got)
 		}
 	})
+}
+
+// secretTree writes the files of a tree that looks like it holds secrets: a .env, a
+// private key, a harmless file, and a .git/config whose remote has a password on
+// line 4.
+func secretTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{
+		".env":           "TOKEN=abc123\n",
+		"id_ed25519":     "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----\n",
+		"id_ed25519.pub": "ssh-ed25519 AAAA user@host\n",
+		"README.md":      "nothing here\n",
+		".git/config":    "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://u:p4ssw0rd@host.example/r.git\n",
+	}
+	for name, data := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		mkdir(t, filepath.Dir(p))
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return files
+}
+
+// TestPackTreeSecrets (D-19): packTree reports the files that look like secrets and
+// packs every one of them byte for byte, nothing stripped.
+func TestPackTreeSecrets(t *testing.T) {
+	root := mkdir(t, filepath.Join(t.TempDir(), "tree"))
+	files := secretTree(t, root)
+	spool, _, _, found, err := packTree(context.Background(), root, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range found {
+		got = append(got, fmt.Sprintf("%s:%s:%d", f.File, f.Kind, f.Line))
+	}
+	want := []string{".env:secret-file:0", ".git/config:url-credential:4", "id_ed25519:secret-file:0", "id_ed25519:private-key:1"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("findings %v, want %v", got, want)
+	}
+	for _, f := range found {
+		if f.Start != 0 || f.End != 0 {
+			t.Errorf("finding %+v carries a value span", f)
+		}
+	}
+	packed := byName(readSpool(t, spool))
+	for name, data := range files {
+		e, ok := packed[name]
+		if !ok || string(e.data) != data {
+			t.Errorf("%s was changed or left out of the tar: %q", name, e.data)
+		}
+	}
+
+	// The manifest items: subject is the tree id, the file is under trees/<id>/.
+	items := treeSecretItems("repo", "solo", found)
+	if len(items) != 4 || items[0] != (bundle.SecretItem{Addon: "repo", Subject: "solo", Kind: "secret-file", File: "trees/solo/.env", Where: "file name"}) ||
+		items[1].Where != "line 4" || items[1].File != "trees/solo/.git/config" {
+		t.Errorf("items %+v", items)
+	}
+}
+
+// TestTreeSecretItemsCap: a tree full of key files lists the first 100 and counts
+// the rest in one item, so the manifest stays small.
+func TestTreeSecretItemsCap(t *testing.T) {
+	var found []secrets.Finding
+	for i := 0; i < 130; i++ {
+		found = append(found, secrets.Finding{File: fmt.Sprintf("k%03d.pem", i), Kind: secrets.KindSecretFile})
+	}
+	items := treeSecretItems("repo", "big", found)
+	if len(items) != 101 || items[100].Where != "30 more not listed" || items[100].File != "trees/big/" {
+		t.Errorf("%d items, last %+v", len(items), items[len(items)-1])
+	}
+	if got := treeSecretItems("repo", "x", found[:100]); len(got) != 100 {
+		t.Errorf("exactly 100 findings gave %d items", len(got))
+	}
+}
+
+// TestExportTreeSecrets (D-19, T-03.2-46): the export summary lists the secret-looking
+// files of a packed tree with their kind and place and no value, inspect shows them
+// the same way, and the tree in the bundle holds the file byte for byte.
+func TestExportTreeSecrets(t *testing.T) {
+	setFreeBytes(t, func(string) (uint64, bool) { return 1 << 40, true })
+	rig := newExportRig(t, map[string]int64{"solo": 10})
+	files := secretTree(t, filepath.Join(rig.home, "work", "solo"))
+	out, err := Export(rig.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := rig.errs.String()
+	for _, want := range []string{
+		"export: bundle contains 4 secrets (fake: solo (4))",
+		"secret-file in fake/trees/solo/.env file name (solo)",
+		"url-credential in fake/trees/solo/.git/config line 4 (solo)",
+		"private-key in fake/trees/solo/id_ed25519 line 1 (solo)",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the export summary lacks %q:\n%s", want, report)
+		}
+	}
+	for _, leak := range []string{"abc123", "p4ssw0rd", "b3BlbnNzaC1rZXk"} {
+		if strings.Contains(report, leak) {
+			t.Errorf("the export summary shows a value (%q):\n%s", leak, report)
+		}
+	}
+
+	for _, show := range []bool{false, true} {
+		var so bytes.Buffer
+		if err := Inspect(InspectOptions{Path: out, Password: importPassword, ShowSecrets: show, Stdout: &so, Stderr: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+		ins := so.String()
+		for _, want := range []string{"secrets:   ", "1 private-key, 2 secret-file, 1 url-credential", "secret-file in fake/trees/solo/.env file name", "url-credential in fake/trees/solo/.git/config line 4"} {
+			if !strings.Contains(ins, want) {
+				t.Errorf("inspect (show=%v) lacks %q:\n%s", show, want, ins)
+			}
+		}
+		if strings.Contains(ins, "p4ssw0rd") || strings.Contains(ins, "abc123") {
+			t.Errorf("inspect (show=%v) shows a value:\n%s", show, ins)
+		}
+	}
+
+	// The tree in the bundle still holds every file as it was.
+	dest := filepath.Join(t.TempDir(), "x")
+	if err := Inspect(InspectOptions{Path: out, Password: importPassword, Extract: dest, Stdout: io.Discard, Stderr: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	packed := byName(readSpool(t, filepath.Join(dest, "trees", "0001.tar")))
+	for name, data := range files {
+		if e, ok := packed[name]; !ok || string(e.data) != data {
+			t.Errorf("%s in the bundle's tree: %q, want %q", name, e.data, data)
+		}
+	}
 }

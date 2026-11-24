@@ -152,6 +152,14 @@ func Inspect(o InspectOptions) error {
 		put("secrets:   none")
 	} else {
 		put("secrets:   %s (%s)", show(kindsLine(m.Secrets)), show(subjectsLine(m.Secrets.Items)))
+		// The files of packed trees that look like secrets, one line each: kind and
+		// place only, never a value (D-19). The text goes through the same masking
+		// as everything else inspect prints.
+		for _, it := range m.Secrets.Items {
+			if strings.HasPrefix(it.File, "trees/") {
+				put("           %s", showText(fmt.Sprintf("%s in %s/%s %s", it.Kind, it.Addon, it.File, it.Where)))
+			}
+		}
 	}
 
 	if len(m.Shells) == 0 {
@@ -220,15 +228,24 @@ func kindsLine(s bundle.Secrets) string {
 }
 
 // subjectsLine is `<addon>: <subject>, <subject>; <addon>: ...` for items already
-// sorted by add-on.
+// sorted by add-on. A subject that several items in a row share (a tree with many
+// secret-looking files) is written once with the count: `solo (3)`.
 func subjectsLine(items []bundle.SecretItem) string {
 	var groups []string
 	for i := 0; i < len(items); {
 		j := i
 		var subjects []string
 		for j < len(items) && items[j].Addon == items[i].Addon {
-			subjects = append(subjects, items[j].Subject)
-			j++
+			k := j
+			for k < len(items) && items[k].Addon == items[i].Addon && items[k].Subject == items[j].Subject {
+				k++
+			}
+			if n := k - j; n > 1 {
+				subjects = append(subjects, fmt.Sprintf("%s (%d)", items[j].Subject, n))
+			} else {
+				subjects = append(subjects, items[j].Subject)
+			}
+			j = k
 		}
 		groups = append(groups, items[i].Addon+": "+strings.Join(subjects, ", "))
 		i = j

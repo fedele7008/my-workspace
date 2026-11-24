@@ -318,13 +318,17 @@ func Export(o ExportOptions) (string, error) {
 			return "", err
 		}
 		var cleanup func()
-		treeSrc, cleanup, err = packTrees(ctx, chosen, sizes, filepath.Dir(out), stderr)
+		var treeSecrets []bundle.SecretItem
+		treeSrc, treeSecrets, cleanup, err = packTrees(ctx, chosen, sizes, filepath.Dir(out), stderr)
 		defer cleanup()
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", exportInterrupted()
 			}
 			return "", fail(exitFailure, "export: %s", matcher.Sanitize(err.Error()))
+		}
+		if len(treeSecrets) > 0 { // secrets inside trees are reported with the rest (D-19)
+			m.Secrets = tidySecrets(append(m.Secrets.Items, treeSecrets...))
 		}
 	}
 	if err := writeBundle(out, o.Force, o.Password, m, entries, treeSrc); err != nil {
@@ -400,6 +404,12 @@ func collectSecrets(sources []secretSource) bundle.Secrets {
 			}
 		}
 	}
+	return tidySecrets(items)
+}
+
+// tidySecrets puts items in the order add-on, subject, file, where and counts them
+// by kind.
+func tidySecrets(items []bundle.SecretItem) bundle.Secrets {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		switch {
@@ -623,8 +633,9 @@ func isTerminal(w io.Writer) bool {
 // as soon as its source has been read; the returned cleanup removes the rest and
 // must run on every path (the spools hold plaintext). On an error the spools made
 // so far are already removed. A cancelled ctx stops the packing and, later, the
-// reading of the spools.
-func packTrees(ctx context.Context, chosen []declared, sizes []int64, dir string, stderr io.Writer) ([]bundle.TreeSource, func(), error) {
+// reading of the spools. The secret items are the files of the trees that look like
+// secrets (see treeSecretItems), for the manifest.
+func packTrees(ctx context.Context, chosen []declared, sizes []int64, dir string, stderr io.Writer) ([]bundle.TreeSource, []bundle.SecretItem, func(), error) {
 	var spools []string
 	cleanup := func() {
 		for _, p := range spools {
@@ -633,18 +644,20 @@ func packTrees(ctx context.Context, chosen []declared, sizes []int64, dir string
 	}
 	pl := &progressLine{w: stderr, tty: isTerminal(stderr)}
 	var out []bundle.TreeSource
+	var items []bundle.SecretItem
 	for i, d := range chosen {
 		var total int64
 		if i < len(sizes) {
 			total = sizes[i]
 		}
 		pl.begin(d.Decl.ID, total)
-		spool, te, notes, err := packTree(ctx, d.Decl.Path, dir, func(done, _ int64) { pl.update(done) })
+		spool, te, notes, found, err := packTree(ctx, d.Decl.Path, dir, func(done, _ int64) { pl.update(done) })
 		if err != nil {
 			pl.end(0)
 			cleanup()
-			return nil, func() {}, fmt.Errorf("pack tree %s: %w", d.Decl.ID, err)
+			return nil, nil, func() {}, fmt.Errorf("pack tree %s: %w", d.Decl.ID, err)
 		}
+		items = append(items, treeSecretItems(d.Addon, d.Decl.ID, found)...)
 		pl.end(te.Bytes)
 		spools = append(spools, spool)
 		te.ID = d.Decl.ID
@@ -665,7 +678,7 @@ func packTrees(ctx context.Context, chosen []declared, sizes []int64, dir string
 			return &ctxSpool{removeOnClose: &removeOnClose{File: f}, ctx: ctx}, nil
 		}})
 	}
-	return out, cleanup, nil
+	return out, items, cleanup, nil
 }
 
 // ctxSpool is a spool being read into the bundle: the read stops when ctx is

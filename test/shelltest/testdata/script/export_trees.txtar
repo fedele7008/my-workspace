@@ -4,6 +4,10 @@
 # into the encrypted bundle byte for byte, .git included; `inspect` lists the
 # tree and `inspect --extract` hands its tar back.
 #
+# D-19 (Plan 03.2-17): files in a tree that look like secrets (a .env, a password in a
+# remote URL of .git/config) are listed by the export and by inspect with kind and
+# place only, never a value; nothing is stripped, the tree arrives byte for byte.
+#
 # Prohibitions covered here: an unknown alias is refused before anything is
 # written, and the message lists the known ones (D-18); a bundle without trees is
 # still format 1 and shows no trees line (one-way format, Plan 03.2-05 Task 1);
@@ -43,6 +47,34 @@ cmp restored/ignored.log home/work/solo/ignored.log
 cmp restored/.git/HEAD home/work/solo/.git/HEAD
 exists restored/.git/objects
 
+# D-19: the tree holds a .env and a remote with a password (set after the profile
+# was registered, so repo.yaml carries none). Export and inspect list both files by
+# kind and place, never a value; the packed tree keeps both byte for byte.
+exec git -C home/work/solo config remote.origin.url https://u:p4ssw0rd@example.com/r.git
+exec my-workspace export $WORK/s.mwbundle --with-trees=solo
+stderr 'bundle contains 2 secrets'
+stderr 'secret-file in repo/trees/solo/\.env file name \(solo\)'
+stderr 'url-credential in repo/trees/solo/\.git/config line [0-9]+ \(solo\)'
+! stderr abc123
+! stderr p4ssw0rd
+exec my-workspace inspect $WORK/s.mwbundle
+stdout 'secrets: +1 secret-file, 1 url-credential \(repo: solo \(2\)\)'
+stdout 'secret-file in repo/trees/solo/\.env file name'
+stdout 'url-credential in repo/trees/solo/\.git/config line [0-9]+'
+! stdout abc123
+! stdout p4ssw0rd
+exec my-workspace inspect --show-secrets $WORK/s.mwbundle
+stdout 'secret-file in repo/trees/solo/\.env file name'
+! stdout abc123
+! stdout p4ssw0rd
+exec my-workspace inspect --extract $WORK/xs $WORK/s.mwbundle
+mkdir restored-secrets
+exec tar -xf xs/trees/0001.tar -C restored-secrets
+cmp restored-secrets/.env home/work/solo/.env
+cmp restored-secrets/.git/config home/work/solo/.git/config
+grep 'TOKEN=abc123' restored-secrets/.env
+grep 'p4ssw0rd' restored-secrets/.git/config
+
 # Bare --with-trees packs every declared tree.
 exec my-workspace export $WORK/all.mwbundle --with-trees
 stderr 'export: packed solo'
@@ -76,6 +108,8 @@ committed
 never added to git
 -- home/work/solo/ignored.log --
 ignored by .gitignore
+-- home/work/solo/.env --
+TOKEN=abc123
 -- home/work/solo/.gitignore --
 ignored.log
 -- xdg/config/my-workspace/config.yaml --

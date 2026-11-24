@@ -28,6 +28,7 @@ import (
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/secrets"
 	"my-workspace/pkg/protocol"
 )
 
@@ -236,12 +237,16 @@ func kindOf(m fs.FileMode) string {
 // stops the whole tree: a missing file would break "byte for byte". When ctx is
 // cancelled, or on any error, the spool is removed and err is returned.
 //
+// found lists the files that look like secrets (D-19: reported, never stripped,
+// the bytes in the tar are the file's own): see secrets.ScanTreeFile. Each finding
+// names its file relative to root; none carries a value.
+//
 // progress, when not nil, is called after each file with the content bytes packed
 // so far; total is 0 (unknown), the walk does not run twice.
-func packTree(ctx context.Context, root, spoolDir string, progress func(done, total int64)) (spool string, te bundle.TreeEntry, notes []string, err error) {
+func packTree(ctx context.Context, root, spoolDir string, progress func(done, total int64)) (spool string, te bundle.TreeEntry, notes []string, found []secrets.Finding, err error) {
 	f, err := os.CreateTemp(spoolDir, ".mwtree-*.tar") // O_EXCL, mode 0600
 	if err != nil {
-		return "", te, nil, fmt.Errorf("create a spool file in %s: %w", spoolDir, err)
+		return "", te, nil, nil, fmt.Errorf("create a spool file in %s: %w", spoolDir, err)
 	}
 	spoolPath := f.Name()
 	spoolInfo, _ := f.Stat()
@@ -303,6 +308,7 @@ func packTree(ctx context.Context, root, spoolDir string, progress func(done, to
 			if spoolInfo != nil && strings.HasPrefix(d.Name(), ".mwtree-") && os.SameFile(spoolInfo, fi) {
 				return nil // the spool itself, when the bundle is written inside the tree
 			}
+			found = append(found, secrets.ScanTreeFile(name, fi.Size(), func() ([]byte, error) { return readSmall(p) })...)
 			n, perr := packFile(ctx, tw, p, hdr, fi.Size(), &notes, name)
 			if perr != nil {
 				return perr
@@ -318,19 +324,19 @@ func packTree(ctx context.Context, root, spoolDir string, progress func(done, to
 		return nil
 	})
 	if walkErr != nil {
-		return "", te, nil, walkErr
+		return "", te, nil, nil, walkErr
 	}
 	if err = ctx.Err(); err != nil {
-		return "", te, nil, err
+		return "", te, nil, nil, err
 	}
 	if err = tw.Close(); err != nil {
-		return "", te, nil, fmt.Errorf("write the spool: %w", err)
+		return "", te, nil, nil, fmt.Errorf("write the spool: %w", err)
 	}
 	if err = f.Sync(); err != nil {
-		return "", te, nil, fmt.Errorf("write the spool: %w", err)
+		return "", te, nil, nil, fmt.Errorf("write the spool: %w", err)
 	}
 	if err = f.Close(); err != nil {
-		return "", te, nil, fmt.Errorf("write the spool: %w", err)
+		return "", te, nil, nil, fmt.Errorf("write the spool: %w", err)
 	}
 	te = bundle.TreeEntry{
 		Size:   counter.n,
@@ -339,7 +345,46 @@ func packTree(ctx context.Context, root, spoolDir string, progress func(done, to
 		Bytes:  content,
 	}
 	sort.Strings(notes)
-	return spoolPath, te, notes, nil
+	return spoolPath, te, notes, found, nil
+}
+
+// readSmall reads a file of a tree for the secret scan, at most one byte past the
+// scan limit (the scanner ignores a file that long).
+func readSmall(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, secrets.MaxTreeFileScan+1))
+}
+
+// maxTreeSecretItems is how many secret-looking files of one tree are listed one
+// by one in the manifest and the export summary; the rest are counted in a single
+// line, so a tree full of key files cannot bloat the manifest.
+const maxTreeSecretItems = 100
+
+// treeSecretItems turns the findings of one tree into manifest items: Subject is
+// the tree id, File is trees/<id>/<path>, Where is `file name` for a finding made
+// from the name and `line N` for one found in the content. More than
+// maxTreeSecretItems are cut, with one item saying how many were left out.
+func treeSecretItems(addon, id string, found []secrets.Finding) []bundle.SecretItem {
+	var items []bundle.SecretItem
+	for i, f := range found {
+		if i == maxTreeSecretItems {
+			items = append(items, bundle.SecretItem{
+				Addon: addon, Subject: id, Kind: secrets.KindSecretFile,
+				File: "trees/" + id + "/", Where: fmt.Sprintf("%d more not listed", len(found)-maxTreeSecretItems),
+			})
+			break
+		}
+		where := "file name"
+		if f.Line > 0 {
+			where = fmt.Sprintf("line %d", f.Line)
+		}
+		items = append(items, bundle.SecretItem{Addon: addon, Subject: id, Kind: f.Kind, File: "trees/" + id + "/" + f.File, Where: where})
+	}
+	return items
 }
 
 // countWriter counts the bytes written through it.
