@@ -57,11 +57,13 @@
 <li><a href="#start-with-a-quick-check">Start with a quick check</a></li>
 <li><a href="#check-your-setup">Check your setup</a></li>
 <li><a href="#functions-are-missing">Your functions are missing</a></li>
+<li><a href="#tab-completion">Tab completion</a></li>
 <li><a href="#startup-warnings">Warnings when a shell starts</a></li>
 <li><a href="#config-and-environment-warnings">Warnings about settings and the environment</a></li>
 <li><a href="#jumping-and-the-repo-add-on">Jumping to a repo</a></li>
 <li><a href="#ctrl-z-and-ctrl-c">Ctrl-Z and Ctrl-C</a></li>
 <li><a href="#repo-commands-and-repo-yaml">Cloning and repo.yaml</a></li>
+<li><a href="#moving-trees">Moving working trees</a></li>
 <li><a href="#getting-a-clean-shell">Getting a clean shell</a></li>
 <li><a href="#how-stop-signals-are-handled">How Ctrl-C and other stop signals are handled</a></li>
 </ul>
@@ -252,6 +254,18 @@ doctor: applied 4 fixes</code></pre>
 <h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">What doctor cannot see</a></h3>
 <p>Doctor looks for clashes between your function names and your aliases by reading your rc files as text. It never starts your shell. Aliases created by a framework or by a file your rc file loads in an unusual way are not seen, and the report says so in the Names section.</p>
 <p>If a function you defined does not behave, ask your shell directly. Run <code>type rj</code> to see what the shell will run for that name.</p>
+<h3 id="an-add-on-lacks-help-or-completion"><a class="anchor" href="#an-add-on-lacks-help-or-completion">An add-on lacks help or completion</a></h3>
+<p><strong>You see:</strong> a warning under <code>Add-ons</code> in the report, with a <code>fix:</code> line:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Add-ons
+  ✓ bm 0.2.0: protocol 1
+  ! bm does not declare help, complete; -h or Tab may not work for its functions
+    fix: update add-on bm, or ask its author to support protocol help and completion</code></pre>
+<figcaption>Only the Add-ons part of the report is shown. The add-on <code>bm</code> is a made-up example. Its message may name <code>help</code>, <code>complete</code> or both.</figcaption>
+</figure>
+<p><strong>Why:</strong> an add-on tells the core which extra features it supports. This one did not say that it answers <code>-h</code> and <code>help</code>, or that it can offer Tab choices, or neither. The core cannot know that it works, so it warns. The warning is only a heads-up. The add-on still loads, its functions are defined like any other, and doctor never blocks anything because of it. The report ends with exit code 1, because warnings count (see <a href="#doctor-exit-codes">Exit codes</a>).</p>
+<p><strong>Fix:</strong> nothing is broken in your setup. For the missing feature, install a newer build of the add-on, or ask its author to support it. <a href="authoring.html#the-manifest">The manifest</a> in the authoring guide shows how an add-on declares its features. Until then, expect <code>-h</code> or Tab to do little for that add-on's functions.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Your functions are missing</a></h2>
 <p>Read this section when a command such as <code>rj</code> or <code>mw</code> doesn't exist in your shell. The <a href="glossary.html#shell-function">shell functions</a> of my-workspace are defined once, when a shell starts. So most fixes end with opening a new shell.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function is not found after you edited your rc file</a></h3>
@@ -295,6 +309,45 @@ doctor: applied 4 fixes</code></pre>
 </tbody>
 </table>
 </div>
+<h3 id="enable-refused-a-name"><a class="anchor" href="#enable-refused-a-name">Enable or rename refused a name</a></h3>
+<p><strong>You see:</strong> <code>my-workspace addons enable</code> or <code>my-workspace addons rename</code> prints one line for each problem, then a last line, and writes nothing. A name that a shell owns looks like this:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name jump=cd
+<span class="e">my-workspace: command jump: "cd" is a bash builtin</span>
+<span class="e">my-workspace: command jump: "cd" is a zsh builtin</span>
+<span class="e">my-workspace: command jump: "cd" is a fish builtin</span>
+<span class="e">my-workspace: choose another name with --name jump=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>The command id is <code>jump</code>. The name <code>cd</code> belongs to every shell, so it is refused.</figcaption>
+</figure>
+<p>A name that hides something on your machine looks like this instead:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name jump=ls
+<span class="e">my-workspace: command jump: "ls" is already a PATH command /bin/ls</span>
+<span class="e">my-workspace: pass --allow-shadow jump to shadow it on purpose, or choose another name with --name jump=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>Hiding a program, an alias or a fish function file needs your say.</figcaption>
+</figure>
+<p><strong>Why:</strong> every name is checked for bash, zsh and fish before anything is written, because <code>config.yaml</code> is shared by all three. A name that hides another one is called <em>shadowing</em>. The two kinds of refusal differ:</p>
+<ul>
+<li>Always refused, whatever you pass: a builtin or keyword of any of the three shells, the name of the entry function, and a name that another add-on's function already uses.</li>
+<li>Refused unless you say yes: a name that is already a command on your <code>PATH</code> (<code>is already a PATH command</code>), an alias in an rc file (<code>is an alias in</code> the file and line), or a fish function file. On a terminal you are asked <code>use it anyway? [y/N]</code>. With <code>--yes</code>, or without a terminal, you are not asked, so the name stays refused unless you pass <code>--allow-shadow</code>.</li>
+</ul>
+<p><strong>Fix:</strong> pick another name. For <code>enable</code>, add <code>--name ID=NEW</code>, for example <code>--name jump=go2</code>. For <code>rename</code>, run <code>my-workspace addons rename repo jump=go2</code>. To hide the program or alias on purpose, add <code>--allow-shadow ID</code>, for example <code>--allow-shadow jump</code>. The hidden program stays reachable with <code>command NAME</code>. <a href="configuration.html#function-names">Function names</a> lists the rules in order. A different warning, from <a href="#a-function-name-was-rejected">a name rejected at shell start</a>, comes from names already written in <code>config.yaml</code>.</p>
+<h2 id="tab-completion"><a class="anchor" href="#tab-completion">Tab completion</a></h2>
+<p>Read this section when you press Tab after <code>mw</code> or after the name of an add-on function and nothing useful appears. Tab completion never prints an error. When it cannot answer, it offers nothing and your shell carries on, so a silent Tab is the symptom to look for. <a href="install.html#tab-completion">Install and shell setup</a> explains how completion is registered.</p>
+<h3 id="tab-offers-nothing"><a class="anchor" href="#tab-offers-nothing">Tab offers nothing</a></h3>
+<p><strong>You see:</strong> you type <code>mw ad</code> or <code>rj p72/</code>, press Tab, and nothing happens. There are no choices and no message.</p>
+<p><strong>Why:</strong> every Tab asks my-workspace for the choices at that moment, and it waits at most half a second. These are the usual causes:</p>
+<ul>
+<li>The add-on is slow, broken or switched off. An add-on that does not answer in time, fails, or does not support completion offers nothing. A switched-off add-on stops offering choices at once.</li>
+<li>You use zsh and <code>compinit</code> never ran. zsh needs it for any completion. Without it zsh offers nothing from my-workspace and prints no error.</li>
+<li>The function is newer than your shell. Functions are defined when a shell starts, so a function that you enabled or renamed in this terminal has no completion yet.</li>
+<li>This terminal started with an older setup, for example before you updated my-workspace.</li>
+</ul>
+<p><strong>Fix:</strong> run <code>mw doctor</code> and read the <code>Add-ons</code> part. An add-on that does not answer is reported there, and so is one that does not declare completion (see <a href="#an-add-on-lacks-help-or-completion">An add-on lacks help or completion</a>). In zsh, put <code>autoload -Uz compinit &amp;&amp; compinit</code> anywhere in your <code>.zshrc</code>, before or after the my-workspace line. For a new function or an older setup, open a new terminal, or run <code>exec $SHELL</code> to replace the current shell with a fresh one. If doctor says the saved setup is out of date, <code>my-workspace doctor --fix</code> refreshes it after asking.</p>
+<h3 id="bash-and-names-with-colons"><a class="anchor" href="#bash-and-names-with-colons">bash stops completing at a colon or an equals sign</a></h3>
+<p><strong>You see:</strong> in bash, Tab completes the first part of a word but not the rest. An example is a word such as <code>repo=</code> in <code>mw addons rename repo repo=</code>. Another is a flag written as <code>--with-trees=p72</code>. A folder name that contains <code>:</code> or <code>=</code> behaves the same way.</p>
+<p><strong>Why:</strong> bash cuts a word at <code>:</code> and <code>=</code> before my-workspace sees it, so my-workspace cannot complete what follows the sign. zsh and fish do not cut the word there. This is how bash works, not a fault of your setup.</p>
+<p><strong>Fix:</strong> type the rest of the word yourself. In zsh or fish the same word completes.</p>
 <h2 id="startup-warnings"><a class="anchor" href="#startup-warnings">Warnings when a shell starts</a></h2>
 <p>These warnings appear when the core can't use your config file or one of your add-ons. Your shell still starts, so you can fix the problem from that same terminal.</p>
 <h3 id="the-config-is-broken-and-the-last-good-init-was-replayed"><a class="anchor" href="#the-config-is-broken-and-the-last-good-init-was-replayed">Your config is broken, and the last working setup was used</a></h3>
@@ -383,6 +436,25 @@ doctor: applied 4 fixes</code></pre>
 <li><code>my-workspace: env: HOME: HOME is not set; using built-in defaults</code>: <code>HOME</code> was empty or a relative path.</li>
 </ul>
 <p><strong>Fix:</strong> set the variable to an absolute path, or unset it, and open a new shell.</p>
+<h3 id="config-edit-found-a-problem"><a class="anchor" href="#config-edit-found-a-problem">config edit found a problem</a></h3>
+<p><strong>You see:</strong> you left the editor of <code>my-workspace config edit</code>, and it printed the problem and asked what to do:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 2: did not find expected node content</span>
+config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
+<figcaption>The message names the file and the line of the first problem.</figcaption>
+</figure>
+<p><strong>Why:</strong> the command checks the file with the same loader that runs when a shell starts. Before the editor opened, it saved a copy of the file in a <a href="glossary.html#backup-folder">backup folder</a>, so nothing is lost.</p>
+<p><strong>Fix:</strong> choose one of the three answers. Press Enter or type <code>e</code> to open the editor again at the problem. Type <code>r</code> to put back the copy from before your edit: the command says <code>restored config.yaml from</code> and the backup path. Type <code>k</code> to keep the file as it is. The command then says <code>kept as it is, still broken at config.yaml line 2</code> and where the copy from before your edit is. The backup folder sits under <code>backups</code> in your state directory, in a subfolder named after the time. An answer that is not understood is asked again, and after three tries the file is kept as it is.</p>
+<p>While <code>config.yaml</code> stays broken, new shells replay the last good setup, so your functions keep working. Fix the file as soon as you can, because changes you made will not take effect until it parses again. If you press Ctrl-C instead, the file stays as you saved it and the message tells you where the copy from before your edit is.</p>
+<h3 id="a-ui-setting-was-ignored"><a class="anchor" href="#a-ui-setting-was-ignored">A ui setting was ignored</a></h3>
+<p><strong>You see:</strong> a warning for the <code>ui</code> section of <code>config.yaml</code>, in a new shell or in <code>my-workspace doctor</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 3: ui.theme: must be one of default, mono, high-contrast; using default</span>
+<span class="e">my-workspace: config.yaml line 5: ui.picker.max_rows: must be a whole number from 1 to 50; using 10</span></code></pre>
+<figcaption>Two bad keys give two warnings. Each warning names the key and the value that is used instead.</figcaption>
+</figure>
+<p><strong>Why:</strong> a display option has a value the core cannot use. It falls back to the default for that one option, and the other options still apply. Nothing stops working, so this is only a warning.</p>
+<p><strong>Fix:</strong> correct the key the warning names, or delete the key to use the default. <a href="configuration.html#display-options">Display options</a> lists every key and its allowed values. <code>my-workspace config edit</code> shows the warning right after you save.</p>
 <h2 id="jumping-and-the-repo-add-on"><a class="anchor" href="#jumping-and-the-repo-add-on">Jumping to a repo</a></h2>
 <p>Read this section when <code>rj</code> or <code>repo</code> doesn't take you where you expect. Both come from the repo add-on, and both jump to a registered checkout, called a <a href="glossary.html#profile">profile</a>.</p>
 <h3 id="a-jump-prints-a-list-and-exits-75"><a class="anchor" href="#a-jump-prints-a-list-and-exits-75">A jump prints a list and exits with 75</a></h3>
@@ -458,11 +530,35 @@ doctor: applied 4 fixes</code></pre>
 <li>A <code>version_regex</code> that is not a valid expression: <code>invalid regular expression, using the default</code>.</li>
 <li>An unknown key: <code>unknown key, ignored</code>.</li>
 </ul>
-<p><strong>Fix:</strong> correct the setting the warning names. The next repo command picks up the change.</p>
+<p><strong>Fix:</strong> correct the setting the warning names. The next repo command picks up the change. <code>repo ls</code> prints these warnings too.</p>
 <h3 id="repo-yaml-is-locked"><a class="anchor" href="#repo-yaml-is-locked">repo.yaml is locked</a></h3>
 <p><strong>You see:</strong> an error ending in <code>timed out waiting for the file lock: PATH</code>.</p>
 <p><strong>Why:</strong> another process held the lock on <code>repo.yaml</code> for more than 5 seconds. The lock stops two terminals from changing the file at the same time.</p>
 <p><strong>Fix:</strong> try again. If it keeps happening, look for a stuck <code>repo</code> command in another terminal.</p>
+<h2 id="moving-trees"><a class="anchor" href="#moving-trees">Moving working trees</a></h2>
+<p>These entries cover <code>my-workspace export --with-trees</code> and the import that puts the folders back. <a href="addon-repo.html#moving-working-trees">Moving working trees</a> explains how it works.</p>
+<h3 id="a-tree-was-not-restored"><a class="anchor" href="#a-tree-was-not-restored">A tree was not restored</a></h3>
+<p><strong>You see:</strong> in the import report, a tree line that says <code>not restored</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">import: tree notes: ~/work/notes: folder exists — tree not restored</span>
+<span class="e">import: tree p72: not restored: add-on repo did not take its data; import the bundle again once it does</span></code></pre>
+<figcaption>Two different reasons. The first folder is already there. The add-on of the second tree was not ready.</figcaption>
+</figure>
+<p><strong>Why:</strong> import never overwrites a folder without your say, and it restores a tree only after its add-on has taken its data.</p>
+<ul>
+<li><code>folder exists — tree not restored</code>: the folder is already on this machine. Without a terminal, with <code>--yes</code> and with <code>--dry-run</code>, import never asks, so it skips the folder and leaves it alone. On a terminal it asks first. A line that says <code>folder appeared during import</code> means the folder was created while import was running.</li>
+<li><code>add-on NAME did not take its data</code>: the add-on is not installed or not enabled on this machine, or it failed. Its data is kept as pending add-on data. <code>my-workspace import --resume</code> gives the add-on its profiles later, but it does not restore the trees.</li>
+</ul>
+<p><strong>Fix:</strong> for an existing folder, run <code>my-workspace import FILE</code> again on a terminal. It asks once per repo: <code>s</code> skips, <code>n</code> restores the tree next to the folder as <code>&lt;folder&gt;.imported</code>, and <code>o</code> overwrites after moving the old folder into the backup folder of that import. Nothing is deleted. For an add-on that was not ready, install and enable it, run <code>my-workspace import --resume</code> if the add-on's data is still pending, then run <code>my-workspace import FILE</code> a second time. That one restores the trees. Running import again is safe, because folders that are already there are skipped. See <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a> and <a href="install.html#when-something-is-already-there">When something is already there</a>.</p>
+<h3 id="export-with-trees-stopped"><a class="anchor" href="#export-with-trees-stopped">Export with trees stopped</a></h3>
+<p><strong>You see:</strong> one of these, and no bundle:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">export: not enough free space in /home/alice: 1.2 GB free, at least 1.9 GB needed to pack 2 repos (1.8 GB of trees plus 67.1 MB of room); nothing written</span>
+<span class="e">export: interrupted (interrupt); nothing written</span></code></pre>
+<figcaption>The first line is a refusal before packing starts. The second follows Ctrl-C, and the exit code is 130.</figcaption>
+</figure>
+<p><strong>Why:</strong> export packs every chosen folder into a temporary file next to the bundle before it writes the bundle, so it needs room for all of them together. It refuses when the free space in the bundle's folder is below the size of the chosen trees plus 64 MiB. Between that and a larger worst-case figure, it warns and goes on. After Ctrl-C or SIGTERM, export removes everything it wrote, so you never get a half-written bundle.</p>
+<p><strong>Fix:</strong> free some space, write the bundle on a disk with more room (<code>my-workspace export /mnt/big/alice.mwbundle --with-trees</code>), or pack fewer repos with <code>--with-trees=p72</code>. After Ctrl-C, nothing needs cleaning up: run the export again when you are ready.</p>
 <h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">Getting a clean shell</a></h2>
 <p>When you can't tell whether my-workspace causes a problem, start a shell without it. This line uses the <a href="glossary.html#kill-switch">kill switch</a> and opens a new bash:</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>

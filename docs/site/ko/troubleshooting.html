@@ -57,11 +57,13 @@
 <li><a href="#start-with-a-quick-check">먼저 해 볼 간단한 점검</a></li>
 <li><a href="#check-your-setup">설정 점검하기</a></li>
 <li><a href="#functions-are-missing">함수가 없을 때</a></li>
+<li><a href="#tab-completion">탭 자동 완성</a></li>
 <li><a href="#startup-warnings">셸을 시작할 때 나오는 경고</a></li>
 <li><a href="#config-and-environment-warnings">설정 값과 환경에 관한 경고</a></li>
 <li><a href="#jumping-and-the-repo-add-on">저장소로 이동할 때</a></li>
 <li><a href="#ctrl-z-and-ctrl-c">Ctrl-Z와 Ctrl-C</a></li>
 <li><a href="#repo-commands-and-repo-yaml">클론과 repo.yaml</a></li>
+<li><a href="#moving-trees">작업 트리 옮기기</a></li>
 <li><a href="#getting-a-clean-shell">깨끗한 셸 띄우기</a></li>
 <li><a href="#how-stop-signals-are-handled">Ctrl-C와 다른 중지 시그널을 다루는 방식</a></li>
 </ul>
@@ -252,6 +254,18 @@ doctor: applied 4 fixes</code></pre>
 <h3 id="what-doctor-cannot-see"><a class="anchor" href="#what-doctor-cannot-see">doctor가 볼 수 없는 것</a></h3>
 <p>doctor는 rc 파일을 텍스트로 읽어서 함수 이름과 별칭이 겹치는지 찾아요. 셸을 직접 실행하지는 않아요. 프레임워크가 만든 별칭이나 rc 파일이 특이한 방식으로 불러오는 파일의 별칭은 보지 못해요. 보고서의 Names 절에도 그렇게 적혀 있어요.</p>
 <p>정의한 함수가 이상하게 동작하면 셸에 직접 물어보세요. <code>type rj</code>를 실행하면 그 이름으로 셸이 무엇을 실행할지 알 수 있어요.</p>
+<h3 id="an-add-on-lacks-help-or-completion"><a class="anchor" href="#an-add-on-lacks-help-or-completion">애드온에 도움말이나 자동 완성이 없을 때</a></h3>
+<p><strong>증상:</strong> 보고서의 <code>Add-ons</code> 아래에 경고가 나오고 <code>fix:</code> 줄이 붙어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Add-ons
+  ✓ bm 0.2.0: protocol 1
+  ! bm does not declare help, complete; -h or Tab may not work for its functions
+    fix: update add-on bm, or ask its author to support protocol help and completion</code></pre>
+<figcaption>보고서에서 Add-ons 부분만 보여 줘요. 애드온 <code>bm</code>은 예시로 지어낸 이름이에요. 메시지에는 <code>help</code>, <code>complete</code> 중 하나 또는 둘 다 나올 수 있어요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 애드온은 자기가 지원하는 추가 기능을 코어에 알려 줘요. 이 애드온은 <code>-h</code>와 <code>help</code>에 답한다는 것, Tab 선택지를 줄 수 있다는 것, 또는 둘 다를 알리지 않았어요. 코어는 그 기능이 동작하는지 알 수 없어서 경고해요. 이 경고는 미리 알려 주는 것일 뿐이에요. 애드온은 그대로 불러오고, 함수도 다른 애드온처럼 정의되고, doctor는 이 경고 때문에 아무것도 막지 않아요. 경고도 세기 때문에 보고서는 종료 코드 1로 끝나요(<a href="#doctor-exit-codes">종료 코드</a>를 보세요).</p>
+<p><strong>해결:</strong> 내 설정에는 고장 난 곳이 없어요. 빠진 기능이 필요하다면 애드온의 더 새 빌드를 설치하거나, 작성자에게 지원해 달라고 요청하세요. 애드온이 기능을 선언하는 방법은 만들기 가이드의 <a href="authoring.html#the-manifest">매니페스트</a>에 있어요. 그때까지는 그 애드온 함수에서 <code>-h</code>나 Tab이 별로 도움이 되지 않을 수 있어요.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">함수가 없을 때</a></h2>
 <p><code>rj</code>나 <code>mw</code> 같은 명령이 셸에 없다고 나오면 이 절을 보세요. my-workspace의 <a href="glossary.html#shell-function">셸 함수(shell function)</a>는 셸이 시작될 때 한 번만 정의돼요. 그래서 해결책은 대부분 새 셸을 여는 것으로 끝나요.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">rc 파일을 고친 뒤에도 함수가 없을 때</a></h3>
@@ -295,6 +309,45 @@ doctor: applied 4 fixes</code></pre>
 </tbody>
 </table>
 </div>
+<h3 id="enable-refused-a-name"><a class="anchor" href="#enable-refused-a-name">enable이나 rename이 이름을 거부할 때</a></h3>
+<p><strong>증상:</strong> <code>my-workspace addons enable</code>이나 <code>my-workspace addons rename</code>이 문제마다 한 줄씩 출력하고 마지막에 한 줄을 더 쓴 뒤, 아무것도 쓰지 않고 끝나요. 셸이 가진 이름이면 이렇게 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name jump=cd
+<span class="e">my-workspace: command jump: "cd" is a bash builtin</span>
+<span class="e">my-workspace: command jump: "cd" is a zsh builtin</span>
+<span class="e">my-workspace: command jump: "cd" is a fish builtin</span>
+<span class="e">my-workspace: choose another name with --name jump=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>명령 id는 <code>jump</code>예요. <code>cd</code>는 세 셸 모두의 이름이라서 거부돼요.</figcaption>
+</figure>
+<p>내 컴퓨터의 무언가를 가리는 이름이면 대신 이렇게 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name jump=ls
+<span class="e">my-workspace: command jump: "ls" is already a PATH command /bin/ls</span>
+<span class="e">my-workspace: pass --allow-shadow jump to shadow it on purpose, or choose another name with --name jump=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>프로그램, 별칭, fish 함수 파일을 가리려면 내 동의가 필요해요.</figcaption>
+</figure>
+<p><strong>원인:</strong> <code>config.yaml</code>은 세 셸이 함께 쓰기 때문에, 모든 이름은 무언가를 쓰기 전에 bash, zsh, fish 모두에 대해 검사를 거쳐요. 다른 이름을 가리는 이름을 <em>가리기(shadowing)</em>라고 해요. 거부에는 두 종류가 있어요.</p>
+<ul>
+<li>무엇을 주든 항상 거부돼요. 세 셸 중 어느 하나의 내장 명령이나 키워드, 진입 함수의 이름, 다른 애드온의 함수가 이미 쓰는 이름이에요.</li>
+<li>내가 허락하지 않으면 거부돼요. 이미 <code>PATH</code>의 명령인 이름(<code>is already a PATH command</code>), rc 파일의 별칭인 이름(그 파일과 줄이 <code>is an alias in</code> 뒤에 나와요), fish 함수 파일인 이름이에요. 터미널에서는 <code>use it anyway? [y/N]</code>이라고 물어봐요. <code>--yes</code>를 쓰거나 터미널이 없으면 묻지 않아서, <code>--allow-shadow</code>를 주지 않는 한 계속 거부돼요.</li>
+</ul>
+<p><strong>해결:</strong> 다른 이름을 고르세요. <code>enable</code>에서는 <code>--name ID=NEW</code>를 붙여요. 예를 들면 <code>--name jump=go2</code>예요. <code>rename</code>에서는 <code>my-workspace addons rename repo jump=go2</code>를 실행하세요. 프로그램이나 별칭을 일부러 가리고 싶다면 <code>--allow-shadow ID</code>를 붙여요. 예를 들면 <code>--allow-shadow jump</code>예요. 가려진 프로그램은 <code>command NAME</code>으로 그대로 부를 수 있어요. 규칙의 순서는 <a href="configuration.html#function-names">함수 이름</a>에 있어요. <a href="#a-function-name-was-rejected">셸을 시작할 때 거부된 이름</a>의 경고는 이미 <code>config.yaml</code>에 적혀 있는 이름에서 나오는 다른 경고예요.</p>
+<h2 id="tab-completion"><a class="anchor" href="#tab-completion">탭 자동 완성</a></h2>
+<p><code>mw</code> 뒤나 애드온 함수 이름 뒤에서 Tab을 눌렀는데 쓸 만한 것이 나오지 않으면 이 절을 보세요. 탭 자동 완성은 오류를 출력하지 않아요. 답할 수 없으면 아무것도 보여 주지 않고 셸은 그대로 계속 돼요. 그래서 아무 반응이 없는 Tab이 찾아야 할 증상이에요. 자동 완성이 등록되는 방식은 <a href="install.html#tab-completion">설치와 셸 설정</a>에서 설명해요.</p>
+<h3 id="tab-offers-nothing"><a class="anchor" href="#tab-offers-nothing">Tab을 눌러도 아무것도 나오지 않을 때</a></h3>
+<p><strong>증상:</strong> <code>mw ad</code>나 <code>rj p72/</code>를 입력하고 Tab을 눌러도 아무 일도 일어나지 않아요. 선택지도 메시지도 없어요.</p>
+<p><strong>원인:</strong> Tab을 누를 때마다 my-workspace에 그 순간의 선택지를 물어보고, 최대 0.5초까지만 기다려요. 흔한 원인은 이래요.</p>
+<ul>
+<li>애드온이 느리거나, 고장 났거나, 꺼져 있어요. 제시간에 답하지 못하거나, 실패하거나, 자동 완성을 지원하지 않는 애드온은 아무것도 보여 주지 않아요. 꺼 둔 애드온은 곧바로 선택지를 내놓지 않게 돼요.</li>
+<li>zsh를 쓰는데 <code>compinit</code>이 실행된 적이 없어요. zsh는 어떤 자동 완성이든 이게 필요해요. 없으면 zsh는 my-workspace의 선택지를 보여 주지 않고 오류도 출력하지 않아요.</li>
+<li>함수가 셸보다 새로워요. 함수는 셸이 시작될 때 정의되므로, 이 터미널에서 켜거나 이름을 바꾼 함수에는 아직 자동 완성이 없어요.</li>
+<li>이 터미널이 예전 설정으로 시작됐어요. 예를 들어 my-workspace를 업데이트하기 전에 열었을 때예요.</li>
+</ul>
+<p><strong>해결:</strong> <code>mw doctor</code>를 실행해서 <code>Add-ons</code> 부분을 읽어 보세요. 응답하지 않는 애드온과 자동 완성을 선언하지 않은 애드온이 거기에 나와요(<a href="#an-add-on-lacks-help-or-completion">애드온에 도움말이나 자동 완성이 없을 때</a>를 보세요). zsh에서는 <code>.zshrc</code>의 아무 곳에나, my-workspace 줄의 앞이든 뒤든, <code>autoload -Uz compinit &amp;&amp; compinit</code>을 넣으세요. 새 함수이거나 예전 설정이라면 새 터미널을 열거나, <code>exec $SHELL</code>을 실행해서 지금 셸을 새 셸로 바꾸세요. 저장된 설정이 오래됐다고 doctor가 알려 주면, <code>my-workspace doctor --fix</code>가 확인을 받은 뒤 새로 고쳐 줘요.</p>
+<h3 id="bash-and-names-with-colons"><a class="anchor" href="#bash-and-names-with-colons">bash가 콜론이나 등호에서 완성을 멈출 때</a></h3>
+<p><strong>증상:</strong> bash에서 Tab이 단어의 앞부분은 완성하는데 나머지는 완성하지 못해요. <code>mw addons rename repo repo=</code>에서 <code>repo=</code> 같은 단어가 그래요. <code>--with-trees=p72</code>처럼 쓴 플래그도 그래요. <code>:</code>나 <code>=</code>가 들어 있는 폴더 이름도 똑같이 동작해요.</p>
+<p><strong>원인:</strong> bash는 my-workspace가 보기 전에 단어를 <code>:</code>와 <code>=</code>에서 잘라요. 그래서 my-workspace는 그 기호 뒤에 오는 것을 완성할 수 없어요. zsh와 fish는 그 자리에서 단어를 자르지 않아요. 이건 bash가 동작하는 방식이지, 내 설정의 문제가 아니에요.</p>
+<p><strong>해결:</strong> 단어의 나머지는 직접 입력하세요. zsh나 fish에서는 같은 단어가 완성돼요.</p>
 <h2 id="startup-warnings"><a class="anchor" href="#startup-warnings">셸을 시작할 때 나오는 경고</a></h2>
 <p>코어가 설정 파일이나 애드온 하나를 쓸 수 없을 때 이런 경고가 나와요. 셸은 그래도 시작되므로 같은 터미널에서 바로 고치면 돼요.</p>
 <h3 id="the-config-is-broken-and-the-last-good-init-was-replayed"><a class="anchor" href="#the-config-is-broken-and-the-last-good-init-was-replayed">설정이 깨져서 마지막으로 동작한 설정을 대신 쓸 때</a></h3>
@@ -383,6 +436,25 @@ doctor: applied 4 fixes</code></pre>
 <li><code>my-workspace: env: HOME: HOME is not set; using built-in defaults</code>: <code>HOME</code>이 비어 있거나 상대 경로였어요.</li>
 </ul>
 <p><strong>해결:</strong> 그 변수를 절대 경로로 바꾸거나 지운 뒤 새 셸을 여세요.</p>
+<h3 id="config-edit-found-a-problem"><a class="anchor" href="#config-edit-found-a-problem">config edit이 문제를 찾았을 때</a></h3>
+<p><strong>증상:</strong> <code>my-workspace config edit</code>의 편집기를 닫았더니 문제를 출력하고 어떻게 할지 물어봐요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 2: did not find expected node content</span>
+config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
+<figcaption>메시지에 첫 번째 문제가 있는 파일과 줄이 나와요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 이 명령은 셸이 시작될 때 쓰는 것과 같은 로더로 파일을 검사해요. 편집기를 열기 전에 파일의 사본을 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에 저장해 두었기 때문에 잃는 것은 없어요.</p>
+<p><strong>해결:</strong> 세 가지 답 가운데 하나를 고르세요. Enter를 누르거나 <code>e</code>를 입력하면 문제가 있는 곳에서 편집기를 다시 열어요. <code>r</code>을 입력하면 편집하기 전의 사본을 되돌려 놓아요. 명령이 <code>restored config.yaml from</code>과 백업 경로를 알려 줘요. <code>k</code>를 입력하면 파일을 그대로 둬요. 그러면 명령이 <code>kept as it is, still broken at config.yaml line 2</code>와 편집하기 전의 사본이 있는 곳을 알려 줘요. 백업 폴더는 상태 디렉터리의 <code>backups</code> 아래에 있고, 시각으로 이름 붙인 하위 폴더에 들어 있어요. 알아듣지 못한 답은 다시 물어보고, 세 번 시도한 뒤에는 파일을 그대로 둬요.</p>
+<p><code>config.yaml</code>이 깨진 채로 있는 동안에는 새 셸이 마지막 정상 설정을 다시 써서 함수는 계속 동작해요. 다시 해석될 때까지는 바꾼 내용이 적용되지 않으니, 가능한 한 빨리 파일을 고치세요. 대신 Ctrl-C를 누르면 파일은 저장한 그대로 남고, 메시지가 편집하기 전의 사본이 있는 곳을 알려 줘요.</p>
+<h3 id="a-ui-setting-was-ignored"><a class="anchor" href="#a-ui-setting-was-ignored">ui 설정이 무시될 때</a></h3>
+<p><strong>증상:</strong> 새 셸이나 <code>my-workspace doctor</code>에서 <code>config.yaml</code>의 <code>ui</code> 섹션에 관한 경고가 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 3: ui.theme: must be one of default, mono, high-contrast; using default</span>
+<span class="e">my-workspace: config.yaml line 5: ui.picker.max_rows: must be a whole number from 1 to 50; using 10</span></code></pre>
+<figcaption>잘못된 키가 둘이면 경고도 둘이에요. 경고마다 키와 대신 쓰는 값이 나와요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 표시 옵션 하나에 코어가 쓸 수 없는 값이 들어 있어요. 그 옵션만 기본값으로 돌아가고 다른 옵션은 그대로 적용돼요. 멈추는 것은 없어서 경고일 뿐이에요.</p>
+<p><strong>해결:</strong> 경고에 나온 키를 고치거나, 키를 지워서 기본값을 쓰세요. 모든 키와 허용되는 값은 <a href="configuration.html#display-options">표시 옵션</a>에 있어요. <code>my-workspace config edit</code>은 저장한 직후에 이 경고를 보여 줘요.</p>
 <h2 id="jumping-and-the-repo-add-on"><a class="anchor" href="#jumping-and-the-repo-add-on">저장소로 이동할 때</a></h2>
 <p><code>rj</code>나 <code>repo</code>가 기대한 곳으로 데려가지 않으면 이 절을 보세요. 두 명령 모두 repo 애드온이 제공하고, 등록해 둔 체크아웃인 <a href="glossary.html#profile">프로필(profile)</a>로 이동해요.</p>
 <h3 id="a-jump-prints-a-list-and-exits-75"><a class="anchor" href="#a-jump-prints-a-list-and-exits-75">이동 대신 목록이 나오고 75로 끝날 때</a></h3>
@@ -458,11 +530,35 @@ doctor: applied 4 fixes</code></pre>
 <li>올바른 정규식이 아닌 <code>version_regex</code>: <code>invalid regular expression, using the default</code></li>
 <li>모르는 키: <code>unknown key, ignored</code></li>
 </ul>
-<p><strong>해결:</strong> 경고에 나온 설정을 고치세요. 다음 repo 명령부터 바뀐 값이 적용돼요.</p>
+<p><strong>해결:</strong> 경고에 나온 설정을 고치세요. 다음 repo 명령부터 바뀐 값이 적용돼요. <code>repo ls</code>도 이 경고를 출력해요.</p>
 <h3 id="repo-yaml-is-locked"><a class="anchor" href="#repo-yaml-is-locked">repo.yaml이 잠겨 있을 때</a></h3>
 <p><strong>증상:</strong> <code>timed out waiting for the file lock: PATH</code>로 끝나는 오류가 나와요.</p>
 <p><strong>원인:</strong> 다른 프로세스가 <code>repo.yaml</code>의 잠금을 5초 넘게 쥐고 있었어요. 이 잠금은 두 터미널이 동시에 파일을 고치지 못하게 막아요.</p>
 <p><strong>해결:</strong> 다시 시도해 보세요. 계속 그렇다면 다른 터미널에 멈춰 있는 <code>repo</code> 명령이 없는지 찾아보세요.</p>
+<h2 id="moving-trees"><a class="anchor" href="#moving-trees">작업 트리 옮기기</a></h2>
+<p><code>my-workspace export --with-trees</code>와, 폴더를 다시 제자리에 놓는 가져오기에 관한 항목이에요. 동작 방식은 <a href="addon-repo.html#moving-working-trees">작업 트리 옮기기</a>에서 설명해요.</p>
+<h3 id="a-tree-was-not-restored"><a class="anchor" href="#a-tree-was-not-restored">트리가 복원되지 않았을 때</a></h3>
+<p><strong>증상:</strong> 가져오기 보고서에 <code>not restored</code>라고 적힌 트리 줄이 있어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">import: tree notes: ~/work/notes: folder exists — tree not restored</span>
+<span class="e">import: tree p72: not restored: add-on repo did not take its data; import the bundle again once it does</span></code></pre>
+<figcaption>이유가 서로 달라요. 첫 번째 폴더는 이미 있어요. 두 번째 트리의 애드온은 준비가 안 됐어요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 가져오기는 내 동의 없이 폴더를 덮어쓰지 않고, 트리는 그 애드온이 데이터를 받아들인 뒤에만 복원해요.</p>
+<ul>
+<li><code>folder exists — tree not restored</code>: 그 폴더가 이 컴퓨터에 이미 있어요. 터미널이 없을 때, <code>--yes</code>를 썼을 때, <code>--dry-run</code>일 때는 가져오기가 묻지 않아서 그 폴더를 건너뛰고 그대로 둬요. 터미널에서는 먼저 물어봐요. <code>folder appeared during import</code>라는 줄은 가져오는 동안 그 폴더가 새로 생겼다는 뜻이에요.</li>
+<li><code>add-on NAME did not take its data</code>: 이 컴퓨터에 그 애드온이 설치되지 않았거나 켜져 있지 않거나, 애드온이 실패했어요. 그 데이터는 보류 중인 애드온 데이터로 보관돼요. <code>my-workspace import --resume</code>은 나중에 그 애드온에 프로필을 넘겨주지만, 트리는 복원하지 않아요.</li>
+</ul>
+<p><strong>해결:</strong> 이미 있는 폴더라면 터미널에서 <code>my-workspace import FILE</code>을 다시 실행하세요. 저장소마다 한 번씩 물어봐요. <code>s</code>는 건너뛰고, <code>n</code>은 트리를 그 폴더 옆에 <code>&lt;folder&gt;.imported</code>로 복원하고, <code>o</code>는 이번 가져오기의 백업 폴더로 기존 폴더를 옮긴 뒤 덮어써요. 지워지는 것은 없어요. 애드온이 준비되지 않았다면, 애드온을 설치하고 켠 다음, 애드온의 데이터가 아직 보류 중이면 <code>my-workspace import --resume</code>을 실행하고, 그다음 <code>my-workspace import FILE</code>을 한 번 더 실행하세요. 이 두 번째 실행이 트리를 복원해요. 이미 있는 폴더는 건너뛰므로 가져오기를 다시 실행해도 안전해요. <a href="install.html#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a>과 <a href="install.html#when-something-is-already-there">이미 무언가 있을 때</a>를 보세요.</p>
+<h3 id="export-with-trees-stopped"><a class="anchor" href="#export-with-trees-stopped">트리를 담은 내보내기가 멈췄을 때</a></h3>
+<p><strong>증상:</strong> 아래 가운데 하나가 나오고 번들은 만들어지지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">export: not enough free space in /home/alice: 1.2 GB free, at least 1.9 GB needed to pack 2 repos (1.8 GB of trees plus 67.1 MB of room); nothing written</span>
+<span class="e">export: interrupted (interrupt); nothing written</span></code></pre>
+<figcaption>첫 줄은 담기 전에 거부하는 경우예요. 둘째 줄은 Ctrl-C 뒤에 나오고, 종료 코드는 130이에요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 내보내기는 번들을 쓰기 전에 고른 폴더를 모두 번들 옆의 임시 파일에 담기 때문에, 전부를 한꺼번에 담을 공간이 필요해요. 번들이 들어갈 폴더의 빈 공간이 고른 트리의 크기에 64 MiB를 더한 것보다 작으면 거부해요. 그 값과 더 큰 최악의 경우 값 사이면 경고만 하고 계속 진행해요. Ctrl-C나 SIGTERM 뒤에는 쓴 것을 모두 지우므로, 쓰다 만 번들이 남지 않아요.</p>
+<p><strong>해결:</strong> 공간을 확보하거나, 공간이 더 넉넉한 디스크에 번들을 쓰거나(<code>my-workspace export /mnt/big/alice.mwbundle --with-trees</code>), <code>--with-trees=p72</code>처럼 담을 저장소를 줄이세요. Ctrl-C 뒤에는 정리할 것이 없어요. 준비되면 내보내기를 다시 실행하세요.</p>
 <h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">깨끗한 셸 띄우기</a></h2>
 <p>문제의 원인이 my-workspace인지 헷갈릴 때는 my-workspace 없이 셸을 띄워 보세요. 아래 줄은 <a href="glossary.html#kill-switch">비상 스위치(kill switch)</a>를 켜고 새 bash를 열어요.</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>
