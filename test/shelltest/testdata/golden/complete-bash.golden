@@ -1,5 +1,5 @@
 __mw_complete() {
-  \builtin local IFS=$'\n' __mw_core="$1" __mw_out __mw_n __mw_i __mw_dir=0
+  \builtin local IFS=$'\n' __mw_core="$1" __mw_out __mw_n __mw_i __mw_dir=0 __mw_v __mw_q
   \builtin local -a __mw_lines
   \builtin shift
   COMPREPLY=()
@@ -16,7 +16,12 @@ __mw_complete() {
   [ $((__mw_dir & 1)) -eq 0 ] || return 0
   [ $((__mw_dir & 2)) -eq 0 ] || \builtin compopt -o nospace 2>/dev/null
   for __mw_i in "${!__mw_lines[@]}"; do
-    COMPREPLY+=("$(\builtin printf '%q' "${__mw_lines[__mw_i]%%$'\t'*}")")
+    __mw_v=${__mw_lines[__mw_i]%%$'\t'*}
+    __mw_q="$(\builtin printf '%q' "$__mw_v")"
+    # printf %q writes a leading ~ as \~, which the shell would never expand: a
+    # folder candidate that starts with ~/ keeps its tilde (the rest stays quoted).
+    case $__mw_v in '~/'*) __mw_q=${__mw_q#\\};; esac
+    COMPREPLY+=("$__mw_q")
   done
 }
 __mw_c_bm() { __mw_complete '/opt/mw/bin/my-workspace' __complete-fn 'example' 'go'; }

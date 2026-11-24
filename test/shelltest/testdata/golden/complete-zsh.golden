@@ -1,7 +1,8 @@
 __mw_complete() {
   emulate -L zsh
   local __mw_core=$1 __mw_raw __mw_line __mw_name __mw_desc __mw_dir=0
-  local -a __mw_out __mw_cand __mw_disp
+  local -a __mw_out __mw_cand __mw_disp __mw_tcand __mw_tdisp __mw_sfx
+  local __mw_ret=1
   \builtin shift
   __mw_raw="$(MW_SHELL=zsh $__mw_core "$@" -- "${(@)words[2,CURRENT]}" 2>/dev/null)" || return 1
   [[ -n $__mw_raw ]] || return 1
@@ -17,14 +18,29 @@ __mw_complete() {
     __mw_name=${__mw_line%%$'\t'*}
     __mw_desc=
     [[ $__mw_line == *$'\t'* ]] && __mw_desc=${__mw_line#*$'\t'}
-    __mw_cand+=("$__mw_name")
-    __mw_disp+=("${__mw_name}${__mw_desc:+  -- $__mw_desc}")
+    if [[ $__mw_name == '~/'* ]]; then
+      # compadd quotes a leading ~, which the shell would then never expand. A
+      # folder candidate that starts with ~/ is added after the typed ~/ has been
+      # moved from PREFIX to IPREFIX (compset -P), so only the rest is quoted.
+      __mw_tcand+=("$__mw_name")
+      __mw_tdisp+=("${__mw_name}${__mw_desc:+  -- $__mw_desc}")
+    else
+      __mw_cand+=("$__mw_name")
+      __mw_disp+=("${__mw_name}${__mw_desc:+  -- $__mw_desc}")
+    fi
   done
-  if (( __mw_dir & 2 )); then
-    compadd -l -S '' -d __mw_disp -- "${__mw_cand[@]}"
-  else
-    compadd -l -d __mw_disp -- "${__mw_cand[@]}"
+  (( __mw_dir & 2 )) && __mw_sfx=(-S '')
+  if (( $#__mw_cand )); then
+    compadd -l "${__mw_sfx[@]}" -d __mw_disp -- "${__mw_cand[@]}" && __mw_ret=0
   fi
+  if (( $#__mw_tcand )); then
+    if compset -P '[~]/'; then
+      compadd -l "${__mw_sfx[@]}" -d __mw_tdisp -- "${(@)__mw_tcand#'~/'}" && __mw_ret=0
+    else
+      compadd -l "${__mw_sfx[@]}" -d __mw_tdisp -- "${__mw_tcand[@]}" && __mw_ret=0
+    fi
+  fi
+  return $__mw_ret
 }
 __mw_register() {
   emulate -L zsh
