@@ -468,7 +468,10 @@ func setInTree(m *Node, path []string, scalar *Node) bool {
 	}
 	_, v, idx := MapLookup(m, path[0])
 	if len(path) == 1 {
-		nv := &Node{Kind: yaml.ScalarNode, Tag: scalar.Tag, Value: scalar.Value}
+		// The new leaf copies the parsed literal's kind and tag: a scalar for a
+		// plain value, "" and false, an empty sequence for [] and an empty mapping
+		// for {}.
+		nv := &Node{Kind: scalar.Kind, Tag: scalar.Tag, Value: scalar.Value}
 		if idx < 0 {
 			m.Content = append(m.Content, &Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: path[0]}, nv)
 		} else {
@@ -506,6 +509,151 @@ func sameTree(a, b *Node) bool {
 		}
 	}
 	return true
+}
+
+// ensureLiterals are the only values EnsureKey and EnsurePath write: an empty
+// string, false, an empty list and an empty mapping. Nothing an add-on declares
+// ever reaches the file as a value (T-Q276-02).
+var ensureLiterals = map[string]bool{`""`: true, "false": true, "[]": true, "{}": true}
+
+// ensureKeyRule is what a key on an Ensure path may look like: the add-on names,
+// command ids and settings keys the core writes, plus addons, commands and
+// settings themselves. Anything else is refused before a byte is built.
+var ensureKeyRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+
+func checkEnsure(path []string, literal string) error {
+	if len(path) == 0 {
+		return errors.New("yamlio: empty path")
+	}
+	if !ensureLiterals[literal] {
+		return fmt.Errorf("yamlio: %q is not an allowed empty value", literal)
+	}
+	for _, k := range path {
+		if !ensureKeyRule.MatchString(k) {
+			return fmt.Errorf("yamlio: %q is not a safe key", k)
+		}
+	}
+	return nil
+}
+
+// pathExists reports whether every key of path is present, whatever the values
+// are. A key under a scalar that is not null is not "present" (the caller then
+// fails to insert, as it must).
+func pathExists(root *Node, path []string) bool {
+	m := root
+	if m != nil && m.Kind == yaml.DocumentNode {
+		if len(m.Content) == 0 {
+			return false
+		}
+		m = m.Content[0]
+	}
+	for _, key := range path {
+		if m == nil || m.Kind != yaml.MappingNode {
+			return false
+		}
+		_, v, idx := MapLookup(m, key)
+		if idx < 0 {
+			return false
+		}
+		m = v
+	}
+	return true
+}
+
+// EnsureKey returns src with the key at the mapping path present. literal is the
+// value written when the key is absent and must be exactly one of "" (two double
+// quotes), false, [] or {}; anything else is an error. A key that already exists,
+// with any value, leaves src byte-identical: this only ever adds, it never
+// changes what the user wrote. Every key of path must be a plain name (letters,
+// digits, _ and -, a letter first).
+//
+// An absent key is inserted by the same machinery as SetScalar: absent parents
+// are created, an empty flow mapping `{}` parent becomes a block mapping, a null
+// parent is filled, comments and blank lines survive. The result is parsed again
+// and compared with the original tree plus the one new key; a mismatch is
+// ErrUnsupportedLayout, and the caller falls back to EnsurePath.
+func EnsureKey(src []byte, path []string, literal string) ([]byte, error) {
+	if err := checkEnsure(path, literal); err != nil {
+		return nil, err
+	}
+	if err := checkLayout(src); err != nil {
+		return nil, err
+	}
+	var root Node
+	if err := yaml.Unmarshal(src, &root); err != nil {
+		return nil, ErrUnsupportedLayout
+	}
+	if pathExists(&root, path) {
+		return src, nil
+	}
+	out, err := patchScalar(src, &root, path, literal)
+	if err != nil {
+		return nil, err
+	}
+	if !patchMatches(src, out, path, literal) {
+		return nil, ErrUnsupportedLayout
+	}
+	return out, nil
+}
+
+// EnsurePath is the node-tree twin of EnsureKey for the fallback: it adds the key
+// at path under root (a document or mapping node, or a zero Node for an empty
+// file) when it is absent, creating mappings as needed and turning an empty flow
+// mapping or a null on the way into a block mapping. A path that exists is left
+// alone, styles included. It returns the root to encode.
+func EnsurePath(root *Node, path []string, literal string) (*Node, error) {
+	if err := checkEnsure(path, literal); err != nil {
+		return nil, err
+	}
+	if root == nil || root.Kind == 0 || (root.Kind == yaml.DocumentNode && len(root.Content) == 0) {
+		root = NewDocument(&Node{Kind: yaml.MappingNode, Tag: "!!map"})
+	}
+	if pathExists(root, path) {
+		return root, nil
+	}
+	m := root
+	if m.Kind == yaml.DocumentNode {
+		m = m.Content[0]
+	}
+	for i, key := range path {
+		if m.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("yamlio: %s is not a mapping", strings.Join(path[:i], "."))
+		}
+		if i == len(path)-1 {
+			m.Content = append(m.Content, NewScalar(key), literalNode(literal))
+			return root, nil
+		}
+		_, v, idx := MapLookup(m, key)
+		switch {
+		case idx < 0:
+			child := &Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			m.Content = append(m.Content, NewScalar(key), child)
+			m = child
+		case v.Kind == yaml.ScalarNode && v.ShortTag() == "!!null":
+			child := &Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			m.Content[idx+1] = child
+			m = child
+		case v.Kind == yaml.MappingNode:
+			v.Style &^= yaml.FlowStyle
+			m = v
+		default:
+			return nil, fmt.Errorf("yamlio: %s is not a mapping", strings.Join(path[:i+1], "."))
+		}
+	}
+	return root, nil
+}
+
+// literalNode builds the node of one of the ensureLiterals.
+func literalNode(literal string) *Node {
+	switch literal {
+	case "false":
+		return &Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
+	case "[]":
+		return &Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	case "{}":
+		return &Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+	}
+	return &Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "", Style: yaml.DoubleQuotedStyle}
 }
 
 // MapSetTagged sets key to value with an explicit tag (!!bool for true and

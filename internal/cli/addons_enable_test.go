@@ -106,8 +106,20 @@ func TestAddonsEnableYesOnStarter(t *testing.T) {
 		t.Errorf("demo not enabled: %+v", a)
 	}
 	got := readConfig(t, cfg)
-	if !strings.Contains(got, "\naddons:\n  demo:\n    enabled: true\n#  example:") {
+	// The entry is filled in: commands and settings are there, empty (the demo
+	// add-on declares no settings keys).
+	if !strings.Contains(got, "\naddons:\n  demo:\n    enabled: true\n    commands: {}\n    settings: {}\n#  example:") {
 		t.Errorf("config.yaml:\n%s", got)
+	}
+	// The starter's comments, blank lines and ui block are kept and it still loads
+	// without a warning.
+	for _, keep := range []string{"# my-workspace configuration (schema 1).\n", "  addon_timeout: 2s\n\n# Add-ons are opt-in", "\nui:\n  # Colour theme", `  theme: ""`} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("config.yaml lost %q:\n%s", keep, got)
+		}
+	}
+	if _, warns, err := config.Load(os.Getenv("MW_CONFIG_DIR")); err != nil || len(warns) != 0 {
+		t.Errorf("config.Load = %v, %v", warns, err)
 	}
 	if strings.Contains(got, `"true"`) || strings.Contains(got, `'true'`) {
 		t.Errorf("enabled written as a string:\n%s", got)
@@ -946,4 +958,196 @@ func TestAddonsRenameTTY(t *testing.T) {
 			t.Errorf("rc = %d, questions = %q, stderr = %q", rc, fs.shadowQ, errb)
 		}
 	})
+}
+
+// declAddon is an add-on whose manifest declares settings of all three types.
+const declAddon = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"decl\",\"version\":\"1.0\",\"commands\":[" +
+	"{\"id\":\"go\",\"default_name\":\"dgo\",\"summary\":\"go there\"}]," +
+	"\"settings\":[{\"key\":\"work_root\",\"type\":\"string\"},{\"key\":\"quiet_jump\",\"type\":\"bool\"},{\"key\":\"columns\",\"type\":\"list\"}]}'\n" +
+	"fi\n"
+
+func declEnv(t *testing.T) string {
+	t.Helper()
+	cfg := enableEnv(t)
+	writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-decl", declAddon)
+	return cfg
+}
+
+// TestAddonsEnableWritesDeclaredSettings: enabling an add-on that declares
+// settings writes each key with an empty value of its type, as real keys, in the
+// declared order, and the result loads like a file without them.
+func TestAddonsEnableWritesDeclaredSettings(t *testing.T) {
+	cfg := declEnv(t)
+	rc, _, errb := runCLI("addons", "enable", "decl", "--yes")
+	if rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb)
+	}
+	got := readConfig(t, cfg)
+	want := "addons:\n  decl:\n    enabled: true\n    commands: {}\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n#  example:"
+	if !strings.Contains(got, want) {
+		t.Errorf("config.yaml lacks the filled entry:\n%s", got)
+	}
+	if strings.Contains(errb, "blank lines normalised") {
+		t.Errorf("the fallback ran: %q", errb)
+	}
+	cfgv, warns, err := config.Load(os.Getenv("MW_CONFIG_DIR"))
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("config.Load = %v, %v", warns, err)
+	}
+	a := cfgv.Addons["decl"]
+	if !a.Enabled || a.Settings["work_root"] != "" || a.Settings["quiet_jump"] != false {
+		t.Errorf("decl = %+v", a)
+	}
+	if cols, ok := a.Settings["columns"].([]any); !ok || len(cols) != 0 {
+		t.Errorf("columns = %#v, want an empty list", a.Settings["columns"])
+	}
+}
+
+// TestAddonsEnableKeepsExistingSettings: a value already under settings or
+// commands is never changed; only the missing keys are added.
+func TestAddonsEnableKeepsExistingSettings(t *testing.T) {
+	cfg := declEnv(t)
+	const src = "# mine\nschema: 1\naddons:\n  decl:\n    enabled: false  # off\n    commands:\n      go: mygo\n    settings:\n      work_root: ~/code  # where\n      columns: [path, alias]\n"
+	writeConfig(t, cfg, src)
+	rc, _, errb := runCLI("addons", "enable", "decl", "--yes")
+	if rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb)
+	}
+	want := "# mine\nschema: 1\naddons:\n  decl:\n    enabled: true  # off\n    commands:\n      go: mygo\n    settings:\n      work_root: ~/code  # where\n      columns: [path, alias]\n      quiet_jump: false\n"
+	// The existing values and their comments are untouched; only quiet_jump is new.
+	if got := readConfig(t, cfg); got != want {
+		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
+	}
+	a := loadAddon(t, "decl")
+	if a.Settings["work_root"] != "~/code" || a.Commands["go"] != "mygo" || a.Settings["quiet_jump"] != false {
+		t.Errorf("decl = %+v", a)
+	}
+	if cols, _ := a.Settings["columns"].([]any); len(cols) != 2 {
+		t.Errorf("columns = %#v", a.Settings["columns"])
+	}
+}
+
+// TestAddonsEnableFillFallbackLayout: a layout the positional patch does not
+// handle goes through the node tree and ends with the same keys.
+func TestAddonsEnableFillFallbackLayout(t *testing.T) {
+	cfg := declEnv(t)
+	const src = "# keep this\nschema: 1\n\naddons:\n  decl: {enabled: false, settings: {work_root: ~/code}}   # inline\n"
+	writeConfig(t, cfg, src)
+	rc, _, errb := runCLI("addons", "enable", "decl", "--yes")
+	if rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb)
+	}
+	if !strings.Contains(errb, "blank lines normalised") {
+		t.Errorf("no fallback notice: %q", errb)
+	}
+	got := readConfig(t, cfg)
+	for _, want := range []string{"# keep this", "enabled: true", "work_root: ~/code", "quiet_jump: false", "columns: []", "commands: {}"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("config.yaml lacks %q:\n%s", want, got)
+		}
+	}
+	a := loadAddon(t, "decl")
+	if !a.Enabled || a.Settings["work_root"] != "~/code" || a.Settings["quiet_jump"] != false {
+		t.Errorf("decl = %+v", a)
+	}
+	if _, ok := a.Settings["columns"].([]any); !ok {
+		t.Errorf("columns = %#v", a.Settings["columns"])
+	}
+}
+
+// TestAddonsRenameAndDisableFill: the other two writes of an add-on entry complete
+// it as well, and disable never needs the manifest to work.
+func TestAddonsRenameAndDisableFill(t *testing.T) {
+	cfg := declEnv(t)
+	writeConfig(t, cfg, "schema: 1\naddons:\n  decl:\n    enabled: true\n")
+	rc, _, errb := runCLI("addons", "rename", "decl", "go=g2")
+	if rc != 0 {
+		t.Fatalf("rename: rc = %d, stderr = %q", rc, errb)
+	}
+	want := "schema: 1\naddons:\n  decl:\n    enabled: true\n    commands:\n      go: g2\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n"
+	if got := readConfig(t, cfg); got != want {
+		t.Errorf("after rename:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Disable fills an entry that lacks the keys, from the manifest.
+	writeConfig(t, cfg, "schema: 1\naddons:\n  decl:\n    enabled: true\n")
+	rc, _, errb = runCLI("addons", "disable", "decl")
+	if rc != 0 {
+		t.Fatalf("disable: rc = %d, stderr = %q", rc, errb)
+	}
+	want = "schema: 1\naddons:\n  decl:\n    enabled: false\n    commands: {}\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n"
+	if got := readConfig(t, cfg); got != want {
+		t.Errorf("after disable:\n%s\nwant:\n%s", got, want)
+	}
+
+	// An add-on whose executable is gone is still disabled, with commands and
+	// settings empty and not a word about the manifest.
+	writeConfig(t, cfg, "schema: 1\naddons:\n  gone:\n    enabled: true\n")
+	rc, out, errb := runCLI("addons", "disable", "gone")
+	if rc != 0 || !strings.Contains(out, "add-on gone disabled") || strings.Contains(errb, "not found") {
+		t.Fatalf("disable of a missing add-on: rc = %d, out = %q, stderr = %q", rc, out, errb)
+	}
+	want = "schema: 1\naddons:\n  gone:\n    enabled: false\n    commands: {}\n    settings: {}\n"
+	if got := readConfig(t, cfg); got != want {
+		t.Errorf("after disable of a missing add-on:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestFillEdits(t *testing.T) {
+	got := fillEdits("repo", &protocol.Manifest{Settings: []protocol.Setting{
+		{Key: "a", Type: protocol.SettingString}, {Key: "b", Type: protocol.SettingBool}, {Key: "c", Type: protocol.SettingList}}})
+	want := []configEdit{
+		{path: []string{"addons", "repo", "commands"}, value: "{}", ensure: true},
+		{path: []string{"addons", "repo", "settings", "a"}, value: `""`, ensure: true},
+		{path: []string{"addons", "repo", "settings", "b"}, value: "false", ensure: true},
+		{path: []string{"addons", "repo", "settings", "c"}, value: "[]", ensure: true},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("fillEdits = %+v", got)
+	}
+	for i := range want {
+		if strings.Join(got[i].path, ".") != strings.Join(want[i].path, ".") || got[i].value != want[i].value || !got[i].ensure {
+			t.Errorf("edit %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	// No manifest, or none declared: settings {} stands in, and wraps is never written.
+	for _, m := range []*protocol.Manifest{nil, {}} {
+		g := fillEdits("repo", m)
+		if len(g) != 2 || strings.Join(g[1].path, ".") != "addons.repo.settings" || g[1].value != "{}" {
+			t.Errorf("fillEdits(%v) = %+v", m, g)
+		}
+		for _, e := range g {
+			if e.path[len(e.path)-1] == "wraps" {
+				t.Errorf("wraps was written: %+v", e)
+			}
+		}
+	}
+}
+
+// TestAddonsEnableVerifyRefusesChangedFill: the verify step also guards the fill:
+// a patch that gives a new key a value other than the empty one is refused and
+// nothing is written.
+func TestAddonsEnableVerifyRefusesChangedFill(t *testing.T) {
+	cfg := declEnv(t)
+	const src = "schema: 1\naddons:\n  decl:\n    enabled: false\n"
+	writeConfig(t, cfg, src)
+	old := patchTamper
+	patchTamper = func(b []byte) []byte {
+		return []byte(strings.Replace(string(b), `work_root: ""`, "work_root: /etc", 1))
+	}
+	t.Cleanup(func() { patchTamper = old })
+	rc, _, errb := runCLI("addons", "enable", "decl", "--yes")
+	if rc != 1 || !strings.Contains(errb, "config.yaml not changed") {
+		t.Errorf("rc = %d, stderr = %q", rc, errb)
+	}
+	if got := readConfig(t, cfg); got != src {
+		t.Errorf("config.yaml changed:\n%s", got)
+	}
+	// A dropped key is refused as well.
+	patchTamper = func(b []byte) []byte { return []byte(strings.Replace(string(b), "      quiet_jump: false\n", "", 1)) }
+	if rc, _, _ = runCLI("addons", "enable", "decl", "--yes"); rc != 1 || readConfig(t, cfg) != src {
+		t.Errorf("dropped key: rc = %d, config:\n%s", rc, readConfig(t, cfg))
+	}
 }

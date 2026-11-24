@@ -469,7 +469,9 @@ func (w *walker) typeBroken(err error) *BrokenError {
 }
 
 // StarterYAML is the commented starter config.yaml written by `config init`
-// (D-09). It loads with zero warnings.
+// (D-09). It loads with zero warnings. Every key the core knows is in it: the
+// ui block is written with empty values, and an empty value means the default
+// (it loads exactly like an absent key).
 const StarterYAML = `# my-workspace configuration (schema 1).
 # Written by "my-workspace config init". Edit freely: unknown keys only warn.
 
@@ -483,13 +485,39 @@ core:
   addon_timeout: 2s
 
 # Add-ons are opt-in: nothing runs unless it is enabled here.
+# "my-workspace addons enable <name>" writes the whole entry for you.
 addons: {}
 #  example:
 #    enabled: true
 #    # Rename the add-on's commands: <command id>: <function name>.
 #    commands: {go: bm}
-#    # Add-on specific settings, passed to the add-on as-is. Do not put secrets here.
+#    # Add-on specific settings, passed to the add-on as-is. An empty value means
+#    # the add-on's default. Do not put secrets here.
 #    settings: {label: hi}
+
+# How the core draws its own screens (the picker and its messages). Every value
+# may stay empty: an empty value means the default.
+ui:
+  # Colour theme: default, mono or high-contrast.
+  theme: ""
+  # Message symbols: auto (follows your locale), unicode or ascii.
+  symbols: ""
+  # Colour overrides: an ANSI number 0-255 or a quoted "#rrggbb". Empty keeps
+  # the theme's own colour.
+  colors:
+    accent: ""
+    match: ""
+    selected: ""
+  picker:
+    # Rows shown at once, a whole number from 1 to 50.
+    max_rows: ""
+    # inline (below the prompt) or fullscreen.
+    layout: ""
+    # Where the query line sits: top or bottom.
+    prompt: ""
+    # One character, 1 or 2 cells wide, for the current row and the marked rows.
+    cursor: ""
+    marker: ""
 `
 
 // WriteStarter writes StarterYAML as dir/config.yaml and returns that path. The

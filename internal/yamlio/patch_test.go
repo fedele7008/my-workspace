@@ -267,3 +267,201 @@ func TestSetPathTagged(t *testing.T) {
 		t.Error("a scalar parent was accepted")
 	}
 }
+
+func TestEnsureKey(t *testing.T) {
+	starter := "# top comment\nschema: 1\n\ncore:\n  # entry\n  entry_name: mw\n\n# Add-ons are opt-in.\naddons: {}\n#  example:\n#    enabled: true\n"
+	tests := []struct {
+		name    string
+		src     string
+		path    []string
+		literal string
+		want    string
+	}{
+		{
+			name: "starter: parents created, comments and blanks kept",
+			src:  starter, path: []string{"addons", "repo", "settings", "work_root"}, literal: `""`,
+			want: "# top comment\nschema: 1\n\ncore:\n  # entry\n  entry_name: mw\n\n# Add-ons are opt-in.\naddons:\n  repo:\n    settings:\n      work_root: \"\"\n#  example:\n#    enabled: true\n",
+		},
+		{
+			name: "an existing key is left alone whatever its value",
+			src:  "addons:\n  repo:\n    settings:\n      work_root: ~/code  # mine\n", path: []string{"addons", "repo", "settings", "work_root"}, literal: `""`,
+			want: "addons:\n  repo:\n    settings:\n      work_root: ~/code  # mine\n",
+		},
+		{
+			name: "an existing empty key stays as spelled",
+			src:  "addons:\n  repo:\n    commands:\n", path: []string{"addons", "repo", "commands"}, literal: "{}",
+			want: "addons:\n  repo:\n    commands:\n",
+		},
+		{
+			name: "an existing flow mapping with content stays untouched",
+			src:  "addons:\n  repo:\n    commands: {go: bm}\n", path: []string{"addons", "repo", "commands"}, literal: "{}",
+			want: "addons:\n  repo:\n    commands: {go: bm}\n",
+		},
+		{
+			name: "settings {} parent is expanded",
+			src:  "addons:\n  repo:\n    enabled: true\n    settings: {}  # none\n", path: []string{"addons", "repo", "settings", "columns"}, literal: "[]",
+			want: "addons:\n  repo:\n    enabled: true\n    settings:  # none\n      columns: []\n",
+		},
+		{
+			name: "null parent is filled",
+			src:  "addons:\n  repo:\n    enabled: true\n    settings:\n", path: []string{"addons", "repo", "settings", "quiet_jump"}, literal: "false",
+			want: "addons:\n  repo:\n    enabled: true\n    settings:\n      quiet_jump: false\n",
+		},
+		{
+			name: "a key is added after the last line of its parent, indent kept",
+			src:  "addons:\n  repo:\n    enabled: true\n    settings:\n      work_root: x\n  other:\n    enabled: false\n", path: []string{"addons", "repo", "settings", "single_branch"}, literal: "false",
+			want: "addons:\n  repo:\n    enabled: true\n    settings:\n      work_root: x\n      single_branch: false\n  other:\n    enabled: false\n",
+		},
+		{
+			name: "commands {} next to enabled",
+			src:  "addons:\n  repo:\n    enabled: true\n", path: []string{"addons", "repo", "commands"}, literal: "{}",
+			want: "addons:\n  repo:\n    enabled: true\n    commands: {}\n",
+		},
+		{
+			name: "empty file",
+			src:  "", path: []string{"addons", "repo", "commands"}, literal: "{}",
+			want: "addons:\n  repo:\n    commands: {}\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EnsureKey([]byte(tc.src), tc.path, tc.literal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("output:\n%q\nwant:\n%q", got, tc.want)
+			}
+			// Ensuring the same key again changes nothing.
+			again, err := EnsureKey(got, tc.path, tc.literal)
+			if err != nil || string(again) != string(got) {
+				t.Errorf("second run: %q, %v", again, err)
+			}
+		})
+	}
+}
+
+func TestEnsureKeyPathPresentIsByteIdentical(t *testing.T) {
+	src := "# c\naddons:\n  repo:\n    settings: {work_root: x}\n    commands: {go: bm}\n"
+	for _, tc := range []struct {
+		path    []string
+		literal string
+	}{
+		{[]string{"addons", "repo", "settings"}, "{}"},
+		{[]string{"addons", "repo", "settings", "work_root"}, `""`},
+		{[]string{"addons", "repo", "commands"}, "{}"},
+	} {
+		got, err := EnsureKey([]byte(src), tc.path, tc.literal)
+		if err != nil || string(got) != src {
+			t.Errorf("%v: %q, %v", tc.path, got, err)
+		}
+	}
+}
+
+func TestEnsureKeyRefusals(t *testing.T) {
+	src := []byte("addons: {}\n")
+	for _, lit := range []string{"", "true", "x", "'q'", `"a"`, "null", "~", "1", "[a]", "{a: b}", "[]\n# c", "\"\"\nevil: 1"} {
+		if _, err := EnsureKey(src, []string{"addons", "repo", "commands"}, lit); err == nil {
+			t.Errorf("literal %q accepted", lit)
+		}
+		if _, err := EnsurePath(nil, []string{"addons", "repo", "commands"}, lit); err == nil {
+			t.Errorf("EnsurePath literal %q accepted", lit)
+		}
+	}
+	for _, key := range []string{"", "a b", "a: b", "a\nb", "1a", "-a", "a.b", "#c", "<<", strings.Repeat("a", 65)} {
+		if _, err := EnsureKey(src, []string{"addons", key}, "{}"); err == nil {
+			t.Errorf("key %q accepted", key)
+		}
+		if _, err := EnsurePath(nil, []string{"addons", key}, "{}"); err == nil {
+			t.Errorf("EnsurePath key %q accepted", key)
+		}
+	}
+	if _, err := EnsureKey(src, nil, "{}"); err == nil {
+		t.Error("empty path accepted")
+	}
+}
+
+func TestEnsureKeyUnsupported(t *testing.T) {
+	path := []string{"addons", "repo", "settings", "work_root"}
+	for _, tc := range []struct{ name, src string }{
+		{"flow mapping with content on the path", "addons:\n  repo:\n    settings: {columns: []}\n"},
+		{"two documents", "addons: {}\n---\nother: 1\n"},
+		{"CRLF", "addons: {}\r\n"},
+		{"a scalar where a mapping is needed", "addons: 5\n"},
+		{"anchor on a path node", "addons:\n  repo: &r\n    enabled: true\n"},
+	} {
+		if _, err := EnsureKey([]byte(tc.src), path, `""`); !errors.Is(err, ErrUnsupportedLayout) {
+			t.Errorf("%s: err = %v, want ErrUnsupportedLayout", tc.name, err)
+		}
+	}
+}
+
+func TestEnsurePath(t *testing.T) {
+	root, err := UnmarshalNode([]byte("# head\nschema: 1\naddons: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []struct {
+		path    []string
+		literal string
+	}{
+		{[]string{"addons", "repo", "enabled"}, "false"},
+		{[]string{"addons", "repo", "commands"}, "{}"},
+		{[]string{"addons", "repo", "settings", "work_root"}, `""`},
+		{[]string{"addons", "repo", "settings", "quiet_jump"}, "false"},
+		{[]string{"addons", "repo", "settings", "columns"}, "[]"},
+	} {
+		if root, err = EnsurePath(root, e.path, e.literal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := Encode(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# head\nschema: 1\naddons:\n  repo:\n    enabled: false\n    commands: {}\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n"
+	if string(out) != want {
+		t.Errorf("output %q, want %q", out, want)
+	}
+
+	// A present path is left alone, flow style and values included.
+	root, _ = UnmarshalNode([]byte("addons:\n  repo:\n    settings: {work_root: x}\n    commands:\n"))
+	for _, e := range [][]string{{"addons", "repo", "settings"}, {"addons", "repo", "settings", "work_root"}, {"addons", "repo", "commands"}} {
+		lit := `""`
+		if len(e) == 3 {
+			lit = "{}"
+		}
+		if root, err = EnsurePath(root, e, lit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, _ = Encode(root)
+	if want := "addons:\n  repo:\n    settings: {work_root: x}\n    commands:\n"; string(out) != want {
+		t.Errorf("present paths changed: %q", out)
+	}
+
+	// A flow parent with content becomes block when a key is added below it.
+	root, _ = UnmarshalNode([]byte("addons:\n  repo: {commands: {go: x}}\n"))
+	root, err = EnsurePath(root, []string{"addons", "repo", "settings"}, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ = Encode(root)
+	if got := string(out); !strings.Contains(got, "commands:") || !strings.Contains(got, "go: x") || !strings.Contains(got, "settings: {}") {
+		t.Errorf("flow parent: %q", got)
+	}
+
+	// A null parent is filled; a scalar parent is refused.
+	root, _ = UnmarshalNode([]byte("addons:\n  repo:\n    settings:\n"))
+	if root, err = EnsurePath(root, []string{"addons", "repo", "settings", "columns"}, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = Encode(root)
+	if want := "addons:\n  repo:\n    settings:\n      columns: []\n"; string(out) != want {
+		t.Errorf("null parent: %q", out)
+	}
+	root, _ = UnmarshalNode([]byte("addons: 5\n"))
+	if _, err := EnsurePath(root, []string{"addons", "repo", "commands"}, "{}"); err == nil {
+		t.Error("a scalar parent was accepted")
+	}
+}

@@ -40,9 +40,9 @@ type editOptions struct {
 func editSpec(o *editOptions) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("edit", pflag.ContinueOnError)
 	fs.SetInterspersed(true)
-	fs.StringVar(&o.alias, "alias", "", "short name (empty removes it)")
+	fs.StringVar(&o.alias, "alias", "", "short name (empty clears it)")
 	fs.StringVar(&o.project, "project", "", "project name")
-	fs.StringVar(&o.version, "version", "", "project version (empty removes it)")
+	fs.StringVar(&o.version, "version", "", "project version (empty clears it)")
 	fs.StringVar(&o.remote, "remote", "", "remote URL")
 	fs.StringVar(&o.ref, "ref", "", "branch, tag or commit the clone tracks")
 	fs.StringVar(&o.refType, "ref-type", "", "branch, tag or commit")
@@ -50,7 +50,7 @@ func editSpec(o *editOptions) addonsdk.CommandSpec {
 	fs.BoolVar(&o.editor, "editor", false, "edit the entry in $VISUAL or $EDITOR (split on whitespace, no quoting; a path with a space works only without arguments)")
 	return addonsdk.CommandSpec{
 		Sub:     "edit",
-		Summary: "change fields of a profile (an empty --alias or --version removes it)",
+		Summary: "change fields of a profile (an empty --alias or --version clears it)",
 		Usage:   "edit <target> [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]",
 		Examples: []string{
 			"edit p72 --ref release/7.2.1",

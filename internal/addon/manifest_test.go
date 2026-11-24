@@ -433,12 +433,12 @@ func TestManifestCacheGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(cache)
-	if err != nil || !strings.Contains(string(b), `"cache":3`) {
-		t.Fatalf("cache entry = %q (%v), want the key to carry cache:3", b, err)
+	if err != nil || !strings.Contains(string(b), `"cache":4`) {
+		t.Fatalf("cache entry = %q (%v), want the key to carry cache:4", b, err)
 	}
 
 	// Age the entry: no cache key, and a manifest as an older core stored it.
-	stale := strings.Replace(string(b), `,"cache":3`, "", 1)
+	stale := strings.Replace(string(b), `,"cache":4`, "", 1)
 	stale = strings.Replace(stale, `,"lifecycle":["export"]`, "", 1)
 	if stale == string(b) || strings.Contains(stale, "lifecycle") || strings.Contains(stale, `"cache"`) {
 		t.Fatalf("could not age the entry: %s", stale)
@@ -467,7 +467,7 @@ func TestManifestCacheGeneration(t *testing.T) {
 }
 
 // TestManifestCacheGen2Miss: an entry written under generation 2 (before features
-// and files) is a miss under generation 3, so an add-on that now declares them is
+// and files) is a miss under the current generation, so an add-on that now declares them is
 // asked again instead of being served a manifest without them.
 func TestManifestCacheGen2Miss(t *testing.T) {
 	dirs := paths.Dirs{Cache: t.TempDir()}
@@ -483,7 +483,7 @@ func TestManifestCacheGen2Miss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := strings.Replace(string(b), `"cache":3`, `"cache":2`, 1)
+	old := strings.Replace(string(b), `"cache":4`, `"cache":2`, 1)
 	old = strings.Replace(old, `,"features":["help"],"files":[{"id":"main","path":"x.yaml"}]`, "", 1)
 	if old == string(b) || strings.Contains(old, "features") {
 		t.Fatalf("could not age the entry to generation 2: %s", old)
@@ -540,5 +540,92 @@ func TestParseManifestFeaturesAndFiles(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want it to name %s", tc.name, err, tc.want)
 		}
+	}
+}
+
+// TestManifestCacheGen3Miss: an entry written under generation 3 (before the
+// settings declaration) is a miss, so an add-on that now declares settings is
+// asked again and the core sees them.
+func TestManifestCacheGen3Miss(t *testing.T) {
+	if manifestCacheGen != 4 {
+		t.Fatalf("manifestCacheGen = %d, want 4 (settings added)", manifestCacheGen)
+	}
+	dirs := paths.Dirs{Cache: t.TempDir()}
+	log := filepath.Join(t.TempDir(), "log")
+	const withSettings = `{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}],"settings":[{"key":"work_root","type":"string"}]}`
+	exe := loggedAddon(t, t.TempDir(), log, printfManifest(withSettings), "gen3")
+	cache := filepath.Join(dirs.Cache, "manifests", "x.json")
+
+	if _, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(b), `"cache":4`, `"cache":3`, 1)
+	old = strings.Replace(old, `,"settings":[{"key":"work_root","type":"string"}]`, "", 1)
+	if old == string(b) || strings.Contains(old, "settings") {
+		t.Fatalf("could not age the entry to generation 3: %s", old)
+	}
+	if err := os.WriteFile(cache, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := logLines(t, log); n != 2 {
+		t.Fatalf("the add-on ran %d times, want 2: a generation 3 entry must be a miss", n)
+	}
+	if len(m.Settings) != 1 || m.Settings[0].Key != "work_root" {
+		t.Errorf("after the re-handshake settings = %v, want work_root", m.Settings)
+	}
+}
+
+// TestParseManifestSettings: a settings declaration round-trips, and a key the
+// core could not safely write into config.yaml, an unknown type, a duplicate or
+// too many entries make the manifest invalid (T-Q276-01).
+func TestParseManifestSettings(t *testing.T) {
+	head := `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}]`
+	m, err := ParseManifest([]byte(head+`,"settings":[{"key":"work_root","type":"string"},{"key":"quiet_jump","type":"bool"},{"key":"columns","type":"list"}]}`), "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []protocol.Setting{{Key: "work_root", Type: "string"}, {Key: "quiet_jump", Type: "bool"}, {Key: "columns", Type: "list"}}
+	if len(m.Settings) != 3 || m.Settings[0] != want[0] || m.Settings[1] != want[1] || m.Settings[2] != want[2] {
+		t.Errorf("Settings = %+v, want %+v", m.Settings, want)
+	}
+	// An absent declaration is the old behaviour.
+	if m, err := ParseManifest([]byte(okManifest), "example"); err != nil || len(m.Settings) != 0 {
+		t.Errorf("no settings: %v, %v", m.Settings, err)
+	}
+
+	var many []string
+	for i := 0; i < protocol.MaxSettings+1; i++ {
+		many = append(many, `{"key":"k`+strings.Repeat("a", i/26)+string(rune('a'+i%26))+`","type":"string"}`)
+	}
+	for _, tc := range []struct{ name, settings, want string }{
+		{"upper", `[{"key":"Bad","type":"string"}]`, `settings[0].key "Bad" is invalid`},
+		{"dot", `[{"key":"a.b","type":"string"}]`, "settings[0].key"},
+		{"colon", `[{"key":"a: b","type":"string"}]`, "settings[0].key"},
+		{"newline", `[{"key":"a\nb","type":"string"}]`, "settings[0].key"},
+		{"empty key", `[{"key":"","type":"string"}]`, "settings[0].key"},
+		{"digit first", `[{"key":"1a","type":"string"}]`, "settings[0].key"},
+		{"hyphen", `[{"key":"a-b","type":"string"}]`, "settings[0].key"},
+		{"too long", `[{"key":"` + strings.Repeat("a", 65) + `","type":"string"}]`, "settings[0].key"},
+		{"unknown type", `[{"key":"a","type":"int"}]`, `settings[0].type "int" is invalid`},
+		{"missing type", `[{"key":"a"}]`, "settings[0].type"},
+		{"duplicate", `[{"key":"a","type":"string"},{"key":"b","type":"bool"},{"key":"a","type":"bool"}]`, "settings[2].key"},
+		{"too many", "[" + strings.Join(many, ",") + "]", "settings[64]"},
+	} {
+		_, err := ParseManifest([]byte(head+`,"settings":`+tc.settings+`}`), "example")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", tc.name, err, tc.want)
+		}
+	}
+	// Exactly MaxSettings is fine.
+	if _, err := ParseManifest([]byte(head+`,"settings":[`+strings.Join(many[:protocol.MaxSettings], ",")+`]}`), "example"); err != nil {
+		t.Errorf("%d settings: %v", protocol.MaxSettings, err)
 	}
 }

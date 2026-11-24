@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func settingsOf(raw string) addonsdk.Context {
@@ -62,10 +63,14 @@ func TestLoadSettings(t *testing.T) {
 		if s, warns := LoadSettings(settingsOf(`{"columns":["Path","alias"]}`), home); !reflect.DeepEqual(s.Columns, []Column{"path", "alias"}) || len(warns) != 0 {
 			t.Errorf("valid: %v, warnings %v", s.Columns, warns)
 		}
-		for _, raw := range []string{`{"columns":["nope"]}`, `{"columns":[]}`} {
-			s, warns := LoadSettings(settingsOf(raw), home)
+		// An empty list is every column and no warning (the tool writes it).
+		if s, warns := LoadSettings(settingsOf(`{"columns":[]}`), home); !reflect.DeepEqual(s.Columns, all) || len(warns) != 0 {
+			t.Errorf("empty list: %v, warnings %v", s.Columns, warns)
+		}
+		{
+			s, warns := LoadSettings(settingsOf(`{"columns":["nope"]}`), home)
 			if !reflect.DeepEqual(s.Columns, all) || len(warns) != 1 || !strings.Contains(warns[0], "addons.repo.settings.columns") {
-				t.Errorf("%s: %v, warnings %v", raw, s.Columns, warns)
+				t.Errorf("unknown column: %v, warnings %v", s.Columns, warns)
 			}
 		}
 		s, warns := LoadSettings(settingsOf(`{"columns":"alias"}`), home)
@@ -131,5 +136,60 @@ func TestLoadSettings(t *testing.T) {
 				t.Errorf("fallback not applied: %+v", s)
 			}
 		})
+	}
+}
+
+// TestSettingKeys: the manifest declares exactly the keys LoadSettings reads, in
+// rawSettings field order, each with the type that decides its empty value.
+func TestSettingKeys(t *testing.T) {
+	want := []protocol.Setting{
+		{Key: "work_root", Type: protocol.SettingString},
+		{Key: "dir_template", Type: protocol.SettingString},
+		{Key: "version_regex", Type: protocol.SettingString},
+		{Key: "quiet_jump", Type: protocol.SettingBool},
+		{Key: "single_branch", Type: protocol.SettingBool},
+		{Key: "columns", Type: protocol.SettingList},
+	}
+	if !reflect.DeepEqual(SettingKeys, want) {
+		t.Errorf("SettingKeys = %+v, want %+v", SettingKeys, want)
+	}
+	// Every field of rawSettings is declared: a new one cannot be left out.
+	if n := reflect.TypeOf(rawSettings{}).NumField(); n != len(SettingKeys) {
+		t.Errorf("rawSettings has %d fields, SettingKeys %d", n, len(SettingKeys))
+	}
+	// And every declared key is one DecodeSettings knows (no unknown-key warning).
+	obj := map[string]any{}
+	for _, k := range SettingKeys {
+		obj[k.Key] = map[string]any{protocol.SettingString: "", protocol.SettingBool: false, protocol.SettingList: []string{}}[k.Type]
+	}
+	raw, _ := json.Marshal(obj)
+	if _, warns := LoadSettings(settingsOf(string(raw)), "/home/u"); len(warns) != 0 {
+		t.Errorf("declared keys warn: %v", warns)
+	}
+}
+
+func TestSettingKeysPanicsOnAnUnmodelledType(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("a field of an unmodelled type did not panic")
+		}
+	}()
+	settingKeysOf(reflect.TypeOf(struct {
+		N int `json:"n"`
+	}{}))
+}
+
+// TestLoadSettingsEmptyIsAbsent: the values the core writes for an unset key
+// (empty string, false, empty list) load exactly like an absent key.
+func TestLoadSettingsEmptyIsAbsent(t *testing.T) {
+	const home = "/home/u"
+	want, wantWarns := LoadSettings(settingsOf("{}"), home)
+	got, warns := LoadSettings(settingsOf(`{"work_root":"","dir_template":"","version_regex":"","quiet_jump":false,"single_branch":false,"columns":[]}`), home)
+	if len(warns) != 0 || len(wantWarns) != 0 {
+		t.Fatalf("warnings: empty %v, absent %v", warns, wantWarns)
+	}
+	if got.WorkRoot != want.WorkRoot || got.DirTemplate != want.DirTemplate || got.VersionRegex.String() != want.VersionRegex.String() ||
+		got.QuietJump != want.QuietJump || got.SingleBranch != want.SingleBranch || !reflect.DeepEqual(got.Columns, want.Columns) {
+		t.Errorf("empty = %+v, absent = %+v", got, want)
 	}
 }

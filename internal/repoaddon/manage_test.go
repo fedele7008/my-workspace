@@ -300,14 +300,15 @@ func TestEditFields(t *testing.T) {
 		}
 	}
 
-	// An empty --alias and --version remove the keys and nothing else.
+	// An empty --alias and --version clear the fields: the keys stay, empty, and
+	// nothing else changes.
 	errb.Reset()
 	if code := runEdit(a, []string{"q72", "--alias", "", "--version", ""}); code != 0 {
 		t.Fatalf("clearing rc = %d, stderr %q", code, errb.String())
 	}
 	yaml = fileText(t, file)
-	if strings.Contains(yaml, "q72") || strings.Contains(yaml, "version:") {
-		t.Errorf("alias and version were not removed:\n%s", yaml)
+	if strings.Contains(yaml, "q72") || !strings.Contains(yaml, `alias: ""`) || !strings.Contains(yaml, `version: ""`) {
+		t.Errorf("alias and version were not cleared to empty strings:\n%s", yaml)
 	}
 	ps, _, _ = a.Store.Load()
 	if ps[0].Alias != "" || ps[0].Version != "" || ps[0].Dir != "prod-7.2" || ps[0].RefType != "tag" {

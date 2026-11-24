@@ -18,7 +18,7 @@ grep 'dir: solo' xdg/config/my-workspace/repo.yaml
 grep 'project: solo' xdg/config/my-workspace/repo.yaml
 grep 'ref: main' xdg/config/my-workspace/repo.yaml
 grep 'ref_type: branch' xdg/config/my-workspace/repo.yaml
-! grep 'remote:' xdg/config/my-workspace/repo.yaml
+grep 'remote: ""' xdg/config/my-workspace/repo.yaml
 
 # Discretion cases (accepted as-is). A checkout on an unborn branch (no commit
 # yet) registers with the branch git names.

@@ -124,7 +124,6 @@ func TestParseUI(t *testing.T) {
 		{"cursor two characters", "ui:\n  theme: mono\n  picker:\n    cursor: \"ab\"\n", "ui.picker.cursor", 4},
 		{"cursor escape byte", "ui:\n  theme: mono\n  picker:\n    cursor: \"\\e[31m\"\n", "ui.picker.cursor", 4},
 		{"cursor lone escape", "ui:\n  theme: mono\n  picker:\n    cursor: \"\\e\"\n", "ui.picker.cursor", 4},
-		{"marker empty", "ui:\n  theme: mono\n  picker:\n    marker: \"\"\n", "ui.picker.marker", 4},
 		{"marker three cells", "ui:\n  theme: mono\n  picker:\n    marker: \"古古\"\n", "ui.picker.marker", 4},
 		{"cursor list", "ui:\n  theme: mono\n  picker:\n    cursor: [a]\n", "ui.picker.cursor", 4},
 		{"colors not a mapping", "ui:\n  theme: mono\n  colors: 5\n", "ui.colors", 3},
@@ -251,5 +250,40 @@ func TestUISnapshot(t *testing.T) {
 	part := UI{Theme: "mono"}.WithDefaults()
 	if part.Theme != "mono" || part.Picker.MaxRows != 10 || part.Picker.Cursor != "▸" {
 		t.Errorf("partial WithDefaults = %+v", part)
+	}
+}
+
+// TestUIEmptyIsAbsent: every ui leaf written as "" or null is the default with no
+// warning, exactly as if the key were not there. The tool writes the starter's ui
+// block with empty values.
+func TestUIEmptyIsAbsent(t *testing.T) {
+	leaves := []struct{ path, body string }{
+		{"theme", "ui:\n  theme: %s\n"},
+		{"symbols", "ui:\n  symbols: %s\n"},
+		{"colors.accent", "ui:\n  colors:\n    accent: %s\n"},
+		{"colors.match", "ui:\n  colors:\n    match: %s\n"},
+		{"colors.selected", "ui:\n  colors:\n    selected: %s\n"},
+		{"picker.max_rows", "ui:\n  picker:\n    max_rows: %s\n"},
+		{"picker.layout", "ui:\n  picker:\n    layout: %s\n"},
+		{"picker.prompt", "ui:\n  picker:\n    prompt: %s\n"},
+		{"picker.cursor", "ui:\n  picker:\n    cursor: %s\n"},
+		{"picker.marker", "ui:\n  picker:\n    marker: %s\n"},
+	}
+	for _, l := range leaves {
+		for _, v := range []string{`""`, `''`, "null", "~", ""} {
+			u, warns := uiOf(t, strings.Replace(l.body, "%s", v, 1))
+			if len(warns) != 0 || !reflect.DeepEqual(u, DefaultUI()) {
+				t.Errorf("ui.%s: %s: ui = %+v, warnings = %v; want the defaults and no warning", l.path, v, u, warns)
+			}
+		}
+	}
+	// A sibling that is set still applies next to an empty one.
+	u, warns := uiOf(t, "ui:\n  theme: \"\"\n  symbols: ascii\n  picker:\n    max_rows: \"\"\n    layout: fullscreen\n")
+	if len(warns) != 0 || u.Theme != ThemeDefault || u.Symbols != "ascii" || u.Picker.MaxRows != 10 || u.Picker.Layout != "fullscreen" {
+		t.Errorf("mixed: %+v, warnings %v", u, warns)
+	}
+	// A wrong value still warns: only empty is exempt.
+	if _, warns := uiOf(t, "ui:\n  theme: neon\n"); len(warns) != 1 {
+		t.Errorf("a wrong theme gave %v warnings", warns)
 	}
 }

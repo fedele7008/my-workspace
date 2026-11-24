@@ -25,6 +25,7 @@ func main() {
 		// D-10: every sub-command and the jump command answer -h, --help and help.
 		Features:  []string{protocol.FeatureHelp},
 		Files:     repoaddon.ConfigFiles,
+		Settings:  repoaddon.SettingKeys,
 		Provides:  []string{protocol.CapRepoResolve},
 		Lifecycle: []string{protocol.LifecycleExport, protocol.LifecycleImport, protocol.LifecycleDoctor},
 	}, addonsdk.Handlers{Run: repoaddon.Run, Query: repoaddon.Query, Export: repoaddon.Export, Import: repoaddon.Import, Doctor: repoaddon.Doctor, Complete: repoaddon.Complete, Validate: repoaddon.Validate}))

@@ -3,11 +3,13 @@ package repoaddon
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 // The addons.repo.settings defaults (D-15, D-16, D-22).
@@ -47,6 +49,40 @@ type rawSettings struct {
 	QuietJump    bool     `json:"quiet_jump"`
 	SingleBranch bool     `json:"single_branch"`
 	Columns      []string `json:"columns"`
+}
+
+// SettingKeys is the settings declaration of the manifest: every key of
+// addons.repo.settings with its type, in rawSettings field order. The core writes
+// them into config.yaml, empty, when it enables the add-on. It is derived from
+// rawSettings' json tags, so the manifest cannot drift from what LoadSettings
+// reads.
+var SettingKeys = settingKeysOf(reflect.TypeOf(rawSettings{}))
+
+// settingKeysOf lists the json-named fields of t. A field type other than string,
+// bool or a string slice panics at start-up: a new kind of setting must be given a
+// manifest type on purpose.
+func settingKeysOf(t reflect.Type) []protocol.Setting {
+	out := make([]protocol.Setting, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			panic("repoaddon: rawSettings." + f.Name + " has no json name")
+		}
+		var typ string
+		switch {
+		case f.Type.Kind() == reflect.String:
+			typ = protocol.SettingString
+		case f.Type.Kind() == reflect.Bool:
+			typ = protocol.SettingBool
+		case f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.String:
+			typ = protocol.SettingList
+		default:
+			panic("repoaddon: rawSettings." + f.Name + " has a type with no manifest setting type")
+		}
+		out = append(out, protocol.Setting{Key: name, Type: typ})
+	}
+	return out
 }
 
 var placeholderRE = regexp.MustCompile(`\{([^{}]*)\}`)

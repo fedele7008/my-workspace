@@ -40,9 +40,9 @@ func TestParseColumns(t *testing.T) {
 			t.Errorf("warning = %q, want %q", warns[0], want)
 		}
 	})
-	t.Run("empty list falls back with one warning", func(t *testing.T) {
+	t.Run("empty list is every column, with no warning", func(t *testing.T) {
 		got, warns := ParseColumns([]string{})
-		if !slices.Equal(got, all) || len(warns) != 1 || !strings.Contains(warns[0], "addons.repo.settings.columns") {
+		if !slices.Equal(got, all) || len(warns) != 0 {
 			t.Errorf("got %v, warnings %v", got, warns)
 		}
 	})

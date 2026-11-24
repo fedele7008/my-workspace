@@ -62,10 +62,13 @@ var patchTamper func([]byte) []byte
 var functionName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 
 // configEdit is one scalar to set in config.yaml: a key path, the plain value and
-// its YAML tag (!!bool or !!str).
+// its YAML tag (!!bool or !!str). An ensure edit instead adds the key when it is
+// absent and never changes one that is there: value is then one of the literals
+// yamlio.EnsureKey allows ("" as two double quotes, false, [] or {}).
 type configEdit struct {
 	path       []string
 	value, tag string
+	ensure     bool
 }
 
 func enabledEdit(name string, on bool) configEdit {
@@ -78,6 +81,32 @@ func enabledEdit(name string, on bool) configEdit {
 
 func commandEdit(name, id, fn string) configEdit {
 	return configEdit{path: []string{"addons", name, "commands", id}, value: fn, tag: "!!str"}
+}
+
+// fillEdits are the ensure edits that complete an add-on's entry whenever the tool
+// writes it: `commands: {}` and every key of the add-on's settings declaration as
+// an empty value of its type ("" for a string, false for a bool, [] for a list).
+// With no manifest, or one that declares no settings, `settings: {}` stands in.
+// Nothing here changes a value that is already in the file, and `wraps` is never
+// written (it is reserved and warns). The keys come from a validated manifest
+// (addon.ParseManifest) and are checked again by yamlio.EnsureKey.
+func fillEdits(name string, m *protocol.Manifest) []configEdit {
+	base := []string{"addons", name}
+	edits := []configEdit{{path: append(base[:2:2], "commands"), value: "{}", ensure: true}}
+	if m == nil || len(m.Settings) == 0 {
+		return append(edits, configEdit{path: append(base[:2:2], "settings"), value: "{}", ensure: true})
+	}
+	for _, st := range m.Settings {
+		lit := `""`
+		switch st.Type {
+		case protocol.SettingBool:
+			lit = "false"
+		case protocol.SettingList:
+			lit = "[]"
+		}
+		edits = append(edits, configEdit{path: append(base[:2:2], "settings", st.Key), value: lit, ensure: true})
+	}
+	return edits
 }
 
 // newAddonsEnableCmd is `addons enable <name>`: show what the add-on adds, ask,
@@ -189,6 +218,16 @@ func openAddonSession(cmd *cobra.Command) (*addonSession, error) {
 // not-yet-enabled add-on is executed, and only for `__manifest` under the
 // hardened runner (T-03.2-05).
 func (s *addonSession) manifestOf(name string) (protocol.Manifest, string, error) {
+	m, exe, err := s.loadManifest(name)
+	if err != nil {
+		return protocol.Manifest{}, "", s.fail(1, "%v", err)
+	}
+	return m, exe, nil
+}
+
+// loadManifest is manifestOf without the message: the error says what went wrong
+// and nothing is printed, for the caller that can do without the manifest.
+func (s *addonSession) loadManifest(name string) (protocol.Manifest, string, error) {
 	exe := ""
 	for _, f := range addon.Discover(s.dirs, os.Getenv("PATH")) {
 		if f.Name == name {
@@ -197,7 +236,7 @@ func (s *addonSession) manifestOf(name string) (protocol.Manifest, string, error
 		}
 	}
 	if exe == "" {
-		return protocol.Manifest{}, "", s.fail(1, "add-on %s not found (looked in %s and PATH)", name, s.dirs.Addon)
+		return protocol.Manifest{}, "", fmt.Errorf("add-on %s not found (looked in %s and PATH)", name, s.dirs.Addon)
 	}
 	core, _ := os.Executable()
 	sh, _ := dialect.Parse(os.Getenv(protocol.EnvShell))
@@ -205,7 +244,7 @@ func (s *addonSession) manifestOf(name string) (protocol.Manifest, string, error
 	env := initgen.HandshakeEnv(name, s.dirs, opts, s.cfg.Addons[name].Settings)
 	m, err := addon.LoadManifest(name, exe, s.dirs, env, s.cfg.Core.Timeout())
 	if err != nil {
-		return protocol.Manifest{}, "", s.fail(1, "add-on %s: %v", name, err)
+		return protocol.Manifest{}, "", fmt.Errorf("add-on %s: %v", name, err)
 	}
 	return m, exe, nil
 }
@@ -351,6 +390,7 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	for _, p := range picked {
 		edits = append(edits, commandEdit(name, p.id, p.value))
 	}
+	edits = append(edits, fillEdits(name, &m)...)
 	if err := s.write(edits); err != nil {
 		return err
 	}
@@ -424,6 +464,7 @@ func (s *addonSession) finishEnable(out io.Writer, name string, m protocol.Manif
 			edits = append(edits, commandEdit(name, c.ID, final[i]))
 		}
 	}
+	edits = append(edits, fillEdits(name, &m)...)
 	if err := s.write(edits); err != nil {
 		return err
 	}
@@ -491,7 +532,13 @@ func runAddonsDisable(cmd *cobra.Command, name string) error {
 		fmt.Fprintf(out, "add-on %s is already disabled\n", name)
 		return nil
 	}
-	if err := s.write([]configEdit{enabledEdit(name, false)}); err != nil {
+	// The manifest only tells which settings keys to complete; if it cannot be read
+	// the add-on is disabled all the same, with `commands` and `settings` empty.
+	var declared *protocol.Manifest
+	if m, _, merr := s.loadManifest(name); merr == nil {
+		declared = &m
+	}
+	if err := s.write(append([]configEdit{enabledEdit(name, false)}, fillEdits(name, declared)...)); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "add-on %s disabled; its commands and settings are kept in config.yaml\n", name)
@@ -523,7 +570,7 @@ func runAddonsRename(cmd *cobra.Command, name, pair string, rawShadows []string)
 	if err := s.refuseClashes(name, m, namesToUse(s.cfg, name, m, picked), toCheck, allowed, "rename", true); err != nil {
 		return err
 	}
-	if err := s.write([]configEdit{commandEdit(name, picked[0].id, picked[0].value)}); err != nil {
+	if err := s.write(append([]configEdit{commandEdit(name, picked[0].id, picked[0].value)}, fillEdits(name, &m)...)); err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
@@ -553,6 +600,9 @@ func (s *addonSession) write(edits []configEdit) error {
 }
 
 // applyEdits is the Config that results from old plus the edits, and nothing else.
+// An ensure edit adds a key only when it is absent: `commands` and `settings` as
+// the empty maps config.Load decodes `{}` to, a settings key as the value Load
+// decodes its literal to ("" a string, false a bool, [] an empty list).
 func applyEdits(old config.Config, edits []configEdit) config.Config {
 	cfg := old
 	cfg.Addons = make(map[string]config.Addon, len(old.Addons)+1)
@@ -562,10 +612,29 @@ func applyEdits(old config.Config, edits []configEdit) config.Config {
 	for _, e := range edits {
 		name := e.path[1]
 		a := cfg.Addons[name]
-		switch e.path[2] {
-		case "enabled":
+		switch {
+		case e.ensure && e.path[2] == "settings" && len(e.path) == 4:
+			if _, has := a.Settings[e.path[3]]; !has {
+				sm := make(map[string]any, len(a.Settings)+1)
+				for k, v := range a.Settings {
+					sm[k] = v
+				}
+				switch e.value {
+				case "false":
+					sm[e.path[3]] = false
+				case "[]":
+					sm[e.path[3]] = []any{}
+				default:
+					sm[e.path[3]] = ""
+				}
+				a.Settings = sm
+			}
+		case e.ensure:
+			// commands {} and settings {} add an empty mapping, which loads like
+			// none: emptyMapsAsNil makes the two compare equal.
+		case e.path[2] == "enabled":
 			a.Enabled = e.value == "true"
-		case "commands":
+		case e.path[2] == "commands":
 			cm := make(map[string]string, len(a.Commands)+1)
 			for k, v := range a.Commands {
 				cm[k] = v
@@ -578,11 +647,30 @@ func applyEdits(old config.Config, edits []configEdit) config.Config {
 	return cfg
 }
 
+// emptyMapsAsNil returns cfg with every add-on's empty commands and settings maps
+// replaced by nil, so `commands: {}` and an absent `commands` compare equal. That
+// is the only slack verifyEdits allows; everything else must match exactly.
+func emptyMapsAsNil(cfg config.Config) config.Config {
+	out := cfg
+	out.Addons = make(map[string]config.Addon, len(cfg.Addons))
+	for k, a := range cfg.Addons {
+		if len(a.Commands) == 0 {
+			a.Commands = nil
+		}
+		if len(a.Settings) == 0 {
+			a.Settings = nil
+		}
+		out.Addons[k] = a
+	}
+	return out
+}
+
 // verifyEdits fails unless the new config equals the old one with exactly the
 // intended edits applied (T-03.2-04).
 func verifyEdits(edits []configEdit) func(old, new config.Config) error {
 	return func(old, new config.Config) error {
-		if want := applyEdits(old, edits); !reflect.DeepEqual(want, new) {
+		want := emptyMapsAsNil(applyEdits(old, edits))
+		if !reflect.DeepEqual(want, emptyMapsAsNil(new)) {
 			return errors.New("the edit would change more of config.yaml than intended")
 		}
 		return nil
@@ -654,7 +742,13 @@ func patchConfig(cfgPath string, edits []configEdit, verify func(old, new config
 func patchBytes(src []byte, edits []configEdit) ([]byte, error) {
 	cur := src
 	for _, e := range edits {
-		next, err := yamlio.SetScalar(cur, e.path, e.value)
+		var next []byte
+		var err error
+		if e.ensure {
+			next, err = yamlio.EnsureKey(cur, e.path, e.value)
+		} else {
+			next, err = yamlio.SetScalar(cur, e.path, e.value)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -675,7 +769,12 @@ func patchViaTree(src []byte, edits []configEdit) ([]byte, error) {
 	}
 	for _, e := range edits {
 		var err error
-		if root, err = yamlio.SetPathTagged(root, e.path, e.value, e.tag); err != nil {
+		if e.ensure {
+			root, err = yamlio.EnsurePath(root, e.path, e.value)
+		} else {
+			root, err = yamlio.SetPathTagged(root, e.path, e.value, e.tag)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

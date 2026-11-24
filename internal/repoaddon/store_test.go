@@ -306,7 +306,7 @@ func TestStoreExactStrings(t *testing.T) {
 }
 
 // TestStoreUnicodeAndEmpty: values are stored as exact UTF-8; a profile without
-// alias has no alias key; empty and comment-only files bootstrap to schema 1.
+// alias has an empty alias key; empty and comment-only files bootstrap to schema 1.
 func TestStoreUnicodeAndEmpty(t *testing.T) {
 	t.Run("unicode", func(t *testing.T) {
 		s, file := newStore(t, "")
@@ -322,8 +322,8 @@ func TestStoreUnicodeAndEmpty(t *testing.T) {
 			t.Errorf("project = %q (% x), want prod\\u00e9", ps[0].Project, ps[0].Project)
 		}
 		text := fileText(t, file)
-		if strings.Contains(text, "alias") {
-			t.Errorf("a profile without alias has an alias key:\n%s", text)
+		if !strings.Contains(text, `alias: ""`) {
+			t.Errorf("a profile without alias has no empty alias key:\n%s", text)
 		}
 		if !strings.Contains(text, "prod\u00e9") {
 			t.Errorf("project is not stored as raw UTF-8:\n%s", text)
@@ -465,5 +465,169 @@ func TestStoreRelativeParent(t *testing.T) {
 	}
 	if _, err := s.Add([]Profile{{Parent: "~/work", Dir: "n", Project: "p", Ref: "main", RefType: "branch"}}, AddOptions{}); err != nil {
 		t.Errorf("Add with ~/work: %v", err)
+	}
+}
+
+// entryOf returns the text of the file from the line that holds marker to the end.
+func entryFrom(t *testing.T, text, marker string) string {
+	t.Helper()
+	i := strings.Index(text, marker)
+	if i < 0 {
+		t.Fatalf("no %q in:\n%s", marker, text)
+	}
+	return text[i:]
+}
+
+// TestStoreNewEntryHasEveryKey: add/register, clone, scan and import all write a
+// new entry through Add or Merge; it carries all eight keys, in the documented
+// order, an unset one as an empty string.
+func TestStoreNewEntryHasEveryKey(t *testing.T) {
+	const want = "  - alias: \"\"\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"\"\n    remote: \"\"\n    ref: \"\"\n    ref_type: \"\"\n"
+	p := Profile{Parent: "~/work", Dir: "prod-7.2", Project: "prod"}
+
+	s, file := newStore(t, "")
+	if _, err := s.Add([]Profile{p}, AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileText(t, file); got != "schema: 1\nprofiles:\n"+want {
+		t.Errorf("Add wrote:\n%q\nwant\n%q", got, "schema: 1\nprofiles:\n"+want)
+	}
+
+	s, file = newStore(t, "")
+	if _, err := s.Add([]Profile{p}, AddOptions{SkipRegistered: true, InLock: func([]Profile) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileText(t, file); !strings.HasSuffix(got, want) {
+		t.Errorf("scan/clone path wrote:\n%q", got)
+	}
+
+	s, file = newStore(t, "")
+	res, err := s.Merge([]Profile{p}, MergeOptions{})
+	if err != nil || len(res.Added) != 1 {
+		t.Fatalf("Merge = %+v, %v", res, err)
+	}
+	if got := fileText(t, file); !strings.HasSuffix(got, want) {
+		t.Errorf("import path wrote:\n%q", got)
+	}
+
+	// A full profile keeps its values in the same order.
+	s, file = newStore(t, "")
+	if _, err := s.Add([]Profile{newProfile("a", "prod-7.2")}, AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	full := "  - alias: a\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"7.2\"\n    remote: r\n    ref: main\n    ref_type: branch\n"
+	if got := fileText(t, file); !strings.HasSuffix(got, full) {
+		t.Errorf("full entry wrote:\n%q", got)
+	}
+}
+
+// TestStoreUpdateFillsMissingKeys: an Update that changes an old short entry also
+// adds the keys it lacks, as empty strings after the nearest preceding known key.
+// Comments, an unknown key and an unquoted 7.10 survive, and an entry the tool
+// does not edit is not filled.
+func TestStoreUpdateFillsMissingKeys(t *testing.T) {
+	const src = `# head
+schema: 1
+profiles:
+  # the production checkout
+  - parent: ~/work  # where
+    dir: keep-dir
+    project: prod
+    version: 7.10
+    notes: keep me
+    # end of keep
+  # the other one
+  - alias: other
+    parent: ~/work
+    dir: other-dir
+    project: o
+`
+	s, file := newStore(t, src)
+
+	// Nothing changes: the file is byte-identical, nothing is filled.
+	if _, err := s.Update(func(p Profile) bool { return p.Dir == "keep-dir" }, func(p *Profile) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileText(t, file); got != src {
+		t.Fatalf("a no-op Update changed the file:\n%s", got)
+	}
+
+	if _, err := s.Update(func(p Profile) bool { return p.Dir == "keep-dir" }, func(p *Profile) error {
+		p.Ref = "main"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := fileText(t, file)
+	wantAll(t, "after Update", got, []string{
+		"# head", "# the production checkout", "# where", "# end of keep", "# the other one",
+		"version: 7.10\n", "notes: keep me",
+	})
+	// The first entry now has all eight keys, in order, with the unknown key kept.
+	first := got[:strings.Index(got, "# the other one")]
+	var keys []string
+	for _, line := range strings.Split(first, "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
+		if k, _, ok := strings.Cut(line, ":"); ok && !strings.HasPrefix(line, "#") {
+			keys = append(keys, k)
+		}
+	}
+	if want := "schema profiles alias parent dir project version remote ref ref_type notes"; strings.Join(keys, " ") != want {
+		t.Errorf("keys of the edited entry = %v, want %s\n%s", keys, want, first)
+	}
+	wantAll(t, "after Update", got, []string{"alias: \"\"", "remote: \"\"", "ref: main", "ref_type: \"\""})
+	// The second entry was not written, so it was not filled.
+	if rest := entryFrom(t, got, "# the other one"); strings.Contains(rest, "ref_type") || strings.Contains(rest, "version") {
+		t.Errorf("an entry the tool did not edit was filled:\n%s", rest)
+	}
+	// The head comment stays above the entry, not between two of its keys.
+	if i, j := strings.Index(got, "# the production checkout"), strings.Index(got, "alias:"); i < 0 || j < i {
+		t.Errorf("the entry's head comment moved below its first key:\n%s", got)
+	}
+	ps, warns, err := s.Load()
+	if err != nil || len(ps) != 2 || ps[0].Ref != "main" || ps[0].Version != "7.10" {
+		t.Errorf("Load = %+v, %v, %v", ps, warns, err)
+	}
+}
+
+// TestStoreEmptyLoadsLikeAbsent: an entry whose unset keys are written as empty
+// strings (or left null) is exactly the entry without them, and raises no warning.
+func TestStoreEmptyLoadsLikeAbsent(t *testing.T) {
+	const bare = "schema: 1\nprofiles:\n  - parent: ~/work\n    dir: d\n    project: p\n"
+	const full = "schema: 1\nprofiles:\n  - alias: \"\"\n    parent: ~/work\n    dir: d\n    project: p\n    version: \"\"\n    remote: \"\"\n    ref: \"\"\n    ref_type: \"\"\n"
+	const nulls = "schema: 1\nprofiles:\n  - alias:\n    parent: ~/work\n    dir: d\n    project: p\n    version:\n    remote:\n    ref:\n    ref_type:\n"
+	a, _ := newStore(t, bare)
+	want, wantWarns, err := a.Load()
+	if err != nil || len(want) != 1 || len(wantWarns) != 0 {
+		t.Fatalf("bare: %v %v %v", want, wantWarns, err)
+	}
+	for name, content := range map[string]string{"empty strings": full, "nulls": nulls} {
+		b, _ := newStore(t, content)
+		got, warns, err := b.Load()
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("%s: warnings %v, err %v", name, warns, err)
+		}
+		if len(got) != 1 || got[0] != want[0] {
+			t.Errorf("%s: loaded %+v, want %+v", name, got, want[0])
+		}
+		if err := validateProfile(got[0], b.Home); err != nil {
+			t.Errorf("%s: validateProfile: %v", name, err)
+		}
+	}
+}
+
+// TestStoreClearKeepsKey: clearing a field writes an empty string; the key stays.
+func TestStoreClearKeepsKey(t *testing.T) {
+	s, file := newStore(t, handWritten)
+	if _, err := s.Update(func(p Profile) bool { return p.Alias == "keep" }, func(p *Profile) error {
+		p.Alias = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := fileText(t, file)
+	wantAll(t, "after clearing", got, []string{`alias: ""`, "# my favourite", "version: 7.10\n", "notes: keep me", `ref_type: ""`})
+	if strings.Contains(got, "alias: keep") {
+		t.Errorf("the alias is still there:\n%s", got)
 	}
 }

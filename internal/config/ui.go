@@ -187,12 +187,23 @@ func walkUI(n *yamlio.Node, w *walker) (UI, *BrokenError) {
 	berr := w.section(n, "ui", uiKeys, func(key string, k, v *yamlio.Node) *BrokenError {
 		switch key {
 		case "theme":
+			if emptyScalar(v) {
+				return nil
+			}
 			u.Theme = enumValue(w, v, "ui.theme", u.Theme, ThemeDefault, ThemeMono, ThemeHighContrast)
 		case "symbols":
+			if emptyScalar(v) {
+				return nil
+			}
 			u.Symbols = enumValue(w, v, "ui.symbols", u.Symbols, SymbolsAuto, SymbolsUnicode, SymbolsASCII)
 		case "colors":
-			return mapping("ui.colors", colorKeys, v, func(ck string, _, cv *yamlio.Node) *BrokenError {
+			return mapping("ui.colors", colorKeys, v, func(ck string, kn, cv *yamlio.Node) *BrokenError {
 				path := "ui.colors." + ck
+				// `match: #ff00aa` is a null whose "comment" is the colour (it sits on
+				// the key): the common mistake of an unquoted colour keeps its warning.
+				if emptyScalar(cv) && !hexColor.MatchString(strings.TrimSpace(kn.LineComment)) && !hexColor.MatchString(strings.TrimSpace(cv.LineComment)) {
+					return nil
+				}
 				c, ok := colorValue(cv)
 				if !ok {
 					w.warn(cv.Line, path, "must be an ANSI number 0-255 or a quoted \"#rrggbb\" colour; using the theme's colour")
@@ -211,6 +222,9 @@ func walkUI(n *yamlio.Node, w *walker) (UI, *BrokenError) {
 		case "picker":
 			return mapping("ui.picker", pickerKeys, v, func(pk string, _, pv *yamlio.Node) *BrokenError {
 				path := "ui.picker." + pk
+				if emptyScalar(pv) {
+					return nil
+				}
 				switch pk {
 				case "max_rows":
 					if rows, ok := rowsValue(pv); ok {
@@ -236,6 +250,13 @@ func walkUI(n *yamlio.Node, w *walker) (UI, *BrokenError) {
 		return DefaultUI(), berr
 	}
 	return u, nil
+}
+
+// emptyScalar reports a scalar that is an empty string or null. A ui value like
+// that is the same as no key at all: the default, no warning. The tool writes
+// every ui key with an empty value so the user can see what exists.
+func emptyScalar(v *yamlio.Node) bool {
+	return v.Kind == yamlio.ScalarNode && (v.Tag == "!!null" || (v.Tag == "!!str" && v.Value == ""))
 }
 
 // enumValue returns the scalar v when it is one of allowed, else def with a

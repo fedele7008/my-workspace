@@ -36,6 +36,10 @@ func (e incompatibleError) Is(target error) bool { return target == ErrIncompati
 var (
 	// commandIDRule is the command id charset (ADDON-03).
 	commandIDRule = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	// settingKeyRule is what a declared settings key may look like. The key is
+	// written into config.yaml as a plain mapping key, so nothing outside this set
+	// may reach the file.
+	settingKeyRule = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	// wrapCommandRule is what a wrapped command name may look like. Wraps are
 	// reserved for Phase 4 and never acted on here, but a malformed one is
 	// rejected now so a later release cannot be surprised by old manifests.
@@ -61,7 +65,10 @@ func supportedList() string {
 // the manifest's own name and which is listed once. A files entry needs an id of
 // the command id form, unique, and a path relative to the config dir: clean, not
 // absolute, no ".." and not the core's own config.yaml, at most
-// protocol.MaxConfigFiles entries (T-03.2-03). features is kept as given: values
+// protocol.MaxConfigFiles entries (T-03.2-03). A settings entry needs a key
+// matching ^[a-z][a-z0-9_]{0,63}$, unique, and a type of string, bool or list, at
+// most protocol.MaxSettings entries (the core writes these keys into config.yaml).
+// features is kept as given: values
 // the core does not know are ignored by whoever reads it. Fields the core does
 // not know are ignored: that is the forward-compatibility rule (ADDON-03).
 func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
@@ -131,7 +138,36 @@ func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 	if err := checkFiles(m.Files); err != nil {
 		return protocol.Manifest{}, err
 	}
+	if err := checkSettings(m.Settings); err != nil {
+		return protocol.Manifest{}, err
+	}
 	return m, nil
+}
+
+// checkSettings validates the manifest's settings declaration. The keys are
+// written into config.yaml by `addons enable`, so a malformed one is refused here,
+// once, at parse (T-Q276-01).
+func checkSettings(settings []protocol.Setting) error {
+	keys := map[string]int{}
+	for i, s := range settings {
+		if i >= protocol.MaxSettings {
+			return fmt.Errorf("settings[%d]: more than %d settings declared", i, protocol.MaxSettings)
+		}
+		if !settingKeyRule.MatchString(s.Key) {
+			return fmt.Errorf("settings[%d].key %q is invalid (must match %s)", i, s.Key, settingKeyRule)
+		}
+		if j, dup := keys[s.Key]; dup {
+			return fmt.Errorf("settings[%d].key %q is a duplicate of settings[%d].key", i, s.Key, j)
+		}
+		keys[s.Key] = i
+		switch s.Type {
+		case protocol.SettingString, protocol.SettingBool, protocol.SettingList:
+		default:
+			return fmt.Errorf("settings[%d].type %q is invalid (must be %s, %s or %s)", i, s.Type,
+				protocol.SettingString, protocol.SettingBool, protocol.SettingList)
+		}
+	}
+	return nil
 }
 
 // checkFiles validates the manifest's files declaration. The path is later
@@ -219,9 +255,10 @@ type cacheKey struct {
 
 // manifestCacheGen is the current cacheKey.Cache: 1 was the shape without
 // Manifest.Lifecycle (no cache key in the entry), 2 adds it, 3 adds features and
-// files, so an entry cached before Phase 03.2 is a miss and an add-on that now
-// declares them is read again.
-const manifestCacheGen = 3
+// files, 4 adds settings, so an entry cached before Phase 03.2 (or before the
+// settings declaration) is a miss and an add-on that now declares them is read
+// again.
+const manifestCacheGen = 4
 
 // cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
 // manifest as compact JSON; a hit parses it again, so an entry written under

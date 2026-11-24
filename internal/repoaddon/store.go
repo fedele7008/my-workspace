@@ -347,23 +347,72 @@ func (e *registeredError) Error() string {
 	return fmt.Sprintf("%s is already registered as %s", matcher.Sanitize(e.path), matcher.Sanitize(e.name))
 }
 
-// profileNode builds a new entry node, keys in the documented order.
+// profileNode builds a new entry node: every profileKeys entry, in the documented
+// order, an unset one as an empty string. An empty value loads exactly like an
+// absent key, so the file shows each field the entry can have.
 func profileNode(p Profile) *yamlio.Node {
 	m := yamlio.NewMapping()
-	set := func(key, value string, always bool) {
-		if value != "" || always {
-			yamlio.MapSetScalar(m, key, value)
-		}
+	for _, key := range profileKeys {
+		yamlio.MapSetScalar(m, key, profileField(p, key))
 	}
-	set("alias", p.Alias, false)
-	set("parent", p.Parent, true)
-	set("dir", p.Dir, true)
-	set("project", p.Project, true)
-	set("version", p.Version, false)
-	set("remote", p.Remote, false)
-	set("ref", p.Ref, false)
-	set("ref_type", p.RefType, false)
 	return m
+}
+
+// profileField is the value of the profileKeys entry key.
+func profileField(p Profile, key string) string {
+	switch key {
+	case "alias":
+		return p.Alias
+	case "parent":
+		return p.Parent
+	case "dir":
+		return p.Dir
+	case "project":
+		return p.Project
+	case "version":
+		return p.Version
+	case "remote":
+		return p.Remote
+	case "ref":
+		return p.Ref
+	case "ref_type":
+		return p.RefType
+	}
+	return ""
+}
+
+// fillProfileKeys inserts every absent profileKeys entry into the entry mapping
+// node as an empty string, right after the nearest preceding known key that is
+// present (at the start when none is). It never touches a key that is there, an
+// unknown key or a comment, and reports whether it added anything. The tool calls
+// it only on an entry it is writing anyway, so a file the tool does not edit is
+// never rewritten just to show the empty keys.
+func fillProfileKeys(node *yamlio.Node) bool {
+	if node == nil || node.Kind != yamlio.MappingNode {
+		return false
+	}
+	changed := false
+	after := -1 // index in node.Content of the value of the nearest preceding present key
+	for _, key := range profileKeys {
+		if _, _, idx := yamlio.MapLookup(node, key); idx >= 0 {
+			after = idx + 1
+			continue
+		}
+		at := after + 1
+		kn, vn := yamlio.NewScalar(key), yamlio.NewScalar("")
+		if at == 0 && len(node.Content) > 0 {
+			// A comment above the entry's first key stays above the entry: it moves
+			// to the new first key.
+			first := node.Content[0]
+			kn.HeadComment, first.HeadComment = first.HeadComment, ""
+		}
+		node.Content = append(node.Content, nil, nil)
+		copy(node.Content[at+2:], node.Content[at:])
+		node.Content[at], node.Content[at+1] = kn, vn
+		after = at + 1
+		changed = true
+	}
+	return changed
 }
 
 // bootstrap turns an empty or comment-only file into `schema: 1` and an empty
@@ -647,7 +696,10 @@ func findOne(es []entry, match func(Profile) bool) (int, error) {
 }
 
 // Update applies mutate to the single profile match selects and writes back only
-// the fields that changed. It returns the updated profile.
+// the fields that changed; a cleared field is written as an empty string, the key
+// stays. When it writes the entry it also adds the profileKeys the entry lacks, as
+// empty strings (fillProfileKeys); an Update that changes nothing writes nothing.
+// It returns the updated profile.
 func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (Profile, error) {
 	var out Profile
 	err := s.edit(func(st *state, es []entry) (bool, error) {
@@ -668,8 +720,7 @@ func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (P
 		}
 		out = p
 		node := es[i].node
-		changed := false
-		for _, f := range []struct{ key, before, after string }{
+		fields := []struct{ key, before, after string }{
 			{"alias", orig.Alias, p.Alias},
 			{"parent", orig.Parent, p.Parent},
 			{"dir", orig.Dir, p.Dir},
@@ -678,15 +729,23 @@ func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (P
 			{"remote", orig.Remote, p.Remote},
 			{"ref", orig.Ref, p.Ref},
 			{"ref_type", orig.RefType, p.RefType},
-		} {
+		}
+		dirty := false
+		for _, f := range fields {
+			dirty = dirty || f.before != f.after
+		}
+		if !dirty {
+			return false, nil
+		}
+		// The missing keys go in first, so a field that is set for the first time
+		// lands at its documented position instead of at the end of the entry.
+		changed := fillProfileKeys(node)
+		for _, f := range fields {
 			if f.before == f.after {
 				continue
 			}
-			if f.after == "" {
-				changed = yamlio.MapDelete(node, f.key) || changed
-			} else {
-				changed = yamlio.MapSetScalar(node, f.key, f.after) || changed
-			}
+			// A cleared field keeps its key, empty: it reads back as absent.
+			changed = yamlio.MapSetScalar(node, f.key, f.after) || changed
 		}
 		return changed, nil
 	})

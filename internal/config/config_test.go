@@ -249,6 +249,16 @@ func TestStarterYAML(t *testing.T) {
 	if cfg.Core.EntryName != "mw" || cfg.Core.AddonTimeout != 2*time.Second || cfg.Schema != 1 || len(cfg.Addons) != 0 {
 		t.Fatalf("cfg = %+v", cfg)
 	}
+	// The ui block is there with empty values, and empty means the default.
+	if !reflect.DeepEqual(cfg.UI, DefaultUI()) {
+		t.Fatalf("UI = %+v, want DefaultUI() %+v", cfg.UI, DefaultUI())
+	}
+	for _, key := range []string{"\nui:\n", "  theme: \"\"\n", "  symbols: \"\"\n", "    accent: \"\"\n", "    match: \"\"\n",
+		"    selected: \"\"\n", "    max_rows: \"\"\n", "    layout: \"\"\n", "    prompt: \"\"\n", "    cursor: \"\"\n", "    marker: \"\"\n"} {
+		if !strings.Contains(StarterYAML, key) {
+			t.Errorf("StarterYAML lacks %q", key)
+		}
+	}
 }
 
 func TestCoreTimeout(t *testing.T) {

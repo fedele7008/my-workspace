@@ -131,7 +131,32 @@ type Manifest struct {
 	// them in the user's editor and ask the add-on to validate them afterwards.
 	// Paths are relative to MW_CONFIG_DIR; see ConfigFile.
 	Files []ConfigFile `json:"files,omitempty"`
+	// Settings lists the keys of the add-on's addons.<name>.settings block. It is
+	// optional. The core uses it for one thing: when it writes addons.<name> to
+	// config.yaml it also writes every declared key, with an empty value for its
+	// type, so the user sees each setting that exists. It never reads a value
+	// out of config.yaml through it and never validates settings against it. An
+	// older core ignores the field.
+	Settings []Setting `json:"settings,omitempty"`
 }
+
+// Setting declares one key of an add-on's settings block: its name, which must
+// match ^[a-z][a-z0-9_]{0,63}$ and be unique within the manifest, and its type,
+// one of SettingString, SettingBool and SettingList. At most MaxSettings are
+// listed. The type only decides the empty value the core writes: "" for a
+// string, false for a bool and [] for a list.
+type Setting struct {
+	Key  string `json:"key"`
+	Type string `json:"type"`
+}
+
+// Setting types, and the most settings one manifest may declare.
+const (
+	SettingString = "string"
+	SettingBool   = "bool"
+	SettingList   = "list"
+	MaxSettings   = 64
+)
 
 // InitResponse is the add-on's answer to the __init verb.
 type InitResponse struct {

@@ -25,17 +25,15 @@ const columnNames = "alias, project, version, ref, path"
 
 // ParseColumns turns the columns setting into columns. Names are matched
 // case-insensitively, keep the user's order and a repeated name counts once. An
-// absent setting (nil) is the default without a warning. An empty list, or a
-// name that is not a column, gives the default columns and one warning, so a
-// typo never blocks a jump (D-25 spirit); the warning quotes the user's text, so
-// it is sanitised (T-02-13).
+// absent setting (nil) and an empty list are the same thing, the default columns
+// without a warning: the tool writes `columns: []` into config.yaml so the key is
+// visible, and that must not read as a mistake. A name that is not a column gives
+// the default columns and one warning, so a typo never blocks a jump (D-25
+// spirit); the warning quotes the user's text, so it is sanitised (T-02-13).
 func ParseColumns(raw []string) ([]Column, []string) {
-	if raw == nil {
-		return slices.Clone(AllColumns), nil
-	}
 	const key = "addons.repo.settings.columns: "
 	if len(raw) == 0 {
-		return slices.Clone(AllColumns), []string{key + "empty list (use " + columnNames + "), using the default"}
+		return slices.Clone(AllColumns), nil
 	}
 	var cols []Column
 	for _, name := range raw {
