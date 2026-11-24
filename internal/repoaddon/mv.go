@@ -105,6 +105,31 @@ func runMv(a *App, args []string) int {
 		rel, inside = within(canonical(src), canonical(wd))
 	}
 
+	// The profile change, as one function for the pre-flight and the real write.
+	repoint := func(p *Profile) {
+		p.Parent, p.Dir = CollapseHome(filepath.Dir(dst), a.Home), filepath.Base(dst)
+	}
+	isSrc := func(p Profile) bool { return p.Path(a.Home) == src }
+
+	// Pre-flight (WR-02): every check Store.Update will run, against a dry run of
+	// the same change, so a refusal is known before the folder moves. The rollback
+	// below is then only for what a dry run cannot see.
+	pre, err := a.Store.UpdateEach(func(p Profile) (Profile, error) {
+		if isSrc(p) {
+			repoint(&p)
+		}
+		return p, nil
+	}, true)
+	if err == nil && len(pre) != 1 {
+		err = fmt.Errorf("%d profiles are registered at %s", len(pre), srcShown)
+	} else if err == nil {
+		err = pre[0].Err
+	}
+	if err != nil {
+		a.errSub("mv", "cannot update the profile (%v); nothing was moved\n", matcher.Sanitize(err.Error()))
+		return 1
+	}
+
 	if err := renameDir(src, dst); err != nil {
 		if errors.Is(err, syscall.EXDEV) {
 			a.errSub("mv", "%s and %s are on different file systems, so the folder cannot be renamed; copy it yourself, then run %s edit %s --path <new-folder>\n",
@@ -114,12 +139,16 @@ func runMv(a *App, args []string) int {
 		}
 		return 1
 	}
-	_, err = storeUpdate(a.Store, func(p Profile) bool { return p.Path(a.Home) == src }, func(p *Profile) error {
-		p.Parent, p.Dir = CollapseHome(filepath.Dir(dst), a.Home), filepath.Base(dst)
+	_, err = storeUpdate(a.Store, isSrc, func(p *Profile) error {
+		repoint(p)
 		return nil
 	})
 	if err != nil {
 		if rerr := renameDir(dst, src); rerr != nil {
+			// The folder stays at dst, and so must the shell: the old path is gone.
+			if inside {
+				_ = a.Ctx.Cd(filepath.Join(dst, filepath.FromSlash(rel)))
+			}
 			a.errSub("mv", "cannot update the profile (%v) and cannot move the folder back (%v); it is now at %s: run %s edit %s --path %s\n",
 				err, rerr, dstShown, a.name("repo"), name, dstShown)
 			return 1

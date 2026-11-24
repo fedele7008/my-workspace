@@ -374,3 +374,63 @@ func TestMvNamesAreReserved(t *testing.T) {
 		}
 	}
 }
+
+// TestMvPreflightRefusesBeforeMoving (WR-02): a profile the store would refuse to
+// save is known before the folder moves, so nothing is renamed and nothing has to
+// be rolled back.
+func TestMvPreflightRefusesBeforeMoving(t *testing.T) {
+	yaml := strings.Replace(manageYAML, "    notes: keep me\n", "    notes: keep me\n    ref_type: bogus\n", 1)
+	a, _, errb, file := manageApp(t, yaml, "work/prod-7.2", "work/other")
+	before := readFile(t, file)
+	moved := false
+	t.Cleanup(func() { renameDir = os.Rename })
+	renameDir = func(o, n string) error { moved = true; return os.Rename(o, n) }
+	if code := runMv(a, []string{"q72", "prod-old"}); code != 1 {
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	if moved || exists(filepath.Join(a.Home, "work", "prod-old")) || !exists(filepath.Join(a.Home, "work", "prod-7.2")) {
+		t.Error("the folder was renamed although the profile cannot be saved")
+	}
+	if want := "nothing was moved"; !strings.Contains(errb.String(), want) || !strings.Contains(errb.String(), "ref_type") {
+		t.Errorf("stderr = %q, want a ref_type refusal that says %q", errb.String(), want)
+	}
+	if readFile(t, file) != before {
+		t.Error("repo.yaml changed")
+	}
+}
+
+// TestMvRollbackFailsKeepsTheShellWithTheFolder (WR-02): when the folder cannot be
+// moved back, a shell that was inside it follows it to the new path instead of
+// staying in a directory that no longer exists.
+func TestMvRollbackFailsKeepsTheShellWithTheFolder(t *testing.T) {
+	a, _, errb, home, _ := mvEnv(t)
+	if err := os.MkdirAll(filepath.Join(home, "work", "prod-7.2", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(t.TempDir(), "directives")
+	a.Ctx.Directives = d
+	calls := 0
+	t.Cleanup(func() {
+		renameDir = os.Rename
+		storeUpdate = func(s *Store, m func(Profile) bool, f func(*Profile) error) (Profile, error) { return s.Update(m, f) }
+	})
+	renameDir = func(o, n string) error {
+		calls++
+		if calls > 1 {
+			return errors.New("busy")
+		}
+		return os.Rename(o, n)
+	}
+	storeUpdate = func(*Store, func(Profile) bool, func(*Profile) error) (Profile, error) {
+		return Profile{}, errors.New("disk full")
+	}
+	t.Chdir(filepath.Join(home, "work", "prod-7.2", "sub"))
+	if code := runMv(a, []string{"q72", "prod-old"}); code != 1 {
+		t.Fatalf("rc = %d, stderr %q", code, errb.String())
+	}
+	got := readFile(t, d)
+	want := filepath.Join(home, "work", "prod-old", "sub")
+	if !strings.Contains(got, `"op":"cd"`) || !strings.Contains(got, want) {
+		t.Errorf("directives = %q, want a cd to %s", got, want)
+	}
+}
