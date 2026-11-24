@@ -203,6 +203,39 @@ func TestInstallBinaries(t *testing.T) {
 			t.Errorf("a dry run created %v", n)
 		}
 	})
+
+	t.Run("hold: a program allow refuses is not written, the others are", func(t *testing.T) {
+		home, dirs := setup(t)
+		allowCore := func(file string) bool { return file == "my-workspace" }
+		got, err := installBinaries(binContents(runtime.GOOS, runtime.GOARCH, map[string]string{
+			"bin/my-workspace":   "core bytes",
+			"bin/my-workspace-x": "x bytes",
+		}), dirs, home, false, allowCore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := results(got)
+		if r["my-workspace-x"].Action != "hold" || r["my-workspace-x"].Note != "" {
+			t.Errorf("x result = %+v, want hold with no note", r["my-workspace-x"])
+		}
+		if r["my-workspace"].Action != "install" {
+			t.Errorf("core result = %+v, want install", r["my-workspace"])
+		}
+		if _, err := os.Lstat(filepath.Join(dirs.Addon, "my-workspace-x")); err == nil {
+			t.Errorf("the held program was written")
+		}
+		if ents, err := os.ReadDir(dirs.Addon); err == nil && len(ents) != 0 {
+			t.Errorf("the add-on folder holds %d entries, want none (no temporary file either)", len(ents))
+		}
+		if _, err := os.Stat(filepath.Join(home, ".local", "bin", "my-workspace")); err != nil {
+			t.Errorf("the core was not installed: %v", err)
+		}
+		// A dry run holds the same program.
+		got, err = installBinaries(binContents(runtime.GOOS, runtime.GOARCH, map[string]string{"bin/my-workspace-x": "x bytes"}), dirs, home, true, allowCore)
+		if err != nil || results(got)["my-workspace-x"].Action != "hold" {
+			t.Errorf("dry run results = %+v, %v; want hold", got, err)
+		}
+	})
 }
 
 // TestPackBinaries: entries are named bin/my-workspace and bin/my-workspace-<name>
