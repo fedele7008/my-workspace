@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"my-workspace/internal/addon"
 	"my-workspace/internal/backup"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/config"
@@ -223,6 +224,12 @@ func removePending(stateDir string, e PendingEntry) error {
 // no entry needs is deleted. Add-ons that are still unavailable are listed as
 // `still pending`. The password (o.Password, or o.AskPassword when that is empty)
 // is asked only when something is pending, and tried on every kept bundle.
+//
+// An add-on that is enabled but not installed, and whose program the kept bundle
+// carries, may have that program installed from the bundle, after the same
+// question as Import asks (or --yes): installPrograms is the only way a kept
+// program is written, so nothing of it is written or run without a yes (D-24 as
+// amended, D-17). The core program is never installed here.
 func Resume(o ImportOptions) (sum Summary, err error) {
 	getenv := o.Getenv
 	if getenv == nil {
@@ -324,6 +331,16 @@ func Resume(o ImportOptions) (sum Summary, err error) {
 			}
 			continue
 		}
+		// The programs of this group's enabled, missing add-ons that the kept bundle
+		// carries. They go through the same gate as Import, and nothing else of the
+		// bundle (the core, other add-ons) is ever written.
+		var prog programsOutcome
+		if want := resumeCandidates(c, group, cfg, dirs, getenv("PATH")); len(want) > 0 {
+			prog = step.installPrograms(c, func(file string) bool { return want[file] })
+			if prog.failed {
+				sum.Failures++
+			}
+		}
 		for _, e := range group {
 			var ba *bundle.Addon
 			for i := range c.Manifest.Addons {
@@ -336,6 +353,18 @@ func Resume(o ImportOptions) (sum Summary, err error) {
 				continue
 			}
 			exe, env, why := step.ready(e.Addon)
+			if why == reasonNotInstalled && prog.gated[e.Addon] {
+				switch {
+				case o.DryRun && prog.consent == consentYes:
+					say("add-on %s: would take its data once its program is installed from the bundle", clean(e.Addon))
+					continue
+				case prog.consent == consentDryRun:
+					say("add-on %s: a real import asks before it installs and runs its program; on yes the add-on takes its data, otherwise its data is kept for later", clean(e.Addon))
+					continue
+				case prog.held[e.Addon]:
+					why = ReasonNotConfirmed
+				}
+			}
 			if why != "" {
 				stillPending(e, why)
 				continue
@@ -367,6 +396,35 @@ func Resume(o ImportOptions) (sum Summary, err error) {
 		say("failed: %s", strings.Join(counts.failedNames, ", "))
 	}
 	return sum, nil
+}
+
+// resumeCandidates are the program file names a resume may install from the kept
+// bundle c: for each entry of the group whose add-on is enabled in cfg and cannot
+// be resolved, the bundle's bin/my-workspace-<add-on> when its manifest lists it.
+// The core and programs of other add-ons are never candidates.
+func resumeCandidates(c *bundle.Contents, group []PendingEntry, cfg config.Config, dirs paths.Dirs, pathEnv string) map[string]bool {
+	b := c.Manifest.Binaries
+	if b == nil {
+		return nil
+	}
+	listed := map[string]bool{}
+	for _, f := range b.Files {
+		listed[f] = true
+	}
+	want := map[string]bool{}
+	for _, e := range group {
+		if a, ok := cfg.Addons[e.Addon]; !ok || !a.Enabled {
+			continue
+		}
+		if _, err := addon.Resolve(e.Addon, dirs, pathEnv); err == nil {
+			continue
+		}
+		file := addon.Prefix + e.Addon
+		if listed[binDir+file] {
+			want[file] = true
+		}
+	}
+	return want
 }
 
 // openPending reads and opens one kept bundle. On failure the bundle is nil and

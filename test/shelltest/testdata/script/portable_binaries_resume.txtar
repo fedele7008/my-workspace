@@ -1,0 +1,79 @@
+# G-03-2, D-24 as amended, D-17: an add-on program that import held (no terminal,
+# no --yes) is reachable again through `import --resume`, behind the same
+# question and --yes rule as import. Doctor says how.
+#
+# Prohibitions covered here: resume never installs the core program (the copy the
+# import made is removed first, and stays removed), and resume never installs or
+# runs a held program without a yes: a plain resume and a dry run leave the
+# add-on folder empty, and only `--resume --yes` installs it from the kept bundle.
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the repo add-on enabled, one profile, exported with its programs.
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
+exec my-workspace export --with-binaries $WORK/a.mwbundle
+exec my-workspace inspect --extract $WORK/x $WORK/a.mwbundle
+exists x/bin/my-workspace-repo
+
+# Home B: the import holds the program and keeps the data. The core copy the
+# import made is removed: resume must not put it back.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+env MW_ADDON_DIR=$WORK/b-addons
+mkdir b-addons
+mkdir b/work/x/.git
+exec my-workspace import $WORK/a.mwbundle --no-clone
+stderr 'program my-workspace-repo: hold: not installed and not run'
+! exists b-addons/my-workspace-repo
+rm b/.local/bin/my-workspace
+
+# Doctor names the reason and the fix.
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+grep 'pending data for add-on repo from the import on [0-9]{4}-[0-9]{2}-[0-9]{2} \(its program from the bundle was not confirmed\)' out.txt
+grep 'fix: run my-workspace import --resume and answer y \(or add --yes\) to install and run my-workspace-repo from the kept bundle' out.txt
+
+# Resume without a yes: nothing is written, the entry stays.
+exec my-workspace import --resume --no-clone
+stderr 'import --resume: program my-workspace-repo: hold: not installed and not run \(no terminal to ask; use --yes\)'
+stderr 'still pending: repo \(its program from the bundle was not confirmed\)'
+! exists b-addons/my-workspace-repo
+! exists b/.local/bin/my-workspace
+grep '"addon": "repo"' b/.local/state/my-workspace/pending/pending.json
+
+# A dry run asks nothing and writes nothing.
+exec my-workspace import --resume --dry-run --no-clone
+stderr 'a real import asks before installing and running it'
+! exists b-addons/my-workspace-repo
+grep '"addon": "repo"' b/.local/state/my-workspace/pending/pending.json
+
+# With --yes resume installs the program from the kept bundle, byte for byte, and
+# the add-on takes its data. The core is not put back.
+exec my-workspace import --resume --yes --no-clone
+stderr 'import --resume: program my-workspace-repo: install'
+stderr 'repo: 1 added'
+exists b-addons/my-workspace-repo
+cmp b-addons/my-workspace-repo x/bin/my-workspace-repo
+! exists b/.local/bin/my-workspace
+! grep '"addon": "repo"' b/.local/state/my-workspace/pending/pending.json
+
+# Nothing is left.
+exec my-workspace import --resume
+stderr 'nothing pending'
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- cfg/repo.yaml --
+schema: 1
+profiles:
+  - alias: x
+    parent: ~/work
+    dir: x
+    project: px

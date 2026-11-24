@@ -30,12 +30,16 @@ func pendingSection(env Env, st *State) []Check {
 	}
 	out := make([]Check, 0, len(entries))
 	for _, e := range entries {
+		fix := fmt.Sprintf("install and enable my-workspace-%s, then run: my-workspace import --resume", e.Addon)
+		if e.Reason == portable.ReasonNotConfirmed {
+			fix = fmt.Sprintf("run my-workspace import --resume and answer y (or add --yes) to install and run my-workspace-%s from the kept bundle", e.Addon)
+		}
 		out = append(out, Check{
 			ID:     "pending." + e.Addon + "." + e.Bundle[:8],
 			Status: Warn,
 			Message: fmt.Sprintf("pending data for add-on %s from the import on %s (%s)",
 				e.Addon, e.Created.UTC().Format("2006-01-02"), e.Reason),
-			Fix: fmt.Sprintf("install and enable my-workspace-%s, then run: my-workspace import --resume", e.Addon),
+			Fix: fix,
 		})
 	}
 	return out
