@@ -335,10 +335,11 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <h2 id="how-to-add-a-test"><a class="anchor" href="#how-to-add-a-test">테스트를 추가하는 방법</a></h2>
 <p>계층부터 고르세요. 계층에 따라 파일 위치와 실행 명령이 정해져요.</p>
 <ol>
-<li>계층 정하기. 순수한 로직은 코드 옆 단위 테스트로, 명령과 출력에 관한 동작은 txtar 스크립트로 써요. 실제 셸이나 살아 있는 세션의 <code>cd</code>, <code>export</code>가 필요하면 <code>test/shelltest</code>에 넣어요.</li>
-<li>셸 테스트는 <code>RequireContainer(t)</code>로 시작해요(<code>NewHome</code>도 이 함수를 불러요). 특정 셸에만 해당하는 동작이 아니면 <code>ForEachShellMode</code>를 쓰세요.</li>
+<li>계층 정하기. 순수한 로직은 코드 옆 단위 테스트로, 명령과 출력에 관한 동작은 txtar 스크립트로 써요. 실제 셸이나 살아 있는 세션의 <code>cd</code>, <code>export</code>가 필요하면 <code>test/shelltest</code>에 넣어요. Phase 03.2의 스크립트(<code>help_core</code>, <code>help_repo</code>, <code>names_run</code>, <code>addons_enable</code>, <code>config_edit</code>, <code>export_trees</code>, <code>import_trees</code>)가 좋은 본보기이고, 스크립트는 로캘을 정하지 않으면 <code>LANG=C.UTF-8</code>로 돌아가요.</li>
+<li>셸 테스트는 <code>RequireContainer(t)</code>로 시작해요(<code>NewHome</code>도 이 함수를 불러요). 특정 셸에만 해당하는 동작이 아니면 <code>ForEachShellMode</code>를 쓰세요. Tab 키가 필요한 테스트는 <code>RunTab</code>이나 <code>TabList</code>를 써요(<a href="#tab-completion">Tab 완성</a>). Linux 전용 터미널 호출을 쓰는 파일은 이름이 <code>_linux_test.go</code>로 끝나고, Go는 이런 파일을 Linux에서만 빌드해서 macOS 호스트에서는 컴파일되지 않아요.</li>
 <li>테스트를 밀폐된 상태로 유지하세요. 테스트 홈 아래 경로만 쓰고, 네트워크를 쓰지 않고, 실제 rc 파일이나 저장소는 절대 건드리지 마세요.</li>
 <li>맞는 곳에서 돌리세요. 단위 테스트는 <code>make test</code>, 셸 테스트는 <code>make test-docker LANES=latest SHELLTEST_RUN=TestName</code>으로 돌려요. 커밋하기 전에는 전체 <code>make test-docker</code>를 돌리세요.</li>
+<li>새 애드온은 <code>confAddons</code>에 행 하나를 추가하는 것으로 공통 도움말·완성 검사에 들어가요(<a href="#add-on-conformance">애드온 적합성 검사</a>).</li>
 </ol>
 <p>이 단계에서 쓰는 도우미는 아래 '자세한 내용' 절에서 설명해요.</p>
 <h2 id="details-test-helpers"><a class="anchor" href="#details-test-helpers">자세한 내용: 테스트 도우미</a></h2>
@@ -351,6 +352,8 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <ul>
 <li><strong>모드.</strong> <code>Interactive</code>는 오래 살아 있는 대화형 셸이고, <code>Login</code>(<code>-l -i</code>)은 로그인 시작 파일까지 읽어요. <code>NonInteractive</code>는 단계마다 새 <code>&lt;shell&gt; -c</code>를 띄우고, <code>BASH_ENV</code>, <code>.zshenv</code>, <code>config.fish</code>로 rc를 읽어요. <code>ForEachShellMode</code>는 모든 조합마다 테스트를 <code>&lt;lane&gt;/&lt;shell&gt;/&lt;mode&gt;</code> 하위 테스트로 돌려요.</li>
 <li><strong>조작 방법.</strong> <code>Run</code>은 명령 줄을 보내고 종료 코드와 작업 디렉터리를 돌려줘요. <code>RunEnv</code>는 그 뒤에 지정한 변수도 읽어요. <code>RunKeys</code>는 터미널을 읽는 명령용이에요. <code>Key{WaitFor, Send}</code>마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.</li>
+<li><strong>Tab.</strong> <code>RunTab</code>과 <code>TabList</code>는 살아 있는 셸에서 Tab 키를 눌러요. 자세한 내용은 <a href="#tab-completion">Tab 완성</a>에 있어요.</li>
+<li><strong>가짜 애드온.</strong> <code>run_test.go</code>의 <code>manifestPrelude</code>는 가짜 애드온 스크립트의 첫 줄들을 만들어요. 이 줄들은 <code>run</code>이 사용자의 명령 이름을 알아내려고 보내는 <code>__manifest</code> 요청에 답하고 끝나요. 그래서 스크립트의 나머지는 테스트가 기다리는 호출에서만 실행돼요.</li>
 <li><strong>기존 rc.</strong> <code>StartOpts.KeepRC</code>는 홈에 이미 있는 rc 파일로 셸을 시작하고, 하네스는 자기 rc 파일을 쓰지 않아요. import나 <code>doctor --fix</code>가 방금 쓴 파일로 셸을 시작할 때 쓰세요.</li>
 <li><strong>적대적인 rc.</strong> <code>StartOpts.RCPrelude</code>와 <code>RCPostlude</code>가 init 줄을 앞뒤로 감싸요. <code>TestHostileRC</code>는 이것으로 같은 이름의 사용자 명령과 <code>errexit</code>, <code>nounset</code>, <code>ksharrays</code> 옵션을 넣고, 까다로운 환경에서도 init이 동작하는지 증명해요.</li>
 <li><strong>격리.</strong> <code>RequireContainer</code>는 root로 실행되거나 <code>HOME</code>이 <code>/home/tester</code>나 <code>/tmp</code> 밖이면 실행을 거부해요. <code>TestHarnessIsolation</code>은 각 레인 안에서 이 환경이 닫혀 있는지 증명해요. 일반 사용자, 읽기 전용 루트, tmpfs 홈, 루프백만 있는 네트워크, 호스트 마운트 없음을 확인해요.</li>
@@ -382,6 +385,77 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <tr>
 <td><code>repo_clone_collide</code></td>
 <td>한 버전의 브랜치 여러 개가 대체 폴더에 나란히 클론돼요. 두 폴더가 모두 있으면 네트워크를 부르기 전에 멈춰요. 같은 원격과 ref의 두 번째 복사본은 자기 별칭을 물어요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>스크립트는 환경이나 스크립트가 <code>LANG</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>을 정하지 않으면 <code>LANG=C.UTF-8</code>로 돌아가요. 이유는 <code>ui.symbols: auto</code>가 로캘을 따르기 때문이에요. 레인 컨테이너에는 로캘이 없고, POSIX 로캘은 ASCII 표시를 뜻하는데, 스크립트는 유니코드 표시를 검사해요. ASCII 표시를 시험하려면 스크립트에서 <code>env LC_ALL=C</code>처럼 <code>LC_ALL</code>을 정하세요.</p>
+<p>Phase 03.2에서 아래 스크립트가 늘었어요. 스크립트마다 답할 질문이 하나씩 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>스크립트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>help_core</code></td>
+<td><code>help</code>와 <code>-h</code>는 코어의 명령과 켜 둔 모든 애드온의 함수를 사용자가 정한 이름으로 보여 주고, 사용법 글은 사용자가 친 진입 함수 이름을 가리켜요.</td>
+</tr>
+<tr>
+<td><code>help_repo</code></td>
+<td>repo 애드온의 <code>add</code>, <code>clone</code>, <code>edit</code>는 <code>-h</code>, <code>--help</code>, <code>help</code>에 답하고, 사용법 실수는 stderr 세 줄과 종료 코드 2로 알려 줘요. 모두 사용자가 정한 이름으로 나와요.</td>
+</tr>
+<tr>
+<td><code>names_run</code></td>
+<td><code>run</code>은 애드온에 사용자의 명령 이름을 넘겨서, 이름을 바꾼 사용자는 <code>go2</code>와 <code>rp</code>를 보고 <code>rj</code>와 <code>repo</code>는 보지 않아요. 사용자 환경에 있는 값은 애드온에 닿지 않아요.</td>
+</tr>
+<tr>
+<td><code>names_everywhere</code></td>
+<td>repo 명령의 이름을 바꾸면, 사용자가 읽고 따라 칠 명령이 나오는 어느 곳에도 기본 이름이 나오지 않아요. doctor의 수리 안내, 애드온 도움말과 사용법 오류, 피커 제목, <code>help</code>, <code>addons</code> 목록이 그래요.</td>
+</tr>
+<tr>
+<td><code>addons_enable</code></td>
+<td><code>addons enable</code>은 애드온이 더하는 것을 보여 주고, 처음 만든 <code>config.yaml</code>에 주석이나 빈 줄을 건드리지 않고 <code>enabled: true</code>를 써요. 다음 init이 그 함수들을 정의해요.</td>
+</tr>
+<tr>
+<td><code>config_edit</code></td>
+<td>터미널이 없으면 <code>config edit</code>은 종료 코드 1로 거절하고, 직접 고칠 파일을 알려 주고, 아무것도 쓰지 않아요.</td>
+</tr>
+<tr>
+<td><code>export_trees</code>, <code>import_trees</code></td>
+<td><code>--with-trees</code>는 체크아웃을 바이트 단위로 그대로 옮겨요. <a href="#working-trees">작업 트리</a>를 보세요.</td>
+</tr>
+<tr>
+<td><code>doctor_ui</code></td>
+<td>doctor의 표시는 <code>ui.symbols</code>와 로캘을 따르고, 잘못된 <code>ui:</code> 값은 설정 오류가 아니라 doctor 경고예요.</td>
+</tr>
+<tr>
+<td><code>ui_columns</code></td>
+<td><code>addons.repo.settings.columns</code>가 <code>repo ls</code>와 피커의 일반 목록에 나올 열과 순서를 정해요. 숨긴 열도 검색에는 쓰이고, 모르는 이름은 경고 한 번과 함께 기본 열로 돌아가요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>터미널이 필요한 것이 두 가지 더 있어요. pty를 조작하는 <code>*_tty_linux_test.go</code> 파일의 Go 테스트가 맡아요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>테스트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestConfigEditTTY</code></td>
+<td><code>config edit</code>은 파일을 <code>$EDITOR</code>로 열고 끝난 뒤에 검사해요. 바뀌지 않은 파일은 <code>no changes</code>를 출력하고 백업을 남기지 않아요. 고친 결과가 잘못되면 백업을 되돌리거나 다시 고칠 수 있고, 애드온 파일은 잘못된 줄을 알려 줘요. 고를 파일이 둘이면 <code>config edit repo</code>가 어느 것인지 물어요.</td>
+</tr>
+<tr>
+<td><code>TestAddonsEnableForm</code></td>
+<td><code>addons enable repo</code>는 애드온이 더하는 것을 보여 주고 y/N을 물은 다음, 기본 이름이 미리 채워진 폼을 열어요. Enter는 그대로 두고, 입력한 이름은 덮어쓰기로 써요. 동작할 수 없는 이름은 이유와 함께 폼을 다시 열고, <code>PATH</code>의 명령을 가리기만 하는 이름은 y/N으로 사용자에게 물어요. Esc는 아무것도 켜지 않아요.</td>
 </tr>
 </tbody>
 </table>
@@ -434,6 +508,121 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <tr>
 <td><code>TestRepoJumpLine</code></td>
 <td>이동할 때마다 어디로 갔는지 출력해요. 없는 하위 폴더는 실제로 있는 가장 깊은 폴더로 물러나며 경고해요. <code>quiet_jump: true</code>는 그 줄을 없애고 경고는 남겨요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3 id="tab-completion"><a class="anchor" href="#tab-completion">Tab 완성</a></h3>
+<p>완성은 살아 있는 셸에서 시험해요. Tab이 무엇을 하는지는 셸마다 줄 편집기가 정하기 때문이에요. 테스트는 <code>complete_test.go</code>에 있고 모든 레인에서 돌아서, 가장 새 셸뿐 아니라 bash 4.4와 fish 3.1도 확인해요.</p>
+<p><code>test/shelltest/harness.go</code>의 도우미 둘이 테스트 대신 Tab을 눌러요. <code>Interactive</code>와 <code>Login</code> 세션에서만 쓸 수 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>도우미</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RunTab(typed, waitFor)</code></td>
+<td><code>typed</code>와 Tab 한 번을 입력하고, <code>waitFor</code>가 기록에 나타날 때까지 기다린 다음, Enter를 눌러서 <code>Run</code>처럼 결과를 돌려줘요. 완성은 단어의 나머지로 나타나므로, <code>rj no</code>와 Tab은 <code>rj notes </code>로 읽히고 <code>waitFor</code>는 <code>notes</code>예요. <code>waitFor</code>가 <code>typed</code>에 들어 있으면 안 돼요. pty 에코가 그 조건을 채워 버리기 때문이에요. <code>waitFor</code>가 비어 있으면 아무것도 기다리지 않아요. Enter가 Tab 뒤에 줄을 서므로 완성기가 돌아온 뒤에야 표지가 나오고, 테스트는 이것으로 느린 완성기의 시간을 재요.</td>
+</tr>
+<tr>
+<td><code>TabList(typed, waitFor)</code></td>
+<td><code>typed</code>와 Tab 두 번을 입력해서 줄 편집기가 모호한 단어의 후보를 나열하게 하고, <code>waitFor</code>를 기다렸다가 목록을 돌려줘요. Readline은 아무것도 바꾸지 못한 Tab 다음의 Tab에서 목록을 보여 줘요. 첫 Tab이 공통 접두사를 넣었을 때(<code>rj p</code>가 <code>rj p7</code>이 될 때)는 1초가 지나도 목록이 나오지 않으면 Tab을 한 번 더 보내요. 그런 다음 Ctrl-U로 줄을 지워요. Ctrl-C가 아닌 이유는, 목록이 나온 직후에 bash에 닿은 SIGINT가 줄 편집기를 어정쩡하게 초기화한 채로 두는 일이 가끔 있었기 때문이에요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>zsh와 compinit.</strong> zsh는 <code>compinit</code>이 실행되기 전에는 완성이 없고, 사용자마다 그것을 실행하는 자리가 달라요. 그래서 zsh 테스트는 init 줄 앞에서 <code>autoload -Uz compinit &amp;&amp; compinit -u -D</code>를 실행해요. <code>-u</code>는 안전하지 않은 디렉터리 질문을 건너뛰고 <code>-D</code>는 덤프 파일을 건너뛰어요. <code>TestCompleteZshCompinitOrder</code>는 두 순서를 모두 시험해요. <code>compinit</code>이 init 줄 뒤에 오면 init이 도는 동안 <code>compdef</code>가 없으므로, 등록은 한 번만 도는 precmd 훅을 기다리고, 첫 프롬프트에서도 완성이 되어야 해요. <code>TestCompleteNoCompinit</code>는 <code>compinit</code>이 전혀 없는 zsh를 띄우고 깨끗한 셸을 기대해요. 오류 출력은 없고, 이동 함수는 동작하고, 완성만 없어요. init 시점에 <code>compdef</code>가 없는 zsh가 필요한 테스트는 <code>zshBare</code>로 셸을 띄워요. 이것은 <code>no_global_rcs</code>를 설정하는데, <code>fish31</code> 레인(Ubuntu 20.04)의 시스템 zshrc가 모든 사용자에게 <code>compinit</code>을 실행하기 때문이에요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>테스트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestCompleteBash</code>, <code>TestCompleteZsh</code>, <code>TestCompleteFish</code></td>
+<td><code>rj no</code>와 Tab은 별칭을 <code>notes</code>로 완성하고 Enter로 그곳에 이동해요. bash에서는 <code>rj p</code>와 Tab 두 번이 두 별칭을 모두 나열해요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteDescriptions</code></td>
+<td>zsh와 fish는 별칭마다 프로젝트, 버전, 줄인 경로를 옆에 붙여 나열해요. bash는 후보만 보여 줘요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteRepo</code></td>
+<td>repo 명령의 Tab은 하위 명령, 그 플래그와 도움말 줄, <code>edit</code>와 <code>rm</code>의 프로필 대상, <code>--ref-type</code>의 고정 값, DIR 값의 폴더를 알아요. <code>rm</code>은 실행하지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteSubfolder</code></td>
+<td><code>rj p72/</code>와 Tab은 <code>cd</code>처럼 Tab마다 폴더 한 단계씩 내려가요. 숨김 폴더는 사용자가 점을 입력한 뒤에야 나타나요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteHostile</code></td>
+<td>클론한 저장소의 폴더에는 어떤 이름이든 붙을 수 있어요. 공백, 작은따옴표, 큰따옴표, 명령 치환이 든 이름은 셸이 정확히 그 이름으로 다시 읽는 단어로 완성되고, 그 줄을 실행해도 파일이 만들어지지 않아요. 완성은 데이터이지 코드가 아니에요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteFault</code></td>
+<td>느리거나, 실패하거나, 거짓말하는 애드온도 Tab을 느리게 하거나 시끄럽게 만들지 못해요. Tab은 2초 안에 돌아오고, 입력한 글자 말고는 아무것도 보이지 않고, 후보 안의 이스케이프 시퀀스는 터미널에 닿지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteLive</code></td>
+<td>완성기가 Tab마다 코어에 물어보기 때문에, 애드온을 끄면 이미 열려 있는 셸에서도 바로 느껴져요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteResource</code></td>
+<td>init을 두 번 source하는 rc도 함수마다 완성을 정확히 하나만 남겨요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteNoSpace</code></td>
+<td><code>no_space</code>를 설정한 애드온의 후보가 슬래시로 끝나면, zsh와 fish에서 커서가 그 바로 뒤에 머물러요.</td>
+</tr>
+<tr>
+<td><code>TestCompleteEntry</code></td>
+<td>진입 함수는 cobra의 <code>__complete</code>로 코어 자체 명령을 완성해요. 파일을 받는 명령은 셸의 파일 완성으로 넘어가고, <code>--work-root</code>는 폴더만 제안해요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>fault 테스트에는 일부러 못되게 구는 애드온이 필요해요. <code>faultAddon</code>은 작은 POSIX sh 스크립트 <code>my-workspace-&lt;name&gt;</code>을 홈의 애드온 폴더에 써요. 이 스크립트는 <code>__manifest</code>에 complete 기능으로 답하고, 완성하라는 요청을 받으면 <code>called-&lt;name&gt;</code>을 만들어서, 테스트가 셸이 아예 물어보기는 했는지 알 수 있게 해요. 그런 다음 테스트가 건넨 본문을 실행해요. 느린 것, 실패하는 것, 거짓말하는 것이에요.</p>
+<p><code>testdata/golden/complete-{bash,zsh,fish}.golden</code>은 init이 쓰는 완성 텍스트를 init 골든 옆에서 고정해요. 각 파일에는 공용 완성기가 한 번, 그다음에 평범한 함수의 스텁, 이름이 일부러 적대적인 함수의 스텁, 진입 함수의 스텁이 들어 있어요. <code>TestRenderGolden</code>은 새로 렌더링한 결과를 이 파일과 비교하고, <code>TestRenderSyntax</code>는 각 파일을 셸의 문법 검사 모드로 돌려요. 완성 템플릿을 일부러 바꿨다면 저장소 루트에서 파일을 갱신하고 diff를 검토하세요.</p>
+<pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
+<h3 id="add-on-conformance"><a class="anchor" href="#add-on-conformance">애드온 적합성 검사</a></h3>
+<p>저장소에 있는 모든 애드온은 도움말과 완성에 같은 규칙을 따라야 해서, 테스트 하나가 전부를 증명해요. <code>conformance_help_test.go</code>의 <code>TestAddonConformanceHelp</code>가 <code>confAddons</code> 표를 돌면서, 애드온 바이너리를 <code>/opt/mw/addons</code>에서 직접 실행해요. 프로토콜 환경이 있고, 터미널은 없고, stdin은 비어 있어요. 명령 id마다 id 앞에 <code>x</code>를 붙인 사용자 이름을 정해 주기 때문에, 사용자 이름 대신 기본 명령 이름을 말하는 메시지는 실패로 드러나요.</p>
+<p><code>confAddons</code>의 행은 <code>Name</code>, <code>Commands</code>, <code>ConfigBody</code> 세 필드로 되어 있어요. <code>Commands</code>는 명령 id를 그 하위 명령에 대응시키고, 빈 문자열은 명령 자체를 뜻해요. 그래서 <code>"repo": {"", "add"}</code>는 <code>repo</code>와 <code>repo add</code>를 검사해요. <code>ConfigBody</code>는 실행 전에 써 두는, 그 애드온의 올바른 설정 파일이에요. 지금은 <code>example</code>과 <code>repo</code>가 있어요. Phase 4에서 6까지의 rbt, kube, env 애드온이 각각 행을 하나씩 더하면 되고, 다른 테스트 코드는 필요 없어요.</p>
+<p>모든 행에 대해 테스트가 증명하는 것은 아래와 같아요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>검사</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Manifest</td>
+<td><code>__manifest</code>가 JSON이고 <code>help</code>와 <code>complete</code> 기능을 선언해요.</td>
+</tr>
+<tr>
+<td>Help</td>
+<td>모든 명령과 하위 명령이 <code>-h</code>, <code>--help</code>, <code>help</code>에 종료 코드 0으로 답해요. stdout에 <code>usage:</code> 줄과 사용자가 정한 이름이 있고, stderr는 비어 있어요.</td>
+</tr>
+<tr>
+<td>Usage error</td>
+<td>잘못된 플래그는 정확히 stderr 세 줄과 종료 코드 2를 내고 stdout은 비어 있어요. 둘째 줄은 <code>usage: </code>와 사용자 이름으로 시작하고, 셋째 줄은 <code>run '&lt;name&gt; -h' for help</code>예요.</td>
+</tr>
+<tr>
+<td>Completion</td>
+<td><code>__complete</code>가 JSON 객체 정확히 하나로 답하고, 후보에 모든 하위 명령이 들어 있어요.</td>
+</tr>
+<tr>
+<td>Validation</td>
+<td>매니페스트가 <code>validate</code>를 선언하면 파일도 선언하고, <code>__validate</code>가 올바른 파일을 받아들여요.</td>
 </tr>
 </tbody>
 </table>
@@ -550,11 +739,55 @@ cmp before.txt after.txt</code></pre>
 </table>
 </div>
 <p>단위 테스트도 코드 옆에 있어요. <code>internal/bundle</code>의 테스트는 손상과 악의적인 입력을, <code>internal/rchook</code>의 테스트는 rc 파일의 모든 모양을, <code>internal/doctor</code>의 테스트는 점검과 수리를 시험해요. <code>make test</code>가 내 컴퓨터에서 이것들을 돌려요.</p>
+<h3 id="working-trees"><a class="anchor" href="#working-trees">작업 트리</a></h3>
+<p><a href="glossary.html#working-tree">작업 트리</a>는 체크아웃의 폴더 전체예요. <code>export --with-trees</code>가 이것을 번들에 담기 때문에, 어디에도 푸시한 적 없는 저장소도 옮겨도 살아남아요. 스크립트 두 개는 터미널 없이 이것을 다루고, pty 테스트 두 개는 터미널이 있어야 하는 질문을 다뤄요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>스크립트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>export_trees</code></td>
+<td>코어, repo 애드온, 실제 git을 거치는 export예요. 커밋된 파일, 추적하지 않는 파일, 무시된 파일이 있는 체크아웃이 <code>.git</code>까지 바이트 단위로 번들에 들어가요. <code>inspect</code>는 트리를 나열하고, <code>inspect --extract</code>는 그 tar를 돌려주고, 트리 안에서 비밀처럼 보이는 파일은 종류와 위치로 알려 줘요.</td>
+</tr>
+<tr>
+<td><code>import_trees</code></td>
+<td>다른 홈에서, 다른 <code>HOME</code>과 XDG 폴더로, 터미널 없이 import하면 폴더가 같은 해시로 복원되고, 프로필이 등록되고, 아무것도 클론하지 않아요. 체크아웃에는 실행 파일, 상대 심볼릭 링크, 끊어진 심볼릭 링크가 들어 있어요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>테스트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestExportTreesChecklist</code></td>
+<td>인자 없는 <code>--with-trees</code>는 담을 저장소를 물어요. 모두 체크되어 있고, 저장소마다 크기와 실시간 합계가 나와요. 하나를 체크 해제하면 번들에서 빠지고, <code>inspect</code>가 그것을 보여 줘요. Esc는 종료 코드 1과 <code>cancelled; nothing written</code>으로 끝나요. 담는 중의 Ctrl-C(512 MiB 희소 파일 하나가 시간을 끌어 줘요)는 종료 코드 130과 <code>interrupted; nothing written</code>으로 끝나요. 어느 쪽도 번들이나 임시 파일을 남기지 않고 트리는 그대로예요.</td>
+</tr>
+<tr>
+<td><code>TestImportTreesAsk</code></td>
+<td>복원할 트리의 폴더가 이미 있으면 import는 저장소마다 한 번씩 물어요. <code>n</code>은 트리를 그 옆에 <code>solo.imported</code>로 복원하고, <code>o</code>는 옛 폴더를 import의 백업 세션으로 옮기고 그 자리에 트리를 놓고, 빈 답은 모든 것을 그대로 둬요. 경우마다 폴더를 바이트 단위로 비교해요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>단위 테스트 둘은 수백 메가바이트를 쓰기 때문에 <code>-short</code>이면 스스로 건너뛰어요. <code>internal/portable</code>의 <code>TestLargeTree</code>는 번들 상한 512 MiB보다 큰 700 MiB 희소 파일을 담고, 힙이 그 크기보다 훨씬 작게 유지되는지 확인해요. <code>internal/bundle</code>의 <code>TestBundleDecompressionBomb</code>는 번들 뒤에 전체 상한을 넘게 부풀어 오르는 gzip 스트림을 붙여서 메모리와 시간을 제한한 채 거절하는지 확인해요. <code>go test -short ./...</code>는 이 둘을 빼고 <code>make test</code>는 돌려요.</p>
 <h3 id="shell-name-lists-and-the-drift-gate"><a class="anchor" href="#shell-name-lists-and-the-drift-gate">셸 이름 목록과 드리프트 게이트</a></h3>
 <p><code>internal/dialect/shellnames</code>의 내장 명령과 예약어 목록은 실제 셸에서 뽑아 와요. <code>make gen-shell-names</code>는 모든 레인을 빌드하고 그 안에서 <code>MW_DUMP_NAMES=1</code>로 <code>TestDumpShellNames</code>를 돌려요. 출력은 <code>tools/shellnames-gen</code>으로 넘어가는데, 이 도구는 목록 18개를 모두 받지 못하면 아무것도 쓰지 않아요. 필요할 때 일부러 돌리고 결과를 커밋하세요.</p>
 <p><code>TestShellNamesDrift</code>는 읽기만 하는 검사예요. 레인의 셸이 커밋된 목록과 더 이상 맞지 않으면 그 레인을 실패시켜요.</p>
 <h3 id="latency"><a class="anchor" href="#latency">지연 시간</a></h3>
 <p><code>latency_test.go</code>는 셸마다 <code>init</code>을 20번 실행하고 중앙값을 로그에 남겨요. 중앙값이 20 ms를 넘으면 로그에 표시하지만 실행을 실패시키지는 않아요. 시작 시간 예산은 나중에 다룰 작업이에요.</p>
+<p><code>TestCompleteLatency</code>는 큰 레지스트리에서 Tab이 걸리는 시간을 재요. 셸 스텁이 부르는 <code>__complete-fn repo jump</code> 호출을, repo 애드온을 켜고 프로필 200개와 데운 매니페스트 캐시를 둔 채 15번 돌린 중앙값이에요. 레인마다 중앙값과 가장 느린 실행을 로그에 남기고, 중앙값이 완성 기한인 500 ms를 넘을 때만 실패해요. 그 기한을 넘으면 애드온 호출이 끊기고 셸은 아무것도 받지 못하므로, Tab이 소리 없이 동작을 멈추게 돼요.</p>
 </main>
 <footer class="site-footer">
 <p>Linux 셸 도우미 my-workspace의 문서예요. 모든 페이지는 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>

@@ -189,10 +189,11 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 Pick the layer first, because it decides both where the file goes and which command runs it.
 
-1. Decide the layer. Pure logic goes in a unit test next to the code. Command and output behavior goes in a txtar script. Anything that needs a real shell, `cd` or `export` in a live session goes in `test/shelltest`.
-2. For a shell test, start with `RequireContainer(t)` (or `NewHome`, which calls it). Use `ForEachShellMode` unless the behavior is shell specific.
+1. Decide the layer. Pure logic goes in a unit test next to the code. Command and output behavior goes in a txtar script. Anything that needs a real shell, `cd` or `export` in a live session goes in `test/shelltest`. The scripts of Phase 03.2 (`help_core`, `help_repo`, `names_run`, `addons_enable`, `config_edit`, `export_trees` and `import_trees`) are good models, and scripts run with `LANG=C.UTF-8` unless they set a locale.
+2. For a shell test, start with `RequireContainer(t)` (or `NewHome`, which calls it). Use `ForEachShellMode` unless the behavior is shell specific. A test that needs the Tab key uses `RunTab` or `TabList` ([Tab completion](#tab-completion)). Files that use Linux-only terminal calls end in `_linux_test.go`, which Go builds only on Linux, so a macOS host does not compile them.
 3. Keep tests hermetic: only paths under the test home, no network, and never your real rc files or repositories.
 4. Run it where it belongs: `make test` for unit tests, and `make test-docker LANES=latest SHELLTEST_RUN=TestName` for a shell test. Run the full `make test-docker` before you commit.
+5. A new add-on joins the shared help and completion checks by adding one row to `confAddons` ([Add-on conformance](#add-on-conformance)).
 
 The helpers these steps use are described in the Details sections below.
 
@@ -210,6 +211,8 @@ Containers are locked down: `--rm --network none --read-only --cap-drop ALL --se
 
 - **Modes:** `Interactive` is a long-lived interactive shell, and `Login` (`-l -i`) also reads the login startup files. `NonInteractive` runs a fresh `<shell> -c` per step that reads the rc through `BASH_ENV`, `.zshenv` or `config.fish`. `ForEachShellMode` runs a test as the subtest `<lane>/<shell>/<mode>` for every combination.
 - **Driving it:** `Run` sends a command line and returns its status and working directory. `RunEnv` also reads named variables afterwards. `RunKeys` is for commands that read the terminal: each `Key{WaitFor, Send}` waits for text in the transcript, then sends keys.
+- **Tab:** `RunTab` and `TabList` press Tab in a live shell. [Tab completion](#tab-completion) explains them.
+- **Fake add-ons:** `manifestPrelude` in `run_test.go` writes the first lines of a fake add-on script. They answer the `__manifest` handshake that `run` makes for the user's command names and exit, so the rest of the script runs only as the call the test is waiting for.
 - **Existing rc:** `StartOpts.KeepRC` starts the shell from the rc file the home already holds, and the harness writes no rc file of its own. Use it to start a shell from the file that an import or `doctor --fix` just wrote.
 - **Hostile rc:** `StartOpts.RCPrelude` and `RCPostlude` wrap the init line. `TestHostileRC` uses them to add same-named user commands and the `errexit`, `nounset` and `ksharrays` options, proving init still works in an unfriendly setup.
 - **Isolation:** `RequireContainer` refuses to run as root or with a `HOME` outside `/home/tester` or `/tmp`. `TestHarnessIsolation` proves from inside each lane that the box is sealed: non-root, read-only root, tmpfs home, loopback only, no host mounts.
@@ -232,6 +235,29 @@ Three scripts cover the repo add-on's behavior from Phase 03.1:
 | `repo_noremote` | A checkout with no remote is registered with only a note on stderr, and it is jumped to like any other. |
 | `repo_doctor` | Doctor notices drift offline and with `doctor --online`. Every finding is a warning with a fix, and drift alone exits 1. The lanes have no network, so an unreachable remote fails fast. |
 | `repo_clone_collide` | Several branches of one version clone side by side into a fallback folder. When both folders exist, the clone stops before any network call. A second copy of one remote and ref asks for its own alias. |
+
+Scripts run under `LANG=C.UTF-8` unless the environment or the script sets `LANG`, `LC_ALL` or `LC_CTYPE`. The reason is `ui.symbols: auto`, which follows the locale: the lane containers set none, a POSIX locale means ASCII marks, and the scripts assert the unicode ones. To test the ASCII marks, set `LC_ALL` in the script, for example with `env LC_ALL=C`.
+
+Phase 03.2 added these scripts. Each has one question to answer:
+
+| Script | What it proves |
+| --- | --- |
+| `help_core` | `help` and `-h` list the core's commands and every enabled add-on's functions under the user's own names, and the usage text names the entry the user typed. |
+| `help_repo` | The repo add-on's `add`, `clone` and `edit` answer `-h`, `--help` and `help`, and a usage mistake gives three stderr lines and exit 2, all in the user's names. |
+| `names_run` | `run` hands the add-on the user's command names, so a renamed user reads `go2` and `rp` and never `rj` and `repo`. A value in the user's own environment never reaches the add-on. |
+| `names_everywhere` | With the repo commands renamed, no place where a user reads a command to type names a default: doctor fixes, add-on help and usage errors, the picker title, `help` and the `addons` listing. |
+| `addons_enable` | `addons enable` shows what an add-on adds and writes `enabled: true` into the starter `config.yaml` without touching a comment or a blank line. The next init defines the functions. |
+| `config_edit` | Without a terminal, `config edit` refuses with exit 1, names the file to edit by hand and writes nothing. |
+| `export_trees`, `import_trees` | `--with-trees` carries a checkout byte for byte. See [Working trees](#working-trees). |
+| `doctor_ui` | The doctor marks follow `ui.symbols` and the locale, and a bad `ui:` value is a doctor warning, never the broken-config error. |
+| `ui_columns` | `addons.repo.settings.columns` chooses and orders the columns of `repo ls` and of the picker's plain list. A hidden column still takes part in the search, and an unknown name falls back to the defaults with one warning. |
+
+Two more things need a terminal. They are Go tests in `*_tty_linux_test.go` files that drive a pty:
+
+| Test | What it proves |
+| --- | --- |
+| `TestConfigEditTTY` | `config edit` opens the file in `$EDITOR` and checks it afterwards. An unchanged file prints `no changes` and leaves no backup. After a broken edit the user may restore the backup or edit again, and for an add-on file the message names the line of the mistake. With two files to choose from, `config edit repo` asks which. |
+| `TestAddonsEnableForm` | `addons enable repo` shows what the add-on adds and asks y/N, then opens a form prefilled with the default names. Enter keeps them, a typed name is written as an override, a name that cannot work reopens the form with the reason, a name that would only hide a command on `PATH` is put to the user as a y/N, and Esc enables nothing. |
 
 ## Details: special tests
 
@@ -261,6 +287,56 @@ The picker and the forms read keys that a user may type before they appear, and 
 | `TestRepoClonePicker` | `repo clone` without a ref opens the core's picker over the remote's branches and tags with the default branch first. Enter takes it, typing narrows it, and Esc exits with 130 and clones nothing. |
 | `TestRepoCloneDuplicateAlias` | A second clone of a remote and ref that is already registered asks for an alias before cloning, prefilled with the first free numbered name. Esc exits with 130 and clones nothing. |
 | `TestRepoJumpLine` | Every jump prints where it went. A missing sub-folder falls back to the deepest folder that exists, with a warning. `quiet_jump: true` drops the line and keeps the warning. |
+
+### Tab completion
+
+Completion is tested in a live shell, because the line editor of each shell decides what Tab does. The tests are in `complete_test.go` and run in every lane, so bash 4.4 and fish 3.1 are covered as well as the newest shells.
+
+Two helpers in `test/shelltest/harness.go` press Tab for the test. They work on `Interactive` and `Login` sessions only.
+
+| Helper | What it does |
+| --- | --- |
+| `RunTab(typed, waitFor)` | Types `typed` and one Tab, waits until `waitFor` shows in the transcript, then presses Enter and returns the result like `Run`. A completion arrives as the rest of the word, so `rj no` plus Tab reads `rj notes ` and `waitFor` is `notes`. `waitFor` must not occur in `typed`, because the pty echo would satisfy it. An empty `waitFor` waits for nothing: the Enter queues behind the Tab, so the marker comes only after the completer has returned, which is how a test bounds a slow completer. |
+| `TabList(typed, waitFor)` | Types `typed` and two Tabs, which makes the line editor list the candidates of an ambiguous word, waits for `waitFor` and returns the listing. Readline lists on a Tab that follows a Tab that changed nothing. When the first Tab inserted a common prefix (`rj p` becomes `rj p7`), one more Tab is sent if the listing has not shown after a second. Then Ctrl-U drops the line. It is not Ctrl-C, because a SIGINT that reaches bash a moment after the listing sometimes left its line editor half reset. |
+
+**zsh and compinit.** zsh has no completion until `compinit` has run, and users run it in different places. So the zsh tests run `autoload -Uz compinit && compinit -u -D` before the init line: `-u` skips the insecure-directories question and `-D` the dump file. `TestCompleteZshCompinitOrder` tries both orders. With `compinit` after the init line, `compdef` does not exist while init runs, so the registration waits for a one-shot precmd hook, and the first prompt must still complete. `TestCompleteNoCompinit` starts zsh with no `compinit` at all and expects a clean shell: no error output, the jump function works and completion is simply absent. A test that needs a zsh without `compdef` at init time starts it through `zshBare`, which sets `no_global_rcs`, because the system zshrc of the `fish31` lane (Ubuntu 20.04) runs `compinit` for every user.
+
+| Test | What it proves |
+| --- | --- |
+| `TestCompleteBash`, `TestCompleteZsh`, `TestCompleteFish` | `rj no` plus Tab completes the alias to `notes` and Enter jumps there. In bash, `rj p` plus two Tabs lists both aliases. |
+| `TestCompleteDescriptions` | zsh and fish list each alias with its project, version and shortened path next to it. bash shows bare candidates. |
+| `TestCompleteRepo` | Tab on the repo command knows its sub-commands, their flags with the help lines, the profile targets of `edit` and `rm`, the fixed values of `--ref-type` and the folders of the DIR values. `rm` is never run. |
+| `TestCompleteSubfolder` | `rj p72/` plus Tab goes one folder level per Tab, like `cd`. Hidden folders appear only once the user types a dot. |
+| `TestCompleteHostile` | The folders of a cloned repository can be named anything. A name with a space, a quote, a double quote or a command substitution completes to a word the shell reads back as exactly that name, and running the line creates no file. Completion is data, never code. |
+| `TestCompleteFault` | A slow, failing or lying add-on never makes Tab slow or noisy. Tab comes back well inside two seconds, nothing but the typed text shows, and an escape sequence in a candidate never reaches the terminal. |
+| `TestCompleteLive` | Turning an add-on off is felt in a shell that is already open, because the completer asks the core on every Tab. |
+| `TestCompleteResource` | An rc that sources init twice leaves exactly one completion per function. |
+| `TestCompleteNoSpace` | A candidate that ends in a slash, from an add-on with `no_space` set, leaves the cursor right behind it in zsh and fish. |
+| `TestCompleteEntry` | The entry function completes the core's own commands through cobra's `__complete`. A command that takes a file falls back to the shell's file completion, and `--work-root` offers folders only. |
+
+The fault tests need an add-on that misbehaves on purpose. `faultAddon` writes a small POSIX sh script `my-workspace-<name>` into the home's add-on folder. It answers `__manifest` with the complete feature and touches `called-<name>` when it is asked to complete, so a test can tell whether the shell asked at all. Then it runs the body the test hands it: a slow one, a failing one or a lying one.
+
+`testdata/golden/complete-{bash,zsh,fish}.golden` pin the completion text that init writes, next to the init goldens. Each holds the shared completer once, then the stub of an ordinary function, the stub of a function whose names are hostile on purpose, and the stub of the entry function. `TestRenderGolden` compares a fresh render with them and `TestRenderSyntax` runs each through its shell's syntax-only mode. When you change a completion template on purpose, update the files from the repository root and review the diff:
+
+```
+go test ./test/shelltest -run '^TestRenderGolden$' -update
+```
+
+### Add-on conformance
+
+Every add-on in the repository has to follow the same rules for help and completion, so one test proves them for all of them. `TestAddonConformanceHelp` in `conformance_help_test.go` loops over the `confAddons` table. It runs each add-on binary directly from `/opt/mw/addons`, with the protocol environment, no terminal and an empty stdin. Every command id gets a user name made of the id with an `x` in front, so a message that names a default command instead shows up as a failure.
+
+A row of `confAddons` has three fields: `Name`, `Commands` and `ConfigBody`. `Commands` maps a command id to its sub-commands, where the empty string is the command itself, so `"repo": {"", "add"}` checks `repo` and `repo add`. `ConfigBody` is a valid config file for the add-on, written before the run. The rows today are `example` and `repo`. The rbt, kube and env add-ons of Phases 4 to 6 each add a row, and no other test code is needed.
+
+For every row the test proves:
+
+| Check | What it proves |
+| --- | --- |
+| Manifest | `__manifest` is JSON and declares the `help` and `complete` features. |
+| Help | Every command and sub-command answers `-h`, `--help` and `help` with exit 0. Stdout has a `usage:` line and the user's name for it, and stderr stays empty. |
+| Usage error | A bad flag gives exactly three stderr lines and exit 2, with an empty stdout. The second line starts with `usage: ` and the user's name, and the third is `run '<name> -h' for help`. |
+| Completion | `__complete` answers exactly one JSON object whose candidates include every sub-command. |
+| Validation | When the manifest declares `validate`, it also declares files, and `__validate` accepts the valid file. |
 
 ### Moving a workspace and checking it
 
@@ -315,6 +391,22 @@ The scripts run the real binaries, but a few things need a terminal. Those are G
 
 Unit tests sit next to the code too. Those of `internal/bundle` cover damage and hostile input. Those of `internal/rchook` cover every rc file shape. Those of `internal/doctor` cover the checks and the fixes. `make test` runs them on your machine.
 
+### Working trees
+
+A [working tree](../site/en/glossary.html#working-tree) is the whole folder of a checkout. `export --with-trees` packs it into the bundle, so a repository that was never pushed anywhere survives a move. Two scripts cover this without a terminal and two pty tests cover the questions that need one.
+
+| Script | What it proves |
+| --- | --- |
+| `export_trees` | Export through the core, the repo add-on and a real git. A checkout with a committed, an untracked and an ignored file goes into the bundle byte for byte, `.git` included. `inspect` lists the tree, `inspect --extract` hands its tar back, and files in a tree that look like secrets are reported by kind and place. |
+| `import_trees` | Import on another home, with other `HOME` and XDG folders and no terminal, restores the folder with the same hash, registers the profile and clones nothing. The checkout holds an executable, a relative symlink and a dangling one. |
+
+| Test | What it proves |
+| --- | --- |
+| `TestExportTreesChecklist` | A bare `--with-trees` asks which repos to pack: all ticked, each with its size and a live total. Unticking one leaves it out of the bundle, and `inspect` shows that. Esc exits with 1 and `cancelled; nothing written`. Ctrl-C while packing, which one 512 MiB sparse file keeps busy, exits with 130 and `interrupted; nothing written`. Neither leaves a bundle or a spool, and the tree is untouched. |
+| `TestImportTreesAsk` | When the folder of a restored tree already exists, import asks once per repo. `n` restores the tree next to it as `solo.imported`, `o` moves the old folder into the import's backup session and puts the tree in its place, and an empty answer leaves everything as it was. Each case compares the folders byte for byte. |
+
+Two unit tests spool hundreds of megabytes, so they skip themselves with `-short`. `TestLargeTree` in `internal/portable` packs a 700 MiB sparse file, bigger than the 512 MiB bundle cap, and checks that the heap stays far below its size. `TestBundleDecompressionBomb` in `internal/bundle` feeds a bundle followed by a gzip stream that inflates past the total cap and expects a refusal with bounded memory and time. `go test -short ./...` leaves them out and `make test` runs them.
+
 ### Shell-name lists and the drift gate
 
 The builtin and reserved-word lists in `internal/dialect/shellnames` come from the real shells. `make gen-shell-names` builds every lane and runs `TestDumpShellNames` there with `MW_DUMP_NAMES=1`. It pipes the output into `tools/shellnames-gen`, which refuses to write anything unless it saw all 18 lists. Run it on purpose and commit the result. `TestShellNamesDrift` is the read-only check that fails a lane whose shells no longer match the committed lists.
@@ -322,3 +414,5 @@ The builtin and reserved-word lists in `internal/dialect/shellnames` come from t
 ### Latency
 
 `latency_test.go` runs `init` 20 times per shell and logs the median. A median above 20 ms is flagged in the log but never fails the run, because the startup time budget is planned for later.
+
+`TestCompleteLatency` times Tab on a large registry. It is the median of 15 runs of the `__complete-fn repo jump` call that a shell stub makes, with the repo add-on enabled, 200 profiles and a warm manifest cache. It logs the median and the slowest run for each lane and fails only when the median is above 500 ms, the completion deadline. Past that deadline the add-on call is cut off and the shell is given nothing, so Tab would silently stop working.

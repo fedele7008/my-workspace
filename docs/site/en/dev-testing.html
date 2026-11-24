@@ -334,10 +334,11 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <h2 id="how-to-add-a-test"><a class="anchor" href="#how-to-add-a-test">How to add a test</a></h2>
 <p>Pick the layer first, because it decides both where the file goes and which command runs it.</p>
 <ol>
-<li>Decide the layer. Pure logic goes in a unit test next to the code. Command and output behavior goes in a txtar script. Anything that needs a real shell, <code>cd</code> or <code>export</code> in a live session goes in <code>test/shelltest</code>.</li>
-<li>For a shell test, start with <code>RequireContainer(t)</code> (or <code>NewHome</code>, which calls it). Use <code>ForEachShellMode</code> unless the behavior is shell specific.</li>
+<li>Decide the layer. Pure logic goes in a unit test next to the code. Command and output behavior goes in a txtar script. Anything that needs a real shell, <code>cd</code> or <code>export</code> in a live session goes in <code>test/shelltest</code>. The scripts of Phase 03.2 (<code>help_core</code>, <code>help_repo</code>, <code>names_run</code>, <code>addons_enable</code>, <code>config_edit</code>, <code>export_trees</code> and <code>import_trees</code>) are good models, and scripts run with <code>LANG=C.UTF-8</code> unless they set a locale.</li>
+<li>For a shell test, start with <code>RequireContainer(t)</code> (or <code>NewHome</code>, which calls it). Use <code>ForEachShellMode</code> unless the behavior is shell specific. A test that needs the Tab key uses <code>RunTab</code> or <code>TabList</code> (<a href="#tab-completion">Tab completion</a>). Files that use Linux-only terminal calls end in <code>_linux_test.go</code>, which Go builds only on Linux, so a macOS host does not compile them.</li>
 <li>Keep tests hermetic: only paths under the test home, no network, and never your real rc files or repositories.</li>
 <li>Run it where it belongs: <code>make test</code> for unit tests, and <code>make test-docker LANES=latest SHELLTEST_RUN=TestName</code> for a shell test. Run the full <code>make test-docker</code> before you commit.</li>
+<li>A new add-on joins the shared help and completion checks by adding one row to <code>confAddons</code> (<a href="#add-on-conformance">Add-on conformance</a>).</li>
 </ol>
 <p>The helpers these steps use are described in the Details sections below.</p>
 <h2 id="details-test-helpers"><a class="anchor" href="#details-test-helpers">Details: test helpers</a></h2>
@@ -349,6 +350,8 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <ul>
 <li><strong>Modes:</strong> <code>Interactive</code> is a long-lived interactive shell, and <code>Login</code> (<code>-l -i</code>) also reads the login startup files. <code>NonInteractive</code> runs a fresh <code>&lt;shell&gt; -c</code> per step that reads the rc through <code>BASH_ENV</code>, <code>.zshenv</code> or <code>config.fish</code>. <code>ForEachShellMode</code> runs a test as the subtest <code>&lt;lane&gt;/&lt;shell&gt;/&lt;mode&gt;</code> for every combination.</li>
 <li><strong>Driving it:</strong> <code>Run</code> sends a command line and returns its status and working directory. <code>RunEnv</code> also reads named variables afterwards. <code>RunKeys</code> is for commands that read the terminal: each <code>Key{WaitFor, Send}</code> waits for text in the transcript, then sends keys.</li>
+<li><strong>Tab:</strong> <code>RunTab</code> and <code>TabList</code> press Tab in a live shell. <a href="#tab-completion">Tab completion</a> explains them.</li>
+<li><strong>Fake add-ons:</strong> <code>manifestPrelude</code> in <code>run_test.go</code> writes the first lines of a fake add-on script. They answer the <code>__manifest</code> handshake that <code>run</code> makes for the user's command names and exit, so the rest of the script runs only as the call the test is waiting for.</li>
 <li><strong>Existing rc:</strong> <code>StartOpts.KeepRC</code> starts the shell from the rc file the home already holds, and the harness writes no rc file of its own. Use it to start a shell from the file that an import or <code>doctor --fix</code> just wrote.</li>
 <li><strong>Hostile rc:</strong> <code>StartOpts.RCPrelude</code> and <code>RCPostlude</code> wrap the init line. <code>TestHostileRC</code> uses them to add same-named user commands and the <code>errexit</code>, <code>nounset</code> and <code>ksharrays</code> options, proving init still works in an unfriendly setup.</li>
 <li><strong>Isolation:</strong> <code>RequireContainer</code> refuses to run as root or with a <code>HOME</code> outside <code>/home/tester</code> or <code>/tmp</code>. <code>TestHarnessIsolation</code> proves from inside each lane that the box is sealed: non-root, read-only root, tmpfs home, loopback only, no host mounts.</li>
@@ -380,6 +383,77 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <tr>
 <td><code>repo_clone_collide</code></td>
 <td>Several branches of one version clone side by side into a fallback folder. When both folders exist, the clone stops before any network call. A second copy of one remote and ref asks for its own alias.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Scripts run under <code>LANG=C.UTF-8</code> unless the environment or the script sets <code>LANG</code>, <code>LC_ALL</code> or <code>LC_CTYPE</code>. The reason is <code>ui.symbols: auto</code>, which follows the locale: the lane containers set none, a POSIX locale means ASCII marks, and the scripts assert the unicode ones. To test the ASCII marks, set <code>LC_ALL</code> in the script, for example with <code>env LC_ALL=C</code>.</p>
+<p>Phase 03.2 added these scripts. Each has one question to answer:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>help_core</code></td>
+<td><code>help</code> and <code>-h</code> list the core's commands and every enabled add-on's functions under the user's own names, and the usage text names the entry the user typed.</td>
+</tr>
+<tr>
+<td><code>help_repo</code></td>
+<td>The repo add-on's <code>add</code>, <code>clone</code> and <code>edit</code> answer <code>-h</code>, <code>--help</code> and <code>help</code>, and a usage mistake gives three stderr lines and exit 2, all in the user's names.</td>
+</tr>
+<tr>
+<td><code>names_run</code></td>
+<td><code>run</code> hands the add-on the user's command names, so a renamed user reads <code>go2</code> and <code>rp</code> and never <code>rj</code> and <code>repo</code>. A value in the user's own environment never reaches the add-on.</td>
+</tr>
+<tr>
+<td><code>names_everywhere</code></td>
+<td>With the repo commands renamed, no place where a user reads a command to type names a default: doctor fixes, add-on help and usage errors, the picker title, <code>help</code> and the <code>addons</code> listing.</td>
+</tr>
+<tr>
+<td><code>addons_enable</code></td>
+<td><code>addons enable</code> shows what an add-on adds and writes <code>enabled: true</code> into the starter <code>config.yaml</code> without touching a comment or a blank line. The next init defines the functions.</td>
+</tr>
+<tr>
+<td><code>config_edit</code></td>
+<td>Without a terminal, <code>config edit</code> refuses with exit 1, names the file to edit by hand and writes nothing.</td>
+</tr>
+<tr>
+<td><code>export_trees</code>, <code>import_trees</code></td>
+<td><code>--with-trees</code> carries a checkout byte for byte. See <a href="#working-trees">Working trees</a>.</td>
+</tr>
+<tr>
+<td><code>doctor_ui</code></td>
+<td>The doctor marks follow <code>ui.symbols</code> and the locale, and a bad <code>ui:</code> value is a doctor warning, never the broken-config error.</td>
+</tr>
+<tr>
+<td><code>ui_columns</code></td>
+<td><code>addons.repo.settings.columns</code> chooses and orders the columns of <code>repo ls</code> and of the picker's plain list. A hidden column still takes part in the search, and an unknown name falls back to the defaults with one warning.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Two more things need a terminal. They are Go tests in <code>*_tty_linux_test.go</code> files that drive a pty:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestConfigEditTTY</code></td>
+<td><code>config edit</code> opens the file in <code>$EDITOR</code> and checks it afterwards. An unchanged file prints <code>no changes</code> and leaves no backup. After a broken edit the user may restore the backup or edit again, and for an add-on file the message names the line of the mistake. With two files to choose from, <code>config edit repo</code> asks which.</td>
+</tr>
+<tr>
+<td><code>TestAddonsEnableForm</code></td>
+<td><code>addons enable repo</code> shows what the add-on adds and asks y/N, then opens a form prefilled with the default names. Enter keeps them, a typed name is written as an override, a name that cannot work reopens the form with the reason, a name that would only hide a command on <code>PATH</code> is put to the user as a y/N, and Esc enables nothing.</td>
 </tr>
 </tbody>
 </table>
@@ -432,6 +506,121 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <tr>
 <td><code>TestRepoJumpLine</code></td>
 <td>Every jump prints where it went. A missing sub-folder falls back to the deepest folder that exists, with a warning. <code>quiet_jump: true</code> drops the line and keeps the warning.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3 id="tab-completion"><a class="anchor" href="#tab-completion">Tab completion</a></h3>
+<p>Completion is tested in a live shell, because the line editor of each shell decides what Tab does. The tests are in <code>complete_test.go</code> and run in every lane, so bash 4.4 and fish 3.1 are covered as well as the newest shells.</p>
+<p>Two helpers in <code>test/shelltest/harness.go</code> press Tab for the test. They work on <code>Interactive</code> and <code>Login</code> sessions only.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Helper</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RunTab(typed, waitFor)</code></td>
+<td>Types <code>typed</code> and one Tab, waits until <code>waitFor</code> shows in the transcript, then presses Enter and returns the result like <code>Run</code>. A completion arrives as the rest of the word, so <code>rj no</code> plus Tab reads <code>rj notes </code> and <code>waitFor</code> is <code>notes</code>. <code>waitFor</code> must not occur in <code>typed</code>, because the pty echo would satisfy it. An empty <code>waitFor</code> waits for nothing: the Enter queues behind the Tab, so the marker comes only after the completer has returned, which is how a test bounds a slow completer.</td>
+</tr>
+<tr>
+<td><code>TabList(typed, waitFor)</code></td>
+<td>Types <code>typed</code> and two Tabs, which makes the line editor list the candidates of an ambiguous word, waits for <code>waitFor</code> and returns the listing. Readline lists on a Tab that follows a Tab that changed nothing. When the first Tab inserted a common prefix (<code>rj p</code> becomes <code>rj p7</code>), one more Tab is sent if the listing has not shown after a second. Then Ctrl-U drops the line. It is not Ctrl-C, because a SIGINT that reaches bash a moment after the listing sometimes left its line editor half reset.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>zsh and compinit.</strong> zsh has no completion until <code>compinit</code> has run, and users run it in different places. So the zsh tests run <code>autoload -Uz compinit &amp;&amp; compinit -u -D</code> before the init line: <code>-u</code> skips the insecure-directories question and <code>-D</code> the dump file. <code>TestCompleteZshCompinitOrder</code> tries both orders. With <code>compinit</code> after the init line, <code>compdef</code> does not exist while init runs, so the registration waits for a one-shot precmd hook, and the first prompt must still complete. <code>TestCompleteNoCompinit</code> starts zsh with no <code>compinit</code> at all and expects a clean shell: no error output, the jump function works and completion is simply absent. A test that needs a zsh without <code>compdef</code> at init time starts it through <code>zshBare</code>, which sets <code>no_global_rcs</code>, because the system zshrc of the <code>fish31</code> lane (Ubuntu 20.04) runs <code>compinit</code> for every user.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestCompleteBash</code>, <code>TestCompleteZsh</code>, <code>TestCompleteFish</code></td>
+<td><code>rj no</code> plus Tab completes the alias to <code>notes</code> and Enter jumps there. In bash, <code>rj p</code> plus two Tabs lists both aliases.</td>
+</tr>
+<tr>
+<td><code>TestCompleteDescriptions</code></td>
+<td>zsh and fish list each alias with its project, version and shortened path next to it. bash shows bare candidates.</td>
+</tr>
+<tr>
+<td><code>TestCompleteRepo</code></td>
+<td>Tab on the repo command knows its sub-commands, their flags with the help lines, the profile targets of <code>edit</code> and <code>rm</code>, the fixed values of <code>--ref-type</code> and the folders of the DIR values. <code>rm</code> is never run.</td>
+</tr>
+<tr>
+<td><code>TestCompleteSubfolder</code></td>
+<td><code>rj p72/</code> plus Tab goes one folder level per Tab, like <code>cd</code>. Hidden folders appear only once the user types a dot.</td>
+</tr>
+<tr>
+<td><code>TestCompleteHostile</code></td>
+<td>The folders of a cloned repository can be named anything. A name with a space, a quote, a double quote or a command substitution completes to a word the shell reads back as exactly that name, and running the line creates no file. Completion is data, never code.</td>
+</tr>
+<tr>
+<td><code>TestCompleteFault</code></td>
+<td>A slow, failing or lying add-on never makes Tab slow or noisy. Tab comes back well inside two seconds, nothing but the typed text shows, and an escape sequence in a candidate never reaches the terminal.</td>
+</tr>
+<tr>
+<td><code>TestCompleteLive</code></td>
+<td>Turning an add-on off is felt in a shell that is already open, because the completer asks the core on every Tab.</td>
+</tr>
+<tr>
+<td><code>TestCompleteResource</code></td>
+<td>An rc that sources init twice leaves exactly one completion per function.</td>
+</tr>
+<tr>
+<td><code>TestCompleteNoSpace</code></td>
+<td>A candidate that ends in a slash, from an add-on with <code>no_space</code> set, leaves the cursor right behind it in zsh and fish.</td>
+</tr>
+<tr>
+<td><code>TestCompleteEntry</code></td>
+<td>The entry function completes the core's own commands through cobra's <code>__complete</code>. A command that takes a file falls back to the shell's file completion, and <code>--work-root</code> offers folders only.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The fault tests need an add-on that misbehaves on purpose. <code>faultAddon</code> writes a small POSIX sh script <code>my-workspace-&lt;name&gt;</code> into the home's add-on folder. It answers <code>__manifest</code> with the complete feature and touches <code>called-&lt;name&gt;</code> when it is asked to complete, so a test can tell whether the shell asked at all. Then it runs the body the test hands it: a slow one, a failing one or a lying one.</p>
+<p><code>testdata/golden/complete-{bash,zsh,fish}.golden</code> pin the completion text that init writes, next to the init goldens. Each holds the shared completer once, then the stub of an ordinary function, the stub of a function whose names are hostile on purpose, and the stub of the entry function. <code>TestRenderGolden</code> compares a fresh render with them and <code>TestRenderSyntax</code> runs each through its shell's syntax-only mode. When you change a completion template on purpose, update the files from the repository root and review the diff:</p>
+<pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
+<h3 id="add-on-conformance"><a class="anchor" href="#add-on-conformance">Add-on conformance</a></h3>
+<p>Every add-on in the repository has to follow the same rules for help and completion, so one test proves them for all of them. <code>TestAddonConformanceHelp</code> in <code>conformance_help_test.go</code> loops over the <code>confAddons</code> table. It runs each add-on binary directly from <code>/opt/mw/addons</code>, with the protocol environment, no terminal and an empty stdin. Every command id gets a user name made of the id with an <code>x</code> in front, so a message that names a default command instead shows up as a failure.</p>
+<p>A row of <code>confAddons</code> has three fields: <code>Name</code>, <code>Commands</code> and <code>ConfigBody</code>. <code>Commands</code> maps a command id to its sub-commands, where the empty string is the command itself, so <code>"repo": {"", "add"}</code> checks <code>repo</code> and <code>repo add</code>. <code>ConfigBody</code> is a valid config file for the add-on, written before the run. The rows today are <code>example</code> and <code>repo</code>. The rbt, kube and env add-ons of Phases 4 to 6 each add a row, and no other test code is needed.</p>
+<p>For every row the test proves:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Manifest</td>
+<td><code>__manifest</code> is JSON and declares the <code>help</code> and <code>complete</code> features.</td>
+</tr>
+<tr>
+<td>Help</td>
+<td>Every command and sub-command answers <code>-h</code>, <code>--help</code> and <code>help</code> with exit 0. Stdout has a <code>usage:</code> line and the user's name for it, and stderr stays empty.</td>
+</tr>
+<tr>
+<td>Usage error</td>
+<td>A bad flag gives exactly three stderr lines and exit 2, with an empty stdout. The second line starts with <code>usage: </code> and the user's name, and the third is <code>run '&lt;name&gt; -h' for help</code>.</td>
+</tr>
+<tr>
+<td>Completion</td>
+<td><code>__complete</code> answers exactly one JSON object whose candidates include every sub-command.</td>
+</tr>
+<tr>
+<td>Validation</td>
+<td>When the manifest declares <code>validate</code>, it also declares files, and <code>__validate</code> accepts the valid file.</td>
 </tr>
 </tbody>
 </table>
@@ -548,10 +737,54 @@ cmp before.txt after.txt</code></pre>
 </table>
 </div>
 <p>Unit tests sit next to the code too. Those of <code>internal/bundle</code> cover damage and hostile input. Those of <code>internal/rchook</code> cover every rc file shape. Those of <code>internal/doctor</code> cover the checks and the fixes. <code>make test</code> runs them on your machine.</p>
+<h3 id="working-trees"><a class="anchor" href="#working-trees">Working trees</a></h3>
+<p>A <a href="glossary.html#working-tree">working tree</a> is the whole folder of a checkout. <code>export --with-trees</code> packs it into the bundle, so a repository that was never pushed anywhere survives a move. Two scripts cover this without a terminal and two pty tests cover the questions that need one.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>export_trees</code></td>
+<td>Export through the core, the repo add-on and a real git. A checkout with a committed, an untracked and an ignored file goes into the bundle byte for byte, <code>.git</code> included. <code>inspect</code> lists the tree, <code>inspect --extract</code> hands its tar back, and files in a tree that look like secrets are reported by kind and place.</td>
+</tr>
+<tr>
+<td><code>import_trees</code></td>
+<td>Import on another home, with other <code>HOME</code> and XDG folders and no terminal, restores the folder with the same hash, registers the profile and clones nothing. The checkout holds an executable, a relative symlink and a dangling one.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestExportTreesChecklist</code></td>
+<td>A bare <code>--with-trees</code> asks which repos to pack: all ticked, each with its size and a live total. Unticking one leaves it out of the bundle, and <code>inspect</code> shows that. Esc exits with 1 and <code>cancelled; nothing written</code>. Ctrl-C while packing, which one 512 MiB sparse file keeps busy, exits with 130 and <code>interrupted; nothing written</code>. Neither leaves a bundle or a spool, and the tree is untouched.</td>
+</tr>
+<tr>
+<td><code>TestImportTreesAsk</code></td>
+<td>When the folder of a restored tree already exists, import asks once per repo. <code>n</code> restores the tree next to it as <code>solo.imported</code>, <code>o</code> moves the old folder into the import's backup session and puts the tree in its place, and an empty answer leaves everything as it was. Each case compares the folders byte for byte.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Two unit tests spool hundreds of megabytes, so they skip themselves with <code>-short</code>. <code>TestLargeTree</code> in <code>internal/portable</code> packs a 700 MiB sparse file, bigger than the 512 MiB bundle cap, and checks that the heap stays far below its size. <code>TestBundleDecompressionBomb</code> in <code>internal/bundle</code> feeds a bundle followed by a gzip stream that inflates past the total cap and expects a refusal with bounded memory and time. <code>go test -short ./...</code> leaves them out and <code>make test</code> runs them.</p>
 <h3 id="shell-name-lists-and-the-drift-gate"><a class="anchor" href="#shell-name-lists-and-the-drift-gate">Shell-name lists and the drift gate</a></h3>
 <p>The builtin and reserved-word lists in <code>internal/dialect/shellnames</code> come from the real shells. <code>make gen-shell-names</code> builds every lane and runs <code>TestDumpShellNames</code> there with <code>MW_DUMP_NAMES=1</code>. It pipes the output into <code>tools/shellnames-gen</code>, which refuses to write anything unless it saw all 18 lists. Run it on purpose and commit the result. <code>TestShellNamesDrift</code> is the read-only check that fails a lane whose shells no longer match the committed lists.</p>
 <h3 id="latency"><a class="anchor" href="#latency">Latency</a></h3>
 <p><code>latency_test.go</code> runs <code>init</code> 20 times per shell and logs the median. A median above 20 ms is flagged in the log but never fails the run, because the startup time budget is planned for later.</p>
+<p><code>TestCompleteLatency</code> times Tab on a large registry. It is the median of 15 runs of the <code>__complete-fn repo jump</code> call that a shell stub makes, with the repo add-on enabled, 200 profiles and a warm manifest cache. It logs the median and the slowest run for each lane and fails only when the median is above 500 ms, the completion deadline. Past that deadline the add-on call is cut off and the shell is given nothing, so Tab would silently stop working.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
