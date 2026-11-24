@@ -55,6 +55,27 @@ exec my-workspace run repo jump -- a2
 grep 'cd -- ''.*/home/work/d2''$' df6
 stderr 'unknown column nope'
 
+# D-24: the add-on's own symbols follow ui.symbols through MW_UI. Under a POSIX
+# locale (ui.symbols auto) the jump line uses -> and a missing folder x, and no
+# unicode glyph is printed; under a UTF-8 locale they are the unicode ones.
+cp xdg/config/my-workspace/config.yaml.default xdg/config/my-workspace/config.yaml
+env LC_ALL=C
+env MW_DIRECTIVE_FILE=$WORK/df7
+exec my-workspace run repo jump -- a1
+stderr '^-> a1 \(~/work/d1\)$'
+! stderr '→'
+env MW_DIRECTIVE_FILE=$WORK/df8
+exec my-workspace run repo repo -- ls
+stdout '^x +a3 '
+! stdout '✗'
+env LC_ALL=C.UTF-8
+env MW_DIRECTIVE_FILE=$WORK/df9
+exec my-workspace run repo jump -- a1
+stderr '^→ a1 \(~/work/d1\)$'
+env MW_DIRECTIVE_FILE=$WORK/df10
+exec my-workspace run repo repo -- ls
+stdout '^✗ +a3 '
+
 -- cfg/alias-path.yaml --
 schema: 1
 addons:
@@ -84,7 +105,16 @@ addons:
 -- df4 --
 -- df5 --
 -- df6 --
+-- df7 --
+-- df8 --
+-- df9 --
+-- df10 --
 -- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/config.yaml.default --
 schema: 1
 addons:
   repo:
@@ -105,4 +135,11 @@ profiles:
     project: qqproj
     version: "2.0"
     remote: git@example.com:team/two.git
+    ref: main
+  - alias: a3
+    parent: ~/work
+    dir: d3
+    project: mmproj
+    version: "3.0"
+    remote: git@example.com:team/three.git
     ref: main

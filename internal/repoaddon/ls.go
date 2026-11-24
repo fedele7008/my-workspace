@@ -31,7 +31,7 @@ func lsSpec() addonsdk.CommandSpec {
 }
 
 // runLs is `repo ls`: every profile as aligned plain text on stdout, in the D-12
-// order the picker uses, a ✗ in front of the ones whose directory is missing
+// order the picker uses, the error mark (✗, or x under ASCII symbols) in front of the ones whose directory is missing
 // (D-09). The remote is shown with any password masked.
 func runLs(a *App, args []string) int {
 	if _, code, done := lsSpec().Parse(a.Ctx, "repo", args, a.Stdout, a.Stderr); done {
@@ -60,7 +60,7 @@ func runLs(a *App, args []string) int {
 	for i, p := range ordered {
 		rows[i] = append(CellsFor(p, a.Home, st.Columns), RedactURL(p.Remote))
 		if Missing(p, a.Home) {
-			marks[i] = "✗"
+			marks[i] = a.Ctx.Symbols().Error
 		}
 	}
 	// The picker's columns plus the remote (REPO-07).

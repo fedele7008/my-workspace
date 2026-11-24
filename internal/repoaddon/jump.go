@@ -117,7 +117,7 @@ func (a *App) jumpTo(res Resolution) int {
 		a.errRepo("warning: cannot record recent use: %v\n", err)
 	}
 	if !a.quietJump {
-		a.errf("→ %s (%s)\n", matcher.Sanitize(p.Name()), matcher.Sanitize(CollapseHome(target, a.Home)))
+		a.errf("%s %s (%s)\n", a.Ctx.Symbols().Arrow, matcher.Sanitize(p.Name()), matcher.Sanitize(CollapseHome(target, a.Home)))
 	}
 	return 0
 }
@@ -197,7 +197,7 @@ func (a *App) pickAndJump(res Resolution, rec Recent, cols []Column) int {
 		byID[id] = p
 		it := protocol.PickItem{ID: id, Cells: CellsFor(p, a.Home, cols), Search: Haystack(p)}
 		if Missing(p, a.Home) {
-			it.Dim, it.Mark = true, "✗"
+			it.Dim, it.Mark = true, a.Ctx.Symbols().Error
 		}
 		req.Items[i] = it
 	}

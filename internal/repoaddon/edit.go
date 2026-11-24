@@ -246,7 +246,7 @@ func resolveOne(a *App, verb string, args []string) (Profile, int) {
 		for i, p := range ordered {
 			rows[i] = Cells(p, a.Home)
 			if Missing(p, a.Home) {
-				marks[i] = "✗"
+				marks[i] = a.Ctx.Symbols().Error
 			}
 		}
 		WriteTable(a.Stderr, Header, rows, marks)
