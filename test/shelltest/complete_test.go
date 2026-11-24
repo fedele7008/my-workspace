@@ -420,3 +420,67 @@ func TestCompleteLive(t *testing.T) {
 		t.Errorf("rc = %d, PWD = %q: the line must not have jumped (the add-on is off)\ntranscript:\n%s", r.RC, r.PWD, s.Transcript())
 	}
 }
+
+// listCandidates returns what Tab offers for typed, as one flat string of words.
+// bash and zsh list them on a second Tab (TabList waits for waitFor, which must
+// show up in the listing). fish draws its pager only on a terminal that can move
+// the cursor and the harness's TERM=dumb shows none, so there `complete -C` prints
+// what Tab would offer from the same registered completion.
+func listCandidates(t *testing.T, s *Session, sh Shell, typed, waitFor string) string {
+	t.Helper()
+	var listing string
+	if sh == Fish {
+		from := len(s.Transcript())
+		if r := s.Run("complete -C '" + typed + "'"); r.RC != 0 {
+			t.Fatalf("complete -C rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		listing = s.Transcript()[from:]
+	} else {
+		listing = s.TabList(typed, waitFor)
+	}
+	return strings.Join(strings.Fields(ansiSeq.ReplaceAllString(listing, "")), " ")
+}
+
+// TestCompleteSubfolder (FB-03, D-06): `rj p72/<Tab>` completes one folder level of
+// the repository per Tab like cd: a partial name completes to `p72/src/` with the
+// cursor right behind the slash, the next Tab goes one level down, Enter jumps
+// there, hidden folders appear only once the user types a dot. In bash, zsh and
+// fish.
+func TestCompleteSubfolder(t *testing.T) {
+	RequireContainer(t)
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			seedCompleteHome(h)
+			for _, d := range []string{"src/main", "docs", ".hidden"} {
+				h.WriteFile("work/prod-7.2/"+d+"/.keep", "")
+			}
+			s := startComplete(t, h, sh, StartOpts{})
+
+			r := s.RunTab("rj p72/s", "p72/src/")
+			if want := h.Path("work/prod-7.2/src"); r.RC != 0 || r.PWD != want {
+				t.Fatalf("rj p72/s<Tab>: rc = %d, PWD = %q, want %q\ntranscript:\n%s", r.RC, r.PWD, want, s.Transcript())
+			}
+			r = s.RunTab("rj p72/src/m", "p72/src/main/")
+			if want := h.Path("work/prod-7.2/src/main"); r.RC != 0 || r.PWD != want {
+				t.Fatalf("rj p72/src/m<Tab>: rc = %d, PWD = %q, want %q\ntranscript:\n%s", r.RC, r.PWD, want, s.Transcript())
+			}
+			if r := s.Run("cd"); r.RC != 0 {
+				t.Fatalf("cd rc = %d", r.RC)
+			}
+
+			flat := listCandidates(t, s, sh, "rj p72/", "docs")
+			for _, want := range []string{"docs", "src"} {
+				if !strings.Contains(flat, want) {
+					t.Errorf("`rj p72/<Tab><Tab>` lacks %q:\n%s", want, flat)
+				}
+			}
+			if strings.Contains(flat, ".hidden") {
+				t.Errorf("`rj p72/<Tab><Tab>` offered a hidden folder before a dot was typed:\n%s", flat)
+			}
+			if flat := listCandidates(t, s, sh, "rj p72/.", ".hidden"); !strings.Contains(flat, ".hidden") {
+				t.Errorf("`rj p72/.<Tab>` lacks .hidden:\n%s", flat)
+			}
+		})
+	}
+}
