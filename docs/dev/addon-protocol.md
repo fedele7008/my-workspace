@@ -42,13 +42,41 @@ The [manifest](../site/en/glossary.html#manifest) is the JSON an add-on prints t
 - The protocol must be a supported integer, and the name must equal the config key.
 - Commands must be non-empty, with valid, unique ids and default names.
 - Each `provides` entry must start with the add-on's own name.
+- Each `files` entry needs a valid, unique id and a safe path, with at most 16 entries (see [Editable files and validation](#editable-files-and-validation)). `features` is kept as given.
 - Unknown fields are ignored.
 
 The optional `lifecycle` field lists the [lifecycle verbs](../site/en/glossary.html#lifecycle-verbs) the add-on answers: `export`, `import` and `doctor`. `HasLifecycle` is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.
 
+The optional `features` field lists what the add-on implements: `help`, `complete` and `validate` (see [Completion and help](#completion-and-help)). The core ignores values it does not know, so `features` is kept as given and read where it is needed, for example by `doctor` and by the completion path.
+
 Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and `cache`. A cache hit is parsed again under the running core's rules.
 
-The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field.
+The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is `manifestCacheGen` in `internal/addon/manifest.go` and is 3 now: 1 was the shape without `lifecycle`, 2 added it, and 3 added `features` and `files`. A manifest cached before `features` and `files` existed misses once, and an add-on that now declares them is read again.
+
+### Completion and help
+
+Help and Tab completion are part of the contract. The user types a name of their own choosing and expects `-h` and Tab to work after it. [Add-on authoring](../site/en/authoring.html) is the author's side of this section.
+
+Every function gets a small completer stub. `internal/dialect` renders it from the shell's own template (`RenderComplete` for an add-on function, `RenderEntryComplete` for the entry function), and `initgen` writes it after the function. A stub only hands the line to the shared `__mw_complete` function with a hidden command:
+
+- An add-on function calls `__complete-fn <addon> <cmd-id> -- words...`. The add-on name and command id are baked into the stub, and the core resolves everything again on every Tab, so a disabled add-on stops completing even in a shell that is already open.
+- The entry function calls cobra's own hidden `__complete`, which completes the core's sub-commands, flags and local values. `registerCompletions` in `internal/cli` attaches the value completers, and cobra's own `completion` command is turned off. Only this stub falls back to the shell's file completion, and only where cobra allows files.
+
+`__complete-fn` (`internal/cli/complete.go`) never fails and never writes to stderr. It prints one line per candidate, `value` or `value<TAB>description`, and a last line `:N` that carries cobra's directive bits (1 error, 2 no space, 4 no file completion). On any failure it prints only `:1`, and the shell offers nothing. It works in this order:
+
+1. It parses the words the shell typed without evaluating anything. `dequote` follows each shell's quoting rules and never expands a variable, a command substitution, a glob or a tilde.
+2. It loads `config.yaml` silently, and falls back to the shell's last good snapshot when the file does not parse. The add-on must be enabled and found.
+3. It reads the manifest through the cache and requires the `complete` feature.
+4. It sets `MW_COMMAND_ID` and `MW_COMMAND_NAMES` on top of the handshake environment, and calls the add-on.
+5. It keeps only the candidates that start with the word under the cursor. The add-on may send more, but the core filters again.
+
+The call itself is `<exe> __complete <cmd-id> -- words...`. The words are the arguments after the function name, up to and including the word under the cursor (an empty string for a new word), already dequoted. Stdin is `/dev/null`. The add-on answers one JSON value, `{"candidates":[{"value":"..","description":".."}],"no_space":false}`, where `no_space` asks the shell not to add a space after a sole match, as for a folder that continues. `addon.RunComplete` runs it under the hardened runner with the smaller of 500 ms (`addon.CompleteTimeout`) and `core.addon_timeout`, so a Tab comes back with candidates or with nothing.
+
+An answer is data, never shell text, and it ends up in the user's command line, so the core cleans it before it relays anything. It keeps at most 1000 candidates. It drops a candidate whose value is empty, longer than 200 characters, changed by `matcher.Sanitize` (a control character, an escape, invalid UTF-8) or holding a tab or a newline. A description has its tabs and line breaks turned into spaces, is sanitized and is cut at 200 characters. The shell stub then inserts each value as one literal word, never as code. A failure has the usual shape (`timed out after`, `exit status N`, `answer larger than 256 KiB`, `answer is not JSON`) and never repeats text the add-on printed.
+
+Two manifest features say what an add-on implements. `help` means every command answers `-h`, `--help` and `help` as the only argument with its usage on stdout and exit 0, and answers a usage mistake with three lines on stderr and exit 2. `complete` means the add-on answers `__complete`. The SDK adds `complete` to the printed manifest by itself when `Handlers.Complete` is set, and an add-on declares `help` itself.
+
+Two checks keep the contract honest. `internal/doctor` shows one warning, `addons.features`, for an enabled add-on whose manifest does not declare `help`, `complete` or both. A warning makes doctor exit 1 and never stops the add-on: its functions are defined as for any other. The conformance suite `TestAddonConformanceHelp` in `test/shelltest` runs every add-on that ships in this repository (the `confAddons` table) through `-h`, `--help`, `help`, a bad flag and `__complete`, with the user's own names in the environment. A new in-repo add-on adds a row to that table.
 
 ## Directive validation and rendering
 
@@ -107,6 +135,42 @@ A failing `__export` fails the whole export, because a bundle with a hole in it 
 
 A handler can return `addonsdk.ExitCode` as its error. The SDK then writes the result first and exits with that code, for example 130 after a cancel.
 
+### Editable files and validation
+
+An add-on can declare the configuration files it owns. The user then opens them with `my-workspace config edit <add-on>`, and the add-on checks the result.
+
+The manifest field `files` is a list of entries with an `id`, a `path` and an optional `summary`. `ParseManifest` (`checkFiles`) rejects the whole manifest when a rule breaks, and the core checks again that the resolved path stays inside the config directory before it opens anything:
+
+- `id` matches `^[a-z][a-z0-9_-]{0,31}$` and is unique in the manifest. The id `settings` is reserved for the add-on's settings block in `config.yaml`; a file that uses it is left out with a warning.
+- `path` is relative to `MW_CONFIG_DIR`. It is clean (no `./`, `//` or trailing `/`), has no `..` and no control character, and is not `config.yaml`, the core's own file.
+- At most 16 entries (`protocol.MaxConfigFiles`).
+
+`config edit <add-on> [--file id]` (`internal/cli/config_edit.go`) offers each declared file, else `<name>.yaml` when it exists, and the settings block (`--file settings`, opened at its line in `config.yaml`). With several targets it asks which one, unless `--file` names it. The loop is the same for every target: back the file up into a session folder, run the editor, check the result, and for a broken file offer to edit again, restore the backup or keep it.
+
+The check of an add-on's file is the `__validate` verb. The core sends one request as JSON on stdin, `{"schema":1,"file":"<id>","path":"<absolute path>"}`, and the add-on answers one value, `{"ok":false,"problems":[{"line":3,"message":".."}]}`, where `line` is 1-based and 0 means no line. `addon.RunValidate` runs it under the hardened runner with `core.addon_timeout`. The request is at most 4 KiB and the answer at most 64 KiB. The core keeps 50 problems, sanitizes each message and cuts it at 500 characters, and never repeats other text from the add-on.
+
+An answer with `ok` false marks a broken file and starts the recovery loop. An answer with `ok` true and some problems shows them as warnings. A call that fails, or an add-on without the `validate` feature, only prints a notice that the file was not validated and never blocks the user. The SDK adds `validate` to the printed manifest when `Handlers.Validate` is set, and exits 2 for a request over 4 KiB or one that is not JSON of the expected shape.
+
+### Working trees
+
+A working tree is a whole folder, `.git` and ignored files included, that the user chooses to carry in the bundle with `export --with-trees[=id,...]`, for example a repo that exists nowhere else. The add-on only declares it. The core packs and restores the bytes itself, so tree data never travels in a JSON answer. Only the repo add-on declares trees today.
+
+On export, the core sets `ExportRequest.Trees` only under `--with-trees`, and an add-on declares none otherwise. The add-on answers with `ExportResult.Trees`, a list of `TreeDecl` entries (`id`, `label`, `path`, `portable` and `note`). `validateDecls` in `internal/portable/trees.go` keeps a declaration only when all of this holds:
+
+- `id` matches `[A-Za-z0-9][A-Za-z0-9._+-]{0,63}`, and no earlier declaration of any add-on has it.
+- `path` is absolute and is a real folder, not a symlink.
+- The folder lies below the user's home or the add-on's `work_root`, compared by real location, so a symlinked parent cannot lead outside. An add-on cannot make the core read `/etc` or someone else's folder.
+
+Every other declaration is skipped with a warning line. `selectTrees` picks the ones the user asked for, and an id nobody declared is a usage error (exit 2) that lists the known ids and writes nothing. `packTree` writes each folder as an uncompressed PAX tar into a spool file (mode 0600) while it hashes it. Symlinks stay symlinks, hard links become separate files, sockets, pipes and devices are skipped with a note, and modes and times are kept. The bundle manifest lists the size and sha256 of every tree before the first tree byte, so all chosen trees are spooled first. A spool is deleted as soon as its entry is written, and on any error or Ctrl-C.
+
+A bundle with trees is format 2 (`bundle.FormatTrees`) with `min_reader` 2. `WriteStream` writes each tree as an entry `trees/NNNN.tar` after all other entries, streaming it and checking it against the size and sha256 its manifest entry declares. A bundle without trees stays format 1. A reader that predates trees reports a format 2 bundle as created by a newer version instead of misreading it. One bundle holds at most 200 trees (`bundle.MaxTrees`). Trees are outside the entry count and the 512 MiB total of the other entries: `ReadStream` raises its stream limit by exactly the declared sizes.
+
+On import, `ImportRequest.Trees` lists the ids of the add-on's trees that the core restores from the bundle. The add-on must not clone those. It answers `ImportResult.Trees` with a target (`id` and `path`) for each one: the folder the tree lives in after the merge. The core keeps only targets whose id was asked and whose path is absolute and clean.
+
+The core restores the trees after every add-on has run (`importTrees`), in two passes over the bundle. The first read, in `Import`, verifies every checksum and drops the tree bytes. `restoreTrees` reads the bundle again and extracts each tree through `os.Root` into a hidden folder (`.mw-tree-*`) next to its target. Only when that second read has verified too does the core rename the folders into place, so a bundle that changed between the reads, or any stream failure, restores nothing.
+
+Extraction accepts only clean relative names, folders, regular files and symlinks. Modes are masked to 0777, no later entry is written through a symlink, and a sparse file is refused, because a few bytes of archive could otherwise fill the disk. A folder that already exists is never overwritten silently. With `--yes`, with `--dry-run` or without a terminal, the tree is skipped and reported. On a terminal the user is asked per tree: skip, restore next to it as `<dir>.imported`, or overwrite after the old folder moves into the backup. When an add-on cannot take its data now, `import --resume` keeps a copy of the bundle without the trees.
+
 ### Variables and the coreNames rule
 
 Four variables belong to the lifecycle contract. All four are in `coreNames` in `internal/directive`, so no directive can set or unset them.
@@ -124,9 +188,20 @@ The two descriptor variables are not in `addon.ContractEnv`, because only the im
 
 `MW_DOCTOR_ONLINE` is not in `addon.ContractEnv` either. `internal/doctor` appends it to the call's environment only when the `--online` flag is set, after `LifecycleEnv` has built the explicit list. The value is never read from the user's shell: a `MW_DOCTOR_ONLINE` exported in the terminal is not on the allow-list, so it never reaches an add-on, and because the name is in `coreNames` no add-on can export it for another call. Under `--online` the call also gets the larger of `core.addon_timeout` and 60 seconds (`onlineTimeout` in `internal/doctor/addons.go`), because a network check needs more time than a disk check. In the Go SDK the variable is `Context.DoctorOnline`.
 
+Two more variables carry the user's own choices to an add-on. Both are in `coreNames` too, so an add-on named `command` or `ui`, whose namespace is a prefix of one of them, still cannot export or unset them.
+
+| Variable | Meaning |
+| --- | --- |
+| `MW_COMMAND_NAMES` | The names of the add-on's own commands as the user's init defines them: compact JSON, command id to function name, such as `{"jump":"go2","repo":"rp"}`. `addon.NamesEnv` renders it from `initgen.ResolvedNames`. The core sets it on `run`, `__doctor`, `__complete` and `__validate`, and never on the `__manifest` handshake, because the manifest cache is keyed by the executable and the names depend on the user's config. Absent, empty or unparsable means the manifest's default names. |
+| `MW_UI` | The message symbols the user chose: compact JSON such as `{"symbols":{"arrow":"→","ok":"✓","warn":"!","error":"✗"}}`, resolved by the core from `ui.symbols` in `config.yaml` and the locale (`config.ResolveSymbols`, `addon.UIEnv`). The core sets it on `run` only. Absent or invalid means the unicode set. |
+
+Only the core sets them. `childEnv` in `internal/cli/run.go` drops a value from the user's own environment, and the explicit environments of the other calls have no entry for them, so a value exported in the terminal never reaches an add-on as if the core had resolved it. Neither is in `addon.ContractEnv`, because not every call carries them.
+
+The names exist because the user may rename any function. An add-on builds every message that tells the user what to type from `MW_COMMAND_NAMES`, never from a literal default. In the SDK, `Context.CommandName(id)` falls back to the manifest's default name and then to the id itself, and `Context.Symbols()` falls back to the unicode set, so an add-on run by an older core or by hand still prints sensible text. `PickRequest.Title` follows the same rule for picker titles.
+
 ### Limits that compose
 
-Every value below is a constant in `pkg/protocol/lifecycle.go` or `internal/bundle/bundle.go`. Read the constants, not this table, when you need to be sure.
+Every value below is a constant in `pkg/protocol` (`lifecycle.go` and `complete.go`), `internal/addon` or `internal/bundle`. Read the constants, not this table, when you need to be sure.
 
 | Call | What is capped | Limit |
 | --- | --- | --- |
@@ -140,14 +215,26 @@ Every value below is a constant in `pkg/protocol/lifecycle.go` or `internal/bund
 | `__doctor` | the answer on stdout | 64 KiB |
 | `__doctor` | checks in one answer | 200 |
 | `__doctor` | one message or fix | 500 characters |
+| `__complete` | the answer on stdout | 256 KiB |
+| `__complete` | candidates in one answer | 1000 |
+| `__complete` | one value or description | 200 characters |
+| `__complete` | time allowed | 500 ms, or `core.addon_timeout` when that is smaller |
+| `__validate` | the request | 4 KiB |
+| `__validate` | the answer on stdout | 64 KiB |
+| `__validate` | problems in one answer | 50 |
+| `__validate` | one message | 500 characters |
+| manifest | `files` entries | 16 |
 | bundle | entries | 256 |
 | bundle | one data file | 8 MiB |
 | bundle | one program | 128 MiB |
 | bundle | everything together | 512 MiB |
+| bundle | working trees | 200 |
 
 The caps are meant to fit together, and `TestLimitsCompose` pins that. File data travels as base64, so 16 MiB of it takes a little over 21 MiB. Add 1 MiB for everything else and the answer still fits the 32 MiB answer cap and the 40 MiB import request cap. So the files of any `__export` answer the core accepts can be handed to `__import` unchanged.
 
 The bundle follows the same rule. Its data-file cap is `protocol.ExportMaxFileBytes` itself, and `Write` and `Read` share every constant. So export never writes a bundle that `inspect` or `import` would refuse. When you change one limit, check the ones around it.
+
+Working trees are the exception to this composition. They are streamed, never pass through an answer or a request, and are bounded by the sizes their manifest entries declare.
 
 ## Compatibility policy
 
@@ -156,6 +243,8 @@ Add-ons are built separately from the core, so a change here can break add-ons t
 - **Compatible, no version change:** new optional manifest fields, which older cores ignore, and new capabilities. Also new optional fields in the pick request, and answer types that gain fields (consumers ignore unknown ones).
 - **Lifecycle verbs** came in without a version change. An older core ignores the `lifecycle` field and never sends the verbs. An add-on without the field is skipped for them. The `cache` number in the manifest cache key makes a newer core ask such an add-on again.
 - **`MW_DOCTOR_ONLINE`** also came in without a version change. It is an environment variable and not a request field or a new argument for three reasons. `__doctor` has no request, so a field would change the shape of the call for every add-on. The handler signature stays the same, because the SDK reads the variable into `Context.DoctorOnline`. And an older add-on, or one that does not use the SDK, simply ignores a variable it does not know, whereas a new argument could make a third-party add-on exit with a usage error. An add-on that ignores it keeps doing its offline checks, and an older core never sets it.
+- **Completion, validation, files, names and symbols** came in without a version change either. `__complete` and `__validate` are verbs that an older core never sends. `features` and `files` are optional manifest fields it ignores. `MW_COMMAND_NAMES` and `MW_UI` are variables an older add-on ignores, and `PickRequest.Title` is an optional field. Working trees need no new version either: `ExportRequest.Trees` is left out unless asked, and a bundle with trees is format 2 with `min_reader` 2, which an older reader refuses cleanly, while a bundle without trees stays format 1.
+- **Help and completion are mandatory since this release.** An add-on that ships in this repository must declare `help` and answer `__complete`, and the conformance suite enforces it. Every other add-on is expected to do the same. An older add-on keeps working: it is never sent `__complete`, its functions are defined as before, and `doctor` shows a warning (exit 1) that it does not declare `help` or `complete`. The SDK makes both cheap with `CommandSpec` and `CompleteArgs`. An add-on run by an older core gets neither `MW_COMMAND_NAMES` nor `MW_UI`, so the SDK falls back to the manifest's default names and the unicode symbols.
 - **Needs a new version:** removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.
 - **Reserved fields** (`wraps`, `init.inputs`) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests.
 - A new version changes `protocol.Version` and `Supported`. The manifest cache key includes the protocol, so cached manifests are never trusted across versions.
@@ -180,5 +269,5 @@ The SDK in `pkg/addonsdk` is what add-on authors import, so keep it small and st
 - To add a verb, add the constant to `pkg/protocol` and dispatch it in `addonsdk.mainArgs`, which exits 2 when there is no handler. Then add the core call site with the runner's limits and exercise it in `cmd/my-workspace-example`.
 - With a new verb, also add conformance tests in `test/shelltest`, and update the authoring page and this page.
 - Keep the example add-on honest. A test in `cmd/my-workspace-example` pins its imports to the public packages (plus `internal/yamlio`), so a protocol gap cannot hide behind a private helper.
-- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call and `MW_DOCTOR_ONLINE` are the exceptions, because only one call carries each of them.
+- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call, `MW_DOCTOR_ONLINE`, `MW_COMMAND_NAMES` and `MW_UI` are the exceptions, because not every call carries them.
 - A new lifecycle limit goes into the limits table above and into `TestLimitsCompose`.

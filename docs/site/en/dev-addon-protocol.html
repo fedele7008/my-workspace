@@ -130,11 +130,32 @@
 <li>The protocol must be a supported integer, and the name must equal the config key.</li>
 <li>Commands must be non-empty, with valid, unique ids and default names.</li>
 <li>Each <code>provides</code> entry must start with the add-on's own name.</li>
+<li>Each <code>files</code> entry needs a valid, unique id and a safe path, with at most 16 entries (see <a href="#editable-files-and-validation">Editable files and validation</a>). <code>features</code> is kept as given.</li>
 <li>Unknown fields are ignored.</li>
 </ul>
 <p>The optional <code>lifecycle</code> field lists the <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> the add-on answers: <code>export</code>, <code>import</code> and <code>doctor</code>. <code>HasLifecycle</code> is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.</p>
+<p>The optional <code>features</code> field lists what the add-on implements: <code>help</code>, <code>complete</code> and <code>validate</code> (see <a href="#completion-and-help">Completion and help</a>). The core ignores values it does not know, so <code>features</code> is kept as given and read where it is needed, for example by <code>doctor</code> and by the completion path.</p>
 <p>Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and <code>cache</code>. A cache hit is parsed again under the running core's rules.</p>
-<p>The <code>cache</code> number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field.</p>
+<p>The <code>cache</code> number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is <code>manifestCacheGen</code> in <code>internal/addon/manifest.go</code> and is 3 now: 1 was the shape without <code>lifecycle</code>, 2 added it, and 3 added <code>features</code> and <code>files</code>. A manifest cached before <code>features</code> and <code>files</code> existed misses once, and an add-on that now declares them is read again.</p>
+<h3 id="completion-and-help"><a class="anchor" href="#completion-and-help">Completion and help</a></h3>
+<p>Help and Tab completion are part of the contract. The user types a name of their own choosing and expects <code>-h</code> and Tab to work after it. <a href="authoring.html">Add-on authoring</a> is the author's side of this section.</p>
+<p>Every function gets a small completer stub. <code>internal/dialect</code> renders it from the shell's own template (<code>RenderComplete</code> for an add-on function, <code>RenderEntryComplete</code> for the entry function), and <code>initgen</code> writes it after the function. A stub only hands the line to the shared <code>__mw_complete</code> function with a hidden command:</p>
+<ul>
+<li>An add-on function calls <code>__complete-fn &lt;addon&gt; &lt;cmd-id&gt; -- words...</code>. The add-on name and command id are baked into the stub, and the core resolves everything again on every Tab, so a disabled add-on stops completing even in a shell that is already open.</li>
+<li>The entry function calls cobra's own hidden <code>__complete</code>, which completes the core's sub-commands, flags and local values. <code>registerCompletions</code> in <code>internal/cli</code> attaches the value completers, and cobra's own <code>completion</code> command is turned off. Only this stub falls back to the shell's file completion, and only where cobra allows files.</li>
+</ul>
+<p><code>__complete-fn</code> (<code>internal/cli/complete.go</code>) never fails and never writes to stderr. It prints one line per candidate, <code>value</code> or <code>value&lt;TAB&gt;description</code>, and a last line <code>:N</code> that carries cobra's directive bits (1 error, 2 no space, 4 no file completion). On any failure it prints only <code>:1</code>, and the shell offers nothing. It works in this order:</p>
+<ol>
+<li>It parses the words the shell typed without evaluating anything. <code>dequote</code> follows each shell's quoting rules and never expands a variable, a command substitution, a glob or a tilde.</li>
+<li>It loads <code>config.yaml</code> silently, and falls back to the shell's last good snapshot when the file does not parse. The add-on must be enabled and found.</li>
+<li>It reads the manifest through the cache and requires the <code>complete</code> feature.</li>
+<li>It sets <code>MW_COMMAND_ID</code> and <code>MW_COMMAND_NAMES</code> on top of the handshake environment, and calls the add-on.</li>
+<li>It keeps only the candidates that start with the word under the cursor. The add-on may send more, but the core filters again.</li>
+</ol>
+<p>The call itself is <code>&lt;exe&gt; __complete &lt;cmd-id&gt; -- words...</code>. The words are the arguments after the function name, up to and including the word under the cursor (an empty string for a new word), already dequoted. Stdin is <code>/dev/null</code>. The add-on answers one JSON value, <code>{"candidates":[{"value":"..","description":".."}],"no_space":false}</code>, where <code>no_space</code> asks the shell not to add a space after a sole match, as for a folder that continues. <code>addon.RunComplete</code> runs it under the hardened runner with the smaller of 500 ms (<code>addon.CompleteTimeout</code>) and <code>core.addon_timeout</code>, so a Tab comes back with candidates or with nothing.</p>
+<p>An answer is data, never shell text, and it ends up in the user's command line, so the core cleans it before it relays anything. It keeps at most 1000 candidates. It drops a candidate whose value is empty, longer than 200 characters, changed by <code>matcher.Sanitize</code> (a control character, an escape, invalid UTF-8) or holding a tab or a newline. A description has its tabs and line breaks turned into spaces, is sanitized and is cut at 200 characters. The shell stub then inserts each value as one literal word, never as code. A failure has the usual shape (<code>timed out after</code>, <code>exit status N</code>, <code>answer larger than 256 KiB</code>, <code>answer is not JSON</code>) and never repeats text the add-on printed.</p>
+<p>Two manifest features say what an add-on implements. <code>help</code> means every command answers <code>-h</code>, <code>--help</code> and <code>help</code> as the only argument with its usage on stdout and exit 0, and answers a usage mistake with three lines on stderr and exit 2. <code>complete</code> means the add-on answers <code>__complete</code>. The SDK adds <code>complete</code> to the printed manifest by itself when <code>Handlers.Complete</code> is set, and an add-on declares <code>help</code> itself.</p>
+<p>Two checks keep the contract honest. <code>internal/doctor</code> shows one warning, <code>addons.features</code>, for an enabled add-on whose manifest does not declare <code>help</code>, <code>complete</code> or both. A warning makes doctor exit 1 and never stops the add-on: its functions are defined as for any other. The conformance suite <code>TestAddonConformanceHelp</code> in <code>test/shelltest</code> runs every add-on that ships in this repository (the <code>confAddons</code> table) through <code>-h</code>, <code>--help</code>, <code>help</code>, a bad flag and <code>__complete</code>, with the user's own names in the environment. A new in-repo add-on adds a row to that table.</p>
 <h2 id="directive-validation-and-rendering"><a class="anchor" href="#directive-validation-and-rendering">Directive validation and rendering</a></h2>
 <p>You change this code when you add a directive op or a rule about environment names. A <a href="glossary.html#directive">directive</a> is one change an add-on asks the shell to make, such as <code>cd</code> or setting a variable. Validation is all or nothing: if one directive is invalid, none is applied. It also depends on context. At init, <code>cd</code> and <code>path_remove</code> are rejected, because init text may be replayed later from the last good snapshot.</p>
 <p>Environment names are checked against three lists in order: shell-control names, the core's own <code>MW_</code> names, then the <code>MW_&lt;ADDON&gt;_</code> namespace. Core names come before the namespace, so an add-on named <code>state</code> cannot touch <code>MW_STATE_DIR</code>. When you add a protocol variable, add it to <code>coreNames</code> in <code>internal/directive</code>.</p>
@@ -204,6 +225,30 @@
 <li>The SDK marks both descriptors close-on-exec, so git or an editor that the add-on starts never inherits them.</li>
 </ul>
 <p>A handler can return <code>addonsdk.ExitCode</code> as its error. The SDK then writes the result first and exits with that code, for example 130 after a cancel.</p>
+<h3 id="editable-files-and-validation"><a class="anchor" href="#editable-files-and-validation">Editable files and validation</a></h3>
+<p>An add-on can declare the configuration files it owns. The user then opens them with <code>my-workspace config edit &lt;add-on&gt;</code>, and the add-on checks the result.</p>
+<p>The manifest field <code>files</code> is a list of entries with an <code>id</code>, a <code>path</code> and an optional <code>summary</code>. <code>ParseManifest</code> (<code>checkFiles</code>) rejects the whole manifest when a rule breaks, and the core checks again that the resolved path stays inside the config directory before it opens anything:</p>
+<ul>
+<li><code>id</code> matches <code>^[a-z][a-z0-9_-]{0,31}$</code> and is unique in the manifest. The id <code>settings</code> is reserved for the add-on's settings block in <code>config.yaml</code>; a file that uses it is left out with a warning.</li>
+<li><code>path</code> is relative to <code>MW_CONFIG_DIR</code>. It is clean (no <code>./</code>, <code>//</code> or trailing <code>/</code>), has no <code>..</code> and no control character, and is not <code>config.yaml</code>, the core's own file.</li>
+<li>At most 16 entries (<code>protocol.MaxConfigFiles</code>).</li>
+</ul>
+<p><code>config edit &lt;add-on&gt; [--file id]</code> (<code>internal/cli/config_edit.go</code>) offers each declared file, else <code>&lt;name&gt;.yaml</code> when it exists, and the settings block (<code>--file settings</code>, opened at its line in <code>config.yaml</code>). With several targets it asks which one, unless <code>--file</code> names it. The loop is the same for every target: back the file up into a session folder, run the editor, check the result, and for a broken file offer to edit again, restore the backup or keep it.</p>
+<p>The check of an add-on's file is the <code>__validate</code> verb. The core sends one request as JSON on stdin, <code>{"schema":1,"file":"&lt;id&gt;","path":"&lt;absolute path&gt;"}</code>, and the add-on answers one value, <code>{"ok":false,"problems":[{"line":3,"message":".."}]}</code>, where <code>line</code> is 1-based and 0 means no line. <code>addon.RunValidate</code> runs it under the hardened runner with <code>core.addon_timeout</code>. The request is at most 4 KiB and the answer at most 64 KiB. The core keeps 50 problems, sanitizes each message and cuts it at 500 characters, and never repeats other text from the add-on.</p>
+<p>An answer with <code>ok</code> false marks a broken file and starts the recovery loop. An answer with <code>ok</code> true and some problems shows them as warnings. A call that fails, or an add-on without the <code>validate</code> feature, only prints a notice that the file was not validated and never blocks the user. The SDK adds <code>validate</code> to the printed manifest when <code>Handlers.Validate</code> is set, and exits 2 for a request over 4 KiB or one that is not JSON of the expected shape.</p>
+<h3 id="working-trees"><a class="anchor" href="#working-trees">Working trees</a></h3>
+<p>A working tree is a whole folder, <code>.git</code> and ignored files included, that the user chooses to carry in the bundle with <code>export --with-trees[=id,...]</code>, for example a repo that exists nowhere else. The add-on only declares it. The core packs and restores the bytes itself, so tree data never travels in a JSON answer. Only the repo add-on declares trees today.</p>
+<p>On export, the core sets <code>ExportRequest.Trees</code> only under <code>--with-trees</code>, and an add-on declares none otherwise. The add-on answers with <code>ExportResult.Trees</code>, a list of <code>TreeDecl</code> entries (<code>id</code>, <code>label</code>, <code>path</code>, <code>portable</code> and <code>note</code>). <code>validateDecls</code> in <code>internal/portable/trees.go</code> keeps a declaration only when all of this holds:</p>
+<ul>
+<li><code>id</code> matches <code>[A-Za-z0-9][A-Za-z0-9._+-]{0,63}</code>, and no earlier declaration of any add-on has it.</li>
+<li><code>path</code> is absolute and is a real folder, not a symlink.</li>
+<li>The folder lies below the user's home or the add-on's <code>work_root</code>, compared by real location, so a symlinked parent cannot lead outside. An add-on cannot make the core read <code>/etc</code> or someone else's folder.</li>
+</ul>
+<p>Every other declaration is skipped with a warning line. <code>selectTrees</code> picks the ones the user asked for, and an id nobody declared is a usage error (exit 2) that lists the known ids and writes nothing. <code>packTree</code> writes each folder as an uncompressed PAX tar into a spool file (mode 0600) while it hashes it. Symlinks stay symlinks, hard links become separate files, sockets, pipes and devices are skipped with a note, and modes and times are kept. The bundle manifest lists the size and sha256 of every tree before the first tree byte, so all chosen trees are spooled first. A spool is deleted as soon as its entry is written, and on any error or Ctrl-C.</p>
+<p>A bundle with trees is format 2 (<code>bundle.FormatTrees</code>) with <code>min_reader</code> 2. <code>WriteStream</code> writes each tree as an entry <code>trees/NNNN.tar</code> after all other entries, streaming it and checking it against the size and sha256 its manifest entry declares. A bundle without trees stays format 1. A reader that predates trees reports a format 2 bundle as created by a newer version instead of misreading it. One bundle holds at most 200 trees (<code>bundle.MaxTrees</code>). Trees are outside the entry count and the 512 MiB total of the other entries: <code>ReadStream</code> raises its stream limit by exactly the declared sizes.</p>
+<p>On import, <code>ImportRequest.Trees</code> lists the ids of the add-on's trees that the core restores from the bundle. The add-on must not clone those. It answers <code>ImportResult.Trees</code> with a target (<code>id</code> and <code>path</code>) for each one: the folder the tree lives in after the merge. The core keeps only targets whose id was asked and whose path is absolute and clean.</p>
+<p>The core restores the trees after every add-on has run (<code>importTrees</code>), in two passes over the bundle. The first read, in <code>Import</code>, verifies every checksum and drops the tree bytes. <code>restoreTrees</code> reads the bundle again and extracts each tree through <code>os.Root</code> into a hidden folder (<code>.mw-tree-*</code>) next to its target. Only when that second read has verified too does the core rename the folders into place, so a bundle that changed between the reads, or any stream failure, restores nothing.</p>
+<p>Extraction accepts only clean relative names, folders, regular files and symlinks. Modes are masked to 0777, no later entry is written through a symlink, and a sparse file is refused, because a few bytes of archive could otherwise fill the disk. A folder that already exists is never overwritten silently. With <code>--yes</code>, with <code>--dry-run</code> or without a terminal, the tree is skipped and reported. On a terminal the user is asked per tree: skip, restore next to it as <code>&lt;dir&gt;.imported</code>, or overwrite after the old folder moves into the backup. When an add-on cannot take its data now, <code>import --resume</code> keeps a copy of the bundle without the trees.</p>
 <h3 id="variables-and-the-corenames-rule"><a class="anchor" href="#variables-and-the-corenames-rule">Variables and the coreNames rule</a></h3>
 <p>Four variables belong to the lifecycle contract. All four are in <code>coreNames</code> in <code>internal/directive</code>, so no directive can set or unset them.</p>
 <div class="table-wrap">
@@ -237,8 +282,31 @@
 <p>A lifecycle call does not get the user's whole environment. <code>addon.LifecycleEnv</code> builds an explicit list: the contract variables, the names in <code>addon.PassthroughEnv</code>, a few terminal and ssh names, and <code>GIT_ALLOW_PROTOCOL</code>. So no other secret in the user's shell reaches an add-on.</p>
 <p>The two descriptor variables are not in <code>addon.ContractEnv</code>, because only the import call carries them. <code>PrepareImport</code> adds them.</p>
 <p><code>MW_DOCTOR_ONLINE</code> is not in <code>addon.ContractEnv</code> either. <code>internal/doctor</code> appends it to the call's environment only when the <code>--online</code> flag is set, after <code>LifecycleEnv</code> has built the explicit list. The value is never read from the user's shell: a <code>MW_DOCTOR_ONLINE</code> exported in the terminal is not on the allow-list, so it never reaches an add-on, and because the name is in <code>coreNames</code> no add-on can export it for another call. Under <code>--online</code> the call also gets the larger of <code>core.addon_timeout</code> and 60 seconds (<code>onlineTimeout</code> in <code>internal/doctor/addons.go</code>), because a network check needs more time than a disk check. In the Go SDK the variable is <code>Context.DoctorOnline</code>.</p>
+<p>Two more variables carry the user's own choices to an add-on. Both are in <code>coreNames</code> too, so an add-on named <code>command</code> or <code>ui</code>, whose namespace is a prefix of one of them, still cannot export or unset them.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MW_COMMAND_NAMES</code></td>
+<td>The names of the add-on's own commands as the user's init defines them: compact JSON, command id to function name, such as <code>{"jump":"go2","repo":"rp"}</code>. <code>addon.NamesEnv</code> renders it from <code>initgen.ResolvedNames</code>. The core sets it on <code>run</code>, <code>__doctor</code>, <code>__complete</code> and <code>__validate</code>, and never on the <code>__manifest</code> handshake, because the manifest cache is keyed by the executable and the names depend on the user's config. Absent, empty or unparsable means the manifest's default names.</td>
+</tr>
+<tr>
+<td><code>MW_UI</code></td>
+<td>The message symbols the user chose: compact JSON such as <code>{"symbols":{"arrow":"→","ok":"✓","warn":"!","error":"✗"}}</code>, resolved by the core from <code>ui.symbols</code> in <code>config.yaml</code> and the locale (<code>config.ResolveSymbols</code>, <code>addon.UIEnv</code>). The core sets it on <code>run</code> only. Absent or invalid means the unicode set.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Only the core sets them. <code>childEnv</code> in <code>internal/cli/run.go</code> drops a value from the user's own environment, and the explicit environments of the other calls have no entry for them, so a value exported in the terminal never reaches an add-on as if the core had resolved it. Neither is in <code>addon.ContractEnv</code>, because not every call carries them.</p>
+<p>The names exist because the user may rename any function. An add-on builds every message that tells the user what to type from <code>MW_COMMAND_NAMES</code>, never from a literal default. In the SDK, <code>Context.CommandName(id)</code> falls back to the manifest's default name and then to the id itself, and <code>Context.Symbols()</code> falls back to the unicode set, so an add-on run by an older core or by hand still prints sensible text. <code>PickRequest.Title</code> follows the same rule for picker titles.</p>
 <h3 id="limits-that-compose"><a class="anchor" href="#limits-that-compose">Limits that compose</a></h3>
-<p>Every value below is a constant in <code>pkg/protocol/lifecycle.go</code> or <code>internal/bundle/bundle.go</code>. Read the constants, not this table, when you need to be sure.</p>
+<p>Every value below is a constant in <code>pkg/protocol</code> (<code>lifecycle.go</code> and <code>complete.go</code>), <code>internal/addon</code> or <code>internal/bundle</code>. Read the constants, not this table, when you need to be sure.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -300,6 +368,51 @@
 <td>500 characters</td>
 </tr>
 <tr>
+<td><code>__complete</code></td>
+<td>the answer on stdout</td>
+<td>256 KiB</td>
+</tr>
+<tr>
+<td><code>__complete</code></td>
+<td>candidates in one answer</td>
+<td>1000</td>
+</tr>
+<tr>
+<td><code>__complete</code></td>
+<td>one value or description</td>
+<td>200 characters</td>
+</tr>
+<tr>
+<td><code>__complete</code></td>
+<td>time allowed</td>
+<td>500 ms, or <code>core.addon_timeout</code> when that is smaller</td>
+</tr>
+<tr>
+<td><code>__validate</code></td>
+<td>the request</td>
+<td>4 KiB</td>
+</tr>
+<tr>
+<td><code>__validate</code></td>
+<td>the answer on stdout</td>
+<td>64 KiB</td>
+</tr>
+<tr>
+<td><code>__validate</code></td>
+<td>problems in one answer</td>
+<td>50</td>
+</tr>
+<tr>
+<td><code>__validate</code></td>
+<td>one message</td>
+<td>500 characters</td>
+</tr>
+<tr>
+<td>manifest</td>
+<td><code>files</code> entries</td>
+<td>16</td>
+</tr>
+<tr>
 <td>bundle</td>
 <td>entries</td>
 <td>256</td>
@@ -319,17 +432,25 @@
 <td>everything together</td>
 <td>512 MiB</td>
 </tr>
+<tr>
+<td>bundle</td>
+<td>working trees</td>
+<td>200</td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>The caps are meant to fit together, and <code>TestLimitsCompose</code> pins that. File data travels as base64, so 16 MiB of it takes a little over 21 MiB. Add 1 MiB for everything else and the answer still fits the 32 MiB answer cap and the 40 MiB import request cap. So the files of any <code>__export</code> answer the core accepts can be handed to <code>__import</code> unchanged.</p>
 <p>The bundle follows the same rule. Its data-file cap is <code>protocol.ExportMaxFileBytes</code> itself, and <code>Write</code> and <code>Read</code> share every constant. So export never writes a bundle that <code>inspect</code> or <code>import</code> would refuse. When you change one limit, check the ones around it.</p>
+<p>Working trees are the exception to this composition. They are streamed, never pass through an answer or a request, and are bounded by the sizes their manifest entries declare.</p>
 <h2 id="compatibility-policy"><a class="anchor" href="#compatibility-policy">Compatibility policy</a></h2>
 <p>Add-ons are built separately from the core, so a change here can break add-ons that are already installed. The protocol version is <code>protocol.Version</code> (1), and <code>protocol.Supported</code> lists the versions the core accepts. Within protocol 1:</p>
 <ul>
 <li><strong>Compatible, no version change:</strong> new optional manifest fields, which older cores ignore, and new capabilities. Also new optional fields in the pick request, and answer types that gain fields (consumers ignore unknown ones).</li>
 <li><strong>Lifecycle verbs</strong> came in without a version change. An older core ignores the <code>lifecycle</code> field and never sends the verbs. An add-on without the field is skipped for them. The <code>cache</code> number in the manifest cache key makes a newer core ask such an add-on again.</li>
 <li><strong><code>MW_DOCTOR_ONLINE</code></strong> also came in without a version change. It is an environment variable and not a request field or a new argument for three reasons. <code>__doctor</code> has no request, so a field would change the shape of the call for every add-on. The handler signature stays the same, because the SDK reads the variable into <code>Context.DoctorOnline</code>. And an older add-on, or one that does not use the SDK, simply ignores a variable it does not know, whereas a new argument could make a third-party add-on exit with a usage error. An add-on that ignores it keeps doing its offline checks, and an older core never sets it.</li>
+<li><strong>Completion, validation, files, names and symbols</strong> came in without a version change either. <code>__complete</code> and <code>__validate</code> are verbs that an older core never sends. <code>features</code> and <code>files</code> are optional manifest fields it ignores. <code>MW_COMMAND_NAMES</code> and <code>MW_UI</code> are variables an older add-on ignores, and <code>PickRequest.Title</code> is an optional field. Working trees need no new version either: <code>ExportRequest.Trees</code> is left out unless asked, and a bundle with trees is format 2 with <code>min_reader</code> 2, which an older reader refuses cleanly, while a bundle without trees stays format 1.</li>
+<li><strong>Help and completion are mandatory since this release.</strong> An add-on that ships in this repository must declare <code>help</code> and answer <code>__complete</code>, and the conformance suite enforces it. Every other add-on is expected to do the same. An older add-on keeps working: it is never sent <code>__complete</code>, its functions are defined as before, and <code>doctor</code> shows a warning (exit 1) that it does not declare <code>help</code> or <code>complete</code>. The SDK makes both cheap with <code>CommandSpec</code> and <code>CompleteArgs</code>. An add-on run by an older core gets neither <code>MW_COMMAND_NAMES</code> nor <code>MW_UI</code>, so the SDK falls back to the manifest's default names and the unicode symbols.</li>
 <li><strong>Needs a new version:</strong> removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.</li>
 <li><strong>Reserved fields</strong> (<code>wraps</code>, <code>init.inputs</code>) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests.</li>
 <li>A new version changes <code>protocol.Version</code> and <code>Supported</code>. The manifest cache key includes the protocol, so cached manifests are never trusted across versions.</li>
@@ -351,7 +472,7 @@
 <li>To add a verb, add the constant to <code>pkg/protocol</code> and dispatch it in <code>addonsdk.mainArgs</code>, which exits 2 when there is no handler. Then add the core call site with the runner's limits and exercise it in <code>cmd/my-workspace-example</code>.</li>
 <li>With a new verb, also add conformance tests in <code>test/shelltest</code>, and update the authoring page and this page.</li>
 <li>Keep the example add-on honest. A test in <code>cmd/my-workspace-example</code> pins its imports to the public packages (plus <code>internal/yamlio</code>), so a protocol gap cannot hide behind a private helper.</li>
-<li>A new protocol variable also goes into the environment table of the authoring page and into <code>addon.ContractEnv</code>, the single list of the variables every call carries. The two descriptor variables of the import call and <code>MW_DOCTOR_ONLINE</code> are the exceptions, because only one call carries each of them.</li>
+<li>A new protocol variable also goes into the environment table of the authoring page and into <code>addon.ContractEnv</code>, the single list of the variables every call carries. The two descriptor variables of the import call, <code>MW_DOCTOR_ONLINE</code>, <code>MW_COMMAND_NAMES</code> and <code>MW_UI</code> are the exceptions, because not every call carries them.</li>
 <li>A new lifecycle limit goes into the limits table above and into <code>TestLimitsCompose</code>.</li>
 </ul>
 </main>
