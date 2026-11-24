@@ -489,7 +489,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <h3 id="a-command-does-not-stop-at-once-on-ctrl-c"><a class="anchor" href="#a-command-does-not-stop-at-once-on-ctrl-c">Ctrl-C를 눌러도 명령이 바로 멈추지 않을 때</a></h3>
 <p><strong>증상:</strong> Ctrl-C를 눌렀는데 명령이 한동안 계속 돌아요.</p>
 <p><strong>원인:</strong> Ctrl-C는 애드온에 전달되고, 애드온은 뒷정리를 한 뒤 끝나요. 애드온이 Ctrl-C를 무시하거나 멈춰 버리면 코어 명령이 최대 10초까지 기다려요. 그 뒤에는 애드온을 강제로 끝내고 종료 코드 130으로 끝나요. 그래서 멈춘 애드온이 셸을 계속 붙잡고 있을 수는 없어요.</p>
-<p><strong>해결:</strong> 10초까지 기다리세요. 강제로 끝난 애드온은 뒷정리를 못 해서, 클론하던 대상 옆에 숨김 디렉터리 <code>.mw-clone-*</code>가 남을 수 있어요. 이 디렉터리는 지워도 돼요. 터미널 설정은 코어 명령이 알아서 되돌려요. 자세한 규칙은 <a href="#how-stop-signals-are-handled">자세한 내용</a>에 있어요.</p>
+<p><strong>해결:</strong> 10초까지 기다리세요. 강제로 끝난 애드온은 뒷정리를 못 해서, 클론하던 대상 옆에 숨김 디렉터리 <code>.mw-clone-*</code>가 남을 수 있어요. 이 디렉터리는 지워도 돼요. 터미널 설정은 코어 명령이 알아서 되돌리고, 애드온이 시작한 것도 함께 멈춰요. 그래서 프롬프트 뒤에서 계속 도는 것은 없어요. 자세한 규칙은 <a href="#how-stop-signals-are-handled">자세한 내용</a>에 있어요.</p>
 <h2 id="repo-commands-and-repo-yaml"><a class="anchor" href="#repo-commands-and-repo-yaml">클론과 repo.yaml</a></h2>
 <p><code>repo clone</code>, 그리고 repo 애드온이 읽는 두 파일인 <code>repo.yaml</code>(프로필 저장)과 <code>config.yaml</code>(애드온 설정)에 관한 항목이에요.</p>
 <h3 id="clone-refuses-to-start"><a class="anchor" href="#clone-refuses-to-start">클론이 시작되지 않을 때</a></h3>
@@ -573,6 +573,8 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <li><code>kill -INT</code>처럼 Ctrl-C와 같은 시그널을 코어 명령에만 보내면 애드온에 넘기지 않아요. 터미널이 보낸 것과 구별할 수 없어서예요. 이때는 시간 제한을 거쳐 효과가 나타나요.</li>
 <li>이런 시그널 가운데 처음 받은 것이 10초 제한을 시작하고, 뒤에 오는 시그널은 제한을 늘리지 않아요. 시간이 다 되면 코어가 애드온을 강제로 끝내고 128에 첫 시그널 번호를 더한 값으로 끝나요. Ctrl-C는 130, Ctrl-\는 131이에요.</li>
 <li>코어 명령은 애드온을 띄우기 전에 터미널 설정을 저장해 둬요. 강제 종료를 포함해 애드온이 시그널로 끝났다면 저장한 설정을 되돌리고, 정상적으로 끝났다면 터미널을 그대로 둬요.</li>
+<li>애드온이 시그널로 끝나면 코어 명령은 그 애드온이 시작해서 남겨 둔 것도 멈춰요. 피커(<code>my-workspace pick</code>)나 클론하던 git이 그 예예요. 애드온이 일부러 백그라운드에 계속 돌려 두려던 도우미, 예를 들어 다시 쓰려고 열어 둔 ssh 연결도 마찬가지예요. 먼저 끝내 달라고 요청하기 때문에 피커가 터미널의 키 설정과 커서를 되돌릴 수 있어요. 1초 뒤에도 돌고 있는 것은 강제로 끝내요. 프롬프트는 그다음에 돌아오므로 명령의 어떤 것도 백그라운드에서 계속 돌지 않아요.</li>
+<li>피커가 열려 있는 동안 터미널 창을 닫으면 피커는 스스로 끝나요.</li>
 </ul>
 </main>
 <footer class="site-footer">

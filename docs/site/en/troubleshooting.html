@@ -489,7 +489,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <h3 id="a-command-does-not-stop-at-once-on-ctrl-c"><a class="anchor" href="#a-command-does-not-stop-at-once-on-ctrl-c">A command does not stop at once on Ctrl-C</a></h3>
 <p><strong>You see:</strong> you press Ctrl-C, and the command keeps running for a while.</p>
 <p><strong>Why:</strong> Ctrl-C goes to the add-on, which cleans up and ends. If the add-on ignores Ctrl-C or hangs, the core command waits at most 10 seconds for it. Then it force-kills the add-on and ends with status 130, so a stuck add-on can't hold your shell.</p>
-<p><strong>Fix:</strong> wait up to 10 seconds. A force-killed add-on can't clean up after itself, so a clone may leave a hidden <code>.mw-clone-*</code> directory next to its target. You can delete it. The core command restores your terminal settings itself. The full rules are in <a href="#how-stop-signals-are-handled">Details</a>.</p>
+<p><strong>Fix:</strong> wait up to 10 seconds. A force-killed add-on can't clean up after itself, so a clone may leave a hidden <code>.mw-clone-*</code> directory next to its target. You can delete it. The core command restores your terminal settings itself, and it also stops anything the add-on had started, so nothing keeps running behind your prompt. The full rules are in <a href="#how-stop-signals-are-handled">Details</a>.</p>
 <h2 id="repo-commands-and-repo-yaml"><a class="anchor" href="#repo-commands-and-repo-yaml">Cloning and repo.yaml</a></h2>
 <p>These entries cover <code>repo clone</code> and the two places the repo add-on reads: <code>repo.yaml</code>, where your profiles are saved, and its settings in <code>config.yaml</code>.</p>
 <h3 id="clone-refuses-to-start"><a class="anchor" href="#clone-refuses-to-start">Clone refuses to start</a></h3>
@@ -573,6 +573,8 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <li>A Ctrl-C-like signal sent to the core command alone, such as <code>kill -INT</code>, is not passed on. The core can't tell it apart from the terminal's own copy, so it takes effect through the time limit.</li>
 <li>The first of these signals starts the 10-second limit, and later ones don't extend it. When it runs out, the core force-kills the add-on and ends with 128 plus the first signal's number: 130 for Ctrl-C, 131 for Ctrl-\.</li>
 <li>The core command saves your terminal settings before the add-on starts. If the add-on ended by a signal, including the force-kill, it restores them. After a normal exit it leaves the terminal alone.</li>
+<li>If the add-on ended by a signal, the core command also stops what the add-on started and left running, such as the picker (<code>my-workspace pick</code>) or a clone's git, and also a helper it meant to keep running in the background, such as an ssh connection kept open for reuse. It asks them to end first, so the picker can put your terminal's keys and cursor back. Anything still running a second later is force-killed. You get the prompt back only after that, so nothing of the command keeps running in the background.</li>
+<li>If you close the terminal window while the picker is open, the picker ends by itself.</li>
 </ul>
 </main>
 <footer class="site-footer">
