@@ -96,7 +96,7 @@ func (a *App) jump(args []string) int {
 	if res.Kind == KindOne {
 		return a.jumpTo(res)
 	}
-	return a.pickAndJump(res, rec)
+	return a.pickAndJump(res, rec, st.Columns)
 }
 
 // jumpTo emits the cd directive for the one resolved profile (and its subpath),
@@ -180,10 +180,14 @@ func (a *App) target(p Profile, sub string) (string, int) {
 // then res.Subpath with the D-10 containment rules, the cd directive and the
 // recent record. A cancelled picker exits 130 and no terminal exits
 // protocol.PickExitNoTTY (the core has already printed the list), both without a
-// directive.
-func (a *App) pickAndJump(res Resolution, rec Recent) int {
+// directive. cols are the columns the user chose (D-22); the search haystack
+// does not depend on them, so a hidden column still matches.
+func (a *App) pickAndJump(res Resolution, rec Recent, cols []Column) int {
+	if len(cols) == 0 {
+		cols = AllColumns
+	}
 	ordered := Order(res.Candidates, rec, a.Home)
-	req := protocol.PickRequest{Title: a.invoked() + ": choose a repo", Header: Header, Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
+	req := protocol.PickRequest{Title: a.invoked() + ": choose a repo", Header: HeaderFor(cols), Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
 	byID := make(map[string]Profile, len(ordered))
 	for i, p := range ordered {
 		id := p.Path(a.Home)
@@ -191,7 +195,7 @@ func (a *App) pickAndJump(res Resolution, rec Recent) int {
 			id += "#" + strconv.Itoa(i) // two profiles on one path still get distinct ids
 		}
 		byID[id] = p
-		it := protocol.PickItem{ID: id, Cells: Cells(p, a.Home), Search: Haystack(p)}
+		it := protocol.PickItem{ID: id, Cells: CellsFor(p, a.Home, cols), Search: Haystack(p)}
 		if Missing(p, a.Home) {
 			it.Dim, it.Mark = true, "✗"
 		}

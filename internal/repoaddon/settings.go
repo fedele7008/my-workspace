@@ -33,16 +33,20 @@ type Settings struct {
 	// SingleBranch makes every clone (and import re-clone) fetch only its ref
 	// instead of all branches (D-07's opt-out).
 	SingleBranch bool
+	// Columns are the columns the picker and `repo ls` show, in order (D-22,
+	// D-23); every column when the setting is absent or invalid.
+	Columns []Column
 }
 
 // rawSettings is the shape of addons.repo.settings; its json names are the
 // known keys DecodeSettings checks the mapping against.
 type rawSettings struct {
-	WorkRoot     string `json:"work_root"`
-	DirTemplate  string `json:"dir_template"`
-	VersionRegex string `json:"version_regex"`
-	QuietJump    bool   `json:"quiet_jump"`
-	SingleBranch bool   `json:"single_branch"`
+	WorkRoot     string   `json:"work_root"`
+	DirTemplate  string   `json:"dir_template"`
+	VersionRegex string   `json:"version_regex"`
+	QuietJump    bool     `json:"quiet_jump"`
+	SingleBranch bool     `json:"single_branch"`
+	Columns      []string `json:"columns"`
 }
 
 var placeholderRE = regexp.MustCompile(`\{([^{}]*)\}`)
@@ -69,6 +73,10 @@ func LoadSettings(ctx addonsdk.Context, home string) (Settings, []string) {
 		SingleBranch: raw.SingleBranch,
 	}
 	const path = "addons.repo.settings."
+
+	cols, colWarns := ParseColumns(raw.Columns)
+	s.Columns = cols
+	warns = append(warns, colWarns...)
 
 	if raw.WorkRoot != "" {
 		root := ExpandHome(raw.WorkRoot, home)

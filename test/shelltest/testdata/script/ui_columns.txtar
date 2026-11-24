@@ -1,0 +1,108 @@
+# D-22, D-23 through the shipped binary: `addons.repo.settings.columns` chooses
+# which columns `repo ls` and the picker's plain list (no terminal) show, and in
+# what order. A column that is hidden still takes part in the fuzzy search. An
+# unknown column name falls back to the default columns with one warning and the
+# jump still works.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+
+# Tracer: columns [alias, path] -> ls shows only alias and path (then the remote,
+# which is not a display preference of the picker).
+cp cfg/alias-path.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df1
+exec my-workspace run repo repo -- ls
+stdout '^ +alias +path +remote$'
+! stdout 'project'
+! stdout 'version'
+! stdout 'ref'
+stdout '^ +a1 +~/work/d1 +git@example\.com:team/one\.git$'
+! grep . df1
+
+# The no-terminal picker list uses the same columns, in the same order.
+env MW_DIRECTIVE_FILE=$WORK/df2
+! exec my-workspace run repo jump --
+stderr '^ +alias +path$'
+! stderr 'project'
+stderr '^ +a1 +~/work/d1$'
+stderr '^ +a2 +~/work/d2$'
+! stdout .
+! grep . df2
+
+# The order is the user's.
+cp cfg/path-alias.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df3
+! exec my-workspace run repo jump --
+stderr '^ +path +alias$'
+stderr '^ +~/work/d1 +a1$'
+exec my-workspace run repo repo -- ls
+stdout '^ +path +alias +remote$'
+
+# A hidden column still matches: qqproj is no column here, yet it finds a2.
+cp cfg/alias-path.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df4
+exec my-workspace run repo jump -- qqpr
+grep 'cd -- ''.*/home/work/d2''$' df4
+! stderr 'columns'
+
+# An unknown column: one warning, the default columns, and the jump still works.
+cp cfg/nope.yaml xdg/config/my-workspace/config.yaml
+env MW_DIRECTIVE_FILE=$WORK/df5
+exec my-workspace run repo repo -- ls
+stderr 'repo: addons\.repo\.settings\.columns: unknown column nope \(use alias, project, version, ref, path\), using the default'
+stdout '^ +alias +project +version +ref +path +remote$'
+env MW_DIRECTIVE_FILE=$WORK/df6
+exec my-workspace run repo jump -- a2
+grep 'cd -- ''.*/home/work/d2''$' df6
+stderr 'unknown column nope'
+
+-- cfg/alias-path.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      columns: [alias, path]
+-- cfg/path-alias.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      columns: [Path, alias, PATH]
+-- cfg/nope.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+    settings:
+      columns: [alias, nope]
+-- home/work/d1/keep --
+-- home/work/d2/keep --
+-- df1 --
+-- df2 --
+-- df3 --
+-- df4 --
+-- df5 --
+-- df6 --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: a1
+    parent: ~/work
+    dir: d1
+    project: zzproj
+    version: "1.0"
+    remote: git@example.com:team/one.git
+    ref: main
+  - alias: a2
+    parent: ~/work
+    dir: d2
+    project: qqproj
+    version: "2.0"
+    remote: git@example.com:team/two.git
+    ref: main

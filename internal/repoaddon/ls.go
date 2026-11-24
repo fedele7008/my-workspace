@@ -30,9 +30,6 @@ func lsSpec() addonsdk.CommandSpec {
 	}
 }
 
-// lsHeader is the picker's columns plus the remote (REPO-07).
-var lsHeader = append(append([]string(nil), Header...), "remote")
-
 // runLs is `repo ls`: every profile as aligned plain text on stdout, in the D-12
 // order the picker uses, a ✗ in front of the ones whose directory is missing
 // (D-09). The remote is shown with any password masked.
@@ -49,6 +46,10 @@ func runLs(a *App, args []string) int {
 		fmt.Fprintln(a.Stderr, a.noProfilesMsg())
 		return 0
 	}
+	st, warns := LoadSettings(a.Ctx, a.Home)
+	for _, w := range warns {
+		a.errRepo("%s\n", w)
+	}
 	rec, rerr := LoadRecent(a.Ctx.StateDir)
 	if rerr != nil {
 		a.errRepo("warning: recent.json unreadable, ignoring it\n")
@@ -57,11 +58,12 @@ func runLs(a *App, args []string) int {
 	rows := make([][]string, len(ordered))
 	marks := make([]string, len(ordered))
 	for i, p := range ordered {
-		rows[i] = append(Cells(p, a.Home), RedactURL(p.Remote))
+		rows[i] = append(CellsFor(p, a.Home, st.Columns), RedactURL(p.Remote))
 		if Missing(p, a.Home) {
 			marks[i] = "✗"
 		}
 	}
-	WriteTable(a.Stdout, lsHeader, rows, marks)
+	// The picker's columns plus the remote (REPO-07).
+	WriteTable(a.Stdout, append(HeaderFor(st.Columns), "remote"), rows, marks)
 	return 0
 }

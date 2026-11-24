@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -11,13 +12,79 @@ import (
 	"my-workspace/internal/matcher"
 )
 
-// Header names the candidate columns, in the D-12 display order.
-var Header = []string{"alias", "project", "version", "ref", "path"}
+// Column names one column of the repo lists (the picker, `repo ls`). The user
+// picks which ones show, and in what order, with addons.repo.settings.columns
+// (D-22, D-23).
+type Column string
 
-// Cells are the display cells of p, matching Header.
-func Cells(p Profile, home string) []string {
-	return []string{p.Alias, p.Project, p.Version, p.Ref, CollapseHome(p.Path(home), home)}
+// AllColumns are every column, in the D-12 default order.
+var AllColumns = []Column{"alias", "project", "version", "ref", "path"}
+
+// columnNames is the list of names a warning offers.
+const columnNames = "alias, project, version, ref, path"
+
+// ParseColumns turns the columns setting into columns. Names are matched
+// case-insensitively, keep the user's order and a repeated name counts once. An
+// absent setting (nil) is the default without a warning. An empty list, or a
+// name that is not a column, gives the default columns and one warning, so a
+// typo never blocks a jump (D-25 spirit); the warning quotes the user's text, so
+// it is sanitised (T-02-13).
+func ParseColumns(raw []string) ([]Column, []string) {
+	if raw == nil {
+		return slices.Clone(AllColumns), nil
+	}
+	const key = "addons.repo.settings.columns: "
+	if len(raw) == 0 {
+		return slices.Clone(AllColumns), []string{key + "empty list (use " + columnNames + "), using the default"}
+	}
+	var cols []Column
+	for _, name := range raw {
+		c := Column(strings.ToLower(strings.TrimSpace(name)))
+		if !slices.Contains(AllColumns, c) {
+			return slices.Clone(AllColumns), []string{matcher.Sanitize(fmt.Sprintf("%sunknown column %s (use %s), using the default", key, name, columnNames))}
+		}
+		if !slices.Contains(cols, c) {
+			cols = append(cols, c)
+		}
+	}
+	return cols, nil
 }
+
+// HeaderFor is the header line of the given columns.
+func HeaderFor(cols []Column) []string {
+	out := make([]string, len(cols))
+	for i, c := range cols {
+		out[i] = string(c)
+	}
+	return out
+}
+
+// CellsFor are the display cells of p for the given columns, in their order.
+func CellsFor(p Profile, home string, cols []Column) []string {
+	out := make([]string, len(cols))
+	for i, c := range cols {
+		switch c {
+		case "alias":
+			out[i] = p.Alias
+		case "project":
+			out[i] = p.Project
+		case "version":
+			out[i] = p.Version
+		case "ref":
+			out[i] = p.Ref
+		case "path":
+			out[i] = CollapseHome(p.Path(home), home)
+		}
+	}
+	return out
+}
+
+// Header names every column, in the D-12 display order. The export bundle's view
+// keeps this full set: a bundle is not a display preference.
+var Header = HeaderFor(AllColumns)
+
+// Cells are the display cells of p for every column, matching Header.
+func Cells(p Profile, home string) []string { return CellsFor(p, home, AllColumns) }
 
 // Haystack is the text a fuzzy query is matched against (D-07 item 5): the
 // non-empty ones of alias, project, version and directory name.
