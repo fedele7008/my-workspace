@@ -76,6 +76,23 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		registered[filepath.Clean(p.Path(home))] = true
 	}
 
+	// One guess per missing profile. A folder that two or more missing profiles
+	// would be pointed at is nobody's guess: it cannot be the rename of both.
+	guesses := make([]guess, len(profiles))
+	taken := map[string]int{}
+	for i, p := range profiles {
+		if Missing(p, home) {
+			if guesses[i] = renamedGuess(p, home, registered); guesses[i].path != "" {
+				taken[guesses[i].path]++
+			}
+		}
+	}
+	for i := range guesses {
+		if guesses[i].path != "" && taken[guesses[i].path] > 1 {
+			guesses[i] = guess{}
+		}
+	}
+
 	problems := 0
 	var lostRoots []string // topmost missing folder of each profile whose parent is gone
 	for i, p := range profiles {
@@ -83,7 +100,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		if Missing(p, home) {
 			problems++
 			add("warn", fmt.Sprintf("%s: %s is missing", name, CollapseHome(p.Path(home), home)),
-				missingFix(p, cmd, renamedGuess(p, home, registered)))
+				missingFix(p, cmd, guesses[i]))
 			if root := missingRoot(p, home); root != "" {
 				lostRoots = append(lostRoots, root)
 			}
@@ -352,18 +369,23 @@ collect:
 
 // missingFix is the command that brings a missing checkout back, the way to
 // repoint the profile when the folder was only renamed or moved, and the way to
-// forget the profile instead. guess is the folder renamedGuess found, in ~ form
-// (empty when none): when there is one it is the fix, since the clone is already
-// on disk. Otherwise a profile with a clonable ref names the clone command; one
+// forget the profile instead. g is what renamedGuess found (its path empty when
+// nothing): when there is one it is the fix, since the clone is already on disk;
+// the text says "looks renamed" only when the clone's checked-out ref agrees with
+// the profile's, and "might be renamed" when that could not be checked (WR-03).
+// Otherwise a profile with a clonable ref names the clone command; one
 // with no ref, or one that stands for a commit (no branch or tag to clone), can
 // only be repointed or forgotten; with no remote the only way back is the old copy
 // of the folder (D-03). <new-folder> is a literal placeholder for the user to fill.
-func missingFix(p Profile, cmd, guess string) string {
+func missingFix(p Profile, cmd string, g guess) string {
 	name := p.Name()
 	switch {
-	case guess != "":
+	case g.path != "" && g.confirmed:
 		return fmt.Sprintf("%s edit %s --path %s (it looks renamed: %s is a clone of the same remote; or forget it: %s rm %s)",
-			cmd, name, guess, guess, cmd, name)
+			cmd, name, g.path, g.path, cmd, name)
+	case g.path != "":
+		return fmt.Sprintf("%s edit %s --path %s (it might be renamed: %s is a clone of the same remote, but its checked-out ref could not be checked against the profile's; or forget it: %s rm %s)",
+			cmd, name, g.path, g.path, cmd, name)
 	case p.Remote == "":
 		return fmt.Sprintf("copy the folder back from your old machine, or if you renamed or moved it: %s edit %s --path <new-folder> (or forget it: %s rm %s)",
 			cmd, name, cmd, name)
@@ -383,26 +405,40 @@ const (
 	guessMaxConfig = 64 << 10
 )
 
+// guess is a folder renamedGuess found, in ~ form. confirmed says the clone's
+// checked-out ref agrees with the profile's; without it the clone only has the
+// same remote, as every checkout of another version of the project has.
+type guess struct {
+	path      string
+	confirmed bool
+}
+
 // renamedGuess is the folder a profile whose checkout is missing was most likely
-// renamed to, in ~ form: the single unregistered clone in the profile's own parent
-// folder whose remote is the profile's (compared with NormalizeRemote). registered
-// holds the cleaned path of every profile, so a clone that already belongs to
-// another profile is never offered. It returns "" when the profile has no remote,
-// the parent cannot be read, no clone or several match, there are more than
-// guessMaxCandidates clones to look at, or a candidate's .git is a file. It reads
-// one directory and each candidate's .git/config (at most guessMaxConfig bytes);
-// it runs no git, so a repository's own configuration cannot start anything.
-func renamedGuess(p Profile, home string, registered map[string]bool) string {
+// renamed to: the single unregistered clone in the profile's own parent folder
+// whose remote is the profile's (compared with NormalizeRemote) and whose
+// checked-out ref does not contradict the profile's (headAgrees): one remote has
+// several checkouts, one per version, so the remote alone does not say which. A
+// clone on another branch is not a candidate. When exactly one candidate has a
+// ref that agrees it is the guess, confirmed; otherwise a single candidate whose
+// ref could not be compared (a detached HEAD, no ref in the profile) is an
+// unconfirmed guess. registered holds the cleaned path of every profile, so a
+// clone that already belongs to another profile is never offered. It returns no
+// guess when the profile has no remote, the parent cannot be read, no clone or
+// several match, there are more than guessMaxCandidates clones to look at, or a
+// candidate's .git is a file. It reads one directory and each candidate's
+// .git/config and HEAD (at most guessMaxConfig bytes each); it runs no git, so a
+// repository's own configuration cannot start anything.
+func renamedGuess(p Profile, home string, registered map[string]bool) guess {
 	if p.Remote == "" {
-		return ""
+		return guess{}
 	}
 	parent := ExpandHome(p.Parent, home)
 	entries, err := os.ReadDir(parent)
 	if err != nil {
-		return ""
+		return guess{}
 	}
 	want := NormalizeRemote(p.Remote)
-	var found []string
+	var agree, unknown []string
 	candidates := 0
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") { // IsDir is false for a symlink
@@ -416,19 +452,116 @@ func renamedGuess(p Profile, home string, registered map[string]bool) string {
 			continue
 		}
 		if candidates++; candidates > guessMaxCandidates {
-			return ""
+			return guess{}
 		}
 		for _, u := range gitConfigRemoteURLs(filepath.Join(dir, ".git", "config")) {
-			if NormalizeRemote(u) == want {
-				found = append(found, dir)
-				break
+			if NormalizeRemote(u) != want {
+				continue
 			}
+			switch headAgrees(filepath.Join(dir, ".git"), p) {
+			case headAgree:
+				agree = append(agree, dir)
+			case headUnknown:
+				unknown = append(unknown, dir)
+			}
+			break
 		}
 	}
-	if len(found) != 1 {
+	switch {
+	case len(agree) == 1:
+		return guess{path: CollapseHome(agree[0], home), confirmed: true}
+	case len(agree) == 0 && len(unknown) == 1:
+		return guess{path: CollapseHome(unknown[0], home)}
+	}
+	return guess{}
+}
+
+// How a clone's checked-out ref compares with a profile's.
+const (
+	headUnknown = iota // it cannot be told without git
+	headAgree          // the clone is on the profile's branch, tag or commit
+	headDiffers        // the clone is on something else
+)
+
+// headAgrees compares the checkout whose git directory is gitDir with the
+// profile's ref, by reading .git/HEAD (and, for a tag, the loose tag file or
+// packed-refs); it runs no git. A branch profile agrees with a clone on that
+// branch and differs from a clone on another branch; a detached HEAD or a profile
+// without a ref cannot be told. A tag profile agrees with a HEAD at that tag's
+// commit, a commit profile with a HEAD at that commit, and both differ from a
+// clone on a branch.
+func headAgrees(gitDir string, p Profile) int {
+	if p.Ref == "" || !filepath.IsLocal(p.Ref) {
+		return headUnknown
+	}
+	head := strings.TrimSpace(readSmall(filepath.Join(gitDir, "HEAD")))
+	if head == "" {
+		return headUnknown
+	}
+	if branch, ok := strings.CutPrefix(head, "ref: refs/heads/"); ok {
+		if (p.RefType == "" || p.RefType == "branch") && branch == p.Ref {
+			return headAgree
+		}
+		return headDiffers
+	}
+	if !isHexSHA(head) {
+		return headUnknown
+	}
+	switch p.RefType {
+	case "commit":
+		if len(p.Ref) >= 7 && strings.HasPrefix(head, strings.ToLower(p.Ref)) {
+			return headAgree
+		}
+		return headDiffers
+	case "tag":
+		if tagCommit(gitDir, p.Ref) == head {
+			return headAgree
+		}
+	}
+	return headUnknown
+}
+
+// tagCommit is the commit id of tag, from its loose file or packed-refs ("" when
+// it is neither: an annotated tag's own object id is not a commit id, so it never
+// agrees by accident).
+func tagCommit(gitDir, tag string) string {
+	if id := strings.TrimSpace(readSmall(filepath.Join(gitDir, "refs", "tags", tag))); isHexSHA(id) {
+		return id
+	}
+	for _, line := range strings.Split(readSmall(filepath.Join(gitDir, "packed-refs")), "\n") {
+		id, ref, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok && ref == "refs/tags/"+tag && isHexSHA(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+func isHexSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// readSmall is the content of a regular file of at most guessMaxConfig bytes, ""
+// for anything else (missing, a symlink, a FIFO, too large): doctor never opens
+// something that could block or be large.
+func readSmall(path string) string {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > guessMaxConfig {
 		return ""
 	}
-	return CollapseHome(found[0], home)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // gitConfigRemoteURLs are the url values of the [remote "..."] sections of a git

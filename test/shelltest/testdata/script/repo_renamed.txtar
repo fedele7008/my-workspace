@@ -9,12 +9,19 @@ env MW_ADDON_DIR=/opt/mw/addons
 mkdir xdg/config/my-workspace
 cp cfg/config.yaml xdg/config/my-workspace/config.yaml
 cp cfg/repo.yaml xdg/config/my-workspace/repo.yaml
-# The renamed clone: a hand-written .git/config, no real repository.
+# The renamed clone: a hand-written .git/config and HEAD on the profile's branch,
+# no real repository.
 mkdir home/work/prod-renamed/.git
 cp cfg/gitconfig home/work/prod-renamed/.git/config
+cp cfg/head home/work/prod-renamed/.git/HEAD
 # Another clone with a different remote must not be offered.
 mkdir home/work/other/.git
 cp cfg/gitconfig-other home/work/other/.git/config
+# A clone of the same remote on another version's branch must not be offered
+# either (WR-03): the remote alone does not say which checkout was renamed.
+mkdir home/work/prod-7.3/.git
+cp cfg/gitconfig home/work/prod-7.3/.git/config
+cp cfg/head-other home/work/prod-7.3/.git/HEAD
 
 # The old folder is gone: doctor warns and names the renamed clone.
 ! exists home/work/prod-7.2
@@ -22,6 +29,7 @@ exec sh -c 'my-workspace doctor > out.txt 2>&1; true'
 grep '! p72: ~/work/prod-7.2 is missing' out.txt
 grep 'fix: repo edit p72 --path ~/work/prod-renamed \(it looks renamed: ~/work/prod-renamed is a clone of the same remote; or forget it: repo rm p72\)' out.txt
 ! grep 'work/other' out.txt
+! grep 'work/prod-7.3' out.txt
 # Doctor only looked.
 cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
 ! exists home/work/prod-7.2
@@ -64,6 +72,10 @@ profiles:
 [remote "origin"]
 	url = git@example.com:team/prod
 	fetch = +refs/heads/*:refs/remotes/origin/*
+-- cfg/head --
+ref: refs/heads/release/7.10
+-- cfg/head-other --
+ref: refs/heads/release/7.3
 -- cfg/gitconfig-other --
 [remote "origin"]
 	url = git@example.com:team/other.git

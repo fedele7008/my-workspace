@@ -716,6 +716,14 @@ func writeGitConfig(t *testing.T, dir, content string) {
 	}
 }
 
+// writeHead writes dir/.git/HEAD (dir must already hold .git).
+func writeHead(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func remoteConfig(url string) string {
 	return "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = " + url + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
 }
@@ -742,9 +750,75 @@ func TestRepoDoctorRenamedGuess(t *testing.T) {
 		ctx, home := doctorCtx(t, profile)
 		// A trailing .git and a different case of nothing else must not matter.
 		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig("git@example.com:team/gone"))
+		writeHead(t, filepath.Join(home, "work", "gone-renamed"), "ref: refs/heads/main\n")
 		writeGitConfig(t, filepath.Join(home, "work", "other"), remoteConfig("git@example.com:team/other.git"))
 		if got := fix(t, ctx); got != guessed {
 			t.Errorf("fix = %q, want %q", got, guessed)
+		}
+	})
+
+	t.Run("a clone whose ref cannot be compared is only a might-be", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig(remote)) // no HEAD
+		want := "repo edit gone --path ~/work/gone-renamed (it might be renamed: ~/work/gone-renamed is a clone of the same remote, but its checked-out ref could not be checked against the profile's; or forget it: repo rm gone)"
+		if got := fix(t, ctx); got != want {
+			t.Errorf("fix = %q, want %q", got, want)
+		}
+		writeHead(t, filepath.Join(home, "work", "gone-renamed"), "0123456789abcdef0123456789abcdef01234567\n") // detached
+		if got := fix(t, ctx); got != want {
+			t.Errorf("detached HEAD: fix = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a clone of another version is not the rename (WR-03)", func(t *testing.T) {
+		ctx, home := doctorCtx(t, profile)
+		other := filepath.Join(home, "work", "gone-7.3")
+		writeGitConfig(t, other, remoteConfig(remote))
+		writeHead(t, other, "ref: refs/heads/release/7.3\n")
+		if got := fix(t, ctx); got != clonable {
+			t.Errorf("fix = %q, want %q", got, clonable)
+		}
+		// With the clone of the right branch beside it, that one is the guess.
+		right := filepath.Join(home, "work", "gone-renamed")
+		writeGitConfig(t, right, remoteConfig(remote))
+		writeHead(t, right, "ref: refs/heads/main\n")
+		if got := fix(t, ctx); got != guessed {
+			t.Errorf("fix = %q, want %q", got, guessed)
+		}
+	})
+
+	t.Run("a tag and a commit profile compare HEAD with the tag or commit", func(t *testing.T) {
+		const sha = "0123456789abcdef0123456789abcdef01234567"
+		tagged := "schema: 1\nprofiles:\n  - alias: gone\n    parent: ~/work\n    dir: gone\n    project: gone\n    remote: " + remote + "\n    ref: v1.0\n    ref_type: tag\n"
+		ctx, home := doctorCtx(t, tagged)
+		dir := filepath.Join(home, "work", "gone-renamed")
+		writeGitConfig(t, dir, remoteConfig(remote))
+		writeHead(t, dir, sha+"\n")
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "refs", "tags"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "tags", "v1.0"), []byte(sha+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := fix(t, ctx); got != guessed {
+			t.Errorf("tag at HEAD: fix = %q, want %q", got, guessed)
+		}
+		writeHead(t, dir, "ref: refs/heads/main\n")
+		if got := fix(t, ctx); strings.Contains(got, "--path ~/work/gone-renamed") {
+			t.Errorf("a clone on a branch was offered for a tag profile: %q", got)
+		}
+	})
+
+	t.Run("a folder two missing profiles would get is nobody's guess", func(t *testing.T) {
+		two := profile + "  - alias: gone2\n    parent: ~/work\n    dir: gone2\n    project: gone\n    remote: " + remote + "\n    ref: main\n"
+		ctx, home := doctorCtx(t, two)
+		dir := filepath.Join(home, "work", "gone-renamed")
+		writeGitConfig(t, dir, remoteConfig(remote))
+		writeHead(t, dir, "ref: refs/heads/main\n")
+		for _, c := range doctorChecks(t, ctx) {
+			if strings.Contains(c.Fix, "--path ~/work/gone-renamed") {
+				t.Errorf("both missing profiles were pointed at one clone: %q", c.Fix)
+			}
 		}
 	})
 
@@ -752,6 +826,7 @@ func TestRepoDoctorRenamedGuess(t *testing.T) {
 		ctx, home := doctorCtx(t, profile)
 		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"),
 			"# comment\n[remote \"upstream\"]\n\turl = git@example.com:other/x.git\n[remote \"fork\"]\n\turl = \""+remote+"/\"\n")
+		writeHead(t, filepath.Join(home, "work", "gone-renamed"), "ref: refs/heads/main\n")
 		if got := fix(t, ctx); got != guessed {
 			t.Errorf("fix = %q, want %q", got, guessed)
 		}
@@ -836,6 +911,7 @@ func TestRepoDoctorRenamedGuess(t *testing.T) {
 	t.Run("the user's command name is used and no default word is left", func(t *testing.T) {
 		ctx, home := doctorCtx(t, profile)
 		writeGitConfig(t, filepath.Join(home, "work", "gone-renamed"), remoteConfig(remote))
+		writeHead(t, filepath.Join(home, "work", "gone-renamed"), "ref: refs/heads/main\n")
 		t.Setenv("MW_COMMAND_NAMES", `{"repo":"rp"}`)
 		named := addonsdk.FromEnv()
 		named.Addon, named.AddonConfig, named.StateDir, named.Settings = ctx.Addon, ctx.AddonConfig, ctx.StateDir, ctx.Settings

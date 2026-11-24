@@ -1048,7 +1048,7 @@ repo
 <figcaption>보고서 중 repo 부분만 보여 줘요.</figcaption>
 </figure>
 <ul>
-<li>디렉터리가 없는 프로필. 해결 방법은 알맞은 원격, 브랜치, 폴더를 담은 <code>repo clone</code> 명령이거나, 폴더 이름만 바꾸거나 옮겼다면 <code>repo edit NAME --path &lt;new-folder&gt;</code>이거나, 프로필을 잊는 <code>repo rm</code>이에요. 같은 폴더 안에서 등록되지 않은 클론 하나만 같은 원격을 가지고 있으면, doctor는 <code>--path</code> 해결 방법에 그 폴더를 알려 줘요. 그 클론을 찾으려고 읽는 것은 <code>.git/config</code> 하나뿐이에요. 원격이나 브랜치가 없는 프로필, 커밋을 가리키는 프로필은 다시 클론할 수 없어요. 경로를 다시 가리키게 하거나 잊는 수밖에 없어요.</li>
+<li>디렉터리가 없는 프로필. 해결 방법은 알맞은 원격, 브랜치, 폴더를 담은 <code>repo clone</code> 명령이거나, 폴더 이름만 바꾸거나 옮겼다면 <code>repo edit NAME --path &lt;new-folder&gt;</code>이거나, 프로필을 잊는 <code>repo rm</code>이에요. 같은 폴더 안에서 등록되지 않은 클론 하나만 같은 원격을 가지고 있으면, doctor는 <code>--path</code> 해결 방법에 그 폴더를 알려 줘요. 그 클론을 찾으려고 읽는 것은 클론의 <code>.git/config</code>와 <code>.git/HEAD</code>뿐이에요. 다른 브랜치가 체크아웃된 클론은 건너뛰어요. 원격 하나에 버전마다 체크아웃이 있는 경우가 많기 때문이에요. 클론이 프로필의 브랜치나 태그에 있으면 해결 방법에 "it looks renamed"라고 나오고, 분리된 HEAD처럼 알 수 없으면 "it might be renamed"라고 나와요. 누락된 프로필 둘 이상에 같은 폴더가 걸리면 어느 쪽에도 알려 주지 않아요. 원격이나 브랜치가 없는 프로필, 커밋을 가리키는 프로필은 다시 클론할 수 없어요. 경로를 다시 가리키게 하거나 잊는 수밖에 없어요.</li>
 <li>없어진 프로필이 둘 이상 같은 폴더에 있고 그 폴더마저 없을 때예요. 예를 들어 폴더 이름을 바꾼 뒤가 그래요. 점검 하나가 없어진 폴더에 프로필이 몇 개 있는지 알려 주고, 해결 방법은 <code>repo relocate OLD &lt;new-folder&gt;</code>예요. 프로필 하나하나의 해결 방법은 그대로예요.</li>
 <li>비밀번호가 든 원격. 보고서는 비밀번호를 가려서 보여 줘요. 해결 방법은 ssh 원격과 함께 쓰는 <code>repo edit</code>이거나, git 자격 증명 도우미예요.</li>
 <li>쓸 수 없는 파일. 읽을 수 없는 <code>repo.yaml</code>은 오류 하나이고, 다른 것은 더 확인하지 않아요. 무시한 항목이나 읽을 수 없는 이동 기록은 경고예요.</li>
