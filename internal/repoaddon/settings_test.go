@@ -54,6 +54,26 @@ func TestLoadSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("columns", func(t *testing.T) {
+		all := []Column{"alias", "project", "version", "ref", "path"}
+		if s, warns := LoadSettings(settingsOf(`{}`), home); !reflect.DeepEqual(s.Columns, all) || len(warns) != 0 {
+			t.Errorf("absent: %v, warnings %v", s.Columns, warns)
+		}
+		if s, warns := LoadSettings(settingsOf(`{"columns":["Path","alias"]}`), home); !reflect.DeepEqual(s.Columns, []Column{"path", "alias"}) || len(warns) != 0 {
+			t.Errorf("valid: %v, warnings %v", s.Columns, warns)
+		}
+		for _, raw := range []string{`{"columns":["nope"]}`, `{"columns":[]}`} {
+			s, warns := LoadSettings(settingsOf(raw), home)
+			if !reflect.DeepEqual(s.Columns, all) || len(warns) != 1 || !strings.Contains(warns[0], "addons.repo.settings.columns") {
+				t.Errorf("%s: %v, warnings %v", raw, s.Columns, warns)
+			}
+		}
+		s, warns := LoadSettings(settingsOf(`{"columns":"alias"}`), home)
+		if !reflect.DeepEqual(s.Columns, all) || len(warns) != 1 || !strings.Contains(warns[0], "addons.repo.settings.columns") {
+			t.Errorf("wrong type: %v, warnings %v", s.Columns, warns)
+		}
+	})
+
 	t.Run("single_branch", func(t *testing.T) {
 		if s, warns := LoadSettings(settingsOf(`{"single_branch":true}`), home); !s.SingleBranch || len(warns) != 0 {
 			t.Errorf("true: %+v, warnings %v", s, warns)
