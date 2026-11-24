@@ -24,8 +24,11 @@ const unprintableArg = "<name with unprintable characters>"
 // needed. Anything else goes in single quotes, where only two characters need
 // care and both are written the same way in all three shells: "'" becomes
 // quote, backslash, quote, quote (close, a literal quote outside quotes, reopen),
-// and "\" is written outside the quotes as two backslashes, because fish reads a
-// backslash inside single quotes as an escape and POSIX shells do not. No
+// and "\" is written outside the single quotes as "\\" in double quotes, because
+// fish reads a backslash inside single quotes as an escape and POSIX shells do
+// not. A bare \\ there would read the same, but fish 3.1 then takes the reopening
+// quote for an escaped one while it looks for command substitutions, and a "(" or
+// ")" after it fails the whole line with "Mismatched parenthesis". No
 // character reaches a shell unquoted unless it is a letter, digit, one of
 // _@+:,./- or a printable non-ASCII character, so a folder named `a;b`, `$(x)` or
 // `my project` stays one inert word.
@@ -57,7 +60,7 @@ func shellWord(s string) string {
 		case '\'':
 			b.WriteString(`'\''`)
 		case '\\':
-			b.WriteString(`'\\'`)
+			b.WriteString(`'"\\"'`)
 		default:
 			b.WriteRune(r)
 		}

@@ -29,6 +29,9 @@ func TestShellArgRoundTrip(t *testing.T) {
 	}
 	values := append(hostileCorpus(), randomStrings(200)...)
 	values = append(values, "my project", "a;b", "$(x)", "it's", `a\b`, `a\`, "한글 폴더")
+	// A backslash right before a quoted run that holds a parenthesis: fish 3.1
+	// failed the whole line with "Mismatched parenthesis" for these.
+	values = append(values, `\)`, `a\(b)`, `x)\(y`, `\'(`, `\\(`)
 
 	for _, sh := range []Shell{Bash, Zsh, Fish} {
 		out := filepath.Join(home, "out."+string(sh))
