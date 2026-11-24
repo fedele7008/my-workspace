@@ -46,3 +46,8 @@ function __mw_c_rj-2
 end
 builtin complete -c rj-2 -e
 builtin complete -c rj-2 -f -a '(__mw_c_rj-2)'
+function __mw_e_mw
+    __mw_complete '/opt/mw/bin/my-workspace' __complete
+end
+builtin complete -c mw -e
+builtin complete -c mw -f -a '(__mw_e_mw)'

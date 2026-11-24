@@ -89,3 +89,5 @@ __mw_c_bm() { __mw_complete '/opt/mw/bin/my-workspace' __complete-fn 'example' '
 __mw_register bm 2>/dev/null || :
 __mw_c_rj-2() { __mw_complete '/tmp/mw h/it'\''s' __complete-fn 're'\''po' 'ju$(touch PWNED)mp'; }
 __mw_register rj-2 2>/dev/null || :
+__mw_e_mw() { __mw_complete '/opt/mw/bin/my-workspace' __complete; }
+__mw_register mw e 2>/dev/null || :

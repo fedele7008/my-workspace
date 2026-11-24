@@ -44,3 +44,5 @@ __mw_c_bm() { __mw_complete '/opt/mw/bin/my-workspace' __complete-fn 'example' '
 \builtin complete -F __mw_c_bm -- bm 2>/dev/null || :
 __mw_c_rj-2() { __mw_complete '/tmp/mw h/it'\''s' __complete-fn 're'\''po' 'ju$(touch PWNED)mp'; }
 \builtin complete -F __mw_c_rj-2 -- rj-2 2>/dev/null || :
+__mw_e_mw() { __mw_complete '/opt/mw/bin/my-workspace' __complete; }
+\builtin complete -F __mw_e_mw -- mw 2>/dev/null || :

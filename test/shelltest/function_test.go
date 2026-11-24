@@ -252,7 +252,8 @@ func renderSample(t *testing.T, sh Shell) string {
 
 // renderCompleteSample is the completion text init writes for a function in shell
 // sh: the shared completer once, then the stub of the example function and of one
-// whose core path, add-on and command id are hostile on purpose.
+// whose core path, add-on and command id are hostile on purpose, then the entry
+// function's stub (for the name mw, as in a default setup).
 func renderCompleteSample(t *testing.T, sh Shell) string {
 	t.Helper()
 	d := dialectOf(t, sh)
@@ -264,6 +265,7 @@ func renderCompleteSample(t *testing.T, sh Shell) string {
 		func() (string, error) {
 			return d.RenderComplete("/tmp/mw h/it's", dialect.FunctionSpec{Name: "rj-2", Addon: "re'po", CommandID: "ju$(touch PWNED)mp"})
 		},
+		func() (string, error) { return d.RenderEntryComplete(core, "mw") },
 	} {
 		part, err := step()
 		if err != nil {

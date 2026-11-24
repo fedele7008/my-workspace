@@ -1,8 +1,10 @@
 package shelltest
 
 import (
+	"fmt"
 	"os/exec"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,6 +14,13 @@ const (
 	// latencyFlag is the init time above which a median is flagged in the log. It
 	// never fails the run: Phase 6 owns the budget (SHELL-08).
 	latencyFlag = 20 * time.Millisecond
+
+	// completeRuns and completeDeadline belong to TestCompleteLatency: the number of
+	// timed Tab answers, and the completion deadline (addon.CompleteTimeout) above
+	// which the shell would be given nothing.
+	completeRuns     = 15
+	completeProfiles = 200
+	completeDeadline = 500 * time.Millisecond
 )
 
 // median is the median of ds: the mean of the two middle values for an even
@@ -36,11 +45,18 @@ func median(ds []time.Duration) time.Duration {
 // recorded in deferred-items.md, and it has nothing to do with the timing.
 func timeRuns(t *testing.T, h *Home, tolerateStatus1 bool, build func() *exec.Cmd) []time.Duration {
 	t.Helper()
-	out := make([]time.Duration, 0, latencyRuns)
-	for i := 0; i < latencyRuns; i++ {
+	return timeRunsN(t, h, latencyRuns, tolerateStatus1, build)
+}
+
+// timeRunsN is timeRuns with the number of runs. Entries the command already has
+// in its Env come after the home's, so a command can set a variable of its own.
+func timeRunsN(t *testing.T, h *Home, runs int, tolerateStatus1 bool, build func() *exec.Cmd) []time.Duration {
+	t.Helper()
+	out := make([]time.Duration, 0, runs)
+	for i := 0; i < runs; i++ {
 		cmd := build()
 		cmd.Dir = h.Dir
-		cmd.Env = append(h.Env(), "XDG_DATA_HOME="+h.Path(".local/share"))
+		cmd.Env = append(append(h.Env(), "XDG_DATA_HOME="+h.Path(".local/share")), cmd.Env...)
 		begin := time.Now()
 		b, err := cmd.CombinedOutput()
 		took := time.Since(begin)
@@ -100,4 +116,50 @@ func TestInitLatency(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestCompleteLatency (Pitfall 7, D-09) records how long one Tab takes on a large
+// registry: the median of 15 runs of the `__complete-fn repo jump` call a stub
+// makes, with the repo add-on enabled, 200 profiles and a warm manifest cache. It
+// logs the median and the slowest run per lane and fails only when the median is
+// above the completion deadline: past it the add-on call is cut off and the shell
+// is given nothing, so Tab would silently stop working.
+func TestCompleteLatency(t *testing.T) {
+	RequireContainer(t)
+	h := NewHome(t)
+	enableRepo(h)
+	var yaml strings.Builder
+	yaml.WriteString("schema: 1\nprofiles:\n")
+	for i := 0; i < completeProfiles; i++ {
+		fmt.Fprintf(&yaml, "  - alias: p%03d\n    parent: ~/work\n    dir: prod-%d\n    project: prod\n    version: \"%d.%d\"\n", i, i, i/10, i%10)
+	}
+	h.WriteFile(".config/my-workspace/repo.yaml", yaml.String())
+
+	complete := func() *exec.Cmd {
+		cmd := exec.Command(coreBin, "__complete-fn", "repo", "jump", "--", "")
+		cmd.Env = []string{"MW_SHELL=bash"}
+		return cmd
+	}
+	// Warm the manifest cache, and prove the call answers what is being timed.
+	warm := complete()
+	warm.Dir = h.Dir
+	warm.Env = append(h.Env(), "MW_SHELL=bash")
+	out, err := warm.CombinedOutput()
+	if err != nil {
+		t.Fatalf("warm-up __complete-fn: %v\n%s", err, out)
+	}
+	if n := strings.Count(string(out), "\n"); n < completeProfiles {
+		t.Fatalf("__complete-fn answered %d lines for %d profiles; the timing would mean nothing\n%.400s", n, completeProfiles, out)
+	}
+
+	runs := timeRunsN(t, h, completeRuns, false, complete)
+	m := median(runs)
+	slowest := runs[0]
+	for _, d := range runs {
+		slowest = max(slowest, d)
+	}
+	t.Logf("complete-latency lane=%s profiles=%d runs=%d median=%s slowest=%s", Lane(), completeProfiles, completeRuns, m, slowest)
+	if m > completeDeadline {
+		t.Errorf("complete-latency above the %s completion deadline: lane=%s median=%s", completeDeadline, Lane(), m)
+	}
 }
