@@ -692,7 +692,11 @@ cmp before.txt after.txt</code></pre>
 </tr>
 <tr>
 <td><code>portable_binaries</code></td>
-<td><code>--with-binaries</code>는 프로그램을 함께 옮기고, 이미 설치된 프로그램은 바꾸지 않아요.</td>
+<td><code>--with-binaries</code>는 프로그램을 함께 옮기고, 이미 설치된 프로그램은 바꾸지 않아요. 터미널도 <code>--yes</code>도 없으면 번들의 애드온 프로그램은 설치도 실행도 하지 않고 데이터만 보관해요. 미리 보기는 물어볼 거라고 알려 주고, <code>--yes</code>는 설치해서 실행해요.</td>
+</tr>
+<tr>
+<td><code>portable_binaries_resume</code></td>
+<td>보류된 프로그램은 <code>import --resume</code>이 yes를 받을 때까지 설치되지 않아요. yes를 받으면 보관해 둔 번들에서 설치하고, 애드온이 자기 데이터를 받아요. <code>doctor</code>가 해결 방법을 알려 주고, resume은 코어를 설치하지 않아요.</td>
 </tr>
 <tr>
 <td><code>portable_pending</code></td>
@@ -736,13 +740,17 @@ cmp before.txt after.txt</code></pre>
 <td>애드온은 자기 포그라운드 그룹에서 돌고, Ctrl-Z는 무시되고, Ctrl-C와 SIGTERM이 애드온과 그 자식을 끝내고, 터미널이 돌아와요.</td>
 </tr>
 <tr>
+<td><code>TestImportBundledPrograms</code></td>
+<td>터미널에서 import는 번들의 애드온 프로그램을 설치하고 실행하기 전에 물어봐요. <code>n</code>이면 프로그램을 남기지 않고 아무것도 실행하지 않으며, <code>y</code>이면 설치해서 실행해요. no라고 한 뒤에는 <code>import --resume</code>이 다시 물어봐요.</td>
+</tr>
+<tr>
 <td><code>TestImportThenShell</code>, <code>TestPortableTracer</code></td>
 <td>한 홈에서 export한 워크스페이스를 다른 홈에 import하고, 거기서 살아 있는 셸이 클론으로 이동해요.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>단위 테스트도 코드 옆에 있어요. <code>internal/bundle</code>의 테스트는 손상과 악의적인 입력을, <code>internal/rchook</code>의 테스트는 rc 파일의 모든 모양을, <code>internal/doctor</code>의 테스트는 점검과 수리를 시험해요. <code>make test</code>가 내 컴퓨터에서 이것들을 돌려요.</p>
+<p>단위 테스트도 코드 옆에 있어요. <code>internal/bundle</code>의 테스트는 손상과 악의적인 입력을, <code>internal/rchook</code>의 테스트는 rc 파일의 모든 모양을, <code>internal/doctor</code>의 테스트는 점검과 수리를 시험해요. <code>internal/portable</code>의 테스트는 동의 게이트를 모든 갈래에서(<code>TestImportGatesBundledPrograms</code>, <code>TestResumeGatesBundledPrograms</code>) 시험해요. <code>make test</code>가 내 컴퓨터에서 이것들을 돌려요.</p>
 <h3 id="working-trees"><a class="anchor" href="#working-trees">작업 트리</a></h3>
 <p><a href="glossary.html#working-tree">작업 트리</a>는 체크아웃의 폴더 전체예요. <code>export --with-trees</code>가 이것을 번들에 담기 때문에, 어디에도 푸시한 적 없는 저장소도 옮겨도 살아남아요. 스크립트 두 개는 터미널 없이 이것을 다루고, pty 테스트 두 개는 터미널이 있어야 하는 질문을 다뤄요.</p>
 <div class="table-wrap">

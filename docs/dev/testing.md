@@ -375,7 +375,8 @@ These scripts are in `test/shelltest/testdata/script`:
 | `portable_workroot` | Profiles, the [work root](../site/en/glossary.html#work-root) and the jump history move without carrying a path of the old home. |
 | `portable_clone` | Missing repositories are cloned again with a real git. A kept, a failed and a commit-pinned one are each reported. |
 | `portable_notty` | Without a terminal, import does only the safe part and leaves every rc file as it was. |
-| `portable_binaries` | `--with-binaries` carries the programs and never replaces an installed one. |
+| `portable_binaries` | `--with-binaries` carries the programs and never replaces an installed one. Without a terminal and without `--yes`, an add-on program from the bundle is neither installed nor run and its data is kept. A dry run says it would ask, and `--yes` installs and runs it. |
+| `portable_binaries_resume` | A held program stays out until `import --resume` gets a yes. Then it is installed from the kept bundle and the add-on takes its data. `doctor` names the fix, and resume never installs the core. |
 | `portable_pending` | Data for an add-on that is not installed yet is kept encrypted and applied by `import --resume`. |
 | `hook_install` | The hook block goes in after a preview and a backup, and no byte outside it changes. |
 | `doctor_core`, `doctor_names`, `doctor_addons`, `doctor_fix` | The report, its exit codes, the names section, the add-ons' own checks and `--fix`. |
@@ -388,9 +389,10 @@ The scripts run the real binaries, but a few things need a terminal. Those are G
 | `TestHookConfirm` | The hook change is shown first and applied only after a `y`. |
 | `TestImportChecklist` | Import offers the missing repositories in a checklist, clones only the selected ones and asks before the hook. |
 | `TestImportPassthrough` | The add-on runs in its own foreground group, Ctrl-Z is ignored, Ctrl-C and SIGTERM end it and its children, and the terminal comes back. |
+| `TestImportBundledPrograms` | On a terminal, import asks before it installs and runs an add-on program from the bundle. `n` leaves no program and runs none of it, `y` installs and runs it, and `import --resume` asks again after a no. |
 | `TestImportThenShell`, `TestPortableTracer` | A workspace exported from one home is imported into another, and a live shell there jumps into the clone. |
 
-Unit tests sit next to the code too. Those of `internal/bundle` cover damage and hostile input. Those of `internal/rchook` cover every rc file shape. Those of `internal/doctor` cover the checks and the fixes. `make test` runs them on your machine.
+Unit tests sit next to the code too. Those of `internal/bundle` cover damage and hostile input. Those of `internal/rchook` cover every rc file shape. Those of `internal/doctor` cover the checks and the fixes. Those of `internal/portable` cover the consent gate on every branch (`TestImportGatesBundledPrograms`, `TestResumeGatesBundledPrograms`). `make test` runs them on your machine.
 
 ### Working trees
 

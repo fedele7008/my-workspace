@@ -379,7 +379,8 @@ cmp before.txt after.txt
 | `portable_workroot` | 프로필, [작업 루트(work_root)](../../site/ko/glossary.html#work-root), 이동 기록이 옛 홈의 경로를 담지 않고 옮겨 가요. |
 | `portable_clone` | 없는 저장소를 진짜 git으로 다시 클론해요. 그대로 둔 것, 실패한 것, 커밋에 고정된 것을 각각 알려 줘요. |
 | `portable_notty` | 터미널이 없으면 import는 안전한 부분만 하고 모든 rc 파일을 그대로 둬요. |
-| `portable_binaries` | `--with-binaries`는 프로그램을 함께 옮기고, 이미 설치된 프로그램은 바꾸지 않아요. |
+| `portable_binaries` | `--with-binaries`는 프로그램을 함께 옮기고, 이미 설치된 프로그램은 바꾸지 않아요. 터미널도 `--yes`도 없으면 번들의 애드온 프로그램은 설치도 실행도 하지 않고 데이터만 보관해요. 미리 보기는 물어볼 거라고 알려 주고, `--yes`는 설치해서 실행해요. |
+| `portable_binaries_resume` | 보류된 프로그램은 `import --resume`이 yes를 받을 때까지 설치되지 않아요. yes를 받으면 보관해 둔 번들에서 설치하고, 애드온이 자기 데이터를 받아요. `doctor`가 해결 방법을 알려 주고, resume은 코어를 설치하지 않아요. |
 | `portable_pending` | 아직 설치하지 않은 애드온의 데이터는 암호화해서 보관하고, `import --resume`이 적용해요. |
 | `hook_install` | 미리보기와 백업을 거쳐 훅 블록이 들어가고, 블록 밖의 바이트는 하나도 바뀌지 않아요. |
 | `doctor_core`, `doctor_names`, `doctor_addons`, `doctor_fix` | 보고서와 종료 코드, 이름 섹션, 애드온 자체 점검, `--fix`예요. |
@@ -392,9 +393,10 @@ cmp before.txt after.txt
 | `TestHookConfirm` | 훅 변경을 먼저 보여 주고 `y`를 받은 뒤에만 적용해요. |
 | `TestImportChecklist` | import는 없는 저장소를 체크리스트로 제안하고, 고른 것만 클론하고, 훅은 먼저 물어봐요. |
 | `TestImportPassthrough` | 애드온은 자기 포그라운드 그룹에서 돌고, Ctrl-Z는 무시되고, Ctrl-C와 SIGTERM이 애드온과 그 자식을 끝내고, 터미널이 돌아와요. |
+| `TestImportBundledPrograms` | 터미널에서 import는 번들의 애드온 프로그램을 설치하고 실행하기 전에 물어봐요. `n`이면 프로그램을 남기지 않고 아무것도 실행하지 않으며, `y`이면 설치해서 실행해요. no라고 한 뒤에는 `import --resume`이 다시 물어봐요. |
 | `TestImportThenShell`, `TestPortableTracer` | 한 홈에서 export한 워크스페이스를 다른 홈에 import하고, 거기서 살아 있는 셸이 클론으로 이동해요. |
 
-단위 테스트도 코드 옆에 있어요. `internal/bundle`의 테스트는 손상과 악의적인 입력을, `internal/rchook`의 테스트는 rc 파일의 모든 모양을, `internal/doctor`의 테스트는 점검과 수리를 시험해요. `make test`가 내 컴퓨터에서 이것들을 돌려요.
+단위 테스트도 코드 옆에 있어요. `internal/bundle`의 테스트는 손상과 악의적인 입력을, `internal/rchook`의 테스트는 rc 파일의 모든 모양을, `internal/doctor`의 테스트는 점검과 수리를 시험해요. `internal/portable`의 테스트는 동의 게이트를 모든 갈래에서(`TestImportGatesBundledPrograms`, `TestResumeGatesBundledPrograms`) 시험해요. `make test`가 내 컴퓨터에서 이것들을 돌려요.
 
 ### 작업 트리
 

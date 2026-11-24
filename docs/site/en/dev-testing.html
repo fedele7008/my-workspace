@@ -690,7 +690,11 @@ cmp before.txt after.txt</code></pre>
 </tr>
 <tr>
 <td><code>portable_binaries</code></td>
-<td><code>--with-binaries</code> carries the programs and never replaces an installed one.</td>
+<td><code>--with-binaries</code> carries the programs and never replaces an installed one. Without a terminal and without <code>--yes</code>, an add-on program from the bundle is neither installed nor run and its data is kept. A dry run says it would ask, and <code>--yes</code> installs and runs it.</td>
+</tr>
+<tr>
+<td><code>portable_binaries_resume</code></td>
+<td>A held program stays out until <code>import --resume</code> gets a yes. Then it is installed from the kept bundle and the add-on takes its data. <code>doctor</code> names the fix, and resume never installs the core.</td>
 </tr>
 <tr>
 <td><code>portable_pending</code></td>
@@ -734,13 +738,17 @@ cmp before.txt after.txt</code></pre>
 <td>The add-on runs in its own foreground group, Ctrl-Z is ignored, Ctrl-C and SIGTERM end it and its children, and the terminal comes back.</td>
 </tr>
 <tr>
+<td><code>TestImportBundledPrograms</code></td>
+<td>On a terminal, import asks before it installs and runs an add-on program from the bundle. <code>n</code> leaves no program and runs none of it, <code>y</code> installs and runs it, and <code>import --resume</code> asks again after a no.</td>
+</tr>
+<tr>
 <td><code>TestImportThenShell</code>, <code>TestPortableTracer</code></td>
 <td>A workspace exported from one home is imported into another, and a live shell there jumps into the clone.</td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Unit tests sit next to the code too. Those of <code>internal/bundle</code> cover damage and hostile input. Those of <code>internal/rchook</code> cover every rc file shape. Those of <code>internal/doctor</code> cover the checks and the fixes. <code>make test</code> runs them on your machine.</p>
+<p>Unit tests sit next to the code too. Those of <code>internal/bundle</code> cover damage and hostile input. Those of <code>internal/rchook</code> cover every rc file shape. Those of <code>internal/doctor</code> cover the checks and the fixes. Those of <code>internal/portable</code> cover the consent gate on every branch (<code>TestImportGatesBundledPrograms</code>, <code>TestResumeGatesBundledPrograms</code>). <code>make test</code> runs them on your machine.</p>
 <h3 id="working-trees"><a class="anchor" href="#working-trees">Working trees</a></h3>
 <p>A <a href="glossary.html#working-tree">working tree</a> is the whole folder of a checkout. <code>export --with-trees</code> packs it into the bundle, so a repository that was never pushed anywhere survives a move. Two scripts cover this without a terminal and two pty tests cover the questions that need one.</p>
 <div class="table-wrap">
