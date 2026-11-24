@@ -63,6 +63,9 @@
 <li><a href="#output-exit-codes-and-timeouts">Output, exit codes and timeouts</a></li>
 <li><a href="#capability-queries">Capability queries</a></li>
 <li><a href="#pickers">Pickers</a></li>
+<li><a href="#help-and-completion">Help and completion</a></li>
+<li><a href="#your-users-names">Your user's names</a></li>
+<li><a href="#editable-files-and-validation">Editable files and validation</a></li>
 <li><a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></li>
 <li><a href="#the-go-sdk">The Go SDK</a></li>
 <li><a href="#details">Details</a></li>
@@ -133,7 +136,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
     enabled: true</code></pre>
 <p>Now <code>hi</code> prints <code>hello from hello</code> on stderr and takes you to your home directory. The rest of this page explains each part you just used.</p>
 <h2 id="verbs"><a class="anchor" href="#verbs">How the core calls your add-on</a></h2>
-<p>Your program must answer the core in four ways, and the first argument says which one. Each of these is called a verb.</p>
+<p>Your program must answer the core in five ways, and the first argument says which one. Each of these is called a verb.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -169,11 +172,17 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <td>One JSON value on stdout. The request arrives on stdin.</td>
 <td>64 KiB each way, the call timeout.</td>
 </tr>
+<tr>
+<td><code>__complete</code></td>
+<td><code>my-workspace-NAME __complete COMMAND-ID -- WORDS...</code></td>
+<td>One JSON value on stdout: the candidates for the last word. See <a href="#help-and-completion">Help and completion</a>.</td>
+<td>256 KiB, 500 ms.</td>
+</tr>
 </tbody>
 </table>
 </div>
-<p>Three verbs are short calls: <code>__manifest</code>, <code>__init</code> and <code>__query</code>. Each must answer within <code>core.addon_timeout</code>, 2 seconds by default. The verb <code>run</code> is the interactive one: your add-on owns the terminal, Ctrl-C reaches it, and there is no time limit. How the short calls are isolated is in <a href="#how-the-short-calls-run">Details</a>.</p>
-<p>Three more verbs are optional: <code>__export</code>, <code>__import</code> and <code>__doctor</code>. They let your add-on move with the workspace and report its health. <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a> explains them.</p>
+<p>Four verbs are short calls: <code>__manifest</code>, <code>__init</code>, <code>__query</code> and <code>__complete</code>. The first three must answer within <code>core.addon_timeout</code>, 2 seconds by default. <code>__complete</code> has a shorter deadline, 500 ms, because the user is waiting at a Tab. The verb <code>run</code> is the interactive one: your add-on owns the terminal, Ctrl-C reaches it, and there is no time limit. How the short calls are isolated is in <a href="#how-the-short-calls-run">Details</a>.</p>
+<p>Four more verbs are optional: <code>__export</code>, <code>__import</code>, <code>__doctor</code> and <code>__validate</code>. The first three let your add-on move with the workspace and report its health. <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a> explains them. <code>__validate</code> checks a file your add-on owns, and <a href="#editable-files-and-validation">Editable files and validation</a> explains it.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">The manifest</a></h3>
 <p>The manifest is how the core learns your add-on's name and commands, so every add-on needs one. Your program prints it as JSON when the core runs <code>__manifest</code>. Here is the repo add-on's manifest:</p>
 <pre><code class="language-json">{
@@ -223,6 +232,14 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <tr>
 <td><code>lifecycle</code></td>
 <td>Optional. The lifecycle verbs the add-on answers: any of <code>export</code>, <code>import</code> and <code>doctor</code>. Without it, the core never sends them. See <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a>.</td>
+</tr>
+<tr>
+<td><code>features</code></td>
+<td>Optional. What the add-on implements: <code>help</code>, <code>complete</code> and <code>validate</code>. You declare <code>help</code>, and the SDK adds the other two when you set their handlers. <code>my-workspace doctor</code> warns when <code>help</code> or <code>complete</code> is missing. See <a href="#help-and-completion">Help and completion</a>.</td>
+</tr>
+<tr>
+<td><code>files</code></td>
+<td>Optional. The files your add-on owns, each with an <code>id</code>, a <code>path</code> and a <code>summary</code>. See <a href="#editable-files-and-validation">Editable files and validation</a>.</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>
@@ -280,6 +297,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </div>
 <p>For <code>run</code>, the core adds <code>MW_COMMAND_ID</code>, the command id, and <code>MW_DIRECTIVES</code>, the file to append directives to. It also passes on the user's whole environment. The short calls get a much smaller environment, listed in <a href="#the-environment-of-short-calls">Details</a>.</p>
 <p>An <code>__import</code> call also carries <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>, the numbers of the file descriptors for its request and result.</p>
+<p>Two more variables carry the user's own choices. <code>MW_COMMAND_NAMES</code> holds the names the user gave your functions, and the core sets it on <code>run</code>, <code>__complete</code>, <code>__doctor</code> and <code>__validate</code>. <code>MW_UI</code> holds the message symbols, and the core sets it on <code>run</code>. <a href="#your-users-names">Your user's names</a> explains both.</p>
 <h2 id="directives"><a class="anchor" href="#directives">Directives</a></h2>
 <p>Directives are the only way your add-on can change the user's shell. Each one is a JSON object, such as a request to change directory. In <code>run</code>, append them one per line to the file named by <code>MW_DIRECTIVES</code>. Blank lines are ignored, and unknown fields are an error.</p>
 <div class="table-wrap">
@@ -422,11 +440,107 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <td><code>query</code>, <code>prompt</code></td>
 <td>Optional. The <code>query</code> pre-fills the filter, and <code>prompt</code> defaults to <code>&gt; </code>.</td>
 </tr>
+<tr>
+<td><code>title</code></td>
+<td>Optional. One line drawn above the prompt. Put the user's own command name in it, as <a href="#your-users-names">Your user's names</a> explains.</td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P/Ctrl-K move up, Down/Ctrl-N/Ctrl-J move down, Enter chooses, and Esc or Ctrl-C cancels. Ctrl-J moves down and never chooses, but an Enter the user typed before the picker appeared still chooses.</p>
 <p>Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the function waiting for it. The exit codes are 0 chosen, <strong>75</strong> no terminal, <strong>130</strong> cancelled, and 1 for an invalid request or an empty list. With no terminal, the matching items are listed as plain columns on stderr.</p>
+<h2 id="help-and-completion"><a class="anchor" href="#help-and-completion">Help and completion</a></h2>
+<p>Users type your add-on's functions many times a day, so two things must work after any of them: asking for help and pressing Tab. Both are <strong>required</strong>. An add-on that skips them still runs, but its users get no usage text and no <a href="glossary.html#tab-completion">tab completion</a>, and <code>my-workspace doctor</code> warns about it.</p>
+<ul>
+<li><strong>Help.</strong> Every command and sub-command prints its usage on stdout and exits 0 when it gets <code>-h</code>, <code>--help</code> or <code>help</code> as the only argument. A wrong flag or the wrong number of arguments is a usage error: three lines on stderr (the mistake, the usage, and a line such as <code>run 'bm go -h' for help</code>), nothing on stdout, and exit code 2.</li>
+<li><strong>Completion.</strong> Your add-on answers <code>__complete COMMAND-ID -- WORDS...</code> with the candidates for the last word. The words are the arguments after the function name, up to and including the word under the cursor, already unquoted. The last word is empty when the user pressed Tab after a space.</li>
+</ul>
+<p>The answer is one JSON value on stdout. A candidate has a <code>value</code>, which the shell inserts, and an optional one-line <code>description</code>. <code>no_space</code> asks the shell not to add a space after a single match, for example a folder name that continues with a slash.</p>
+<pre><code>{"candidates": [{"value": "work", "description": "~/work"}, {"value": "web", "description": "~/web"}],
+ "no_space": false}</code></pre>
+<p>With the Go SDK you get both almost for free. <code>addonsdk.CommandSpec</code> is one definition of a sub-command: its usage line, summary, examples and flags. From it the SDK prints the help, builds the three-line usage error and lists the flags for Tab, all in the user's own command names:</p>
+<pre><code class="language-go">func goSpec() addonsdk.CommandSpec {
+	return addonsdk.CommandSpec{
+		Sub:      "go",
+		Summary:  "jump to a bookmark and remember it in MW_EXAMPLE_LAST",
+		Usage:    "go &lt;bookmark&gt;",
+		Examples: []string{"go work"},
+		Flags:    pflag.NewFlagSet("go", pflag.ContinueOnError),
+		MinArgs:  1,
+		MaxArgs:  1,
+	}
+}
+
+func run(ctx addonsdk.Context, cmdID string, args []string) int {
+	spec := goSpec()
+	rest, code, done := spec.Parse(ctx, cmdID, args, os.Stdout, os.Stderr)
+	if done {
+		return code // help was printed (0) or the usage was wrong (2)
+	}
+	// rest holds the positional arguments, here the bookmark
+	return verbGo(ctx, rest[0])
+}</code></pre>
+<p>For Tab, set <code>Handlers.Complete</code> and let <code>addonsdk.CompleteArgs</code> do the walking. It skips flags and their values, counts the positional arguments, offers the flags of your spec with their descriptions, and calls your functions only for the values:</p>
+<pre><code class="language-go">func complete(ctx addonsdk.Context, cmdID string, words []string) (protocol.CompleteAnswer, error) {
+	arg := addonsdk.ArgSpec{Spec: goSpec()}
+	arg.Positional = func(index int, prefix string) []protocol.CompleteCandidate {
+		if index != 0 {
+			return nil
+		}
+		return bookmarkCandidates(ctx, prefix)
+	}
+	return addonsdk.CompleteArgs(arg, words), nil
+}
+
+func main() {
+	os.Exit(addonsdk.MainFull(protocol.Manifest{
+		Protocol: protocol.Version,
+		Name:     "example",
+		Version:  "0.1.0",
+		Commands: []protocol.Command{{ID: "go", DefaultName: "bm"}},
+		Features: []string{protocol.FeatureHelp},
+	}, addonsdk.Handlers{Run: run, Complete: complete}))
+}</code></pre>
+<p>An add-on with several sub-commands picks the spec from the first word, as the example add-on does. Its code in <code>cmd/my-workspace-example/main.go</code> is the reference.</p>
+<p>The manifest field <code>features</code> tells the core what you implement: <code>help</code>, <code>complete</code> and <code>validate</code>. You declare <code>help</code> yourself. The SDK adds <code>complete</code> and <code>validate</code> to the printed manifest as soon as you set the matching handler.</p>
+<p>Keep these rules in mind when you answer <code>__complete</code>:</p>
+<ul>
+<li><strong>The answer is data.</strong> Never print shell code or quoting. The core strips control characters, drops a value that is empty, longer than 200 characters or holds a tab or a newline, keeps at most 1000 candidates, cuts each description at 200 characters, and quotes every value for the user's shell itself. This is the same rule as for directives: add-ons never emit shell text.</li>
+<li><strong>Be quick.</strong> The call has 500 ms, or <code>core.addon_timeout</code> if that is smaller, and stdin is closed. Do not use the network, do not prompt, and do not print anything but the JSON: stderr is discarded. When something goes wrong, answer with no candidates.</li>
+<li><strong>Start with the prefix.</strong> Return only the candidates that start with the last word. The core filters again, but a smaller answer is faster.</li>
+</ul>
+<p>Two checks keep this requirement honest. When a user runs <code>my-workspace doctor</code>, an enabled add-on whose manifest declares neither <code>help</code> nor <code>complete</code>, or only one of them, gets a warning (exit code 1): <code>NAME does not declare complete; -h or Tab may not work for its functions</code>. The warning never stops the add-on. The project's conformance suite, <code>TestAddonConformanceHelp</code>, runs every add-on that ships in this repository through <code>-h</code>, <code>--help</code>, <code>help</code>, a bad flag and <code>__complete</code>, with renamed commands, and fails when one of them does not explain itself. A new add-on in this repository adds a row to its <code>confAddons</code> table.</p>
+<h2 id="your-users-names"><a class="anchor" href="#your-users-names">Your user's names</a></h2>
+<p>Users may rename every function you define, in <code>config.yaml</code>. Your default <code>bm</code> may be <code>j</code> on someone's machine, and a message that says "run bm list" would send that user to a command that does not exist. So the rule is: <strong>never print your default names</strong>. Print the names the user chose, in help, usage errors, hints, doctor fix lines and picker titles.</p>
+<p>The core tells you in <code>MW_COMMAND_NAMES</code>, a compact JSON object from command id to the name of the shell function, such as <code>{"go":"j"}</code>. It sets the variable on <code>run</code>, <code>__complete</code>, <code>__doctor</code> and <code>__validate</code>, and not on <code>__manifest</code>, because the manifest cache does not know the user's config. Only the core sets it. A value in the user's own environment never reaches your add-on, and a directive cannot export or unset it.</p>
+<p>With the Go SDK, call <code>ctx.CommandName(id)</code>. It returns the user's name, else the default name from your manifest, else the id itself, so your add-on still prints sensible text when you run it by hand or under an older core:</p>
+<pre><code class="language-go">fmt.Fprintf(os.Stderr, "%s: no bookmark named %q; see: %s list\n",
+	ctx.CommandName("go"), name, ctx.CommandName("go"))</code></pre>
+<p>A picker follows the same rule. <code>PickRequest.Title</code> is one line drawn above the prompt, so put your command name in it, for example <code>ctx.CommandName("go") + ": choose a bookmark"</code>.</p>
+<h3 id="message-symbols"><a class="anchor" href="#message-symbols">Message symbols</a></h3>
+<p>Your messages may start with a small mark: an arrow for where a jump went, a check for success, a warning sign and a cross. These are the <a href="glossary.html#message-symbols">message symbols</a>. The user chooses the set with <code>ui.symbols</code> in <code>config.yaml</code>: <code>unicode</code>, <code>ascii</code> (<code>-&gt;</code>, <code>ok</code>, <code>!</code> and <code>x</code>), or <code>auto</code>, which follows the locale. The core hands the result over in <code>MW_UI</code>, a compact JSON object such as <code>{"symbols":{"arrow":"→","ok":"✓","warn":"!","error":"✗"}}</code>. It sets it on <code>run</code> only.</p>
+<p>With the Go SDK, <code>ctx.Symbols()</code> returns the four marks as <code>Arrow</code>, <code>OK</code>, <code>Warn</code> and <code>Error</code>. When <code>MW_UI</code> is absent or invalid it returns the unicode set. Do not hard-code the marks:</p>
+<pre><code class="language-go">sym := ctx.Symbols()
+fmt.Fprintf(os.Stderr, "%s %s\n", sym.Arrow, dest)</code></pre>
+<h2 id="editable-files-and-validation"><a class="anchor" href="#editable-files-and-validation">Editable files and validation</a></h2>
+<p>If your add-on keeps its settings in files of its own, tell the core which ones. The user can then run <code>my-workspace config edit NAME</code> to open one in their editor, and your add-on checks it when the editor closes. List the files in the manifest field <code>files</code>:</p>
+<pre><code class="language-json">"files": [{"id": "profiles", "path": "repo.yaml", "summary": "repo profiles"}]</code></pre>
+<ul>
+<li><code>id</code> uses lower-case letters, digits, <code>_</code> and <code>-</code>, starts with a letter, has at most 32 characters and is unique in the manifest. The id <code>settings</code> is reserved for the settings block of <code>config.yaml</code>.</li>
+<li><code>path</code> is relative to the config directory (<code>MW_CONFIG_DIR</code>): no leading slash, no <code>..</code>, no <code>./</code>, and never <code>config.yaml</code>, which belongs to the core. A manifest that breaks these rules is rejected as a whole.</li>
+<li><code>summary</code> is optional. It labels the file when the user has to choose between several.</li>
+<li>You can declare at most 16 files.</li>
+</ul>
+<p><code>my-workspace config edit NAME</code> offers each file you declared, or <code>NAME.yaml</code> when you declared none and it exists, and the add-on's settings block in <code>config.yaml</code>. With several choices it asks which one, and <code>--file ID</code> picks one without asking. It saves a backup, opens the user's editor and checks the result. For a broken file the user can edit again, restore the backup or keep the file as it is.</p>
+<p>The check of your own file is the verb <code>__validate</code>. The core sends one JSON request on stdin with the file's id and its absolute path, and you answer with one JSON value on stdout:</p>
+<pre><code>{"schema": 1, "file": "profiles", "path": "/home/alice/.config/my-workspace/repo.yaml"}</code></pre>
+<pre><code>{"ok": false, "problems": [{"line": 4, "message": "alias p72 is used twice"}]}</code></pre>
+<p>With the Go SDK, set <code>Handlers.Validate</code>. The SDK reads the request, calls your function and writes the answer, and it adds the <code>validate</code> feature to your manifest for you:</p>
+<pre><code class="language-go">func validate(ctx addonsdk.Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error) {
+	problems := checkFile(req.Path) // req.File is the id from your manifest
+	return protocol.ValidateAnswer{OK: len(problems) == 0, Problems: problems}, nil
+}</code></pre>
+<p>A <code>line</code> counts from 1, and 0 means the problem has no line. An answer with <code>ok</code> false marks a broken file, and the user is offered the way back. An answer with <code>ok</code> true may still list problems, which the user sees as warnings. Only read the file: a check never changes it. The core cuts each message at 500 characters and shows at most 50 problems, and the request and the answer have 4 KiB and 64 KiB. Like every short call, it must finish within <code>core.addon_timeout</code>. An add-on without <code>validate</code> is fine: the user just sees that the file was not validated.</p>
 <h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></h2>
 <p>Users move to new machines, and your add-on's data should come along. The core's <code>export</code> and <code>import</code> commands carry a whole workspace in one encrypted <a href="glossary.html#bundle">bundle</a>. Three optional <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> let your add-on take part: <code>__export</code>, <code>__import</code> and <code>__doctor</code>.</p>
 <p>One rule shapes all three: your add-on owns its data format. The core never reads inside your files. It stores your bytes, checks their sizes, and hands them back to you on the new machine.</p>
@@ -537,6 +651,22 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <li>When the user cancels, return <code>addonsdk.ExitCode(130)</code> as the error. The SDK writes your result first and then exits with 130.</li>
 </ul>
 <p>If your add-on is not installed or not enabled, or has no <code>import</code>, the core does not lose its data. It keeps it as encrypted <a href="glossary.html#pending-add-on-data">pending add-on data</a>, and <code>my-workspace import --resume</code> applies it later.</p>
+<h3 id="working-trees"><a class="anchor" href="#working-trees">Working trees</a></h3>
+<p>Some data is a whole folder, such as a repository that exists nowhere else. With <code>my-workspace export --with-trees</code> the user can carry such <a href="glossary.html#working-tree">working trees</a> in the bundle, <code>.git</code> and ignored files included. Your add-on only declares the folders. The core packs and restores the bytes itself, so they never travel inside your JSON.</p>
+<p>On export, declare trees only when <code>ExportRequest.Trees</code> is true. The core sets it under <code>--with-trees</code> and not otherwise. You answer with <code>trees</code> next to <code>files</code>:</p>
+<pre><code>{"schema": 1, "home": "/home/alice", "trees": true}</code></pre>
+<pre><code>{"schema": 1, "payload_schema": 1, "summary": "2 repos", "files": [...],
+ "trees": [{"id": "solo", "label": "solo 1.0", "path": "/home/alice/work/solo",
+            "portable": "{work_root}/solo", "note": "no remote"}]}</code></pre>
+<ul>
+<li><code>id</code> names the tree for the user (<code>--with-trees=solo</code>) and inside the bundle. It uses letters, digits, <code>.</code>, <code>_</code>, <code>+</code> and <code>-</code>, starts with a letter or a digit, has at most 64 characters, and is unique across all add-ons.</li>
+<li><code>path</code> is the absolute path of a real folder, not a symlink, below the user's home or your work root. The core skips every other declaration with a warning, so an add-on cannot make it read other places.</li>
+<li><code>portable</code> is the same folder in the portable form from <a href="#paths-that-survive-the-move">Paths that survive the move</a>. <code>label</code> and <code>note</code> are short remarks that the core shows next to the tree.</li>
+</ul>
+<p>One bundle holds at most 200 trees, and a tree may be large: the core streams it.</p>
+<p>On import, <code>ImportRequest.Trees</code> lists the ids of your trees that the core restores itself. Do not clone or copy those. Answer with the folder each one lives in after your merge, in <code>ImportResult.Trees</code>:</p>
+<pre><code>{"schema": 1, "changes": [...], "trees": [{"id": "solo", "path": "/home/bob/work/solo"}]}</code></pre>
+<p>Name a folder for every tree you were asked about, whether or not it exists yet. The core restores the trees after every add-on has run. It never overwrites a folder that already exists without asking: it skips that tree and says so, unless the user, on a terminal, chooses to restore next to it or to overwrite it after a backup.</p>
 <h3 id="doctor-report-your-own-health"><a class="anchor" href="#doctor-report-your-own-health">__doctor: report your own health</a></h3>
 <p>When the user runs <code>my-workspace doctor</code>, the core runs <code>my-workspace-NAME __doctor</code> for each enabled add-on that lists <code>doctor</code>. There is still no request on stdin. You answer with one JSON value on stdout, and each check is shown under your add-on's name.</p>
 <pre><code>{"checks": [
@@ -572,6 +702,18 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <tr>
 <td><code>addonsdk.Handlers{Export, Import, Doctor}</code></td>
 <td>Serve the lifecycle verbs. List the same verbs in <code>Lifecycle</code> in the manifest, or the core never calls them.</td>
+</tr>
+<tr>
+<td><code>addonsdk.Handlers{Complete, Validate}</code></td>
+<td>Serve <code>__complete</code> and <code>__validate</code>. The SDK adds the <code>complete</code> and <code>validate</code> features to your manifest for you.</td>
+</tr>
+<tr>
+<td><code>addonsdk.CommandSpec</code>, <code>addonsdk.CompleteArgs</code></td>
+<td>One definition per sub-command gives help, the three-line usage error and flag completion. <code>CompleteArgs</code> answers a Tab for its arguments.</td>
+</tr>
+<tr>
+<td><code>ctx.CommandName(id)</code>, <code>ctx.Symbols()</code></td>
+<td>The user's name for one of your commands, and the message symbols the user chose.</td>
 </tr>
 <tr>
 <td><code>addonsdk.PortablePaths</code>, <code>addonsdk.BackupFile</code></td>
@@ -622,7 +764,7 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <li>the locale variables <code>LANG</code>, <code>LANGUAGE</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LC_MESSAGES</code> and <code>LC_COLLATE</code></li>
 <li>the XDG directory variables, when they are set</li>
 </ul>
-<p>A query provider also gets <code>MW_QUERY_DEPTH=1</code>. Don't let your manifest depend on <code>MW_ADDON_SETTINGS</code>, because the manifest cache ignores settings.</p>
+<p>A <code>__complete</code> or <code>__validate</code> call gets the same environment as a manifest call, plus <code>MW_COMMAND_NAMES</code>. The <code>__complete</code> call also gets <code>MW_COMMAND_ID</code>. A query provider also gets <code>MW_QUERY_DEPTH=1</code>. Don't let your manifest depend on <code>MW_ADDON_SETTINGS</code>, because the manifest cache ignores settings.</p>
 <h3 id="refused-variable-names"><a class="anchor" href="#refused-variable-names">Variable names a directive may not touch</a></h3>
 <p>An <code>export</code> or <code>unset</code> directive is refused for every variable that controls the shell or that the shell owns:</p>
 <ul>
@@ -652,7 +794,7 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <li>the ssh names <code>SSH_AUTH_SOCK</code>, <code>GIT_SSH_COMMAND</code> and <code>GIT_SSH</code>, so a git clone can reach the user's remotes</li>
 <li><code>GIT_ALLOW_PROTOCOL</code>, which limits git to the transports <code>file</code>, <code>git</code>, <code>http</code>, <code>https</code> and <code>ssh</code></li>
 </ul>
-<p>Nothing else reaches your add-on. That includes the bundle password, which the core reads once from <code>MW_BUNDLE_PASSWORD</code> and then removes from its own environment. The import call also has <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>.</p>
+<p>The <code>__doctor</code> call also gets <code>MW_COMMAND_NAMES</code>, so a fix line can name the user's own command. Nothing else reaches your add-on. That includes the bundle password, which the core reads once from <code>MW_BUNDLE_PASSWORD</code> and then removes from its own environment. The import call also has <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
