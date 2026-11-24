@@ -82,10 +82,14 @@ func NewRoot() *cobra.Command {
 		return &usageError{msg: err.Error()}
 	})
 	root.SetHelpFunc(rootHelp)
+	// cobra's own `completion` command would complete the binary's name, not the
+	// user's function names; the entry stub asks `__complete` instead.
+	root.CompletionOptions.DisableDefaultCmd = true
 	root.AddCommand(newVersionCmd(), newInitCmd(), newRunCmd(), newConfigCmd(), newAddonsCmd(), newQueryCmd(), newPickCmd())
 	for _, f := range extraCommands {
 		root.AddCommand(f())
 	}
+	registerCompletions(root)
 	return root
 }
 

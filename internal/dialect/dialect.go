@@ -189,6 +189,28 @@ func (s Shell) RenderComplete(corePath string, f FunctionSpec) (string, error) {
 	return s.render("complete", struct{ Name, CorePath, Addon, CommandID string }{f.Name, core, addon, cmdID})
 }
 
+// RenderEntryComplete renders the completer of the entry function name: a stub
+// that calls the shared completer with the core path and cobra's own hidden
+// `__complete` command, and registers it for name. Unlike RenderComplete it names
+// no add-on: the core's command tree is what completes. The shared completer
+// (RenderCompletePrelude) tells the two apart by the command it is given, and only
+// for the entry function falls back to the shell's file completion where cobra
+// allows files. The name is checked against the anchored charset before it is
+// spliced bare; the core path always goes through the shell's quoter.
+func (s Shell) RenderEntryComplete(corePath, name string) (string, error) {
+	if !s.HasCompletion() {
+		return "", fmt.Errorf("no completion templates for %q", string(s))
+	}
+	if err := validName(name); err != nil {
+		return "", err
+	}
+	core, err := s.Quote(corePath)
+	if err != nil {
+		return "", fmt.Errorf("core path: %w", err)
+	}
+	return s.render("complete-entry", struct{ Name, CorePath string }{name, core})
+}
+
 // RenderCd renders a directive line that changes the live shell's directory.
 // The path is quoted for the shell and cd is the builtin with -- so neither an
 // alias nor a leading dash can interfere. Callers pass absolute paths (CDPATH

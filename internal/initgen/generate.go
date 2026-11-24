@@ -371,8 +371,10 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 	}
 	// The shared completer is written once, after the entry function and before
 	// the first function that registers it (D-07). A render error only costs the
-	// completion: the functions themselves are still written.
-	withCompletion := o.Shell.HasCompletion() && len(specs) > 0
+	// completion: the functions themselves are still written. The entry function
+	// completes the core's own commands, so it needs the completer as much as an
+	// add-on function does.
+	withCompletion := o.Shell.HasCompletion() && (len(specs) > 0 || entryName != "")
 	if withCompletion {
 		prelude, perr := o.Shell.RenderCompletePrelude()
 		if perr != nil {
@@ -380,6 +382,18 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 			withCompletion = false
 		} else {
 			script.WriteString(prelude)
+		}
+	}
+	if withCompletion && entryName != "" && o.Shell == dialect.Bash {
+		comp, cerr := o.Shell.RenderEntryComplete(o.CorePath, entryName)
+		if cerr != nil {
+			ws.tail = append(ws.tail, diag.Warning{
+				Source: "config.yaml",
+				Path:   "core.entry_name",
+				Msg:    fmt.Sprintf("cannot render the completer of %q: %v; no completion for it", entryName, cerr),
+			})
+		} else {
+			script.WriteString(comp)
 		}
 	}
 	for _, spec := range specs {

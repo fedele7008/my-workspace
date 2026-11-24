@@ -24,11 +24,18 @@ function {{.Name}} {
 {{end -}}
 {{- define "complete-prelude" -}}
 __mw_complete() {
-  \builtin local IFS=$'\n' __mw_core="$1" __mw_out __mw_n __mw_i __mw_dir=0 __mw_v __mw_q
+  \builtin local IFS=$'\n' __mw_core="$1" __mw_out __mw_n __mw_i __mw_dir=0 __mw_v __mw_q __mw_entry=0
   \builtin local -a __mw_lines
   \builtin shift
+  # The entry stub asks cobra's own __complete, which takes the words as they are;
+  # an add-on stub asks __complete-fn, which wants a -- before them.
+  [ "$1" = __complete ] && __mw_entry=1
   COMPREPLY=()
-  __mw_out="$(MW_SHELL=bash "$__mw_core" "$@" -- "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return 0
+  if [ "$__mw_entry" = 1 ]; then
+    __mw_out="$(MW_SHELL=bash "$__mw_core" "$@" "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return 0
+  else
+    __mw_out="$(MW_SHELL=bash "$__mw_core" "$@" -- "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return 0
+  fi
   [ -n "$__mw_out" ] || return 0
   \builtin mapfile -t __mw_lines <<<"$__mw_out"
   __mw_n=${#__mw_lines[@]}
@@ -40,6 +47,15 @@ __mw_complete() {
   esac
   [ $((__mw_dir & 1)) -eq 0 ] || return 0
   [ $((__mw_dir & 2)) -eq 0 ] || \builtin compopt -o nospace 2>/dev/null
+  if [ "$__mw_entry" = 1 ]; then
+    # Only the entry stub falls back to files: folders when cobra says so, any
+    # file when it says nothing and there is no candidate.
+    if [ $((__mw_dir & 16)) -ne 0 ]; then
+      \builtin compopt -o dirnames 2>/dev/null
+    elif [ $((__mw_dir & 4)) -eq 0 ] && [ ${#__mw_lines[@]} -eq 0 ]; then
+      \builtin compopt -o default 2>/dev/null
+    fi
+  fi
   for __mw_i in "${!__mw_lines[@]}"; do
     __mw_v=${__mw_lines[__mw_i]%%$'\t'*}
     __mw_q="$(\builtin printf '%q' "$__mw_v")"
@@ -53,4 +69,8 @@ __mw_complete() {
 {{- define "complete" -}}
 __mw_c_{{.Name}}() { __mw_complete {{.CorePath}} __complete-fn {{.Addon}} {{.CommandID}}; }
 \builtin complete -F __mw_c_{{.Name}} -- {{.Name}} 2>/dev/null || :
+{{end -}}
+{{- define "complete-entry" -}}
+__mw_e_{{.Name}}() { __mw_complete {{.CorePath}} __complete; }
+\builtin complete -F __mw_e_{{.Name}} -- {{.Name}} 2>/dev/null || :
 {{end -}}

@@ -597,3 +597,37 @@ func TestCompleteHostile(t *testing.T) {
 		})
 	}
 }
+
+// completeEntryShells are the shells whose entry function is checked; Plan 03.2-21
+// adds zsh and fish to bash.
+var completeEntryShells = []Shell{Bash}
+
+// TestCompleteEntry (FB-03, SHELL-09, D-05): the entry function completes the
+// core's own commands through cobra's `__complete`. The example add-on sits in the
+// add-on directory without being enabled and repo is enabled, so the add-on names
+// that `addons enable` offers show what Tab may find without running anything.
+func TestCompleteEntry(t *testing.T) {
+	RequireContainer(t)
+	for _, sh := range completeEntryShells {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			enableRepo(h)
+			s := startComplete(t, h, sh, StartOpts{})
+
+			// A unique prefix completes and Enter runs the command.
+			r := s.RunTab("mw ad", "addons")
+			if r.RC != 0 {
+				t.Fatalf("`mw ad<Tab>` then Enter: rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+
+			// Only a discovered add-on that is not enabled is offered to enable.
+			listing := s.TabList("mw addons enable ", "example")
+			if !strings.Contains(listing, "example") {
+				t.Errorf("`mw addons enable <Tab>` does not offer example:\n%s", listing)
+			}
+			if strings.Contains(listing, "repo") {
+				t.Errorf("`mw addons enable <Tab>` offers the enabled add-on repo:\n%s", listing)
+			}
+		})
+	}
+}
