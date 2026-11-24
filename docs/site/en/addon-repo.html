@@ -77,6 +77,7 @@
 addons:
   repo:
     enabled: true</code></pre>
+<p>If you would rather not edit the file, run <code>my-workspace addons enable repo</code>. It shows the two functions it adds, asks for a y/N, and turns the add-on on in <code>config.yaml</code>.</p>
 <p>Open a new shell. <code>repo</code> manages your list and can also jump, and <code>rj</code> only jumps. You can rename both, see <a href="#renaming-the-functions">Renaming the functions</a>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
@@ -98,6 +99,25 @@ addons:
 <p>New here? <a href="getting-started.html">Getting started</a> walks through all of this step by step.</p>
 <h2 id="commands"><a class="anchor" href="#commands">Adding checkouts</a></h2>
 <p>A checkout needs a profile before you can jump to it. There are three ways to make one, depending on whether the checkout is on your disk yet. <code>repo help</code> prints a summary of every command.</p>
+<p>Every repo command explains itself. Write <code>-h</code> or <code>--help</code> after a command, or the word <code>help</code> alone, and it prints its usage, its flags and a few examples. The help speaks in the names you chose, see <a href="#renaming-the-functions">Renaming the functions</a>. In the example below <code>rp</code> stands for <code>repo</code>, and <code>go2 --help</code> explains the jump function in the same way.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rp rm -h
+usage: rp rm &lt;target&gt;
+unregister a profile; the folder is never touched
+
+flags:
+  -h, --help   show this help
+
+examples:
+  rp rm p72
+
+`rp rm help` (help as the only argument) also shows this help
+<span class="p">$ </span>rp add --nope
+<span class="e">rp add: unknown flag: --nope</span>
+<span class="e">usage: rp add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]</span>
+<span class="e">run 'rp add -h' for help</span></code></pre>
+</figure>
+<p>Asking for help exits with 0 and prints nothing on stderr. A mistake in the arguments prints three lines on stderr, what was wrong, the usage and a hint, and exits with 2.</p>
 <h3 id="repo-clone"><a class="anchor" href="#repo-clone">repo clone: a checkout you don't have yet</a></h3>
 <p>Use <code>repo clone</code> when the repository is not on your disk. It clones the repository, checks out the branch or tag you choose, saves a profile and moves your shell into the new checkout.</p>
 <figure class="term" data-ui>
@@ -136,7 +156,7 @@ addons:
 </ul>
 <p>A checkout with no remote can be registered too, because the remote is optional. Only the project and the ref must be known. The command says what that means:</p>
 <pre><code>repo: note: tools has no remote; it cannot be re-cloned after a move</code></pre>
-<p>You can jump to such a profile like to any other. It just cannot be cloned again, so after you move to a new machine, copy its folder yourself.</p>
+<p>You can jump to such a profile like to any other. It just cannot be cloned again, so after you move to a new machine, copy its folder yourself, or let the bundle carry it: see <a href="#moving-working-trees">Moving working trees</a>.</p>
 <h3 id="repo-scan"><a class="anchor" href="#repo-scan">repo scan: many clones at once</a></h3>
 <p>Use <code>repo scan</code> when you already have a folder full of clones. It searches your work root, or a directory you name, and shows every clone it finds.</p>
 <figure class="term" data-ui>
@@ -163,7 +183,7 @@ addons:
           tools             main  ~/src/tools        ssh://git@example.com/acme/tools.git
           tools             main  ~/work/tools-main  ssh://git@example.com/acme/tools.git</code></pre>
 </figure>
-<p>Profiles you used recently come first, newest first. The rest follow by project, then by version from high to low, so <code>7.10</code> comes before <code>7.9</code>. A <code>✗</code> in the first column means the profile's directory is missing.</p>
+<p>Profiles you used recently come first, newest first. The rest follow by project, then by version from high to low, so <code>7.10</code> comes before <code>7.9</code>. A <code>✗</code> in the first column means the profile's directory is missing. With <code>ui.symbols</code> set to <code>ascii</code>, or in a terminal that is not UTF-8, the marks are <code>x</code> and <code>-&gt;</code> instead of <code>✗</code> and <code>→</code>, see <a href="configuration.html#display-options">Display options</a>. The columns can be chosen, see <a href="#settings">Settings</a>.</p>
 <h3 id="repo-edit"><a class="anchor" href="#repo-edit">repo edit: change a profile</a></h3>
 <p>Use <code>repo edit</code> to give a profile a short <a href="glossary.html#alias">alias</a>, or to fix a field after a checkout moved. Name the profile first, then the fields to change.</p>
 <figure class="term" data-ui>
@@ -249,7 +269,17 @@ addons:
 <p>A sub-folder that does not exist is not an error. The jump goes as deep as the folders exist, then stops and tells you where:</p>
 <pre><code>repo: warning: no "lib" in src; stopped at src
 repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
-<p>A path that leaves the checkout, such as <code>rj prod-7.3/../..</code>, is still refused, see <a href="#jump-details">Jumping and the picker in detail</a>. Tab completion of sub-folders is planned for a later release.</p>
+<p>A path that leaves the checkout, such as <code>rj prod-7.3/../..</code>, is still refused, see <a href="#jump-details">Jumping and the picker in detail</a>. Tab completes sub-folders too, see <a href="#tab-completion-for-repos">Tab completion for repos</a>.</p>
+<h3 id="tab-completion-for-repos"><a class="anchor" href="#tab-completion-for-repos">Tab completion for repos</a></h3>
+<p>Press Tab and the shell finishes your repo commands in bash, zsh and fish. The line in your rc file sets this up and there is nothing more to install, see <a href="install.html#tab-completion">Tab completion</a>. It works under the names you chose as well. Everything it offers comes from your own files, and nothing uses the network.</p>
+<ul>
+<li>After <code>rj</code> or <code>repo</code>, Tab offers your aliases, or the folder name for a profile without an alias. zsh and fish show the project, version and path beside each one.</li>
+<li>After <code>rj p72/</code>, Tab lists the folders inside that checkout, one level at a time. <code>rj p72/s</code> and Tab becomes <code>rj p72/src/</code> with the cursor right behind the slash, and the next Tab lists the folders in <code>src</code>. Press Enter to jump there.</li>
+<li>Folders whose names start with a dot stay hidden until you type the dot, as in <code>rj p72/.</code>. A path that leaves the checkout, or a link that points outside it, lists nothing.</li>
+<li>After <code>repo</code>, Tab also offers the sub-commands with a short summary. After a command, <code>--</code> and Tab lists its flags with a line of help each, and <code>--ref-type</code> offers <code>branch</code>, <code>tag</code> and <code>commit</code>.</li>
+<li><code>repo edit</code> and <code>repo rm</code> complete profile names. <code>--path</code>, <code>--parent</code> and the folder of <code>repo scan</code> complete folders.</li>
+</ul>
+<p>The branches and tags of a remote are not completed, because that would need the network. <code>repo clone URL</code> and <code>--ref</code> offer nothing.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">Missing directories</a></h3>
 <p>Sometimes a profile is known, but its directory is gone, for example after you deleted the folder. The jump then fails and prints the command that would fix it:</p>
 <pre><code>profile prod-7.3: ~/work/prod-7.3 missing — re-clone with: repo clone ssh://git@example.com/acme/prod.git 7.3 --parent ~/work --dir prod-7.3, or remove it with: repo rm prod-7.3</code></pre>
@@ -258,7 +288,7 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <pre><code>profile tools: ~/src/tools missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm tools</code></pre>
 <h2 id="the-picker"><a class="anchor" href="#the-picker">The picker</a></h2>
 <p>When a name matches several checkouts, the <a href="glossary.html#picker">picker</a> lets you choose instead of guessing. Run <code>rj</code> with no name to pick from all profiles. A name that matches several opens the picker with that name already typed as the filter.</p>
-<p>The columns are alias, project, version, ref and path. Recently used profiles come first, and a missing directory is dimmed and marked <code>✗</code>. A counter at the bottom shows how many profiles match.</p>
+<p>The columns are alias, project, version, ref and path, unless you choose others with the <code>columns</code> <a href="#settings">setting</a>. Recently used profiles come first, and a missing directory is dimmed and marked <code>✗</code>. A counter at the bottom shows how many profiles match.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -391,6 +421,11 @@ profiles:
 <td><code>false</code></td>
 <td>When <code>true</code>, a jump does not print the <code>→</code> line that names where it went.</td>
 </tr>
+<tr>
+<td><code>columns</code></td>
+<td><code>[alias, project, version, ref, path]</code></td>
+<td>Which columns the picker and <code>repo ls</code> show, and in which order. Write a list of those five names. Capital letters do not matter, and a name that repeats counts once.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -402,13 +437,29 @@ profiles:
       dir_template: "{project}-{version}"
       version_regex: 'release-(\d+\.\d+)'
       single_branch: true
-      quiet_jump: true</code></pre>
+      quiet_jump: true
+      columns: [alias, project, version, path]</code></pre>
+<p>Here is <code>repo ls</code> with <code>columns: [alias, path]</code>. A column you hide still takes part in the fuzzy match, so <code>rj prod</code> finds a profile by its project even when the project is not shown. <code>repo ls</code> always ends with the remote, and the picker's plain list, shown when there is no terminal, follows the same columns.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo ls
+   alias  path             remote
+   p72    ~/work/prod-7.2  git@example.com:team/prod.git</code></pre>
+<figcaption>With columns: [alias, path] in the settings. The remote column always stays at the end.</figcaption>
+</figure>
+<p>A name that is not a column gives one warning and the default columns, and the jump or the listing still works:</p>
+<pre><code>repo: addons.repo.settings.columns: unknown column nope (use alias, project, version, ref, path), using the default</code></pre>
 <h2 id="renaming-the-functions"><a class="anchor" href="#renaming-the-functions">Renaming the functions</a></h2>
 <p>Rename the functions when <code>repo</code> or <code>rj</code> clashes with a command you already have. The add-on has two commands: <code>repo</code> (default function name <code>repo</code>) and <code>jump</code> (default <code>rj</code>). Map each command to the name you want under <code>commands</code>:</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true
     commands: {repo: r, jump: j}</code></pre>
+<p>You do not have to edit the file by hand. <code>mw addons rename repo jump=go2</code> sets one name and checks it the way <code>addons enable</code> does:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw addons rename repo jump=go2
+<span class="e">open a new shell or run 'exec $SHELL' to get: repo, go2</span></code></pre>
+</figure>
+<p>Open a new shell to get the new name. From then on the help, the usage errors, the hints of <code>doctor</code> and the picker titles all use the names you chose, never the defaults. <code>mw addons</code> lists the names in use.</p>
 <p>The new names follow the rules in <a href="configuration.html#function-names">Configuration</a>. Something not working? See <a href="troubleshooting.html">Troubleshooting</a>.</p>
 <h2 id="moving-and-checking-your-repos"><a class="anchor" href="#moving-and-checking-your-repos">Moving and checking your repos</a></h2>
 <p>The repo add-on takes part when you move to a new machine. On the old one, <code>my-workspace export</code> puts your repo list in the <a href="glossary.html#bundle">bundle</a>. On the new one, <code>my-workspace import</code> merges it into the list there. The whole move is in <a href="install.html#move-to-a-new-machine">Move to a new machine</a>. This section covers what is special about repos.</p>
@@ -427,7 +478,7 @@ Bundle password:
 <figcaption>A dry run writes and clones nothing. The password in the remote is hidden.</figcaption>
 </figure>
 <h3 id="what-travels-with-your-repos"><a class="anchor" href="#what-travels-with-your-repos">What travels with your repos</a></h3>
-<p>The bundle holds your list of profiles, not your code. Your checkouts stay where they are. Three things travel:</p>
+<p>By default the bundle holds your list of profiles, not your code. Your checkouts stay where they are, unless you add the folders with <code>--with-trees</code>, see <a href="#moving-working-trees">Moving working trees</a>. Three things travel:</p>
 <ul>
 <li>Your profiles from <code>repo.yaml</code>. A profile's <code>parent</code> folder is written so that it works on any machine: <code>{work_root}/prod</code> inside your <a href="glossary.html#work-root">work root</a>, and <code>~/prod</code> inside your home.</li>
 <li>Your recent-jump history, so the <a href="glossary.html#picker">picker</a> keeps its newest-first order.</li>
@@ -448,11 +499,63 @@ Bundle password:
 <ul>
 <li><code>--yes</code> clones them all without asking, and <code>--no-clone</code> clones none.</li>
 <li>Without a terminal and without <code>--yes</code>, nothing is cloned. The report says <code>not cloned: no terminal</code>.</li>
-<li>A folder that already exists is kept and never written into. The report says <code>directory exists; kept</code>.</li>
+<li>When a clone's folder already exists, it is kept and nothing is written into it. The report says <code>directory exists; kept</code>. Working trees from the bundle are different: on a terminal import asks, see <a href="#moving-working-trees">Moving working trees</a>.</li>
 <li>A repository you skipped, or whose clone failed, is offered again the next time you run import.</li>
 </ul>
-<p>Some profiles cannot be cloned again. A profile with no remote is skipped with <code>no remote — copy the folder yourself</code>: copy its folder to the new machine. One with no branch, and one that stands for a commit (<code>ref_type: commit</code>), say <code>cannot re-clone</code> and why. Clone such a repository with git yourself.</p>
+<p>Some profiles cannot be cloned again. A profile with no remote is skipped with <code>no remote — copy the folder yourself</code>: copy its folder to the new machine, or export with <code>--with-trees</code> next time. One with no branch, and one that stands for a commit (<code>ref_type: commit</code>), say <code>cannot re-clone</code> and why. Clone such a repository with git yourself.</p>
 <p>Re-clones follow the <code>single_branch</code> setting of the machine you import on: when it is on they fetch one branch, otherwise all branches.</p>
+<h3 id="moving-working-trees"><a class="anchor" href="#moving-working-trees">Moving working trees</a></h3>
+<p>Some checkouts cannot be cloned again. One that was never pushed has no remote, and it may hold commits and files that exist nowhere else. For those, add the folders to the bundle with <code>--with-trees</code>. A working tree here is the whole folder of a checkout.</p>
+<ul>
+<li>Export packs each folder byte for byte: <code>.git</code> with its history, files git does not track, and files it ignores, such as build output and <code>.env</code>. Only folders that exist are offered.</li>
+<li>On a terminal, a bare <code>--with-trees</code> first shows a checklist headed <code>pack these repos (untick to leave out)</code>. Every repo is ticked and shows its size, and a total follows what you tick.</li>
+<li><code>--with-trees=p72,notes</code> packs only those aliases and shows no checklist. Write the <code>=</code>. Without it, the next word would be the file name of the bundle. Export notices when that word is an alias and stops. An alias that does not exist is refused before anything is written, and the message lists the known ones.</li>
+<li>Without a terminal, a bare <code>--with-trees</code> packs every repo.</li>
+<li>There is no size limit. Export first checks that the disk has room and refuses when it does not. While it packs, it shows its progress. Ctrl-C stops it and removes everything it wrote, and the exit code is 130.</li>
+</ul>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export alice.mwbundle --with-trees
+<span class="e">export: measuring 2 repos...</span>
+<span class="e">export: packing notes (27.0 kB)</span>
+<span class="e">export: packed notes (44 files, 27.0 kB)</span>
+<span class="e">export: packing p72 (26.9 kB)</span>
+<span class="e">export: packed p72 (42 files, 26.9 kB)</span>
+/home/alice/alice.mwbundle
+<span class="e">export: wrote /home/alice/alice.mwbundle (1 add-ons, 2 files, 2 trees)</span>
+<span class="e">export: bundle contains 1 secrets (repo: notes)</span>
+<span class="e">export:   secret-file in repo/trees/notes/.env file name (notes)</span></code></pre>
+</figure>
+<p>Trees are packed whole, so secrets inside them travel too. Export lists the files that look like secrets, <code>.env</code> files, ssh keys, <code>.pem</code> and <code>.key</code> files, <code>.netrc</code>, <code>.git-credentials</code> and a password in the remote of <code>.git/config</code>, and so does <code>inspect</code>. It shows the kind and the place, never the value, and it strips nothing. They stay inside the encrypted bundle, so treat the bundle like those secrets.</p>
+<p>A bundle that carries trees can only be read by this version of my-workspace or a newer one. A bundle without trees stays readable by older ones.</p>
+<p>On the new machine, import puts each tree back into the folder of its profile, with permissions and symbolic links, and it does not clone that repo again:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --yes
+<span class="e">import: config.yaml written from the bundle</span>
+<span class="e">import: repo: 2 added, 0 unchanged, 0 kept</span>
+<span class="e">import: repo: profiles from the bundle's work root were placed under ~/work</span>
+<span class="e">import: tree notes: restored to ~/work/notes</span>
+<span class="e">import: tree p72: restored to ~/work/prod-7.2</span></code></pre>
+<figcaption>On a new machine with no folders yet. Nothing is cloned.</figcaption>
+</figure>
+<p>When the folder is already there, nothing is overwritten without your say. On a terminal import asks once per repo:</p>
+<ul>
+<li><code>s</code>, or just Enter, skips it and leaves the folder alone.</li>
+<li><code>n</code> restores the tree next to it as <code>&lt;folder&gt;.imported</code>, and as <code>.imported.2</code> up to <code>.imported.9</code> when that name is taken.</li>
+<li><code>o</code> overwrites. The new copy is unpacked and checked first, and only then is the old folder moved into the backup folder of this import, never deleted. Nothing else counts as yes: an unclear answer is asked again, and after three the folder is skipped.</li>
+</ul>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle
+Bundle password:
+<span class="e">import: config.yaml: 0 added, 2 unchanged, 0 kept</span>
+<span class="e">import: repo: 0 added, 2 unchanged, 0 kept</span>
+tree notes: ~/work/notes already exists. [s]kip, restore [n]ext to it as notes.imported, or [o]verwrite (the old folder moves to the backup)? [s] n
+tree p72: ~/work/prod-7.2 already exists. [s]kip, restore [n]ext to it as prod-7.2.imported, or [o]verwrite (the old folder moves to the backup)? [s] o
+<span class="e">import: tree notes: restored next to it as ~/work/notes.imported</span>
+<span class="e">import: tree p72: restored; the old folder is in ~/.local/state/my-workspace/backups/20261124T013607Z/trees/p72</span>
+<span class="e">import: backups in ~/.local/state/my-workspace/backups/20261124T013607Z</span></code></pre>
+<figcaption>Both folders were already there. The answers are n for notes and o for p72.</figcaption>
+</figure>
+<p>With no terminal, with <code>--yes</code> and with <code>--dry-run</code>, import never asks. It skips an existing folder and says <code>folder exists — tree not restored</code>, and a dry run says <code>would restore</code> for the others. Running import again is safe: restored folders exist by then, so they are skipped.</p>
 <h3 id="what-the-repo-doctor-checks"><a class="anchor" href="#what-the-repo-doctor-checks">What the repo doctor checks</a></h3>
 <p><code>my-workspace doctor</code> asks the repo add-on for its own checks and shows them under the heading <code>repo</code>. It only looks, and it never clones or deletes anything. Each problem has a <code>fix:</code> line. The full report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</p>
 <figure class="term" data-ui>
@@ -491,23 +594,24 @@ repo
 <p>When all is well, the section says <code>2 profiles, all directories present</code>. The fix lines use the default command name <code>repo</code>, because the core does not know the names you chose.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="command-details"><a class="anchor" href="#command-details">Adding checkouts in detail</a></h2>
-<p>These are the exact rules behind <code>repo clone</code> and <code>repo add</code>, for when something surprises you. This is the full usage that <code>repo help</code> prints:</p>
+<p>These are the exact rules behind <code>repo clone</code> and <code>repo add</code>, for when something surprises you. <code>repo -h</code> prints the overview below, and <code>repo clone -h</code> and the other commands add their flags and examples:</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>repo help
-usage:
-  repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]
-                          register an existing clone
-  repo clone &lt;url&gt; [&lt;ref&gt;] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]
-                          clone (all branches; --single-branch for one), register it and cd into it
-  repo edit &lt;target&gt; [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]
-                          change fields of a profile (an empty --alias or --version removes it)
-  repo ls             list every profile (recently used first), with its remote; ✗ marks a missing directory
-  repo rm &lt;target&gt;    unregister a profile; the directory is never touched
-  repo scan [DIR] [--depth N] [--yes]
-                          find existing clones under DIR (default: work_root) and register the new ones with --yes
-  repo &lt;alias|dir&gt;        jump to a profile
-  rj &lt;alias|dir&gt;          jump to a profile
-  repo help               show this help</code></pre>
+<pre><code><span class="p">$ </span>repo -h
+usage: repo &lt;sub-command&gt; [args]  or  repo &lt;alias|dir&gt;[/sub/dir]
+
+sub-commands:
+  repo add    register an existing clone (or a checkout without a remote) (also: register)
+  repo clone  clone a repo (all branches; --single-branch for one), register it and cd into it
+  repo edit   change fields of a profile (an empty --alias or --version removes it)
+  repo ls     list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
+  repo rm     unregister a profile; the folder is never touched (also: remove)
+  repo scan   find existing clones under DIR (default: work_root) and register the new ones with --yes
+
+jump:
+  repo &lt;alias&gt;
+  rj &lt;alias&gt;
+
+run 'repo &lt;sub-command&gt; -h' for its options</code></pre>
 </figure>
 <h3 id="clone-details"><a class="anchor" href="#clone-details">repo clone</a></h3>
 <ul>
@@ -560,7 +664,7 @@ usage:
 <h2 id="jump-details"><a class="anchor" href="#jump-details">Jumping and the picker in detail</a></h2>
 <p>These are the messages and exit codes a jump can end with. Scripts can rely on them.</p>
 <ul>
-<li>More than two words, or a word starting with <code>-</code>, prints <code>repo: usage: rj [&lt;alias|dir|project-version&gt;[/subpath] | &lt;project&gt; &lt;version&gt;]</code> and exits 2.</li>
+<li>More than two words, or a word starting with <code>-</code> that is not a flag, prints the three-line usage error and exits 2. <code>rj a b c</code> prints <code>rj: takes at most 2 arguments, received 3</code>, then the usage, then <code>run 'rj -h' for help</code>.</li>
 <li>No match at all prints <code>repo: no profile matches "x"; see: repo ls</code> and exits 1.</li>
 <li>A subpath that leaves the checkout is refused: <code>rj prod-7.3/../..</code> prints <code>repo: subpath "../.." escapes prod-7.3</code>, and your directory stays the same.</li>
 <li>A subpath that does not exist is not refused: the jump goes to the deepest folder that exists, prints the warning shown in <a href="#subpaths">Subpaths</a> and exits 0.</li>
@@ -589,6 +693,7 @@ usage:
 <li><strong>Terminal output.</strong> Control characters in profile text, folder names and remotes are removed before anything is printed.</li>
 <li><strong>Several terminals.</strong> Every write to <code>repo.yaml</code> happens under a file lock, so registering from two terminals at once never loses entries. A lock held for more than 5 seconds gives up with an error.</li>
 <li><strong>Your files.</strong> <code>repo rm</code> never deletes a directory.</li>
+<li><strong>Working trees.</strong> A bundle made with <code>--with-trees</code> holds everything in those folders, secrets included. They are reported, never stripped, and they stay inside the encrypted bundle. Import overwrites a folder only when you answer <code>o</code>, and it moves the old one into the backup first.</li>
 </ul>
 <h2 id="used-by-other-add-ons"><a class="anchor" href="#used-by-other-add-ons">Used by other add-ons</a></h2>
 <p>Other add-ons can ask this one which profile contains a given absolute path. They send a <a href="glossary.html#capability-query">capability query</a> named <code>repo.resolve</code> through the core and never read <code>repo.yaml</code> themselves. See <a href="authoring.html#capability-queries">Add-on authoring</a>.</p>
