@@ -91,11 +91,31 @@ my-workspace-repo</code></pre>
 </figure>
 <p>The file is called <code>config.yaml</code>. It holds the names of your commands and the list of add-ons you turned on.</p>
 <h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">5. Enable the repo add-on</a></h2>
-<p>Add-ons start switched off, so nothing runs that you did not ask for. Open <code>config.yaml</code>, find the line <code>addons: {}</code> and replace it with this:</p>
+<p>Add-ons start switched off, so nothing runs that you did not ask for. One command turns the repo add-on on and edits <code>config.yaml</code> for you, so you do not open the file. The shell line from step 6 is not in place yet, so type the program's full name:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo
+my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+  repo  manage repo profiles or jump to one  (command repo)
+  rj  jump to a repo profile  (command jump)
+enable add-on repo? [y/N] y</code></pre>
+<figcaption>The command first lists the shell functions the add-on adds, each with its default name, and asks for a y/N. Nothing is written until you answer <code>y</code>.</figcaption>
+</figure>
+<p>After you answer <code>y</code>, a small form opens with one line per function, and each line already holds the default name. Press Enter to keep a name, or type another one first. Esc cancels, and then nothing changes. The form is how you choose a name such as <code>rp</code> instead of <code>repo</code>, but you can also keep the defaults and rename later.</p>
+<p>Some names would not work, so the command refuses them before it writes anything. For example, <code>r</code> is a zsh builtin, and a function with that name would break in zsh, so <code>--name repo=r</code> ends with the message <code>"r" is a zsh builtin</code>. In the form, the message appears and the form opens again with what you typed. <a href="configuration.html#function-names">Function names</a> lists every rule.</p>
+<p>When the command finishes, it prints one closing line that says what to do next:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name repo=rp --name jump=go2
+my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+  rp  manage repo profiles or jump to one  (command repo)
+  go2  jump to a repo profile  (command jump)
+open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
+<figcaption>This version skips the questions. <code>--yes</code> answers the y/N for you, which is what a script needs because it has no terminal, and each <code>--name</code> picks a function name up front as <code>command-id=new-name</code>.</figcaption>
+</figure>
+<p>The rest of this guide keeps the default names <code>repo</code> and <code>rj</code>, so run the command without <code>--name</code> if you want to follow it letter by letter. Either way, the command only changes a few lines of <code>config.yaml</code>. Your comments and blank lines stay. The relevant part of the file now reads like this:</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true</code></pre>
-<p>Now the repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. You can rename both later in <a href="configuration.html#function-names">Configuration</a>.</p>
+<p>The repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. To turn the add-on off again, run <code>my-workspace addons disable repo</code>. Your names and settings stay in the file, so enabling it later restores them. To rename a function later, see <a href="configuration.html#function-names">Function names</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. Add one line to your rc file</a></h2>
 <p>This line is what connects my-workspace to your shell. The easiest way is to let my-workspace add it for you. Run the command for your shell. It shows the change and asks before it writes anything.</p>
 <figure class="term" data-ui>
@@ -154,6 +174,39 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 </figure>
 <p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, your direct line to the core. It passes everything on to the core, so <code>mw addons</code> means <code>my-workspace addons</code>.</p>
 <p>You should see <code>enabled</code> in the <code>STATE</code> column and <code>ok</code> in the <code>STATUS</code> column. That means the add-on loaded. If <code>repo</code> or <code>rj</code> is missing, see <a href="troubleshooting.html#functions-are-missing">Troubleshooting</a>.</p>
+<p>Two more things are worth trying right away, because they save you from remembering anything. First, ask for help:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw help
+Personal workspace helper: shell integration core
+
+Usage:
+  mw [flags]
+  mw [command]
+
+Available Commands:
+  addons        List configured and discovered add-ons with their state
+  config        Manage the core's config.yaml
+  doctor        Check that the setup is healthy and say how to fix what is not
+  export        Write the workspace into one password-protected bundle
+  help          Help about any command
+  hook          Add or remove the my-workspace hook in a shell rc file
+  import        Restore a workspace from a bundle written by export
+  init          Print the shell integration script for the given shell
+  inspect       Show what a bundle written by export contains
+  version       Print the core version
+
+Flags:
+  -h, --help   help for mw
+
+Use "mw [command] --help" for more information about a command.
+
+Add-on functions:
+  repo  manage repo profiles or jump to one  (repo)
+  rj    jump to a repo profile               (repo)</code></pre>
+<figcaption>Two parts: the core's own commands, then the functions your add-ons added, under the names you chose.</figcaption>
+</figure>
+<p>The usage lines say <code>mw</code> because that is the name you type. If you rename the entry function, the help follows. <code>mw addons -h</code> and <code>rj -h</code> explain the other commands in the same way.</p>
+<p>Second, press Tab. Type <code>mw ad</code> and press Tab, and the shell completes it to <code>mw addons</code>. Once your list has a profile (step 8), type <code>rj pr</code> and press Tab, and the shell offers your profiles by alias, or by folder name when a profile has no alias. After a slash, as in <code>rj prod-7.2/</code>, Tab offers the sub-folders of that repository, one level per press. This works in bash, zsh and fish.</p>
 <h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">8. Get your first repo</a></h2>
 <p>Before you can jump anywhere, the repo add-on needs to know your checkouts. It keeps a list, and each entry is a <a href="glossary.html#profile">profile</a>: a saved record of one checkout's directory, project and version. There are two ways to fill the list. Use either one, or both.</p>
 <h3 id="clone-a-new-repo"><a class="anchor" href="#clone-a-new-repo">Clone a new repo</a></h3>
