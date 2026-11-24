@@ -267,8 +267,8 @@
 <ol>
 <li>비밀번호를 터미널에서 한 번 받아 번들을 열어요. 비밀번호가 틀렸거나, 파일이 손상됐거나 더 새롭거나 너무 크거나, 체크섬이 맞지 않으면 종료 코드 1로 끝나요. 이 시점에는 아무것도 쓰지 않은 상태예요.</li>
 <li><code>config.yaml</code>을 합쳐요. 이 컴퓨터에 파일이 없으면 번들의 사본을 그대로 써요. 있으면 <code>MergeConfig</code>가 없는 키만 더하고 나머지 키는 사용자의 값을 지켜요. 지킨 키는 보고서에 이름이 나와요. 합친 결과는 쓰기 전에 일반 설정 로더를 통과해야 해요. 그래서 import가 셸 시작을 깨뜨리는 설정을 남길 수 없어요.</li>
-<li>번들에 프로그램이 들어 있으면 설치해요. 다른 운영체제나 CPU용 프로그램은 거부하고, 각 파일의 크기와 체크섬은 쓰기 직전에 확인해요. 이미 설치된 프로그램은 바꾸지 않고, 번들의 프로그램은 절대 실행하지 않아요.</li>
-<li>번들의 애드온마다 이름순으로 지금 데이터를 받을 수 있는지 물어요. 켜져 있고, 설치돼 있고, 불러올 수 있고, <code>import</code> 훅이 있어야 해요. 아니라면 데이터를 <a href="glossary.html#pending-add-on-data">보류 중인 애드온 데이터(pending add-on data)</a>로 따로 보관하고, 보고서가 할 일을 알려 줘요. 이 검사는 <code>internal/portable/step.go</code>의 <code>addonStep</code>이고, <code>import --resume</code>과 함께 써요.</li>
+<li>번들에 프로그램이 들어 있으면 동의 게이트 <code>installPrograms</code>(<code>internal/portable/consent.go</code>)를 거쳐 설치해요. 다른 운영체제나 CPU용 프로그램은 거부해요. 게이트는 이 컴퓨터에 없는 애드온 프로그램을 계획하고, 이름을 알려 주면서 <code>/dev/tty</code>에서 <code>ImportOptions.Confirm</code>으로 한 번만 물어요. <code>--yes</code>가 있으면 묻지 않고 넘어가요. 프로그램은 yes를 받았을 때만 써요. yes가 없으면 하나도 쓰지 않아요(동작은 <code>hold</code>). 그래서 이번 import도, 나중의 셸 시작도 그 프로그램을 실행할 수 없어요. 미리 보기(<code>--dry-run</code>)는 아무것도 묻지 않아요. 결과 <code>config.yaml</code>에서 꺼져 있는 애드온의 프로그램은 쓰지 않으므로 질문에는 실제로 실행될 프로그램만 나오고, 그 애드온을 켜면 <code>import --resume</code>이 그때 물어요. 각 파일의 크기와 체크섬은 쓰기 직전에 확인해요. 이미 설치된 프로그램은 바꾸지 않아요. 코어는 없을 때 복사하고, 절대 실행하지 않아요.</li>
+<li>번들의 애드온마다 이름순으로 지금 데이터를 받을 수 있는지 물어요. 켜져 있고, 설치돼 있고, 불러올 수 있고, <code>import</code> 훅이 있어야 해요. 아니라면 데이터를 <a href="glossary.html#pending-add-on-data">보류 중인 애드온 데이터(pending add-on data)</a>로 따로 보관하고, 보고서가 할 일을 알려 줘요. 프로그램을 보류한 애드온도 이렇게 보관하고, 이유는 <code>its program from the bundle was not confirmed</code>로 나와요. 이 검사는 <code>internal/portable/step.go</code>의 <code>addonStep</code>이고, <code>import --resume</code>과 함께 써요. 그 명령(<code>Resume</code>, 파일은 <code>internal/portable/pending.go</code>)은 같은 동의 게이트를 거치는데, 켜져 있고 아직 설치되지 않은 보류 애드온의 프로그램만 다루고 코어는 절대 설치하지 않아요.</li>
 <li>나머지 애드온에는 <code>__import</code>를 터미널을 그대로 이어 주는 호출로 실행해요. 사용자의 터미널을 넘겨 주고 기한은 없어요. 요청은 디스크립터 3으로 가고 결과는 디스크립터 4로 돌아와요. 그래서 애드온이 터미널로 사용자와 이야기할 수 있어요. 호출에는 플래그(<code>--dry-run</code>, <code>--yes</code>, <code>--no-clone</code>)와, 바꾸는 파일을 모두 복사해 둘 백업 폴더도 들어 있어요. 자세한 내용은 <a href="dev-addon-protocol.html#the-import-call">import 호출</a>에 있어요.</li>
 <li>번들에 기록된 셸, 또는 <code>--shell</code>로 고른 셸 가운데 이 컴퓨터에 있는 셸의 훅을 되돌려 놓아요. 코어는 변경마다 계획을 세우고 정확한 미리보기를 먼저 보여 줘요. <code>--yes</code>나 터미널의 <code>y</code>가 있어야 적용해요. 방법은 <a href="#the-shell-hook-in-rc-files">rc 파일 속 셸 훅</a>에서 설명해요.</li>
 <li>한 일을 애드온마다, 변경마다 한 줄씩 보고해요. 터미널도 <code>--yes</code>도 없으면 안전한 부분만 하고, 건너뛴 것을 한 줄로 알려 줘요. 아무것도 바꾸지 않은 import는 <code>import: nothing to change</code>를 출력해요.</li>
@@ -419,6 +419,7 @@
 <ul>
 <li>셸 코드는 한곳(<code>internal/dialect</code>)에서만 만들어요. 이름과 값은 그 인용 함수를 거쳐야만 셸에 닿고, 사용자가 고른 함수 이름은 코드에 끼워 넣기 직전에 한 번 더 검사해요.</li>
 <li>애드온은 직접 켜야 하고, 켜지 않으면 절대 실행되지 않아요. 탐색할 때는 디렉터리 항목과 파일 모드만 읽어요.</li>
+<li>번들의 프로그램은 사용자가 yes라고 한 뒤에만(<code>--yes</code>, 또는 터미널의 <code>y</code>) 설치하고 실행해요. yes가 없으면 아예 쓰지 않으므로 나중에 실행할 방법이 없고, <code>import --resume</code>이 같은 질문을 해요.</li>
 <li>셸은 망가지지 않아요. 설정 문제는 경고, 마지막 정상본 재생, 또는 진입 함수만 남기는 쪽으로 처리해요.</li>
 <li>stdout은 데이터 채널이고 stderr는 사람을 위한 채널이에요. init은 stdout에 스크립트만 출력하고, 애드온의 진행 상황은 stderr로 보내요.</li>
 <li>사용자가 다른 곳에서 붙여 넣었을 수 있는 파일의 내용을 출력할 때는 제어 문자를 모두 지우고, 원격 URL 속 자격 증명은 가려서 보여 줘요.</li>
