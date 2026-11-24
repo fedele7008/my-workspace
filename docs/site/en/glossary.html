@@ -98,6 +98,10 @@
 <dd>The few lines that <code>my-workspace hook install</code> puts in your rc file, between a line that starts with <code># &gt;&gt;&gt; my-workspace</code> and one that starts with <code># &lt;&lt;&lt; my-workspace</code>. The markers let the command find, refresh and remove exactly those lines. Edits inside the block are replaced. See <a href="install.html#add-one-line-to-your-rc-file">Install and shell setup</a>.</dd>
 <dt id="pending-add-on-data">Pending add-on data</dt>
 <dd>The part of a bundle that belongs to an add-on that could not take it yet, because it was not installed, not enabled or had no import step. Import keeps it, encrypted, in your state directory. <code>my-workspace import --resume</code> applies it later. See <a href="install.html#add-ons-that-are-not-installed-yet">Install and shell setup</a>.</dd>
+<dt id="tab-completion">Tab completion</dt>
+<dd>Pressing the Tab key to finish a word you have started, or to list the choices. In my-workspace it works in bash, zsh and fish for <code>mw</code> and for every add-on function, under the names you chose. When nothing can be offered, you get no choices and no error. See <a href="install.html#tab-completion">Install and shell setup</a>, or <a href="troubleshooting.html#tab-offers-nothing">Tab offers nothing</a> when it stays silent.</dd>
+<dt id="working-tree">Working tree</dt>
+<dd>The whole folder of a checkout: the files you edit, plus the hidden <code>.git</code> folder that holds the history, plus files git does not track or ignores. <code>my-workspace export --with-trees</code> packs these folders into the bundle, which is how a repo that was never pushed survives a move. See <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
 <p>You meet these words when you read a warning, fix a problem or write your own add-on.</p>
@@ -120,6 +124,12 @@
 <dd>The two output streams every program has. stdout carries data that other programs read, and stderr carries messages for people. my-workspace sends its warnings and messages to stderr. See <a href="dev-architecture.html#shell-start">Architecture</a>.</dd>
 <dt id="lifecycle-verbs">Lifecycle verbs</dt>
 <dd>The three requests the core can send an add-on besides running its commands: <code>__export</code>, <code>__import</code> and <code>__doctor</code>. They ask it to hand over its data, take data in, or check itself. An add-on without a verb is skipped for that job. See <a href="authoring.html">Add-on authoring</a>.</dd>
+<dt id="shadowing">Shadowing</dt>
+<dd>What happens when a function has the same name as a program or an alias: the function hides the other one. The hidden program stays reachable with <code>command NAME</code>. my-workspace refuses a name that would hide something unless you allow it on purpose. See <a href="troubleshooting.html#enable-refused-a-name">Enable or rename refused a name</a>.</dd>
+<dt id="message-symbols">Message symbols</dt>
+<dd>The small marks at the start of the lines in a report such as the one from <code>my-workspace doctor</code>: <code>✓</code> for fine, <code>!</code> for a warning and <code>✗</code> for an error, with <code>→</code> for an arrow. When your terminal cannot show them, the ASCII forms <code>ok</code>, <code>!</code>, <code>x</code> and <code>-&gt;</code> are used. The <code>ui.symbols</code> option chooses. See <a href="configuration.html#display-options">Display options</a>.</dd>
+<dt id="conformance-suite">Conformance suite</dt>
+<dd>The shared test that every add-on shipped with my-workspace passes. For each add-on it checks that <code>-h</code>, <code>--help</code> and <code>help</code> print the usage under the name you chose, that a wrong flag gives the usage error with exit code 2, and that Tab completion answers. See <a href="dev-testing.html">Testing</a>.</dd>
 </dl>
 </main>
 <footer class="site-footer">

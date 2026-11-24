@@ -137,9 +137,9 @@ repo
 <li><strong>Names:</strong> whether a function name was rejected, hides a program on your <code>PATH</code> or matches an alias in your rc files.</li>
 <li>One more section per add-on, named after it, holds that add-on's own checks. The repo add-on looks for missing directories, for passwords in remotes and for checkouts that no longer match their profile.</li>
 </ul>
-<p>The marks tell you how much each line matters. <code>✓</code> means fine. <code>!</code> means a warning: it works, but look at it. <code>✗</code> means an error: something is broken. Each warning and error is followed by a <code>fix:</code> line with the exact command or edit.</p>
+<p>The <a href="glossary.html#message-symbols">marks</a> tell you how much each line matters. <code>✓</code> means fine. <code>!</code> means a warning: it works, but look at it. <code>✗</code> means an error: something is broken. Each warning and error is followed by a <code>fix:</code> line with the exact command or edit.</p>
 <p>The last line counts the marks. It says <code>1 warning</code> or <code>2 errors</code> in the singular or plural as needed.</p>
-<p>Fix hints for add-ons use the default command names, such as <code>repo</code>, because the core does not know the names you chose. An add-on that does not answer in time shows <code>__doctor failed: timed out after</code> and the time limit from <code>core.addon_timeout</code>. Pending data is explained under <a href="install.html#add-ons-that-are-not-installed-yet">add-ons that are not installed yet</a>.</p>
+<p>Fix hints for add-ons use the command names you chose, so you can copy and run them as printed. An add-on that does not answer in time shows <code>__doctor failed: timed out after</code> and the time limit from <code>core.addon_timeout</code>. Pending data is explained under <a href="install.html#add-ons-that-are-not-installed-yet">add-ons that are not installed yet</a>.</p>
 <h3 id="doctor-exit-codes"><a class="anchor" href="#doctor-exit-codes">Exit codes</a></h3>
 <p>The <a href="glossary.html#exit-code">exit code</a> sums up the report, so a script can react to it.</p>
 <div class="table-wrap">
@@ -265,7 +265,7 @@ Add-ons
 <figcaption>Only the Add-ons part of the report is shown. The add-on <code>bm</code> is a made-up example. Its message may name <code>help</code>, <code>complete</code> or both.</figcaption>
 </figure>
 <p><strong>Why:</strong> an add-on tells the core which extra features it supports. This one did not say that it answers <code>-h</code> and <code>help</code>, or that it can offer Tab choices, or neither. The core cannot know that it works, so it warns. The warning is only a heads-up. The add-on still loads, its functions are defined like any other, and doctor never blocks anything because of it. The report ends with exit code 1, because warnings count (see <a href="#doctor-exit-codes">Exit codes</a>).</p>
-<p><strong>Fix:</strong> nothing is broken in your setup. For the missing feature, install a newer build of the add-on, or ask its author to support it. <a href="authoring.html#the-manifest">The manifest</a> in the authoring guide shows how an add-on declares its features. Until then, expect <code>-h</code> or Tab to do little for that add-on's functions.</p>
+<p><strong>Fix:</strong> nothing is broken in your setup. The add-ons that ship with my-workspace pass the <a href="glossary.html#conformance-suite">conformance suite</a>, which checks help and completion, so this warning is for an add-on from somewhere else. For the missing feature, install a newer build of the add-on, or ask its author to support it. <a href="authoring.html#the-manifest">The manifest</a> in the authoring guide shows how an add-on declares its features. Until then, expect <code>-h</code> or Tab to do little for that add-on's functions.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Your functions are missing</a></h2>
 <p>Read this section when a command such as <code>rj</code> or <code>mw</code> doesn't exist in your shell. The <a href="glossary.html#shell-function">shell functions</a> of my-workspace are defined once, when a shell starts. So most fixes end with opening a new shell.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function is not found after you edited your rc file</a></h3>
@@ -326,14 +326,14 @@ Add-ons
 <span class="e">my-workspace: pass --allow-shadow jump to shadow it on purpose, or choose another name with --name jump=&lt;new&gt;; nothing was written</span></code></pre>
 <figcaption>Hiding a program, an alias or a fish function file needs your say.</figcaption>
 </figure>
-<p><strong>Why:</strong> every name is checked for bash, zsh and fish before anything is written, because <code>config.yaml</code> is shared by all three. A name that hides another one is called <em>shadowing</em>. The two kinds of refusal differ:</p>
+<p><strong>Why:</strong> every name is checked for bash, zsh and fish before anything is written, because <code>config.yaml</code> is shared by all three. A name that hides another one is called <em><a href="glossary.html#shadowing">shadowing</a></em>. The two kinds of refusal differ:</p>
 <ul>
 <li>Always refused, whatever you pass: a builtin or keyword of any of the three shells, the name of the entry function, and a name that another add-on's function already uses.</li>
 <li>Refused unless you say yes: a name that is already a command on your <code>PATH</code> (<code>is already a PATH command</code>), an alias in an rc file (<code>is an alias in</code> the file and line), or a fish function file. On a terminal you are asked <code>use it anyway? [y/N]</code>. With <code>--yes</code>, or without a terminal, you are not asked, so the name stays refused unless you pass <code>--allow-shadow</code>.</li>
 </ul>
 <p><strong>Fix:</strong> pick another name. For <code>enable</code>, add <code>--name ID=NEW</code>, for example <code>--name jump=go2</code>. For <code>rename</code>, run <code>my-workspace addons rename repo jump=go2</code>. To hide the program or alias on purpose, add <code>--allow-shadow ID</code>, for example <code>--allow-shadow jump</code>. The hidden program stays reachable with <code>command NAME</code>. <a href="configuration.html#function-names">Function names</a> lists the rules in order. A different warning, from <a href="#a-function-name-was-rejected">a name rejected at shell start</a>, comes from names already written in <code>config.yaml</code>.</p>
 <h2 id="tab-completion"><a class="anchor" href="#tab-completion">Tab completion</a></h2>
-<p>Read this section when you press Tab after <code>mw</code> or after the name of an add-on function and nothing useful appears. Tab completion never prints an error. When it cannot answer, it offers nothing and your shell carries on, so a silent Tab is the symptom to look for. <a href="install.html#tab-completion">Install and shell setup</a> explains how completion is registered.</p>
+<p>Read this section when you press Tab after <code>mw</code> or after the name of an add-on function and nothing useful appears. <a href="glossary.html#tab-completion">Tab completion</a> never prints an error. When it cannot answer, it offers nothing and your shell carries on, so a silent Tab is the symptom to look for. <a href="install.html#tab-completion">Install and shell setup</a> explains how completion is registered.</p>
 <h3 id="tab-offers-nothing"><a class="anchor" href="#tab-offers-nothing">Tab offers nothing</a></h3>
 <p><strong>You see:</strong> you type <code>mw ad</code> or <code>rj p72/</code>, press Tab, and nothing happens. There are no choices and no message.</p>
 <p><strong>Why:</strong> every Tab asks my-workspace for the choices at that moment, and it waits at most half a second. These are the usual causes:</p>
@@ -536,7 +536,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <p><strong>Why:</strong> another process held the lock on <code>repo.yaml</code> for more than 5 seconds. The lock stops two terminals from changing the file at the same time.</p>
 <p><strong>Fix:</strong> try again. If it keeps happening, look for a stuck <code>repo</code> command in another terminal.</p>
 <h2 id="moving-trees"><a class="anchor" href="#moving-trees">Moving working trees</a></h2>
-<p>These entries cover <code>my-workspace export --with-trees</code> and the import that puts the folders back. <a href="addon-repo.html#moving-working-trees">Moving working trees</a> explains how it works.</p>
+<p>These entries cover <code>my-workspace export --with-trees</code> and the import that puts the <a href="glossary.html#working-tree">working trees</a> back. <a href="addon-repo.html#moving-working-trees">Moving working trees</a> explains how it works.</p>
 <h3 id="a-tree-was-not-restored"><a class="anchor" href="#a-tree-was-not-restored">A tree was not restored</a></h3>
 <p><strong>You see:</strong> in the import report, a tree line that says <code>not restored</code>:</p>
 <figure class="term" data-ui>
