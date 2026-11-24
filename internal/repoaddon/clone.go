@@ -483,7 +483,7 @@ func (a *App) duplicateAlias(ps []Profile, dup Profile, url, ref string) (string
 	}
 	spec := fieldSpec{fieldAlias, "Alias", &value, validate}
 	title := "Second copy of " + shown + ": choose an alias"
-	input := huh.NewInput().Title(spec.Title).Value(spec.Value).Validate(spec.Validate)
+	input := newHintedInput(huh.NewInput().Title(spec.Title).Value(spec.Value).Validate(spec.Validate), 1)
 	if accessible {
 		fmt.Fprintln(tty, title)
 	}

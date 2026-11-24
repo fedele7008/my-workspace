@@ -4,13 +4,16 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/help"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 )
 
@@ -64,7 +67,9 @@ func fullScreenRun(t *testing.T, keys keysFunc) (Profile, error) {
 	drawn := func(s string) bool {
 		deadline := time.After(10 * time.Second)
 		for {
-			if strings.Contains(screen(), s) {
+			// The hint draws a key and its text in different styles, so the raw
+			// stream has escape sequences between them: match the stripped text too.
+			if cur := screen(); strings.Contains(cur, s) || strings.Contains(ansi.Strip(cur), s) {
 				return true
 			}
 			select {
@@ -118,6 +123,17 @@ func TestFormFullScreen(t *testing.T) {
 		}
 		if p != fullProfile() {
 			t.Errorf("answers = %+v, want the prefilled profile", p)
+		}
+	})
+	t.Run("the hint line names the real keys", func(t *testing.T) {
+		_, err := fullScreenRun(t, func(m *os.File, drawn func(string) bool, press func(string) bool) {
+			if !drawn("enter save") || !drawn("esc cancel") {
+				t.Error("the hint line (enter save, esc cancel) was never drawn on the terminal")
+			}
+			_, _ = io.WriteString(m, "\x1b")
+		})
+		if !errors.Is(err, ErrFormCancelled) {
+			t.Errorf("err = %v, want ErrFormCancelled", err)
 		}
 	})
 	t.Run("esc cancels", func(t *testing.T) {
@@ -405,4 +421,58 @@ func indexOf(fields []huh.Field, f huh.Field) int {
 		}
 	}
 	return -1
+}
+
+// TestProfileFormHint: the hint line under the profile forms is built from the key
+// lists profileFormFilter acts on, says what those keys do, and never mentions
+// huh's own next/back keys.
+func TestProfileFormHint(t *testing.T) {
+	render := func(fields int) string {
+		return ansi.Strip(help.New().ShortHelpView(profileHintKeys(fields)))
+	}
+	if got, want := render(6), "↑/↓ ctrl+n/p ctrl+j/k move • enter save • esc cancel"; got != want {
+		t.Errorf("hint of a form = %q, want %q", got, want)
+	}
+	if got, want := render(1), "enter save • esc cancel"; got != want {
+		t.Errorf("hint of a single input = %q, want %q", got, want)
+	}
+	for _, n := range []int{1, 2, 6} {
+		for _, b := range profileHintKeys(n) {
+			h := b.Help()
+			for _, bad := range []string{"shift+tab", "next", "back"} {
+				if strings.Contains(h.Key, bad) || strings.Contains(h.Desc, bad) {
+					t.Errorf("binding %+v mentions %q", h, bad)
+				}
+			}
+		}
+	}
+
+	sorted := func(in ...[]string) []string {
+		out := slices.Concat(in...)
+		slices.Sort(out)
+		return out
+	}
+	keys := profileHintKeys(2)
+	if len(keys) != 3 {
+		t.Fatalf("%d bindings, want move, save, cancel", len(keys))
+	}
+	for i, want := range [][]string{
+		sorted([]string{"up", "down", "ctrl+k", "ctrl+j", "ctrl+p", "ctrl+n"}),
+		{"enter"},
+		sorted([]string{"esc", "ctrl+c"}),
+	} {
+		if got := sorted(keys[i].Keys()); !slices.Equal(got, want) {
+			t.Errorf("binding %d keys = %v, want %v", i, got, want)
+		}
+	}
+	// ... and they are exactly the lists the filter switches on.
+	if got, want := sorted(keys[0].Keys()), sorted(prevKeys, nextKeys); !slices.Equal(got, want) {
+		t.Errorf("move keys = %v, filter prev+next = %v", got, want)
+	}
+	if got, want := keys[1].Keys(), submitKeys; !slices.Equal(got, want) {
+		t.Errorf("save keys = %v, filter submit = %v", got, want)
+	}
+	if got, want := sorted(keys[2].Keys()), sorted(cancelKeys); !slices.Equal(got, want) {
+		t.Errorf("cancel keys = %v, want %v", got, want)
+	}
 }

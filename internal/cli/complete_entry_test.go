@@ -131,7 +131,7 @@ func TestRegisterCompletions(t *testing.T) {
 	})
 	t.Run("config edit --file lists the declared ids and settings", func(t *testing.T) {
 		v, _, _ := entryAnswer(t, "config", "edit", "repo", "--file", "")
-		assertValues(t, v, "profiles", "settings")
+		assertValues(t, v, "settings", "profiles")
 	})
 	t.Run("config edit --file of a disabled add-on lists only settings", func(t *testing.T) {
 		v, _, _ := entryAnswer(t, "config", "edit", "off", "--file", "")

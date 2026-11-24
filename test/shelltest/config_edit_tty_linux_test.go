@@ -133,16 +133,17 @@ func TestConfigEditTTY(t *testing.T) {
 		}
 	})
 
-	// FB-08 D-15: with two files to choose from `config edit repo` asks which; the
-	// answer 2 opens config.yaml at the line of addons.repo.settings (the editor is
-	// named vi, a name that takes +N).
+	// FB-08 D-15: with two files to choose from `config edit repo` opens the core
+	// picker with the settings block first; Enter takes it and opens config.yaml at
+	// the line of addons.repo.settings (the editor is named vi, a name that takes
+	// +N).
 	t.Run("which-file", func(t *testing.T) {
 		h := NewHome(t)
 		h.WriteConfig("schema: 1\naddons:\n  repo:\n    enabled: true\n    settings:\n      quiet_jump: false\n")
 		log := h.Path("editor-args")
 		ed := editorScript(t, h, "vi", "printf '%s\\n' \"$@\" > '"+log+"'\n")
 		code, tr := ptyRun(t, h, []string{"EDITOR=" + ed}, []string{"config", "edit", "repo"}, []Key{
-			{WaitFor: "which file", Send: "2\r"},
+			{WaitFor: "2/2", Send: "\r"},
 		})
 		if code != 0 {
 			t.Fatalf("rc = %d\n%s", code, tr)
@@ -154,10 +155,30 @@ func TestConfigEditTTY(t *testing.T) {
 		if want := "+5\n" + h.Path(".config/my-workspace/config.yaml") + "\n"; string(got) != want {
 			t.Errorf("editor arguments = %q, want %q\n%s", got, want, tr)
 		}
-		for _, want := range []string{"1) repo profiles (repo.yaml)", "2) settings in config.yaml (addons.repo.settings)"} {
+		for _, want := range []string{"which file of add-on repo?", "settings in config.yaml (addons.repo.settings)", "repo profiles (repo.yaml)"} {
 			if !strings.Contains(tr, want) {
 				t.Errorf("transcript lacks %q:\n%s", want, tr)
 			}
+		}
+	})
+
+	// Esc in the picker edits nothing: exit 1, "no file chosen", the editor never runs.
+	t.Run("which-file-cancel", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\naddons:\n  repo:\n    enabled: true\n    settings:\n      quiet_jump: false\n")
+		log := h.Path("editor-args")
+		ed := editorScript(t, h, "vi", "printf '%s\\n' \"$@\" > '"+log+"'\n")
+		code, tr := ptyRun(t, h, []string{"EDITOR=" + ed}, []string{"config", "edit", "repo"}, []Key{
+			{WaitFor: "2/2", Send: "\x1b"},
+		})
+		if code != 1 {
+			t.Fatalf("rc = %d, want 1\n%s", code, tr)
+		}
+		if !strings.Contains(tr, "no file chosen") {
+			t.Errorf("transcript lacks %q:\n%s", "no file chosen", tr)
+		}
+		if _, err := os.Stat(log); !os.IsNotExist(err) {
+			t.Errorf("the editor ran: err = %v", err)
 		}
 	})
 }

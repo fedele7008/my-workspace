@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 
@@ -127,7 +128,7 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string) error 
 	var inputs []huh.Field
 	specs := formSpecs(p, fields, accessible)
 	for _, s := range specs {
-		inputs = append(inputs, huh.NewInput().Title(s.Title).Value(s.Value).Validate(s.Validate))
+		inputs = append(inputs, newHintedInput(huh.NewInput().Title(s.Title).Value(s.Value).Validate(s.Validate), len(specs)))
 	}
 	if accessible {
 		// Accessible mode draws no group title; say what the form is for.
@@ -175,6 +176,56 @@ func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
 	return formrun.FormFilter(onResize)
 }
 
+// The keys of the profile forms. profileFormFilter acts on prevKeys, nextKeys and
+// submitKeys; cancelKeys are formrun's Quit binding. profileHintKeys draws the hint
+// line from these same lists.
+var (
+	prevKeys   = []string{"up", "ctrl+k", "ctrl+p"}
+	nextKeys   = []string{"down", "ctrl+j", "ctrl+n"}
+	submitKeys = []string{"enter"}
+	cancelKeys = []string{"esc", "ctrl+c"}
+)
+
+// profileHintKeys is the hint line under a profile form: move (only when there is
+// more than one field), save and cancel. huh's own footer would say "enter next"
+// and "shift+tab back", which are not what these forms do.
+func profileHintKeys(fields int) []key.Binding {
+	var out []key.Binding
+	if fields > 1 {
+		out = append(out, key.NewBinding(key.WithKeys(slices.Concat(prevKeys, nextKeys)...), key.WithHelp("↑/↓ ctrl+n/p ctrl+j/k", "move")))
+	}
+	return append(out,
+		key.NewBinding(key.WithKeys(submitKeys...), key.WithHelp("enter", "save")),
+		key.NewBinding(key.WithKeys(cancelKeys...), key.WithHelp("esc", "cancel")),
+	)
+}
+
+// hintedInput is a huh input whose footer is profileHintKeys. huh enables its own
+// Prev/Next/Submit bindings by the field's position and never shows Quit, so its
+// keymap alone cannot give a stable, true hint; the wrapper overrides KeyBinds and
+// delegates everything else to the input.
+type hintedInput struct {
+	*huh.Input
+	fields int
+}
+
+func newHintedInput(in *huh.Input, fields int) *hintedInput {
+	return &hintedInput{Input: in, fields: fields}
+}
+
+// KeyBinds is the hint line of the form.
+func (h *hintedInput) KeyBinds() []key.Binding { return profileHintKeys(h.fields) }
+
+// Update delegates to the input and returns the wrapper itself, so huh keeps the
+// wrapper (and its hint) in the group.
+func (h *hintedInput) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
+	m, cmd := h.Input.Update(msg)
+	if in, ok := m.(*huh.Input); ok {
+		h.Input = in
+	}
+	return h, cmd
+}
+
 // profileFormFilter is the Bubble Tea message filter of the full-screen profile
 // forms (add, edit, the clone questions; D-13). It keeps formFilter's rules and
 // adds the form keys the user asked for:
@@ -189,10 +240,12 @@ func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
 //     otherwise focus goes to the first invalid field and its error is shown, and
 //     nothing is submitted.
 //
-// Esc and Ctrl-C are huh's Quit binding (see runFormBody). fields and specs are
-// the inputs of f and the rules they were built from, in the same order. The
-// filter runs on the program's event loop before Update, so it may move focus
-// itself without racing the form.
+// Esc and Ctrl-C are huh's Quit binding (see runFormBody). The key lists the
+// filter switches on are the package variables below, and the hint line under the
+// form (hintedInput, profileHintKeys) is built from the same lists, so what the
+// hint says is what the filter does. fields and specs are the inputs of f and the
+// rules they were built from, in the same order. The filter runs on the program's
+// event loop before Update, so it may move focus itself without racing the form.
 func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(tea.Model, tea.Msg) tea.Msg {
 	base := formrun.FormFilter(nil)
 	focused := func() int {
@@ -210,8 +263,8 @@ func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(
 		if !ok {
 			return msg
 		}
-		switch k.String() {
-		case "up", "ctrl+k", "ctrl+p":
+		switch name := k.String(); {
+		case slices.Contains(prevKeys, name):
 			cur := focused()
 			if cur == 0 {
 				return nil
@@ -220,7 +273,7 @@ func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(
 				return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 			}
 			return moveFocus(f.PrevField)
-		case "down", "ctrl+j", "ctrl+n":
+		case slices.Contains(nextKeys, name):
 			cur := focused()
 			if cur == len(fields)-1 {
 				return nil
@@ -230,7 +283,7 @@ func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(
 				return tea.KeyPressMsg{Code: tea.KeyTab}
 			}
 			return moveFocus(f.NextField)
-		case "enter":
+		case slices.Contains(submitKeys, name):
 			first := -1
 			for i, s := range specs {
 				if s.Validate(*s.Value) != nil {

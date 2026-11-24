@@ -2,12 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"my-workspace/internal/paths"
+	"my-workspace/internal/picker"
+	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
 
@@ -416,12 +419,12 @@ func TestConfigEditTarget(t *testing.T) {
 		old := chooseTarget
 		t.Cleanup(func() { chooseTarget = old })
 		asked := 0
-		chooseTarget = func(_ *os.File, name string, ts []editTarget) (editTarget, bool) {
+		chooseTarget = func(_ *os.File, name string, ts []editTarget) (editTarget, error) {
 			asked++
-			if name != "fake" || len(ts) != 2 || ts[0].FileID != "main" || ts[1].FileID != "settings" {
+			if name != "fake" || len(ts) != 2 || ts[0].FileID != "settings" || ts[1].FileID != "main" {
 				t.Errorf("chooseTarget(%q, %+v)", name, ts)
 			}
-			return ts[1], true
+			return ts[0], nil
 		}
 		if rc, _, stderr := f.runWith("fake"); rc != 0 {
 			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
@@ -432,16 +435,58 @@ func TestConfigEditTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("no answer to the question ends with exit 1", func(t *testing.T) {
+	t.Run("a cancelled question ends with exit 1 and edits nothing", func(t *testing.T) {
 		f := newEditFixture(t, fakeConfig)
 		f.install("fake", fakeValidating)
 		f.editor("echo ran > \"$f\"\n")
 		old := chooseTarget
 		t.Cleanup(func() { chooseTarget = old })
-		chooseTarget = func(*os.File, string, []editTarget) (editTarget, bool) { return editTarget{}, false }
+		chooseTarget = func(*os.File, string, []editTarget) (editTarget, error) {
+			return editTarget{}, addonsdk.ErrCancelled
+		}
 		rc, _, stderr := f.runWith("fake")
-		if rc != 1 || !strings.Contains(stderr, "no file chosen") || !strings.Contains(stderr, "main, settings") {
+		if rc != 1 || !strings.Contains(stderr, "no file chosen; use --file <id> to pick one (ids: settings, main)") {
 			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(f.cfgDir(), "fake-main.yaml")); !os.IsNotExist(err) {
+			t.Errorf("the editor ran: err = %v", err)
+		}
+	})
+
+	t.Run("any other picker error is returned and edits nothing", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		f.editor("echo ran > \"$f\"\n")
+		old := chooseTarget
+		t.Cleanup(func() { chooseTarget = old })
+		chooseTarget = func(*os.File, string, []editTarget) (editTarget, error) {
+			return editTarget{}, errors.New("picker: terminal hung up")
+		}
+		rc, _, stderr := f.runWith("fake")
+		if rc != 1 || !strings.Contains(stderr, "terminal hung up") || strings.Contains(stderr, "no file chosen") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(f.cfgDir(), "fake-main.yaml")); !os.IsNotExist(err) {
+			t.Errorf("the editor ran: err = %v", err)
+		}
+	})
+
+	t.Run("no terminal and no --file lists the choices and runs nothing", func(t *testing.T) {
+		f := newEditFixture(t, fakeConfig)
+		f.install("fake", fakeValidating)
+		noTTY(t)
+		f.editor("echo ran > \"$f\"\n")
+		rc, stdout, stderr := f.runWith("fake")
+		if rc != 1 || stdout != "" || !strings.Contains(stderr, "needs a terminal") {
+			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, stdout, stderr)
+		}
+		for _, want := range []string{"which file of add-on fake?", "settings", "main", "settings in config.yaml (addons.fake.settings)", "use --file <id> to pick one"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, stderr)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(f.cfgDir(), "fake-main.yaml")); !os.IsNotExist(err) {
+			t.Errorf("the editor ran: err = %v", err)
 		}
 	})
 
@@ -449,7 +494,7 @@ func TestConfigEditTarget(t *testing.T) {
 		f := newEditFixture(t, fakeConfig)
 		f.install("fake", fakeValidating)
 		rc, _, stderr := f.runWith("fake", "--file", "nosuch")
-		if rc != 2 || !strings.Contains(stderr, "main, settings") {
+		if rc != 2 || !strings.Contains(stderr, "settings, main") {
 			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
 		}
 	})
@@ -503,35 +548,33 @@ func TestConfigEditTarget(t *testing.T) {
 	})
 }
 
-// TestChooseTarget: the which-file question is a numbered list on the terminal;
-// an empty answer picks the first, a bad one asks again, three bad ones give up.
-func TestChooseTarget(t *testing.T) {
+// TestTargetPickRequest: the which-file question is a core picker request, one
+// row per target in target order, the settings block first.
+func TestTargetPickRequest(t *testing.T) {
 	ts := []editTarget{
-		{Label: "repo profiles (repo.yaml)", FileID: "profiles"},
 		{Label: "settings in config.yaml (addons.repo.settings)", FileID: "settings", Core: true},
+		{Label: "repo profiles (repo.yaml)", FileID: "profiles"},
 	}
-	for _, c := range []struct {
-		in     string
-		want   int
-		wantOK bool
-	}{
-		{"\n", 0, true}, {"1\n", 0, true}, {"2\n", 1, true}, {" 2 \n", 1, true},
-		{"3\n2\n", 1, true},        // out of range asks again
-		{"0\nx\n1\n", 0, true},     // so does a non-number
-		{"3\n9\nx\n1\n", 0, false}, // three bad answers give up
-		{"", 0, false},             // end of input
-		{"2", 1, true},             // an answer without a newline still counts
-	} {
-		var out bytes.Buffer
-		got, ok := askTarget(strings.NewReader(c.in), &out, "repo", ts)
-		if ok != c.wantOK || (ok && got != c.want) {
-			t.Errorf("askTarget(%q) = %d, %v; want %d, %v", c.in, got, ok, c.want, c.wantOK)
+	req := targetPickRequest("repo", ts)
+	if err := picker.Validate(req); err != nil {
+		t.Fatalf("picker.Validate: %v", err)
+	}
+	if req.Title != "which file of add-on repo?" {
+		t.Errorf("Title = %q", req.Title)
+	}
+	if len(req.Items) != 2 || req.Items[0].ID != "settings" || req.Items[1].ID != "profiles" {
+		t.Fatalf("Items = %+v", req.Items)
+	}
+	for i, it := range req.Items {
+		if got := strings.Join(it.Cells, "|"); got != ts[i].FileID+"|"+ts[i].Label {
+			t.Errorf("item %d cells = %q", i, got)
 		}
-		for _, want := range []string{"which file of add-on repo?", "1) repo profiles (repo.yaml)", "2) settings in config.yaml (addons.repo.settings)"} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("question for %q lacks %q:\n%s", c.in, want, out.String())
-			}
+		if got := strings.Join(it.Search, "|"); got != ts[i].FileID+"|"+ts[i].Label {
+			t.Errorf("item %d search = %q", i, got)
 		}
+	}
+	if got := targetPickRequest("a\x1b[31mb", ts).Title; strings.Contains(got, "\x1b") {
+		t.Errorf("the title keeps an escape sequence: %q", got)
 	}
 }
 
@@ -543,23 +586,23 @@ func TestTargetsFor(t *testing.T) {
 	declared := protocol.Manifest{Files: []protocol.ConfigFile{{ID: "profiles", Path: "repo.yaml", Summary: "repo profiles"}}}
 	withSettings := []byte("schema: 1\naddons:\n  repo:\n    enabled: true\n    settings:\n      a: 1\n")
 
-	t.Run("a declared file then the settings block at its line", func(t *testing.T) {
+	t.Run("the settings block at its line, then a declared file", func(t *testing.T) {
 		got := targetsFor("repo", declared, dirs, withSettings)
 		if len(got) != 2 {
 			t.Fatalf("targets = %+v", got)
 		}
-		if got[0].Label != "repo profiles (repo.yaml)" || got[0].Path != filepath.Join(cfgDir, "repo.yaml") || got[0].FileID != "profiles" || got[0].Core || got[0].Line != 0 {
-			t.Errorf("file target = %+v", got[0])
+		if got[1].Label != "repo profiles (repo.yaml)" || got[1].Path != filepath.Join(cfgDir, "repo.yaml") || got[1].FileID != "profiles" || got[1].Core || got[1].Line != 0 {
+			t.Errorf("file target = %+v", got[1])
 		}
-		if got[1].Label != "settings in config.yaml (addons.repo.settings)" || got[1].Path != filepath.Join(cfgDir, "config.yaml") || got[1].FileID != "settings" || !got[1].Core || got[1].Line != 5 {
-			t.Errorf("settings target = %+v", got[1])
+		if got[0].Label != "settings in config.yaml (addons.repo.settings)" || got[0].Path != filepath.Join(cfgDir, "config.yaml") || got[0].FileID != "settings" || !got[0].Core || got[0].Line != 5 {
+			t.Errorf("settings target = %+v", got[0])
 		}
 	})
 
 	t.Run("the line falls back to the add-on entry, then to 0", func(t *testing.T) {
 		line := func(cfg string) int {
 			ts := targetsFor("repo", protocol.Manifest{}, dirs, []byte(cfg))
-			return ts[len(ts)-1].Line
+			return ts[0].Line
 		}
 		if got := line("schema: 1\naddons:\n  repo:\n    enabled: true\n"); got != 3 {
 			t.Errorf("no settings key: line = %d, want 3 (addons.repo)", got)
@@ -587,7 +630,7 @@ func TestTargetsFor(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := targetsFor("legacy", protocol.Manifest{}, dirs, nil)
-		if len(got) != 2 || got[0].Path != filepath.Join(cfgDir, "legacy.yaml") || got[0].Core || got[1].FileID != "settings" {
+		if len(got) != 2 || got[1].Path != filepath.Join(cfgDir, "legacy.yaml") || got[1].Core || got[0].FileID != "settings" {
 			t.Fatalf("targets = %+v", got)
 		}
 	})
@@ -618,8 +661,8 @@ func TestTargetsFor(t *testing.T) {
 		for _, g := range got {
 			ids = append(ids, g.FileID)
 		}
-		if strings.Join(ids, ",") != "inside,plain,settings" {
-			t.Errorf("ids = %v, want inside, plain, settings", ids)
+		if strings.Join(ids, ",") != "settings,inside,plain" {
+			t.Errorf("ids = %v, want settings, inside, plain", ids)
 		}
 		if len(warns) != 5 {
 			t.Errorf("warnings = %q, want 5", warns)

@@ -24,7 +24,9 @@ import (
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
+	"my-workspace/internal/picker"
 	"my-workspace/internal/yamlio"
+	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
 
@@ -43,9 +45,10 @@ func newConfigEditCmd() *cobra.Command {
 			"you choose to edit again, restore the backup or keep it.\n\n" +
 			"With an add-on name the command opens one of that add-on's files: the profile\n" +
 			"file it declares, or its settings block in config.yaml (the editor opens at the\n" +
-			"block when it takes +N). With several files it asks which; --file <id> picks one\n" +
-			"without asking (--file settings is the settings block). An add-on's own file is\n" +
-			"checked by the add-on itself, when it can.",
+			"block when it takes +N). With several files it opens a picker on your terminal with\n" +
+			"the settings block first; --file <id> picks one without asking (--file settings\n" +
+			"is the settings block). An add-on's own file is checked by the add-on itself,\n" +
+			"when it can.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return usageErrorf("%s: accepts at most 1 arg(s), received %d", cmd.CommandPath(), len(args))
@@ -123,9 +126,9 @@ type editTarget struct {
 	Core        bool
 }
 
-// targetsFor lists what can be edited for an add-on, in the order the question
-// shows them: each file the manifest declares, else <name>.yaml when it exists,
-// then the settings block of config.yaml. cfgBytes is the content of config.yaml
+// targetsFor lists what can be edited for an add-on, in the order the picker
+// shows them: the settings block of config.yaml first (the default row), then each
+// file the manifest declares, else <name>.yaml when it exists. cfgBytes is the content of config.yaml
 // (nil when absent), used to find the block's line. A declared file that would
 // open outside the config directory is left out.
 func targetsFor(name string, m protocol.Manifest, dirs paths.Dirs, cfgBytes []byte) []editTarget {
@@ -137,7 +140,14 @@ func buildTargets(name string, m protocol.Manifest, dirs paths.Dirs, cfgBytes []
 	if warn == nil {
 		warn = func(string) {}
 	}
-	var out []editTarget
+	out := []editTarget{{
+		Label:  fmt.Sprintf("settings in %s (addons.%s.settings)", config.FileName, name),
+		Path:   filepath.Join(dirs.Config, config.FileName),
+		Line:   settingsLine(cfgBytes, name),
+		Addon:  name,
+		FileID: settingsFileID,
+		Core:   true,
+	}}
 	for _, f := range m.Files {
 		if f.ID == settingsFileID {
 			warn(fmt.Sprintf("add-on %s declares a file with the id %q, which is reserved for the settings block; left out", name, settingsFileID))
@@ -166,14 +176,6 @@ func buildTargets(name string, m protocol.Manifest, dirs paths.Dirs, cfgBytes []
 			out = append(out, editTarget{Label: fmt.Sprintf("%s file (%s)", name, own), Path: abs, Addon: name, FileID: "file"})
 		}
 	}
-	out = append(out, editTarget{
-		Label:  fmt.Sprintf("settings in %s (addons.%s.settings)", config.FileName, name),
-		Path:   filepath.Join(dirs.Config, config.FileName),
-		Line:   settingsLine(cfgBytes, name),
-		Addon:  name,
-		FileID: settingsFileID,
-		Core:   true,
-	})
 	return out
 }
 
@@ -241,41 +243,40 @@ func settingsLine(cfgBytes []byte, name string) int {
 	return k.Line
 }
 
-// chooseTarget asks which of several targets to open on the terminal. It is a
-// variable so tests answer without one. ok is false when no valid answer came.
-var chooseTarget = func(tty *os.File, name string, ts []editTarget) (editTarget, bool) {
-	i, ok := askTarget(tty, tty, name, ts)
-	if !ok {
-		return editTarget{}, false
+// targetPickRequest is the picker request that asks which of an add-on's files to
+// open: one row per target in target order (the settings block first, the default),
+// the id and the label as cells and as the search text. The title names the add-on.
+func targetPickRequest(name string, ts []editTarget) protocol.PickRequest {
+	req := protocol.PickRequest{
+		Title:  "which file of add-on " + matcher.Sanitize(name) + "?",
+		Header: []string{"file", "what"},
 	}
-	return ts[i], true
+	for _, t := range ts {
+		req.Items = append(req.Items, protocol.PickItem{
+			ID:     t.FileID,
+			Cells:  []string{t.FileID, t.Label},
+			Search: []string{t.FileID, t.Label},
+		})
+	}
+	return req
 }
 
-// askTarget writes the numbered list to w and reads one line from r. An empty
-// answer picks the first; a number out of range, or anything else, asks again,
-// and after editMaxAsks tries, like end of input, there is no answer.
-func askTarget(r io.Reader, w io.Writer, name string, ts []editTarget) (int, bool) {
-	fmt.Fprintf(w, "which file of add-on %s?\n", matcher.Sanitize(name))
-	for i, t := range ts {
-		fmt.Fprintf(w, "  %d) %s\n", i+1, t.Label)
+// chooseTarget asks which of several targets to open, with the core's picker on
+// the terminal. It returns addonsdk.ErrCancelled for Esc or Ctrl-C and any other
+// picker error (a hung-up terminal included) unchanged. It is a variable so tests
+// answer without a terminal.
+var chooseTarget = func(tty *os.File, name string, ts []editTarget) (editTarget, error) {
+	req := picker.Sanitized(targetPickRequest(name, ts))
+	id, err := picker.RunWith(req, tty, os.Environ(), pickerOptions(loadPickUI(), os.Getenv))
+	if err != nil {
+		return editTarget{}, err
 	}
-	br := bufio.NewReader(r)
-	for range editMaxAsks {
-		fmt.Fprint(w, "number [1] ")
-		line, err := br.ReadString('\n')
-		if err != nil && line == "" {
-			return 0, false
-		}
-		answer := strings.TrimSpace(line)
-		if answer == "" {
-			return 0, true
-		}
-		var n int
-		if _, err := fmt.Sscanf(answer, "%d", &n); err == nil && fmt.Sprint(n) == answer && n >= 1 && n <= len(ts) {
-			return n - 1, true
+	for _, t := range ts {
+		if t.FileID == id {
+			return t, nil
 		}
 	}
-	return 0, false
+	return editTarget{}, fmt.Errorf("picker answered %q, which is not one of the files", id)
 }
 
 func runConfigEdit(stderr io.Writer, target, fileID string) error {
@@ -331,6 +332,10 @@ func runConfigEdit(stderr io.Writer, target, fileID string) error {
 		} else if len(targets) > 0 {
 			where = targets[0].Path
 		}
+		if picked == nil && len(targets) > 1 {
+			picker.WritePlain(stderr, picker.Sanitized(targetPickRequest(target, targets)))
+			fmt.Fprintln(stderr, "use --file <id> to pick one")
+		}
 		fmt.Fprintf(stderr, "my-workspace: config edit needs a terminal; edit %s directly\n", where)
 		return &exitError{code: 1, msg: "config edit needs a terminal"}
 	}
@@ -341,10 +346,13 @@ func runConfigEdit(stderr io.Writer, target, fileID string) error {
 		case 1:
 			picked = &targets[0]
 		default:
-			t, ok := chooseTarget(tty, target, targets)
-			if !ok {
+			t, err := chooseTarget(tty, target, targets)
+			if errors.Is(err, addonsdk.ErrCancelled) {
 				fmt.Fprintf(stderr, "my-workspace: no file chosen; use --file <id> to pick one (ids: %s)\n", targetIDs(targets))
 				return &exitError{code: 1, msg: "no file chosen"}
+			}
+			if err != nil {
+				return err
 			}
 			picked = &t
 		}
