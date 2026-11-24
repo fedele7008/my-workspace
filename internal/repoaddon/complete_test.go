@@ -47,10 +47,17 @@ profiles:
 		if err != nil {
 			t.Fatal(err)
 		}
-		var vals []string
+		// `repo <Tab>` also offers the sub-commands (TestRepoComplete); this test is
+		// about the profile aliases.
+		var vals, targets []string
 		for _, c := range ans.Candidates {
+			if _, isSub := findSubcommand(c.Value); isSub {
+				continue
+			}
 			vals = append(vals, c.Value)
+			targets = append(targets, c.Value)
 		}
+		ans.Candidates = ans.Candidates[len(ans.Candidates)-len(targets):]
 		if len(vals) != 3 || vals[0] != "bare" || vals[1] != "notes" || vals[2] != "p73" {
 			t.Fatalf("%s: values = %q, want [bare notes p73]", id, vals)
 		}
@@ -237,4 +244,282 @@ func TestSubFoldersContainment(t *testing.T) {
 	if got, ok := subFolders(root, "alias-src/"); !ok || !reflect.DeepEqual(candValues(got), []string{"alias-src/main/"}) {
 		t.Errorf("a symlink inside the repository is followed: %q, %v", candValues(got), ok)
 	}
+}
+
+// repoCompleteCtx registers notes and p72 (project prod, version 7.2) whose
+// folders exist under $HOME/work, and returns the context.
+func repoCompleteCtx(t *testing.T) (addonsdk.Context, string) {
+	t.Helper()
+	ctx := completeCtx(t, `schema: 1
+profiles:
+  - alias: notes
+    parent: ~/work
+    dir: notes
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+`)
+	home := os.Getenv("HOME")
+	for _, d := range []string{"work/notes", "work/prod-7.2/src/main", "work/prod-7.2/docs", "work/prod-7.2/.hidden", "work/other"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ctx, home
+}
+
+func completeWords(t *testing.T, ctx addonsdk.Context, cmdID string, words ...string) protocol.CompleteAnswer {
+	t.Helper()
+	ans, err := Complete(ctx, cmdID, words)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ans.Candidates == nil {
+		t.Fatalf("%v: a nil candidate list (the answer must be an empty list)", words)
+	}
+	return ans
+}
+
+// TestRepoComplete (FB-03, D-05, D-08): the repo command completes sub-commands
+// (canonical names and aliases, described by their summary), flags with their help
+// lines, profile targets after edit and rm, fixed values after --ref-type, folders
+// after the DIR flags, and sub-folders; commands that need a remote or a free-form
+// value complete nothing.
+func TestRepoComplete(t *testing.T) {
+	ctx, home := repoCompleteCtx(t)
+
+	t.Run("first word offers sub-commands and aliases", func(t *testing.T) {
+		ans := completeWords(t, ctx, "repo", "")
+		got := candValues(ans.Candidates)
+		for _, want := range []string{"add", "register", "clone", "edit", "ls", "list", "rm", "remove", "scan", "notes", "p72"} {
+			if !slices.Contains(got, want) {
+				t.Errorf("repo <Tab> lacks %q: %q", want, got)
+			}
+		}
+		if ans.NoSpace {
+			t.Error("sub-commands and aliases take a space")
+		}
+		for _, c := range ans.Candidates {
+			switch c.Value {
+			case "clone":
+				if c.Description != cloneSpec(&cloneOptions{}).Summary {
+					t.Errorf("clone is described as %q, want its summary", c.Description)
+				}
+			case "p72":
+				if c.Description != "prod  7.2  ~/work/prod-7.2" {
+					t.Errorf("p72 is described as %q", c.Description)
+				}
+			case "register":
+				if c.Description != addSpec(&addOptions{}).Summary {
+					t.Errorf("an alias of a sub-command carries the summary: %q", c.Description)
+				}
+			}
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "ed").Candidates); !reflect.DeepEqual(got, []string{"edit"}) {
+			t.Errorf("repo ed = %q", got)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "n").Candidates); !reflect.DeepEqual(got, []string{"notes"}) {
+			t.Errorf("repo n = %q", got)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "-").Candidates); !reflect.DeepEqual(got, []string{"-h", "--help"}) {
+			t.Errorf("repo - = %q", got)
+		}
+	})
+
+	t.Run("sub-commands do not leak into jump", func(t *testing.T) {
+		if got := candValues(completeWords(t, ctx, "jump", "").Candidates); !reflect.DeepEqual(got, []string{"notes", "p72"}) {
+			t.Errorf("rj <Tab> = %q, want the aliases only", got)
+		}
+	})
+
+	t.Run("targets after edit and rm", func(t *testing.T) {
+		for _, sub := range []string{"edit", "rm", "remove"} {
+			ans := completeWords(t, ctx, "repo", sub, "")
+			if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"notes", "p72"}) {
+				t.Errorf("repo %s <Tab> = %q", sub, got)
+			}
+			if ans.NoSpace {
+				t.Errorf("repo %s <Tab>: a target takes a space", sub)
+			}
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "rm", "no").Candidates); !reflect.DeepEqual(got, []string{"notes"}) {
+			t.Errorf("repo rm no = %q", got)
+		}
+		if got := completeWords(t, ctx, "repo", "edit", "p72", ""); len(got.Candidates) != 0 {
+			t.Errorf("edit takes one target: %q", candValues(got.Candidates))
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "edit", "--alias", "x", "p").Candidates); !reflect.DeepEqual(got, []string{"p72"}) {
+			t.Errorf("a flag and its value before the target are not positionals: %q", got)
+		}
+	})
+
+	t.Run("flags with help lines", func(t *testing.T) {
+		ans := completeWords(t, ctx, "repo", "clone", "--re")
+		if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"--ref"}) {
+			t.Fatalf("repo clone --re = %q", got)
+		}
+		if want := "branch or tag to check out (default: pick one, or the remote's default branch)"; ans.Candidates[0].Description != want {
+			t.Errorf("--ref is described as %q, want %q", ans.Candidates[0].Description, want)
+		}
+		ans = completeWords(t, ctx, "repo", "add", "--ref")
+		if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"--ref", "--ref-type"}) {
+			t.Fatalf("repo add --ref = %q", got)
+		}
+		if ans.Candidates[1].Description != "branch, tag or commit" {
+			t.Errorf("--ref-type is described as %q", ans.Candidates[1].Description)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "scan", "--").Candidates); !reflect.DeepEqual(got, []string{"--depth", "--yes", "--help"}) {
+			t.Errorf("repo scan -- = %q", got)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "ls", "-").Candidates); !reflect.DeepEqual(got, []string{"--help"}) {
+			t.Errorf("repo ls - = %q", got)
+		}
+	})
+
+	t.Run("fixed values after --ref-type", func(t *testing.T) {
+		for _, sub := range []string{"add", "edit"} {
+			words := []string{sub, "--ref-type", ""}
+			if sub == "edit" {
+				words = []string{"edit", "p72", "--ref-type", ""}
+			}
+			ans := completeWords(t, ctx, "repo", words...)
+			if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"branch", "tag", "commit"}) {
+				t.Errorf("repo %s --ref-type = %q", sub, got)
+			}
+			if ans.NoSpace {
+				t.Errorf("repo %s --ref-type: a value takes a space", sub)
+			}
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "add", "--ref-type", "t").Candidates); !reflect.DeepEqual(got, []string{"tag"}) {
+			t.Errorf("--ref-type t = %q", got)
+		}
+	})
+
+	t.Run("folders after DIR values", func(t *testing.T) {
+		for _, words := range [][]string{
+			{"add", "--path", "~/wo"},
+			{"edit", "p72", "--path", "~/wo"},
+			{"clone", "git@host:x.git", "--parent", "~/wo"},
+			{"scan", "~/wo"},
+			{"scan", "--yes", "~/wo"},
+		} {
+			ans := completeWords(t, ctx, "repo", words...)
+			if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"~/work/"}) || !ans.NoSpace {
+				t.Errorf("repo %v = %q (no space %v), want [~/work/] with no space", words, got, ans.NoSpace)
+			}
+		}
+		ans := completeWords(t, ctx, "repo", "scan", home+"/work/")
+		if want := []string{home + "/work/notes/", home + "/work/other/", home + "/work/prod-7.2/"}; !reflect.DeepEqual(candValues(ans.Candidates), want) {
+			t.Errorf("an absolute path completes as typed: %q, want %q", candValues(ans.Candidates), want)
+		}
+	})
+
+	t.Run("nothing for remote refs, free text and a second DIR", func(t *testing.T) {
+		for _, words := range [][]string{
+			{"clone", ""},
+			{"clone", "git@host:x.git", ""},
+			{"clone", "git@host:x.git", "--ref", ""},
+			{"clone", "--dir", ""},
+			{"add", "--alias", ""},
+			{"add", ""},
+			{"scan", "~/work", ""},
+			{"ls", ""},
+			{"add", "--ref=ma"},
+			{"nosuchsub", "x/"},
+		} {
+			if ans := completeWords(t, ctx, "repo", words...); len(ans.Candidates) != 0 {
+				t.Errorf("repo %q = %q, want nothing", words, candValues(ans.Candidates))
+			}
+		}
+	})
+
+	t.Run("sub-folders of a profile", func(t *testing.T) {
+		ans := completeWords(t, ctx, "repo", "p72/")
+		if want := []string{"p72/docs/", "p72/src/"}; !reflect.DeepEqual(candValues(ans.Candidates), want) || !ans.NoSpace {
+			t.Errorf("repo p72/ = %q (no space %v), want %q", candValues(ans.Candidates), ans.NoSpace, want)
+		}
+		ans = completeWords(t, ctx, "jump", "p72/src/m")
+		if want := []string{"p72/src/main/"}; !reflect.DeepEqual(candValues(ans.Candidates), want) || !ans.NoSpace {
+			t.Errorf("rj p72/src/m = %q (no space %v), want %q", candValues(ans.Candidates), ans.NoSpace, want)
+		}
+		if ans := completeWords(t, ctx, "jump", "p72/."); !reflect.DeepEqual(candValues(ans.Candidates), []string{"p72/.hidden/"}) {
+			t.Errorf("rj p72/. = %q", candValues(ans.Candidates))
+		}
+		// The directory name and the project-version tiers resolve the head too, a
+		// fuzzy guess never does.
+		for _, head := range []string{"prod-7.2", "prod_7.2", "prod7.2"} {
+			if ans := completeWords(t, ctx, "jump", head+"/d"); !reflect.DeepEqual(candValues(ans.Candidates), []string{head + "/docs/"}) {
+				t.Errorf("rj %s/d = %q", head, candValues(ans.Candidates))
+			}
+		}
+		for _, head := range []string{"p7", "prd", "nosuch", "", "-x"} {
+			if ans := completeWords(t, ctx, "jump", head+"/"); len(ans.Candidates) != 0 {
+				t.Errorf("rj %s/ = %q, want nothing (no fuzzy guess)", head, candValues(ans.Candidates))
+			}
+		}
+		if ans := completeWords(t, ctx, "jump", "p72/../.."); len(ans.Candidates) != 0 {
+			t.Errorf("rj p72/../.. = %q, want nothing", candValues(ans.Candidates))
+		}
+	})
+}
+
+// TestDirValues (D-05, D-06): folders one level per call, ~ kept as typed, the dot
+// rule as for sub-folders, nothing for another user's home or a path that is not
+// there.
+func TestDirValues(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{"work/a", "work/b b", "work/.dot", "work/file"} {
+		p := filepath.Join(home, d)
+		if d == "work/file" {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		typed string
+		want  []string
+	}{
+		{"~", []string{"~/"}},
+		{"~/", []string{"~/work/"}},
+		{"~/wo", []string{"~/work/"}},
+		{"~/work/", []string{"~/work/a/", "~/work/b b/"}},
+		{"~/work/b", []string{"~/work/b b/"}},
+		{"~/work/.", []string{"~/work/.dot/"}},
+		{"~/work/file/", nil},
+		{"~/nope/", nil},
+		{"~other/", nil},
+		{"~other", nil},
+		{home + "/work/a", []string{home + "/work/a/"}},
+		{home + "/work/", []string{home + "/work/a/", home + "/work/b b/"}},
+	} {
+		got := candValues(dirValues(home, tc.typed))
+		if len(got) == 0 && len(tc.want) == 0 {
+			continue
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("dirValues(%q) = %q, want %q", tc.typed, got, tc.want)
+		}
+	}
+	t.Run("relative to the current folder", func(t *testing.T) {
+		t.Chdir(filepath.Join(home, "work"))
+		if got := candValues(dirValues(home, "")); !reflect.DeepEqual(got, []string{"a/", "b b/"}) {
+			t.Errorf("dirValues(\"\") = %q", got)
+		}
+		if got := candValues(dirValues(home, "b")); !reflect.DeepEqual(got, []string{"b b/"}) {
+			t.Errorf("dirValues(b) = %q", got)
+		}
+		if got := candValues(dirValues(home, "./a")); !reflect.DeepEqual(got, []string{"./a/"}) {
+			t.Errorf("dirValues(./a) = %q", got)
+		}
+	})
 }

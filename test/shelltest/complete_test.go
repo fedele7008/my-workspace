@@ -1,7 +1,9 @@
 package shelltest
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -480,6 +482,117 @@ func TestCompleteSubfolder(t *testing.T) {
 			}
 			if flat := listCandidates(t, s, sh, "rj p72/.", ".hidden"); !strings.Contains(flat, ".hidden") {
 				t.Errorf("`rj p72/.<Tab>` lacks .hidden:\n%s", flat)
+			}
+		})
+	}
+}
+
+// TestCompleteRepo (FB-03, D-05, D-08): Tab on the repo command knows its
+// sub-commands, their flags with the help lines, the profile targets of edit and rm,
+// the fixed values of --ref-type and the folders of the DIR values, in every shell.
+// zsh and fish show the descriptions next to the candidates. `rm` is never run:
+// it would delete a profile, so the lines are only listed.
+func TestCompleteRepo(t *testing.T) {
+	RequireContainer(t)
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			seedCompleteHome(h)
+			s := startComplete(t, h, sh, StartOpts{})
+			has := func(flat string, line string, wants ...string) {
+				t.Helper()
+				for _, w := range wants {
+					if !strings.Contains(flat, w) {
+						t.Errorf("`%s` lacks %q:\n%s", line, w, flat)
+					}
+				}
+			}
+
+			flat := listCandidates(t, s, sh, "repo ed", "edit")
+			has(flat, "repo ed<Tab>", "edit")
+			flat = listCandidates(t, s, sh, "repo rm no", "notes")
+			has(flat, "repo rm no<Tab>", "notes")
+			if strings.Contains(flat, "p72") {
+				t.Errorf("`repo rm no<Tab>` offered p72:\n%s", flat)
+			}
+			flat = listCandidates(t, s, sh, "repo edit p7", "p73")
+			has(flat, "repo edit p7<Tab>", "p72", "p73")
+			flat = listCandidates(t, s, sh, "repo clone --re", "--ref")
+			has(flat, "repo clone --re<Tab>", "--ref")
+
+			flat = listCandidates(t, s, sh, "repo add --ref", "--ref-type")
+			has(flat, "repo add --ref<Tab>", "--ref", "--ref-type")
+			flat = listCandidates(t, s, sh, "repo add --ref-type ", "commit")
+			has(flat, "repo add --ref-type <Tab>", "branch", "tag", "commit")
+
+			if sh != Bash {
+				// D-08: bash shows bare candidates, zsh and fish the help lines.
+				flat = listCandidates(t, s, sh, "repo add --ref", "--ref-type")
+				has(flat, "repo add --ref<Tab>", "branch, tag or commit")
+				flat = listCandidates(t, s, sh, "repo l", "list")
+				has(flat, "repo l<Tab>", "ls", "list", "list every profile")
+			}
+
+			// DIR values: one folder level per Tab; the typed ~ stays a ~, so the
+			// shell still expands it when the line runs.
+			flat = listCandidates(t, s, sh, "repo scan ~/wo", "work/")
+			has(flat, "repo scan ~/wo<Tab>", "work/")
+			if strings.Contains(flat, `\~`) {
+				t.Errorf("the completed ~ was escaped, the shell would not expand it:\n%s", flat)
+			}
+			// Running the completed line proves the tilde was kept: scan fails on a
+			// folder named "~" or "\~", and succeeds on the home's work folder.
+			if r := s.RunTab("repo scan ~/wo", "work/"); r.RC != 0 {
+				t.Errorf("repo scan ~/wo<Tab> then Enter: rc = %d (the completed word must keep its ~)\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			flat = listCandidates(t, s, sh, "repo add --path ~/work/prod-7.", "prod-7.3")
+			has(flat, "repo add --path ~/work/prod-7.<Tab>", "prod-7.2", "prod-7.3")
+		})
+	}
+}
+
+// TestCompleteHostile (FB-03, T-03.2-51): the folders of a cloned repository can be
+// named anything. A name with a space, a quote, a double quote or a command
+// substitution completes to a word the shell reads back as exactly that name, and
+// running the completed line enters the folder and creates no file: completion is
+// data, never code. In bash, zsh and fish.
+func TestCompleteHostile(t *testing.T) {
+	RequireContainer(t)
+	names := []struct {
+		typed, wait, dir string
+	}{
+		{"rj p72/a", "b/", "a b"},
+		{"rj p72/i", "s/", "it's"},
+		// A bare $ would start parameter completion in zsh and fish, as it should; a
+		// typed backslash makes it the literal character.
+		{`rj p72/\$`, "PWNED", "$(touch PWNED)"},
+		{"rj p72/x", "y/", `x"y`},
+	}
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			h := NewHome(t)
+			seedCompleteHome(h)
+			for _, n := range names {
+				h.WriteFile("work/prod-7.2/"+n.dir+"/.keep", "")
+			}
+			s := startComplete(t, h, sh, StartOpts{})
+			for _, n := range names {
+				r := s.RunTab(n.typed, n.wait)
+				want := h.Path("work/prod-7.2/" + n.dir)
+				if r.RC != 0 || r.PWD != want {
+					t.Errorf("%s<Tab> then Enter: rc = %d, PWD = %q, want %q\ntranscript:\n%s", n.typed, r.RC, r.PWD, want, s.Transcript())
+				}
+			}
+			// The only thing named PWNED may be the folder's own pieces: a file of that
+			// name anywhere under the home means the name ran as code.
+			_ = filepath.WalkDir(h.Dir, func(path string, d fs.DirEntry, err error) error {
+				if err == nil && d.Name() == "PWNED" {
+					t.Errorf("completion created %s: a folder name was run as code", path)
+				}
+				return nil
+			})
+			if _, err := os.Stat(h.Path("work/prod-7.2/$(touch PWNED)")); err != nil {
+				t.Errorf("the hostile folder is gone: %v", err)
 			}
 		})
 	}

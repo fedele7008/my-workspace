@@ -37,10 +37,144 @@ func Complete(ctx addonsdk.Context, cmdID string, words []string) (protocol.Comp
 		return none, nil
 	}
 	profiles, _, err := (&Store{Path: ctx.AddonConfig, Home: home}).Load()
+	if cmdID == "repo" {
+		// Sub-commands and flags need no profile file: a broken repo.yaml still
+		// completes them, with no targets.
+		if err != nil {
+			profiles = nil
+		}
+		return repoComplete(profiles, home, words), nil
+	}
 	if err != nil {
 		return none, nil
 	}
 	return jumpTargets(profiles, home, cur), nil
+}
+
+// repoComplete completes the repo command's words. The first word is a
+// sub-command name (canonical or alias) or a jump target; after a sub-command the
+// sub-command's own registered spec drives flags, flag values and positionals
+// through addonsdk.CompleteArgs (D-05: only locally known values, nothing asks the
+// network). A first word that is no sub-command is a jump target and completes as
+// one, as `rj` would.
+func repoComplete(profiles []Profile, home string, words []string) protocol.CompleteAnswer {
+	none := protocol.CompleteAnswer{Candidates: []protocol.CompleteCandidate{}}
+	if len(words) == 0 {
+		return none
+	}
+	cur := words[len(words)-1]
+	if len(words) == 1 {
+		ans := jumpTargets(profiles, home, cur)
+		subs := subcommandCandidates(cur)
+		if len(subs) == 0 {
+			return ans
+		}
+		ans.Candidates = append(subs, ans.Candidates...)
+		ans.NoSpace = false
+		return ans
+	}
+	sc, ok := findSubcommand(words[0])
+	if !ok {
+		return jumpTargets(profiles, home, cur)
+	}
+	if sc.spec == nil {
+		return none
+	}
+	return addonsdk.CompleteArgs(addonsdk.ArgSpec{
+		Spec:       sc.spec(),
+		FlagValues: repoFlagValues(home),
+		Positional: repoPositional(sc.names[0], profiles, home),
+	}, words[1:])
+}
+
+// subcommandCandidates lists the sub-command names (canonical names and aliases)
+// that start with prefix, each described by the sub-command's summary, sorted by
+// name; for a prefix that starts with "-" the overview flags -h and --help.
+func subcommandCandidates(prefix string) []protocol.CompleteCandidate {
+	var out []protocol.CompleteCandidate
+	if strings.HasPrefix(prefix, "-") {
+		for _, f := range []string{"-h", "--help"} {
+			if strings.HasPrefix(f, prefix) {
+				out = append(out, protocol.CompleteCandidate{Value: f, Description: "show the overview of the sub-commands"})
+			}
+		}
+		return out
+	}
+	for _, sc := range subcommands {
+		for _, name := range sc.names {
+			if strings.HasPrefix(name, prefix) {
+				out = append(out, protocol.CompleteCandidate{Value: name, Description: sc.summaryText()})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Value < out[j].Value })
+	return out
+}
+
+// repoFlagValues is how each value-taking flag of the repo sub-commands
+// completes: --ref-type from the fixed set, the folder flags from the local file
+// system. A flag with no entry (a URL, a name, a ref that lives on a remote)
+// completes nothing.
+func repoFlagValues(home string) map[string]addonsdk.ValueFunc {
+	dirs := func(prefix string) []protocol.CompleteCandidate { return dirValues(home, prefix) }
+	return map[string]addonsdk.ValueFunc{
+		"ref-type": refTypeValues,
+		"path":     dirs,
+		"parent":   dirs,
+	}
+}
+
+// refTypeValues lists the ref types starting with prefix, in RefTypes order.
+func refTypeValues(prefix string) []protocol.CompleteCandidate {
+	var out []protocol.CompleteCandidate
+	for _, t := range RefTypes {
+		if strings.HasPrefix(t, prefix) {
+			out = append(out, protocol.CompleteCandidate{Value: t})
+		}
+	}
+	return out
+}
+
+// repoPositional completes the positional arguments of one sub-command: edit and
+// rm take one profile target, scan one folder; every other sub-command takes
+// nothing completable (clone's URL and ref live on a remote, which Tab never asks).
+func repoPositional(sub string, profiles []Profile, home string) func(int, string) []protocol.CompleteCandidate {
+	return func(index int, prefix string) []protocol.CompleteCandidate {
+		if index != 0 {
+			return nil
+		}
+		switch sub {
+		case "edit", "rm":
+			return profileTargets(profiles, home, prefix)
+		case "scan":
+			return dirValues(home, prefix)
+		}
+		return nil
+	}
+}
+
+// dirValues completes a folder value (a --path or --parent flag, scan's DIR) one
+// level at a time: the folders inside the part of typed before its last "/", the
+// text typed kept as the candidate prefix (a leading "~" stays "~"; it is expanded
+// only to read the folder). A relative path is read from the current folder. A
+// "~user" form completes nothing. A user may point these anywhere, so there is no
+// containment here; the listing is what the user's own shell could list.
+func dirValues(home, typed string) []protocol.CompleteCandidate {
+	if typed == "~" {
+		return []protocol.CompleteCandidate{{Value: "~/"}}
+	}
+	dirPrefix, partial := "", typed
+	if i := strings.LastIndex(typed, "/"); i >= 0 {
+		dirPrefix, partial = typed[:i+1], typed[i+1:]
+	} else if strings.HasPrefix(typed, "~") {
+		return nil
+	}
+	dir := ExpandHome(dirPrefix, home)
+	if dir == "" {
+		dir = "."
+	}
+	out, _ := listFolders(dir, dirPrefix, partial)
+	return out
 }
 
 // jumpTargets completes a jump target: aliases while the word has no "/", else
