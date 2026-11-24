@@ -94,6 +94,8 @@ So `picker.Run` switches the tty to raw mode itself before Bubble Tea starts (`r
 
 Because our raw switch runs first, Bubble Tea saves our raw state and restores to it, and our deferred restore runs last and puts the original mode back. The Linux-only code is in `typeahead_linux.go`. Elsewhere `typeahead.go` holds a portable default that counts 0 bytes, so every LF is Ctrl-J. The same fallback applies when the ioctl fails: the picker still works, and a typed-ahead Enter then acts as Ctrl-J.
 
+A terminal that hangs up while the picker is open reads as zero bytes. Bubble Tea's input loop takes that as the end of input and would leave the picker waiting for ever, so `pendingReader` turns it into an error. The picker ends with `picker: terminal hung up`, `pick` exits 1, and a hang-up is never taken as a choice or a cancel.
+
 ### Forms and Ctrl-Z
 
 Ctrl-Z would break a jump, so the picker and every form ignore it, the repo add-on's forms, the names form of `addons enable` and the `export --with-trees` checklist alike. The shared runner is `internal/formrun`. In raw mode the picker receives Ctrl-Z as a key, and `key()` in `internal/picker` makes it an explicit no-op. Returning `tea.Suspend` would stop core `run`, the add-on and the picker together, because they share one process group: the shell's job.
@@ -126,6 +128,10 @@ A SIGINT or SIGQUIT sent to core alone, for example with `kill -INT`, looks the 
 A SIGKILL cannot be caught, so the add-on cannot restore the terminal after it. Core therefore snapshots the settings of its controlling terminal (`/dev/tty`, `internal/cli/tty_linux.go`) before it starts the add-on. It puts them back when the add-on ended by a signal, core's own SIGKILL included.
 
 A normal exit is left alone. With no controlling terminal, or when core is not in the terminal's foreground process group, nothing is touched. Only when core itself is killed outright does the terminal stay as it was. Then `stty susp ^Z` puts Ctrl-Z back, as the [troubleshooting page](../site/en/troubleshooting.html) explains.
+
+An add-on that ends by a signal cannot stop what it started either: the picker (`my-workspace pick`), a `git clone` or an editor. Those processes stay in the job's process group, but once core returns, the shell takes the terminal back and forgets the job, so no terminal signal reaches them any more. Left alone, an orphaned picker used to wake at the user's next keystroke, erase the prompt line and print an error, or wait for ever after the terminal was closed (UAT G-02-6).
+
+For the length of the call, core makes itself a child subreaper (`PR_SET_CHILD_SUBREAPER`, `internal/cli/reap_linux.go`), so the add-on's orphans are re-parented to core instead of init. When the add-on ended by a signal, core first sends what is left SIGTERM, so the picker can switch off the keyboard modes and the hidden cursor it turned on, and an editor or git can clean up. What still runs after `leftoverGrace` (1 second) gets SIGKILL, and core reaps everything within `leftoverKillTimeout` (1 second more). Only then does it restore the terminal and return, so nothing the add-on started can draw over the shell's prompt. This also stops a background process that the add-on, or a tool it ran, started on purpose, such as an ssh ControlPersist master kept for later connections. A normal exit leaves the add-on's processes alone. Outside Linux there is no subreaper (`reap_other.go`), so nothing is stopped there. And when core itself is killed outright, nothing is left to stop them: an open picker then ends at the next keystroke in that terminal, erasing the prompt line and printing an error, or when the terminal is closed.
 
 ## Tab completion
 
