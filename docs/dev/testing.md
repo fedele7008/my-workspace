@@ -287,6 +287,7 @@ The picker and the forms read keys that a user may type before they appear, and 
 | `TestRepoClonePicker` | `repo clone` without a ref opens the core's picker over the remote's branches and tags with the default branch first. Enter takes it, typing narrows it, and Esc exits with 130 and clones nothing. |
 | `TestRepoCloneDuplicateAlias` | A second clone of a remote and ref that is already registered asks for an alias before cloning, prefilled with the first free numbered name. Esc exits with 130 and clones nothing. |
 | `TestRepoJumpLine` | Every jump prints where it went. A missing sub-folder falls back to the deepest folder that exists, with a warning. `quiet_jump: true` drops the line and keeps the warning. |
+| `TestRepoPickerUI` | The core draws the picker from the `ui:` section of `config.yaml`: `max_rows: 3` and `cursor: ">"` give a three-row window with a `>` gutter. A `max_rows` of 0 only falls back: init warns with the key path, the picker keeps its default window and doctor does not call the file broken. |
 
 ### Tab completion
 

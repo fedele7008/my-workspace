@@ -507,6 +507,10 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <td><code>TestRepoJumpLine</code></td>
 <td>Every jump prints where it went. A missing sub-folder falls back to the deepest folder that exists, with a warning. <code>quiet_jump: true</code> drops the line and keeps the warning.</td>
 </tr>
+<tr>
+<td><code>TestRepoPickerUI</code></td>
+<td>The core draws the picker from the <code>ui:</code> section of <code>config.yaml</code>: <code>max_rows: 3</code> and <code>cursor: "&gt;"</code> give a three-row window with a <code>&gt;</code> gutter. A <code>max_rows</code> of 0 only falls back: init warns with the key path, the picker keeps its default window and doctor does not call the file broken.</td>
+</tr>
 </tbody>
 </table>
 </div>

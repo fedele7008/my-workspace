@@ -509,6 +509,10 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <td><code>TestRepoJumpLine</code></td>
 <td>이동할 때마다 어디로 갔는지 출력해요. 없는 하위 폴더는 실제로 있는 가장 깊은 폴더로 물러나며 경고해요. <code>quiet_jump: true</code>는 그 줄을 없애고 경고는 남겨요.</td>
 </tr>
+<tr>
+<td><code>TestRepoPickerUI</code></td>
+<td>코어는 <code>config.yaml</code>의 <code>ui:</code> 섹션으로 피커를 그려요. <code>max_rows: 3</code>과 <code>cursor: "&gt;"</code>는 <code>&gt;</code> 표시가 붙은 세 줄짜리 창을 만들어요. <code>max_rows</code>가 0이면 기본값으로 돌아가기만 해요. init이 키 경로와 함께 경고하고, 피커는 기본 창을 쓰고, doctor는 파일을 깨졌다고 하지 않아요.</td>
+</tr>
 </tbody>
 </table>
 </div>

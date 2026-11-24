@@ -291,6 +291,7 @@ go test ./test/shelltest -run '^TestRenderGolden$' -update
 | `TestRepoClonePicker` | ref 없이 `repo clone`을 하면 코어의 피커가 원격의 브랜치와 태그 위에 열리고 기본 브랜치가 맨 위에 와요. Enter는 그것을 고르고, 입력하면 좁혀지고, Esc는 130으로 끝나며 아무것도 클론하지 않아요. |
 | `TestRepoCloneDuplicateAlias` | 이미 등록된 원격과 ref를 두 번째로 클론하면, 클론하기 전에 별칭을 물어요. 비어 있는 첫 번째 번호 이름이 미리 채워져 있어요. Esc는 130으로 끝나며 아무것도 클론하지 않아요. |
 | `TestRepoJumpLine` | 이동할 때마다 어디로 갔는지 출력해요. 없는 하위 폴더는 실제로 있는 가장 깊은 폴더로 물러나며 경고해요. `quiet_jump: true`는 그 줄을 없애고 경고는 남겨요. |
+| `TestRepoPickerUI` | 코어는 `config.yaml`의 `ui:` 섹션으로 피커를 그려요. `max_rows: 3`과 `cursor: ">"`는 `>` 표시가 붙은 세 줄짜리 창을 만들어요. `max_rows`가 0이면 기본값으로 돌아가기만 해요. init이 키 경로와 함께 경고하고, 피커는 기본 창을 쓰고, doctor는 파일을 깨졌다고 하지 않아요. |
 
 ### Tab 완성
 
