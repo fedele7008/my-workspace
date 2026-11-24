@@ -14,11 +14,11 @@
 
 `my-workspace`(진입점 `cmd/my-workspace`, 명령 트리 `internal/cli`)는 정적 Go 바이너리예요.
 
-공개 명령은 `init`, `config init`, `addons`, `export`, `import`, `inspect`, `hook`, `doctor`, `version`, 그리고 cobra가 제공하는 `completion`이에요. 숨겨진 명령 `run`, `query`, `pick`은 생성된 함수와 애드온이 부르고, 사람이 직접 입력하는 일은 없어요.
+공개 명령은 `init`, `config init`, `config edit`, `addons`(`enable`, `disable`, `rename` 포함), `export`, `import`, `inspect`, `hook`, `doctor`, `help`, `version`이에요. 숨겨진 명령 `run`, `query`, `pick`, `__complete-fn`은 생성된 함수와 애드온이 부르고, 사람이 직접 입력하는 일은 없어요. cobra 자체의 `__complete`도 숨겨져 있고, 진입 함수의 완성기가 이를 불러요.
 
 코어는 설정을 읽고, 애드온을 찾아 각각의 [매니페스트(manifest)](../../site/ko/glossary.html#manifest)를 읽고, init 스크립트를 만들어요.
 
-디렉티브를 검증하고, 애드온 사이의 [기능 질의(capability query)](../../site/ko/glossary.html#capability-query)를 전달하고, [피커(picker)](../../site/ko/glossary.html#picker)도 그려요. 셸 상태를 직접 바꾸는 일은 없어요.
+디렉티브를 검증하고, 애드온 사이의 [기능 질의(capability query)](../../site/ko/glossary.html#capability-query)를 전달하고, [피커(picker)](../../site/ko/glossary.html#picker)도 그려요. 탭 완성에 답하고, 사용자 대신 `config.yaml`을 고치기도 하지만, 셸 상태를 직접 바꾸는 일은 없어요.
 
 코어는 워크스페이스 번들, 사용자의 [rc 파일](../../site/ko/glossary.html#rc-file)에 들어가는 셸 훅, `doctor` 보고서도 맡아요. [워크스페이스 내보내기](#exporting-a-workspace), [워크스페이스 가져오기](#importing-a-workspace), [설정 점검하기](#checking-the-setup)에서 그 길을 따라가요.
 
@@ -36,7 +36,7 @@ bash에서는 `eval "$(my-workspace init bash)"`로 함수를 정의하고, zsh�
 
 이 스크립트는 `core.entry_name`이 정한 이름(기본값 `mw`)의 [진입 함수(entry function)](../../site/ko/glossary.html#entry-function) 하나와, 애드온 명령마다 사용자가 고른 이름의 함수를 하나씩 정의해요.
 
-진입 함수는 코어로 넘겨주기만 해서 `mw addons`와 `mw version`이 동작해요. 애드온 함수는 `internal/dialect/templates`의 셸별 템플릿에서 만들어지고, 코어 바이너리의 절대 경로를 담고 있어요.
+진입 함수는 코어로 넘겨주기만 해서 `mw addons`와 `mw version`이 동작해요. 애드온 함수는 `internal/dialect/templates`의 셸별 템플릿에서 만들어지고, 코어 바이너리의 절대 경로를 담고 있어요. 함수마다 작은 완성기 스텁이 뒤따라요. 자세한 내용은 [탭 완성](#tab-completion)에 있어요.
 
 ## 셸 시작
 
@@ -47,7 +47,7 @@ bash에서는 `eval "$(my-workspace init bash)"`로 함수를 정의하고, zsh�
 3. 쓸 수 없는 파일도 있어요. 파싱이 안 되거나, 키가 중복되거나, 타입이나 기간 값이 틀렸거나, 스키마가 더 새로운 경우예요. 이때 init은 캐시에 저장해 둔 [마지막 정상 init](../../site/ko/glossary.html#last-good-init) 스크립트를 다시 내보내고, 저장된 것이 없으면 진입 함수만 등록해요.
 4. 켜 둔 애드온마다 이름순으로 실행 파일을 찾고, 경로, 크기, 수정 시각, inode, 프로토콜을 키로 하는 캐시에서 매니페스트를 읽어요. 캐시에 없으면 애드온의 `__manifest` 동사를 별도 프로세스 그룹에서 실행해요. 이 호출에는 `core.addon_timeout` 기한(기본 2초)이 걸려요. stdin은 닫고, stderr는 버리고, stdout은 64 KiB로 제한해요. 매니페스트가 요청하면(`init.emit`) 같은 제한 아래 `__init --shell <shell>`도 호출해요.
 5. 함수 이름을 정해요. 진입 이름과 애드온 명령마다의 이름 요청을 모두 모으고, 두 번 요청된 이름은 요청한 쪽 모두에서 빼요. 남은 이름은 문자 집합 규칙을 통과해야 해요. 예약된 내부 이름, 그 셸의 내장 명령과 예약어, 생성된 코드가 스스로 쓰는 단어와 겹쳐서도 안 돼요.
-6. 진입 함수, 애드온 명령마다 함수 하나, 그리고 init 디렉티브를 렌더링해요. init 디렉티브는 init 컨텍스트에서 검증하는데, 이 컨텍스트는 `cd`와 `path_remove`를 거부해요.
+6. 진입 함수, 공용 완성기, 애드온 명령마다 함수 하나와 그 뒤의 완성기 스텁, 그리고 init 디렉티브를 렌더링해요. init 디렉티브는 init 컨텍스트에서 검증하는데, 이 컨텍스트는 `cd`와 `path_remove`를 거부해요.
 7. `config.yaml`이 파싱되고 켜 둔 애드온을 모두 불러왔다면, 그 스크립트를 해당 셸의 마지막 정상 스냅숏으로 저장해요.
 
 문제는 하나마다 [stderr](../../site/ko/glossary.html#stdout-and-stderr)에 경고 한 줄로 나오고, 제어 문자는 지워져요. stdout에는 스크립트만 나가요. `MW_DISABLE`을 빈 값도 `0`도 아닌 값으로 설정하면 init은 아무것도 출력하지 않아요. 생성 중에 패닉이 나도 복구돼요. 이때 init은 진입 함수만 내보내고, 내부 오류를 알리는 한 줄을 덧붙여요.
@@ -102,22 +102,22 @@ bash에서는 `eval "$(my-workspace init bash)"`로 함수를 정의하고, zsh�
 
 ### 폼과 Ctrl-Z
 
-Ctrl-Z는 이동을 망가뜨려서 피커와 repo 애드온의 모든 폼이 이 키를 무시해요. raw 모드에서 피커는 Ctrl-Z를 키로 받고, `internal/picker`의 `key()`가 이를 명시적으로 아무 일도 하지 않게 처리해요. `tea.Suspend`를 돌려주면 코어 `run`, 애드온, 피커가 한꺼번에 멈춰요. 셋은 셸의 잡, 곧 하나의 프로세스 그룹에 속해 있거든요.
+Ctrl-Z는 이동을 망가뜨려서 피커와 모든 폼이 이 키를 무시해요. repo 애드온의 폼, `addons enable`의 이름 폼, `export --with-trees` 체크리스트가 모두 그래요. 공용 실행기는 `internal/formrun`이에요. raw 모드에서 피커는 Ctrl-Z를 키로 받고, `internal/picker`의 `key()`가 이를 명시적으로 아무 일도 하지 않게 처리해요. `tea.Suspend`를 돌려주면 코어 `run`, 애드온, 피커가 한꺼번에 멈춰요. 셋은 셸의 잡, 곧 하나의 프로세스 그룹에 속해 있거든요.
 
 그러면 생성된 함수가 이동을 적용할 수 없게 돼요. bash와 fish는 명령이 멈추면 함수를 이어서 실행하면서 디렉티브 파일을 지우고, zsh는 나머지를 서브셸에서 실행해요.
 
-repo 애드온의 폼은 huh의 두 모드 모두에서 Ctrl-Z를 무시해요. 전체 화면 폼(raw 모드)은 Bubble Tea 메시지 필터인 `internal/repoaddon/form.go`의 `formFilter`로 이 키를 버려요. 줄 단위 폼(`TERM=dumb`)은 ISIG가 켜진 cooked 터미널에서 돌아요. 여기서 Ctrl-Z는 잡 전체를 멈추는 커널의 일시 중지 시그널이에요.
+폼은 huh의 두 모드 모두에서 Ctrl-Z를 무시해요. 전체 화면 폼(raw 모드)은 Bubble Tea 메시지 필터인 `internal/formrun/form.go`의 `FormFilter`로 이 키를 버려요. 줄 단위 폼(`TERM=dumb`)은 ISIG가 켜진 cooked 터미널에서 돌아요. 여기서 Ctrl-Z는 잡 전체를 멈추는 커널의 일시 중지 시그널이에요.
 
-그래서 줄 단위 폼이 열려 있는 동안 애드온은 터미널의 일시 중지 문자(`VSUSP`)를 끄고, 읽은 줄에서 0x1a 바이트를 버려요. 어떤 길로 나가든 저장해 둔 문자를 가장 먼저 되돌려요.
+그래서 줄 단위 폼이 열려 있는 동안 실행기는 터미널의 일시 중지 문자(`VSUSP`)를 끄고, 읽은 줄에서 0x1a 바이트를 버려요. 어떤 길로 나가든 저장해 둔 문자를 가장 먼저 되돌려요.
 
 - 제출, 오류, 입력 끝
 - Ctrl-C(취소, 종료 코드 130)
-- 폼 안의 패닉(폼의 고루틴에서 복구하고, 복원한 뒤 `runForm`에서 다시 일으킴)
-- 종료 키(`Ctrl-\`, SIGQUIT), SIGTERM, SIGHUP(복원한 뒤 128에 시그널 번호를 더한 값으로 종료)
+- 폼 안의 패닉(폼의 고루틴에서 복구하고, 복원한 뒤 `RunForm`에서 다시 일으킴)
+- 종료 키(`Ctrl-\`, SIGQUIT), SIGTERM, SIGHUP(먼저 복원하고, 실행기가 `InterruptedError`를 돌려주면 호출한 쪽이 128에 시그널 번호를 더한 값으로 프로세스를 끝내요. repo 애드온은 이 줄을 사용자가 친 이름으로 써요)
 
-코드는 `internal/repoaddon/suspend_linux.go`와 `form.go`의 `runForm`에 있어요. 애드온은 문자를 끄기 전에 이 시그널들을 잡기 시작해요. 그래서 문자가 꺼졌는데 되돌릴 방법이 없는 순간에 시그널이 도착하는 일은 없어요.
+코드는 `internal/formrun/suspend_linux.go`와 `form.go`의 `RunForm`에 있어요. 실행기는 문자를 끄기 전에 이 시그널들을 잡기 시작해요. 그래서 문자가 꺼졌는데 되돌릴 방법이 없는 순간에 시그널이 도착하는 일은 없어요. `RunFormWith`는 폼이 뜨기 전에 미리 친 입력도 버리고(`flush_linux.go`), 버리지 못하면 폼을 열지 않아요. 그래서 빨리 친 Enter가 사용자가 보지 못한 폼을 제출하는 일은 없어요.
 
-프로필 폼(추가, 수정, 클론 질문, 두 번째 사본의 별칭 질문)은 같은 파일의 `profileFormFilter`로 사용자가 원한 키를 더해요. 이 필터는 이벤트 루프에서, huh의 텍스트 입력이 키를 보기 전에 돌아요. Up, Ctrl-K, Ctrl-P는 이전 칸으로, Down, Ctrl-J, Ctrl-N은 다음 칸으로 가요. shift+tab, tab과 같은 이동이에요. 필터가 직접 이동하고 그 키는 버려서, 미리 채워진 값의 나머지를 Ctrl-K가 지우는 일이 없어요. 아래쪽으로 칸을 나갈 때는 huh의 Tab처럼 검사해서, 유효하지 않은 칸은 포커스를 유지하고 오류를 보여 줘요. Enter는 어느 칸에서든 제출하지만, 모든 칸이 규칙을 통과한 뒤에만 해요. 아니면 포커스가 처음의 유효하지 않은 칸으로 가고 아무것도 제출되지 않아요. 이 키 필터는 scan과 import의 다중 선택과는 별개예요. 다중 선택은 보호할 텍스트 입력이 없어서 `formFilter`와 huh의 기본 키를 그대로 써요.
+프로필 폼(추가, 수정, 클론 질문, 두 번째 사본의 별칭 질문)은 `internal/repoaddon/form.go`의 `profileFormFilter`로 사용자가 원한 키를 더해요. 이 필터는 이벤트 루프에서, huh의 텍스트 입력이 키를 보기 전에 돌아요. Up, Ctrl-K, Ctrl-P는 이전 칸으로, Down, Ctrl-J, Ctrl-N은 다음 칸으로 가요. shift+tab, tab과 같은 이동이에요. 필터가 직접 이동하고 그 키는 버려서, 미리 채워진 값의 나머지를 Ctrl-K가 지우는 일이 없어요. 아래쪽으로 칸을 나갈 때는 huh의 Tab처럼 검사해서, 유효하지 않은 칸은 포커스를 유지하고 오류를 보여 줘요. Enter는 어느 칸에서든 제출하지만, 모든 칸이 규칙을 통과한 뒤에만 해요. 아니면 포커스가 처음의 유효하지 않은 칸으로 가고 아무것도 제출되지 않아요. 이 키 필터는 scan과 import의 다중 선택과는 별개예요. 다중 선택은 보호할 텍스트 입력이 없어서 `FormFilter`와 huh의 기본 키를 그대로 써요.
 
 ## 시그널과 제한된 대기
 
@@ -132,6 +132,89 @@ Ctrl-C와 종료 키는 포그라운드 프로세스 그룹 전체에 전달돼�
 SIGKILL은 잡을 수 없어서 애드온이 그 뒤에 터미널을 복원할 수 없어요. 그래서 코어는 애드온을 시작하기 전에 제어 터미널(`/dev/tty`, `internal/cli/tty_linux.go`)의 설정을 저장해 둬요. 애드온이 시그널로 끝나면 코어가 직접 보낸 SIGKILL까지 포함해서 그 설정을 되돌려요.
 
 정상 종료일 때는 건드리지 않아요. 제어 터미널이 없거나, 코어가 터미널의 포그라운드 프로세스 그룹에 있지 않을 때도 아무것도 건드리지 않아요. 터미널이 그대로 남는 건 코어 자신이 강제로 종료됐을 때뿐이에요. 이때는 `stty susp ^Z`로 Ctrl-Z를 되돌릴 수 있어요. 자세한 내용은 [문제 해결 페이지](../../site/ko/troubleshooting.html)에 있어요.
+
+## 탭 완성
+
+bash, zsh, fish에서 함수 이름을 입력하고 Tab을 누르면 완성이 돼요. 셸에는 작은 스텁만 있고 Tab을 누를 때마다 코어가 답해서, 셸에 캐시되는 것은 없어요. 애드온 쪽 규약은 [탭 완성과 도움말](addon-protocol.md#completion-and-help)에 있어요. 이 절은 코어 안에서 지나가는 길을 따라가요.
+
+### 스텁
+
+`initgen.Generate`는 공용 완성기를 진입 함수 바로 뒤에 한 번 쓰고, 그다음 함수마다 스텁을 하나씩 뒤에 써요. 렌더링은 셸마다 있는 템플릿이 맡아요(`internal/dialect`의 `RenderCompletePrelude`, `RenderComplete`, `RenderEntryComplete`와 `internal/dialect/templates`의 `complete-prelude`, `complete`, `complete-entry` 템플릿). 공용 부분은 `__mw_complete`이고, 코어와 이야기하는 함수는 이것뿐이에요. 스텁은 두 줄이에요. 알맞은 숨겨진 명령을 지정해 그 함수를 부르는 함수 하나와, 셸에 등록하는 줄이에요.
+
+- 애드온 함수의 스텁에는 애드온 이름과 명령 id가 박혀 있고 `__complete-fn <addon> <cmd-id> -- words...`를 불러요. 셸은 아무것도 찾아보지 않아요.
+- 진입 함수의 스텁은 cobra의 숨겨진 `__complete`를 불러요. 이 명령이 코어의 하위 명령, 플래그, 로컬 값을 완성해요. `internal/cli/complete_entry.go`의 `registerCompletions`가 값 완성기를 붙여요. `addons enable`에는 애드온 이름, `addons rename`에는 명령 id, `init`과 `hook`에는 셸, `config edit --file`에는 파일 id예요. cobra 기본 `completion` 명령은 꺼 두었어요. init이 완성기를 직접 등록하기 때문이에요.
+
+등록 방법은 셸마다 달라요. bash는 `complete -F`를 쓰고, fish는 후보를 출력하는 명령과 함께 `complete -c NAME -f -a`를 써요. zsh는 `compdef`가 필요한데, `compdef`는 사용자의 `compinit` 뒤에야 생기고 init 줄이 그보다 앞에 있을 수도 있어요. 그래서 `__mw_register`는 `compdef`가 있으면 바로 부르고, 없으면 이름을 큐에 넣고 `precmd` 훅 `__mw_complete_late` 하나를 설치해요. 이 훅은 첫 프롬프트에서 큐를 등록하고 스스로 사라져요. init은 `compinit`을 직접 부르지 않아요.
+
+### Tab을 누르면 코어가 하는 일
+
+`__complete-fn`(`internal/cli/complete.go`)은 실패하는 법이 없고 stderr에도 쓰지 않아요. 셸이 입력한 단어를 아무것도 평가하지 않고 해석하고(`dequote`가 셸마다 다른 인용 규칙을 따라요), `config.yaml`을 조용히 읽되 안 읽히면 마지막 정상 스냅숏으로 되돌아가요. 애드온은 켜져 있고, 찾을 수 있고, `complete` 기능을 선언해야 해요. 그런 다음 보호된 실행기(`addon.RunComplete`)로 애드온의 `__complete` 동사를 500 ms와 `core.addon_timeout` 중 작은 값을 기한으로 삼아 실행하고, 커서 아래 단어로 시작하는 후보만 남겨서 출력해요. 출력 형식, 지시 비트, 정리 규칙은 [프로토콜 페이지](addon-protocol.md#completion-and-help)에 정확히 나와 있어요.
+
+진입 함수의 완성기는 켜지 않은 애드온을 절대 실행하지 않아요. 애드온의 명령 id나 파일 id가 필요할 때는 설정과, 켜진 애드온의 매니페스트만 읽어요(`loadedManifest`, 매니페스트 캐시를 거치므로 캐시에 있으면 아무것도 실행하지 않고, 없으면 시간 제한이 있는 매니페스트 호출을 해요). 꺼진 애드온은 절대 실행하지 않고, `config.yaml`에 이미 있는 것만 제안해요.
+
+후보는 셸 텍스트가 아니라 데이터이고, 어느 셸이든 후보를 글자 그대로의 단어 하나로 넣어요.
+
+- bash는 후보마다 `printf %q`를 거쳐 `COMPREPLY`에 넣고, 답은 `mapfile`로 읽어요. 그래서 `*`가 든 후보가 glob으로 펼쳐지는 일은 없어요.
+- zsh는 `compadd --`로 추가하고, 추가하는 값을 알아서 인용해 줘요.
+- fish는 후보를 한 줄에 하나씩 자체 완성 기능에 출력해요.
+
+폴더 후보의 맨 앞 `~/`는 인용하지 않고 두므로 셸이 계속 펼쳐 줘요. 셸의 파일 완성으로 되돌아가는 것은 진입 스텁뿐이고, cobra가 파일을 기대하는 자리에서만 그래요.
+
+### 실시간 답과 새 함수
+
+답은 실시간이에요. 코어는 Tab을 누를 때마다 설정과 애드온의 데이터를 다시 읽어요. 방금 추가한 프로필도 바로 완성되고, 꺼 둔 애드온은 이미 열려 있는 셸에서도 완성을 멈춰요. 매니페스트 캐시가 빈 상태의 첫 Tab도 호출 자체와 같은 한도 안에 묶여 있어서, 빈손으로 돌아올 수는 있어도 멈추지는 않아요.
+
+어떤 이름에 스텁이 생길지는 init이 실행될 때 정해져요. `addons enable`이나 `addons rename`을 하면 새 함수 이름은 새 셸이 시작될 때까지 함수도 완성기도 없고, 명령은 둘 모두를 위한 `exec $SHELL` 안내로 끝나요. `test/shelltest`의 `TestCompleteLatency`는 레인마다 프로필 200개에서 15번 받은 답의 중앙값과 가장 느린 값을 기록해요.
+
+## 도움말과 사용자가 고른 이름
+
+함수 이름은 사용자가 고르므로 애드온이 출력하는 모든 메시지가 그 이름을 써야 해요. `rp add`가 사용자에게 `repo add`를 실행하라고 말하면 안 돼요. 사용법 문구, 오류, 해결 힌트, 피커 제목은 모두 지금 쓰는 이름으로 만들고, 이름은 코어에서 애드온으로 한 방향으로만 흘러요.
+
+- **코어가 이름을 정해요.** `initgen.ResolvedNames`는 애드온 하나에 대해 명령 id를 init이 그 셸에 정의하는 함수 이름으로 바꾼 표를 돌려줘요. 이름은 `addons.<name>.commands.<id>`에 있는 사용자의 지정값이고, 없으면 매니페스트 기본값이에요. init이 그 셸에서 거부할 이름은 빠지므로, 애드온은 없는 함수를 가리키는 대신 자기 기본 문구로 되돌아가요. 이 함수는 설정과 매니페스트만으로 정해지는 순수 함수예요.
+- **코어가 넘겨 줘요.** `addon.NamesEnv`가 그 표를 코어 소유의 변수 `MW_COMMAND_NAMES`로 만들어요. `run`은 호출마다 이 변수를 설정해요. 코어는 `__doctor`, `__complete`, `__validate`에도 설정하고, 핸드셰이크, `__init`, `__query`, `__export`, `__import`에는 설정하지 않아요. 애드온은 디렉티브로 이 변수나 `MW_UI`를 export할 수 없고, 사용자 환경에 있던 값은 덮어써요.
+- **SDK가 읽어요.** `Context.CommandName`은 지정값을, 없으면 매니페스트 기본값을, 그것도 없으면 id를 돌려줘요. 애드온은 기본 이름을 글자 그대로 출력하지 않아요.
+
+도움말과 완성은 같은 정의로 움직여요. `pkg/addonsdk/help.go`의 `CommandSpec`은 명령 하나의 플래그를 한 번만 적어 둬요. `Parse`는 `-h`, `--help`, 유일한 인자로 준 `help`에 stdout으로 사용법을 출력하고 종료 코드 0으로 답해요. `UsageError`는 stderr에 세 줄을 출력하고 2로 끝내요. `FlagCandidates`와 `CompleteArgs`(`pkg/addonsdk/completeargs.go`)는 같은 정의로 플래그, 플래그 값, 위치 인자를 완성해요. 오류 메시지가 사용자가 친 글자를 되풀이하므로 사용법 문구는 늘 제어 문자를 정리해요. 도움말과 Tab이 정의 하나를 읽으니 둘이 어긋날 수 없어요.
+
+코어 자신의 도움말도 같은 규칙을 따라요. `mw help`(`internal/cli/help.go`의 `rootHelp`)는 cobra가 만든 코어 명령 목록을 출력하고, 이어서 켜진 모든 애드온의 매니페스트에서 사용자가 정한 이름으로 만든 `Add-on functions:` 절을 출력해요. 불러올 수 없는 애드온은 문제 줄이 하나씩 붙어요. 루트 명령은 진입 이름으로 불리고, 이 이름은 `initgen.CheckName`으로 검사해서 init이 거부할 이름이면 `my-workspace`로 되돌아가요. `addons` 목록의 FUNCTIONS 열도 같은 방식으로 만들어요.
+
+피커 요청에는 `Title`을 담을 수 있고, 코어는 이를 첫 줄로 그려요. repo 애드온은 피커 제목에 사용자가 친 이름을 써요. 예를 들면 `go2: choose a repo`예요. 켜진 애드온이 `help`도 `complete`도 선언하지 않으면 `doctor`가 경고도 해요. 종료 코드는 1이고 3은 아니에요(`internal/doctor/core.go`의 `addons.features` 점검). `TestAddonConformanceHelp`는 이 저장소의 모든 애드온을 명령 이름을 바꿔 가며 확인해요.
+
+## 애드온 켜기
+
+`my-workspace addons enable NAME`(`internal/cli/addons_enable.go`)은 사용자 대신 `config.yaml`을 고쳐서 애드온을 켜요. 단계는 이래요.
+
+1. 이름이 애드온 문자 집합에 맞는지 검사하고(사용법 오류는 종료 코드 2), `config.Load`로 `config.yaml`을 읽어요. 파일이 깨졌으면 종료 코드 78이고 먼저 config.yaml을 고치라고 알려요. 쓰는 명령이 마지막 정상본을 보고 짐작해서는 안 되기 때문이에요.
+2. 애드온 디렉터리와 `PATH`에서 실행 파일을 찾고(`addon.Resolve`), 이름을 준 애드온의 매니페스트만 보호된 `addon.LoadManifest`와 그 캐시로 읽어요. 다른 애드온은 실행하지 않아요. 그 이름은 캐시된 매니페스트에서 가져와요(`loadOthers`). 그다음 이 애드온이 더하는 것을, 받게 될 이름으로 나열해요.
+3. 정의하게 될 모든 이름을 검사해요. `config.yaml`은 셸이 공유하므로, 사용자가 어느 셸에 있든 `initgen.CheckName`을 bash, zsh, fish에 대해 실행해요. 잘못된 문자, 내부 이름, 내장 명령이나 예약어, 생성된 코드가 쓰는 단어, 진입 이름, 다른 애드온이 가진 이름, 애드온 안의 중복은 거부해요. `internal/namecheck`는 `doctor`도 알리는 약한 충돌을 더해요. `PATH`의 명령(`PathCommand`, 시간 제한 있음), rc 파일의 별칭(`RCAliasFiles`, `FindAlias`), fish 함수 파일(`FishFunctionFile`)이에요. 강한 충돌은 언제나 거부해요. 약한 충돌은 사용자가 그 명령 id에 `--allow-shadow`를 주거나 터미널에서 `y`로 답하지 않으면 거부하고, 물어볼 사람이 없으면 거부된 채로 남아요. 충돌이 남아 있는 동안에는 묻지도 쓰지도 않아요.
+4. 터미널에서 `--yes` 없이 실행하면 y/N을 묻고, 이어서 기본값이 채워진 이름 폼을 `internal/formrun`으로 열어요. 거부된 이름은 입력한 값을 채운 채 폼을 다시 열고, 최대 다섯 번까지예요. Esc는 아무것도 쓰지 않고 나가요. 터미널도 `--yes`도 없으면 종료 코드 1로 끝나고 `--yes`를 알려 줘요.
+5. `fsutil.UpdateFile`의 파일 잠금 아래에서 `patchConfig`로 써요. 첫 시도는 원본 바이트에 하는 위치 기반 패치 `yamlio.SetScalar`예요. 스칼라 하나를 바꾸거나 끼워 넣고 모든 주석, 빈 줄, 키 순서는 그대로 두며, `enabled: true`는 진짜 불리언으로 써요. 평범하고 안전한 스칼라만 받으므로 값으로 YAML을 끼워 넣을 수 없어요. 안전하게 패치할 수 없는 레이아웃(내용이 있는 flow 매핑, 경로 위의 앵커, 별칭, 병합 키, 대상의 여러 줄 스칼라, 여러 문서, CRLF, 탭, 바이트 순서 표시)은 `ErrUnsupportedLayout`으로 거부해요. 자기 출력을 다시 파싱해서 원래 트리에 의도한 변경을 더한 것과 비교하기도 해요.
+6. 그다음 옛 바이트와 새 바이트를 모두 `config.Load`에 통과시키고, 전체 `Config`가 옛 설정에 의도한 편집만 더한 것과 같아야 해요. 아니면 아무것도 쓰지 않아요. 위치 기반 패치가 포기했다면 대신 옛 파일을 백업 폴더에 저장한 뒤 노드 트리를 고쳐요(불리언과 문자열에 알맞은 태그를 붙이는 `yamlio.SetPathTagged`와 `MapSetTagged`). 주석과 키 순서는 지키지만 빈 줄은 정리돼요. 명령이 그렇다고 알리고 백업 위치도 알려 줘요.
+7. `open a new shell or run 'exec $SHELL'`로 끝나요. 함수는 init이 실행될 때 정의되기 때문이에요.
+
+`addons disable NAME`은 같은 방식으로 `enabled`만 바꾸고 애드온의 명령과 설정은 그대로 둬요. `addons rename NAME id=new`는 같은 경로와 같은 충돌 검사로, 매니페스트의 id에 맞춰 명령 이름 하나를 써요.
+
+## 설정 파일 편집
+
+`my-workspace config edit [ADD-ON] [--file ID]`(`internal/cli/config_edit.go`)는 사용자의 파일 하나를 편집기로 열고, 돌아온 결과를 검사해요. 사용자 입장의 설명은 [설정 페이지](../../site/ko/configuration.html)에 있어요.
+
+1. 대상을 골라요. 애드온을 주지 않으면 `config.yaml`이에요. 애드온을 주면 그 매니페스트가 선언한 파일들, 없으면 있을 때의 `<name>.yaml`, 그리고 `config.yaml` 안의 설정 블록이 대상이고, 설정 블록은 `addons.<name>.settings`가 있는 줄에서 열려요. 대상이 여럿이면 `--file`로 지정하지 않은 한 어느 것인지 물어요. 선언된 경로는 실제 경로로 풀어 보고 설정 디렉터리 안에 있어야 해요.
+2. 파일을 상태 디렉터리의 백업 세션에 복사해요. 바뀐 것이 없으면 그 폴더는 다시 지워요.
+3. `formrun.RunEditor`로 편집기를 시작해요. `$VISUAL`, 없으면 `$EDITOR`, 없으면 `vi`이고, 인자 목록으로 나눠서 셸을 거치지 않고 바로 실행해요. 실행 중에는 SIGINT와 SIGTERM을 잡아 두므로, 코어는 편집기보다 오래 살아남아 파일을 검사할 수 있어요.
+4. 결과를 검사해요. `config.yaml`은 `config.Load`를 거치고, 애드온의 파일은 그 애드온의 `__validate` 동사(`addon.RunValidate`)를 거쳐요. 이는 [프로토콜 페이지](addon-protocol.md#editable-files-and-validation)에서 설명해요. `__validate` 호출 자체가 실패하면 파일을 검증하지 못했다고만 알리므로, 멈춘 검증기가 사용자를 붙잡을 수 없어요.
+5. 깨진 파일은 줄 번호를 출력하고 `[e]dit again, [r]estore the backup, [k]eep it`을 물어요. 복원은 백업 바이트를 `fsutil.UpdateFile`로 되돌려 쓰고, 편집 전에 없던 파일이면 지워요. 유지하면 종료 코드 1로 끝나요. 모르는 답은 최대 세 번까지 다시 묻고 그다음에는 유지로 봐요. 편집기가 중단됐으면 검사하고 알리기만 하고 묻지 않아요(종료 코드 130).
+
+모든 출력은 stderr로 가고 stdout은 비어 있어요. 터미널이 없으면 종료 코드 1로 끝나고, 파일 이름을 알려 주며 아무것도 쓰지 않아요.
+
+## 표시 옵션
+
+`config.yaml`의 `ui:` 절은 테마, 색, 기호, 그리고 피커의 행 수, 레이아웃, 프롬프트, 커서, 표시를 정해요. 표시 취향 때문에 셸이 시작하지 못하면 안 되므로, 이 절은 파일의 나머지보다 더 너그럽게 읽어요.
+
+- `internal/config/ui.go`는 `ui`를 YAML 노드 트리에서 키 하나씩 파싱해요. 필드에 `yaml:"-"` 태그가 붙어 있어서 타입 있는 디코드는 이 절을 보지 못해요. 잘못된 값은 키 경로와 줄 번호를 알리는 경고 한 줄만 내고, 값은 절대 출력하지 않아요. 그 옵션만 기본값으로 남아요. 타입이 틀린 절은 경고를 한 번 내고 모든 기본값을 유지해요. 중복 키는 다른 곳과 똑같이 파일을 깨진 것으로 만들어요.
+- `Config.UI`는 마지막 정상 스냅숏에 담겨 다녀요. 예전 스냅숏은 빈 UI로 디코드되고, `WithDefaults`가 기본값을 되살려요.
+- `pick`은 `config.LoadUI`로 이 절을 읽고(`internal/cli/pick.go`의 `loadPickUI`), 경고는 출력하지 않으며, 문제가 있으면 기본값으로 돌아가요. `pickerOptions`가 이를 `picker.Options`로 바꾸고, `picker.NewWith`와 `RunWith`가 그 값으로 그려요. 예전 상수는 이제 `DefaultOptions`의 값이에요. 커서는 너비 1이나 2인 글자 하나여야 하고, 이는 `config`와 `picker` 양쪽에서 검사해요. 그래서 커서가 행을 어긋나게 하거나 이스케이프를 실을 수 없어요. 색상 프로파일이 테마가 그리는 것을 지우므로 `NO_COLOR`가 여전히 이겨요.
+- 기호는 `config.ResolveSymbols`가 정해요. `ui.symbols` 설정이 먼저이고, 없으면 로캘이에요(`LC_ALL`, `LC_CTYPE`, `LANG` 중 처음으로 비어 있지 않은 값이고, 모두 없으면 POSIX로 봐요). 유니코드면 `→ ✓ ! ✗`, ASCII면 `-> ok ! x`예요. doctor 보고서도 같은 기호를 쓰고(`doctor.Marks`), 코어는 정해진 기호 묶음을 코어 소유 변수 `MW_UI`에 담아 모든 애드온에 넘겨요(`run`이 설정하는 `addon.UIEnv`). SDK는 이를 `Context.Symbols`로 보여 주고, 예전 코어가 아무것도 설정하지 않으면 유니코드 묶음으로 되돌아가요.
+- 애드온 자신의 표시 옵션은 `ui`가 아니라 그 애드온의 설정이에요. repo 애드온의 `columns` 설정은 `repoaddon.ParseColumns`가 파싱하고, 모르는 이름이 있으면 경고 한 줄과 함께 기본 묶음으로 되돌아가요.
 
 ## 워크스페이스 내보내기
 
@@ -151,7 +234,7 @@ SIGKILL은 잡을 수 없어서 애드온이 그 뒤에 터미널을 복원할 �
 6. 번들에 들어가는 모든 파일을 코어의 자체 스캐너 `internal/secrets`로 검사해요. 스캐너는 URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 코어는 찾은 것을 애드온이 신고한 비밀 참조와 합쳐서, 값은 빼고 종류와 위치만 출력해요.
 7. `internal/bundle`로 번들을 써요. age 비밀번호 봉투 안에 gzip으로 압축한 tar가 들어 있고, 첫 항목이 `manifest.json`이에요. 파일은 먼저 대상 옆에 0600 임시 파일로 쓰고, 그다음 제자리에 링크하거나 `--force`일 때는 대상 위로 이름을 바꿔요. 그래서 대상에는 일부만 쓰였거나 암호화되지 않은 파일이 놓이는 일이 없어요.
 
-`--with-binaries`를 주면 지금 실행 중인 코어와 export한 애드온의 프로그램도 번들에 들어가요. 이 컴퓨터의 운영체제와 CPU용이에요.
+`--with-binaries`를 주면 지금 실행 중인 코어와 export한 애드온의 프로그램도 번들에 들어가요. 이 컴퓨터의 운영체제와 CPU용이에요. `--with-trees`를 주면 사용자가 고른 작업 폴더도 바이트 그대로 들어가고, 번들은 스트림으로 써요. 이 길은 [번들 속 작업 트리](#working-trees-in-a-bundle)에 따로 정리했어요.
 
 애드온은 비밀번호를 볼 수 없어요. 생명주기 호출의 환경은 허용 목록(`addon.LifecycleEnv`)에서 만들고, 사용자의 셸에서 그대로 복사하지 않아요.
 
@@ -173,7 +256,7 @@ SIGKILL은 잡을 수 없어서 애드온이 그 뒤에 터미널을 복원할 �
 
 5단계의 실제 작업은 repo 애드온이 해요(`internal/repoaddon/import.go`). 번들의 프로필을 `Store.Merge`로 합치고, 첫 변경 전에 `repo.yaml`을 한 번 백업하고, 없는 저장소를 클론해요.
 
-클론 코드는 `repo clone`과 같은 `cloneInto`이고, `GIT_ALLOW_PROTOCOL`은 `file:git:http:https:ssh`로 제한해요. 이미 있는 디렉터리에는 쓰지 않고, 아직 없는 저장소는 다음 import가 다시 제안해요.
+클론 코드는 `repo clone`과 같은 `cloneInto`이고, `GIT_ALLOW_PROTOCOL`은 `file:git:http:https:ssh`로 제한해요. 클론은 이미 있는 디렉터리에는 쓰지 않고, 아직 없는 저장소는 다음 import가 다시 제안해요. 작업 트리가 번들에 담겨 온 저장소는 아예 클론하지 않아요. 코어가 이를 복원하는 방법은 [번들 속 작업 트리](#working-trees-in-a-bundle)에 있어요.
 
 import는 이 종료 코드 중 하나로 끝나요.
 
@@ -185,6 +268,28 @@ import는 이 종료 코드 중 하나로 끝나요.
 | `75` | 비밀번호가 필요한데 터미널도 `MW_BUNDLE_PASSWORD`도 없음 |
 | `78` | 번들이나 이 컴퓨터의 `config.yaml`을 쓸 수 없음 |
 | `128` 더하기 시그널 | 사용자나 시그널이 import를 끝냄. 앞 단계는 그대로 남고 보고돼요 |
+
+## 번들 속 작업 트리
+
+작업 트리는 `.git`과 무시된 파일까지 모두 든 폴더 하나예요. 다른 곳에는 없는 저장소처럼, 사용자가 `export --with-trees[=id,...]`로 번들에 담아 가기로 한 것이에요. 애드온은 폴더를 선언만 해요. 바이트를 담고 복원하는 일은 코어가 직접 하므로, 트리 데이터는 JSON 응답으로 오가지 않아요. 애드온이 따를 규칙은 [프로토콜 페이지](addon-protocol.md#working-trees)에 있어요. 이 절은 코어 쪽을 따라가요.
+
+### 내보내기
+
+1. 코어는 `--with-trees`일 때만 `ExportRequest.Trees`를 설정해요. 애드온이 선언으로 답하면, `internal/portable/trees.go`의 `validateDecls`는 id가 유일하고, 경로가 절대 경로이면서 실제 폴더이고, 폴더가 홈이나 애드온의 작업 루트 아래에 있을 때만 선언을 남겨요. 위치는 실제 경로로 비교해요. 나머지는 경고와 함께 건너뛰어요.
+2. `selectTrees`가 사용자가 요청한 선언을 골라요. 터미널에서 `--with-trees`만 주면 체크리스트가 열려요(`chooseTrees`, `formrun.RunForm`이 실행해요). 폴더마다 크기, 실시간 합계, `ui.picker.marker`로 그린 체크 표시가 있어요.
+3. `checkSpace`는 고른 트리의 합계를 번들을 쓰는 곳의 빈 공간과 비교해요(`space_linux.go`, `statfs` 호출 한 번). 합계에 64 MiB 여유를 더한 공간이 없으면 거부해요. 합계에 가장 큰 트리와 여유를 더한 공간이 없으면 경고해요. 마지막 트리의 스풀과 그 번들 바이트가 잠깐 나란히 있기 때문이에요. 다른 플랫폼용 파일 `space_other.go`는 알 수 없다고 답하고, 그러면 검사하지 않아요.
+4. `packTree`는 폴더마다 해시를 계산하면서 압축하지 않은 PAX tar로 모드 0600의 스풀 파일에 써요. 심볼릭 링크는 링크로 남고, 하드 링크는 따로따로의 파일이 되고, 소켓, 파이프, 장치는 안내와 함께 건너뛰어요. 읽을 수 없는 파일이 있으면 트리 전체를 멈추므로, 번들 속 트리가 조용히 불완전한 일은 없어요. 저장소마다 진행 줄 하나가 작업을 보여 주고, Ctrl-C는 종료 코드 130으로 멈추면서 스풀을 지워요.
+5. `secrets.ScanTreeFile`(`internal/secrets/files.go`)이 모든 트리의 파일에서 비밀처럼 보이는 이름과 내용을 찾아요. `export`와 `inspect`는 각각의 종류와 위치만 나열하고 값은 절대 보여 주지 않으며, 파일을 바꾸거나 빼지도 않아요.
+6. 매니페스트는 첫 트리 바이트 앞에 모든 트리의 크기와 sha256을 나열해야 해요. 그래서 모든 트리를 먼저 스풀해요. `bundle.WriteStream`은 다른 항목을 쓴 뒤 트리마다 `trees/NNNN.tar`을 쓰면서 각각이 선언한 크기와 해시에 맞는지 확인해요. 트리가 있는 번들은 `min_reader`가 2인 형식 2이고, 없는 번들은 형식 1 그대로예요. 트리를 모르는 예전 리더는 잘못 읽는 대신 더 새로운 형식이라는 오류를 알려요.
+
+### 가져오기
+
+1. 첫 번째 읽기는 늘 하던 대로 `bundle.ReadStream`으로 해요. 모든 체크섬을 검증하고 트리 바이트는 버려요. 그래서 번들 전체가 온전하다는 것을 알기 전에는 아무것도 쓰지 않아요.
+2. 애드온마다 `ImportRequest.Trees`를 받아요. 코어가 복원할 id의 목록이고, 애드온은 그 트리를 클론하면 안 돼요. 애드온은 `ImportResult.Trees`에 트리마다 속할 폴더를 담아 답해요. 코어는 요청한 id의 대상이면서 경로가 절대 경로이고 깔끔한 것만 남겨요(`internal/portable/step.go`의 `addonStep`).
+3. `restoreTrees`(`internal/portable/restore.go`)가 번들을 두 번째로 읽어요. 트리마다 `os.Root`를 거쳐 대상 옆의 `.mw-tree-*`라는 숨겨진 폴더에 풀어요(`extractToTemp`). 풀 때는 깔끔한 상대 이름, 폴더, 일반 파일, 심볼릭 링크만 받고, 모드는 0777로 마스크하고, 심볼릭 링크를 통해서는 절대 쓰지 않고, 희소 파일은 거부해요. 그 두 번째 읽기까지 검증을 마쳤을 때만 `placeTree`가 폴더들을 제자리로 옮겨요. 체크섬이 맞지 않거나, 스트림 오류가 나거나, Ctrl-C가 오면 숨겨진 폴더를 모두 지워요.
+4. 이미 있는 폴더는 조용히 덮어쓰지 않아요. `--yes`, `--dry-run`이거나 터미널이 없으면 그 트리를 건너뛰고 알려 줘요. 터미널에서는 `internal/cli/import.go`의 `askTree`가 트리마다 물어요. 건너뛰기, `<dir>.imported`로 옆에 복원하기(그다음은 `.imported.2`에서 `.imported.9`까지), 덮어쓰기 중에서 골라요. 분명히 `o`나 `overwrite`라고 답해야만 덮어써요. Enter, 입력의 끝, 모르는 답 세 번은 모두 건너뛰기예요.
+5. 덮어쓸 때는 `backup.Session.MoveIn`으로 옛 폴더를 import의 백업 세션으로 옮기는데, 새 트리를 풀고 두 번째 읽기를 검증한 뒤에만 해요. 배치에 실패하면 되돌려 놓고, 다른 장치로의 이동은 거부해요(`backup.ErrCrossDevice`).
+6. 애드온이 지금 데이터를 받지 못하면 `import --resume`이 트리를 뺀 번들 사본을 보관해요(`slimBundle`).
 
 ## rc 파일 속 셸 훅
 
@@ -231,8 +336,8 @@ repo 애드온의 `__doctor`는 체크아웃을 프로필과 견주어 보기도
 | `.repo.yaml.lock` | config | `repo.yaml`에 쓸 때마다 잡는 잠금 파일 |
 | `repo/recent.json` | state | 각 repo 프로필을 마지막으로 쓴 시각. 정렬에 쓰고, 자체 `.recent.json.lock`이 있어요. |
 | `init-last-good-<shell>.json` | cache | 셸 하나의 마지막 정상 init 스크립트와 유효 설정 |
-| `manifests/<name>.json` | cache | 애드온 실행 파일 하나의 캐시된 매니페스트, 또는 결정적인 실패 결과 |
-| `backups/<timestamp>/` | state | import나 `doctor --fix`가 바꾼 모든 파일의 옛 사본: `core/`, 애드온마다 폴더 하나, `rc/<shell>/`. 첫 복사 때 만들어지고, 도구가 지우지는 않아요. |
+| `manifests/<name>.json` | cache | 애드온 실행 파일 하나의 캐시된 매니페스트, 또는 결정적인 실패 결과. 항목에 세대 번호(`manifestCacheGen`, 지금은 3)가 있어서, 필드가 생기기 전에 캐시된 매니페스트는 다시 읽어요. |
+| `backups/<timestamp>/` | state | import, `doctor --fix`, `config edit`, `addons enable`의 대체 경로가 바꾼 모든 파일과 import가 덮어쓴 작업 트리 폴더의 옛 사본: `core/`, 애드온마다 폴더 하나, `rc/<shell>/`. 첫 복사 때 만들어지고, 도구가 지우지는 않아요. |
 | `pending/` | state | import 때 데이터를 받지 못한 애드온의 데이터. 번들마다 암호화된 사본 `<hash>.mwbundle` 하나와, 애드온, 날짜, 출처, 이유를 적었지만 값은 담지 않은 색인 `pending.json`이 있어요. `import --resume`이 이를 적용해요. |
 
 캐시 디렉터리에는 다시 만들 수 있는 데이터만 둬요. 백업과 보류 중인 애드온 데이터는 사용자의 안전망이라서 상태 디렉터리에 두고, 자동으로 지우는 것은 없어요.
@@ -246,9 +351,12 @@ repo 애드온의 `__doctor`는 체크아웃을 프로필과 견주어 보기도
 - 셸은 망가지지 않아요. 설정 문제는 경고, 마지막 정상본 재생, 또는 진입 함수만 남기는 쪽으로 처리해요.
 - stdout은 데이터 채널이고 stderr는 사람을 위한 채널이에요. init은 stdout에 스크립트만 출력하고, 애드온의 진행 상황은 stderr로 보내요.
 - 사용자가 다른 곳에서 붙여 넣었을 수 있는 파일의 내용을 출력할 때는 제어 문자를 모두 지우고, 원격 URL 속 자격 증명은 가려서 보여 줘요.
-- 프로토콜 호출에는 시간, 크기, 입력 제한이 있어요. 대화형 `run`만 의도된 예외이고, 대신 디렉티브 파일 상한으로 묶여 있어요.
+- 프로토콜 호출에는 시간, 크기, 입력 제한이 있고, 모두 `internal/addon`의 보호된 실행기 하나를 거쳐요. 실행기는 자기 프로세스 그룹, 크기 상한, 기한을 가져요. 완성과 검증도 이 실행기를 써요. 대화형 `run`만 의도된 예외이고, 대신 디렉티브 파일 상한으로 묶여 있어요.
+- 완성은 코드가 아니라 데이터예요. 코어가 모든 후보를 정리하고, 셸은 후보를 각자의 인용으로 글자 그대로의 단어 하나로 넣어요. 그래서 악의적인 이름이 실행되거나 펼쳐질 수 없어요.
 - 사용자 파일은 가드를 거쳐 읽어요. 일반 파일이고, 사용자 소유이고, 크기 상한 안이어야 해요. 쓰기는 원자적으로 하거나 잠금을 걸어요.
-- import와 `doctor --fix`는 사용자가 이미 가진 것을 덮어쓰지 않아요. 바꾸기 전에 파일을 백업 폴더에 복사하고, 합칠 때는 기존 값이 이기고, 두 번째 실행은 아무것도 바꾸지 않아요.
+- import와 `doctor --fix`는 사용자가 이미 가진 것을 묻지 않고 덮어쓰지 않아요. 바꾸기 전에 파일을 백업 폴더에 복사하고, 합칠 때는 기존 값이 이기고, 두 번째 실행은 아무것도 바꾸지 않아요.
+- 작업 트리는 조용히 덮어쓰지 않아요. 이미 있는 폴더는 사용자가 터미널에서 그 폴더 하나에 `o`를 입력하지 않는 한 건너뛰고, 덮어쓸 때도 새 트리를 풀고 검증한 뒤에야 옛 폴더를 백업으로 옮겨요. 풀기는 `os.Root`를 거쳐 숨겨진 폴더에 하고, 심볼릭 링크를 통해서는 절대 쓰지 않아요.
+- 설정 쓰기는 검증해요. `addons enable`과 그 형제 명령은 사용자의 파일을 제자리에서 패치하고, 옛 바이트와 새 바이트를 일반 로더로 읽어서, 결과가 옛 설정에 의도한 편집만 더한 것일 때만 써요. `config edit`은 먼저 파일을 백업하고 복원을 제안해요.
 - 비밀 값은 출력하지 않아요. 보고서에는 비밀의 종류와 위치만 나오고, 번들 비밀번호는 `MW_BUNDLE_PASSWORD`나 터미널로만 받고 인자로는 받지 않아요.
 
 ## 관련 문서

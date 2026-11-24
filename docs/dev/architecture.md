@@ -12,9 +12,9 @@ Each part has one job, and most safety rules live at the borders between them.
 
 ### The core binary
 
-`my-workspace` (entry point `cmd/my-workspace`, command tree in `internal/cli`) is a static Go binary. Its public commands are `init`, `config init`, `addons`, `export`, `import`, `inspect`, `hook`, `doctor`, `version` and cobra's `completion`. Three hidden commands, `run`, `query` and `pick`, are called by generated functions and add-ons and are never typed by hand.
+`my-workspace` (entry point `cmd/my-workspace`, command tree in `internal/cli`) is a static Go binary. Its public commands are `init`, `config init`, `config edit`, `addons` (with `enable`, `disable` and `rename`), `export`, `import`, `inspect`, `hook`, `doctor`, `help` and `version`. The hidden commands `run`, `query`, `pick` and `__complete-fn` are called by generated functions and add-ons and are never typed by hand. Cobra's own `__complete` is hidden too, and the entry function's completer calls it.
 
-The core loads the configuration, finds add-ons, reads each one's [manifest](../site/en/glossary.html#manifest) and generates the init script. It also validates directives, passes [capability queries](../site/en/glossary.html#capability-query) between add-ons and draws the [picker](../site/en/glossary.html#picker). It never changes shell state itself.
+The core loads the configuration, finds add-ons, reads each one's [manifest](../site/en/glossary.html#manifest) and generates the init script. It also validates directives, passes [capability queries](../site/en/glossary.html#capability-query) between add-ons and draws the [picker](../site/en/glossary.html#picker). It answers Tab completion, edits `config.yaml` for the user and never changes shell state itself.
 
 The core also owns the workspace bundle and the `doctor` report. It also owns the shell hook in the user's [rc files](../site/en/glossary.html#rc-file). [Exporting a workspace](#exporting-a-workspace), [Importing a workspace](#importing-a-workspace) and [Checking the setup](#checking-the-setup) follow those paths.
 
@@ -30,7 +30,7 @@ Add-ons never write shell code. They append typed JSON directives (`cd`, `export
 
 `eval "$(my-workspace init bash)"` defines the functions in bash, and the same line with `zsh` works in zsh; fish uses `my-workspace init fish | source`. The script defines one [entry function](../site/en/glossary.html#entry-function), named by `core.entry_name` (default `mw`), and one function per add-on command under the name the user chose.
 
-The entry function only forwards to the core, so `mw addons` and `mw version` work. The add-on functions come from the per-shell templates in `internal/dialect/templates` and carry the absolute path of the core binary.
+The entry function only forwards to the core, so `mw addons` and `mw version` work. The add-on functions come from the per-shell templates in `internal/dialect/templates` and carry the absolute path of the core binary. Each function is followed by a small completer stub, described in [Tab completion](#tab-completion).
 
 ## Shell start
 
@@ -41,7 +41,7 @@ The entry function only forwards to the core, so `mw addons` and `mw version` wo
 3. Some files cannot be used: they do not parse, or they have a duplicate key, a wrong type, a bad duration or a newer schema. Then init replays the [last good init](../site/en/glossary.html#last-good-init) script saved in the cache, or registers the entry function alone when there is none.
 4. For each enabled add-on, in name order, it finds the executable and reads the manifest from a cache keyed by path, size, modification time, inode and protocol. On a cache miss it runs the add-on's `__manifest` verb in its own process group. That call has the `core.addon_timeout` deadline (default 2 seconds). stdin is closed, stderr is discarded and stdout is capped at 64 KiB. If the manifest asks for it (`init.emit`), init also calls `__init --shell <shell>` under the same limits.
 5. It decides the function names. It collects every claim: the entry name and each add-on command. A name claimed twice is dropped for every claimant. Each remaining name must pass the charset rule. It also must not be a reserved internal name, a builtin or reserved word of the shell, or a word the generated code itself uses.
-6. It renders the entry function, one function per add-on command and any init directives. Init directives are validated in the init context, which rejects `cd` and `path_remove`.
+6. It renders the entry function, the shared completer, one function per add-on command, each followed by its completer stub, and any init directives. Init directives are validated in the init context, which rejects `cd` and `path_remove`.
 7. When `config.yaml` parsed and every enabled add-on loaded, it saves the script as the last good snapshot for that shell.
 
 Every problem becomes one warning line on [stderr](../site/en/glossary.html#stdout-and-stderr), with control characters removed, and stdout carries only the script. `MW_DISABLE` set to anything other than empty or `0` makes init print nothing at all. A panic while generating is recovered: init then prints the entry function alone, plus one line naming the internal error.
@@ -96,22 +96,22 @@ Because our raw switch runs first, Bubble Tea saves our raw state and restores t
 
 ### Forms and Ctrl-Z
 
-Ctrl-Z would break a jump, so the picker and every repo add-on form ignore it. In raw mode the picker receives Ctrl-Z as a key, and `key()` in `internal/picker` makes it an explicit no-op. Returning `tea.Suspend` would stop core `run`, the add-on and the picker together, because they share one process group: the shell's job.
+Ctrl-Z would break a jump, so the picker and every form ignore it, the repo add-on's forms, the names form of `addons enable` and the `export --with-trees` checklist alike. The shared runner is `internal/formrun`. In raw mode the picker receives Ctrl-Z as a key, and `key()` in `internal/picker` makes it an explicit no-op. Returning `tea.Suspend` would stop core `run`, the add-on and the picker together, because they share one process group: the shell's job.
 
 The generated function could then not apply the jump. Both bash and fish continue the function when its command stops and remove the directive file, and zsh runs the rest in a subshell.
 
-Repo add-on forms ignore Ctrl-Z in both of huh's modes. A full-screen form (raw mode) drops the key with a Bubble Tea message filter, `formFilter` in `internal/repoaddon/form.go`. A line-mode form (`TERM=dumb`) runs on a cooked terminal with ISIG on, where Ctrl-Z is the kernel's suspend signal for the whole job.
+Forms ignore Ctrl-Z in both of huh's modes. A full-screen form (raw mode) drops the key with a Bubble Tea message filter, `FormFilter` in `internal/formrun/form.go`. A line-mode form (`TERM=dumb`) runs on a cooked terminal with ISIG on, where Ctrl-Z is the kernel's suspend signal for the whole job.
 
-So while a line-mode form is open, the add-on switches the terminal's suspend character (`VSUSP`) off and drops the 0x1a byte from the lines it reads. On every way out it puts the saved character back first:
+So while a line-mode form is open, the runner switches the terminal's suspend character (`VSUSP`) off and drops the 0x1a byte from the lines it reads. On every way out it puts the saved character back first:
 
 - submit, an error or the end of input;
 - Ctrl-C, which cancels with exit 130;
-- a panic in the form, recovered on the form's goroutine and raised again in `runForm` after the restore;
-- the quit key (`Ctrl-\`, SIGQUIT), SIGTERM or SIGHUP, which restore and then exit 128 plus the signal number.
+- a panic in the form, recovered on the form's goroutine and raised again in `RunForm` after the restore;
+- the quit key (`Ctrl-\`, SIGQUIT), SIGTERM or SIGHUP, which restore first. The runner then returns `InterruptedError` and the caller ends the process with 128 plus the signal number. The repo add-on words that line with the name the user typed.
 
-The code is in `internal/repoaddon/suspend_linux.go` and `runForm` in `form.go`. The add-on starts catching those signals before it switches the character off, so no signal can find it off with nothing to put it back.
+The code is in `internal/formrun/suspend_linux.go` and `RunForm` in `form.go`. The runner starts catching those signals before it switches the character off, so no signal can find it off with nothing to put it back. `RunFormWith` also discards input typed ahead before the form appears (`flush_linux.go`) and refuses to open the form when it cannot, so a quick Enter never submits a form the user has not seen.
 
-The profile forms (add, edit, the clone questions and the second-copy alias prompt) add the keys the user asked for with `profileFormFilter` in the same file. It runs on the event loop before huh's text input sees a key. Up, Ctrl-K and Ctrl-P go to the previous field and Down, Ctrl-J and Ctrl-N to the next one, the same moves as shift+tab and tab. The filter makes the move itself and drops the key, so Ctrl-K never kills the rest of a prefilled value. Leaving a field downward is checked like huh's own Tab: an invalid field keeps the focus and shows its error. Enter submits from any field, but only after every field has passed its rule. Otherwise focus goes to the first invalid field, and nothing is submitted. This key filter is separate from the multi-selects of scan and import, which keep `formFilter` and huh's own keys, because they have no text input to protect.
+The profile forms (add, edit, the clone questions and the second-copy alias prompt) add the keys the user asked for with `profileFormFilter` in `internal/repoaddon/form.go`. It runs on the event loop before huh's text input sees a key. Up, Ctrl-K and Ctrl-P go to the previous field and Down, Ctrl-J and Ctrl-N to the next one, the same moves as shift+tab and tab. The filter makes the move itself and drops the key, so Ctrl-K never kills the rest of a prefilled value. Leaving a field downward is checked like huh's own Tab: an invalid field keeps the focus and shows its error. Enter submits from any field, but only after every field has passed its rule. Otherwise focus goes to the first invalid field, and nothing is submitted. This key filter is separate from the multi-selects of scan and import, which keep `FormFilter` and huh's own keys, because they have no text input to protect.
 
 ## Signals and the bounded wait
 
@@ -127,6 +127,89 @@ A SIGKILL cannot be caught, so the add-on cannot restore the terminal after it. 
 
 A normal exit is left alone. With no controlling terminal, or when core is not in the terminal's foreground process group, nothing is touched. Only when core itself is killed outright does the terminal stay as it was. Then `stty susp ^Z` puts Ctrl-Z back, as the [troubleshooting page](../site/en/troubleshooting.html) explains.
 
+## Tab completion
+
+Typing a function name and pressing Tab works in bash, zsh and fish. The shell holds only a small stub, and the core answers on every Tab, so nothing is cached in the shell. The add-on's side of the contract is in [Completion and help](addon-protocol.md#completion-and-help). This section follows the path through the core.
+
+### The stubs
+
+`initgen.Generate` writes the shared completer once, right after the entry function, and then one stub after each function. The shell's own template renders them (`RenderCompletePrelude`, `RenderComplete` and `RenderEntryComplete` in `internal/dialect`, the `complete-prelude`, `complete` and `complete-entry` templates in `internal/dialect/templates`). The shared part is `__mw_complete`, the only function that talks to the core. A stub is two lines: a function that calls it with the right hidden command, and the registration with the shell.
+
+- The stub of an add-on function has the add-on name and the command id baked in and calls `__complete-fn <addon> <cmd-id> -- words...`. The shell looks nothing up.
+- The stub of the entry function calls cobra's own hidden `__complete`, which completes the core's sub-commands, flags and local values. `registerCompletions` in `internal/cli/complete_entry.go` attaches the value completers: add-on names for `addons enable`, command ids for `addons rename`, shells for `init` and `hook`, and file ids for `config edit --file`. Cobra's default `completion` command is turned off, because init registers the completers itself.
+
+Each shell registers its stubs its own way. bash uses `complete -F`, and fish uses `complete -c NAME -f -a` with a command that prints the candidates. zsh needs `compdef`, which exists only after the user's `compinit`, and the init line may come first. So `__mw_register` calls `compdef` when it exists. Otherwise it queues the name and installs one `precmd` hook, `__mw_complete_late`, which registers the queue at the first prompt and removes itself. Init never calls `compinit` itself.
+
+### What the core does on a Tab
+
+`__complete-fn` (`internal/cli/complete.go`) never fails and never writes to stderr. It parses the words the shell typed without evaluating anything (`dequote` follows each shell's quoting rules), loads `config.yaml` silently with the last good snapshot as fallback, and requires the add-on to be enabled, found and to declare the `complete` feature. It then runs the add-on's `__complete` verb through the hardened runner (`addon.RunComplete`) with the smaller of 500 ms and `core.addon_timeout`, keeps the candidates that start with the word under the cursor and prints them. The exact output format, the directive bits and the cleaning rules are in the [protocol page](addon-protocol.md#completion-and-help).
+
+The entry function's completer never runs an add-on that is not enabled. When it needs an add-on's command ids or file ids it reads config and the manifest of an enabled add-on only (`loadedManifest`, through the manifest cache, so a hit runs nothing and a miss makes the bounded manifest call). An add-on that is off is never run, and it gets only what `config.yaml` already holds.
+
+A candidate is data, never shell text, and every shell inserts it as one literal word:
+
+- bash puts each candidate through `printf %q` into `COMPREPLY`, and reads the answer with `mapfile`, so a candidate holding `*` is never expanded as a glob.
+- zsh adds them with `compadd --`, which quotes what it adds.
+- fish prints one candidate per line to its own completion machinery.
+
+A leading `~/` of a folder candidate stays unquoted, so the shell still expands it. Only the entry stub falls back to the shell's file completion, and only where cobra says files are expected.
+
+### Live answers and new functions
+
+The answer is live: the core reads config and the add-on's data again on every Tab. A profile added a second ago completes at once, and an add-on that was disabled stops completing even in a shell that is already open. A first Tab with a cold manifest cache is bounded by the same limit as the call itself, so it can come back empty but never hangs.
+
+Which names have a stub is decided when init runs. After `addons enable` or `addons rename`, a new function name has neither its function nor its completer until a new shell starts, and the command ends with the same `exec $SHELL` hint for both. `TestCompleteLatency` in `test/shelltest` logs the median and the slowest of 15 answers on 200 profiles for each lane.
+
+## Help and the user's names
+
+The user chooses the function names, so every message an add-on prints must use them: `rp add` must never tell the user to run `repo add`. Usage text, errors, fix hints and picker titles are all built from the names in force, and the names flow one way, from the core to the add-on.
+
+- **The core resolves them.** `initgen.ResolvedNames` returns, for one add-on, the command id to the name of the function that init defines for the shell. That is the user's override under `addons.<name>.commands.<id>`, else the manifest default. A name init would refuse for that shell is left out, so the add-on falls back to its own default text rather than naming a function that does not exist. It is a pure function of config and manifest.
+- **The core hands them over.** `addon.NamesEnv` renders the map as the core-owned variable `MW_COMMAND_NAMES`. `run` sets it on every call. The core also sets it on `__doctor`, `__complete` and `__validate`, and never on the handshake, `__init`, `__query`, `__export` or `__import`. An add-on cannot export it or `MW_UI` through a directive, and a value in the user's own environment is replaced.
+- **The SDK reads them.** `Context.CommandName` returns the override, else the manifest default, else the id. An add-on never prints a literal default.
+
+The same definition drives help and completion. `CommandSpec` in `pkg/addonsdk/help.go` describes one command's flags once. `Parse` answers `-h`, `--help` and a lone `help` with the usage on stdout and exit 0, `UsageError` prints three lines on stderr and exits 2, and `FlagCandidates` and `CompleteArgs` (`pkg/addonsdk/completeargs.go`) complete flags, flag values and positionals from the same spec. The usage text is always cleaned of control characters, because an error echoes what the user typed. Since help and Tab read one definition, they cannot drift apart.
+
+The core's own help follows the same rule. `mw help` (`rootHelp` in `internal/cli/help.go`) prints cobra's list of core commands, then an `Add-on functions:` section built from the manifest of every enabled add-on under the names the user configured, with one problem line per add-on that cannot be loaded. The root command is called by the entry name, which is checked with `initgen.CheckName`, and falls back to `my-workspace` for a name that init would refuse. The `addons` listing has a FUNCTIONS column built the same way.
+
+A picker request can carry a `Title`, and the core draws it as the first line. The repo add-on titles its pickers with the name the user typed, for example `go2: choose a repo`. `doctor` also warns, with exit 1 and never 3, about an enabled add-on that declares neither `help` nor `complete` (the `addons.features` check in `internal/doctor/core.go`), and `TestAddonConformanceHelp` proves every add-on of this repository with renamed commands.
+
+## Enabling add-ons
+
+`my-workspace addons enable NAME` (`internal/cli/addons_enable.go`) turns an add-on on by editing `config.yaml` for the user. It works in these steps:
+
+1. It checks the name against the add-on charset (a usage error is exit 2) and loads `config.yaml` with `config.Load`. A broken file is exit 78 and "fix config.yaml first": a command that writes must not guess from the last good copy.
+2. It finds the executable in the add-on directory and on `PATH` (`addon.Resolve`) and reads the manifest of the named add-on only, through the hardened `addon.LoadManifest` and its cache. Other add-ons are not run: their names come from their cached manifests (`loadOthers`). It then lists what the add-on adds, under the names it would get.
+3. It checks every name it would define. `initgen.CheckName` runs for bash, zsh and fish whatever shell the user is in, because `config.yaml` is shared. It refuses a bad charset, an internal name, a builtin or reserved word, a word the generated code uses, the entry name, a name another add-on holds and a duplicate within the add-on. `internal/namecheck` adds the soft clashes that `doctor` also reports: a command on `PATH` (`PathCommand`, bounded), an alias in an rc file (`RCAliasFiles`, `FindAlias`) and a fish function file (`FishFunctionFile`). Hard clashes always refuse. A soft clash refuses unless the user passes `--allow-shadow` for that command id or answers `y` on a terminal, and with nobody to ask it stays refused. Nothing is asked or written while a clash stands.
+4. On a terminal, without `--yes`, it asks y/N and then opens a form for the names with the defaults filled in, run by `internal/formrun`. A refused name reopens the form with what was typed, at most five times, and Esc leaves with nothing written. Without a terminal and without `--yes` it exits 1 and names `--yes`.
+5. It writes through `patchConfig` under the file lock of `fsutil.UpdateFile`. The first try is a positional patch, `yamlio.SetScalar`, on the original bytes: it replaces or inserts the one scalar and leaves every comment, blank line and key order as it was, and writes `enabled: true` as a real boolean. It only accepts plain, safe scalars, so a value cannot inject YAML. It refuses a layout it cannot patch safely (a flow mapping with content, anchors, aliases or merge keys on the path, a multi-line scalar at the target, several documents, CRLF, tabs or a byte order mark) with `ErrUnsupportedLayout`, and it re-parses its own output and compares it with the original tree plus the intended change.
+6. Both the old and the new bytes then go through `config.Load`, and the whole `Config` must equal the old one plus exactly the intended edits. If it does not, nothing is written. When the positional patch gave up, the fallback edits the node tree (`yamlio.SetPathTagged` and `MapSetTagged`, which tag booleans and strings correctly) after saving the old file into a backup folder. It keeps comments and key order but normalises blank lines, and the command says so and names the backup.
+7. It ends with `open a new shell or run 'exec $SHELL'`, because functions are defined when init runs.
+
+`addons disable NAME` flips `enabled` the same way and keeps the add-on's commands and settings. `addons rename NAME id=new` writes one command name through the same path, with the same clash check, against the ids of the manifest.
+
+## Editing config files
+
+`my-workspace config edit [ADD-ON] [--file ID]` (`internal/cli/config_edit.go`) opens one of the user's files in their editor and checks what came back. The user's side is on the [configuration page](../site/en/configuration.html).
+
+1. It picks the target. With no add-on it is `config.yaml`. With an add-on, the targets are the files its manifest declares, else `<name>.yaml` when that exists, plus its settings block in `config.yaml`, opened at the line of `addons.<name>.settings`. With several targets it asks which, unless `--file` names one. A declared path is resolved and must stay inside the config directory.
+2. It copies the file into a backup session in the state directory. If nothing changed, that folder is removed again.
+3. It starts the editor with `formrun.RunEditor`: `$VISUAL`, else `$EDITOR`, else `vi`, split into an argument list and run directly, never through a shell. SIGINT and SIGTERM are caught while it runs, so the core outlives the editor and can still check the file.
+4. It checks the result. `config.yaml` goes through `config.Load`. An add-on's file goes through the add-on's `__validate` verb (`addon.RunValidate`), described on the [protocol page](addon-protocol.md#editable-files-and-validation). A `__validate` call that itself fails only reports that the file was not validated, so a hung validator cannot trap the user.
+5. A broken file prints the line and asks `[e]dit again, [r]estore the backup, [k]eep it`. Restore writes the backup bytes back through `fsutil.UpdateFile`, or removes a file that did not exist before. Keep exits 1. An answer it does not know is asked again up to three times and then means keep, and an editor that was interrupted is checked and reported without a question (exit 130).
+
+Everything goes to stderr and stdout stays empty. Without a terminal the command exits 1, names the file and writes nothing.
+
+## Display options
+
+The `ui:` section of `config.yaml` sets the theme, colours, symbols and the picker's rows, layout, prompt, cursor and marker. A display preference must never stop a shell from starting, so the section is read with more tolerance than the rest of the file.
+
+- `internal/config/ui.go` parses `ui` from the YAML node tree one key at a time. The field is tagged `yaml:"-"`, so the typed decode never sees it. An invalid value gives one warning that names the key path and the line, never the value, and only that option keeps its default. A section of the wrong type warns once and keeps every default. A duplicate key still breaks the file, as everywhere else.
+- `Config.UI` travels in the last good snapshot. An older snapshot decodes to an empty UI, and `WithDefaults` restores the defaults.
+- `pick` reads the section with `config.LoadUI` (`loadPickUI` in `internal/cli/pick.go`), prints no warnings and falls back to the defaults on any problem. `pickerOptions` turns it into `picker.Options`, and `picker.NewWith` and `RunWith` draw with them. The old constants are now the values of `DefaultOptions`. The cursor must be one grapheme of width 1 or 2, checked in both `config` and `picker`, so a cursor cannot misalign the rows or carry an escape. `NO_COLOR` still wins, because the colour profile strips whatever a theme draws.
+- Symbols come from `config.ResolveSymbols`: the `ui.symbols` setting, else the locale (the first non-empty of `LC_ALL`, `LC_CTYPE` and `LANG`, with unset meaning POSIX). Unicode gives `→ ✓ ! ✗` and ASCII gives `-> ok ! x`. The doctor report uses the same marks (`doctor.Marks`), and the core hands the resolved set to every add-on in the core-owned variable `MW_UI` (`addon.UIEnv`, set by `run`). The SDK exposes it as `Context.Symbols` and falls back to the unicode set when an older core sets nothing.
+- An add-on's own display options are that add-on's settings, not `ui`. The repo add-on's `columns` setting is parsed by `repoaddon.ParseColumns`, which falls back to the default set with one warning for an unknown name.
+
 ## Exporting a workspace
 
 A user can carry the whole workspace to a new machine with one export and one import. The work is split the same way as everywhere else. The core owns the [bundle](../site/en/glossary.html#bundle) file, the password and the rc files, and each add-on owns its own data. The flows live in `internal/portable`, and the [package map](packages.md#moving-and-checking-a-workspace) lists the parts they use. The user's side is in [Move to a new machine](../site/en/install.html#move-to-a-new-machine).
@@ -141,7 +224,7 @@ A user can carry the whole workspace to a new machine with one export and one im
 6. It scans every bundled file with its own scanner, `internal/secrets`. The scanner finds passwords in URLs, keys named like secrets and PEM private keys. The core merges its findings with the secret references the add-ons declared and prints the kind and the place of each, never the value.
 7. It writes the bundle with `internal/bundle`: an age passphrase envelope around a gzip-compressed tar whose first entry is `manifest.json`. The file is first written as a 0600 temporary file next to the target. Then it is linked into place, or renamed over the target with `--force`, so the target never holds a partial or unencrypted file.
 
-With `--with-binaries`, the running core and the programs of the exported add-ons go into the bundle too, for this machine's operating system and CPU.
+With `--with-binaries`, the running core and the programs of the exported add-ons go into the bundle too, for this machine's operating system and CPU. With `--with-trees`, the working folders the user picks go in as well, byte for byte, and the bundle is written as a stream. That path has its own section, [Working trees in a bundle](#working-trees-in-a-bundle).
 
 Add-ons never see the password. The environment of every lifecycle call comes from an allow-list (`addon.LifecycleEnv`) and is not copied from the user's shell.
 
@@ -161,7 +244,7 @@ Step 5 is the one place where the core gives the terminal away. `runPassthrough`
 
 When the add-on ends, for any reason, the core sends SIGKILL to what is left of its group, so a `git clone` that it started cannot outlive the call. Then the core takes the terminal back and puts the settings it saved before the call. If it cannot take the terminal back, it prints `import: could not take the terminal back`. The `run` command keeps the shared group described in [Signals and the bounded wait](#signals-and-the-bounded-wait).
 
-The repo add-on does the real work for step 5 (`internal/repoaddon/import.go`). It merges the bundle's profiles with `Store.Merge`, backs up `repo.yaml` once before the first change, and clones the repositories that are missing. The clone code is the same `cloneInto` that `repo clone` uses, with `GIT_ALLOW_PROTOCOL` limited to `file:git:http:https:ssh`. A directory that already exists is never written into, and a repository that is still missing is offered again by the next import.
+The repo add-on does the real work for step 5 (`internal/repoaddon/import.go`). It merges the bundle's profiles with `Store.Merge`, backs up `repo.yaml` once before the first change, and clones the repositories that are missing. The clone code is the same `cloneInto` that `repo clone` uses, with `GIT_ALLOW_PROTOCOL` limited to `file:git:http:https:ssh`. A clone never writes into a directory that already exists, and a repository that is still missing is offered again by the next import. A repository whose working tree travels in the bundle is not cloned at all: [Working trees in a bundle](#working-trees-in-a-bundle) describes how the core restores it.
 
 An import ends with one of these exit codes:
 
@@ -173,6 +256,28 @@ An import ends with one of these exit codes:
 | `75` | A password is needed and there is no terminal and no `MW_BUNDLE_PASSWORD`. |
 | `78` | The bundle's or this machine's `config.yaml` cannot be used. |
 | `128` plus a signal | The user or a signal ended the import. Earlier steps stay done and are reported. |
+
+## Working trees in a bundle
+
+A working tree is a whole folder, `.git` and ignored files included, that the user chooses to carry in the bundle with `export --with-trees[=id,...]`, for example a repository that exists nowhere else. The add-on only declares the folder. The core packs and restores the bytes itself, so tree data never travels in a JSON answer. The rules an add-on follows are on the [protocol page](addon-protocol.md#working-trees). This section follows the core's side.
+
+### Export
+
+1. The core sets `ExportRequest.Trees` only under `--with-trees`. The add-on answers with declarations, and `validateDecls` in `internal/portable/trees.go` keeps one only when its id is unique, its path is absolute and a real folder, and the folder lies below the home or the add-on's work root, compared by real location. The rest are skipped with a warning.
+2. `selectTrees` picks the declarations the user asked for. On a terminal, a bare `--with-trees` opens a checklist (`chooseTrees`, run by `formrun.RunForm`) with the size of each folder, a live total and the tick drawn with `ui.picker.marker`.
+3. `checkSpace` compares the sum of the chosen trees with the free space where the bundle is written (`space_linux.go`, one `statfs` call). It refuses when less than the sum plus a 64 MiB margin is free. It warns when less than the sum plus the largest tree plus the margin is free, because the last tree's spool and its bundle bytes exist side by side for a moment. The other platform file, `space_other.go`, reports that it cannot tell, and then there is no check.
+4. `packTree` writes each folder as an uncompressed PAX tar into a spool file with mode 0600 and hashes it while writing. Symlinks stay symlinks, hard links become separate files, and sockets, pipes and devices are skipped with a note. An unreadable file stops the whole tree, so a tree in a bundle is never silently incomplete. One progress line per repository shows the work, and Ctrl-C stops with exit 130 and removes the spools.
+5. `secrets.ScanTreeFile` (`internal/secrets/files.go`) looks at the files of every tree for secret-looking names and content. `export` and `inspect` list the kind and the place of each, never a value, and the files are neither changed nor left out.
+6. The manifest has to list the size and sha256 of every tree before the first tree byte, which is why every tree is spooled first. `bundle.WriteStream` writes the other entries, then `trees/NNNN.tar` for each tree, checking each against its declared size and hash. A bundle with trees is format 2 with `min_reader` 2, and one without stays format 1. A reader that predates trees reports a newer-format error instead of misreading it.
+
+### Import
+
+1. The first pass is the usual one, with `bundle.ReadStream`. It verifies every checksum and drops the tree bytes, so nothing is written before the whole bundle is known to be intact.
+2. Each add-on gets `ImportRequest.Trees`, the ids the core will restore, and must not clone those. It answers `ImportResult.Trees` with the folder each tree belongs in. The core keeps only targets whose id it asked for and whose path is absolute and clean (`addonStep` in `internal/portable/step.go`).
+3. `restoreTrees` (`internal/portable/restore.go`) reads the bundle a second time. It extracts each tree through `os.Root` into a hidden folder named `.mw-tree-*` next to its target (`extractToTemp`). Extraction accepts only clean relative names, folders, regular files and symlinks, masks modes to 0777, never writes through a symlink and refuses sparse files. Only when that second read has verified too does `placeTree` rename the folders into place. A checksum mismatch, a stream error or Ctrl-C removes every hidden folder.
+4. A folder that already exists is never overwritten silently. With `--yes`, with `--dry-run` or without a terminal, the tree is skipped and reported. On a terminal, `askTree` in `internal/cli/import.go` asks per tree to skip, to restore beside it as `<dir>.imported` (then `.imported.2` up to `.imported.9`) or to overwrite. Only an explicit `o` or `overwrite` overwrites. Enter, the end of input and three unknown answers all mean skip.
+5. An overwrite moves the old folder into the import's backup session with `backup.Session.MoveIn`, and only after the new tree has been unpacked and the second read verified. A failed placement moves it back, and a move across devices is refused (`backup.ErrCrossDevice`).
+6. When an add-on cannot take its data now, `import --resume` keeps a copy of the bundle without the trees (`slimBundle`).
 
 ## The shell hook in rc files
 
@@ -219,8 +324,8 @@ When you debug a report or write a test, this table tells you which file holds w
 | `.repo.yaml.lock` | config | Lock file taken around every write of `repo.yaml`. |
 | `repo/recent.json` | state | When each repo profile was last used, for ordering (with its own `.recent.json.lock`). |
 | `init-last-good-<shell>.json` | cache | The last good init script and effective config for one shell. |
-| `manifests/<name>.json` | cache | The cached manifest or deterministic failure of one add-on executable. |
-| `backups/<timestamp>/` | state | Old copies of every file that an import or `doctor --fix` changed: `core/`, one folder per add-on and `rc/<shell>/`. It is created by the first copy and never deleted by the tool. |
+| `manifests/<name>.json` | cache | The cached manifest or deterministic failure of one add-on executable. The entry carries a generation number (`manifestCacheGen`, 3 now), so a manifest cached before a field existed is read again. |
+| `backups/<timestamp>/` | state | Old copies of every file that an import, `doctor --fix`, `config edit` or an `addons enable` fallback changed, and any working tree folder an import overwrote: `core/`, one folder per add-on and `rc/<shell>/`. It is created by the first copy and never deleted by the tool. |
 | `pending/` | state | Data of add-ons that could not take it at import time. It holds one encrypted copy of each bundle, `<hash>.mwbundle`, and an index, `pending.json`, with no values in it. `import --resume` applies it. |
 
 Only regenerable data lives in the cache directory. Backups and pending data are the user's safety net, so they live in the state directory and nothing deletes them automatically.
@@ -234,9 +339,12 @@ These principles hold everywhere in the code. A change that bends one needs extr
 - The shell never breaks: configuration problems become warnings, a last good replay or the entry function alone.
 - stdout is the data channel and stderr is for people. Init prints only the script on stdout, and add-on progress goes to stderr.
 - Everything printed from files the user might have pasted from elsewhere is stripped of control characters, and credentials in remote URLs are shown redacted.
-- Protocol calls are bounded in time, size and input. The interactive `run` is the one deliberate exception, bounded by its directive file caps instead.
+- Protocol calls are bounded in time, size and input, and they all go through the one hardened runner in `internal/addon`: its own process group, a size cap and a deadline. Completion and validation use it too. The interactive `run` is the one deliberate exception, bounded by its directive file caps instead.
+- Completion is data, not code. The core cleans every candidate, and the shell inserts each one as a single literal word through its own quoting, so a hostile name cannot run or expand.
 - User files are read through guards: regular file, owned by the user, size capped. Writes are atomic or locked.
-- Import and `doctor --fix` never overwrite what the user already has. Each file is copied into a backup folder before it changes, existing values win a merge, and a second run changes nothing.
+- Import and `doctor --fix` never overwrite what the user already has without asking. Each file is copied into a backup folder before it changes, existing values win a merge, and a second run changes nothing.
+- Working trees never overwrite silently. An existing folder is skipped unless the user types `o` for that one folder on a terminal, and then the old folder is moved into the backup only after the new tree has been unpacked and verified. Extraction goes through `os.Root` into a hidden folder and never writes through a symlink.
+- Config writes are verified. `addons enable` and its siblings patch the user's file in place, load the old and the new bytes with the normal loader and write only if the result is the old config plus exactly the intended edit. `config edit` backs the file up first and offers to restore it.
 - No secret value is printed. Reports name the kind and the place of a secret, and the bundle password comes only from `MW_BUNDLE_PASSWORD` or the terminal, never from an argument.
 
 ## Related pages
