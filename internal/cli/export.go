@@ -34,9 +34,12 @@ func newExportCmd() *cobra.Command {
 			"import only copies and never runs.\n\n" +
 			"--with-trees also packs repo working trees byte for byte: everything in the\n" +
 			"folder, .git, untracked and ignored files included. Bare --with-trees packs\n" +
-			"every repo; --with-trees=a,b packs only those aliases (write the = sign,\n" +
-			"otherwise the next word is taken as FILE). There is no size limit. A bundle\n" +
-			"with trees can only be read by this version or a newer one.\n\n" +
+			"every repo; on a terminal it first shows a checklist with every repo ticked\n" +
+			"and its size, and what you untick is left out. --with-trees=a,b packs only\n" +
+			"those aliases, with no checklist (write the = sign, otherwise the next word\n" +
+			"is taken as FILE). Packing shows its progress, and Ctrl-C stops it and\n" +
+			"removes everything it wrote. There is no size limit. A bundle with trees can\n" +
+			"only be read by this version or a newer one.\n\n" +
 			"The bundle password comes from the MW_BUNDLE_PASSWORD environment variable\n" +
 			"(or a terminal prompt); it is never taken as an argument.",
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -66,12 +69,22 @@ func newExportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// A bare --with-trees asks which repos to pack when there is a terminal;
+			// failing to open one only means there is nobody to ask.
+			var tty *os.File
+			if trees != nil && trees.Bare {
+				if f, terr := openTTY(); terr == nil {
+					tty = f
+					defer tty.Close()
+				}
+			}
 			_, err = portable.Export(portable.ExportOptions{
 				Out:          out,
 				Force:        force,
 				WithBinaries: withBinaries,
 				Trees:        trees,
 				Ctx:          cmd.Context(),
+				TTY:          tty,
 				Password:     password,
 				Getenv:       os.Getenv,
 				CorePath:     corePath,

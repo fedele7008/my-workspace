@@ -503,7 +503,7 @@ func TestInspectExtractTrees(t *testing.T) {
 	if err := Inspect(InspectOptions{Path: file, Password: importPassword, Extract: dest, Stdout: &out, Stderr: &errOut}); err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
-	if !strings.Contains(out.String(), "format 2") || !strings.Contains(out.String(), "trees:     solo (7 files, 4.0 KiB) from repo") {
+	if !strings.Contains(out.String(), "format 2") || !strings.Contains(out.String(), "trees:     solo (7 files, 4.1 kB) from repo") {
 		t.Errorf("report:\n%s", out.String())
 	}
 	got, err := os.ReadFile(filepath.Join(dest, "trees", "0001.tar"))

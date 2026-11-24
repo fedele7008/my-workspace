@@ -19,8 +19,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
+
+	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 
 	"my-workspace/internal/bundle"
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/protocol"
 )
@@ -380,4 +386,277 @@ type zeroReader struct{}
 func (zeroReader) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+// humanSize is n bytes in decimal units with one decimal (999 B, 1.2 kB, 3.4 GB),
+// the spelling of the progress line and the checklist (D-20).
+func humanSize(n int64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"kB", "MB", "GB", "TB"}
+	v, i := float64(n), -1
+	for v >= 1000 && i < len(units)-1 {
+		v /= 1000
+		i++
+	}
+	// 999.96 kB would print as 1000.0 kB: step up once more.
+	if fmt.Sprintf("%.1f", v) == "1000.0" && i < len(units)-1 {
+		v /= 1000
+		i++
+	}
+	return fmt.Sprintf("%.1f %s", v, units[i])
+}
+
+// measureTree is the sum of the sizes of the regular files below root, symlinks
+// not followed: the number packTree reports as content bytes. What cannot be read
+// is skipped, the measure only informs the user; the real pack stops on it.
+func measureTree(ctx context.Context, root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if fi, ierr := d.Info(); ierr == nil {
+				total += fi.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
+// measureTrees walks every declared folder, a few at a time, and returns the
+// size of each in the order of decls. A cancelled ctx returns its error.
+func measureTrees(ctx context.Context, decls []declared) ([]int64, error) {
+	sizes := make([]int64, len(decls))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i := range decls {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			sizes[i] = measureTree(ctx, decls[i].Decl.Path)
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return sizes, nil
+}
+
+// checklistTitle heads the trees checklist.
+const checklistTitle = "pack these repos (untick to leave out)"
+
+// checklistTheme is the scan form's theme (huh's Charm theme) with the ticked and
+// unticked prefixes drawn from the ui.picker.marker setting: `[<marker>] ` for a
+// ticked row and brackets around as many blanks for an unticked one, so rows stay
+// aligned for a marker of width 2.
+func checklistTheme(marker string) huh.Theme {
+	return huh.ThemeFunc(func(isDark bool) *huh.Styles {
+		t := huh.ThemeCharm(isDark)
+		on := "[" + marker + "] "
+		off := "[" + strings.Repeat(" ", lipgloss.Width(marker)) + "] "
+		t.Focused.SelectedPrefix = t.Focused.SelectedPrefix.SetString(on)
+		t.Focused.UnselectedPrefix = t.Focused.UnselectedPrefix.SetString(off)
+		t.Blurred.SelectedPrefix = t.Blurred.SelectedPrefix.SetString(on)
+		t.Blurred.UnselectedPrefix = t.Blurred.UnselectedPrefix.SetString(off)
+		return t
+	})
+}
+
+// checklistTitleLines is the number of lines huh v2.0.3 draws for the title in a
+// MultiSelect width columns wide (the same arithmetic as the scan form in
+// internal/repoaddon: it wraps at the width minus the horizontal frame of the
+// focused style).
+func checklistTitleLines(theme huh.Theme, width int) int {
+	limit := width - theme.Theme(false).Focused.Base.GetHorizontalFrameSize()
+	if width <= 0 || limit < 1 {
+		return lipgloss.Height(checklistTitle)
+	}
+	return lipgloss.Height(lipgloss.Wrap(checklistTitle, limit, ",.-; "))
+}
+
+// totalLine is the live line under the checklist title: the size of the ticked
+// rows against the size of all of them.
+func totalLine(ticked, all int64) string {
+	return fmt.Sprintf("total: %s of %s", humanSize(ticked), humanSize(all))
+}
+
+// chooseTrees asks on tty which of decls to pack: a checklist with every repo
+// ticked, one row each (`<id>  <~path>  <size>`) and a live total of the ticked
+// rows (D-18). It returns the ticked ones in the order of decls. Esc or Ctrl-C is
+// formrun.ErrFormCancelled. marker draws the ticked rows (ui.picker.marker, D-22);
+// sizes[i] is the size of decls[i].
+//
+// The field gets an explicit height (options, title lines, the total line), like
+// the scan form, because huh v2.0.3 draws one row too few without it.
+func chooseTrees(tty *os.File, decls []declared, sizes []int64, marker string) ([]declared, error) {
+	home := os.Getenv("HOME")
+	var all int64
+	size := map[string]int64{}
+	opts := make([]huh.Option[string], len(decls))
+	chosen := make([]string, len(decls))
+	for i, d := range decls {
+		var n int64
+		if i < len(sizes) {
+			n = sizes[i]
+		}
+		all += n
+		size[d.Decl.ID] = n
+		chosen[i] = d.Decl.ID
+		label := matcher.Sanitize(fmt.Sprintf("%s  %s  %s", d.Decl.ID, collapseHome(d.Decl.Path, home), humanSize(n)))
+		opts[i] = huh.NewOption(label, d.Decl.ID).Selected(true)
+	}
+	theme := checklistTheme(marker)
+	field := huh.NewMultiSelect[string]().
+		Title(checklistTitle).
+		Description(totalLine(all, all)).
+		DescriptionFunc(func() string {
+			var ticked int64
+			for _, id := range chosen {
+				ticked += size[id]
+			}
+			return totalLine(ticked, all)
+		}, &chosen).
+		Options(opts...).
+		Value(&chosen)
+	fit := func(width int) { field.Height(len(opts) + checklistTitleLines(theme, width) + 1) }
+	fit(0)
+	form := huh.NewForm(huh.NewGroup(field)).WithTheme(theme)
+	if err := formrun.RunForm(tty, form, fit); err != nil {
+		return nil, err
+	}
+	want := make(map[string]bool, len(chosen))
+	for _, id := range chosen {
+		want[id] = true
+	}
+	var out []declared
+	for _, d := range decls {
+		if want[d.Decl.ID] {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// chooseTreesFn is chooseTrees behind a seam, so a test can answer the checklist
+// without a terminal.
+var chooseTreesFn = chooseTrees
+
+// progressLine tells the user how far one tree's packing is. On a terminal it is a
+// single line rewritten in place (`\r` and clear-to-end, at most every 100 ms)
+// and ended with a newline; otherwise it is one plain line when packing starts.
+type progressLine struct {
+	w   io.Writer
+	tty bool
+
+	now    func() time.Time // the clock; nil means time.Now
+	id     string
+	total  int64
+	last   time.Time
+	active bool
+}
+
+// progressEvery is the shortest time between two rewrites of the line.
+const progressEvery = 100 * time.Millisecond
+
+func (p *progressLine) clock() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
+}
+
+// begin starts the line for tree id of total content bytes.
+func (p *progressLine) begin(id string, total int64) {
+	p.id, p.total, p.active = matcher.Sanitize(id), total, true
+	if !p.tty {
+		fmt.Fprintf(p.w, "export: packing %s (%s)\n", p.id, humanSize(total))
+		return
+	}
+	p.draw(0)
+	p.last = p.clock()
+}
+
+// update shows done bytes packed, when the last rewrite is old enough.
+func (p *progressLine) update(done int64) {
+	if !p.tty || !p.active {
+		return
+	}
+	if now := p.clock(); now.Sub(p.last) >= progressEvery {
+		p.last = now
+		p.draw(done)
+	}
+}
+
+// end closes the line: the final figure and a newline on a terminal.
+func (p *progressLine) end(done int64) {
+	if p.tty && p.active {
+		p.draw(done)
+		fmt.Fprint(p.w, "\n")
+	}
+	p.active = false
+}
+
+func (p *progressLine) draw(done int64) {
+	fmt.Fprintf(p.w, "\rpacking %s  %s / %s\x1b[K", p.id, humanSize(done), humanSize(p.total))
+}
+
+// Free space (T-03.2-48). All selected trees are spooled before the bundle is
+// written (the manifest lists every size and hash first), so the spools together
+// are the floor: the sum of the selected trees, not the largest one. While the
+// last entry is written, its spool still exists next to the bundle bytes already
+// written for it, so the comfortable figure adds the largest tree.
+const spaceMargin = 64 << 20
+
+type spaceVerdict int
+
+const (
+	spaceOK    spaceVerdict = iota // enough for the worst case
+	spaceTight                     // above the floor, below the worst case: warn
+	spaceShort                     // below the floor: refuse before packing
+)
+
+// checkSpace judges free bytes against the sizes of the selected trees: short
+// below sum+64 MiB, tight below sum+largest+64 MiB, else ok. need is the figure
+// the verdict compared against (the floor for short, the worst case for tight).
+func checkSpace(free uint64, sizes []int64) (v spaceVerdict, need uint64) {
+	var sum, largest uint64
+	for _, s := range sizes {
+		if s <= 0 {
+			continue
+		}
+		sum += uint64(s)
+		largest = max(largest, uint64(s))
+	}
+	floor := sum + spaceMargin
+	worst := sum + largest + spaceMargin
+	switch {
+	case free < floor:
+		return spaceShort, floor
+	case free < worst:
+		return spaceTight, worst
+	}
+	return spaceOK, worst
+}
+
+// freeBytes is the space free for this user in dir; ok is false when it cannot be
+// told (then no check is made). A variable so tests set it.
+var freeBytes = freeBytesOf
+
+// exportInterrupted is the error of an export that a signal or a cancelled context
+// stopped: nothing is written.
+func exportInterrupted() error {
+	return fail(130, "export: interrupted; nothing written")
 }

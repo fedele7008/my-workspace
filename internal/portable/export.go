@@ -11,18 +11,23 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/term"
 
 	"my-workspace/internal/addon"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/config"
 	"my-workspace/internal/dialect"
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
@@ -77,6 +82,9 @@ type ExportOptions struct {
 	// Ctx stops a long tree packing (the spool files are then removed); nil means
 	// context.Background.
 	Ctx context.Context
+	// TTY is the terminal the trees checklist is drawn on; nil means there is no
+	// terminal, and every tree (or the ones named) is packed without asking.
+	TTY *os.File
 }
 
 // Export writes the bundle and returns its path. The steps, in order:
@@ -262,9 +270,21 @@ func Export(o ExportOptions) (string, error) {
 		if chosen, err = selectTrees(offered, *o.Trees); err != nil {
 			return "", err
 		}
-		if len(chosen) == 0 {
-			fmt.Fprintln(stderr, "export: no working trees to pack")
+	}
+
+	// From here until the bundle is in place, a signal stops the export and every
+	// spool and the temporary bundle are removed on the way out (D-20, T-03.2-45).
+	var sizes []int64
+	if len(chosen) > 0 {
+		var stop context.CancelFunc
+		ctx, stop = notifyInterrupt(ctx)
+		defer stop()
+		if chosen, sizes, err = sizeAndChoose(ctx, o, chosen, dirs.Config, stderr); err != nil {
+			return "", err
 		}
+	}
+	if o.Trees != nil && len(chosen) == 0 {
+		fmt.Fprintln(stderr, "export: no working trees to pack")
 	}
 
 	host, _ := os.Hostname()
@@ -294,14 +314,23 @@ func Export(o ExportOptions) (string, error) {
 	}
 	var treeSrc []bundle.TreeSource
 	if len(chosen) > 0 {
+		if err := checkFreeSpace(filepath.Dir(out), sizes, len(chosen), stderr); err != nil {
+			return "", err
+		}
 		var cleanup func()
-		treeSrc, cleanup, err = packTrees(ctx, chosen, filepath.Dir(out), stderr)
+		treeSrc, cleanup, err = packTrees(ctx, chosen, sizes, filepath.Dir(out), stderr)
 		defer cleanup()
 		if err != nil {
+			if ctx.Err() != nil {
+				return "", exportInterrupted()
+			}
 			return "", fail(exitFailure, "export: %s", matcher.Sanitize(err.Error()))
 		}
 	}
 	if err := writeBundle(out, o.Force, o.Password, m, entries, treeSrc); err != nil {
+		if len(treeSrc) > 0 && ctx.Err() != nil {
+			return "", exportInterrupted()
+		}
 		var xe *ExitError
 		if errors.As(err, &xe) {
 			return "", err
@@ -498,26 +527,125 @@ func looksLikeTreeID(file string, offered []declared) bool {
 	return false
 }
 
+// notifyInterrupt returns ctx cancelled by SIGINT, SIGTERM or SIGHUP. A signal the
+// process was started with ignored (nohup, a non-interactive background job)
+// stays ignored: Notify would otherwise replace that disposition with a handler.
+func notifyInterrupt(parent context.Context) (context.Context, context.CancelFunc) {
+	var sigs []os.Signal
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+	if len(sigs) == 0 { // Notify with no signals would catch every one
+		return context.WithCancel(parent)
+	}
+	return signal.NotifyContext(parent, sigs...)
+}
+
+// sizeAndChoose measures the chosen trees and, for a bare --with-trees on a
+// terminal, lets the user untick some (D-18). It returns the trees still chosen
+// with their sizes. Esc cancels with exit 1; a signal is exit 130.
+func sizeAndChoose(ctx context.Context, o ExportOptions, chosen []declared, configDir string, stderr io.Writer) ([]declared, []int64, error) {
+	noun := "repos"
+	if len(chosen) == 1 {
+		noun = "repo"
+	}
+	fmt.Fprintf(stderr, "export: measuring %d %s...\n", len(chosen), noun)
+	sizes, err := measureTrees(ctx, chosen)
+	if err != nil {
+		return nil, nil, exportInterrupted()
+	}
+	if o.Trees == nil || !o.Trees.All || o.TTY == nil {
+		return chosen, sizes, nil
+	}
+	ui, _ := config.LoadUI(configDir)
+	picked, err := chooseTreesFn(o.TTY, chosen, sizes, ui.WithDefaults().Picker.Marker)
+	var ie *formrun.InterruptedError
+	switch {
+	case err == nil:
+	case errors.Is(err, formrun.ErrFormCancelled):
+		return nil, nil, fail(exitFailure, "export: cancelled; nothing written")
+	case errors.As(err, &ie):
+		code := 130
+		if s, ok := ie.Signal.(syscall.Signal); ok {
+			code = 128 + int(s)
+		}
+		return nil, nil, fail(code, "export: interrupted (%s); nothing written", ie.Signal)
+	default:
+		return nil, nil, fail(exitFailure, "export: %s", matcher.Sanitize(err.Error()))
+	}
+	byID := make(map[string]int64, len(chosen))
+	for i, d := range chosen {
+		byID[d.Decl.ID] = sizes[i]
+	}
+	kept := make([]int64, len(picked))
+	for i, d := range picked {
+		kept[i] = byID[d.Decl.ID]
+	}
+	return picked, kept, nil
+}
+
+// checkFreeSpace refuses an export whose spools cannot fit in dir and warns when
+// they fit only just (T-03.2-48). All trees are spooled before the bundle is
+// written, so the check is against the sum of the selected trees, not the
+// largest one. Nothing is checked when the free space cannot be told.
+func checkFreeSpace(dir string, sizes []int64, n int, stderr io.Writer) error {
+	free, ok := freeBytes(dir)
+	if !ok {
+		return nil
+	}
+	var sum int64
+	for _, s := range sizes {
+		sum += s
+	}
+	switch v, need := checkSpace(free, sizes); v {
+	case spaceShort:
+		return fail(exitFailure, "export: not enough free space in %s: %s free, at least %s needed to pack %d repos (%s of trees plus %s of room); nothing written",
+			matcher.Sanitize(dir), humanSize(int64(free)), humanSize(int64(need)), n, humanSize(sum), humanSize(spaceMargin))
+	case spaceTight:
+		fmt.Fprintf(stderr, "export: warning: %s free in %s, the export may need up to %s; going on\n",
+			humanSize(int64(free)), matcher.Sanitize(dir), humanSize(int64(need)))
+	}
+	return nil
+}
+
+// isTerminal reports whether w is a terminal.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
 // packTrees packs the chosen trees, one after the other, each into a spool file in
-// dir, and returns the sources WriteStream reads. All trees are spooled before the
-// bundle is written because the manifest lists every size and hash first. A spool
-// is removed as soon as its source has been read; the returned cleanup removes the
-// rest and must run on every path (the spools hold plaintext). On an error the
-// spools made so far are already removed.
-func packTrees(ctx context.Context, chosen []declared, dir string, stderr io.Writer) ([]bundle.TreeSource, func(), error) {
+// dir, and returns the sources WriteStream reads. sizes[i] is the measured size of
+// chosen[i] (for the progress line). All trees are spooled before the bundle is
+// written because the manifest lists every size and hash first. A spool is removed
+// as soon as its source has been read; the returned cleanup removes the rest and
+// must run on every path (the spools hold plaintext). On an error the spools made
+// so far are already removed. A cancelled ctx stops the packing and, later, the
+// reading of the spools.
+func packTrees(ctx context.Context, chosen []declared, sizes []int64, dir string, stderr io.Writer) ([]bundle.TreeSource, func(), error) {
 	var spools []string
 	cleanup := func() {
 		for _, p := range spools {
 			_ = os.Remove(p)
 		}
 	}
+	pl := &progressLine{w: stderr, tty: isTerminal(stderr)}
 	var out []bundle.TreeSource
 	for i, d := range chosen {
-		spool, te, notes, err := packTree(ctx, d.Decl.Path, dir, nil)
+		var total int64
+		if i < len(sizes) {
+			total = sizes[i]
+		}
+		pl.begin(d.Decl.ID, total)
+		spool, te, notes, err := packTree(ctx, d.Decl.Path, dir, func(done, _ int64) { pl.update(done) })
 		if err != nil {
+			pl.end(0)
 			cleanup()
 			return nil, func() {}, fmt.Errorf("pack tree %s: %w", d.Decl.ID, err)
 		}
+		pl.end(te.Bytes)
 		spools = append(spools, spool)
 		te.ID = d.Decl.ID
 		te.Addon = d.Addon
@@ -534,10 +662,24 @@ func packTrees(ctx context.Context, chosen []declared, dir string, stderr io.Wri
 			if err != nil {
 				return nil, err
 			}
-			return &removeOnClose{File: f}, nil
+			return &ctxSpool{removeOnClose: &removeOnClose{File: f}, ctx: ctx}, nil
 		}})
 	}
 	return out, cleanup, nil
+}
+
+// ctxSpool is a spool being read into the bundle: the read stops when ctx is
+// cancelled, and closing removes the file.
+type ctxSpool struct {
+	*removeOnClose
+	ctx context.Context
+}
+
+func (c *ctxSpool) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.removeOnClose.Read(p)
 }
 
 // removeOnClose deletes the file it wraps when it is closed.
@@ -549,19 +691,4 @@ func (r *removeOnClose) Close() error {
 		err = rerr
 	}
 	return err
-}
-
-// humanSize is n bytes in KiB, MiB or GiB with one decimal, or plain bytes below
-// 1 KiB.
-func humanSize(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for v := n / unit; v >= unit && exp < 3; v /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGT"[exp])
 }
