@@ -583,9 +583,10 @@ func TestManifestCacheGen3Miss(t *testing.T) {
 	}
 }
 
-// TestParseManifestSettings: a settings declaration round-trips, and a key the
-// core could not safely write into config.yaml, an unknown type, a duplicate or
-// too many entries make the manifest invalid (T-Q276-01).
+// TestParseManifestSettings: a settings declaration round-trips. It is only a
+// hint, so a key the core could not safely write into config.yaml, an unknown
+// type, a duplicate or an entry past the cap is dropped and the manifest stays
+// valid, which keeps an add-on that declares something newer working (WR-06).
 func TestParseManifestSettings(t *testing.T) {
 	head := `{"protocol":1,"name":"example","version":"1","commands":[{"id":"go","default_name":"bm"}]`
 	m, err := ParseManifest([]byte(head+`,"settings":[{"key":"work_root","type":"string"},{"key":"quiet_jump","type":"bool"},{"key":"columns","type":"list"}]}`), "example")
@@ -605,24 +606,35 @@ func TestParseManifestSettings(t *testing.T) {
 	for i := 0; i < protocol.MaxSettings+1; i++ {
 		many = append(many, `{"key":"k`+strings.Repeat("a", i/26)+string(rune('a'+i%26))+`","type":"string"}`)
 	}
-	for _, tc := range []struct{ name, settings, want string }{
-		{"upper", `[{"key":"Bad","type":"string"}]`, `settings[0].key "Bad" is invalid`},
-		{"dot", `[{"key":"a.b","type":"string"}]`, "settings[0].key"},
-		{"colon", `[{"key":"a: b","type":"string"}]`, "settings[0].key"},
-		{"newline", `[{"key":"a\nb","type":"string"}]`, "settings[0].key"},
-		{"empty key", `[{"key":"","type":"string"}]`, "settings[0].key"},
-		{"digit first", `[{"key":"1a","type":"string"}]`, "settings[0].key"},
-		{"hyphen", `[{"key":"a-b","type":"string"}]`, "settings[0].key"},
-		{"too long", `[{"key":"` + strings.Repeat("a", 65) + `","type":"string"}]`, "settings[0].key"},
-		{"unknown type", `[{"key":"a","type":"int"}]`, `settings[0].type "int" is invalid`},
-		{"missing type", `[{"key":"a"}]`, "settings[0].type"},
-		{"duplicate", `[{"key":"a","type":"string"},{"key":"b","type":"bool"},{"key":"a","type":"bool"}]`, "settings[2].key"},
-		{"too many", "[" + strings.Join(many, ",") + "]", "settings[64]"},
+	good := `{"key":"ok","type":"string"}`
+	for _, tc := range []struct{ name, settings string }{
+		{"upper", `{"key":"Bad","type":"string"}`},
+		{"dot", `{"key":"a.b","type":"string"}`},
+		{"colon", `{"key":"a: b","type":"string"}`},
+		{"newline", `{"key":"a\nb","type":"string"}`},
+		{"empty key", `{"key":"","type":"string"}`},
+		{"digit first", `{"key":"1a","type":"string"}`},
+		{"hyphen", `{"key":"a-b","type":"string"}`},
+		{"too long", `{"key":"` + strings.Repeat("a", 65) + `","type":"string"}`},
+		{"unknown type", `{"key":"a","type":"int"}`},
+		{"missing type", `{"key":"a"}`},
+		{"duplicate", `{"key":"ok","type":"bool"}`},
 	} {
-		_, err := ParseManifest([]byte(head+`,"settings":`+tc.settings+`}`), "example")
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want it to contain %q", tc.name, err, tc.want)
+		m, err := ParseManifest([]byte(head+`,"settings":[`+good+`,`+tc.settings+`]}`), "example")
+		if err != nil {
+			t.Errorf("%s: err = %v, want the manifest kept", tc.name, err)
+			continue
 		}
+		if len(m.Settings) != 1 || m.Settings[0] != (protocol.Setting{Key: "ok", Type: "string"}) {
+			t.Errorf("%s: Settings = %+v, want only the usable entry", tc.name, m.Settings)
+		}
+	}
+	// A declaration of nothing usable leaves none, and past the cap is cut.
+	if m, err := ParseManifest([]byte(head+`,"settings":[{"key":"Bad","type":"string"}]}`), "example"); err != nil || len(m.Settings) != 0 {
+		t.Errorf("only bad entries: %+v, %v", m.Settings, err)
+	}
+	if m, err := ParseManifest([]byte(head+`,"settings":[`+strings.Join(many, ",")+`]}`), "example"); err != nil || len(m.Settings) != protocol.MaxSettings {
+		t.Errorf("too many: %d kept, %v, want %d", len(m.Settings), err, protocol.MaxSettings)
 	}
 	// Exactly MaxSettings is fine.
 	if _, err := ParseManifest([]byte(head+`,"settings":[`+strings.Join(many[:protocol.MaxSettings], ",")+`]}`), "example"); err != nil {

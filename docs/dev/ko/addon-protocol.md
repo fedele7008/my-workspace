@@ -45,7 +45,7 @@
 - 명령은 비어 있으면 안 되고, id와 기본 이름이 올바르고 겹치지 않아야 해요.
 - `provides` 항목은 모두 애드온 자기 이름으로 시작해야 해요.
 - `files` 항목은 올바르고 겹치지 않는 id와 안전한 경로를 가져야 하고, 최대 16개예요([편집할 수 있는 파일과 검증](#editable-files-and-validation) 참고). `features`는 받은 그대로 보관해요.
-- `settings` 항목은 올바르고 겹치지 않는 `key`와 아는 `type`을 가져야 하고, 최대 64개예요(`checkSettings`, `protocol.MaxSettings`). 규칙이 하나라도 깨지면 `files`처럼 매니페스트 전체를 거부해요.
+- `settings` 항목은 규칙이 아니라 힌트예요. 올바르고 겹치지 않는 `key`가 없거나, 모르는 `type`이거나, 64번째를 넘는 항목(`usableSettings`, `protocol.MaxSettings`)은 빠지고 매니페스트는 그대로 유효해요. 그래서 더 새로운 것을 선언하는 애드온도 계속 동작해요. 규칙이 깨지면 매니페스트 전체를 거부하는 `files`와 달라요. `config.yaml`을 지키는 엄격한 검사는 키를 쓰는 곳에 있어요.
 - 모르는 필드는 무시해요.
 
 선택 필드 `lifecycle`은 애드온이 답하는 [생명주기 동사(lifecycle verbs)](../../site/ko/glossary.html#lifecycle-verbs)를 나열해요. `export`, `import`, `doctor`가 있어요. 이 필드는 `HasLifecycle` 한 곳에서만 읽어요. 목록이 없거나 코어가 모르는 값이면 어떤 동사와도 맞지 않아서, 코어는 그 동사를 보내지 않아요.

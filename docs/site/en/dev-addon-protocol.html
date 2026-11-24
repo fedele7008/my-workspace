@@ -131,7 +131,7 @@
 <li>Commands must be non-empty, with valid, unique ids and default names.</li>
 <li>Each <code>provides</code> entry must start with the add-on's own name.</li>
 <li>Each <code>files</code> entry needs a valid, unique id and a safe path, with at most 16 entries (see <a href="#editable-files-and-validation">Editable files and validation</a>). <code>features</code> is kept as given.</li>
-<li>Each <code>settings</code> entry needs a valid, unique <code>key</code> and a known <code>type</code>, with at most 64 entries (<code>checkSettings</code>, <code>protocol.MaxSettings</code>). A broken rule rejects the whole manifest, as for <code>files</code>.</li>
+<li>Each <code>settings</code> entry is a hint, not a rule: one without a valid, unique <code>key</code>, with an unknown <code>type</code>, or past the 64th (<code>usableSettings</code>, <code>protocol.MaxSettings</code>) is dropped and the manifest stays valid, so an add-on that declares something newer keeps working. This differs from <code>files</code>, where a broken rule rejects the whole manifest. The strict check that protects <code>config.yaml</code> is where the keys are written.</li>
 <li>Unknown fields are ignored.</li>
 </ul>
 <p>The optional <code>lifecycle</code> field lists the <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> the add-on answers: <code>export</code>, <code>import</code> and <code>doctor</code>. <code>HasLifecycle</code> is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.</p>

@@ -243,7 +243,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>settings</code></td>
-<td>선택. 애드온 자신의 설정 키 목록으로, 항목마다 <code>key</code>와 <code>string</code>, <code>bool</code>, <code>list</code> 중 하나인 <code>type</code>이 있고 모두 합쳐 최대 64개예요. 코어가 <code>config.yaml</code>에 애드온 항목을 쓸 때 선언된 키를 모두 <code>settings</code> 아래에 <code>""</code>, <code>false</code>, <code>[]</code> 같은 빈 값으로 함께 쓰고, 이미 있는 값은 절대 바꾸지 않아요. 예전 코어는 이 필드를 무시해요. <a href="dev-addon-protocol.html#manifest-handshake-and-cache">애드온 프로토콜과 SDK</a>를 보세요</td>
+<td>선택. 애드온 자신의 설정 키 목록으로, 항목마다 <code>key</code>와 <code>string</code>, <code>bool</code>, <code>list</code> 중 하나인 <code>type</code>이 있고 모두 합쳐 최대 64개예요. 코어가 <code>config.yaml</code>에 애드온 항목을 쓸 때 선언된 키를 모두 <code>settings</code> 아래에 <code>""</code>, <code>false</code>, <code>[]</code> 같은 빈 값으로 함께 쓰고, 이미 있는 값은 절대 바꾸지 않아요. 이 목록은 힌트라서, 올바르지 않은 키나 모르는 타입을 가진 항목은 건너뛰고 매니페스트의 나머지는 그대로 동작해요. 예전 코어는 이 필드를 무시해요. <a href="dev-addon-protocol.html#manifest-handshake-and-cache">애드온 프로토콜과 SDK</a>를 보세요</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>

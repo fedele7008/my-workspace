@@ -135,8 +135,9 @@ type Manifest struct {
 	// optional. The core uses it for one thing: when it writes addons.<name> to
 	// config.yaml it also writes every declared key, with an empty value for its
 	// type, so the user sees each setting that exists. It never reads a value
-	// out of config.yaml through it and never validates settings against it. An
-	// older core ignores the field.
+	// out of config.yaml through it and never validates settings against it. It is
+	// a hint: an entry with an invalid key or an unknown type is skipped, never
+	// an error. An older core ignores the field.
 	Settings []Setting `json:"settings,omitempty"`
 }
 

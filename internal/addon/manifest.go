@@ -65,9 +65,10 @@ func supportedList() string {
 // the manifest's own name and which is listed once. A files entry needs an id of
 // the command id form, unique, and a path relative to the config dir: clean, not
 // absolute, no ".." and not the core's own config.yaml, at most
-// protocol.MaxConfigFiles entries (T-03.2-03). A settings entry needs a key
-// matching ^[a-z][a-z0-9_]{0,63}$, unique, and a type of string, bool or list, at
-// most protocol.MaxSettings entries (the core writes these keys into config.yaml).
+// protocol.MaxConfigFiles entries (T-03.2-03). A settings entry is a hint, so one
+// without a key matching ^[a-z][a-z0-9_]{0,63}$, with a type other than string,
+// bool or list, listed twice or beyond protocol.MaxSettings is dropped and the
+// manifest stays valid (usableSettings, WR-06).
 // features is kept as given: values
 // the core does not know are ignored by whoever reads it. Fields the core does
 // not know are ignored: that is the forward-compatibility rule (ADDON-03).
@@ -138,36 +139,34 @@ func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 	if err := checkFiles(m.Files); err != nil {
 		return protocol.Manifest{}, err
 	}
-	if err := checkSettings(m.Settings); err != nil {
-		return protocol.Manifest{}, err
-	}
+	m.Settings = usableSettings(m.Settings)
 	return m, nil
 }
 
-// checkSettings validates the manifest's settings declaration. The keys are
-// written into config.yaml by `addons enable`, so a malformed one is refused here,
-// once, at parse (T-Q276-01).
-func checkSettings(settings []protocol.Setting) error {
-	keys := map[string]int{}
-	for i, s := range settings {
-		if i >= protocol.MaxSettings {
-			return fmt.Errorf("settings[%d]: more than %d settings declared", i, protocol.MaxSettings)
+// usableSettings is the part of the manifest's settings declaration the core can
+// act on. The declaration is only a hint: the keys are written into config.yaml by
+// `addons enable`, and nothing is ever validated against it. An entry the core
+// cannot safely write (a key that does not match the rule, a type it does not
+// know, a key listed before, one past protocol.MaxSettings) is therefore left out
+// and the manifest stays valid: a newer add-on that declares a type or a key this
+// core predates must keep working (ADDON-03). The strict check that protects
+// config.yaml is where the keys are written (yamlio.EnsureKey), not here.
+func usableSettings(settings []protocol.Setting) []protocol.Setting {
+	var out []protocol.Setting
+	keys := map[string]bool{}
+	for _, s := range settings {
+		if len(out) >= protocol.MaxSettings || !settingKeyRule.MatchString(s.Key) || keys[s.Key] {
+			continue
 		}
-		if !settingKeyRule.MatchString(s.Key) {
-			return fmt.Errorf("settings[%d].key %q is invalid (must match %s)", i, s.Key, settingKeyRule)
-		}
-		if j, dup := keys[s.Key]; dup {
-			return fmt.Errorf("settings[%d].key %q is a duplicate of settings[%d].key", i, s.Key, j)
-		}
-		keys[s.Key] = i
 		switch s.Type {
 		case protocol.SettingString, protocol.SettingBool, protocol.SettingList:
 		default:
-			return fmt.Errorf("settings[%d].type %q is invalid (must be %s, %s or %s)", i, s.Type,
-				protocol.SettingString, protocol.SettingBool, protocol.SettingList)
+			continue
 		}
+		keys[s.Key] = true
+		out = append(out, s)
 	}
-	return nil
+	return out
 }
 
 // checkFiles validates the manifest's files declaration. The path is later

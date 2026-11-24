@@ -243,7 +243,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>settings</code></td>
-<td>Optional. The keys of your add-on's own settings, each with a <code>key</code> and a <code>type</code> of <code>string</code>, <code>bool</code> or <code>list</code>, at most 64 in all. When the core writes your add-on's entry in <code>config.yaml</code>, it also writes every key under <code>settings</code> with an empty value, <code>""</code>, <code>false</code> or <code>[]</code>, and never changes a value that is already there. An older core ignores the field. See <a href="dev-addon-protocol.html#manifest-handshake-and-cache">Add-on protocol and SDK</a>.</td>
+<td>Optional. The keys of your add-on's own settings, each with a <code>key</code> and a <code>type</code> of <code>string</code>, <code>bool</code> or <code>list</code>, at most 64 in all. When the core writes your add-on's entry in <code>config.yaml</code>, it also writes every key under <code>settings</code> with an empty value, <code>""</code>, <code>false</code> or <code>[]</code>, and never changes a value that is already there. The list is a hint: an entry with an invalid key or an unknown type is skipped, and the rest of your manifest still works. An older core ignores the field. See <a href="dev-addon-protocol.html#manifest-handshake-and-cache">Add-on protocol and SDK</a>.</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>

@@ -43,7 +43,7 @@ The [manifest](../site/en/glossary.html#manifest) is the JSON an add-on prints t
 - Commands must be non-empty, with valid, unique ids and default names.
 - Each `provides` entry must start with the add-on's own name.
 - Each `files` entry needs a valid, unique id and a safe path, with at most 16 entries (see [Editable files and validation](#editable-files-and-validation)). `features` is kept as given.
-- Each `settings` entry needs a valid, unique `key` and a known `type`, with at most 64 entries (`checkSettings`, `protocol.MaxSettings`). A broken rule rejects the whole manifest, as for `files`.
+- Each `settings` entry is a hint, not a rule: one without a valid, unique `key`, with an unknown `type`, or past the 64th (`usableSettings`, `protocol.MaxSettings`) is dropped and the manifest stays valid, so an add-on that declares something newer keeps working. This differs from `files`, where a broken rule rejects the whole manifest. The strict check that protects `config.yaml` is where the keys are written.
 - Unknown fields are ignored.
 
 The optional `lifecycle` field lists the [lifecycle verbs](../site/en/glossary.html#lifecycle-verbs) the add-on answers: `export`, `import` and `doctor`. `HasLifecycle` is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.
