@@ -23,7 +23,9 @@ import (
 //
 // A repo.yaml that cannot be read or does not parse is one error and nothing
 // more is checked. Otherwise: each load warning, then per profile a missing
-// directory and a remote that carries a password (shown redacted), then an
+// directory (with the fix for a renamed folder, see missingFix) and a remote that
+// carries a password (shown redacted); then one check per folder that two or more
+// missing profiles live in, which is gone itself (the fix is relocate); then an
 // unreadable recent.json. When no profile has a problem the answer says so.
 func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	if ctx.AddonConfig == "" {
@@ -75,12 +77,16 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	}
 
 	problems := 0
+	var lostRoots []string // topmost missing folder of each profile whose parent is gone
 	for i, p := range profiles {
 		name := p.Name()
 		if Missing(p, home) {
 			problems++
 			add("warn", fmt.Sprintf("%s: %s is missing", name, CollapseHome(p.Path(home), home)),
 				missingFix(p, cmd, renamedGuess(p, home, registered)))
+			if root := missingRoot(p, home); root != "" {
+				lostRoots = append(lostRoots, root)
+			}
 		}
 		if HasPassword(p.Remote) {
 			problems++
@@ -104,6 +110,25 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 			add(c.Status, c.Message, c.Fix)
 		}
 	}
+	// Several profiles under one folder that is gone are most likely one rename of
+	// that folder: one check names the bulk fix (relocate).
+	counts := map[string]int{}
+	var roots []string
+	for _, r := range lostRoots {
+		if counts[r] == 0 {
+			roots = append(roots, r)
+		}
+		counts[r]++
+	}
+	for _, r := range roots {
+		if counts[r] < 2 {
+			continue
+		}
+		problems++
+		shown := CollapseHome(r, home)
+		add("warn", fmt.Sprintf("%d profiles live in %s, which is missing", counts[r], shown),
+			fmt.Sprintf("if you renamed or moved it: %s relocate %s <new-folder>", cmd, shown))
+	}
 	if len(unfinished) > 0 {
 		problems++
 		msg, fix := unfinishedCheck(unfinished)
@@ -125,6 +150,30 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		add("warn", "recent.json: "+err.Error(), fmt.Sprintf("remove %s; it only holds the jump order", recentPath(ctx.StateDir)))
 	}
 	return out, nil
+}
+
+// missingRoot returns the topmost folder above a missing profile that does not
+// exist either, or "" when the profile's parent exists. The walk goes up while
+// the next folder is also missing and never reaches home or "/": a missing
+// ~/work is the root, ~ itself never is. It only stats.
+func missingRoot(p Profile, home string) string {
+	cur := filepath.Clean(ExpandHome(p.Parent, home))
+	if !filepath.IsAbs(cur) {
+		return ""
+	}
+	if _, err := os.Stat(cur); err == nil {
+		return ""
+	}
+	for {
+		up := filepath.Dir(cur)
+		if up == cur || up == "/" || up == filepath.Clean(home) {
+			return cur
+		}
+		if _, err := os.Stat(up); err == nil {
+			return cur
+		}
+		cur = up
+	}
 }
 
 // gatherAll gathers the git facts of every profile that has a checkout with a

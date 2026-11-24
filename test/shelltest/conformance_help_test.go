@@ -41,7 +41,7 @@ var confAddons = []confAddon{
 	{
 		Name: "repo",
 		Commands: map[string][]string{
-			"repo": {"", "add", "clone", "edit", "ls", "mv", "rm", "scan"},
+			"repo": {"", "add", "clone", "edit", "ls", "mv", "relocate", "rm", "scan"},
 			"jump": {""},
 		},
 		ConfigBody: "schema: 1\nprofiles:\n  - alias: notes\n    parent: ~/work\n    dir: notes\n",

@@ -427,7 +427,7 @@
 <li>사용자 파일은 가드를 거쳐 읽어요. 일반 파일이고, 사용자 소유이고, 크기 상한 안이어야 해요. 쓰기는 원자적으로 하거나 잠금을 걸어요.</li>
 <li>import와 <code>doctor --fix</code>는 사용자가 이미 가진 것을 묻지 않고 덮어쓰지 않아요. 바꾸기 전에 파일을 백업 폴더에 복사하고, 합칠 때는 기존 값이 이기고, 두 번째 실행은 아무것도 바꾸지 않아요.</li>
 <li>작업 트리는 조용히 덮어쓰지 않아요. 이미 있는 폴더는 사용자가 터미널에서 그 폴더 하나에 <code>o</code>를 입력하지 않는 한 건너뛰고, 덮어쓸 때도 새 트리를 풀고 검증한 뒤에야 옛 폴더를 백업으로 옮겨요. 풀기는 <code>os.Root</code>를 거쳐 숨겨진 폴더에 하고, 심볼릭 링크를 통해서는 절대 쓰지 않아요.</li>
-<li>설정 쓰기는 검증해요. <code>addons enable</code>과 그 형제 명령은 사용자의 파일을 제자리에서 패치하고, 옛 바이트와 새 바이트를 일반 로더로 읽어서, 결과가 옛 설정에 의도한 편집만 더한 것일 때만 써요. <code>config edit</code>은 먼저 파일을 백업하고 복원을 제안해요. 도구가 쓰는 항목은 가득 채워서 써요. <code>Store.Add</code>, <code>Store.Merge</code>, <code>Store.Update</code>는 <code>profileKeys</code>의 여덟 키를 모두 쓰고, <code>addons enable</code>과 그 형제 명령은 <code>enabled</code>, <code>commands</code>, 그리고 매니페스트가 <code>settings</code>에 선언한 모든 키를 써요. 이 편집은 끼워 넣기만 해서, 이미 파일에 있는 값은 바뀌지 않고, 빈 값은 없는 키처럼 읽혀요.</li>
+<li>설정 쓰기는 검증해요. <code>addons enable</code>과 그 형제 명령은 사용자의 파일을 제자리에서 패치하고, 옛 바이트와 새 바이트를 일반 로더로 읽어서, 결과가 옛 설정에 의도한 편집만 더한 것일 때만 써요. <code>config edit</code>은 먼저 파일을 백업하고 복원을 제안해요. 도구가 쓰는 항목은 가득 채워서 써요. <code>Store.Add</code>, <code>Store.Merge</code>, <code>Store.Update</code>, <code>Store.UpdateEach</code>는 <code>profileKeys</code>의 여덟 키를 모두 쓰고, <code>addons enable</code>과 그 형제 명령은 <code>enabled</code>, <code>commands</code>, 그리고 매니페스트가 <code>settings</code>에 선언한 모든 키를 써요. 이 편집은 끼워 넣기만 해서, 이미 파일에 있는 값은 바뀌지 않고, 빈 값은 없는 키처럼 읽혀요.</li>
 <li>비밀 값은 출력하지 않아요. 보고서에는 비밀의 종류와 위치만 나오고, 번들 비밀번호는 <code>MW_BUNDLE_PASSWORD</code>나 터미널로만 받고 인자로는 받지 않아요.</li>
 </ul>
 <h2 id="related-pages"><a class="anchor" href="#related-pages">관련 문서</a></h2>

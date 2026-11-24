@@ -285,12 +285,12 @@
 </tbody>
 </table>
 </div>
-<p>A profile is one saved entry for a repository checkout. The package has one file per subcommand: <code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code>, <code>mv.go</code> and <code>rm.go</code>. Then:</p>
+<p>A profile is one saved entry for a repository checkout. The package has one file per subcommand: <code>add.go</code>, <code>clone.go</code>, <code>scan.go</code>, <code>ls.go</code>, <code>edit.go</code>, <code>mv.go</code>, <code>relocate.go</code> and <code>rm.go</code>. Then:</p>
 <ul>
 <li><code>resolve.go</code> holds the matching rules a jump tries in order.</li>
 <li><code>jump.go</code> holds the jump and the picker flow, and <code>resolvepath.go</code> the <code>repo.resolve</code> answer. A sub-folder that does not exist no longer fails the jump: it stops at the deepest folder that does exist and warns. A jump also prints one <code>→ alias (folder)</code> line unless <code>quiet_jump</code> is set.</li>
 <li><code>clone.go</code> also covers the optional ref (<code>chooseRef</code> opens the core's picker over the remote's branches and tags), the fallback folder when the usual one is taken (<code>cloneTargets</code>) and the alias it asks for when a remote and ref are cloned a second time (<code>duplicateAlias</code>).</li>
-<li><code>store.go</code> holds the locked, comment-preserving store, <code>settings.go</code> the settings (including <code>single_branch</code> and <code>quiet_jump</code>) and <code>recent.go</code> the recent-use state.</li>
+<li><code>store.go</code> holds the locked, comment-preserving store (<code>Store.UpdateEach</code> changes many profiles in one locked write), <code>settings.go</code> the settings (including <code>single_branch</code> and <code>quiet_jump</code>) and <code>recent.go</code> the recent-use state.</li>
 <li><code>infer.go</code> guesses project and version and hides secrets in URLs, and <code>gitx.go</code> makes the git calls.</li>
 <li><code>export.go</code>, <code>import.go</code> and <code>doctor.go</code> answer the three lifecycle verbs. Export writes <code>repo.yaml</code> and the recent history with portable paths and lists the secrets in it. Import merges profiles with <code>Store.Merge</code>, asks which missing repositories to clone again and clones them with the code of <code>repo clone</code>. Doctor only reads and reports missing checkouts.</li>
 <li><code>drift.go</code> is doctor's check for git drift. Three read-only git calls gather the facts of a checkout (<code>gatherFacts</code>), and <code>driftChecks</code> decides from them without running git. With <code>doctor --online</code> it also asks the remote with <code>git ls-remote</code>.</li>

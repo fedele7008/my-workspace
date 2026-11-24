@@ -92,12 +92,12 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 | --- | --- | --- |
 | `internal/repoaddon` | 저장소 [프로필(profile)](../../site/ko/glossary.html#profile)을 `repo.yaml`에 저장하고 그곳으로 이동 | `Run`, `Query`, `Store`, `Resolve`, `ResolvePath`, `LoadSettings`, `Order` |
 
-프로필은 저장소 체크아웃 하나를 저장해 둔 항목이에요. 이 패키지는 하위 명령마다 파일이 하나씩 있어요. `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `mv.go`, `rm.go`예요. 그 밖에는 다음과 같아요.
+프로필은 저장소 체크아웃 하나를 저장해 둔 항목이에요. 이 패키지는 하위 명령마다 파일이 하나씩 있어요. `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `mv.go`, `relocate.go`, `rm.go`예요. 그 밖에는 다음과 같아요.
 
 - `resolve.go`에는 이동할 때 차례로 시도하는 매칭 규칙이 있어요.
 - `jump.go`에는 이동과 피커 흐름이, `resolvepath.go`에는 `repo.resolve` 응답이 있어요. 없는 하위 폴더도 이동을 실패시키지 않아요. 실제로 있는 가장 깊은 폴더에서 멈추고 경고해요. 이동할 때는 `quiet_jump`를 켜지 않은 한 `→ alias (folder)` 한 줄도 출력해요.
 - `clone.go`에는 선택 사항인 ref(`chooseRef`가 원격의 브랜치와 태그 위에 코어의 피커를 열어요), 평소 폴더가 이미 있을 때 쓰는 대체 폴더(`cloneTargets`), 같은 원격과 ref를 두 번째로 클론할 때 묻는 별칭(`duplicateAlias`)도 있어요.
-- `store.go`에는 잠금을 걸고 주석을 보존하는 저장소가, `settings.go`에는 설정(`single_branch`와 `quiet_jump` 포함)이, `recent.go`에는 최근 사용 기록이 있어요.
+- `store.go`에는 잠금을 걸고 주석을 보존하는 저장소(`Store.UpdateEach`는 프로필 여러 개를 잠금 한 번으로 고쳐 써요)가, `settings.go`에는 설정(`single_branch`와 `quiet_jump` 포함)이, `recent.go`에는 최근 사용 기록이 있어요.
 - `infer.go`는 프로젝트와 버전을 추측하고 URL 속 비밀 정보를 가려요. `gitx.go`는 git을 호출해요.
 - `export.go`, `import.go`, `doctor.go`는 생명주기 동사 세 개에 답해요. export는 `repo.yaml`과 최근 기록을 이동 가능한 경로로 써서 보내고, 그 안의 비밀을 나열해요. import는 프로필을 `Store.Merge`로 합치고, 없는 저장소 가운데 다시 클론할 것을 묻고, `repo clone`의 코드로 클론해요. doctor는 읽기만 하고 없는 체크아웃을 알려 줘요.
 - `drift.go`는 doctor의 git 드리프트 검사예요. 읽기 전용 git 호출 세 개로 체크아웃의 사실을 모으고(`gatherFacts`), `driftChecks`가 git을 돌리지 않고 그 사실만으로 판단해요. `doctor --online`일 때는 `git ls-remote`로 원격에도 물어봐요.

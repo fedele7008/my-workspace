@@ -90,12 +90,12 @@ The repo add-on keeps your repository list and moves your shell to a checkout.
 | --- | --- | --- |
 | `internal/repoaddon` | Saves repository [profiles](../site/en/glossary.html#profile) in `repo.yaml` and jumps to them. | `Run`, `Query`, `Store`, `Resolve`, `ResolvePath`, `LoadSettings`, `Order` |
 
-A profile is one saved entry for a repository checkout. The package has one file per subcommand: `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `mv.go` and `rm.go`. Then:
+A profile is one saved entry for a repository checkout. The package has one file per subcommand: `add.go`, `clone.go`, `scan.go`, `ls.go`, `edit.go`, `mv.go`, `relocate.go` and `rm.go`. Then:
 
 - `resolve.go` holds the matching rules a jump tries in order.
 - `jump.go` holds the jump and the picker flow, and `resolvepath.go` the `repo.resolve` answer. A sub-folder that does not exist no longer fails the jump: it stops at the deepest folder that does exist and warns. A jump also prints one `→ alias (folder)` line unless `quiet_jump` is set.
 - `clone.go` also covers the optional ref (`chooseRef` opens the core's picker over the remote's branches and tags), the fallback folder when the usual one is taken (`cloneTargets`) and the alias it asks for when a remote and ref are cloned a second time (`duplicateAlias`).
-- `store.go` holds the locked, comment-preserving store, `settings.go` the settings (including `single_branch` and `quiet_jump`) and `recent.go` the recent-use state.
+- `store.go` holds the locked, comment-preserving store (`Store.UpdateEach` changes many profiles in one locked write), `settings.go` the settings (including `single_branch` and `quiet_jump`) and `recent.go` the recent-use state.
 - `infer.go` guesses project and version and hides secrets in URLs, and `gitx.go` makes the git calls.
 - `export.go`, `import.go` and `doctor.go` answer the three lifecycle verbs. Export writes `repo.yaml` and the recent history with portable paths and lists the secrets in it. Import merges profiles with `Store.Merge`, asks which missing repositories to clone again and clones them with the code of `repo clone`. Doctor only reads and reports missing checkouts.
 - `drift.go` is doctor's check for git drift. Three read-only git calls gather the facts of a checkout (`gatherFacts`), and `driftChecks` decides from them without running git. With `doctor --online` it also asks the remote with `git ls-remote`.

@@ -849,3 +849,66 @@ func TestRepoDoctorRenamedGuess(t *testing.T) {
 		}
 	})
 }
+
+// TestRepoDoctorMissingRoot: two or more missing profiles under one folder that is
+// itself gone are one check naming relocate; a single one, or a folder that
+// exists, adds nothing.
+func TestRepoDoctorMissingRoot(t *testing.T) {
+	entry := func(alias, parent string) string {
+		return "  - alias: " + alias + "\n    parent: " + parent + "\n    dir: " + alias + "\n    project: " + alias + "\n    remote: git@example.com:t/" + alias + ".git\n    ref: main\n"
+	}
+	grouped := func(cs []protocol.DoctorCheck) (protocol.DoctorCheck, bool) {
+		return hasCheck(cs, "warn", " live in ")
+	}
+
+	t.Run("two profiles under a missing folder", func(t *testing.T) {
+		ctx, _ := doctorCtx(t, "schema: 1\nprofiles:\n"+entry("a", "~/work")+entry("b", "~/work/team"))
+		c, ok := grouped(doctorChecks(t, ctx))
+		if !ok {
+			t.Fatal("no grouped check")
+		}
+		if want := "2 profiles live in ~/work, which is missing"; c.Message != want {
+			t.Errorf("message = %q, want %q", c.Message, want)
+		}
+		if want := "if you renamed or moved it: repo relocate ~/work <new-folder>"; c.Fix != want {
+			t.Errorf("fix = %q, want %q", c.Fix, want)
+		}
+	})
+
+	t.Run("the user's command name is used", func(t *testing.T) {
+		ctx, _ := doctorCtx(t, "schema: 1\nprofiles:\n"+entry("a", "~/work")+entry("b", "~/work"))
+		t.Setenv("MW_COMMAND_NAMES", `{"repo":"rp"}`)
+		named := addonsdk.FromEnv()
+		named.Addon, named.AddonConfig, named.StateDir, named.Settings = ctx.Addon, ctx.AddonConfig, ctx.StateDir, ctx.Settings
+		ctx = named
+		c, ok := grouped(doctorChecks(t, ctx))
+		if !ok || c.Fix != "if you renamed or moved it: rp relocate ~/work <new-folder>" {
+			t.Errorf("check = %+v (found %v)", c, ok)
+		}
+	})
+
+	t.Run("a single missing profile adds nothing", func(t *testing.T) {
+		ctx, _ := doctorCtx(t, "schema: 1\nprofiles:\n"+entry("a", "~/work"))
+		if c, ok := grouped(doctorChecks(t, ctx)); ok {
+			t.Errorf("unexpected check %+v", c)
+		}
+	})
+
+	t.Run("missing profiles under a parent that exists add nothing", func(t *testing.T) {
+		ctx, home := doctorCtx(t, "schema: 1\nprofiles:\n"+entry("a", "~/work")+entry("b", "~/work"))
+		if err := os.MkdirAll(filepath.Join(home, "work"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if c, ok := grouped(doctorChecks(t, ctx)); ok {
+			t.Errorf("unexpected check %+v", c)
+		}
+	})
+
+	t.Run("home itself is never the missing folder", func(t *testing.T) {
+		ctx, _ := doctorCtx(t, "schema: 1\nprofiles:\n"+entry("a", "~/x/y")+entry("b", "~/z"))
+		c, ok := grouped(doctorChecks(t, ctx))
+		if ok {
+			t.Errorf("unexpected check %+v", c)
+		}
+	})
+}

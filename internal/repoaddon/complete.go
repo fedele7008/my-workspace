@@ -138,7 +138,8 @@ func refTypeValues(prefix string) []protocol.CompleteCandidate {
 // repoPositional completes the positional arguments of one sub-command: edit and
 // rm take one profile target, scan one folder, mv a profile target and then a new
 // name or path (a folder is offered only once the word looks like a path, with a
-// "/" or a leading "~": a bare new name completes nothing); every other
+// "/" or a leading "~": a bare new name completes nothing), relocate the
+// registered parent folders and then any folder; every other
 // sub-command takes nothing completable (clone's URL and ref live on a remote,
 // which Tab never asks).
 func repoPositional(sub string, profiles []Profile, home string) func(int, string) []protocol.CompleteCandidate {
@@ -150,9 +151,51 @@ func repoPositional(sub string, profiles []Profile, home string) func(int, strin
 			return dirValues(home, prefix)
 		case index == 1 && sub == "mv" && (strings.Contains(prefix, "/") || strings.HasPrefix(prefix, "~")):
 			return dirValues(home, prefix)
+		case index == 0 && sub == "relocate":
+			return parentValues(profiles, home, prefix)
+		case index == 1 && sub == "relocate":
+			return dirValues(home, prefix)
 		}
 		return nil
 	}
+}
+
+// parentValues lists the folders profiles live in, for relocate's old-dir: every
+// stored parent and its ancestors (down to, but not including, "~", "/" and "."),
+// in ~ form, de-duplicated, starting with prefix, sorted, each described by how
+// many profiles live in or under it.
+func parentValues(ps []Profile, home, prefix string) []protocol.CompleteCandidate {
+	var parents []string
+	for _, p := range ps {
+		if p.Parent != "" {
+			parents = append(parents, CollapseHome(filepath.Clean(ExpandHome(p.Parent, home)), home))
+		}
+	}
+	count := map[string]int{}
+	var order []string
+	for _, par := range parents {
+		for cur := par; cur != "~" && cur != "/" && cur != "."; cur = filepath.Dir(cur) {
+			if _, seen := count[cur]; !seen {
+				order = append(order, cur)
+				count[cur] = 0
+			}
+		}
+	}
+	var out []protocol.CompleteCandidate
+	for _, cand := range order {
+		if !strings.HasPrefix(cand, prefix) {
+			continue
+		}
+		n := 0
+		for _, par := range parents {
+			if par == cand || strings.HasPrefix(par, cand+"/") {
+				n++
+			}
+		}
+		out = append(out, protocol.CompleteCandidate{Value: cand, Description: plural(n, "profile")})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Value < out[j].Value })
+	return out
 }
 
 // dirValues completes a folder value (a --path or --parent flag, scan's DIR) one

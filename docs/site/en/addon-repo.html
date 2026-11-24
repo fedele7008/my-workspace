@@ -63,6 +63,7 @@
 <li><a href="#repo-ls">repo ls</a></li>
 <li><a href="#repo-edit">repo edit</a></li>
 <li><a href="#repo-mv">repo mv</a></li>
+<li><a href="#repo-relocate">repo relocate</a></li>
 <li><a href="#repo-rm">repo rm</a></li>
 <li><a href="#repo-jump">jump: rj and repo TARGET</a></li>
 <li><a href="#repo-help">repo help</a></li>
@@ -465,7 +466,67 @@ addons:
 <li>A linked worktree or submodule (its <code>.git</code> is a file) and a checkout that has linked worktrees are refused too, because a plain rename breaks the links between them. Use <code>git worktree move</code>, or run <code>git worktree repair</code> after moving with git.</li>
 <li>If the profile cannot be saved after the folder was renamed, the folder is renamed back and the command exits with 1. If even that fails, the message says where the folder is now and which <code>repo edit</code> command points the profile at it.</li>
 <li>If your shell was inside the folder, it goes to the same place under the new folder, since the old path no longer exists. A shell outside the folder stays where it is.</li>
-<li>To point a profile at a folder you already renamed by hand, use <code>repo edit --path</code>, see <a href="#repo-edit">repo edit</a>. For a whole parent folder you renamed, see <code>repo relocate</code>.</li>
+<li>To point a profile at a folder you already renamed by hand, use <code>repo edit --path</code>, see <a href="#repo-edit">repo edit</a>. For a whole parent folder you renamed, see <a href="#repo-relocate">repo relocate</a>.</li>
+</ul>
+<h3 id="repo-relocate"><a class="anchor" href="#repo-relocate">repo relocate</a></h3>
+<p>Repoints every profile under a folder you renamed or moved by hand. It moves no files: it only changes where the profiles point.</p>
+<p><strong>Usage</strong></p>
+<pre><code>repo relocate &lt;old-dir&gt; &lt;new-dir&gt; [--dry-run] [--include-missing]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;old-dir&gt;</code></td>
+<td>The folder as it was called. Every profile whose parent folder is this folder, or is below it, is repointed. The folder itself does not have to exist any more.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>&lt;new-dir&gt;</code></td>
+<td>The folder as it is called now. It must exist.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>Shows what would change and writes nothing.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--include-missing</code></td>
+<td>Also repoints a profile whose new folder does not exist yet.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo relocate ~/work ~/code --dry-run
+<span class="e">would repoint prod: ~/work/prod → ~/code/prod</span>
+<span class="e">would repoint tools: ~/work/team/tools → ~/code/team/tools</span>
+<span class="e">would skip old: ~/code/old does not exist (--include-missing repoints it anyway)</span>
+<span class="e">dry run: 2 profiles would be repointed, 1 skipped; nothing written</span>
+<span class="p">$ </span>repo relocate ~/work ~/code
+<span class="e">repointed prod: ~/work/prod → ~/code/prod</span>
+<span class="e">repointed tools: ~/work/team/tools → ~/code/team/tools</span>
+<span class="e">skipped old: ~/code/old does not exist (--include-missing repoints it anyway)</span>
+<span class="e">relocated 2 profiles, skipped 1</span></code></pre>
+<figcaption>The dry run shows the plan, and the real run does the same. The profile keeps its alias and its place below the folder.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>A profile is repointed only when its new place exists and holds a <code>.git</code>. Every other profile is reported as skipped, with the reason. A place that exists without a <code>.git</code> stays skipped even with <code>--include-missing</code>. A profile whose parent folder is not under <code>&lt;old-dir&gt;</code> is never touched.</li>
+<li>The command exits with 0 when at least one profile is repointed, or would be in a dry run, and with 1 when none is. It refuses, and writes nothing, when <code>&lt;new-dir&gt;</code> does not exist, when the two folders are the same, and when no profile lives under <code>&lt;old-dir&gt;</code>. If <code>&lt;old-dir&gt;</code> is the folder of one profile itself, the message points to <code>repo edit NAME --path &lt;new-folder&gt;</code>.</li>
+<li>All changes are written together, under the lock, in one go. Your comments, unknown keys and the spelling of values such as <code>7.10</code> stay, see <a href="#profiles">The profile file</a>. The entries of recent use move with the profiles.</li>
+<li><code>config.yaml</code> is never written by an add-on. If the <code>work_root</code> <a href="#settings">setting</a> pointed into the old folder, or is not set and the default <code>~/work</code> was the old folder, the command prints the value to set and the command that opens the setting: <code>my-workspace config edit repo --file settings</code>. It prints this in a dry run as well.</li>
+<li>For one folder you renamed, <a href="#repo-edit">repo edit</a> with <code>--path</code> is enough, and <a href="#repo-mv">repo mv</a> renames the folder for you. <code>my-workspace doctor</code> suggests this command when several profiles live in a folder that is gone.</li>
 </ul>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>Forgets a profile you no longer want in your list. It removes the profile only, and the files stay on disk. It is also spelled <code>repo remove</code>.</p>
@@ -564,13 +625,14 @@ repo &lt;sub-command&gt; -h</code></pre>
 usage: repo &lt;sub-command&gt; [args]  or  repo &lt;alias|dir&gt;[/sub/dir]
 
 sub-commands:
-  repo add    register an existing clone (or a checkout without a remote) (also: register)
-  repo clone  clone a repo (all branches; --single-branch for one), register it and cd into it
-  repo edit   change fields of a profile (an empty --alias or --version clears it)
-  repo ls     list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
-  repo mv     rename or move a profile's checkout folder and update the profile (also: move)
-  repo rm     unregister a profile; the folder is never touched (also: remove)
-  repo scan   find existing clones under DIR (default: work_root) and register the new ones with --yes
+  repo add       register an existing clone (or a checkout without a remote) (also: register)
+  repo clone     clone a repo (all branches; --single-branch for one), register it and cd into it
+  repo edit      change fields of a profile (an empty --alias or --version clears it)
+  repo ls        list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
+  repo mv        rename or move a profile's checkout folder and update the profile (also: move)
+  repo relocate  repoint every profile under a folder you renamed; files are not moved
+  repo rm        unregister a profile; the folder is never touched (also: remove)
+  repo scan      find existing clones under DIR (default: work_root) and register the new ones with --yes
 
 jump:
   repo &lt;alias&gt;
@@ -672,7 +734,7 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <li>After <code>rj p72/</code>, Tab lists the folders inside that checkout, one level at a time. <code>rj p72/s</code> and Tab becomes <code>rj p72/src/</code> with the cursor right behind the slash, and the next Tab lists the folders in <code>src</code>. Press Enter to jump there.</li>
 <li>Folders whose names start with a dot stay hidden until you type the dot, as in <code>rj p72/.</code>. A path that leaves the checkout, or a link that points outside it, lists nothing.</li>
 <li>After <code>repo</code>, Tab also offers the sub-commands with a short summary. After a command, <code>--</code> and Tab lists its flags with a line of help each, and <code>--ref-type</code> offers <code>branch</code>, <code>tag</code> and <code>commit</code>.</li>
-<li><code>repo edit</code>, <code>repo rm</code> and <code>repo mv</code> complete profile names, and <code>repo mv</code> completes the new folder once the word has a <code>/</code> or starts with <code>~</code>. <code>--path</code>, <code>--parent</code> and the folder of <code>repo scan</code> complete folders.</li>
+<li><code>repo edit</code>, <code>repo rm</code> and <code>repo mv</code> complete profile names, and <code>repo mv</code> completes the new folder once the word has a <code>/</code> or starts with <code>~</code>. <code>repo relocate</code> completes the folders your profiles live in, with the number of profiles under each, and then any folder. <code>--path</code>, <code>--parent</code> and the folder of <code>repo scan</code> complete folders.</li>
 </ul>
 <p>The branches and tags of a remote are not completed, because that would need the network. <code>repo clone URL</code> and <code>--ref</code> offer nothing.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">Missing directories</a></h3>
@@ -857,7 +919,7 @@ profiles:
 <p>These rules matter when you edit <code>repo.yaml</code> or the settings by hand.</p>
 <ul>
 <li>An alias has 1 to 64 characters: letters, digits, <code>.</code>, <code>_</code>, <code>+</code> and <code>-</code>. It starts with a letter, a digit or <code>_</code>.</li>
-<li>An alias may not be a command word: <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>mv</code>, <code>move</code>, <code>path</code>, <code>help</code>.</li>
+<li>An alias may not be a command word: <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>mv</code>, <code>move</code>, <code>relocate</code>, <code>path</code>, <code>help</code>.</li>
 <li>A relative <code>parent</code> or <code>~user/...</code> is refused. <code>dir</code> is one path component. Two profiles may not point at the same directory.</li>
 <li><code>ref_type: commit</code> is written only by <code>repo scan</code>, for a detached HEAD that is not at a tag.</li>
 <li>An entry that is not a mapping, lacks <code>parent</code> or <code>dir</code>, has a relative parent, repeats a key or holds a nested value is ignored. The add-on warns and leaves that entry untouched in the file.</li>
@@ -987,6 +1049,7 @@ repo
 </figure>
 <ul>
 <li>A profile whose directory is missing. The fix is a <code>repo clone</code> command with the right remote, branch and folder, <code>repo edit NAME --path &lt;new-folder&gt;</code> if you only renamed or moved the folder, or <code>repo rm</code> to forget the profile. When exactly one unregistered clone in the same folder has the same remote, doctor names that folder in the <code>--path</code> fix, and it reads only its <code>.git/config</code> to find it. A profile with no remote or branch, or one that stands for a commit, cannot be cloned again: it can only be repointed or forgotten.</li>
+<li>Two or more missing profiles in the same folder, when that folder is gone too, for example after you renamed it. One check says how many profiles live in the missing folder, and its fix is <code>repo relocate OLD &lt;new-folder&gt;</code>. The fixes for the single profiles stay as they are.</li>
 <li>A remote that holds a password. The report hides the password. The fix is <code>repo edit</code> with an ssh remote, or a git credential helper.</li>
 <li>A file it cannot use. A <code>repo.yaml</code> that cannot be read is one error, and nothing else is checked. An entry it ignores, or an unreadable jump history, is a warning.</li>
 </ul>

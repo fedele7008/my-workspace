@@ -34,7 +34,7 @@ func (p Profile) Name() string {
 
 // ReservedAliases are the words `repo` treats as subcommands, so an alias of the
 // same name would never be reachable as a jump target.
-var ReservedAliases = []string{"clone", "add", "register", "scan", "ls", "list", "edit", "rm", "remove", "mv", "move", "path", "help"}
+var ReservedAliases = []string{"clone", "add", "register", "scan", "ls", "list", "edit", "rm", "remove", "mv", "move", "relocate", "path", "help"}
 
 // RefTypes are the accepted ref_type values. commit is for a detached HEAD that
 // is not at a tag (only scan writes it).

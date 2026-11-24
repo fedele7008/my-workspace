@@ -719,37 +719,104 @@ func (s *Store) Update(match func(Profile) bool, mutate func(*Profile) error) (P
 			return false, err
 		}
 		out = p
-		node := es[i].node
-		fields := []struct{ key, before, after string }{
-			{"alias", orig.Alias, p.Alias},
-			{"parent", orig.Parent, p.Parent},
-			{"dir", orig.Dir, p.Dir},
-			{"project", orig.Project, p.Project},
-			{"version", orig.Version, p.Version},
-			{"remote", orig.Remote, p.Remote},
-			{"ref", orig.Ref, p.Ref},
-			{"ref_type", orig.RefType, p.RefType},
-		}
-		dirty := false
-		for _, f := range fields {
-			dirty = dirty || f.before != f.after
-		}
-		if !dirty {
-			return false, nil
-		}
-		// The missing keys go in first, so a field that is set for the first time
-		// lands at its documented position instead of at the end of the entry.
-		changed := fillProfileKeys(node)
-		for _, f := range fields {
-			if f.before == f.after {
-				continue
-			}
-			// A cleared field keeps its key, empty: it reads back as absent.
-			changed = yamlio.MapSetScalar(node, f.key, f.after) || changed
-		}
-		return changed, nil
+		return writeChanges(es[i].node, orig, p), nil
 	})
 	return out, err
+}
+
+// writeChanges writes into node the fields of p that differ from orig and
+// reports whether the node changed; nothing differing is no write. When it writes
+// it first adds the profileKeys the entry lacks, as empty strings
+// (fillProfileKeys), so a field that is set for the first time lands at its
+// documented position instead of at the end of the entry. A cleared field keeps
+// its key, empty: it reads back as absent. Update and UpdateEach share it.
+func writeChanges(node *yamlio.Node, orig, p Profile) bool {
+	fields := []struct{ key, before, after string }{
+		{"alias", orig.Alias, p.Alias},
+		{"parent", orig.Parent, p.Parent},
+		{"dir", orig.Dir, p.Dir},
+		{"project", orig.Project, p.Project},
+		{"version", orig.Version, p.Version},
+		{"remote", orig.Remote, p.Remote},
+		{"ref", orig.Ref, p.Ref},
+		{"ref_type", orig.RefType, p.RefType},
+	}
+	dirty := false
+	for _, f := range fields {
+		dirty = dirty || f.before != f.after
+	}
+	if !dirty {
+		return false
+	}
+	changed := fillProfileKeys(node)
+	for _, f := range fields {
+		if f.before == f.after {
+			continue
+		}
+		changed = yamlio.MapSetScalar(node, f.key, f.after) || changed
+	}
+	return changed
+}
+
+// EachResult is the outcome of UpdateEach for one profile it was asked about: the
+// profile as it was, as it would be (or is, after a real run), and why it was left
+// alone when Err is set (then New is Old).
+type EachResult struct {
+	Old, New Profile
+	Err      error
+}
+
+// UpdateEach runs fn on every usable profile, in file order, inside one locked
+// read-modify-write, so a whole set of profiles changes or none does. fn returns
+// the profile unchanged and no error when it does not concern it (not reported);
+// a changed profile is validated and checked for uniqueness against the working
+// set, which already holds the changes accepted before it, and then written like
+// Update writes a field; an error from fn, a failed validation or a clash is
+// reported with Err and not written. With dryRun it only reads (view: no lock, no
+// directory, no byte written) and the results are what a real run would give. No
+// accepted change leaves the file byte-identical. Only a structural problem (a file
+// that cannot be read or parsed, a newer schema) is the returned error.
+func (s *Store) UpdateEach(fn func(Profile) (Profile, error), dryRun bool) ([]EachResult, error) {
+	var results []EachResult
+	run := func(st *state, es []entry) (bool, error) {
+		results = nil
+		work := append([]entry(nil), es...)
+		changed := false
+		for i, e := range es {
+			if !e.ok {
+				continue
+			}
+			p, err := fn(e.p)
+			if err == nil && p == e.p {
+				continue
+			}
+			if err == nil {
+				if err = validateProfile(p, s.Home); err == nil {
+					err = s.checkUnique(p, work, i)
+				}
+			}
+			if err != nil {
+				results = append(results, EachResult{Old: e.p, New: e.p, Err: err})
+				continue
+			}
+			results = append(results, EachResult{Old: e.p, New: p})
+			work[i].p = p
+			if !dryRun {
+				changed = writeChanges(e.node, e.p, p) || changed
+			}
+		}
+		return changed, nil
+	}
+	var err error
+	if dryRun {
+		err = s.view(run)
+	} else {
+		err = s.edit(run)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
 // Remove deletes the single profile match selects and returns it.

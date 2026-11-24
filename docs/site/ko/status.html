@@ -71,7 +71,7 @@
 </tr>
 <tr>
 <td>2. repo 프로필과 이동</td>
-<td>repo <a href="glossary.html#add-on">애드온(add-on)</a>: 체크아웃 클론, 등록, 스캔, 나열, 수정, 삭제. <a href="glossary.html#alias">별칭(alias)</a>, 이름, 프로젝트와 버전, <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>으로 이동하고, 이름이 애매하면 <a href="glossary.html#picker">피커(picker)</a>가 열려요. 다른 애드온은 <code>repo.resolve</code>로 어떤 디렉터리가 어느 <a href="glossary.html#profile">프로필(profile)</a>에 속하는지 물어볼 수 있어요.</td>
+<td>repo <a href="glossary.html#add-on">애드온(add-on)</a>: 체크아웃 클론, 등록, 스캔, 나열, 수정, 이동, 위치 재지정, 삭제. <a href="glossary.html#alias">별칭(alias)</a>, 이름, 프로젝트와 버전, <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>으로 이동하고, 이름이 애매하면 <a href="glossary.html#picker">피커(picker)</a>가 열려요. 다른 애드온은 <code>repo.resolve</code>로 어떤 디렉터리가 어느 <a href="glossary.html#profile">프로필(profile)</a>에 속하는지 물어볼 수 있어요.</td>
 <td>자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
 </tr>
 <tr>
@@ -103,6 +103,7 @@
 <li><strong>모든 명령의 설명 한곳에:</strong> 명령마다 쓰임새, 사용법, 옵션, 예시, 참고가 있는 절이 있어요. <a href="getting-started.html#all-commands">한눈에 보는 모든 명령</a>을 보세요.</li>
 <li><strong>어디서나 내가 고른 이름:</strong> 도움말, 오류, doctor의 안내에 기본 이름이 아니라 내가 고른 함수 이름이 나와요.</li>
 <li><strong>표시 옵션:</strong> <code>ui</code> 섹션이 테마, 기호, 피커를 바꿔요. <a href="configuration.html#display-options">표시 옵션</a>을 보세요.</li>
+<li><strong>이름을 바꾼 폴더:</strong> <code>repo edit</code>의 Folder 항목, <code>repo mv</code>, <code>repo relocate</code>, <code>my-workspace doctor</code>의 안내가 체크아웃이나 체크아웃들이 들어 있는 폴더의 이름을 바꾸거나 옮긴 뒤의 프로필을 고쳐 줘요. <a href="troubleshooting.html#you-renamed-a-repo-folder">체크아웃이나 그 폴더의 이름을 바꿨을 때</a>를 보세요.</li>
 <li><strong>작업 트리를 담은 내보내기:</strong> <code>my-workspace export --with-trees</code>가 체크아웃 전체를 옮겨서, 푸시한 적 없는 저장소도 옮길 수 있어요. <a href="addon-repo.html#moving-working-trees">작업 트리 옮기기</a>를 보세요.</li>
 <li><strong>도움말이나 자동 완성이 없을 때 doctor가 경고:</strong> 이를 선언하지 않은 애드온에는 경고가 나오지만, 막지는 않아요. <a href="troubleshooting.html#an-add-on-lacks-help-or-completion">애드온에 도움말이나 자동 완성이 없을 때</a>를 보세요.</li>
 </ul>

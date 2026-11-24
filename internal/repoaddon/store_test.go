@@ -631,3 +631,167 @@ func TestStoreClearKeepsKey(t *testing.T) {
 		t.Errorf("the alias is still there:\n%s", got)
 	}
 }
+
+// eachYAML has three profiles under ~/work, comments, an unquoted 7.10 and an
+// unknown key.
+const eachYAML = `# head
+schema: 1
+profiles:
+  - alias: a # line comment
+    parent: ~/work
+    dir: a
+    project: prod
+    version: 7.10
+    remote: r
+    ref: main
+    notes: keep me
+  - alias: b
+    parent: ~/work/team
+    dir: b
+    project: prod
+    remote: r
+    ref: main
+  - alias: c
+    parent: ~/other
+    dir: c
+    project: prod
+    remote: r
+    ref: main
+`
+
+// moveUnder repoints a profile whose parent is ~/work or below it to ~/code.
+func moveUnder(p Profile) (Profile, error) {
+	if rest, ok := strings.CutPrefix(p.Parent, "~/work"); ok {
+		p.Parent = "~/code" + rest
+	}
+	return p, nil
+}
+
+// TestUpdateEach: accepted changes are written in one pass, comments, unknown
+// keys and the spelling of 7.10 stay, a profile fn does not change is not
+// reported.
+func TestUpdateEach(t *testing.T) {
+	s, file := newStore(t, eachYAML)
+	res, err := s.UpdateEach(moveUnder, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].Old.Alias != "a" || res[1].Old.Alias != "b" {
+		t.Fatalf("results = %+v, want a and b only", res)
+	}
+	if res[0].New.Parent != "~/code" || res[1].New.Parent != "~/code/team" || res[0].Err != nil || res[1].Err != nil {
+		t.Errorf("results = %+v", res)
+	}
+	y := fileText(t, file)
+	wantAll(t, "after UpdateEach", y, []string{"# head", "# line comment", "version: 7.10\n", "notes: keep me", "parent: ~/code\n", "parent: ~/code/team\n", "parent: ~/other\n"})
+	if strings.Contains(y, "~/work") {
+		t.Errorf("an old parent is left:\n%s", y)
+	}
+}
+
+// TestUpdateEachReportsRefusals: fn's error, a failed validation and a path clash
+// with another profile are reported with Err and written for nobody else's loss.
+func TestUpdateEachReportsRefusals(t *testing.T) {
+	s, file := newStore(t, eachYAML)
+	boom := errors.New("boom")
+	res, err := s.UpdateEach(func(p Profile) (Profile, error) {
+		switch p.Alias {
+		case "a":
+			return p, boom
+		case "b":
+			p.Parent = "relative/dir" // fails validateProfile
+			return p, nil
+		}
+		p.Parent, p.Dir = "~/work", "a" // the path of a
+		return p, nil
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 3 {
+		t.Fatalf("results = %+v", res)
+	}
+	if !errors.Is(res[0].Err, boom) {
+		t.Errorf("a: Err = %v", res[0].Err)
+	}
+	if res[1].Err == nil || !strings.Contains(res[1].Err.Error(), "not an absolute path") {
+		t.Errorf("b: Err = %v", res[1].Err)
+	}
+	var re *registeredError
+	if !errors.As(res[2].Err, &re) {
+		t.Errorf("c: Err = %v, want a registered clash", res[2].Err)
+	}
+	if got := fileText(t, file); got != eachYAML {
+		t.Errorf("nothing was accepted but the file changed:\n%s", got)
+	}
+}
+
+// TestUpdateEachSeesEarlierChanges: the uniqueness check runs against the working
+// set, so two profiles moved onto the same path clash on the second.
+func TestUpdateEachSeesEarlierChanges(t *testing.T) {
+	s, _ := newStore(t, eachYAML)
+	res, err := s.UpdateEach(func(p Profile) (Profile, error) {
+		if p.Alias == "a" || p.Alias == "b" {
+			p.Parent, p.Dir = "~/code", "same"
+		}
+		return p, nil
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].Err != nil {
+		t.Fatalf("results = %+v", res)
+	}
+	var re *registeredError
+	if !errors.As(res[1].Err, &re) {
+		t.Errorf("second Err = %v, want a registered clash with the first", res[1].Err)
+	}
+}
+
+// TestUpdateEachDryRun: the same results, and no byte written, no lock file.
+func TestUpdateEachDryRun(t *testing.T) {
+	s, file := newStore(t, eachYAML)
+	res, err := s.UpdateEach(moveUnder, true)
+	if err != nil || len(res) != 2 {
+		t.Fatalf("UpdateEach = %+v, %v", res, err)
+	}
+	if got := fileText(t, file); got != eachYAML {
+		t.Errorf("a dry run changed the file:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(file), "."+filepath.Base(file)+".lock")); err == nil {
+		t.Error("a dry run left a lock file")
+	}
+}
+
+// TestUpdateEachNoChange: fn changing nothing writes nothing, and a missing file
+// is no profiles and stays missing.
+func TestUpdateEachNoChange(t *testing.T) {
+	s, file := newStore(t, eachYAML)
+	res, err := s.UpdateEach(func(p Profile) (Profile, error) { return p, nil }, false)
+	if err != nil || len(res) != 0 {
+		t.Fatalf("UpdateEach = %+v, %v", res, err)
+	}
+	if got := fileText(t, file); got != eachYAML {
+		t.Errorf("a no-op changed the file:\n%s", got)
+	}
+
+	s2, file2 := newStore(t, "")
+	if res, err := s2.UpdateEach(moveUnder, true); err != nil || len(res) != 0 {
+		t.Fatalf("missing file: %+v, %v", res, err)
+	}
+	if _, err := os.Stat(file2); err == nil {
+		t.Error("a dry run created repo.yaml")
+	}
+}
+
+// TestUpdateEachBrokenFile: a file that does not parse is the returned error and
+// is left alone.
+func TestUpdateEachBrokenFile(t *testing.T) {
+	s, file := newStore(t, "profiles: [\n")
+	if _, err := s.UpdateEach(moveUnder, false); err == nil {
+		t.Fatal("want an error")
+	}
+	if got := fileText(t, file); got != "profiles: [\n" {
+		t.Errorf("file = %q", got)
+	}
+}

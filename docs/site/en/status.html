@@ -71,7 +71,7 @@
 </tr>
 <tr>
 <td>2. Repo profiles and navigation</td>
-<td>The repo <a href="glossary.html#add-on">add-on</a>: clone, register, scan, list, edit and remove checkouts. Jump by <a href="glossary.html#alias">alias</a>, name, project and version, or by <a href="glossary.html#fuzzy-match">fuzzy match</a>, with the <a href="glossary.html#picker">picker</a> when a name is ambiguous. Other add-ons can ask it which <a href="glossary.html#profile">profile</a> holds a directory, through <code>repo.resolve</code>.</td>
+<td>The repo <a href="glossary.html#add-on">add-on</a>: clone, register, scan, list, edit, move, relocate and remove checkouts. Jump by <a href="glossary.html#alias">alias</a>, name, project and version, or by <a href="glossary.html#fuzzy-match">fuzzy match</a>, with the <a href="glossary.html#picker">picker</a> when a name is ambiguous. Other add-ons can ask it which <a href="glossary.html#profile">profile</a> holds a directory, through <code>repo.resolve</code>.</td>
 <td>Built and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
 </tr>
 <tr>
@@ -103,6 +103,7 @@
 <li><strong>One reference for every command:</strong> each command has a section with its purpose, usage, options, an example and notes. See <a href="getting-started.html#all-commands">All commands at a glance</a>.</li>
 <li><strong>Your names everywhere:</strong> help, errors and doctor hints show the function names you chose, not the defaults.</li>
 <li><strong>Display options:</strong> the <code>ui</code> section changes the theme, the symbols and the picker. See <a href="configuration.html#display-options">Display options</a>.</li>
+<li><strong>Renamed folders:</strong> the Folder field of <code>repo edit</code>, <code>repo mv</code>, <code>repo relocate</code> and the hints of <code>my-workspace doctor</code> fix a profile after you renamed or moved a checkout, or the folder that holds your checkouts. See <a href="troubleshooting.html#you-renamed-a-repo-folder">You renamed a checkout or its folder</a>.</li>
 <li><strong>Export with working trees:</strong> <code>my-workspace export --with-trees</code> carries whole checkouts, so a repo that was never pushed can move. See <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</li>
 <li><strong>Doctor warns about missing help or completion:</strong> an add-on that does not declare them gets a warning, never a block. See <a href="troubleshooting.html#an-add-on-lacks-help-or-completion">An add-on lacks help or completion</a>.</li>
 </ul>

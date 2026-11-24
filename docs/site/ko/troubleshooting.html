@@ -476,8 +476,12 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <h3 id="a-profile-s-directory-is-missing"><a class="anchor" href="#a-profile-s-directory-is-missing">프로필의 디렉터리가 사라졌을 때</a></h3>
 <p><strong>증상:</strong> <code>profile NAME: PATH missing — re-clone with: repo clone ..., or remove it with: repo rm NAME</code>이 나와요. <code>repo ls</code>에서는 그 프로필 옆에 <code>✗</code>가 붙어요.</p>
 <p><strong>원인:</strong> 등록한 뒤에 체크아웃을 옮기거나 지웠어요.</p>
-<p><strong>해결:</strong> 지웠다면 안내에 나온 <code>repo clone</code>으로 다시 받으세요. 옮겼다면 <code>repo edit NAME --path DIR</code> 명령으로 경로를 고치세요. 더 이상 필요 없다면 <code>repo rm NAME</code>으로 지우면 돼요. <a href="addon-repo.html#missing-directories">디렉터리가 없을 때</a>에 예시가 있어요.</p>
+<p><strong>해결:</strong> 지웠다면 안내에 나온 <code>repo clone</code>으로 다시 받으세요. 옮겼다면 <code>repo edit NAME --path DIR</code> 명령으로 경로를 고치세요. 더 이상 필요 없다면 <code>repo rm NAME</code>으로 지우면 돼요. <a href="addon-repo.html#missing-directories">디렉터리가 없을 때</a>에 예시가 있어요. 폴더 이름을 바꿨다면 <a href="#you-renamed-a-repo-folder">체크아웃이나 그 폴더의 이름을 바꿨을 때</a>를 보세요.</p>
 <p>리모트가 없는 프로필은 다시 받아 올 곳이 없어요. 이런 프로필에는 <code>profile NAME: PATH missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm NAME</code>이 나와요. 폴더를 안내된 경로에 다시 복사해 두거나 <code>repo rm NAME</code>을 실행하세요.</p>
+<h3 id="you-renamed-a-repo-folder"><a class="anchor" href="#you-renamed-a-repo-folder">체크아웃이나 그 폴더의 이름을 바꿨을 때</a></h3>
+<p><strong>증상:</strong> <code>repo ls</code>에서 프로필 옆에 <code>✗</code>가 붙고, 이동하면 폴더가 없다고 나오고, <code>my-workspace doctor</code>가 <code>NAME: PATH is missing</code>을 알려 줘요.</p>
+<p><strong>원인:</strong> 체크아웃이나 체크아웃들이 들어 있는 폴더의 이름을 직접 바꾸거나 옮겼어요. <code>repo.yaml</code>에는 아직 예전 위치가 있어요.</p>
+<p><strong>해결:</strong> 체크아웃 하나라면 새 폴더를 넣어 <code>repo edit NAME --path DIR</code>을 실행하거나, <code>repo edit NAME</code>이 여는 폼의 <code>Folder</code> 항목을 고치세요. doctor가 예전 위치 옆에서 같은 원격의 클론을 찾으면, 해결 방법 줄에 이미 그 폴더가 나와요. 상위 폴더의 이름을 바꿨다면 <code>repo relocate OLD NEW</code>를 실행하세요. 먼저 <code>--dry-run</code>을 붙여서 계획을 확인하세요. <code>work_root</code> 설정이 예전 폴더 안을 가리켰다면, <code>repo relocate</code>가 새 값과 그것을 바꾸는 명령인 <code>my-workspace config edit repo --file settings</code>를 알려 줘요. 다음부터는 도구가 이름을 바꾸게 하세요. <code>repo mv NAME NEWNAME</code>은 폴더 이름을 바꾸고 프로필도 한 번에 고쳐요. <a href="addon-repo.html#repo-edit">repo edit</a>, <a href="addon-repo.html#repo-mv">repo mv</a>, <a href="addon-repo.html#repo-relocate">repo relocate</a>를 보세요.</p>
 <h2 id="ctrl-z-and-ctrl-c"><a class="anchor" href="#ctrl-z-and-ctrl-c">Ctrl-Z와 Ctrl-C</a></h2>
 <p>명령을 잠시 멈추거나 끝내는 두 키에 관한 항목이에요. repo 명령은 두 키를 조심스럽게 다뤄서 터미널과 파일이 망가지지 않게 해요.</p>
 <h3 id="ctrl-z-does-nothing-in-the-picker-or-a-form"><a class="anchor" href="#ctrl-z-does-nothing-in-the-picker-or-a-form">피커나 입력 폼에서 Ctrl-Z가 듣지 않을 때</a></h3>

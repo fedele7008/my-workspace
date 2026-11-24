@@ -383,6 +383,32 @@ func TestRepoComplete(t *testing.T) {
 		}
 	})
 
+	t.Run("relocate: the registered parent folders, then any folder", func(t *testing.T) {
+		ans := completeWords(t, ctx, "repo", "relocate", "~/w")
+		if len(ans.Candidates) != 1 || ans.Candidates[0].Value != "~/work" || ans.Candidates[0].Description != "2 profiles" {
+			t.Errorf("repo relocate ~/w = %+v", ans.Candidates)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "relocate", "~/x").Candidates); len(got) != 0 {
+			t.Errorf("repo relocate ~/x = %q", got)
+		}
+		ans = completeWords(t, ctx, "repo", "relocate", "~/work", "~/wo")
+		if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"~/work/"}) {
+			t.Errorf("repo relocate ~/work ~/wo = %q", got)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "relocate", "--d").Candidates); !reflect.DeepEqual(got, []string{"--dry-run"}) {
+			t.Errorf("repo relocate --d = %q", got)
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "relocate", "--i").Candidates); !reflect.DeepEqual(got, []string{"--include-missing"}) {
+			t.Errorf("repo relocate --i = %q", got)
+		}
+		if got := completeWords(t, ctx, "repo", "relocate", "a", "b", ""); len(got.Candidates) != 0 {
+			t.Errorf("relocate takes two arguments: %q", candValues(got.Candidates))
+		}
+		if got := candValues(completeWords(t, ctx, "repo", "rel").Candidates); !reflect.DeepEqual(got, []string{"relocate"}) {
+			t.Errorf("repo rel = %q", got)
+		}
+	})
+
 	t.Run("flags with help lines", func(t *testing.T) {
 		ans := completeWords(t, ctx, "repo", "clone", "--re")
 		if got := candValues(ans.Candidates); !reflect.DeepEqual(got, []string{"--ref"}) {
@@ -550,4 +576,32 @@ func TestDirValues(t *testing.T) {
 			t.Errorf("dirValues(./a) = %q", got)
 		}
 	})
+}
+
+// TestParentValues: every stored parent and its ancestors, ~ form, never ~ or /,
+// each counted by the profiles in or under it.
+func TestParentValues(t *testing.T) {
+	home := "/home/u"
+	ps := []Profile{
+		{Parent: "~/work/team", Dir: "a"},
+		{Parent: "/home/u/work", Dir: "b"},
+		{Parent: "~/work/team/deep", Dir: "c"},
+		{Parent: "/data/repos", Dir: "d"},
+		{Parent: "", Dir: "e"},
+	}
+	type cand struct{ v, d string }
+	var got []cand
+	for _, c := range parentValues(ps, home, "") {
+		got = append(got, cand{c.Value, c.Description})
+	}
+	want := []cand{
+		{"/data", "1 profile"}, {"/data/repos", "1 profile"},
+		{"~/work", "3 profiles"}, {"~/work/team", "2 profiles"}, {"~/work/team/deep", "1 profile"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parentValues = %v, want %v", got, want)
+	}
+	if got := parentValues(ps, home, "~/work/t"); len(got) != 2 {
+		t.Errorf("prefix ~/work/t = %v", got)
+	}
 }

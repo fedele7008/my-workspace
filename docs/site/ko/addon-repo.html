@@ -63,6 +63,7 @@
 <li><a href="#repo-ls">repo ls</a></li>
 <li><a href="#repo-edit">repo edit</a></li>
 <li><a href="#repo-mv">repo mv</a></li>
+<li><a href="#repo-relocate">repo relocate</a></li>
 <li><a href="#repo-rm">repo rm</a></li>
 <li><a href="#repo-jump">jump: rj and repo TARGET</a></li>
 <li><a href="#repo-help">repo help</a></li>
@@ -465,7 +466,67 @@ addons:
 <li>연결된 워크트리나 서브모듈(<code>.git</code>이 파일인 경우)과, 연결된 워크트리가 있는 체크아웃도 거부해요. 단순한 이름 변경은 그 연결을 끊기 때문이에요. <code>git worktree move</code>를 쓰거나, git으로 옮긴 뒤 <code>git worktree repair</code>를 실행하세요.</li>
 <li>폴더 이름을 바꾼 뒤 프로필을 저장하지 못하면 폴더를 원래 이름으로 되돌리고 종료 코드 1로 끝나요. 되돌리는 것마저 실패하면, 메시지가 폴더의 현재 위치와 프로필을 그곳으로 가리키게 하는 <code>repo edit</code> 명령을 알려 줘요.</li>
 <li>셸이 그 폴더 안에 있었다면, 예전 경로가 사라졌으므로 새 폴더 아래의 같은 위치로 옮겨 가요. 폴더 밖에 있던 셸은 그대로 있어요.</li>
-<li>직접 이름을 바꾼 폴더를 프로필이 가리키게 하려면 <code>repo edit --path</code>를 쓰세요. <a href="#repo-edit">repo edit</a>를 보세요. 상위 폴더 전체의 이름을 바꿨다면 <code>repo relocate</code>를 보세요.</li>
+<li>직접 이름을 바꾼 폴더를 프로필이 가리키게 하려면 <code>repo edit --path</code>를 쓰세요. <a href="#repo-edit">repo edit</a>를 보세요. 상위 폴더 전체의 이름을 바꿨다면 <a href="#repo-relocate">repo relocate</a>를 보세요.</li>
+</ul>
+<h3 id="repo-relocate"><a class="anchor" href="#repo-relocate">repo relocate</a></h3>
+<p>직접 이름을 바꾸거나 옮긴 폴더 아래의 프로필을 모두 새 위치로 다시 가리키게 해요. 파일은 옮기지 않아요. 프로필이 가리키는 곳만 바꿔요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>repo relocate &lt;old-dir&gt; &lt;new-dir&gt; [--dry-run] [--include-missing]</code></pre>
+<p><strong>옵션</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>하는 일</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;old-dir&gt;</code></td>
+<td>예전 이름의 폴더예요. 상위 폴더가 이 폴더이거나 그 아래에 있는 프로필을 모두 다시 가리키게 해요. 이 폴더는 이제 없어도 돼요.</td>
+<td>필수</td>
+</tr>
+<tr>
+<td><code>&lt;new-dir&gt;</code></td>
+<td>지금 이름의 폴더예요. 반드시 있어야 해요.</td>
+<td>필수</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>무엇이 바뀔지 보여 주기만 하고 아무것도 쓰지 않아요.</td>
+<td>꺼짐</td>
+</tr>
+<tr>
+<td><code>--include-missing</code></td>
+<td>새 폴더가 아직 없는 프로필도 다시 가리키게 해요.</td>
+<td>꺼짐</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo relocate ~/work ~/code --dry-run
+<span class="e">would repoint prod: ~/work/prod → ~/code/prod</span>
+<span class="e">would repoint tools: ~/work/team/tools → ~/code/team/tools</span>
+<span class="e">would skip old: ~/code/old does not exist (--include-missing repoints it anyway)</span>
+<span class="e">dry run: 2 profiles would be repointed, 1 skipped; nothing written</span>
+<span class="p">$ </span>repo relocate ~/work ~/code
+<span class="e">repointed prod: ~/work/prod → ~/code/prod</span>
+<span class="e">repointed tools: ~/work/team/tools → ~/code/team/tools</span>
+<span class="e">skipped old: ~/code/old does not exist (--include-missing repoints it anyway)</span>
+<span class="e">relocated 2 profiles, skipped 1</span></code></pre>
+<figcaption>드라이 런은 계획을 보여 주고, 실제 실행도 똑같이 처리해요. 프로필은 별칭과 폴더 아래의 위치를 그대로 유지해요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li>프로필은 새 위치가 있고 <code>.git</code>이 들어 있을 때만 다시 가리켜요. 나머지 프로필은 이유와 함께 건너뛴 것으로 보고해요. 위치가 있어도 <code>.git</code>이 없으면 <code>--include-missing</code>을 써도 건너뛰어요. 상위 폴더가 <code>&lt;old-dir&gt;</code> 아래에 있지 않은 프로필은 건드리지 않아요.</li>
+<li>한 프로필이라도 다시 가리켰거나(드라이 런에서는 가리킬 예정이면) 종료 코드 0으로 끝나고, 하나도 없으면 1로 끝나요. <code>&lt;new-dir&gt;</code>가 없을 때, 두 폴더가 같을 때, <code>&lt;old-dir&gt;</code> 아래에 사는 프로필이 없을 때는 아무것도 쓰지 않고 거부해요. <code>&lt;old-dir&gt;</code>가 프로필 하나의 폴더 자체이면, 메시지가 <code>repo edit NAME --path &lt;new-folder&gt;</code>를 알려 줘요.</li>
+<li>모든 변경은 잠금을 잡은 채 한 번에 함께 써요. 주석, 모르는 키, <code>7.10</code> 같은 값의 표기는 그대로 남아요. <a href="#profiles">프로필 파일</a>을 보세요. 최근 사용 기록도 프로필과 함께 옮겨 가요.</li>
+<li>애드온은 <code>config.yaml</code>에 절대 쓰지 않아요. <code>work_root</code> <a href="#settings">설정</a>이 예전 폴더 안을 가리켰거나, 설정이 없어서 기본값 <code>~/work</code>가 예전 폴더였다면, 설정할 값과 그 설정을 여는 명령인 <code>my-workspace config edit repo --file settings</code>를 알려 줘요. 드라이 런에서도 똑같이 알려 줘요.</li>
+<li>폴더 하나의 이름을 바꿨다면 <code>--path</code>를 쓰는 <a href="#repo-edit">repo edit</a>로 충분하고, <a href="#repo-mv">repo mv</a>는 폴더 이름을 대신 바꿔 줘요. 없어진 폴더 아래에 프로필이 여러 개 있으면 <code>my-workspace doctor</code>가 이 명령을 알려 줘요.</li>
 </ul>
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>더 이상 목록에 두고 싶지 않은 프로필을 지워요. 프로필만 지우고, 파일은 디스크에 그대로 남아요. <code>repo remove</code>로도 쓸 수 있어요.</p>
@@ -564,13 +625,14 @@ repo &lt;sub-command&gt; -h</code></pre>
 usage: repo &lt;sub-command&gt; [args]  or  repo &lt;alias|dir&gt;[/sub/dir]
 
 sub-commands:
-  repo add    register an existing clone (or a checkout without a remote) (also: register)
-  repo clone  clone a repo (all branches; --single-branch for one), register it and cd into it
-  repo edit   change fields of a profile (an empty --alias or --version clears it)
-  repo ls     list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
-  repo mv     rename or move a profile's checkout folder and update the profile (also: move)
-  repo rm     unregister a profile; the folder is never touched (also: remove)
-  repo scan   find existing clones under DIR (default: work_root) and register the new ones with --yes
+  repo add       register an existing clone (or a checkout without a remote) (also: register)
+  repo clone     clone a repo (all branches; --single-branch for one), register it and cd into it
+  repo edit      change fields of a profile (an empty --alias or --version clears it)
+  repo ls        list every profile (recently used first) with its remote; a mark shows a missing folder (also: list)
+  repo mv        rename or move a profile's checkout folder and update the profile (also: move)
+  repo relocate  repoint every profile under a folder you renamed; files are not moved
+  repo rm        unregister a profile; the folder is never touched (also: remove)
+  repo scan      find existing clones under DIR (default: work_root) and register the new ones with --yes
 
 jump:
   repo &lt;alias&gt;
@@ -672,7 +734,7 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <li><code>rj p72/</code> 뒤에서 Tab을 누르면 그 체크아웃 안의 폴더를 한 단계씩 보여 줘요. <code>rj p72/s</code>에서 Tab을 누르면 <code>rj p72/src/</code>가 되고 커서는 슬래시 바로 뒤에 놓여요. 다음 Tab은 <code>src</code> 안의 폴더를 보여 줘요. Enter를 누르면 그곳으로 이동해요.</li>
 <li>이름이 점으로 시작하는 폴더는 점을 직접 입력하기 전까지 숨겨져 있어요. <code>rj p72/.</code>처럼요. 체크아웃 밖으로 나가는 경로나 밖을 가리키는 링크는 아무것도 보여 주지 않아요.</li>
 <li><code>repo</code> 뒤에서는 Tab이 하위 명령도 짧은 설명과 함께 보여 줘요. 명령 뒤에서 <code>--</code>와 Tab을 누르면 옵션이 한 줄 설명과 함께 나오고, <code>--ref-type</code> 뒤에서는 <code>branch</code>, <code>tag</code>, <code>commit</code>이 나와요.</li>
-<li><code>repo edit</code>, <code>repo rm</code>, <code>repo mv</code>는 프로필 이름을 완성하고, <code>repo mv</code>는 단어에 <code>/</code>가 있거나 <code>~</code>로 시작하면 새 폴더도 완성해요. <code>--path</code>, <code>--parent</code>, <code>repo scan</code>의 폴더 자리는 폴더를 완성해요.</li>
+<li><code>repo edit</code>, <code>repo rm</code>, <code>repo mv</code>는 프로필 이름을 완성하고, <code>repo mv</code>는 단어에 <code>/</code>가 있거나 <code>~</code>로 시작하면 새 폴더도 완성해요. <code>repo relocate</code>는 프로필이 들어 있는 폴더를 아래 프로필 수와 함께 완성하고, 그다음에는 아무 폴더나 완성해요. <code>--path</code>, <code>--parent</code>, <code>repo scan</code>의 폴더 자리는 폴더를 완성해요.</li>
 </ul>
 <p>리모트의 브랜치와 태그는 완성하지 않아요. 네트워크가 필요하기 때문이에요. <code>repo clone URL</code> 뒤와 <code>--ref</code> 뒤에서는 아무것도 나오지 않아요.</p>
 <h3 id="missing-directories"><a class="anchor" href="#missing-directories">디렉터리가 없을 때</a></h3>
@@ -857,7 +919,7 @@ profiles:
 <p><code>repo.yaml</code>이나 설정을 손으로 고칠 때 아래 규칙을 확인하세요.</p>
 <ul>
 <li>별칭은 1자에서 64자 사이이고, 글자, 숫자, <code>.</code>, <code>_</code>, <code>+</code>, <code>-</code>로 써요. 첫 글자는 글자, 숫자, <code>_</code> 중 하나여야 해요.</li>
-<li>별칭으로 명령 단어는 쓸 수 없어요. <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>mv</code>, <code>move</code>, <code>path</code>, <code>help</code>가 여기에 해당해요.</li>
+<li>별칭으로 명령 단어는 쓸 수 없어요. <code>clone</code>, <code>add</code>, <code>register</code>, <code>scan</code>, <code>ls</code>, <code>list</code>, <code>edit</code>, <code>rm</code>, <code>remove</code>, <code>mv</code>, <code>move</code>, <code>relocate</code>, <code>path</code>, <code>help</code>가 여기에 해당해요.</li>
 <li>상대 경로인 <code>parent</code>나 <code>~user/...</code>는 거부해요. <code>dir</code>는 경로 한 단계짜리 이름이에요. 두 프로필이 같은 디렉터리를 가리킬 수는 없어요.</li>
 <li><code>ref_type: commit</code>은 <code>repo scan</code>만 써요. 태그에 있지 않은 detached HEAD를 만났을 때예요.</li>
 <li>매핑이 아니거나, <code>parent</code>나 <code>dir</code>가 없거나, parent가 상대 경로거나, 같은 키가 두 번 나오거나, 중첩된 값을 담은 항목은 무시해요. 애드온은 경고만 하고 파일의 그 항목은 건드리지 않아요.</li>
@@ -987,6 +1049,7 @@ repo
 </figure>
 <ul>
 <li>디렉터리가 없는 프로필. 해결 방법은 알맞은 원격, 브랜치, 폴더를 담은 <code>repo clone</code> 명령이거나, 폴더 이름만 바꾸거나 옮겼다면 <code>repo edit NAME --path &lt;new-folder&gt;</code>이거나, 프로필을 잊는 <code>repo rm</code>이에요. 같은 폴더 안에서 등록되지 않은 클론 하나만 같은 원격을 가지고 있으면, doctor는 <code>--path</code> 해결 방법에 그 폴더를 알려 줘요. 그 클론을 찾으려고 읽는 것은 <code>.git/config</code> 하나뿐이에요. 원격이나 브랜치가 없는 프로필, 커밋을 가리키는 프로필은 다시 클론할 수 없어요. 경로를 다시 가리키게 하거나 잊는 수밖에 없어요.</li>
+<li>없어진 프로필이 둘 이상 같은 폴더에 있고 그 폴더마저 없을 때예요. 예를 들어 폴더 이름을 바꾼 뒤가 그래요. 점검 하나가 없어진 폴더에 프로필이 몇 개 있는지 알려 주고, 해결 방법은 <code>repo relocate OLD &lt;new-folder&gt;</code>예요. 프로필 하나하나의 해결 방법은 그대로예요.</li>
 <li>비밀번호가 든 원격. 보고서는 비밀번호를 가려서 보여 줘요. 해결 방법은 ssh 원격과 함께 쓰는 <code>repo edit</code>이거나, git 자격 증명 도우미예요.</li>
 <li>쓸 수 없는 파일. 읽을 수 없는 <code>repo.yaml</code>은 오류 하나이고, 다른 것은 더 확인하지 않아요. 무시한 항목이나 읽을 수 없는 이동 기록은 경고예요.</li>
 </ul>
