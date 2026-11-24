@@ -256,7 +256,7 @@ Two more things need a terminal. They are Go tests in `*_tty_linux_test.go` file
 
 | Test | What it proves |
 | --- | --- |
-| `TestConfigEditTTY` | `config edit` opens the file in `$EDITOR` and checks it afterwards. An unchanged file prints `no changes` and leaves no backup. After a broken edit the user may restore the backup or edit again, and for an add-on file the message names the line of the mistake. With two files to choose from, `config edit repo` asks which. |
+| `TestConfigEditTTY` | `config edit` opens the file in `$EDITOR` and checks it afterwards. An unchanged file prints `no changes` and leaves no backup. After a broken edit the user may restore the backup or edit again, and for an add-on file the message names the line of the mistake. With two files to choose from, `config edit repo` opens the picker: Enter takes the first row, the settings block, and Esc exits 1 without an editor. |
 | `TestAddonsEnableForm` | `addons enable repo` shows what the add-on adds and asks y/N, then opens a form prefilled with the default names. Enter keeps them, a typed name is written as an override, a name that cannot work reopens the form with the reason, a name that would only hide a command on `PATH` is put to the user as a y/N, and Esc enables nothing. |
 
 ## Details: special tests

@@ -242,6 +242,10 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <td>선택. 애드온이 가진 파일 목록으로, 항목마다 <code>id</code>, <code>path</code>, <code>summary</code>가 있음. <a href="#editable-files-and-validation">편집할 수 있는 파일과 검증</a>을 보세요</td>
 </tr>
 <tr>
+<td><code>settings</code></td>
+<td>선택. 애드온 자신의 설정 키 목록으로, 항목마다 <code>key</code>와 <code>string</code>, <code>bool</code>, <code>list</code> 중 하나인 <code>type</code>이 있고 모두 합쳐 최대 64개예요. 코어가 <code>config.yaml</code>에 애드온 항목을 쓸 때 선언된 키를 모두 <code>settings</code> 아래에 <code>""</code>, <code>false</code>, <code>[]</code> 같은 빈 값으로 함께 쓰고, 이미 있는 값은 절대 바꾸지 않아요. 예전 코어는 이 필드를 무시해요. <a href="dev-addon-protocol.html#manifest-handshake-and-cache">애드온 프로토콜과 SDK</a>를 보세요</td>
+</tr>
+<tr>
 <td><code>wraps</code></td>
 <td>예약됨. 읽고 검사하지만 아직 아무 동작도 하지 않음</td>
 </tr>
@@ -531,7 +535,7 @@ fmt.Fprintf(os.Stderr, "%s %s\n", sym.Arrow, dest)</code></pre>
 <li><code>summary</code>는 선택 사항이에요. 사용자가 여러 파일 중에서 골라야 할 때 파일의 이름표로 쓰여요.</li>
 <li>파일은 최대 16개까지 선언할 수 있어요.</li>
 </ul>
-<p><code>my-workspace config edit NAME</code>은 선언한 파일을 하나씩, 아무것도 선언하지 않았고 <code>NAME.yaml</code>이 있으면 그 파일을, 그리고 <code>config.yaml</code> 안의 애드온 settings 블록을 보여 줘요. 선택지가 여럿이면 어느 것인지 묻고, <code>--file ID</code>를 쓰면 묻지 않고 하나를 골라요. 백업을 저장하고, 사용자의 편집기를 열고, 결과를 검사해요. 파일이 깨졌으면 사용자는 다시 편집하거나, 백업을 복원하거나, 파일을 그대로 둘 수 있어요.</p>
+<p><code>my-workspace config edit NAME</code>은 선언한 파일을 하나씩, 아무것도 선언하지 않았고 <code>NAME.yaml</code>이 있으면 그 파일을, 그리고 <code>config.yaml</code> 안의 애드온 settings 블록을 보여 줘요. 설정 블록이 맨 앞이에요. 선택지가 여럿이면 코어의 피커를 열고 설정 블록이 첫 번째이자 기본 행이며, <code>--file ID</code>를 쓰면 묻지 않고 하나를 골라요. 백업을 저장하고, 사용자의 편집기를 열고, 결과를 검사해요. 파일이 깨졌으면 사용자는 다시 편집하거나, 백업을 복원하거나, 파일을 그대로 둘 수 있어요.</p>
 <p>애드온 자신의 파일을 검사하는 동사가 <code>__validate</code>예요. 코어는 파일의 id와 절대 경로를 담은 JSON 요청 하나를 stdin으로 보내고, 애드온은 stdout으로 JSON 값 하나를 답해요.</p>
 <pre><code>{"schema": 1, "file": "profiles", "path": "/home/alice/.config/my-workspace/repo.yaml"}</code></pre>
 <pre><code>{"ok": false, "problems": [{"line": 4, "message": "alias p72 is used twice"}]}</code></pre>

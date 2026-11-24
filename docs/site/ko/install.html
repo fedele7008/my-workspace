@@ -160,8 +160,8 @@ Apply these changes? [y/N] y
 <pre><code><span class="p">$ </span>mw version
 my-workspace dev (protocol 1)
 <span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>PATH 열에는 코어가 애드온을 찾은 위치가 나와요.</figcaption>
 </figure>
 <p><code>mw</code>는 코어로 바로 통하는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>예요. 받은 내용을 그대로 넘기기 때문에 <code>mw addons</code>, <code>mw version</code>, <code>mw config init</code>이 모두 동작해요.</p>

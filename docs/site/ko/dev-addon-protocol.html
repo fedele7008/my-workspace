@@ -132,12 +132,14 @@
 <li>명령은 비어 있으면 안 되고, id와 기본 이름이 올바르고 겹치지 않아야 해요.</li>
 <li><code>provides</code> 항목은 모두 애드온 자기 이름으로 시작해야 해요.</li>
 <li><code>files</code> 항목은 올바르고 겹치지 않는 id와 안전한 경로를 가져야 하고, 최대 16개예요(<a href="#editable-files-and-validation">편집할 수 있는 파일과 검증</a> 참고). <code>features</code>는 받은 그대로 보관해요.</li>
+<li><code>settings</code> 항목은 올바르고 겹치지 않는 <code>key</code>와 아는 <code>type</code>을 가져야 하고, 최대 64개예요(<code>checkSettings</code>, <code>protocol.MaxSettings</code>). 규칙이 하나라도 깨지면 <code>files</code>처럼 매니페스트 전체를 거부해요.</li>
 <li>모르는 필드는 무시해요.</li>
 </ul>
 <p>선택 필드 <code>lifecycle</code>은 애드온이 답하는 <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a>를 나열해요. <code>export</code>, <code>import</code>, <code>doctor</code>가 있어요. 이 필드는 <code>HasLifecycle</code> 한 곳에서만 읽어요. 목록이 없거나 코어가 모르는 값이면 어떤 동사와도 맞지 않아서, 코어는 그 동사를 보내지 않아요.</p>
+<p>선택 필드 <code>settings</code>는 애드온 자신의 설정 키를 <code>{"key": "work_root", "type": "string"}</code> 모양으로 나열해요. 타입은 <code>string</code>, <code>bool</code>, <code>list</code>이고, 키는 <code>^[a-z][a-z0-9_]{0,63}$</code>에 맞아야 해요. 코어는 이 목록을 한 가지 일에만 써요. <code>config.yaml</code>에 <code>addons.&lt;name&gt;</code>을 쓸 때(<code>addons enable</code>, <code>addons rename</code>, <code>addons disable</code>) 선언된 키를 모두 <code>settings</code> 아래에 빈 값으로 함께 써요. <code>string</code>은 <code>""</code>, <code>bool</code>은 <code>false</code>, <code>list</code>는 <code>[]</code>예요. 이미 있는 값은 절대 바꾸지 않고, 설정을 목록과 대조해 검사하지도 않고, 목록으로 값을 읽지도 않아요. 이 필드를 모르는 코어는 무시해요. repo 애드온은 설정을 파싱하는 구조체에서 <code>repoaddon.SettingKeys</code>로 목록을 만들어서, 새 설정을 빠뜨릴 수 없어요.</p>
 <p>선택 필드 <code>features</code>는 애드온이 구현한 것을 나열해요. <code>help</code>, <code>complete</code>, <code>validate</code>가 있어요(<a href="#completion-and-help">탭 완성과 도움말</a> 참고). 코어는 모르는 값을 무시하므로 <code>features</code>는 받은 그대로 보관하고, 필요한 곳(예를 들어 <code>doctor</code>와 완성 경로)에서 읽어요.</p>
 <p>같은 실행 파일에서 되풀이될 실패는 캐시해요. 잘못됐거나, 너무 크거나, 이름이 틀렸거나, 호환되지 않는 매니페스트가 여기에 해당해요. 시간 초과와 실행 실패는 캐시하지 않아요. 캐시 키는 경로, 크기, 수정 시각, inode, 프로토콜 버전, <code>cache</code>예요. 캐시에서 찾은 항목도 지금 실행 중인 코어의 규칙으로 다시 파싱해요.</p>
-<p><code>cache</code> 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요. 이 숫자는 <code>internal/addon/manifest.go</code>의 <code>manifestCacheGen</code>이고 지금은 3이에요. 1은 <code>lifecycle</code>이 없던 모양, 2는 그것을 더한 모양, 3은 <code>features</code>와 <code>files</code>를 더한 모양이에요. 그래서 <code>features</code>와 <code>files</code>가 생기기 전에 캐시된 매니페스트는 한 번 빗나가고, 이제 그것을 선언하는 애드온은 다시 읽어요.</p>
+<p><code>cache</code> 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요. 이 숫자는 <code>internal/addon/manifest.go</code>의 <code>manifestCacheGen</code>이고 지금은 4예요. 1은 <code>lifecycle</code>이 없던 모양, 2는 그것을 더한 모양, 3은 <code>features</code>와 <code>files</code>를 더한 모양, 4는 <code>settings</code>를 더한 모양이에요. 그래서 <code>settings</code>가 생기기 전에 캐시된 매니페스트는 한 번 빗나가고, 이제 그것을 선언하는 애드온은 다시 읽어요.</p>
 <h3 id="completion-and-help"><a class="anchor" href="#completion-and-help">탭 완성과 도움말</a></h3>
 <p>도움말과 탭 완성은 규약의 일부예요. 사용자는 자기가 고른 이름을 입력하고, 그 뒤에서도 <code>-h</code>와 Tab이 동작하리라고 기대해요. <a href="authoring.html">애드온 만들기</a>는 같은 내용을 애드온을 만드는 사람의 입장에서 설명해요.</p>
 <p>모든 함수에는 작은 완성기 스텁이 붙어요. <code>internal/dialect</code>가 셸마다 있는 템플릿으로 이 스텁을 렌더링하고(애드온 함수는 <code>RenderComplete</code>, 진입 함수는 <code>RenderEntryComplete</code>), <code>initgen</code>이 함수 뒤에 써 넣어요. 스텁은 입력 줄을 공용 <code>__mw_complete</code> 함수에 넘기면서 숨겨진 명령 하나를 지정할 뿐이에요.</p>
@@ -235,7 +237,7 @@
 <li><code>path</code>는 <code>MW_CONFIG_DIR</code> 기준의 상대 경로예요. 깔끔해야 하고(<code>./</code>, <code>//</code>, 끝의 <code>/</code>가 없어야 해요), <code>..</code>와 제어 문자가 없어야 하고, 코어 자신의 파일인 <code>config.yaml</code>이면 안 돼요.</li>
 <li>항목은 최대 16개예요(<code>protocol.MaxConfigFiles</code>).</li>
 </ul>
-<p><code>config edit &lt;add-on&gt; [--file id]</code>(<code>internal/cli/config_edit.go</code>)는 선언된 파일마다, 없으면 <code>&lt;name&gt;.yaml</code>이 있을 때 그 파일을, 그리고 settings 블록(<code>--file settings</code>, <code>config.yaml</code>의 해당 줄에서 열려요)을 보여 줘요. 대상이 여럿이면 어느 것인지 묻고, <code>--file</code>로 지정하면 묻지 않아요. 흐름은 어느 대상이든 같아요. 파일을 세션 폴더에 백업하고, 편집기를 실행하고, 결과를 검사하고, 깨진 파일이면 다시 편집, 백업 복원, 그대로 두기 중에서 고르게 해요.</p>
+<p><code>config edit &lt;add-on&gt; [--file id]</code>(<code>internal/cli/config_edit.go</code>)는 settings 블록(<code>--file settings</code>, <code>config.yaml</code>의 해당 줄에서 열려요)을 맨 앞에, 그다음 선언된 파일마다, 없으면 <code>&lt;name&gt;.yaml</code>이 있을 때 그 파일을 보여 줘요. 대상이 여럿이면 <code>--file</code>로 지정하지 않은 한 코어의 피커(<code>picker.RunWith</code>, <code>pick</code>이 부르는 것과 같은 호출)를 <code>which file of add-on &lt;name&gt;?</code>라는 제목으로 열고, settings 행이 맨 위에서 커서를 받아요. Esc나 Ctrl-C는 편집기 없이 종료 코드 1로 끝나고, 터미널이 없으면 선택지를 stderr에 나열하고 종료 코드 1로 끝나요. 흐름은 어느 대상이든 같아요. 파일을 세션 폴더에 백업하고, 편집기를 실행하고, 결과를 검사하고, 깨진 파일이면 다시 편집, 백업 복원, 그대로 두기 중에서 고르게 해요.</p>
 <p>애드온 파일의 검사는 <code>__validate</code> 동사가 맡아요. 코어는 stdin으로 JSON 요청 하나, <code>{"schema":1,"file":"&lt;id&gt;","path":"&lt;absolute path&gt;"}</code>를 보내고, 애드온은 값 하나, <code>{"ok":false,"problems":[{"line":3,"message":".."}]}</code>로 답해요. <code>line</code>은 1부터 세고 0은 줄 없음이에요. <code>addon.RunValidate</code>는 이 호출을 <code>core.addon_timeout</code>을 기한으로 삼아 보호된 실행기로 돌려요. 요청은 최대 4 KiB, 응답은 최대 64 KiB예요. 코어는 문제를 50개까지 남기고, 메시지마다 정리(sanitize)해서 500자에서 자르고, 애드온이 보낸 다른 글은 되풀이하지 않아요.</p>
 <p><code>ok</code>가 false인 응답은 깨진 파일이라는 뜻이고 복구 흐름을 시작해요. <code>ok</code>가 true이면서 문제가 있는 응답은 그 문제를 경고로 보여 줘요. 호출이 실패하거나 애드온에 <code>validate</code> 기능이 없으면, 파일을 검증하지 못했다는 안내만 출력하고 사용자를 막지 않아요. <code>Handlers.Validate</code>를 설정하면 SDK가 출력하는 매니페스트에 <code>validate</code>를 넣어 주고, 4 KiB를 넘거나 기대한 모양의 JSON이 아닌 요청에는 종료 코드 2로 끝나요.</p>
 <h3 id="working-trees"><a class="anchor" href="#working-trees">작업 트리</a></h3>
@@ -415,6 +417,11 @@
 <td>16</td>
 </tr>
 <tr>
+<td>매니페스트</td>
+<td><code>settings</code> 항목</td>
+<td>64</td>
+</tr>
+<tr>
 <td>번들</td>
 <td>항목 수</td>
 <td>256</td>
@@ -451,7 +458,7 @@
 <li><strong>호환, 버전 유지:</strong> 새 선택 매니페스트 필드(예전 코어는 모르는 필드를 무시해요)와 새 기능. pick 요청의 새 선택 필드와, 필드가 늘어난 응답 타입도 여기에 들어가요(소비자는 모르는 필드를 무시해요).</li>
 <li><strong>생명주기 동사</strong>는 버전을 올리지 않고 들어왔어요. 예전 코어는 <code>lifecycle</code> 필드를 무시하고 이 동사를 보내지 않아요. 이 필드가 없는 애드온은 그 작업에서 빠져요. 매니페스트 캐시 키의 <code>cache</code> 숫자 덕분에 새 코어는 그런 애드온에 다시 물어봐요.</li>
 <li><strong><code>MW_DOCTOR_ONLINE</code></strong>도 버전을 올리지 않고 들어왔어요. 요청 필드나 새 인자가 아니라 환경 변수인 데에는 세 가지 이유가 있어요. <code>__doctor</code>에는 요청이 없어서, 필드를 넣으면 모든 애드온에게 호출의 모양이 바뀌어요. 핸들러 시그니처도 그대로예요. SDK가 이 변수를 읽어 <code>Context.DoctorOnline</code>에 담아 주기 때문이에요. 그리고 예전 애드온이나 SDK를 쓰지 않는 애드온은 모르는 변수를 그냥 무시하지만, 새 인자는 서드파티 애드온이 사용법 오류로 끝나게 만들 수 있어요. 이 변수를 무시하는 애드온은 하던 대로 오프라인 점검을 하고, 예전 코어는 이 변수를 설정하지 않아요.</li>
-<li><strong>완성, 검증, 파일, 이름, 기호</strong>도 버전을 올리지 않고 들어왔어요. <code>__complete</code>와 <code>__validate</code>는 예전 코어가 절대 보내지 않는 동사예요. <code>features</code>와 <code>files</code>는 예전 코어가 무시하는 선택 매니페스트 필드예요. <code>MW_COMMAND_NAMES</code>와 <code>MW_UI</code>는 예전 애드온이 무시하는 변수이고, <code>PickRequest.Title</code>은 선택 필드예요. 작업 트리도 새 버전이 필요 없어요. <code>ExportRequest.Trees</code>는 요청하지 않으면 빠지고, 트리가 있는 번들은 형식 2에 <code>min_reader</code> 2라서 예전 리더는 깔끔하게 거부하며, 트리가 없는 번들은 형식 1 그대로예요.</li>
+<li><strong>완성, 검증, 파일, 이름, 기호</strong>도 버전을 올리지 않고 들어왔어요. <code>__complete</code>와 <code>__validate</code>는 예전 코어가 절대 보내지 않는 동사예요. <code>features</code>와 <code>files</code>는 예전 코어가 무시하는 선택 매니페스트 필드예요. <code>MW_COMMAND_NAMES</code>와 <code>MW_UI</code>는 예전 애드온이 무시하는 변수이고, <code>PickRequest.Title</code>은 선택 필드예요. 작업 트리도 새 버전이 필요 없어요. <code>ExportRequest.Trees</code>는 요청하지 않으면 빠지고, 트리가 있는 번들은 형식 2에 <code>min_reader</code> 2라서 예전 리더는 깔끔하게 거부하며, 트리가 없는 번들은 형식 1 그대로예요. <code>settings</code>도 예전 코어가 무시하는 선택 매니페스트 필드 하나일 뿐이라서, 이것을 선언한 매니페스트도 그곳에서 그대로 불러와져요.</li>
 <li><strong>도움말과 탭 완성은 이번 릴리스부터 필수예요.</strong> 이 저장소에 들어 있는 애드온은 <code>help</code>를 선언하고 <code>__complete</code>에 답해야 하고, 적합성 테스트가 이를 강제해요. 다른 애드온도 같게 하기를 기대해요. 예전 애드온도 계속 동작해요. <code>__complete</code>를 받지 않고, 함수는 전과 같이 정의되고, <code>doctor</code>가 <code>help</code> 또는 <code>complete</code>를 선언하지 않았다는 경고(종료 코드 1)를 보여 줘요. SDK의 <code>CommandSpec</code>과 <code>CompleteArgs</code>를 쓰면 둘 다 쉽게 맞출 수 있어요. 예전 코어가 실행한 애드온은 <code>MW_COMMAND_NAMES</code>도 <code>MW_UI</code>도 받지 못하므로, SDK가 매니페스트의 기본 이름과 유니코드 기호로 되돌아가요.</li>
 <li><strong>새 버전 필요:</strong> 동사, 환경 변수, 디렉티브 op, 매니페스트 필드를 없애거나 이름을 바꾸는 경우. 기존 필드의 의미를 바꾸거나, 예전에 불러와지던 매니페스트를 무효로 만들거나, 소비자가 이미 파싱하는 응답의 모양을 바꾸는 경우도 마찬가지예요.</li>
 <li><strong>예약 필드</strong>(<code>wraps</code>, <code>init.inputs</code>)는 지금도 디코딩하고 검증해요. 그래서 나중에 실제로 쓰기 시작해도 버전을 올릴 필요가 없어요. 잘못된 값은 지금 거부하기 때문에, 나중 릴리스가 예전 매니페스트 때문에 놀랄 일도 없어요.</li>

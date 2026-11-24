@@ -449,7 +449,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <tbody>
 <tr>
 <td><code>TestConfigEditTTY</code></td>
-<td><code>config edit</code> opens the file in <code>$EDITOR</code> and checks it afterwards. An unchanged file prints <code>no changes</code> and leaves no backup. After a broken edit the user may restore the backup or edit again, and for an add-on file the message names the line of the mistake. With two files to choose from, <code>config edit repo</code> asks which.</td>
+<td><code>config edit</code> opens the file in <code>$EDITOR</code> and checks it afterwards. An unchanged file prints <code>no changes</code> and leaves no backup. After a broken edit the user may restore the backup or edit again, and for an add-on file the message names the line of the mistake. With two files to choose from, <code>config edit repo</code> opens the picker: Enter takes the first row, the settings block, and Esc exits 1 without an editor.</td>
 </tr>
 <tr>
 <td><code>TestAddonsEnableForm</code></td>

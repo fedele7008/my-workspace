@@ -95,8 +95,8 @@ repo
 <p>Doctor also covers what a new terminal tells you. Open one, read any warnings at the top, and list your add-ons:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>A healthy setup: the repo add-on is turned on and answered correctly.</figcaption>
 </figure>
 <p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, a short name for the <a href="glossary.html#core">core</a> program, so <code>my-workspace addons</code> prints the same table. It lists every <a href="glossary.html#add-on">add-on</a> the core can see. <code>enabled</code> means you turned it on, and <code>ok</code> means it loaded. Then find the warning or symptom below.</p>
@@ -498,7 +498,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code> (exit 1). The folder is already there, and the network was not touched. Pick another folder with <code>--dir</code> or <code>--parent</code>, change <code>dir_template</code>, or remove the old folder yourself.</li>
 <li><code>repo: target ~/work/prod-7.2 already exists, and so does ~/work/prod-release-7.2; nothing was cloned</code> (exit 1). Both default folders for this clone exist. The clone tries two names, as the next entry explains. Pick another folder with <code>--dir</code>, or remove one of the two.</li>
 <li><code>repo: alias "x" is already used by PATH; nothing was cloned</code>. Another profile has that alias, so choose a different one.</li>
-<li><code>repo clone: URL 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code> (exit 2). You already have this remote and ref, and a second copy needs its own alias. Run the clone again with <code>--alias NAME</code>. In a terminal, the clone asks for the alias instead. <a href="addon-repo.html#clone-details">repo clone in detail</a> explains the rule.</li>
+<li><code>repo clone: URL 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code> (exit 2). You already have this remote and ref, and a second copy needs its own alias. Run the clone again with <code>--alias NAME</code>. In a terminal, the clone asks for the alias instead. <a href="addon-repo.html#repo-clone">repo clone</a> explains the rule.</li>
 <li><code>repo clone: URL has no default branch; pass a ref: repo clone &lt;url&gt; &lt;ref&gt;</code> (exit 2). You gave no ref, there was no terminal to pick one, and the remote does not say which branch is its default. Name the ref yourself.</li>
 <li><code>repo clone: URL has no branches or tags; nothing was cloned</code>. The remote is empty. Push something to it first.</li>
 <li><code>repo: ref "x" is neither a branch nor a tag on URL; a commit cannot be cloned directly: clone a branch or tag, then check out the commit</code>. The remote has no branch or tag with that name. A commit hash does not work as a ref here, so clone a branch or tag and run <code>git checkout</code> on the commit.</li>
@@ -507,7 +507,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <p><strong>You see:</strong> a note, and the clone worked:</p>
 <pre><code>repo: note: ~/work/prod-7.2 already exists; cloning into ~/work/prod-release-7.2 instead</code></pre>
 <p><strong>Why:</strong> this is not an error. The first folder name, built from <code>dir_template</code>, was taken, perhaps by another branch of the same version. The clone then tried <code>{project}-{ref}</code> and used that. With <code>--dir</code> there is no second try.</p>
-<p><strong>Fix:</strong> nothing. The new profile points at the folder in the note. <code>repo ls</code> shows it, and <a href="addon-repo.html#clone-details">repo clone in detail</a> has the naming rules.</p>
+<p><strong>Fix:</strong> nothing. The new profile points at the folder in the note. <code>repo ls</code> shows it, and <a href="addon-repo.html#repo-clone">repo clone</a> has the naming rules.</p>
 <h3 id="entries-in-repo-yaml-are-ignored"><a class="anchor" href="#entries-in-repo-yaml-are-ignored">Entries in repo.yaml are ignored</a></h3>
 <p><strong>You see:</strong> warnings like these whenever a repo command reads <code>repo.yaml</code>:</p>
 <ul>

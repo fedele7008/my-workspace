@@ -98,7 +98,9 @@
 <li><strong>모든 명령의 도움말:</strong> <code>-h</code>, <code>--help</code>, <code>help</code>가 코어와 애드온의 명령, 하위 명령의 사용법을 내가 고른 이름으로 보여 줘요.</li>
 <li><strong>탭 완성:</strong> <a href="glossary.html#tab-completion">탭 자동 완성(tab completion)</a>은 bash, zsh, fish에서 <code>mw</code>와 모든 애드온 함수에 대해 내가 고른 이름으로 동작해요. <a href="install.html#tab-completion">탭 자동 완성</a>을 보세요. 아무 반응이 없을 때는 <a href="troubleshooting.html#tab-offers-nothing">Tab을 눌러도 아무것도 나오지 않을 때</a>를 보세요.</li>
 <li><strong>명령 하나로 애드온 설정:</strong> <code>my-workspace addons enable</code>, <code>disable</code>, <code>rename</code>이 <code>config.yaml</code>을 직접 고치지 않고도 애드온을 켜고 끄고 함수 이름을 바꿔요. <a href="configuration.html#function-names">함수 이름</a>을 보세요.</li>
-<li><strong>설정 파일 열기:</strong> <code>my-workspace config edit</code>은 <code>config.yaml</code>이나 애드온의 파일을 열고, 백업을 만들고, 결과를 검사해요. <a href="configuration.html#config-edit">설정 파일 열기</a>를 보세요.</li>
+<li><strong>설정 파일 열기:</strong> <code>my-workspace config edit</code>은 <code>config.yaml</code>이나 애드온의 파일을 열고, 백업을 만들고, 결과를 검사해요. 파일이 여러 개이면 피커가 열리고, 애드온의 설정 블록이 맨 위에 있어요. <a href="configuration.html#cmd-config-edit">config edit</a>을 보세요.</li>
+<li><strong>모든 키를 써 주기:</strong> 도구가 쓰는 항목에는 아는 키가 모두 들어 있고, 빈 값은 기본값이라는 뜻이에요. 시작용 <code>config.yaml</code>, <code>addons enable</code>, repo 프로필이 그래요. <a href="configuration.html#config-yaml">첫 config.yaml 만들기</a>를 보세요.</li>
+<li><strong>모든 명령의 설명 한곳에:</strong> 명령마다 쓰임새, 사용법, 옵션, 예시, 참고가 있는 절이 있어요. <a href="getting-started.html#all-commands">한눈에 보는 모든 명령</a>을 보세요.</li>
 <li><strong>어디서나 내가 고른 이름:</strong> 도움말, 오류, doctor의 안내에 기본 이름이 아니라 내가 고른 함수 이름이 나와요.</li>
 <li><strong>표시 옵션:</strong> <code>ui</code> 섹션이 테마, 기호, 피커를 바꿔요. <a href="configuration.html#display-options">표시 옵션</a>을 보세요.</li>
 <li><strong>작업 트리를 담은 내보내기:</strong> <code>my-workspace export --with-trees</code>가 체크아웃 전체를 옮겨서, 푸시한 적 없는 저장소도 옮길 수 있어요. <a href="addon-repo.html#moving-working-trees">작업 트리 옮기기</a>를 보세요.</li>

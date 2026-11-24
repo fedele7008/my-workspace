@@ -89,8 +89,10 @@ my-workspace-repo</code></pre>
 /home/you/.config/my-workspace/config.yaml</code></pre>
 <figcaption>The command never overwrites a file that already exists.</figcaption>
 </figure>
+<p>Usage: <code>my-workspace config init</code>. More in <a href="configuration.html#cmd-config-init">config init</a>.</p>
 <p>The file is called <code>config.yaml</code>. It holds the names of your commands and the list of add-ons you turned on.</p>
 <h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">5. Enable the repo add-on</a></h2>
+<p>Usage: <code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code>. More in <a href="configuration.html#cmd-addons-enable">addons enable</a>.</p>
 <p>Add-ons start switched off, so nothing runs that you did not ask for. One command turns the repo add-on on and edits <code>config.yaml</code> for you, so you do not open the file. The shell line from step 6 is not in place yet, so type the program's full name:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons enable repo
@@ -111,11 +113,20 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
 <figcaption>This version skips the questions. <code>--yes</code> answers the y/N for you, which is what a script needs because it has no terminal, and each <code>--name</code> picks a function name up front as <code>command-id=new-name</code>.</figcaption>
 </figure>
-<p>The rest of this guide keeps the default names <code>repo</code> and <code>rj</code>, so run the command without <code>--name</code> if you want to follow it letter by letter. Either way, the command only changes a few lines of <code>config.yaml</code>. Your comments and blank lines stay. The relevant part of the file now reads like this:</p>
+<p>The rest of this guide keeps the default names <code>repo</code> and <code>rj</code>, so run the command without <code>--name</code> if you want to follow it letter by letter. Either way, the command only writes the entry of that add-on. Your comments and blank lines stay. The entry now reads like this:</p>
 <pre><code class="language-yaml">addons:
   repo:
-    enabled: true</code></pre>
-<p>The repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. To turn the add-on off again, run <code>my-workspace addons disable repo</code>. Your names and settings stay in the file, so enabling it later restores them. To rename a function later, see <a href="configuration.html#function-names">Function names</a>.</p>
+    enabled: true
+    commands: {}
+    settings:
+      work_root: ""
+      dir_template: ""
+      version_regex: ""
+      quiet_jump: false
+      single_branch: false
+      columns: []</code></pre>
+<p>The command writes every key the add-on knows. An empty value means the add-on's default, so you fill in only what you want to change.</p>
+<p>The repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. To turn the add-on off again, run <code>my-workspace addons disable repo</code>, see <a href="configuration.html#cmd-addons-disable">addons disable</a>. Your names and settings stay in the file, so enabling it later restores them. To rename a function later, see <a href="configuration.html#cmd-addons-rename">addons rename</a> and <a href="configuration.html#function-names">Function names</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. Add one line to your rc file</a></h2>
 <p>This line is what connects my-workspace to your shell. The easiest way is to let my-workspace add it for you. Run the command for your shell. It shows the change and asks before it writes anything.</p>
 <figure class="term" data-ui>
@@ -131,6 +142,7 @@ Apply these changes? [y/N] y
 <span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
 <figcaption>The change is shown first. When the file already exists, the old one is copied into a backup folder.</figcaption>
 </figure>
+<p>Usage: <code>my-workspace hook install [bash|zsh|fish ...] [--yes]</code>. More in <a href="configuration.html#cmd-hook">hook</a>.</p>
 <p>The command adds a small <a href="glossary.html#marker-block">marker block</a> at the end of your rc file, after anything that sets up your <code>PATH</code>. Answer <code>y</code> to apply it, or add <code>--yes</code> to skip the question. Running it again changes nothing.</p>
 <p>If you prefer to type the line yourself, use the one in this table. Later, <code>my-workspace hook install</code> recognises it and leaves it alone.</p>
 <div class="table-wrap">
@@ -168,10 +180,11 @@ Apply these changes? [y/N] y
 <pre><code><span class="p">$ </span>mw version
 my-workspace dev (protocol 1)
 <span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>The PATH column shows where the core found the add-on.</figcaption>
 </figure>
+<p>These are <a href="configuration.html#cmd-version">version</a> and <a href="configuration.html#cmd-addons">addons</a>. Their usage is <code>my-workspace version</code> and <code>my-workspace addons</code>.</p>
 <p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, your direct line to the core. It passes everything on to the core, so <code>mw addons</code> means <code>my-workspace addons</code>.</p>
 <p>You should see <code>enabled</code> in the <code>STATE</code> column and <code>ok</code> in the <code>STATUS</code> column. That means the add-on loaded. If <code>repo</code> or <code>rj</code> is missing, see <a href="troubleshooting.html#functions-are-missing">Troubleshooting</a>.</p>
 <p>Two more things are worth trying right away, because they save you from remembering anything. First, ask for help:</p>
@@ -218,6 +231,7 @@ Add-on functions:
 /home/you/work/prod-7.2</code></pre>
 <figcaption>Dimmed lines are the add-on's messages on stderr. Git's own progress lines are left out.</figcaption>
 </figure>
+<p>Usage: <code>repo clone &lt;url&gt; [&lt;ref&gt;] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]</code>. More in <a href="addon-repo.html#repo-clone">repo clone</a>.</p>
 <p>Leave the branch or tag out and, in a terminal, a list opens with the remote's <a href="glossary.html#default-branch">default branch</a> first, so Enter takes it. In a script, with no terminal, the default branch is cloned.</p>
 <p>The checkout went into <code>~/work</code>, named after the project and version: <code>prod-7.2</code>. You can change both rules in the repo add-on's <a href="addon-repo.html#settings">settings</a>.</p>
 <h3 id="register-an-existing-clone"><a class="anchor" href="#register-an-existing-clone">Or register a clone you already have</a></h3>
@@ -226,6 +240,7 @@ Add-on functions:
 <pre><code><span class="p">$ </span>repo add --path ~/src/tools
 <span class="e">registered tools (~/src/tools)</span></code></pre>
 </figure>
+<p>Usage: <code>repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]</code>. More in <a href="addon-repo.html#repo-add">repo add</a>.</p>
 <p>To register many clones at once, see <a href="addon-repo.html#repo-scan">repo scan</a>.</p>
 <h2 id="see-your-repos"><a class="anchor" href="#see-your-repos">9. See your repos</a></h2>
 <p>Listing your profiles is a quick way to check what the add-on knows. <code>repo ls</code> prints one row per profile:</p>
@@ -236,6 +251,7 @@ Add-on functions:
           tools             main  ~/src/tools      ssh://git@example.com/acme/tools.git</code></pre>
 <figcaption>A profile with no version, like tools here, has an empty version column.</figcaption>
 </figure>
+<p>Usage: <code>repo ls</code>. More in <a href="addon-repo.html#repo-ls">repo ls</a>.</p>
 <p>If you used only one of the two ways in step 8, you see one row.</p>
 <h2 id="jump-with-rj"><a class="anchor" href="#jump-with-rj">10. Jump with rj</a></h2>
 <p>This is the payoff: you get back to a checkout from anywhere with a few letters. Go somewhere else first, then jump back by project and version:</p>
@@ -246,6 +262,7 @@ Add-on functions:
 /home/you/work/prod-7.2</code></pre>
 <figcaption>A jump prints nothing of its own. Only the shell's directory changes.</figcaption>
 </figure>
+<p>Usage: <code>rj [&lt;alias|dir|project version&gt;][/sub/dir]</code>. More in <a href="addon-repo.html#repo-jump">jump</a>.</p>
 <p>You don't have to type the name exactly. <a href="glossary.html#fuzzy-match">Fuzzy matching</a> finds a name from some of its letters, typed in order:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cd ~
@@ -261,7 +278,7 @@ Add-on functions:
 <ul>
 <li><a href="addon-repo.html#the-picker">The picker</a>: its keys and how it filters.</li>
 <li><a href="configuration.html#function-names">Function names</a>: use <code>j</code> instead of <code>rj</code>, or any name you like.</li>
-<li><a href="configuration.html#config-edit">Open your config files</a>: <code>mw config edit</code> opens one in your editor and checks it afterwards.</li>
+<li><a href="configuration.html#cmd-config-edit">Open your config files</a>: <code>mw config edit</code> opens one in your editor and checks it afterwards, and <code>mw config edit repo</code> lets you pick the file, settings first.</li>
 <li><a href="configuration.html#display-options">Display options</a>: colours, symbols and the look of the picker.</li>
 <li><a href="addon-repo.html">Repo add-on</a>: edit, remove and scan, and every way to jump.</li>
 <li><a href="install.html#move-to-a-new-machine">Move to a new machine</a>: export your settings and import them on another computer.</li>
@@ -283,6 +300,126 @@ Add-on functions:
 /home/you</code></pre>
 <figcaption>The list goes to stderr. Exit code 75 means the picker needed a terminal and found none.</figcaption>
 </figure>
+<h2 id="all-commands"><a class="anchor" href="#all-commands">All commands at a glance</a></h2>
+<p>Every command you can type, with a link to its full section. The first block is the core, <code>my-workspace</code>, and the second is the repo add-on. <code>mw</code> stands for <code>my-workspace</code>, and your own names replace <code>repo</code> and <code>rj</code> if you renamed them.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+<th>Details</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>my-workspace version</code></td>
+<td>Prints the core version.</td>
+<td><a href="configuration.html#cmd-version">version</a></td>
+</tr>
+<tr>
+<td><code>my-workspace init &lt;bash|zsh|fish&gt;</code></td>
+<td>Prints the script your rc line runs.</td>
+<td><a href="configuration.html#cmd-init">init</a></td>
+</tr>
+<tr>
+<td><code>my-workspace config init</code></td>
+<td>Writes a commented starter <code>config.yaml</code>.</td>
+<td><a href="configuration.html#cmd-config-init">config init</a></td>
+</tr>
+<tr>
+<td><code>my-workspace config edit [add-on] [--file ID]</code></td>
+<td>Opens a config file in your editor and checks it afterwards.</td>
+<td><a href="configuration.html#cmd-config-edit">config edit</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons</code></td>
+<td>Lists the add-ons and their state.</td>
+<td><a href="configuration.html#cmd-addons">addons</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons enable &lt;name&gt;</code></td>
+<td>Turns an add-on on.</td>
+<td><a href="configuration.html#cmd-addons-enable">addons enable</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons disable &lt;name&gt;</code></td>
+<td>Turns an add-on off and keeps its settings.</td>
+<td><a href="configuration.html#cmd-addons-disable">addons disable</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons rename &lt;name&gt; &lt;id&gt;=&lt;new&gt;</code></td>
+<td>Changes the function name of one add-on command.</td>
+<td><a href="configuration.html#cmd-addons-rename">addons rename</a></td>
+</tr>
+<tr>
+<td><code>my-workspace doctor</code></td>
+<td>Checks your setup and says how to fix problems.</td>
+<td><a href="configuration.html#cmd-doctor">doctor</a></td>
+</tr>
+<tr>
+<td><code>my-workspace export [FILE]</code></td>
+<td>Writes your workspace into one encrypted bundle.</td>
+<td><a href="configuration.html#cmd-export">export</a></td>
+</tr>
+<tr>
+<td><code>my-workspace import FILE</code></td>
+<td>Restores a bundle on this machine.</td>
+<td><a href="configuration.html#cmd-import">import</a></td>
+</tr>
+<tr>
+<td><code>my-workspace inspect FILE</code></td>
+<td>Shows what a bundle holds and changes nothing.</td>
+<td><a href="configuration.html#cmd-inspect">inspect</a></td>
+</tr>
+<tr>
+<td><code>my-workspace hook install SHELL</code></td>
+<td>Adds the my-workspace line to your rc file, or removes it with <code>hook remove</code>.</td>
+<td><a href="configuration.html#cmd-hook">hook</a></td>
+</tr>
+<tr>
+<td><code>repo clone &lt;url&gt; [&lt;ref&gt;]</code></td>
+<td>Clones a repository, registers it and moves you into it.</td>
+<td><a href="addon-repo.html#repo-clone">repo clone</a></td>
+</tr>
+<tr>
+<td><code>repo add</code></td>
+<td>Registers a clone you already have.</td>
+<td><a href="addon-repo.html#repo-add">repo add</a></td>
+</tr>
+<tr>
+<td><code>repo scan [DIR]</code></td>
+<td>Finds many clones and registers the new ones.</td>
+<td><a href="addon-repo.html#repo-scan">repo scan</a></td>
+</tr>
+<tr>
+<td><code>repo ls</code></td>
+<td>Lists your profiles.</td>
+<td><a href="addon-repo.html#repo-ls">repo ls</a></td>
+</tr>
+<tr>
+<td><code>repo edit &lt;target&gt;</code></td>
+<td>Changes the fields of a profile.</td>
+<td><a href="addon-repo.html#repo-edit">repo edit</a></td>
+</tr>
+<tr>
+<td><code>repo rm &lt;target&gt;</code></td>
+<td>Forgets a profile and keeps the files.</td>
+<td><a href="addon-repo.html#repo-rm">repo rm</a></td>
+</tr>
+<tr>
+<td><code>rj [&lt;alias|dir|project version&gt;]</code></td>
+<td>Jumps to a profile, or opens the picker.</td>
+<td><a href="addon-repo.html#repo-jump">jump</a></td>
+</tr>
+<tr>
+<td><code>repo help</code></td>
+<td>Prints a summary of the repo commands.</td>
+<td><a href="addon-repo.html#repo-help">repo help</a></td>
+</tr>
+</tbody>
+</table>
+</div>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>

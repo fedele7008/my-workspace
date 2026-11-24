@@ -160,8 +160,8 @@ Apply these changes? [y/N] y
 <pre><code><span class="p">$ </span>mw version
 my-workspace dev (protocol 1)
 <span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>The PATH column shows where the core found the add-on.</figcaption>
 </figure>
 <p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, your direct line to the core. It passes everything on, so <code>mw addons</code>, <code>mw version</code> and <code>mw config init</code> all work.</p>

@@ -95,8 +95,8 @@ repo
 <p>새 터미널이 알려 주는 내용도 doctor가 함께 다뤄요. 새 터미널을 열어 맨 위의 경고를 읽고, 애드온 목록을 확인해 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>정상 상태예요. repo 애드온이 켜져 있고 질문에 제대로 답했어요.</figcaption>
 </figure>
 <p><code>mw</code>는 <a href="glossary.html#core">코어(core)</a> 프로그램을 짧게 부르는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>라서 <code>my-workspace addons</code>도 같은 표를 보여 줘요. 이 표에는 코어가 찾은 <a href="glossary.html#add-on">애드온(add-on)</a>이 모두 나와요. <code>enabled</code>는 직접 켜 둔 애드온이고, <code>ok</code>는 문제없이 불러왔다는 표시예요. 그다음 아래에서 해당하는 경고나 증상을 찾아보세요.</p>
@@ -498,7 +498,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <li><code>repo: target ~/work/prod-7.2 already exists; nothing was cloned</code>(종료 코드 1). 폴더가 이미 있고, 네트워크에는 접속하지 않았어요. <code>--dir</code> 또는 <code>--parent</code> 옵션으로 다른 폴더를 고르거나, <code>dir_template</code>을 바꾸거나, 기존 폴더를 직접 지우세요.</li>
 <li><code>repo: target ~/work/prod-7.2 already exists, and so does ~/work/prod-release-7.2; nothing was cloned</code>(종료 코드 1). 이 클론에 쓸 기본 폴더 두 개가 모두 있어요. 클론은 다음 항목에서 설명하는 것처럼 이름을 두 가지 시도해요. <code>--dir</code>로 다른 폴더를 고르거나, 둘 중 하나를 지우세요.</li>
 <li><code>repo: alias "x" is already used by PATH; nothing was cloned</code>. 다른 프로필이 이미 그 별칭을 쓰고 있으니 다른 별칭을 고르세요.</li>
-<li><code>repo clone: URL 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code>(종료 코드 2). 같은 리모트와 ref가 이미 등록되어 있고, 두 번째 복사본에는 자기만의 별칭이 필요해요. <code>--alias NAME</code>을 붙여서 다시 클론하세요. 터미널에서는 별칭을 대신 물어봐요. 규칙은 <a href="addon-repo.html#clone-details">repo clone 자세히</a>에서 설명해요.</li>
+<li><code>repo clone: URL 7.2 is already registered as prod-7.2; pass --alias to clone a second copy</code>(종료 코드 2). 같은 리모트와 ref가 이미 등록되어 있고, 두 번째 복사본에는 자기만의 별칭이 필요해요. <code>--alias NAME</code>을 붙여서 다시 클론하세요. 터미널에서는 별칭을 대신 물어봐요. 규칙은 <a href="addon-repo.html#repo-clone">repo clone</a>에서 설명해요.</li>
 <li><code>repo clone: URL has no default branch; pass a ref: repo clone &lt;url&gt; &lt;ref&gt;</code>(종료 코드 2). ref를 주지 않았고, 고를 터미널도 없고, 리모트가 기본 브랜치를 알려 주지 않아요. ref를 직접 적어 주세요.</li>
 <li><code>repo clone: URL has no branches or tags; nothing was cloned</code>. 리모트가 비어 있어요. 먼저 무언가를 푸시하세요.</li>
 <li><code>repo: ref "x" is neither a branch nor a tag on URL; a commit cannot be cloned directly: clone a branch or tag, then check out the commit</code>. 원격 저장소에 그런 이름의 브랜치나 태그가 없어요. 커밋 해시는 여기서 ref로 쓸 수 없으니, 브랜치나 태그를 클론한 다음 그 커밋을 <code>git checkout</code> 하세요.</li>
@@ -507,7 +507,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <p><strong>증상:</strong> 안내가 한 줄 나오고, 클론은 성공해요.</p>
 <pre><code>repo: note: ~/work/prod-7.2 already exists; cloning into ~/work/prod-release-7.2 instead</code></pre>
 <p><strong>원인:</strong> 오류가 아니에요. <code>dir_template</code>으로 만든 첫 폴더 이름을 이미 쓰고 있었어요. 같은 버전의 다른 브랜치일 수 있어요. 그래서 클론이 <code>{project}-{ref}</code>를 시도해서 그 이름을 썼어요. <code>--dir</code>를 쓰면 두 번째 시도는 없어요.</p>
-<p><strong>해결:</strong> 할 일은 없어요. 새 프로필은 안내에 나온 폴더를 가리켜요. <code>repo ls</code>로 볼 수 있고, 이름 규칙은 <a href="addon-repo.html#clone-details">repo clone 자세히</a>에 있어요.</p>
+<p><strong>해결:</strong> 할 일은 없어요. 새 프로필은 안내에 나온 폴더를 가리켜요. <code>repo ls</code>로 볼 수 있고, 이름 규칙은 <a href="addon-repo.html#repo-clone">repo clone</a>에 있어요.</p>
 <h3 id="entries-in-repo-yaml-are-ignored"><a class="anchor" href="#entries-in-repo-yaml-are-ignored">repo.yaml의 항목이 무시될 때</a></h3>
 <p><strong>증상:</strong> repo 명령이 <code>repo.yaml</code>을 읽을 때마다 이런 경고가 나와요.</p>
 <ul>

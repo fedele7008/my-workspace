@@ -242,6 +242,10 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <td>Optional. The files your add-on owns, each with an <code>id</code>, a <code>path</code> and a <code>summary</code>. See <a href="#editable-files-and-validation">Editable files and validation</a>.</td>
 </tr>
 <tr>
+<td><code>settings</code></td>
+<td>Optional. The keys of your add-on's own settings, each with a <code>key</code> and a <code>type</code> of <code>string</code>, <code>bool</code> or <code>list</code>, at most 64 in all. When the core writes your add-on's entry in <code>config.yaml</code>, it also writes every key under <code>settings</code> with an empty value, <code>""</code>, <code>false</code> or <code>[]</code>, and never changes a value that is already there. An older core ignores the field. See <a href="dev-addon-protocol.html#manifest-handshake-and-cache">Add-on protocol and SDK</a>.</td>
+</tr>
+<tr>
 <td><code>wraps</code></td>
 <td>Reserved. It is read and checked, but not acted on yet.</td>
 </tr>
@@ -531,7 +535,7 @@ fmt.Fprintf(os.Stderr, "%s %s\n", sym.Arrow, dest)</code></pre>
 <li><code>summary</code> is optional. It labels the file when the user has to choose between several.</li>
 <li>You can declare at most 16 files.</li>
 </ul>
-<p><code>my-workspace config edit NAME</code> offers each file you declared, or <code>NAME.yaml</code> when you declared none and it exists, and the add-on's settings block in <code>config.yaml</code>. With several choices it asks which one, and <code>--file ID</code> picks one without asking. It saves a backup, opens the user's editor and checks the result. For a broken file the user can edit again, restore the backup or keep the file as it is.</p>
+<p><code>my-workspace config edit NAME</code> offers each file you declared, or <code>NAME.yaml</code> when you declared none and it exists, and the add-on's settings block in <code>config.yaml</code>. The settings block comes first. With several choices it opens the core's picker, with the settings block as the first and default row, and <code>--file ID</code> picks one without asking. It saves a backup, opens the user's editor and checks the result. For a broken file the user can edit again, restore the backup or keep the file as it is.</p>
 <p>The check of your own file is the verb <code>__validate</code>. The core sends one JSON request on stdin with the file's id and its absolute path, and you answer with one JSON value on stdout:</p>
 <pre><code>{"schema": 1, "file": "profiles", "path": "/home/alice/.config/my-workspace/repo.yaml"}</code></pre>
 <pre><code>{"ok": false, "problems": [{"line": 4, "message": "alias p72 is used twice"}]}</code></pre>

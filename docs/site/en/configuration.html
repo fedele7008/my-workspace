@@ -58,7 +58,6 @@
 <li><a href="#keys">All keys</a></li>
 <li><a href="#function-names">Function names</a></li>
 <li><a href="#display-options">Display options</a></li>
-<li><a href="#config-edit">Opening config files</a></li>
 <li><a href="#directories">Directories</a></li>
 <li><a href="#environment-variables">Environment variables</a></li>
 <li><a href="#core-commands">Core commands</a></li>
@@ -71,12 +70,28 @@
 <pre><code><span class="p">$ </span>my-workspace config init
 /home/you/.config/my-workspace/config.yaml</code></pre>
 </figure>
-<p>The comments in the starter file explain each line. To turn on the repo add-on, run <code>my-workspace addons enable repo</code>. It shows what the add-on adds, asks, and edits the file for you, and your comments stay. You can also do it by hand: replace the line <code>addons: {}</code> with three lines. Here is the smallest useful file:</p>
+<p>The comments in the starter file explain each line. The file lists every key the core knows, and the <code>ui</code> block holds empty values. An empty value means the default, exactly as if the key were missing, so you fill in only what you want to change. See <a href="#cmd-config-init">config init</a>.</p>
+<p>The end of the starter file looks like this, with its comments left out:</p>
+<pre><code class="language-yaml">ui:
+  theme: ""
+  symbols: ""
+  colors:
+    accent: ""
+    match: ""
+    selected: ""
+  picker:
+    max_rows: ""
+    layout: ""
+    prompt: ""
+    cursor: ""
+    marker: ""</code></pre>
+<p>To turn on the repo add-on, run <code>my-workspace addons enable repo</code>. It shows what the add-on adds, asks, and edits the file for you, and your comments stay. You can also do it by hand: replace the line <code>addons: {}</code> with three lines. Here is the smallest useful file:</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
     enabled: true</code></pre>
 <p>Then open a new shell, because the config is read when a shell starts. The new shell has the functions <code>repo</code> and <code>rj</code>. Without a config file, or with an empty one, you get the built-in defaults: no add-ons at all.</p>
+<p>When the tool writes an entry, it writes every key it knows. <code>my-workspace addons enable repo</code> writes <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every setting of the add-on, each one empty, see <a href="#cmd-addons-enable">addons enable</a>. An older file gets the missing keys the next time the tool writes that entry. Reading a file never changes it, and your comments, unknown keys and spelling stay.</p>
 <h3 id="a-fuller-example"><a class="anchor" href="#a-fuller-example">A fuller example</a></h3>
 <p>Once the basics work, you may want a different entry name, a renamed function or your own clone folder. This file does all three:</p>
 <pre><code class="language-yaml">schema: 1
@@ -147,7 +162,7 @@ addons:
 <td><code>addons.NAME.settings</code></td>
 <td>mapping</td>
 <td>none</td>
-<td>The add-on's own settings, handed to it as JSON in <code>MW_ADDON_SETTINGS</code>. Never put secrets here. Settings larger than 64 KiB are dropped with a warning.</td>
+<td>The add-on's own settings, handed to it as JSON in <code>MW_ADDON_SETTINGS</code>. An empty value means the add-on's default. Never put secrets here. Settings larger than 64 KiB are dropped with a warning.</td>
 </tr>
 <tr>
 <td><code>addons.NAME.wraps</code></td>
@@ -159,13 +174,13 @@ addons:
 <td><code>ui</code></td>
 <td>mapping</td>
 <td>defaults</td>
-<td>How the core draws its own screens. Every key inside has a default. See <a href="#display-options">Display options</a>.</td>
+<td>How the core draws its own screens. Every key inside has a default, and an empty value (<code>""</code>) counts as unset. See <a href="#display-options">Display options</a>.</td>
 </tr>
 </tbody>
 </table>
 </div>
 <p>An add-on name uses lower-case letters, digits and hyphens, starts with a letter and has at most 32 characters. The name <code>config</code> is reserved, because that add-on's own file would be <code>config.yaml</code>. A name that breaks these rules is skipped with a warning.</p>
-<p>The repo add-on's settings (<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>, <code>single_branch</code> and <code>quiet_jump</code>) are described in the <a href="addon-repo.html#settings">repo add-on guide</a>.</p>
+<p>The repo add-on's settings (<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>, <code>quiet_jump</code>, <code>single_branch</code> and <code>columns</code>) are described in the <a href="addon-repo.html#settings">repo add-on guide</a>.</p>
 <h2 id="function-names"><a class="anchor" href="#function-names">Function names</a></h2>
 <p>Rename a function when you want a shorter name, or when the default clashes with something you already use. The entry name and each add-on command become <a href="glossary.html#shell-function">shell functions</a>, and you name them all in <code>config.yaml</code>.</p>
 <p>Every name, yours or the add-on's default, must pass these checks in order. A name that fails one is skipped with a warning that names the config key. Your other functions still load.</p>
@@ -190,7 +205,7 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 </ul>
 <p>To switch an add-on off, run <code>my-workspace addons disable repo</code>. It only sets <code>enabled: false</code>. Your function names and settings stay in the file, so <code>addons enable</code> later brings it back as it was. Shells that are already open keep their functions until you open a new one.</p>
 <h2 id="display-options"><a class="anchor" href="#display-options">Display options: the ui section</a></h2>
-<p>The optional <code>ui</code> section in <code>config.yaml</code> changes how the core draws its own screens: the <a href="glossary.html#picker">picker</a>, the marks in <code>my-workspace doctor</code> and the export checklist. Add-ons receive the same symbol choice, so the repo add-on's messages follow it too. You never need this section. Without it, or with only some keys, every option has a default.</p>
+<p>The optional <code>ui</code> section in <code>config.yaml</code> changes how the core draws its own screens: the <a href="glossary.html#picker">picker</a>, the marks in <code>my-workspace doctor</code> and the export checklist. Add-ons receive the same symbol choice, so the repo add-on's messages follow it too. You never need this section. Without it, or with only some keys, every option has a default. A key whose value is empty (<code>""</code>) counts as missing, which is why the starter file can list every <code>ui</code> key with an empty value and still load without a warning.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -284,29 +299,6 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
     cursor: "&gt;"
     marker: "x"</code></pre>
 <p>The columns of the repo picker and of <code>repo ls</code> are not part of <code>ui</code>. They are a setting of the repo add-on, <code>addons.repo.settings.columns</code>. See the repo add-on's <a href="addon-repo.html#settings">settings</a>.</p>
-<h2 id="config-edit"><a class="anchor" href="#config-edit">Opening config files</a></h2>
-<p>You can edit <code>config.yaml</code> with any editor, but <code>my-workspace config edit</code> is safer. It opens the file, saves a backup first and checks the result when you leave the editor, so a typo does not break your next shell. It needs a terminal.</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>mw config edit
-<span class="p">$ </span>mw config edit repo
-<span class="p">$ </span>mw config edit repo --file profiles
-<span class="p">$ </span>mw config edit repo --file settings</code></pre>
-<figcaption>The first line opens <code>config.yaml</code>. The others open files of the repo add-on.</figcaption>
-</figure>
-<ul>
-<li><code>mw config edit</code> opens the core's <code>config.yaml</code>. If it does not exist yet, the starter file is written first.</li>
-<li><code>mw config edit repo</code> opens a file of the repo add-on. The add-on has two, its profile list <code>repo.yaml</code> and its settings block inside <code>config.yaml</code>, so the command asks which one with a numbered list. Press Enter for the first. The settings block opens at the right line when your editor understands <code>+N</code>.</li>
-<li><code>--file</code> picks the file without asking. For the repo add-on the ids are <code>profiles</code> and <code>settings</code>. A wrong id is a usage error that lists the ids.</li>
-</ul>
-<p>The editor is the first one that is set of <code>$VISUAL</code>, <code>$EDITOR</code> and <code>vi</code>. It runs directly in your terminal, never through a shell.</p>
-<p>Before the editor opens, the file is copied into a <a href="glossary.html#backup-folder">backup folder</a> under your state directory. If you leave the editor without a change, the command says <code>no changes</code> and removes that copy. If you did change the file, it is checked: <code>config.yaml</code> by the same loader that runs when a shell starts, and an add-on's own file by the add-on itself when it can. Otherwise you see <code>not validated</code>.</p>
-<p>When a file is broken, the message names the line, and then you choose what happens:</p>
-<figure class="term" data-ui>
-<pre><code>config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
-<figcaption>Enter means edit again. Restore puts the copy from before your edit back. Keep leaves the file as you saved it, still broken.</figcaption>
-</figure>
-<p>While <code>config.yaml</code> stays broken, new shells replay the last good setup, as <a href="#unknown-keys-schema-and-broken-files">Mistakes in the file</a> explains. An answer that is not understood is asked again, and after three tries the file is kept as it is. Your answer never changes the file by guesswork.</p>
-<p>Without a terminal, for example in a script, the command refuses with exit code 1, names the file to edit by hand and writes nothing.</p>
 <h2 id="directories"><a class="anchor" href="#directories">Directories</a></h2>
 <p>You need to know these directories when you back up your setup or move to a new machine. The config directory matters most, because it holds your settings and your list of repos.</p>
 <div class="table-wrap">
@@ -405,88 +397,624 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 </div>
 <p>The core also sets variables such as <code>MW_ADDON_SETTINGS</code> for the add-ons it starts. <a href="authoring.html">Add-on authoring</a> describes them.</p>
 <h2 id="core-commands"><a class="anchor" href="#core-commands">Core commands</a></h2>
-<p>You rarely call the core yourself, but these commands help you set up and check your install. With the entry function in place, <code>mw addons</code> and <code>my-workspace addons</code> do the same thing.</p>
+<p>These are the commands of the core, the <code>my-workspace</code> program. With the entry function in place, <code>mw</code> stands for <code>my-workspace</code>, so <code>mw addons</code> and <code>my-workspace addons</code> are the same command. <code>mw</code> is the default of <code>core.entry_name</code>, see <a href="#config-yaml">Your first config.yaml</a>.</p>
+<p>Every command has one section below, built the same way: what it is for, its usage, its options, an example and notes. Every command also accepts <code>-h</code> and explains itself. <a href="getting-started.html#all-commands">All commands at a glance</a> lists these commands together with the commands of the repo add-on.</p>
+<h3 id="cmd-version"><a class="anchor" href="#cmd-version">version</a></h3>
+<p>Prints the version of the core and the add-on protocol it speaks. Use it to check that the core is installed and that your shell finds it.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace version</code></pre>
+<p><strong>Options</strong></p>
+<p>This command has no options besides <code>-h</code>.</p>
+<p><strong>Example</strong></p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw version
-my-workspace dev (protocol 1)
-<span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+my-workspace dev (protocol 1)</code></pre>
+<figcaption>Your version text will differ.</figcaption>
 </figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>It prints <code>my-workspace VERSION (protocol 1)</code> on stdout and exits with 0.</li>
+<li>The number after <code>protocol</code> is the add-on protocol version. An add-on that speaks another version is skipped with a warning, see <a href="#unknown-keys-schema-and-broken-files">Mistakes in the file</a>.</li>
+</ul>
+<h3 id="cmd-init"><a class="anchor" href="#cmd-init">init</a></h3>
+<p>Prints the shell script that defines your shell functions. The line in your rc file runs it each time a shell starts, so you rarely type this command yourself.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace init &lt;bash|zsh|fish&gt;</code></pre>
+<p><strong>Options</strong></p>
 <div class="table-wrap">
 <table>
 <thead>
 <tr>
-<th>Command</th>
+<th>Option</th>
 <th>What it does</th>
+<th>Default</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>my-workspace init &lt;bash|zsh|fish&gt;</code></td>
-<td>Prints the script your rc line runs. See <a href="install.html">Install</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace config init</code></td>
-<td>Writes a commented starter <code>config.yaml</code>. Never overwrites.</td>
-</tr>
-<tr>
-<td><code>my-workspace addons</code></td>
-<td>Lists the add-ons it can see, whether each is on, and whether each answered correctly. Never changes the config.</td>
-</tr>
-<tr>
-<td><code>my-workspace version</code></td>
-<td>Prints <code>my-workspace VERSION (protocol 1)</code>.</td>
-</tr>
-<tr>
-<td><code>my-workspace help</code></td>
-<td>Lists the core's commands, then your add-on functions under their own names. Adding <code>-h</code> to any command explains that command.</td>
-</tr>
-<tr>
-<td><code>my-workspace addons enable NAME</code></td>
-<td>Shows what the add-on adds, asks, then turns it on in <code>config.yaml</code>. Takes <code>--yes</code>, <code>--name ID=NEW</code> and <code>--allow-shadow ID</code>. See <a href="#function-names">Function names</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace addons disable NAME</code></td>
-<td>Turns an add-on off and keeps its names and settings.</td>
-</tr>
-<tr>
-<td><code>my-workspace addons rename NAME ID=NEW</code></td>
-<td>Changes the function name of one add-on command.</td>
-</tr>
-<tr>
-<td><code>my-workspace config edit [NAME]</code></td>
-<td>Opens <code>config.yaml</code>, or a file of an add-on, in your editor and checks it afterwards. See <a href="#config-edit">Opening config files</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace export [FILE]</code></td>
-<td>Writes your settings and add-on data into one encrypted <a href="glossary.html#bundle">bundle</a>. See <a href="install.html#export-your-workspace">Export your workspace</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace inspect FILE</code></td>
-<td>Shows what a bundle holds, and changes nothing. See <a href="install.html#look-inside-a-bundle">Look inside a bundle</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace import FILE</code></td>
-<td>Restores a bundle on this machine. With <code>--resume</code>, it applies data that was waiting for an add-on. See <a href="install.html#import-on-the-new-machine">Import on the new machine</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace hook install SHELL</code></td>
-<td>Adds the my-workspace lines to your <a href="glossary.html#rc-file">rc file</a>, after it shows the change and asks. See <a href="install.html#add-one-line-to-your-rc-file">Add one line to your rc file</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace hook remove SHELL</code></td>
-<td>Takes those lines out again. See <a href="install.html#uninstall">Uninstall</a>.</td>
-</tr>
-<tr>
-<td><code>my-workspace doctor</code></td>
-<td>Checks your setup and says how to fix what is wrong. With <code>--fix</code>, it repairs the core's own setup. See <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</td>
+<td><code>SHELL</code></td>
+<td>The shell the script is for: <code>bash</code>, <code>zsh</code> or <code>fish</code>. Required.</td>
+<td>none</td>
 </tr>
 </tbody>
 </table>
 </div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code># ~/.bashrc
+eval "$(my-workspace init bash)"
+# ~/.zshrc
+eval "$(my-workspace init zsh)"
+# ~/.config/fish/config.fish
+my-workspace init fish | source</code></pre>
+<figcaption>These are the lines your rc file holds. <code>hook install</code> writes them for you.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>Only the script goes to stdout. Every problem becomes a one-line warning on stderr, and the shell still starts.</li>
+<li>An unknown shell name is a usage error and exits with 2. Setting <code>MW_DISABLE=1</code> makes <code>init</code> print nothing, see <a href="#environment-variables">Environment variables</a>.</li>
+<li>To add the line to your rc file, use <a href="#cmd-hook">hook</a>. <a href="install.html#add-one-line-to-your-rc-file">Add one line to your rc file</a> explains it step by step.</li>
+</ul>
+<h3 id="cmd-config-init"><a class="anchor" href="#cmd-config-init">config init</a></h3>
+<p>Writes a commented starter <code>config.yaml</code> and prints its path. It is the first step of the setup, because every add-on is off until the file turns it on.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace config init</code></pre>
+<p><strong>Options</strong></p>
+<p>This command has no options besides <code>-h</code>.</p>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace config init
+/home/you/.config/my-workspace/config.yaml</code></pre>
+<figcaption>The path is printed on stdout.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>It never overwrites. When the file already exists, it says <code>already exists; not overwritten</code> and exits with 1.</li>
+<li>The starter file holds every key the core knows, including a <code>ui</code> block with empty values. An empty value means the default, see <a href="#config-yaml">Your first config.yaml</a>.</li>
+<li>The file goes in your config directory, see <a href="#directories">Directories</a>. Only you can read it.</li>
+<li><a href="#cmd-config-edit">config edit</a>, <a href="#cmd-addons-enable">addons enable</a> and <a href="#cmd-doctor">doctor --fix</a> write the same starter when the file is missing.</li>
+</ul>
+<h3 id="cmd-config-edit"><a class="anchor" href="#cmd-config-edit">config edit</a></h3>
+<p>Opens <code>config.yaml</code>, or one file of an add-on, in your editor. It saves a backup first and checks the result when you leave the editor, so a typo does not break your next shell.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace config edit [add-on] [--file ID]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>add-on</code></td>
+<td>The add-on whose file you want to open, for example <code>repo</code>.</td>
+<td>none: opens the core's <code>config.yaml</code></td>
+</tr>
+<tr>
+<td><code>--file ID</code></td>
+<td>Picks the file without asking. It needs an add-on. For the repo add-on the ids are <code>settings</code> and <code>profiles</code>.</td>
+<td>the picker asks when the add-on has several files</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw config edit
+<span class="p">$ </span>mw config edit repo
+<span class="p">$ </span>mw config edit repo --file profiles
+<span class="p">$ </span>mw config edit repo --file settings</code></pre>
+<figcaption>The first line opens <code>config.yaml</code>. The second opens the picker. The others open one file of the repo add-on at once.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw config edit repo &lt;/dev/null
+which file of add-on repo?
+   file      what
+   settings  settings in config.yaml (addons.repo.settings)
+   profiles  repo profiles (repo.yaml)
+use --file &lt;id&gt; to pick one
+my-workspace: config edit needs a terminal; edit /home/you/.config/my-workspace/config.yaml directly</code></pre>
+<figcaption>What a script sees: the choices are listed on stderr, the command exits with 1 and no editor starts.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code>config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
+<figcaption>Enter means edit again. Restore puts the copy from before your edit back. Keep leaves the file as you saved it, still broken.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>With several files, <code>mw config edit repo</code> opens the picker, the same list you know from <code>rj</code>. Its title is <code>which file of add-on repo?</code>. The repo add-on has two files, so the picker shows two rows, each with its id and what it is.</li>
+<li>The first row is the add-on's settings block in <code>config.yaml</code>, <code>settings in config.yaml (addons.repo.settings)</code>. The cursor starts there, so Enter opens it, at the right line when your editor understands <code>+N</code>. The second row is the add-on's own file, <code>repo profiles (repo.yaml)</code>. Type to filter the rows, and Up and Down move.</li>
+<li>Esc or Ctrl-C in the picker opens nothing. The command says <code>no file chosen; use --file &lt;id&gt; to pick one (ids: settings, profiles)</code> and exits with 1.</li>
+<li>Without a terminal, for example in a script, the command lists the choices as in the second example, names the file to edit by hand and exits with 1. It never starts an editor and writes nothing. A wrong <code>--file</code> id is a usage error that lists the ids, and it exits with 2.</li>
+<li>Without an add-on name, the command opens the core's <code>config.yaml</code>. If it does not exist yet, the starter file is written first.</li>
+<li>The editor is the first one that is set of <code>$VISUAL</code>, <code>$EDITOR</code> and <code>vi</code>. It runs directly in your terminal, never through a shell.</li>
+<li>Before the editor opens, the file is copied into a <a href="glossary.html#backup-folder">backup folder</a> under your state directory. If you leave without a change, the command says <code>no changes</code> and removes that copy.</li>
+<li>A changed file is checked: <code>config.yaml</code> by the same loader that runs when a shell starts, and an add-on's own file by the add-on itself when it can. Otherwise you see <code>not validated</code>.</li>
+<li>When a file is broken, the message names the line and you choose, as in the third example. While <code>config.yaml</code> stays broken, new shells replay the last good setup, see <a href="#unknown-keys-schema-and-broken-files">Mistakes in the file</a>. An answer that is not understood is asked again, and after three tries the file is kept as it is. <a href="troubleshooting.html#config-edit-found-a-problem">Troubleshooting</a> has the full walk-through.</li>
+</ul>
+<h3 id="cmd-addons"><a class="anchor" href="#cmd-addons">addons</a></h3>
+<p>Lists the add-ons the core can see, whether each one is on, which functions it adds and whether it answered correctly. It never changes your config.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons</code></pre>
+<p><strong>Options</strong></p>
+<p>This command has no options besides <code>-h</code>. Its three sub-commands, <code>enable</code>, <code>disable</code> and <code>rename</code>, are described next.</p>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw addons
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+<figcaption>The PATH column shows where the core found the add-on.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>STATE is <code>enabled</code>, <code>disabled</code> or <code>not configured</code>. Only enabled add-ons are started, to read their self-description. The others are listed from the file system alone.</li>
+<li>FUNCTIONS lists the names you type for the add-on's commands. STATUS says <code>ok</code> with the add-on's version, or what is wrong with it.</li>
+<li>The core looks in the add-on directory first and then in the absolute entries of your <code>PATH</code>, see <a href="#directories">Directories</a>.</li>
+</ul>
+<h3 id="cmd-addons-enable"><a class="anchor" href="#cmd-addons-enable">addons enable</a></h3>
+<p>Turns an add-on on. It shows the functions the add-on adds, asks, and then writes the add-on's entry into <code>config.yaml</code>. Your comments, key order and blank lines stay.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;name&gt;</code></td>
+<td>The add-on to turn on, as <code>addons</code> lists it.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Turns it on without asking. A script needs it, because it has no terminal.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--name &lt;id&gt;=&lt;new&gt;</code></td>
+<td>Picks the function name for one command. Repeat it for more commands.</td>
+<td>the add-on's default names</td>
+</tr>
+<tr>
+<td><code>--allow-shadow &lt;id&gt;</code></td>
+<td>Accepts a name that hides a command on your <code>PATH</code> or an alias. Repeat it for more commands.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes
+my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+  repo  manage repo profiles or jump to one  (command repo)
+  rj  jump to a repo profile  (command jump)
+<span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
+<figcaption>Without --yes, a terminal asks for a y/N after the list.</figcaption>
+</figure>
+<p>The add-on's entry in <code>config.yaml</code> now reads like this:</p>
+<pre><code class="language-yaml">addons:
+  repo:
+    enabled: true
+    commands: {}
+    settings:
+      work_root: ""
+      dir_template: ""
+      version_regex: ""
+      quiet_jump: false
+      single_branch: false
+      columns: []</code></pre>
+<p><strong>Notes</strong></p>
+<ul>
+<li>The tool writes the whole entry: <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every key the add-on knows. Each setting starts empty (<code>""</code>, <code>false</code> or <code>[]</code>), and an empty value means the add-on's default. A value that is already in the file is never changed.</li>
+<li>An entry written by an older version gets the missing keys the next time the tool writes it: <code>addons enable</code>, <code>addons rename</code> and <code>addons disable</code>. Opening or loading the file never changes it.</li>
+<li>On a terminal, after you answer <code>y</code>, a small form shows one line per function with its default name. Enter keeps a name and Esc cancels, and then nothing changes. If there is no <code>config.yaml</code> yet, the starter file is written first.</li>
+<li>Without a terminal and without <code>--yes</code>, the command says <code>run again with --yes to enable without a terminal</code>, exits with 1 and writes nothing.</li>
+<li>Names are checked before anything is written. A shell builtin is always refused. A name that hides a command on your <code>PATH</code> or an alias is refused unless you accept it on purpose. <a href="#function-names">Function names</a> lists every rule.</li>
+</ul>
+<h3 id="cmd-addons-disable"><a class="anchor" href="#cmd-addons-disable">addons disable</a></h3>
+<p>Turns an add-on off. Your function names and settings stay in the file, so enabling the add-on later brings it back as it was.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons disable &lt;name&gt;</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;name&gt;</code></td>
+<td>The add-on to turn off.</td>
+<td>required</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons disable repo
+add-on repo disabled; its commands and settings are kept in config.yaml
+functions stay defined in open shells until you open a new one</code></pre>
+<figcaption>The functions disappear in the next shell you open.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>The command only sets <code>enabled: false</code>. If the entry lacks keys, such as <code>commands</code> or some settings, it adds them empty. It never changes a value that is already there.</li>
+<li>Disabling never fails because the add-on cannot be read. Shells that are already open keep their functions until you open a new one.</li>
+<li>To turn the add-on on again, see <a href="#cmd-addons-enable">addons enable</a>.</li>
+</ul>
+<h3 id="cmd-addons-rename"><a class="anchor" href="#cmd-addons-rename">addons rename</a></h3>
+<p>Changes the shell function name of one add-on command, and keeps your comments and blank lines.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons rename &lt;name&gt; &lt;id&gt;=&lt;new&gt; [--allow-shadow &lt;id&gt;]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;name&gt;</code></td>
+<td>The add-on that owns the command.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>&lt;id&gt;=&lt;new&gt;</code></td>
+<td>The command id from the add-on's manifest and the name you want. The repo add-on has the ids <code>repo</code> and <code>jump</code>.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>--allow-shadow &lt;id&gt;</code></td>
+<td>Accepts a name that hides a command on your <code>PATH</code> or an alias.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons rename repo jump=go2
+<span class="e">open a new shell or run 'exec $SHELL' to get: repo, go2</span></code></pre>
+<figcaption>Here <code>jump</code> is the command id, and <code>go2</code> is the name you want.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>The new name is checked like the names of <a href="#cmd-addons-enable">addons enable</a>, before anything is written. A shell builtin is always refused, see <a href="#function-names">Function names</a>.</li>
+<li>Open a new shell to get the new function. If the add-on is not enabled yet, the name is saved and applies once you enable it.</li>
+</ul>
+<h3 id="cmd-doctor"><a class="anchor" href="#cmd-doctor">doctor</a></h3>
+<p>Checks your whole setup in one go and prints the exact fix for every problem. By default it changes nothing.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace doctor [--json] [--online] [--fix [--yes]]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--fix</code></td>
+<td>Repairs the core's own setup after showing the plan: it creates a missing <code>config.yaml</code>, installs or refreshes the rc hook and rewrites stale init snapshots.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>With <code>--fix</code>: applies the plan without asking.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>Prints the report as a JSON array, one object per check.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--online</code></td>
+<td>Lets the add-ons also check against the network. The repo add-on asks each remote with <code>git ls-remote</code>. It is slower.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor
+Shell hook
+  ✓ bash: hook installed in ~/.bashrc
+  ✓ bash: init up to date
+
+Config
+  ✓ config.yaml valid (schema 1)
+
+Add-ons
+  ✓ repo 0.1.0: protocol 1
+
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+
+repo
+  ✓ 2 profiles, all directories present
+
+6 ok, 0 warnings, 0 errors</code></pre>
+<figcaption>A healthy setup: every line has a check mark, and the last line counts them.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>The exit code sums up the report: 0 everything is fine, 1 warnings only, 3 at least one error, and 2 a wrong use of the command, for example <code>--yes</code> without <code>--fix</code>.</li>
+<li>The plan of <code>--fix</code> is shown first and applied after <code>--yes</code> or <code>y</code> on the terminal. rc files are copied into a backup folder first. Without a terminal and without <code>--yes</code>, nothing changes and the exit code is 75. Problems of add-ons keep only their fix commands: add-on data is never touched.</li>
+<li>With <code>--json</code> the fix plan goes to stderr. Each object has <code>id</code>, <code>section</code>, <code>status</code>, <code>message</code>, <code>fix</code> and <code>addon</code>.</li>
+<li>Every part of the report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>. An add-on may take up to a minute with <code>--online</code>, and several add-ons are asked at the same time.</li>
+</ul>
+<h3 id="cmd-export"><a class="anchor" href="#cmd-export">export</a></h3>
+<p>Writes your <code>config.yaml</code> and the state of every enabled add-on into one encrypted <a href="glossary.html#bundle">bundle</a>, so you can move to a new machine.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-trees[=a,b]]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FILE</code></td>
+<td>The bundle to write.</td>
+<td><code>my-workspace-&lt;date&gt;-&lt;time&gt;.mwbundle</code> in the current directory</td>
+</tr>
+<tr>
+<td><code>--force</code></td>
+<td>Replaces FILE when it already exists.</td>
+<td>off: an existing file is never replaced</td>
+</tr>
+<tr>
+<td><code>--with-binaries</code></td>
+<td>Also packs this <code>my-workspace</code> and the exported add-ons. Import only copies them and never runs them. Same operating system and CPU only.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--with-trees[=a,b]</code></td>
+<td>Also packs repo working trees byte for byte. Bare <code>--with-trees</code> packs every repo. <code>--with-trees=a,b</code> packs only those aliases. Write the <code>=</code>.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export alice.mwbundle
+Bundle password:
+Repeat password:
+/home/alice/alice.mwbundle
+<span class="e">export: wrote /home/alice/alice.mwbundle (1 add-ons, 2 files)</span>
+<span class="e">export: bundle contains 1 secrets (repo: prod)</span>
+<span class="e">export:   url-credential in repo/repo.yaml line 13 (prod)</span></code></pre>
+<figcaption>Dimmed lines go to stderr. The line before them is the file's full path, printed on stdout.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>The password comes from <code>MW_BUNDLE_PASSWORD</code> or a terminal prompt, never from an argument. The prompt asks twice. <a href="install.html#the-bundle-password">The bundle password</a> explains the rules.</li>
+<li>On a terminal, a bare <code>--with-trees</code> first shows a checklist with every repo ticked and its size. Without a terminal it packs every repo. There is no size limit, and Ctrl-C stops the export, removes everything it wrote and exits with 130.</li>
+<li>The report lists the secrets inside the bundle and never prints their values. Export, inspect and import share the exit codes 0, 1, 75, 78 and 130, see <a href="install.html#export-and-import-exit-codes">Exit codes</a>.</li>
+<li>The whole move is in <a href="install.html#export-your-workspace">Export your workspace</a>. What the repo add-on adds is in <a href="addon-repo.html#moving-and-checking-your-repos">Moving and checking your repos</a>.</li>
+</ul>
+<h3 id="cmd-import"><a class="anchor" href="#cmd-import">import</a></h3>
+<p>Restores a bundle written by <code>export</code> on this machine: it writes <code>config.yaml</code> when there is none, lets every enabled add-on take its part, clones missing repositories and puts the shell hook back.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace import FILE | --resume</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FILE</code></td>
+<td>The bundle to open. Not used with <code>--resume</code>.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>Shows every change the import would make and changes nothing: no file, folder or backup is created.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--no-clone</code></td>
+<td>Registers the profiles without cloning the missing repositories.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--resume</code></td>
+<td>Applies the data that earlier imports kept aside for add-ons that are now installed and enabled. It takes no FILE and the same flags as import.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--shell LIST</code></td>
+<td>Installs the hook for these shells (a comma-separated list of <code>bash</code>, <code>zsh</code>, <code>fish</code>) instead of the ones the bundle recorded.</td>
+<td>the shells the bundle recorded</td>
+</tr>
+<tr>
+<td><code>--work-root DIR</code></td>
+<td>Puts imported profiles that were under the bundle's work root under DIR (absolute, or starting with <code>~</code>). The <code>work_root</code> setting itself is not changed.</td>
+<td>this machine's <code>work_root</code></td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Clones every missing repository and installs the shell hook without asking.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import alice.mwbundle --dry-run
+Bundle password:
+<span class="e">import (dry run): config.yaml would be written from the bundle</span>
+<span class="e">import (dry run): repo: 2 added, 0 unchanged, 0 kept, 2 cloned</span>
+<span class="e">import (dry run): repo: tools: cloned: would clone master from ssh://git@example.com/acme/tools.git</span>
+<span class="e">import (dry run): repo: prod: cloned: would clone master from https://alice:***@example.com/acme/prod.git</span>
+<span class="e">import (dry run): --- ~/.bashrc</span>
+<span class="e">import (dry run): + # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">import (dry run): + # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">import (dry run): + eval "$(my-workspace init bash)"</span>
+<span class="e">import (dry run): + # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span></code></pre>
+<figcaption>A dry run creates no file, folder or backup. Nothing is cloned.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>Your data wins: the import adds what is missing and never replaces what you have. A file it changes is copied into a timestamped folder under the state directory first.</li>
+<li>On a terminal you tick the repositories to clone and confirm the hook. Without a terminal and without <code>--yes</code>, only profiles and settings are imported and nothing is cloned. A folder that already exists is never written into silently.</li>
+<li>The password comes from <code>MW_BUNDLE_PASSWORD</code> or a terminal prompt. Data for an add-on that is not installed or not enabled is kept aside, encrypted, until <code>import --resume</code> applies it.</li>
+<li>The exit codes are the ones in <a href="install.html#export-and-import-exit-codes">Exit codes</a>. The whole move is in <a href="install.html#import-on-the-new-machine">Import on the new machine</a>.</li>
+</ul>
+<h3 id="cmd-inspect"><a class="anchor" href="#cmd-inspect">inspect</a></h3>
+<p>Opens a bundle and shows what it holds: who made it, its add-ons, whether every file matches its checksum, which secrets it carries, the config text and each add-on's table. It changes nothing on your machine.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace inspect FILE [--show-secrets] [--extract DIR]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FILE</code></td>
+<td>The bundle to open.</td>
+<td>required</td>
+</tr>
+<tr>
+<td><code>--show-secrets</code></td>
+<td>Prints credentials in plain text.</td>
+<td>off: credentials show as <code>***</code></td>
+</tr>
+<tr>
+<td><code>--extract DIR</code></td>
+<td>Writes the decrypted files into DIR, which must not exist or must be empty.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace inspect alice.mwbundle
+Bundle password:
+bundle:    alice.mwbundle
+created:   2026-11-22T09:30:12Z by alice@laptop (home /home/alice)
+tool:      my-workspace dev (protocol 1), format 1
+add-ons:   repo 0.1.0 (2 profiles)
+checksums: OK (2 files)
+secrets:   1 url-credential (repo: prod)
+shells:    bash
+
+== core/config.yaml ==
+schema: 1
+addons:
+  repo:
+    enabled: true
+
+== repo: 2 profiles ==
+alias  project  version  ref     path         remote
+       tools             master  ~/src/tools  ssh://git@example.com/acme/tools.git
+       prod     7.2      master  ~/src/prod   https://alice:***@example.com/acme/prod.git</code></pre>
+<figcaption>The top block is a summary. The config text and one table per add-on follow.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>The password comes from <code>MW_BUNDLE_PASSWORD</code> or a terminal prompt, never from an argument.</li>
+<li>The files written by <code>--extract</code> hold secrets in plain text, so delete the folder when you are done.</li>
+<li>See <a href="install.html#look-inside-a-bundle">Look inside a bundle</a>, and <a href="install.html#export-and-import-exit-codes">Exit codes</a> for what the exit codes mean.</li>
+</ul>
+<h3 id="cmd-hook"><a class="anchor" href="#cmd-hook">hook</a></h3>
+<p>Adds the my-workspace line to the <a href="glossary.html#rc-file">rc file</a> of a shell, or takes it out again. The line is what connects my-workspace to your shell.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace hook install [bash|zsh|fish ...] [--yes]
+my-workspace hook remove [bash|zsh|fish ...] [--yes]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SHELL</code></td>
+<td>The shells to change: <code>bash</code>, <code>zsh</code>, <code>fish</code>. You can name several.</td>
+<td>the shell in <code>$SHELL</code></td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Applies the change without asking.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace hook install bash
+<span class="e">--- ~/.bashrc</span>
+<span class="e">+ </span>
+<span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
+<span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
+<span class="e">+ eval "$(my-workspace init bash)"</span>
+<span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
+Apply these changes? [y/N] y
+<span class="e">hook: installed in /home/alice/.bashrc</span>
+<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
+<figcaption>The change is shown first. When the file already exists, the old one is copied into a backup folder.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li><code>hook install</code> adds one <a href="glossary.html#marker-block">marker block</a> with the init line at the end of the rc file: <code>~/.bashrc</code>, <code>${ZDOTDIR:-~}/.zshrc</code> or <code>${XDG_CONFIG_HOME:-~/.config}/fish/config.fish</code>. Running it again changes nothing.</li>
+<li><code>hook remove</code> takes out only that block and changes nothing outside it. A line you wrote by hand is left alone.</li>
+<li>The change is applied after <code>y</code> on the terminal or with <code>--yes</code>. Answering no says <code>nothing was changed</code> and exits with 1. Without a terminal and without <code>--yes</code>, it says <code>run again with --yes, or on a terminal, to apply</code> and exits with 75.</li>
+<li>An unknown shell name is a usage error and exits with 2. See <a href="install.html#add-one-line-to-your-rc-file">Add one line to your rc file</a> and <a href="install.html#uninstall">Uninstall</a>.</li>
+</ul>
+<p>Four more commands exist: <code>run</code>, <code>query</code>, <code>pick</code> and <code>__complete-fn</code>. They are hidden internal commands. The generated shell functions and the add-ons call them, so you never type them, and they have no section here.</p>
 <p>Tab completion needs no command of its own. The line you add to your rc file registers it for the entry function and for every add-on function, in bash, zsh and fish.</p>
-<p>You may also spot <code>run</code>, <code>query</code> and <code>pick</code>. The generated functions and the add-ons call those, so you never type them.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="unknown-keys-schema-and-broken-files"><a class="anchor" href="#unknown-keys-schema-and-broken-files">Mistakes in the file</a></h2>
 <p>A typo in <code>config.yaml</code> never stops your shell from starting. This section says what the core does instead. Every warning is a single line on stderr.</p>

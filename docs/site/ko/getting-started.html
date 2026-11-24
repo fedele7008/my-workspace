@@ -89,8 +89,10 @@ my-workspace-repo</code></pre>
 /home/you/.config/my-workspace/config.yaml</code></pre>
 <figcaption>파일이 이미 있으면 절대 덮어쓰지 않아요.</figcaption>
 </figure>
+<p>사용법: <code>my-workspace config init</code>. 자세한 내용은 <a href="configuration.html#cmd-config-init">config init</a>에서 설명해요.</p>
 <p>파일 이름은 <code>config.yaml</code>이에요. 명령 이름과 켜 둔 애드온 목록이 여기에 들어가요.</p>
 <h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">5. repo 애드온 켜기</a></h2>
+<p>사용법: <code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code>. 자세한 내용은 <a href="configuration.html#cmd-addons-enable">addons enable</a>에서 설명해요.</p>
 <p>애드온은 처음에 모두 꺼져 있어서, 직접 켜지 않은 것은 실행되지 않아요. 명령 하나로 repo 애드온을 켜고 <code>config.yaml</code>도 대신 고쳐 줘서, 파일을 직접 열 필요가 없어요. 6단계의 셸 줄은 아직 넣지 않았으니 프로그램의 전체 이름으로 입력하세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons enable repo
@@ -111,11 +113,20 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
 <figcaption>이 방법은 질문을 건너뛰어요. 스크립트는 터미널이 없으니 <code>--yes</code>가 y/N 대신 답해 주고, <code>--name</code>은 <code>command-id=new-name</code> 꼴로 함수 이름을 미리 정해 줘요.</figcaption>
 </figure>
-<p>이 안내서의 나머지는 기본 이름 <code>repo</code>와 <code>rj</code>를 쓰니, 글자 그대로 따라 하려면 <code>--name</code> 없이 실행하세요. 어느 쪽이든 이 명령은 <code>config.yaml</code>의 몇 줄만 바꿔요. 주석과 빈 줄은 그대로 남아요. 이제 파일의 해당 부분은 이렇게 보여요.</p>
+<p>이 안내서의 나머지는 기본 이름 <code>repo</code>와 <code>rj</code>를 쓰니, 글자 그대로 따라 하려면 <code>--name</code> 없이 실행하세요. 어느 쪽이든 이 명령은 그 애드온의 항목만 써요. 주석과 빈 줄은 그대로 남아요. 이제 그 항목은 이렇게 보여요.</p>
 <pre><code class="language-yaml">addons:
   repo:
-    enabled: true</code></pre>
-<p>repo 애드온이 명령 두 개를 만들어 줘요. 저장소 목록을 관리하는 <code>repo</code>와, 이동만 하는 <code>rj</code>예요. 애드온을 다시 끄려면 <code>my-workspace addons disable repo</code>를 실행하세요. 이름과 설정은 파일에 그대로 남아서, 나중에 다시 켜면 되살아나요. 함수 이름을 나중에 바꾸는 방법은 <a href="configuration.html#function-names">함수 이름</a>을 보세요.</p>
+    enabled: true
+    commands: {}
+    settings:
+      work_root: ""
+      dir_template: ""
+      version_regex: ""
+      quiet_jump: false
+      single_branch: false
+      columns: []</code></pre>
+<p>명령은 애드온이 아는 키를 모두 써 줘요. 빈 값은 애드온의 기본값이라는 뜻이라서, 바꾸고 싶은 것만 채우면 돼요.</p>
+<p>repo 애드온이 명령 두 개를 만들어 줘요. 저장소 목록을 관리하는 <code>repo</code>와, 이동만 하는 <code>rj</code>예요. 애드온을 다시 끄려면 <code>my-workspace addons disable repo</code>를 실행하세요. <a href="configuration.html#cmd-addons-disable">addons disable</a>을 보세요. 이름과 설정은 파일에 그대로 남아서, 나중에 다시 켜면 되살아나요. 함수 이름을 나중에 바꾸는 방법은 <a href="configuration.html#cmd-addons-rename">addons rename</a>과 <a href="configuration.html#function-names">함수 이름</a>을 보세요.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. rc 파일에 한 줄 추가하기</a></h2>
 <p>my-workspace와 셸을 이어 주는 줄이에요. 가장 쉬운 방법은 my-workspace가 직접 넣게 하는 거예요. 쓰는 셸에 맞는 명령을 실행하세요. 바뀌는 내용을 먼저 보여 주고, 파일에 쓰기 전에 물어봐요.</p>
 <figure class="term" data-ui>
@@ -131,6 +142,7 @@ Apply these changes? [y/N] y
 <span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
 <figcaption>바뀌는 내용을 먼저 보여 줘요. 파일이 이미 있으면 원래 파일을 백업 폴더에 복사해 둬요.</figcaption>
 </figure>
+<p>사용법: <code>my-workspace hook install [bash|zsh|fish ...] [--yes]</code>. 자세한 내용은 <a href="configuration.html#cmd-hook">hook</a>에서 설명해요.</p>
 <p>이 명령은 쓰는 셸의 rc 파일 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 작은 <a href="glossary.html#marker-block">마커 블록(marker block)</a>을 넣어요. <code>y</code>로 답하면 적용되고, 질문을 건너뛰려면 <code>--yes</code>를 붙여요. 다시 실행해도 아무것도 바뀌지 않아요.</p>
 <p>줄을 직접 입력하고 싶다면 아래 표의 줄을 쓰세요. 나중에 <code>my-workspace hook install</code>이 그 줄을 알아보고 그대로 둬요.</p>
 <div class="table-wrap">
@@ -168,10 +180,11 @@ Apply these changes? [y/N] y
 <pre><code><span class="p">$ </span>mw version
 my-workspace dev (protocol 1)
 <span class="p">$ </span>mw addons
-NAME  STATE    PATH                                                        STATUS
-repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+NAME  STATE    FUNCTIONS  PATH                                                        STATUS
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
 <figcaption>PATH 열에는 코어가 애드온을 찾은 위치가 나와요.</figcaption>
 </figure>
+<p>이 둘은 <a href="configuration.html#cmd-version">version</a>과 <a href="configuration.html#cmd-addons">addons</a>예요. 사용법은 <code>my-workspace version</code>과 <code>my-workspace addons</code>예요.</p>
 <p><code>mw</code>는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>예요. 코어로 바로 통하는 함수라서 받은 내용을 모두 코어에 넘겨요. 그래서 <code>mw addons</code>는 <code>my-workspace addons</code>와 같아요.</p>
 <p><code>STATE</code> 열에 <code>enabled</code>, <code>STATUS</code> 열에 <code>ok</code>가 보이면 애드온이 제대로 로드된 거예요. <code>repo</code>나 <code>rj</code>가 없다면 <a href="troubleshooting.html#functions-are-missing">문제 해결</a>을 보세요.</p>
 <p>바로 해 볼 만한 게 두 가지 더 있어요. 아무것도 외우지 않아도 되게 해 주거든요. 먼저 도움말을 열어 보세요.</p>
@@ -218,6 +231,7 @@ Add-on functions:
 /home/you/work/prod-7.2</code></pre>
 <figcaption>흐린 줄은 애드온이 stderr로 보낸 메시지예요. git 자체의 진행 표시 줄은 뺐어요.</figcaption>
 </figure>
+<p>사용법: <code>repo clone &lt;url&gt; [&lt;ref&gt;] [--ref REF] [--dir NAME] [--alias A] [--project P] [--version V] [--parent DIR] [--single-branch] [--no-cd]</code>. 자세한 내용은 <a href="addon-repo.html#repo-clone">repo clone</a>에서 설명해요.</p>
 <p>브랜치나 태그를 생략하면, 터미널에서는 리모트의 <a href="glossary.html#default-branch">기본 브랜치(default branch)</a>가 맨 위에 있는 목록이 열려서 Enter만 눌러도 돼요. 터미널이 없는 스크립트에서는 기본 브랜치를 클론해요.</p>
 <p>체크아웃은 <code>~/work</code> 아래에 프로젝트와 버전을 딴 이름 <code>prod-7.2</code>로 만들어졌어요. 두 규칙 모두 repo 애드온의 <a href="addon-repo.html#settings">설정</a>에서 바꿀 수 있어요.</p>
 <h3 id="register-an-existing-clone"><a class="anchor" href="#register-an-existing-clone">이미 있는 클론 등록하기</a></h3>
@@ -226,6 +240,7 @@ Add-on functions:
 <pre><code><span class="p">$ </span>repo add --path ~/src/tools
 <span class="e">registered tools (~/src/tools)</span></code></pre>
 </figure>
+<p>사용법: <code>repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]</code>. 자세한 내용은 <a href="addon-repo.html#repo-add">repo add</a>에서 설명해요.</p>
 <p>클론 여러 개를 한 번에 등록하려면 <a href="addon-repo.html#repo-scan">repo scan</a>을 보세요.</p>
 <h2 id="see-your-repos"><a class="anchor" href="#see-your-repos">9. 저장소 목록 보기</a></h2>
 <p>애드온이 무엇을 알고 있는지 확인하려면 목록을 보면 돼요. <code>repo ls</code>는 프로필마다 한 줄씩 출력해요.</p>
@@ -236,6 +251,7 @@ Add-on functions:
           tools             main  ~/src/tools      ssh://git@example.com/acme/tools.git</code></pre>
 <figcaption>tools처럼 버전이 없는 프로필은 version 열이 비어 있어요.</figcaption>
 </figure>
+<p>사용법: <code>repo ls</code>. 자세한 내용은 <a href="addon-repo.html#repo-ls">repo ls</a>에서 설명해요.</p>
 <p>8단계에서 한 가지 방법만 썼다면 줄이 하나만 보여요.</p>
 <h2 id="jump-with-rj"><a class="anchor" href="#jump-with-rj">10. rj로 이동하기</a></h2>
 <p>이제 어디서든 몇 글자만으로 체크아웃에 돌아갈 수 있어요. 먼저 다른 곳으로 간 다음, 프로젝트와 버전으로 다시 이동해 보세요.</p>
@@ -246,6 +262,7 @@ Add-on functions:
 /home/you/work/prod-7.2</code></pre>
 <figcaption>이동할 때는 따로 출력되는 내용이 없어요. 셸의 디렉터리만 바뀌어요.</figcaption>
 </figure>
+<p>사용법: <code>rj [&lt;alias|dir|project version&gt;][/sub/dir]</code>. 자세한 내용은 <a href="addon-repo.html#repo-jump">jump</a>에서 설명해요.</p>
 <p>이름을 정확히 입력하지 않아도 돼요. <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a> 덕분에 이름의 글자 몇 개를 순서대로만 입력해도 찾아 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cd ~
@@ -261,7 +278,7 @@ Add-on functions:
 <ul>
 <li><a href="addon-repo.html#the-picker">피커</a>: 쓰는 키와 목록을 거르는 방식</li>
 <li><a href="configuration.html#function-names">함수 이름</a>: <code>rj</code> 대신 <code>j</code>나 원하는 이름 쓰기</li>
-<li><a href="configuration.html#config-edit">설정 파일 열기</a>: <code>mw config edit</code>으로 편집기에서 파일을 열고, 닫은 뒤 검사하기</li>
+<li><a href="configuration.html#cmd-config-edit">설정 파일 열기</a>: <code>mw config edit</code>으로 편집기에서 파일을 열고, 닫은 뒤 검사하기. <code>mw config edit repo</code>는 설정 블록이 맨 위에 있는 목록에서 파일을 고르게 해 줘요</li>
 <li><a href="configuration.html#display-options">화면 옵션</a>: 색, 기호, 피커의 모양</li>
 <li><a href="addon-repo.html">repo 애드온</a>: 수정, 삭제, 스캔과 여러 가지 이동 방법</li>
 <li><a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>: 설정을 내보내서 다른 컴퓨터로 가져오기</li>
@@ -283,6 +300,126 @@ Add-on functions:
 /home/you</code></pre>
 <figcaption>목록은 stderr로 나가요. 종료 코드 75는 피커에 터미널이 필요했는데 찾지 못했다는 뜻이에요.</figcaption>
 </figure>
+<h2 id="all-commands"><a class="anchor" href="#all-commands">한눈에 보는 모든 명령</a></h2>
+<p>직접 입력할 수 있는 모든 명령과, 전체 설명이 있는 절로 가는 링크예요. 앞쪽은 코어인 <code>my-workspace</code>의 명령이고, 뒤쪽은 repo 애드온의 명령이에요. <code>mw</code>는 <code>my-workspace</code>를 대신하고, <code>repo</code>와 <code>rj</code>의 이름을 바꿨다면 바꾼 이름을 쓰세요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>명령</th>
+<th>하는 일</th>
+<th>자세히</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>my-workspace version</code></td>
+<td>코어 버전을 출력해요.</td>
+<td><a href="configuration.html#cmd-version">version</a></td>
+</tr>
+<tr>
+<td><code>my-workspace init &lt;bash|zsh|fish&gt;</code></td>
+<td>rc 파일의 줄이 실행하는 스크립트를 출력해요.</td>
+<td><a href="configuration.html#cmd-init">init</a></td>
+</tr>
+<tr>
+<td><code>my-workspace config init</code></td>
+<td>주석이 달린 시작용 <code>config.yaml</code>을 만들어요.</td>
+<td><a href="configuration.html#cmd-config-init">config init</a></td>
+</tr>
+<tr>
+<td><code>my-workspace config edit [add-on] [--file ID]</code></td>
+<td>설정 파일을 편집기로 열고, 닫은 뒤 검사해요.</td>
+<td><a href="configuration.html#cmd-config-edit">config edit</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons</code></td>
+<td>애드온과 그 상태를 나열해요.</td>
+<td><a href="configuration.html#cmd-addons">addons</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons enable &lt;name&gt;</code></td>
+<td>애드온을 켜요.</td>
+<td><a href="configuration.html#cmd-addons-enable">addons enable</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons disable &lt;name&gt;</code></td>
+<td>애드온을 끄고 설정은 남겨 둬요.</td>
+<td><a href="configuration.html#cmd-addons-disable">addons disable</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons rename &lt;name&gt; &lt;id&gt;=&lt;new&gt;</code></td>
+<td>애드온 명령 하나의 함수 이름을 바꿔요.</td>
+<td><a href="configuration.html#cmd-addons-rename">addons rename</a></td>
+</tr>
+<tr>
+<td><code>my-workspace doctor</code></td>
+<td>설정을 점검하고 문제를 고치는 방법을 알려 줘요.</td>
+<td><a href="configuration.html#cmd-doctor">doctor</a></td>
+</tr>
+<tr>
+<td><code>my-workspace export [FILE]</code></td>
+<td>워크스페이스를 암호화된 번들 하나에 담아요.</td>
+<td><a href="configuration.html#cmd-export">export</a></td>
+</tr>
+<tr>
+<td><code>my-workspace import FILE</code></td>
+<td>번들을 이 컴퓨터에 복원해요.</td>
+<td><a href="configuration.html#cmd-import">import</a></td>
+</tr>
+<tr>
+<td><code>my-workspace inspect FILE</code></td>
+<td>번들에 든 내용을 보여 주고 아무것도 바꾸지 않아요.</td>
+<td><a href="configuration.html#cmd-inspect">inspect</a></td>
+</tr>
+<tr>
+<td><code>my-workspace hook install SHELL</code></td>
+<td>rc 파일에 my-workspace 줄을 추가하고, <code>hook remove</code>로 지워요.</td>
+<td><a href="configuration.html#cmd-hook">hook</a></td>
+</tr>
+<tr>
+<td><code>repo clone &lt;url&gt; [&lt;ref&gt;]</code></td>
+<td>저장소를 클론하고, 등록하고, 그 안으로 이동해요.</td>
+<td><a href="addon-repo.html#repo-clone">repo clone</a></td>
+</tr>
+<tr>
+<td><code>repo add</code></td>
+<td>이미 있는 클론을 등록해요.</td>
+<td><a href="addon-repo.html#repo-add">repo add</a></td>
+</tr>
+<tr>
+<td><code>repo scan [DIR]</code></td>
+<td>여러 클론을 찾아서 새 것을 등록해요.</td>
+<td><a href="addon-repo.html#repo-scan">repo scan</a></td>
+</tr>
+<tr>
+<td><code>repo ls</code></td>
+<td>프로필 목록을 보여 줘요.</td>
+<td><a href="addon-repo.html#repo-ls">repo ls</a></td>
+</tr>
+<tr>
+<td><code>repo edit &lt;target&gt;</code></td>
+<td>프로필의 항목을 고쳐요.</td>
+<td><a href="addon-repo.html#repo-edit">repo edit</a></td>
+</tr>
+<tr>
+<td><code>repo rm &lt;target&gt;</code></td>
+<td>프로필을 지우고 파일은 남겨 둬요.</td>
+<td><a href="addon-repo.html#repo-rm">repo rm</a></td>
+</tr>
+<tr>
+<td><code>rj [&lt;alias|dir|project version&gt;]</code></td>
+<td>프로필로 이동하거나 피커를 열어요.</td>
+<td><a href="addon-repo.html#repo-jump">jump</a></td>
+</tr>
+<tr>
+<td><code>repo help</code></td>
+<td>repo 명령의 요약을 보여 줘요.</td>
+<td><a href="addon-repo.html#repo-help">repo help</a></td>
+</tr>
+</tbody>
+</table>
+</div>
 </main>
 <footer class="site-footer">
 <p>Linux 셸 도우미 my-workspace의 문서예요. 모든 페이지는 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>
