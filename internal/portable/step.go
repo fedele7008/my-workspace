@@ -24,12 +24,20 @@ const (
 	reasonCannotLoad   = "cannot be loaded"
 )
 
+// ReasonNotConfirmed is the reason of an add-on whose program came in the bundle
+// and was not installed because the user did not say yes to installing and
+// running it (D-24 as amended). It is exported because doctor names it too.
+const ReasonNotConfirmed = "its program from the bundle was not confirmed"
+
 // maxReasonRunes bounds the detail an add-on's own error adds to a reason.
 const maxReasonRunes = 200
 
 // reasonIs is the reason as a predicate of the add-on: "is not installed", "has
 // no import hook".
 func reasonIs(reason string) string {
+	if reason == ReasonNotConfirmed {
+		return reason
+	}
 	if strings.HasPrefix(reason, "has ") || strings.HasPrefix(reason, reasonCannotLoad) {
 		return reason
 	}
@@ -216,6 +224,10 @@ func (s *addonStep) run(name string, ba bundle.Addon, c *bundle.Contents, exe st
 func (s *addonStep) keep(raw func() ([]byte, error), c *bundle.Contents, name, why string, now time.Time) bool {
 	phrase := fmt.Sprintf("add-on %s %s; its data is kept for later: %s, then run my-workspace import --resume",
 		matcher.Sanitize(name), reasonIs(why), reasonTodo(why))
+	if why == ReasonNotConfirmed {
+		phrase = fmt.Sprintf("add-on %s: its program from the bundle was not installed or run; its data is kept for later: run my-workspace import --resume and answer y, or add --yes",
+			matcher.Sanitize(name))
+	}
 	if s.o.DryRun {
 		s.say("%s", strings.Replace(phrase, "is kept for later", "would be kept for later", 1))
 		return true

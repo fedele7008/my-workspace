@@ -29,7 +29,8 @@ const (
 // BinaryResult is what InstallBinaries did, or with a dry run would do, with one
 // bundled program. Name is the program's file name (my-workspace,
 // my-workspace-<addon>); it is empty for a result about the whole set. Action is
-// install, same, keep or refuse.
+// install, same, keep, refuse or hold. hold is a program that would be installed
+// and that the caller's allow predicate refused: nothing was written for it.
 type BinaryResult struct{ Name, Action, Note string }
 
 // PackBinaries reads the core (corePath, resolved by the caller) and each add-on's
@@ -99,7 +100,8 @@ func readProgram(path string) ([]byte, error) {
 }
 
 // InstallBinaries puts the programs a bundle carries where this machine looks for
-// them (D-04, D-24). Nothing is executed. The rules:
+// them (D-04, D-24), every one of them. It is installBinaries with no allow
+// predicate. The rules:
 //
 //   - a bundle without programs gives nil;
 //   - programs for another OS or CPU are all refused, with one result that says
@@ -112,8 +114,23 @@ func readProgram(path string) ([]byte, error) {
 //     manifest's record of it, and the written file has mode 0755;
 //   - with dryRun nothing is created and the results say what would be done.
 //
+// The actions are install, same, keep, refuse and hold. This function itself
+// executes nothing. Whether an add-on program from the bundle may be written at
+// all is decided by the import's consent gate (installPrograms in consent.go),
+// which calls installBinaries with an allow predicate: a written program of an
+// enabled add-on is run by the import's add-on step and by every later shell
+// start, so it must not be written without a yes.
+//
 // An I/O error on one program is returned (joined) after the others were tried.
 func InstallBinaries(c *bundle.Contents, dirs paths.Dirs, home string, dryRun bool) ([]BinaryResult, error) {
+	return installBinaries(c, dirs, home, dryRun, nil)
+}
+
+// installBinaries is InstallBinaries with a gate. allow == nil lets every program
+// be written. Otherwise a program whose decision is install and whose file name
+// allow refuses gets Action "hold" and is not written, in a dry run as well; same,
+// keep and refuse do not depend on allow.
+func installBinaries(c *bundle.Contents, dirs paths.Dirs, home string, dryRun bool, allow func(file string) bool) ([]BinaryResult, error) {
 	b := c.Manifest.Binaries
 	if b == nil || len(b.Files) == 0 {
 		return nil, nil
@@ -148,7 +165,7 @@ func InstallBinaries(c *bundle.Contents, dirs paths.Dirs, home string, dryRun bo
 		if file == coreProgram {
 			target = filepath.Join(home, ".local", "bin", coreProgram)
 		}
-		res, err := installOne(file, target, data, listed[entry], listed[entry].Path != "", dryRun)
+		res, err := installOne(file, target, data, listed[entry], listed[entry].Path != "", dryRun, allow)
 		results = append(results, res)
 		if err != nil {
 			errs = append(errs, err)
@@ -167,7 +184,7 @@ func isProgramName(file string) bool {
 }
 
 // installOne is the decision for one program.
-func installOne(file, target string, data []byte, rec bundle.File, haveRec, dryRun bool) (BinaryResult, error) {
+func installOne(file, target string, data []byte, rec bundle.File, haveRec, dryRun bool, allow func(file string) bool) (BinaryResult, error) {
 	res := BinaryResult{Name: file}
 	sum := sha256.Sum256(data)
 	if !haveRec || rec.Size != int64(len(data)) || !strings.EqualFold(rec.SHA256, hex.EncodeToString(sum[:])) {
@@ -185,6 +202,10 @@ func installOne(file, target string, data []byte, rec bundle.File, haveRec, dryR
 		return res, nil
 	case !errors.Is(err, os.ErrNotExist):
 		res.Action, res.Note = "refuse", "cannot look at "+matcher.Sanitize(target)+": "+matcher.Sanitize(unwrapPathError(err))
+		return res, nil
+	}
+	if allow != nil && !allow(file) {
+		res.Action = "hold"
 		return res, nil
 	}
 	res.Action = "install"

@@ -58,15 +58,18 @@ type ImportOptions struct {
 	// DryRun plans the import and writes nothing: no file is created or changed,
 	// no backup folder is made, and the add-ons are asked to plan too (MIG-04).
 	DryRun bool
-	// Yes answers every question with yes: missing repositories are cloned and
-	// the shell hook is installed without asking (D-12, D-14). NoClone registers
-	// without cloning even with Yes.
+	// Yes answers every question with yes: missing repositories are cloned, the
+	// shell hook is installed, and the programs the bundle carries for enabled
+	// add-ons are installed and run without asking (D-12, D-14, D-24). A program of
+	// an add-on that is disabled in config.yaml is never written, Yes or not.
+	// NoClone registers without cloning even with Yes.
 	Yes, NoClone bool
 	// Shells, when not empty, names the shells whose hook to install (names that
 	// dialect.Parse accepts), instead of the ones the bundle recorded.
 	Shells []string
 	// Interactive says a terminal can be asked: the add-ons are told, and the
-	// hook question is put through Confirm.
+	// hook question and the question about the bundle's add-on programs are put
+	// through Confirm.
 	Interactive bool
 	// Confirm asks one yes/no question on the terminal; haveTTY is false when
 	// there is none. Nil means no terminal.
@@ -128,6 +131,12 @@ func interrupted(code int) bool {
 //   - config.yaml is written from the bundle when the target has none; when it
 //     has one, the bundle's leaves are merged in with existing-wins after a
 //     backup (MergeConfig), and a run that adds nothing changes nothing (D-13);
+//   - the programs the bundle carries (export --with-binaries) are installed:
+//     the core is copied when absent and never run; an add-on program of an
+//     enabled add-on is written, and so run by this import and by later shells,
+//     only after --yes or a y on the terminal, else it is held and its data kept
+//     for `import --resume`; a program of a disabled add-on is never written
+//     (D-24 as amended, installPrograms);
 //   - for each add-on in the bundle, in name order, that is enabled in the
 //     resulting config, installed and has an import hook: its files go to its
 //     `__import` call, which runs as an interactive pass-through through o.Run
@@ -254,25 +263,18 @@ func Import(o ImportOptions) (sum Summary, err error) {
 		manifestDirs.Cache = ""
 	}
 
-	// Programs the bundle carries are installed before the add-on step, so an
-	// add-on that came with the bundle takes its data in this same run.
-	installed := 0
-	binResults, binErr := InstallBinaries(c, dirs, home, o.DryRun)
-	for _, r := range binResults {
-		switch {
-		case r.Name == "":
-			say("%s", clean(r.Note))
-		case r.Note != "":
-			say("program %s: %s: %s", clean(r.Name), r.Action, clean(r.Note))
-		default:
-			say("program %s: %s", clean(r.Name), r.Action)
-		}
-		if r.Action == "install" {
-			installed++
-		}
+	// The add-on step is built first: the program step needs the effective config
+	// it classifies the bundle's add-on programs against.
+	step := &addonStep{
+		o: o, say: say, dirs: dirs, manifestDirs: manifestDirs, cfg: cfg,
+		getenv: getenv, home: home, host: host, pathEnv: getenv("PATH"), session: session,
 	}
-	if binErr != nil {
-		say("programs: %s", clean(binErr.Error()))
+
+	// Programs the bundle carries are installed before the add-on step, so an
+	// add-on that came with the bundle takes its data in this same run, but only
+	// after a yes (D-24 as amended): see installPrograms.
+	prog := step.installPrograms(c, nil)
+	if prog.failed {
 		sum.Failures++
 	}
 
@@ -298,13 +300,12 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	targets := map[string]protocol.TreeTarget{}
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
-	step := &addonStep{
-		o: o, say: say, dirs: dirs, manifestDirs: manifestDirs, cfg: cfg,
-		getenv: getenv, home: home, host: host, pathEnv: getenv("PATH"), session: session,
-	}
 	for _, ba := range addons {
 		name := ba.Name
 		exe, env, why := step.ready(name)
+		if why == reasonNotInstalled && prog.held[name] {
+			why = ReasonNotConfirmed
+		}
 		if why != "" {
 			kept++
 			if !step.keep(raw, c, name, why, now()) {
@@ -343,6 +344,12 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if !o.DryRun && !o.Yes && !o.Interactive {
 		var parts []string
 		switch {
+		case prog.consent == consentNoTerminal && len(prog.held) == 1:
+			parts = append(parts, "installing and running 1 program from the bundle")
+		case prog.consent == consentNoTerminal && len(prog.held) > 1:
+			parts = append(parts, fmt.Sprintf("installing and running %d programs from the bundle", len(prog.held)))
+		}
+		switch {
 		case counts.noTerminal == 1:
 			parts = append(parts, "cloning 1 repository")
 		case counts.noTerminal > 1:
@@ -358,7 +365,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if len(counts.failedNames) > 0 {
 		say("failed: %s", strings.Join(counts.failedNames, ", "))
 	}
-	if !changed && installed == 0 && kept == 0 && treeChanges == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
+	if !changed && prog.installed == 0 && len(prog.held) == 0 && len(prog.disabled) == 0 && kept == 0 && treeChanges == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
 		sum.Failed == 0 && !session.Used() && !hook.pending && hook.failed == 0 {
 		say("nothing to change")
 	}

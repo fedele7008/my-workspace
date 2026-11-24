@@ -1,13 +1,15 @@
-# D-04, D-24, Plan 03-13 first prohibition: `export --with-binaries` puts the
-# running core and every exported add-on's executable in the bundle (for this
-# machine's OS and CPU only), and `import` on a machine that lacks them installs
-# what is missing and never replaces an installed program. The bundled add-on is
-# installed before the add-on step, so its data is imported in the same run.
+# D-04, D-24 as amended (G-03-2): `export --with-binaries` puts the running core
+# and every exported add-on's executable in the bundle (for this machine's OS and
+# CPU only). `import` on a machine that lacks them installs what is missing and
+# never replaces an installed program. The bundle's add-on program is installed
+# and run only after --yes or a `y` on the terminal: without one it is neither
+# written nor run, and the add-on's data waits for `import --resume`. The core is
+# copied when absent and never run.
 #
-# Prohibition covered here: an installed program is never overwritten (home C
-# keeps its own my-workspace-repo, byte for byte), and import copies the bundled
-# core without running it (the copy is checked to exist; only add-ons that are
-# enabled run, like any installed add-on).
+# Prohibitions covered here: an installed program is never overwritten (home C
+# keeps its own my-workspace-repo, byte for byte); import copies the bundled core
+# without running it (the copy is checked to exist); and a bundle's add-on program
+# is never written or run without a yes (home D: no terminal, no --yes).
 env MW_ADDON_DIR=/opt/mw/addons
 env MW_BUNDLE_PASSWORD=correct-horse-battery
 
@@ -29,8 +31,32 @@ exec my-workspace inspect --extract $WORK/y $WORK/plain.mwbundle
 ! exists y/bin
 ! grep '"binaries"' y/manifest.json
 
-# Home B: no add-on installed. The import installs both programs, then runs the
-# add-on it just installed.
+# Home D: no terminal and no --yes. A dry run only says it would ask. The real
+# import writes and runs nothing of the bundle's add-on program, copies the core,
+# and keeps the add-on's data for `import --resume`.
+env HOME=$WORK/d
+env XDG_CONFIG_HOME=$WORK/d/.config
+env XDG_STATE_HOME=$WORK/d/.local/state
+env XDG_CACHE_HOME=$WORK/d/.cache
+env MW_ADDON_DIR=$WORK/d-addons
+mkdir d-addons
+mkdir d/work/x/.git
+exec my-workspace import --dry-run $WORK/a.mwbundle --no-clone
+stderr 'program my-workspace-repo: hold: a real import asks before installing and running it'
+! exists d-addons/my-workspace-repo
+exec my-workspace import $WORK/a.mwbundle --no-clone
+stderr 'program my-workspace-repo: hold: not installed and not run \(no terminal to ask; use --yes\)'
+stderr 'program my-workspace: install'
+stderr 'add-on repo: its program from the bundle was not installed or run; its data is kept for later: run my-workspace import --resume and answer y, or add --yes'
+stderr 'skipped without a terminal: installing and running 1 program from the bundle'
+! stderr 'repo: 1 added'
+! stderr 'nothing to change'
+! exists d-addons/my-workspace-repo
+! exists d/.config/my-workspace/repo.yaml
+grep '"reason": "its program from the bundle was not confirmed"' d/.local/state/my-workspace/pending/pending.json
+
+# Home B: no add-on installed. With --yes the import installs both programs, then
+# runs the add-on it just installed.
 env HOME=$WORK/b
 env XDG_CONFIG_HOME=$WORK/b/.config
 env XDG_STATE_HOME=$WORK/b/.local/state
@@ -54,8 +80,9 @@ stderr 'program my-workspace-repo: same'
 stderr 'program my-workspace: same'
 stderr 'import: nothing to change'
 
-# Home C: the user's own my-workspace-repo is a different program. It stays; the
-# import runs it like any installed add-on (handshake, then __import).
+# Home C: the user's own my-workspace-repo is a different program. It stays and
+# needs no question; the import runs it like any installed add-on (handshake,
+# then __import).
 env HOME=$WORK/c
 env XDG_CONFIG_HOME=$WORK/c/.config
 env XDG_STATE_HOME=$WORK/c/.local/state
