@@ -57,6 +57,8 @@
 <li><a href="#config-yaml">첫 config.yaml 만들기</a></li>
 <li><a href="#keys">전체 키</a></li>
 <li><a href="#function-names">함수 이름</a></li>
+<li><a href="#display-options">화면 옵션</a></li>
+<li><a href="#config-edit">설정 파일 열기</a></li>
 <li><a href="#directories">디렉터리</a></li>
 <li><a href="#environment-variables">환경 변수</a></li>
 <li><a href="#core-commands">코어 명령</a></li>
@@ -69,7 +71,7 @@
 <pre><code><span class="p">$ </span>my-workspace config init
 /home/you/.config/my-workspace/config.yaml</code></pre>
 </figure>
-<p>시작용 파일에는 줄마다 설명 주석이 붙어 있어요. repo 애드온을 켜려면 파일 안의 <code>addons: {}</code> 줄을 아래처럼 세 줄로 바꾸세요. 쓸모 있는 파일 중에서는 이게 가장 작아요.</p>
+<p>시작용 파일에는 줄마다 설명 주석이 붙어 있어요. repo 애드온을 켜려면 <code>my-workspace addons enable repo</code>를 실행하세요. 애드온이 무엇을 추가하는지 보여 주고, 확인을 받은 뒤 파일도 대신 고쳐 줘요. 주석은 그대로 남아요. 직접 고쳐도 돼요. <code>addons: {}</code> 줄을 아래처럼 세 줄로 바꾸면 되고, 쓸모 있는 파일 중에서는 이게 가장 작아요.</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
@@ -153,6 +155,12 @@ addons:
 <td>없음</td>
 <td>나중 기능을 위해 예약해 둔 키예요. 받아들이기는 하지만 무시한다는 경고가 나와요.</td>
 </tr>
+<tr>
+<td><code>ui</code></td>
+<td>매핑</td>
+<td>기본값</td>
+<td>코어가 자기 화면을 그리는 방식이에요. 안의 키는 모두 기본값이 있어요. <a href="#display-options">화면 옵션</a>을 보세요.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -169,6 +177,136 @@ addons:
 <li>겹치면 안 돼요. 두 명령이 같은 이름을 원하거나, 명령 하나가 진입 함수의 이름을 원하면, 모든 셸에서 그 이름을 원한 쪽이 전부 이름을 잃어요.</li>
 </ol>
 <p>함수가 <code>PATH</code>에 있는 같은 이름의 프로그램을 가려도 괜찮아요. 그 프로그램은 <code>command NAME</code>으로 여전히 실행할 수 있어요. bash와 zsh에서는 함수를 정의할 때 같은 이름의 셸 <code>alias</code>가 지워져요. 건너뛴 이름이라면 <code>alias</code>는 그대로 남아요.</p>
+<p>이름을 고르려고 <code>config.yaml</code>을 직접 고칠 필요는 없어요. 명령 하나가 이름 하나를 바꾸고, 주석과 빈 줄은 그대로 둬요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons rename repo jump=go2
+open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
+<figcaption>여기서 <code>jump</code>는 애드온의 명령 id이고, <code>go2</code>는 원하는 이름이에요. 이 이름들은 bash, zsh, fish 모두에서 쓸 수 있어요. 새 함수를 쓰려면 새 셸을 여세요.</figcaption>
+</figure>
+<p><code>addons enable</code>은 같은 선택을 <code>--name</code>으로 미리 할 수 있어요. <a href="getting-started.html#enable-the-repo-add-on">시작하기</a>에 예시가 있어요. 두 명령 모두 아무것도 쓰기 전에 이름부터 검사해요. <code>config.yaml</code>은 세 셸이 함께 쓰는 파일이기 때문이에요.</p>
+<ul>
+<li>셸 내장 명령이나 예약어는 늘 거부해요. 예를 들어 zsh에서의 <code>r</code>이에요. 진입 함수의 이름과 다른 애드온이 이미 쓰는 이름도 마찬가지예요. 어떤 플래그로도 이것들은 허용되지 않아요.</li>
+<li>이미 <code>PATH</code>에 있는 명령이거나, 세 셸 중 어느 rc 파일에 있는 alias이거나, fish 함수 파일인 이름도 거부해요. 메시지에 어디서 찾았는지 나와요. 이 경우는 일부러 받아들일 수 있어요. 터미널에서는 <code>use it anyway? [y/N]</code>이라고 물어봐요. 스크립트에서는 <code>--allow-shadow</code>에 명령 id를 붙여요. <code>--allow-shadow jump</code>처럼요. 가려진 프로그램은 <code>command NAME</code>으로 여전히 실행할 수 있어요.</li>
+</ul>
+<p>애드온을 끄려면 <code>my-workspace addons disable repo</code>를 실행하세요. <code>enabled: false</code>만 바꿔요. 함수 이름과 설정은 파일에 그대로 남아서, 나중에 <code>addons enable</code>을 하면 예전 그대로 돌아와요. 이미 열려 있는 셸은 새 셸을 열기 전까지 함수를 그대로 가지고 있어요.</p>
+<h2 id="display-options"><a class="anchor" href="#display-options">화면 옵션: ui 섹션</a></h2>
+<p><code>config.yaml</code>의 선택 사항인 <code>ui</code> 섹션은 코어가 자기 화면을 그리는 방식을 바꿔요. <a href="glossary.html#picker">피커(picker)</a>, <code>my-workspace doctor</code>의 표시, 내보내기 체크리스트가 여기에 해당해요. 애드온도 같은 기호 설정을 받기 때문에 repo 애드온의 메시지도 따라가요. 이 섹션은 꼭 필요하지 않아요. 없거나 키 일부만 있어도 모든 옵션에는 기본값이 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>키</th>
+<th>허용하는 값</th>
+<th>기본값</th>
+<th>의미</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ui.theme</code></td>
+<td><code>default</code>, <code>mono</code>, <code>high-contrast</code></td>
+<td><code>default</code></td>
+<td>피커의 모양이에요. <code>default</code>는 색을 쓰고, <code>mono</code>는 색 없이 굵게, 밑줄, 반전으로만 표시하고, <code>high-contrast</code>는 굵은 글씨와 밝은 색을 써요.</td>
+</tr>
+<tr>
+<td><code>ui.colors.accent</code></td>
+<td>ANSI 번호 <code>0-255</code> 또는 따옴표로 감싼 <code>"#rrggbb"</code></td>
+<td>테마의 색</td>
+<td>피커에서 커서 표시의 색이에요.</td>
+</tr>
+<tr>
+<td><code>ui.colors.match</code></td>
+<td>ANSI 번호 <code>0-255</code> 또는 따옴표로 감싼 <code>"#rrggbb"</code></td>
+<td>테마의 색</td>
+<td>입력한 글자와 맞는 글자의 색이에요.</td>
+</tr>
+<tr>
+<td><code>ui.colors.selected</code></td>
+<td>ANSI 번호 <code>0-255</code> 또는 따옴표로 감싼 <code>"#rrggbb"</code></td>
+<td>테마의 색</td>
+<td>선택한 줄의 색이에요.</td>
+</tr>
+<tr>
+<td><code>ui.symbols</code></td>
+<td><code>auto</code>, <code>unicode</code>, <code>ascii</code></td>
+<td><code>auto</code></td>
+<td>메시지, <code>doctor</code>, 애드온이 쓰는 기호예요. 아래 규칙을 보세요.</td>
+</tr>
+<tr>
+<td><code>ui.picker.max_rows</code></td>
+<td>정수 <code>1-50</code></td>
+<td><code>10</code></td>
+<td>피커가 한 번에 보여 주는 최대 줄 수예요.</td>
+</tr>
+<tr>
+<td><code>ui.picker.layout</code></td>
+<td><code>inline</code>, <code>fullscreen</code></td>
+<td><code>inline</code></td>
+<td><code>inline</code>은 지금 있는 터미널 자리에 목록을 그려요. <code>fullscreen</code>은 화면 전체를 쓰고, 끝나면 터미널을 원래대로 돌려줘요.</td>
+</tr>
+<tr>
+<td><code>ui.picker.prompt</code></td>
+<td><code>top</code>, <code>bottom</code></td>
+<td><code>top</code></td>
+<td>입력하는 줄이 목록 위에 있을지 아래에 있을지 정해요.</td>
+</tr>
+<tr>
+<td><code>ui.picker.cursor</code></td>
+<td>문자 하나</td>
+<td><code>▸</code></td>
+<td>커서가 있는 줄 앞에 붙는 표시예요.</td>
+</tr>
+<tr>
+<td><code>ui.picker.marker</code></td>
+<td>문자 하나</td>
+<td><code>•</code></td>
+<td><code>export --with-trees</code> 체크리스트에서 선택한 줄의 대괄호 안에 들어가는 체크 표시예요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>색은 0부터 255까지의 ANSI 번호이거나 여섯 자리 16진수 색이에요. 16진수는 따옴표로 감싸세요. 따옴표 없는 <code>#</code>은 YAML 주석이 시작되기 때문이에요. 표시는 문자 정확히 하나여야 하고, 너비가 한 칸이나 두 칸이며, 제어 문자가 없어야 해요. 색은 <code>default</code>와 <code>high-contrast</code> 테마에만 적용돼요. <code>mono</code>는 색 설정을 무시해요.</p>
+<p><code>ui.symbols</code>의 기호 규칙은 이래요. <code>unicode</code>는 항상 <code>→</code>, <code>✓</code>, <code>!</code>, <code>✗</code>를 써요. <code>ascii</code>는 항상 <code>-&gt;</code>, <code>ok</code>, <code>!</code>, <code>x</code>를 써요. <code>auto</code>는 로케일을 봐요. <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LANG</code> 중 값이 있는 첫 번째 변수가 결정해요. 그 값에 UTF-8이 들어 있으면 유니코드 기호를, 아니면 ASCII 기호를 써요. 셋 다 없으면 ASCII 기호를 써요.</p>
+<p>환경 변수 <code>NO_COLOR</code>가 여전히 우선이에요. 이 변수가 설정돼 있으면 테마나 색을 전혀 그리지 않아요.</p>
+<p>값이 틀려도 아무것도 망가지지 않아요. 코어는 그 옵션 하나만 기본값을 쓰고, 키 이름과 줄 번호를 알려 주는 경고를 stderr에 한 줄 출력해요. 예를 들면 <code>ui.picker.max_rows</code>처럼요. 값 자체는 출력하지 않아요. <code>my-workspace doctor</code>도 고칠 줄과 함께 같은 경고를 보여 줘요. 셸은 평소처럼 시작하고, 다른 옵션은 모두 그대로 동작해요.</p>
+<p>모든 키를 설정한 <code>ui</code> 섹션 예시예요.</p>
+<pre><code class="language-yaml">ui:
+  theme: high-contrast
+  symbols: ascii
+  colors:
+    accent: 208
+    match: "#ffd700"
+    selected: 15
+  picker:
+    max_rows: 15
+    layout: fullscreen
+    prompt: bottom
+    cursor: "&gt;"
+    marker: "x"</code></pre>
+<p>repo 피커와 <code>repo ls</code>의 열은 <code>ui</code>에 들어 있지 않아요. repo 애드온의 설정인 <code>addons.repo.settings.columns</code>로 정해요. repo 애드온의 <a href="addon-repo.html#settings">설정</a>을 보세요.</p>
+<h2 id="config-edit"><a class="anchor" href="#config-edit">설정 파일 열기</a></h2>
+<p><code>config.yaml</code>은 어떤 편집기로 고쳐도 되지만, <code>my-workspace config edit</code>이 더 안전해요. 파일을 열기 전에 백업을 만들고, 편집기를 닫을 때 결과를 검사해서 오타 때문에 다음 셸이 망가지는 일을 막아 줘요. 터미널이 필요해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw config edit
+<span class="p">$ </span>mw config edit repo
+<span class="p">$ </span>mw config edit repo --file profiles
+<span class="p">$ </span>mw config edit repo --file settings</code></pre>
+<figcaption>첫 줄은 <code>config.yaml</code>을 열어요. 나머지는 repo 애드온의 파일을 열어요.</figcaption>
+</figure>
+<ul>
+<li><code>mw config edit</code>은 코어의 <code>config.yaml</code>을 열어요. 아직 없으면 시작용 파일을 먼저 만들어요.</li>
+<li><code>mw config edit repo</code>는 repo 애드온의 파일을 열어요. 애드온에는 프로필 목록 <code>repo.yaml</code>과 <code>config.yaml</code> 안의 설정 블록, 이렇게 두 가지가 있어서 번호 목록으로 어느 쪽인지 물어봐요. 첫 번째를 고르려면 Enter를 누르세요. 편집기가 <code>+N</code>을 알아들으면 설정 블록은 해당 줄에서 열려요.</li>
+<li><code>--file</code>을 쓰면 묻지 않고 파일을 골라요. repo 애드온에서는 <code>profiles</code>와 <code>settings</code>가 id예요. 없는 id를 주면 가능한 id를 알려 주는 사용법 오류가 나와요.</li>
+</ul>
+<p>편집기는 <code>$VISUAL</code>, <code>$EDITOR</code>, <code>vi</code> 중 값이 있는 첫 번째예요. 셸을 거치지 않고 터미널에서 바로 실행돼요.</p>
+<p>편집기를 열기 전에 파일을 상태 디렉터리 아래의 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에 복사해 둬요. 아무것도 바꾸지 않고 편집기를 닫으면 <code>no changes</code>라고 알리고 그 복사본을 지워요. 파일을 바꿨다면 검사를 해요. <code>config.yaml</code>은 셸이 시작할 때 쓰는 것과 같은 로더가, 애드온의 파일은 가능하면 그 애드온이 직접 검사해요. 그럴 수 없으면 <code>not validated</code>라고 나와요.</p>
+<p>파일이 깨졌다면 메시지에 줄 번호가 나오고, 이어서 어떻게 할지 고르게 돼요.</p>
+<figure class="term" data-ui>
+<pre><code>config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
+<figcaption>Enter는 다시 편집이에요. 복원하면 편집 전의 복사본을 되돌려 놔요. 유지하면 저장한 그대로, 깨진 채로 둬요.</figcaption>
+</figure>
+<p><code>config.yaml</code>이 깨진 동안 새 셸은 마지막으로 잘 동작한 설정을 다시 써요. <a href="#unknown-keys-schema-and-broken-files">파일에 실수가 있을 때</a>에서 설명해요. 알아듣지 못한 답은 다시 묻고, 세 번 틀리면 파일을 그대로 둬요. 추측으로 파일을 바꾸는 일은 없어요.</p>
+<p>스크립트처럼 터미널이 없으면 이 명령은 종료 코드 1로 거부하고, 직접 고쳐야 할 파일의 이름을 알려 주며, 아무것도 쓰지 않아요.</p>
 <h2 id="directories"><a class="anchor" href="#directories">디렉터리</a></h2>
 <p>설정을 백업하거나 새 컴퓨터로 옮길 때 이 디렉터리들을 알아 두면 좋아요. 그중 설정 디렉터리가 가장 중요해요. 설정과 저장소 목록이 모두 여기 있거든요.</p>
 <div class="table-wrap">
@@ -256,7 +394,7 @@ addons:
 </tr>
 <tr>
 <td><code>VISUAL</code>, <code>EDITOR</code></td>
-<td><code>repo add --editor</code>와 <code>repo edit --editor</code>가 여는 편집기</td>
+<td><code>config edit</code>, <code>repo add --editor</code>, <code>repo edit --editor</code>가 여는 편집기. <code>VISUAL</code>을 먼저 시도해요.</td>
 </tr>
 <tr>
 <td><code>MW_BUNDLE_PASSWORD</code></td>
@@ -301,8 +439,24 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <td><code>my-workspace VERSION (protocol 1)</code> 출력</td>
 </tr>
 <tr>
-<td><code>my-workspace completion SHELL</code></td>
-<td>코어 자체 명령의 탭 자동 완성 출력</td>
+<td><code>my-workspace help</code></td>
+<td>코어의 명령 목록을 보여 주고, 이어서 애드온 함수를 각자의 이름으로 보여 주기. 어느 명령에든 <code>-h</code>를 붙이면 그 명령을 설명함</td>
+</tr>
+<tr>
+<td><code>my-workspace addons enable NAME</code></td>
+<td>애드온이 추가하는 것을 보여 주고, 확인을 받은 뒤 <code>config.yaml</code>에서 켜기. <code>--yes</code>, <code>--name ID=NEW</code>, <code>--allow-shadow ID</code>를 받음. <a href="#function-names">함수 이름</a> 참고</td>
+</tr>
+<tr>
+<td><code>my-workspace addons disable NAME</code></td>
+<td>애드온을 끄되 이름과 설정은 그대로 두기</td>
+</tr>
+<tr>
+<td><code>my-workspace addons rename NAME ID=NEW</code></td>
+<td>애드온 명령 하나의 함수 이름 바꾸기</td>
+</tr>
+<tr>
+<td><code>my-workspace config edit [NAME]</code></td>
+<td><code>config.yaml</code>이나 애드온의 파일을 편집기로 열고, 닫은 뒤 검사하기. <a href="#config-edit">설정 파일 열기</a> 참고</td>
 </tr>
 <tr>
 <td><code>my-workspace export [FILE]</code></td>
@@ -331,6 +485,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 </tbody>
 </table>
 </div>
+<p>탭 자동 완성에는 따로 명령이 필요 없어요. rc 파일에 넣은 줄이 진입 함수와 모든 애드온 함수에 자동 완성을 등록해 줘요. bash, zsh, fish 모두 마찬가지예요.</p>
 <p><code>run</code>, <code>query</code>, <code>pick</code>도 눈에 띌 수 있어요. 이건 생성된 함수와 애드온이 부르는 명령이라서 직접 입력할 일은 없어요.</p>
 <p class="deep-note">여기부터는 자세한 참고 내용이에요. 평소에 쓸 때는 몰라도 괜찮아요.</p>
 <h2 id="unknown-keys-schema-and-broken-files"><a class="anchor" href="#unknown-keys-schema-and-broken-files">파일에 실수가 있을 때</a></h2>

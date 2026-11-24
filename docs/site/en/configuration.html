@@ -57,6 +57,8 @@
 <li><a href="#config-yaml">Your first config.yaml</a></li>
 <li><a href="#keys">All keys</a></li>
 <li><a href="#function-names">Function names</a></li>
+<li><a href="#display-options">Display options</a></li>
+<li><a href="#config-edit">Opening config files</a></li>
 <li><a href="#directories">Directories</a></li>
 <li><a href="#environment-variables">Environment variables</a></li>
 <li><a href="#core-commands">Core commands</a></li>
@@ -69,7 +71,7 @@
 <pre><code><span class="p">$ </span>my-workspace config init
 /home/you/.config/my-workspace/config.yaml</code></pre>
 </figure>
-<p>The comments in the starter file explain each line. To turn on the repo add-on, replace its line <code>addons: {}</code> with three lines. Here is the smallest useful file:</p>
+<p>The comments in the starter file explain each line. To turn on the repo add-on, run <code>my-workspace addons enable repo</code>. It shows what the add-on adds, asks, and edits the file for you, and your comments stay. You can also do it by hand: replace the line <code>addons: {}</code> with three lines. Here is the smallest useful file:</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
@@ -153,6 +155,12 @@ addons:
 <td>none</td>
 <td>Reserved for a later feature. It is accepted, and a warning says it is ignored.</td>
 </tr>
+<tr>
+<td><code>ui</code></td>
+<td>mapping</td>
+<td>defaults</td>
+<td>How the core draws its own screens. Every key inside has a default. See <a href="#display-options">Display options</a>.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -169,6 +177,136 @@ addons:
 <li>It is unique. When two commands claim one name, or a command claims the entry function's name, all of them lose it, in every shell.</li>
 </ol>
 <p>A function may hide a program of the same name on your <code>PATH</code>. That is allowed, and <code>command NAME</code> still runs the program. In bash and zsh, defining the function removes a shell <code>alias</code> of the same name. A skipped name leaves your <code>alias</code> alone.</p>
+<p>You do not have to edit <code>config.yaml</code> to choose a name. One command changes one name and keeps your comments and blank lines:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons rename repo jump=go2
+open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
+<figcaption>Here <code>jump</code> is the add-on's command id, and <code>go2</code> is the name you want. The names are valid in bash, zsh and fish. Open a new shell to get the new function.</figcaption>
+</figure>
+<p><code>addons enable</code> takes the same choice up front with <code>--name</code>, as <a href="getting-started.html#enable-the-repo-add-on">Getting started</a> shows. Both commands check a name before they write anything, because <code>config.yaml</code> is shared by all three shells:</p>
+<ul>
+<li>A shell builtin or keyword is always refused, for example <code>r</code> in zsh. So are the entry function's name and a name another add-on already uses. No flag overrides these.</li>
+<li>A name that is already a command on your <code>PATH</code>, an alias in an rc file of any of the three shells, or a fish function file is refused too, and the message says where it was found. This one you can accept on purpose. On a terminal, the command asks <code>use it anyway? [y/N]</code>. In a script, add <code>--allow-shadow</code> with the command id, as in <code>--allow-shadow jump</code>. The hidden program stays reachable with <code>command NAME</code>.</li>
+</ul>
+<p>To switch an add-on off, run <code>my-workspace addons disable repo</code>. It only sets <code>enabled: false</code>. Your function names and settings stay in the file, so <code>addons enable</code> later brings it back as it was. Shells that are already open keep their functions until you open a new one.</p>
+<h2 id="display-options"><a class="anchor" href="#display-options">Display options: the ui section</a></h2>
+<p>The optional <code>ui</code> section in <code>config.yaml</code> changes how the core draws its own screens: the <a href="glossary.html#picker">picker</a>, the marks in <code>my-workspace doctor</code> and the export checklist. Add-ons receive the same symbol choice, so the repo add-on's messages follow it too. You never need this section. Without it, or with only some keys, every option has a default.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Allowed values</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ui.theme</code></td>
+<td><code>default</code>, <code>mono</code>, <code>high-contrast</code></td>
+<td><code>default</code></td>
+<td>The look of the picker. <code>default</code> uses colour, <code>mono</code> uses none and relies on bold, underline and reverse video, and <code>high-contrast</code> uses bold with bright colours.</td>
+</tr>
+<tr>
+<td><code>ui.colors.accent</code></td>
+<td>an ANSI number <code>0-255</code>, or a quoted <code>"#rrggbb"</code></td>
+<td>the theme's colour</td>
+<td>The colour of the cursor mark in the picker.</td>
+</tr>
+<tr>
+<td><code>ui.colors.match</code></td>
+<td>an ANSI number <code>0-255</code>, or a quoted <code>"#rrggbb"</code></td>
+<td>the theme's colour</td>
+<td>The colour of the letters that match what you typed.</td>
+</tr>
+<tr>
+<td><code>ui.colors.selected</code></td>
+<td>an ANSI number <code>0-255</code>, or a quoted <code>"#rrggbb"</code></td>
+<td>the theme's colour</td>
+<td>The colour of the selected row.</td>
+</tr>
+<tr>
+<td><code>ui.symbols</code></td>
+<td><code>auto</code>, <code>unicode</code>, <code>ascii</code></td>
+<td><code>auto</code></td>
+<td>The marks used in messages, in <code>doctor</code> and by add-ons. See the rule below.</td>
+</tr>
+<tr>
+<td><code>ui.picker.max_rows</code></td>
+<td>a whole number <code>1-50</code></td>
+<td><code>10</code></td>
+<td>How many rows the picker shows at most.</td>
+</tr>
+<tr>
+<td><code>ui.picker.layout</code></td>
+<td><code>inline</code>, <code>fullscreen</code></td>
+<td><code>inline</code></td>
+<td><code>inline</code> draws the list in your terminal where you are. <code>fullscreen</code> uses the whole screen and gives your terminal back when you leave.</td>
+</tr>
+<tr>
+<td><code>ui.picker.prompt</code></td>
+<td><code>top</code>, <code>bottom</code></td>
+<td><code>top</code></td>
+<td>Where the line you type into sits, above or below the list.</td>
+</tr>
+<tr>
+<td><code>ui.picker.cursor</code></td>
+<td>one character</td>
+<td><code>▸</code></td>
+<td>The mark in front of the row the cursor is on.</td>
+</tr>
+<tr>
+<td><code>ui.picker.marker</code></td>
+<td>one character</td>
+<td><code>•</code></td>
+<td>The tick inside the brackets of a ticked row in the <code>export --with-trees</code> checklist.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A colour is either an ANSI number from 0 to 255 or a six-digit hex colour. Put the hex form in quotes, because an unquoted <code>#</code> starts a YAML comment. A mark is exactly one character, one or two cells wide, with no control characters. The colours apply to the <code>default</code> and <code>high-contrast</code> themes; <code>mono</code> ignores them.</p>
+<p>The symbol rule for <code>ui.symbols</code>: <code>unicode</code> always uses the marks <code>→</code>, <code>✓</code>, <code>!</code> and <code>✗</code>. <code>ascii</code> always uses <code>-&gt;</code>, <code>ok</code>, <code>!</code> and <code>x</code>. <code>auto</code> looks at your locale. The first of <code>LC_ALL</code>, <code>LC_CTYPE</code> and <code>LANG</code> that is set decides: if it names UTF-8, you get the Unicode marks, otherwise the ASCII marks. If none of them is set, you get the ASCII marks.</p>
+<p>The <code>NO_COLOR</code> environment variable still wins. When it is set, no theme or colour is drawn.</p>
+<p>A wrong value never breaks anything. The core uses the default for that one option and prints one warning on stderr that names the key and its line, for example <code>ui.picker.max_rows</code>. It does not print the value. <code>my-workspace doctor</code> reports the same warning with the line to fix. Your shell starts as usual, and every other option keeps working.</p>
+<p>Here is a <code>ui</code> section that sets every key:</p>
+<pre><code class="language-yaml">ui:
+  theme: high-contrast
+  symbols: ascii
+  colors:
+    accent: 208
+    match: "#ffd700"
+    selected: 15
+  picker:
+    max_rows: 15
+    layout: fullscreen
+    prompt: bottom
+    cursor: "&gt;"
+    marker: "x"</code></pre>
+<p>The columns of the repo picker and of <code>repo ls</code> are not part of <code>ui</code>. They are a setting of the repo add-on, <code>addons.repo.settings.columns</code>. See the repo add-on's <a href="addon-repo.html#settings">settings</a>.</p>
+<h2 id="config-edit"><a class="anchor" href="#config-edit">Opening config files</a></h2>
+<p>You can edit <code>config.yaml</code> with any editor, but <code>my-workspace config edit</code> is safer. It opens the file, saves a backup first and checks the result when you leave the editor, so a typo does not break your next shell. It needs a terminal.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw config edit
+<span class="p">$ </span>mw config edit repo
+<span class="p">$ </span>mw config edit repo --file profiles
+<span class="p">$ </span>mw config edit repo --file settings</code></pre>
+<figcaption>The first line opens <code>config.yaml</code>. The others open files of the repo add-on.</figcaption>
+</figure>
+<ul>
+<li><code>mw config edit</code> opens the core's <code>config.yaml</code>. If it does not exist yet, the starter file is written first.</li>
+<li><code>mw config edit repo</code> opens a file of the repo add-on. The add-on has two, its profile list <code>repo.yaml</code> and its settings block inside <code>config.yaml</code>, so the command asks which one with a numbered list. Press Enter for the first. The settings block opens at the right line when your editor understands <code>+N</code>.</li>
+<li><code>--file</code> picks the file without asking. For the repo add-on the ids are <code>profiles</code> and <code>settings</code>. A wrong id is a usage error that lists the ids.</li>
+</ul>
+<p>The editor is the first one that is set of <code>$VISUAL</code>, <code>$EDITOR</code> and <code>vi</code>. It runs directly in your terminal, never through a shell.</p>
+<p>Before the editor opens, the file is copied into a <a href="glossary.html#backup-folder">backup folder</a> under your state directory. If you leave the editor without a change, the command says <code>no changes</code> and removes that copy. If you did change the file, it is checked: <code>config.yaml</code> by the same loader that runs when a shell starts, and an add-on's own file by the add-on itself when it can. Otherwise you see <code>not validated</code>.</p>
+<p>When a file is broken, the message names the line, and then you choose what happens:</p>
+<figure class="term" data-ui>
+<pre><code>config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
+<figcaption>Enter means edit again. Restore puts the copy from before your edit back. Keep leaves the file as you saved it, still broken.</figcaption>
+</figure>
+<p>While <code>config.yaml</code> stays broken, new shells replay the last good setup, as <a href="#unknown-keys-schema-and-broken-files">Mistakes in the file</a> explains. An answer that is not understood is asked again, and after three tries the file is kept as it is. Your answer never changes the file by guesswork.</p>
+<p>Without a terminal, for example in a script, the command refuses with exit code 1, names the file to edit by hand and writes nothing.</p>
 <h2 id="directories"><a class="anchor" href="#directories">Directories</a></h2>
 <p>You need to know these directories when you back up your setup or move to a new machine. The config directory matters most, because it holds your settings and your list of repos.</p>
 <div class="table-wrap">
@@ -256,7 +394,7 @@ addons:
 </tr>
 <tr>
 <td><code>VISUAL</code>, <code>EDITOR</code></td>
-<td>The editor that <code>repo add --editor</code> and <code>repo edit --editor</code> open.</td>
+<td>The editor that <code>config edit</code>, <code>repo add --editor</code> and <code>repo edit --editor</code> open. <code>VISUAL</code> is tried first.</td>
 </tr>
 <tr>
 <td><code>MW_BUNDLE_PASSWORD</code></td>
@@ -301,8 +439,24 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 <td>Prints <code>my-workspace VERSION (protocol 1)</code>.</td>
 </tr>
 <tr>
-<td><code>my-workspace completion SHELL</code></td>
-<td>Prints tab completion for the core's own commands.</td>
+<td><code>my-workspace help</code></td>
+<td>Lists the core's commands, then your add-on functions under their own names. Adding <code>-h</code> to any command explains that command.</td>
+</tr>
+<tr>
+<td><code>my-workspace addons enable NAME</code></td>
+<td>Shows what the add-on adds, asks, then turns it on in <code>config.yaml</code>. Takes <code>--yes</code>, <code>--name ID=NEW</code> and <code>--allow-shadow ID</code>. See <a href="#function-names">Function names</a>.</td>
+</tr>
+<tr>
+<td><code>my-workspace addons disable NAME</code></td>
+<td>Turns an add-on off and keeps its names and settings.</td>
+</tr>
+<tr>
+<td><code>my-workspace addons rename NAME ID=NEW</code></td>
+<td>Changes the function name of one add-on command.</td>
+</tr>
+<tr>
+<td><code>my-workspace config edit [NAME]</code></td>
+<td>Opens <code>config.yaml</code>, or a file of an add-on, in your editor and checks it afterwards. See <a href="#config-edit">Opening config files</a>.</td>
 </tr>
 <tr>
 <td><code>my-workspace export [FILE]</code></td>
@@ -331,6 +485,7 @@ repo  enabled  /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.
 </tbody>
 </table>
 </div>
+<p>Tab completion needs no command of its own. The line you add to your rc file registers it for the entry function and for every add-on function, in bash, zsh and fish.</p>
 <p>You may also spot <code>run</code>, <code>query</code> and <code>pick</code>. The generated functions and the add-ons call those, so you never type them.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="unknown-keys-schema-and-broken-files"><a class="anchor" href="#unknown-keys-schema-and-broken-files">Mistakes in the file</a></h2>
