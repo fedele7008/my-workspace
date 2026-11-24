@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"my-workspace/pkg/addonsdk"
 )
 
 // The tests in this file are host-safe and use only the standard library. They
@@ -177,4 +179,134 @@ func TestYAMLOnlyViaYamlio(t *testing.T) {
 		t.Errorf("internal/yamlio imports no YAML module: the check matched nothing")
 	}
 	t.Logf("scanned %d Go files", scanned)
+}
+
+// capture runs fn with os.Stdout and os.Stderr redirected into files and returns
+// what it wrote to each.
+func capture(t *testing.T, fn func() int) (rc int, stdout, stderr string) {
+	t.Helper()
+	dir := t.TempDir()
+	outF, err := os.Create(filepath.Join(dir, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	errF, err := os.Create(filepath.Join(dir, "err"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outF, errF
+	defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
+	rc = fn()
+	_ = outF.Close()
+	_ = errF.Close()
+	o, _ := os.ReadFile(filepath.Join(dir, "out"))
+	e, _ := os.ReadFile(filepath.Join(dir, "err"))
+	return rc, string(o), string(e)
+}
+
+// TestHelpAndUsageErrors (D-01, D-02, D-04, D-10): the verb overview and every
+// verb's help come out under the user's name for the command with exit 0 and
+// nothing on stderr; a wrong verb, flag or argument count is the three-line usage
+// error with exit 2 (it was exit 1 before the SDK helpers).
+func TestHelpAndUsageErrors(t *testing.T) {
+	t.Setenv("MW_COMMAND_NAMES", `{"go":"jmp"}`)
+	ctx := addonsdk.FromEnv()
+	call := func(args ...string) (int, string, string) {
+		return capture(t, func() int { return run(ctx, "go", args) })
+	}
+
+	for _, ask := range [][]string{{"-h"}, {"--help"}, {"help"}} {
+		rc, out, errOut := call(ask...)
+		if rc != 0 || errOut != "" || !strings.HasPrefix(out, "usage: jmp <verb>") {
+			t.Errorf("%v: rc = %d, stdout %q, stderr %q", ask, rc, out, errOut)
+		}
+		for _, v := range verbs {
+			if !strings.Contains(out, "jmp "+v.name) {
+				t.Errorf("%v: the overview does not list %q:\n%s", ask, v.name, out)
+			}
+		}
+	}
+	for _, v := range verbs {
+		for _, ask := range []string{"-h", "--help", "help"} {
+			rc, out, errOut := call(v.name, ask)
+			want := "usage: jmp " + v.spec().Usage
+			if rc != 0 || errOut != "" || !strings.HasPrefix(out, want+"\n") {
+				t.Errorf("%s %s: rc = %d, stdout %q (want it to start with %q), stderr %q", v.name, ask, rc, out, want, errOut)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		args []string
+		help string
+	}{
+		{nil, "jmp -h"},
+		{[]string{"nope"}, "jmp -h"},
+		{[]string{"--definitely-not-a-flag"}, "jmp -h"},
+		{[]string{"go"}, "jmp go -h"},
+		{[]string{"go", "a", "b"}, "jmp go -h"},
+		{[]string{"list", "extra"}, "jmp list -h"},
+		{[]string{"emit", "--exit", "300"}, "jmp emit -h"},
+		{[]string{"where", "--definitely-not-a-flag"}, "jmp where -h"},
+	} {
+		rc, out, errOut := call(tc.args...)
+		lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
+		if rc != 2 || out != "" || len(lines) != 3 || !strings.HasPrefix(lines[0], "jmp") ||
+			!strings.HasPrefix(lines[1], "usage: jmp ") || lines[2] != "run '"+tc.help+"' for help" {
+			t.Errorf("%v: rc = %d, stdout %q, stderr %q; want exit 2 and the three-line usage error", tc.args, rc, out, errOut)
+		}
+	}
+}
+
+// TestComplete (D-10): Tab offers the verbs with their summaries, the bookmark
+// names of example.yaml with their folders after go, path and unpath, and the
+// flags of a verb; a missing example.yaml or an unknown verb offers nothing.
+func TestComplete(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "example.yaml")
+	if err := os.WriteFile(cfg, []byte("schema: 1\nbookmarks:\n  work: /srv/work\n  wiki: /srv/wiki\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := addonsdk.Context{AddonConfig: cfg}
+	values := func(ctx addonsdk.Context, words ...string) []string {
+		ans, err := complete(ctx, "go", words)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range ans.Candidates {
+			out = append(out, c.Value)
+		}
+		return out
+	}
+	join := func(v []string) string { return strings.Join(v, " ") }
+
+	if got := join(values(ctx, "")); got != "go forget path unpath emit list settings where" {
+		t.Errorf("first word: %s", got)
+	}
+	if got := join(values(ctx, "p")); got != "path" {
+		t.Errorf("first word p: %s", got)
+	}
+	for _, v := range []string{"go", "path", "unpath"} {
+		if got := join(values(ctx, v, "w")); got != "wiki work" {
+			t.Errorf("%s w: %s", v, got)
+		}
+	}
+	ans, _ := complete(ctx, "go", []string{"go", "wo"})
+	if len(ans.Candidates) != 1 || ans.Candidates[0].Description != "/srv/work" || ans.NoSpace {
+		t.Errorf("go wo = %+v, want work described by its folder, a space after it", ans)
+	}
+	if got := join(values(ctx, "go", "work", "")); got != "" {
+		t.Errorf("a second bookmark word completes %q, want nothing", got)
+	}
+	if got := join(values(ctx, "emit", "--")); got != "--exit --help" {
+		t.Errorf("emit --: %s", got)
+	}
+	if got := join(values(ctx, "nope", "")); got != "" {
+		t.Errorf("unknown verb: %s", got)
+	}
+	if got := join(values(addonsdk.Context{AddonConfig: filepath.Join(dir, "absent.yaml")}, "go", "")); got != "" {
+		t.Errorf("missing example.yaml: %s", got)
+	}
 }

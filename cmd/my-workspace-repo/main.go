@@ -22,6 +22,8 @@ func main() {
 			{ID: "repo", DefaultName: "repo", Summary: "manage repo profiles or jump to one"},
 			{ID: "jump", DefaultName: "rj", Summary: "jump to a repo profile"},
 		},
+		// D-10: every sub-command and the jump command answer -h, --help and help.
+		Features:  []string{protocol.FeatureHelp},
 		Files:     repoaddon.ConfigFiles,
 		Provides:  []string{protocol.CapRepoResolve},
 		Lifecycle: []string{protocol.LifecycleExport, protocol.LifecycleImport, protocol.LifecycleDoctor},
