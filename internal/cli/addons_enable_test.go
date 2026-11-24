@@ -1151,3 +1151,42 @@ func TestAddonsEnableVerifyRefusesChangedFill(t *testing.T) {
 		t.Errorf("dropped key: rc = %d, config:\n%s", rc, readConfig(t, cfg))
 	}
 }
+
+// TestAddonsEnableFillSkipsWhatThePatchCannotPlace (WR-05): the keys enable adds to
+// complete the entry are cosmetic, so one that sits under a flow mapping the
+// positional patch does not handle is left out; the file keeps its bytes and its
+// layout instead of being re-encoded, and no backup is written.
+func TestAddonsEnableFillSkipsWhatThePatchCannotPlace(t *testing.T) {
+	cfg := declEnv(t)
+	const src = "# keep this\nschema: 1\n\naddons:\n  decl:\n    enabled: false\n    settings: {work_root: ~/code}   # inline\n"
+	writeConfig(t, cfg, src)
+	rc, _, errb := runCLI("addons", "enable", "decl", "--yes")
+	if rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb)
+	}
+	if strings.Contains(errb, "blank lines normalised") {
+		t.Errorf("the whole-file fallback ran for a purely cosmetic edit: %q", errb)
+	}
+	got := readConfig(t, cfg)
+	for _, want := range []string{"# keep this\nschema: 1\n\naddons:\n", "    enabled: true\n", "    settings: {work_root: ~/code}   # inline\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("config.yaml lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "quiet_jump") {
+		t.Errorf("a key under the flow mapping was added:\n%s", got)
+	}
+	a := loadAddon(t, "decl")
+	if !a.Enabled || a.Settings["work_root"] != "~/code" {
+		t.Errorf("decl = %+v", a)
+	}
+
+	// Enabling again changes nothing at all.
+	before := got
+	if rc, _, errb := runCLI("addons", "enable", "decl", "--yes"); rc != 0 {
+		t.Fatalf("second enable: rc = %d, stderr = %q", rc, errb)
+	}
+	if after := readConfig(t, cfg); after != before {
+		t.Errorf("a second enable changed the file:\n%s\nwas:\n%s", after, before)
+	}
+}

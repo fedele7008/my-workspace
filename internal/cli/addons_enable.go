@@ -589,7 +589,7 @@ func (s *addonSession) write(edits []configEdit) error {
 	if _, err := config.WriteStarter(s.dirs.Config); err != nil && !errors.Is(err, os.ErrExist) {
 		return s.fail(1, "%v", err)
 	}
-	fellBack, bak, err := patchConfig(path, edits, verifyEdits(edits))
+	fellBack, bak, err := patchConfig(path, edits, verifyEdits)
 	if err != nil {
 		return s.fail(1, "config.yaml not changed: %v", err)
 	}
@@ -695,15 +695,19 @@ func loadConfigBytes(data []byte) (config.Config, error) {
 // patchConfig sets the edits in the file at cfgPath under the file lock
 // (fsutil.UpdateFile): the positional patch on the original bytes first, and for
 // a layout it does not handle the node tree (comments and key order kept, blank
-// lines normalised) after saving the old file into a backup. Either way the old
-// and the new bytes are loaded with config.Load and verify must accept the pair;
-// if it does not, nothing is written.
-func patchConfig(cfgPath string, edits []configEdit, verify func(old, new config.Config) error) (fellBack bool, backupPath string, err error) {
+// lines normalised) after saving the old file into a backup. Only an edit that
+// sets a value forces that fallback: an ensure edit only completes the entry with
+// empty keys, so one the positional patch cannot place is left out (WR-05) rather
+// than costing the file its layout. Either way the old and the new bytes are
+// loaded with config.Load and verify, built from the edits that were applied, must
+// accept the pair; if it does not, nothing is written.
+func patchConfig(cfgPath string, edits []configEdit, verify func(applied []configEdit) func(old, new config.Config) error) (fellBack bool, backupPath string, err error) {
 	err = fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
-		next, perr := patchBytes(old, edits)
+		next, applied, perr := patchBytes(old, edits)
 		if errors.Is(perr, yamlio.ErrUnsupportedLayout) {
 			fellBack = true
 			next, perr = patchViaTree(old, edits)
+			applied = edits
 		}
 		if perr != nil {
 			return nil, perr
@@ -719,7 +723,7 @@ func patchConfig(cfgPath string, edits []configEdit, verify func(old, new config
 		if lerr != nil {
 			return nil, fmt.Errorf("the edited config.yaml would not load: %w", lerr)
 		}
-		if verr := verify(oldCfg, newCfg); verr != nil {
+		if verr := verify(applied)(oldCfg, newCfg); verr != nil {
 			return nil, verr
 		}
 		if fellBack && !bytes.Equal(old, next) {
@@ -738,23 +742,30 @@ func patchConfig(cfgPath string, edits []configEdit, verify func(old, new config
 	return fellBack, backupPath, err
 }
 
-// patchBytes applies every edit with the positional patch.
-func patchBytes(src []byte, edits []configEdit) ([]byte, error) {
+// patchBytes applies every edit with the positional patch and returns the edits it
+// applied. An ensure edit the patch cannot place (ErrUnsupportedLayout, for
+// example a key under a non-empty flow mapping) is skipped and left out of the
+// result; any other failure, and a failing set edit, is returned as the error.
+func patchBytes(src []byte, edits []configEdit) (out []byte, applied []configEdit, err error) {
 	cur := src
 	for _, e := range edits {
 		var next []byte
 		var err error
 		if e.ensure {
 			next, err = yamlio.EnsureKey(cur, e.path, e.value)
+			if errors.Is(err, yamlio.ErrUnsupportedLayout) {
+				continue
+			}
 		} else {
 			next, err = yamlio.SetScalar(cur, e.path, e.value)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		cur = next
+		applied = append(applied, e)
 	}
-	return cur, nil
+	return cur, applied, nil
 }
 
 // patchViaTree applies every edit to the node tree and encodes it.
