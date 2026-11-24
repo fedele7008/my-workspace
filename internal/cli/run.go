@@ -261,6 +261,17 @@ func catchSignals(ignored func(os.Signal) bool) []os.Signal {
 // shorten it.
 var addonKillGrace = 10 * time.Second
 
+// leftoverGrace is how long what a signal-killed add-on left behind (the picker it
+// started above all) gets after SIGTERM to clean up, the terminal modes it
+// switched on included, before core sends SIGKILL. A variable so the package
+// tests can shorten it.
+var leftoverGrace = 1 * time.Second
+
+// leftoverKillTimeout is how long core then waits for the SIGKILLed leftovers to
+// be reaped; past it core returns anyway, so the shell is held at most
+// leftoverGrace + leftoverKillTimeout.
+var leftoverKillTimeout = 1 * time.Second
+
 // waitAddon is waitPassthrough in shared-group mode, as `run` uses it.
 func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, bool, error) {
 	return waitPassthrough(child, sigs, false)
@@ -278,9 +289,9 @@ func waitAddon(child *exec.Cmd, sigs <-chan os.Signal) (int, bool, error) {
 // signal cannot hold the shell; a later one never restarts or extends it. When
 // the timer fires the add-on (its whole group in own-group mode) is sent SIGKILL
 // and core reports 128 plus the first signal's number. The second result is true
-// when the add-on ended by a signal (core's SIGKILL included): it could not clean
-// up after itself. A wait error that is not an exit status is returned with
-// status 0.
+// when the add-on ended by a signal (core's SIGKILL included): it could neither
+// clean up after itself nor stop what it started. A wait error that is not an
+// exit status is returned with status 0.
 func waitPassthrough(child *exec.Cmd, sigs <-chan os.Signal, ownGroup bool) (int, bool, error) {
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
@@ -324,11 +335,13 @@ loop:
 				// shell job's process group together with core, because it must stay
 				// in the terminal's foreground group (a group of its own would be a
 				// background group, stopped by SIGTTIN or SIGTTOU when it uses the
-				// terminal). -pid would therefore name core's own job. Descendants
-				// of the add-on are not killed by core: they stay in the job's
-				// group, where the terminal's signals still reach them, and core's
-				// Wait does not wait for them because the add-on's stdio are
-				// core's *os.File values (no copying goroutines).
+				// terminal). -pid would therefore name core's own job. The add-on's
+				// descendants are not core's to kill here; runPassthrough stops them
+				// after the wait (stopLeftovers), because once core returns the shell
+				// takes the terminal back and drops the job, so no terminal signal
+				// would reach them (UAT G-02-6). Core's Wait does not wait for them
+				// because the add-on's stdio are core's *os.File values (no copying
+				// goroutines).
 				_ = child.Process.Kill() // the add-on may have exited in the meantime
 			}
 			killed = true
@@ -362,8 +375,11 @@ loop:
 // it is non-nil and the start succeeded, waits, and returns the child's exit
 // status. A start or wait failure is the error.
 //
-// With ownGroup false (`run`) the child shares the shell job's process group,
-// and when it ends by a signal the terminal is put back from the snapshot.
+// With ownGroup false (`run`) the child shares the shell job's process group and
+// core is a child subreaper for the call; when the child ends by a signal, core
+// stops and reaps what it left behind (SIGTERM, leftoverGrace, SIGKILL) and then
+// puts the terminal back from the snapshot, still catching the four signals until
+// both are done.
 //
 // With ownGroup true (`import`, D-02 as amended 2026-11-22) the child leads a
 // process group of its own. On a terminal that group becomes the terminal's
@@ -383,6 +399,9 @@ func runPassthrough(child *exec.Cmd, afterStart func(), ownGroup bool) (int, err
 	defer term.close()
 	if ownGroup {
 		term.handOff(child)
+	} else {
+		// The add-on's orphans must come to core, not to init, to be stoppable.
+		defer adoptOrphans()()
 	}
 	if err := child.Start(); err != nil {
 		signal.Stop(sigs)
@@ -395,6 +414,15 @@ func runPassthrough(child *exec.Cmd, afterStart func(), ownGroup bool) (int, err
 		afterStart()
 	}
 	code, signaled, err := waitPassthrough(child, sigs, ownGroup)
+	if !ownGroup && signaled {
+		// The add-on died by a signal: what it started is still running and, once
+		// core returns, nothing would reach it. Stop it while core still holds the
+		// terminal, then put the terminal back, in this order so nothing it started
+		// can touch the terminal after the restore. The four signals stay caught
+		// until both are done (a Ctrl-C or SIGHUP now is queued and dropped).
+		stopLeftovers(leftoverGrace, leftoverKillTimeout)
+		term.restore()
+	}
 	signal.Stop(sigs)
 	if ownGroup {
 		// The child has been reaped; whatever is left in its group is a descendant.
@@ -407,8 +435,6 @@ func runPassthrough(child *exec.Cmd, afterStart func(), ownGroup bool) (int, err
 			}
 			fmt.Fprintln(w, "import: could not take the terminal back")
 		}
-		term.restore()
-	} else if signaled {
 		term.restore()
 	}
 	return code, err
