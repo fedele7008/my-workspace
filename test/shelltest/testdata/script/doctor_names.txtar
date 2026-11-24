@@ -44,7 +44,7 @@ echo rj
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"wrapper","version":"0.1.0","commands":[{"id":"go","default_name":"rj"},{"id":"jump","default_name":"jj"}],"wraps":[{"command":"mw-missing-tool"}]}'
+    printf '%s\n' '{"protocol":1,"name":"wrapper","version":"0.1.0","commands":[{"id":"go","default_name":"rj"},{"id":"jump","default_name":"jj"}],"features":["help","complete"],"wraps":[{"command":"mw-missing-tool"}]}'
     ;;
 esac
 -- xdg/config/my-workspace/config.yaml --

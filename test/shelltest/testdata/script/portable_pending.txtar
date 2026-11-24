@@ -109,7 +109,7 @@ profiles:
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"notes","version":"0.0.1","commands":[{"id":"n","default_name":"nn"}],"lifecycle":["export","import"]}'
+    printf '%s\n' '{"protocol":1,"name":"notes","version":"0.0.1","commands":[{"id":"n","default_name":"nn"}],"features":["help","complete"],"lifecycle":["export","import"]}'
     ;;
   __export)
     printf '%s\n' '{"schema":1,"payload_schema":1,"summary":"1 note","files":[{"path":"notes.txt","data":"aGVsbG8="}]}'

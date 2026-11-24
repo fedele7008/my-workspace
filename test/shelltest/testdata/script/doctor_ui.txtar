@@ -92,7 +92,7 @@ stdout '"error":"✗"'
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"uisee","version":"0.1.0","commands":[{"id":"show","default_name":"uishow"}]}'
+    printf '%s\n' '{"protocol":1,"name":"uisee","version":"0.1.0","commands":[{"id":"show","default_name":"uishow"}],"features":["help","complete"]}'
     ;;
   run)
     printf '%s\n' "$MW_UI"

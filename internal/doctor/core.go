@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"my-workspace/internal/config"
@@ -12,6 +13,7 @@ import (
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/initgen"
 	"my-workspace/internal/rchook"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -254,6 +256,9 @@ func addonsSection(env Env, st *State) []Check {
 	for _, a := range rep.Addons {
 		out = append(out, Check{ID: "addons.loaded", Addon: a.Name, Status: OK,
 			Message: fmt.Sprintf("%s %s: protocol %d", a.Name, a.Manifest.Version, a.Manifest.Protocol)})
+		if c, ok := featuresCheck(a.Name, a.Manifest.Features); ok {
+			out = append(out, c)
+		}
 	}
 	for _, w := range rep.Warnings.Addons {
 		name := strings.TrimPrefix(w.Source, "addons.")
@@ -269,4 +274,23 @@ func addonsSection(env Env, st *State) []Check {
 		out = append(out, Check{ID: "addons.none", Status: OK, Message: "no add-ons enabled"})
 	}
 	return out
+}
+
+// featuresCheck is the one warning for a loaded add-on whose manifest does not
+// declare help, complete or both (D-10). A feature is a claim the add-on makes;
+// the warning only tells the user what to expect and never stops the add-on: its
+// functions are defined as for any other. ok is false when both are declared.
+func featuresCheck(name string, features []string) (Check, bool) {
+	var missing []string
+	for _, f := range []string{protocol.FeatureHelp, protocol.FeatureComplete} {
+		if !slices.Contains(features, f) {
+			missing = append(missing, f)
+		}
+	}
+	if len(missing) == 0 {
+		return Check{}, false
+	}
+	return Check{ID: "addons.features", Addon: name, Status: Warn,
+		Message: fmt.Sprintf("%s does not declare %s; -h or Tab may not work for its functions", name, strings.Join(missing, ", ")),
+		Fix:     fmt.Sprintf("update add-on %s, or ask its author to support protocol help and completion", name)}, true
 }

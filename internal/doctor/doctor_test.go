@@ -493,3 +493,58 @@ func TestDoctorChangesNothing(t *testing.T) {
 		t.Errorf("doctor wrote the manifest cache")
 	}
 }
+
+// TestAddonFeatures (D-10): an enabled, loaded add-on whose manifest lacks help,
+// complete or both gets one warning that names what is missing; an add-on that
+// declares both gets none. The warning never blocks: the add-on still loads, and
+// the warning alone makes doctor exit 1, never 3.
+func TestAddonFeatures(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		features string
+		missing  string // "" means no warning
+	}{
+		{"neither", ``, "help, complete"},
+		{"empty list", `,"features":[]`, "help, complete"},
+		{"only help", `,"features":["help"]`, "complete"},
+		{"only complete", `,"features":["complete"]`, "help"},
+		{"unrelated feature", `,"features":["validate"]`, "help, complete"},
+		{"both", `,"features":["help","complete"]`, ""},
+		{"both and more", `,"features":["complete","validate","help"]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.config("schema: 1\naddons:\n  fx:\n    enabled: true\n")
+			f.addon("fx", `{"protocol":1,"name":"fx","version":"0.1.0","commands":[{"id":"go","default_name":"fxgo"}]`+tc.features+`}`)
+			cs := f.run()
+
+			var warns []Check
+			for _, c := range cs {
+				if c.ID == "addons.features" {
+					warns = append(warns, c)
+				}
+			}
+			if loaded, ok := find(cs, "fx 0.1.0: protocol 1"); !ok || loaded.Status != OK {
+				t.Errorf("the add-on did not load: %+v", cs)
+			}
+			if tc.missing == "" {
+				if len(warns) != 0 {
+					t.Errorf("an add-on declaring both got %+v", warns)
+				}
+				return
+			}
+			if len(warns) != 1 {
+				t.Fatalf("addons.features checks = %+v, want exactly one", warns)
+			}
+			w := warns[0]
+			wantMsg := "fx does not declare " + tc.missing + "; -h or Tab may not work for its functions"
+			wantFix := "update add-on fx, or ask its author to support protocol help and completion"
+			if w.Status != Warn || w.Addon != "fx" || w.Message != wantMsg || w.Fix != wantFix {
+				t.Errorf("check = %+v\nwant a warning for fx with message %q and fix %q", w, wantMsg, wantFix)
+			}
+			if got := ExitCode([]Check{w}); got != 1 {
+				t.Errorf("ExitCode of the warning = %d, want 1 (a warning never blocks)", got)
+			}
+		})
+	}
+}

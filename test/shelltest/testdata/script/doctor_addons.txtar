@@ -104,6 +104,24 @@ exec sh -c 'my-workspace doctor --online --json > out.json; echo rc=$?'
 stdout '^rc=0$'
 grep '"message": ?"online=1"' out.json
 
+# (d) D-10: an enabled add-on whose manifest declares neither help nor complete
+# is one warning, never an error. The report was clean in (c), so the warning
+# alone makes the status 1 (never 3); the add-on still loads and its function
+# is still defined.
+chmod 755 addons/my-workspace-bare
+cp cfg/config-d.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+exec my-workspace init zsh
+exec my-workspace init fish
+exec sh -c 'my-workspace doctor > out.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'does not declare help, complete; -h or Tab may not work for its functions' out.txt
+grep 'fix: update add-on bare, or ask its author to support protocol help and completion' out.txt
+grep 'bare 0\.1\.0: protocol 1' out.txt
+! grep '✗' out.txt
+exec my-workspace init bash
+stdout 'function baregogo '
+
 -- cfg/config-a.yaml --
 schema: 1
 addons:
@@ -148,24 +166,36 @@ core:
 addons:
   probe:
     enabled: true
+-- cfg/config-d.yaml --
+schema: 1
+addons:
+  bare:
+    enabled: true
 -- cfg/bash_profile --
 [ -f ~/.bashrc ] && . ~/.bashrc
 -- addons/my-workspace-probe --
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"probe","version":"0.1.0","commands":[{"id":"go","default_name":"probego"}],"lifecycle":["doctor"]}'
+    printf '%s\n' '{"protocol":1,"name":"probe","version":"0.1.0","commands":[{"id":"go","default_name":"probego"}],"features":["help","complete"],"lifecycle":["doctor"]}'
     ;;
   __doctor)
     if [ "$MW_DOCTOR_ONLINE" = 1 ]; then /bin/sleep 2; fi
     printf '{"checks":[{"status":"ok","message":"online=%s"}]}\n' "$MW_DOCTOR_ONLINE"
     ;;
 esac
+-- addons/my-workspace-bare --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"bare","version":"0.1.0","commands":[{"id":"go","default_name":"baregogo"}]}'
+    ;;
+esac
 -- addons/my-workspace-hang --
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"hang","version":"0.1.0","commands":[{"id":"go","default_name":"hanggo"}],"lifecycle":["doctor"]}'
+    printf '%s\n' '{"protocol":1,"name":"hang","version":"0.1.0","commands":[{"id":"go","default_name":"hanggo"}],"features":["help","complete"],"lifecycle":["doctor"]}'
     ;;
   __doctor)
     exec /bin/sleep 30
@@ -175,7 +205,7 @@ esac
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"garbage","version":"0.1.0","commands":[{"id":"go","default_name":"garbagego"}],"lifecycle":["doctor"]}'
+    printf '%s\n' '{"protocol":1,"name":"garbage","version":"0.1.0","commands":[{"id":"go","default_name":"garbagego"}],"features":["help","complete"],"lifecycle":["doctor"]}'
     ;;
   __doctor)
     printf '%s\n' 'not json'
@@ -185,7 +215,7 @@ esac
 #!/bin/sh
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"fine","version":"0.1.0","commands":[{"id":"go","default_name":"finego"}],"lifecycle":["doctor"]}'
+    printf '%s\n' '{"protocol":1,"name":"fine","version":"0.1.0","commands":[{"id":"go","default_name":"finego"}],"features":["help","complete"],"lifecycle":["doctor"]}'
     ;;
   __doctor)
     printf '%s\n' '{"checks":[{"status":"ok","message":"all good"},{"status":"warn","message":"sent without a fix"}]}'
@@ -196,7 +226,7 @@ esac
 : > "$HOME/../off-ran"
 case "$1" in
   __manifest)
-    printf '%s\n' '{"protocol":1,"name":"off","version":"0.1.0","commands":[{"id":"go","default_name":"offgo"}],"lifecycle":["doctor"]}'
+    printf '%s\n' '{"protocol":1,"name":"off","version":"0.1.0","commands":[{"id":"go","default_name":"offgo"}],"features":["help","complete"],"lifecycle":["doctor"]}'
     ;;
   __doctor)
     printf '%s\n' '{"checks":[{"status":"error","message":"must not appear"}]}'
