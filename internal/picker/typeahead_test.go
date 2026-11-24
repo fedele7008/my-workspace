@@ -1,14 +1,16 @@
 package picker
 
 import (
+	"errors"
 	"io"
 	"os"
 	"runtime"
 	"testing"
 )
 
-// readAll reads from r until the writer side is closed, in chunks of at most
-// chunk bytes.
+// readAll reads from r until the terminal hangs up (pendingReader reports the
+// zero-byte read of a closed writer as errHungUp, the same read a hung-up
+// terminal returns), in chunks of at most chunk bytes.
 func readAll(t *testing.T, r io.Reader, chunk int) string {
 	t.Helper()
 	var out []byte
@@ -16,7 +18,7 @@ func readAll(t *testing.T, r io.Reader, chunk int) string {
 	for {
 		n, err := r.Read(buf)
 		out = append(out, buf[:n]...)
-		if err == io.EOF {
+		if errors.Is(err, errHungUp) {
 			return string(out)
 		}
 		if err != nil {
@@ -57,6 +59,25 @@ func TestPendingReader(t *testing.T) {
 		pr := &pendingReader{f: pipeWith(t, "a\nb\nc"), left: 3}
 		if got := readAll(t, pr, 1); got != "a\rb\nc" {
 			t.Errorf("one byte at a time: Read = %q, want %q", got, "a\rb\nc")
+		}
+	})
+	t.Run("a zero-byte read is a hang-up, not the end of input", func(t *testing.T) {
+		pr := &pendingReader{f: pipeWith(t, "")}
+		n, err := pr.Read(make([]byte, 8))
+		if n != 0 || err == nil {
+			t.Fatalf("Read = %d, %v, want 0 and an error", n, err)
+		}
+		if !errors.Is(err, errHungUp) {
+			t.Errorf("Read error = %v, want errHungUp", err)
+		}
+		if errors.Is(err, io.EOF) {
+			t.Errorf("Read error = %v wraps io.EOF: Bubble Tea would take it as the normal end of input and keep running", err)
+		}
+	})
+	t.Run("bytes before the hang-up still arrive", func(t *testing.T) {
+		pr := &pendingReader{f: pipeWith(t, "ab")}
+		if got := readAll(t, pr, 64); got != "ab" {
+			t.Errorf("Read = %q, want %q", got, "ab")
 		}
 	})
 	t.Run("Close leaves the wrapped file open", func(t *testing.T) {

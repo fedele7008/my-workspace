@@ -93,6 +93,9 @@ func Sanitized(req protocol.PickRequest) protocol.PickRequest {
 // arrives later is Ctrl-J. Bubble Tea then saves and restores our raw state, and
 // the deferred restore puts the original mode back last. If the count cannot be
 // read the picker still works and every LF is Ctrl-J.
+//
+// A terminal that hangs up while the picker is open ends it with an error
+// ("picker: terminal hung up"), never with a choice or a cancel.
 func Run(req protocol.PickRequest, tty *os.File, environ []string) (string, error) {
 	return RunWith(req, tty, environ, DefaultOptions())
 }
@@ -115,6 +118,9 @@ func RunWith(req protocol.PickRequest, tty *os.File, environ []string, o Options
 	p := tea.NewProgram(NewWith(req, o), tea.WithInput(in), tea.WithOutput(tty), tea.WithColorProfile(profile))
 	final, err := p.Run()
 	if err != nil {
+		if errors.Is(err, errHungUp) {
+			return "", fmt.Errorf("picker: %w", errHungUp)
+		}
 		return "", fmt.Errorf("picker: %w", err)
 	}
 	m, ok := final.(Model)
