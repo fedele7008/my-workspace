@@ -2,6 +2,7 @@ package initgen
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -400,4 +401,266 @@ func TestCheckNameAgreesWithInit(t *testing.T) {
 			}
 		}
 	}
+}
+
+// rbtLike is an add-on shaped like rbt: a command "rbt" that wraps the real rbt
+// and a plain command "review".
+func rbtLike() loadedAddon {
+	a := addonNamed("rbt",
+		protocol.Command{ID: "rbt", DefaultName: "rbt-x"},
+		protocol.Command{ID: "review", DefaultName: "review"})
+	a.Manifest.Wraps = []protocol.Wrap{{Command: "rbt"}}
+	return a
+}
+
+func strp(s string) *string { return &s }
+
+// cfgWrap returns the default config with the rbt add-on enabled, the given
+// command overrides and the wrap config of the wrapped command rbt.
+func cfgWrap(cmds map[string]string, w *config.Wrap) config.Config {
+	cfg := config.Default()
+	a := config.Addon{Enabled: true, Commands: cmds}
+	if w != nil {
+		a.Wraps = map[string]config.Wrap{"rbt": *w}
+	}
+	cfg.Addons = map[string]config.Addon{"rbt": a}
+	return cfg
+}
+
+// specKinds maps each resolved function name to its kind.
+func specKinds(specs []dialect.FunctionSpec) map[string]dialect.FuncKind {
+	out := map[string]dialect.FuncKind{}
+	for _, s := range specs {
+		out[s.Name] = s.Kind
+	}
+	return out
+}
+
+func warnPaths(warns []diag.Warning) []string {
+	var out []string
+	for _, w := range warns {
+		out = append(out, w.Path)
+	}
+	return out
+}
+
+// TestWrapModeDefaults (D-28): no wraps key is override mode; side-by-side
+// claims <cmd>-enhanced only, so neither rbt nor an escape hatch is defined.
+func TestWrapModeDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		want map[string]dialect.FuncKind
+	}{
+		{"no wraps key", cfgWrap(nil, nil), map[string]dialect.FuncKind{"rbt": dialect.KindWrap, "rbt-ordinary": dialect.KindOriginal, "review": dialect.KindFunction}},
+		{"mode override", cfgWrap(nil, &config.Wrap{Mode: strp("override")}), map[string]dialect.FuncKind{"rbt": dialect.KindWrap, "rbt-ordinary": dialect.KindOriginal, "review": dialect.KindFunction}},
+		{"mode absent, original set", cfgWrap(nil, &config.Wrap{Original: strp("rbt-plain")}), map[string]dialect.FuncKind{"rbt": dialect.KindWrap, "rbt-plain": dialect.KindOriginal, "review": dialect.KindFunction}},
+		{"side by side", cfgWrap(nil, &config.Wrap{Mode: strp("side-by-side")}), map[string]dialect.FuncKind{"rbt-enhanced": dialect.KindWrap, "review": dialect.KindFunction}},
+		{"side by side ignores original", cfgWrap(nil, &config.Wrap{Mode: strp("side-by-side"), Original: strp("rbt-plain")}), map[string]dialect.FuncKind{"rbt-enhanced": dialect.KindWrap, "review": dialect.KindFunction}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+				specs, _, warns := resolveNames(tc.cfg, []loadedAddon{rbtLike()}, sh)
+				if got := specKinds(specs); !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("%s: functions = %v, want %v", sh, got, tc.want)
+				}
+				if len(warns) != 0 {
+					t.Errorf("%s: warnings = %+v, want none", sh, warns)
+				}
+			}
+		})
+	}
+}
+
+// TestWrapNamesConfigured: commands.rbt renames the wrapper, wraps.rbt.original
+// renames the escape hatch; ResolvedNames and WrapNames agree (the invariant of
+// the assumption-delta decision).
+func TestWrapNamesConfigured(t *testing.T) {
+	cfg := cfgWrap(map[string]string{"rbt": "rr"}, &config.Wrap{Original: strp("rbt-plain")})
+	specs, _, warns := resolveNames(cfg, []loadedAddon{rbtLike()}, dialect.Bash)
+	want := map[string]dialect.FuncKind{"rr": dialect.KindWrap, "rbt-plain": dialect.KindOriginal, "review": dialect.KindFunction}
+	if got := specKinds(specs); !reflect.DeepEqual(got, want) || len(warns) != 0 {
+		t.Fatalf("functions = %v warnings = %+v, want %v", got, warns, want)
+	}
+	m := rbtLike().Manifest
+	if got := ResolvedNames(cfg, "rbt", m, dialect.Bash)["rbt"]; got != "rr" {
+		t.Errorf("ResolvedNames[rbt] = %q, want rr", got)
+	}
+	wn := WrapNames(cfg, "rbt", m)
+	if len(wn) != 1 || wn[0].Command != "rbt" || wn[0].Mode != "override" || wn[0].Wrapper != "rr" || wn[0].Original != "rbt-plain" ||
+		wn[0].WrapperPath != "addons.rbt.commands.rbt" || wn[0].OriginalPath != "addons.rbt.wraps.rbt.original" {
+		t.Errorf("WrapNames = %+v", wn)
+	}
+	for _, c := range claimants(cfg, []loadedAddon{rbtLike()}) {
+		if c.name == "rbt-plain" && (c.source != "config.yaml" || c.path != "addons.rbt.wraps.rbt.original" || c.isDefault) {
+			t.Errorf("escape-hatch claimant = %+v, want a config.yaml override", c)
+		}
+	}
+
+	sbs := cfgWrap(nil, &config.Wrap{Mode: strp("side-by-side")})
+	wn = WrapNames(sbs, "rbt", m)
+	if len(wn) != 1 || wn[0].Mode != "side-by-side" || wn[0].Wrapper != "rbt-enhanced" || wn[0].Original != "" {
+		t.Errorf("side-by-side WrapNames = %+v, want rbt-enhanced and no escape hatch", wn)
+	}
+	if got := ResolvedNames(sbs, "rbt", m, dialect.Bash)["rbt"]; got != "rbt-enhanced" {
+		t.Errorf("side-by-side ResolvedNames[rbt] = %q, want rbt-enhanced", got)
+	}
+}
+
+// TestWrapOriginalEmpty (edge WRAP-01/empty): a written empty original is
+// invalid, defines no escape hatch and is not read as the default; the wrapper is
+// still defined.
+func TestWrapOriginalEmpty(t *testing.T) {
+	specs, _, warns := resolveNames(cfgWrap(nil, &config.Wrap{Original: strp("")}), []loadedAddon{rbtLike()}, dialect.Bash)
+	want := map[string]dialect.FuncKind{"rbt": dialect.KindWrap, "review": dialect.KindFunction}
+	if got := specKinds(specs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("functions = %v, want %v (no rbt-ordinary)", got, want)
+	}
+	if len(warns) != 1 || warns[0].Source != "config.yaml" || warns[0].Path != "addons.rbt.wraps.rbt.original" || !strings.Contains(warns[0].Msg, "empty name; function skipped") {
+		t.Fatalf("warnings = %+v, want one empty-name warning at addons.rbt.wraps.rbt.original", warns)
+	}
+}
+
+// TestWrapModeUnknown (edge WRAP-02/empty): an unknown or empty mode skips the
+// whole wrap and nothing else; config.yaml already warned, so init stays quiet.
+func TestWrapModeUnknown(t *testing.T) {
+	for _, mode := range []string{"sideways", ""} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			cfg := cfgWrap(map[string]string{"rbt": "rr"}, &config.Wrap{Mode: strp(mode), Original: strp("rbt-plain")})
+			for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+				specs, _, warns := resolveNames(cfg, []loadedAddon{rbtLike()}, sh)
+				want := map[string]dialect.FuncKind{"review": dialect.KindFunction}
+				if got := specKinds(specs); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: functions = %v, want only review", sh, got)
+				}
+				if len(warns) != 0 {
+					t.Errorf("%s: warnings = %+v, want none", sh, warns)
+				}
+			}
+			m := rbtLike().Manifest
+			if got := WrapNames(cfg, "rbt", m); len(got) != 0 {
+				t.Errorf("WrapNames = %+v, want none for a skipped wrap", got)
+			}
+			if got := ResolvedNames(cfg, "rbt", m, dialect.Bash); !reflect.DeepEqual(got, map[string]string{"review": "review"}) {
+				t.Errorf("ResolvedNames = %v, want only review", got)
+			}
+		})
+	}
+}
+
+// TestWrapClaimsCollide (edge WRAP-01/adjacency): a wrapper or escape-hatch name
+// that another claim also uses is dropped for every claimant with one warning that
+// lists both config paths.
+func TestWrapClaimsCollide(t *testing.T) {
+	other := func(cmdDefault string) loadedAddon {
+		return addonNamed("other", protocol.Command{ID: "x", DefaultName: cmdDefault})
+	}
+	for _, tc := range []struct {
+		name       string
+		cfg        config.Config
+		addons     []loadedAddon
+		wantFuncs  map[string]dialect.FuncKind
+		wantPaths  []string
+		wantInMsgs []string
+	}{
+		{
+			name:       "escape hatch equals another add-on's function",
+			cfg:        cfgWrap(nil, nil),
+			addons:     []loadedAddon{rbtLike(), other("rbt-ordinary")},
+			wantFuncs:  map[string]dialect.FuncKind{"rbt": dialect.KindWrap, "review": dialect.KindFunction},
+			wantPaths:  []string{"addons.rbt.wraps.rbt.original (default)", "commands.x (manifest default)"},
+			wantInMsgs: []string{"addons.rbt.wraps.rbt.original", "addons.other.commands.x"},
+		},
+		{
+			name:       "wrapper equals the entry name",
+			cfg:        func() config.Config { c := cfgWrap(nil, nil); c.Core.EntryName = "rbt"; return c }(),
+			addons:     []loadedAddon{rbtLike()},
+			wantFuncs:  map[string]dialect.FuncKind{"rbt-ordinary": dialect.KindOriginal, "review": dialect.KindFunction},
+			wantPaths:  []string{"core.entry_name", "commands.rbt (manifest default)"},
+			wantInMsgs: []string{"core.entry_name", "addons.rbt.commands.rbt"},
+		},
+		{
+			name:       "escape hatch equals the wrapper of the same wrap",
+			cfg:        cfgWrap(map[string]string{"rbt": "same"}, &config.Wrap{Original: strp("same")}),
+			addons:     []loadedAddon{rbtLike()},
+			wantFuncs:  map[string]dialect.FuncKind{"review": dialect.KindFunction},
+			wantPaths:  []string{"addons.rbt.commands.rbt", "addons.rbt.wraps.rbt.original"},
+			wantInMsgs: []string{"addons.rbt.commands.rbt", "addons.rbt.wraps.rbt.original"},
+		},
+		{
+			name:       "side-by-side wrapper equals another add-on's function",
+			cfg:        cfgWrap(nil, &config.Wrap{Mode: strp("side-by-side")}),
+			addons:     []loadedAddon{rbtLike(), other("rbt-enhanced")},
+			wantFuncs:  map[string]dialect.FuncKind{"review": dialect.KindFunction},
+			wantPaths:  []string{"commands.rbt (manifest default)", "commands.x (manifest default)"},
+			wantInMsgs: []string{"addons.rbt.commands.rbt", "addons.other.commands.x"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			specs, _, warns := resolveNames(tc.cfg, tc.addons, dialect.Bash)
+			if got := specKinds(specs); !reflect.DeepEqual(got, tc.wantFuncs) {
+				t.Errorf("functions = %v, want %v", got, tc.wantFuncs)
+			}
+			if len(warns) != 2 {
+				t.Fatalf("warnings = %+v, want exactly two (one per claimant)", warns)
+			}
+			gotPaths := warnPaths(warns)
+			sort.Strings(gotPaths)
+			wantPaths := append([]string(nil), tc.wantPaths...)
+			sort.Strings(wantPaths)
+			if !reflect.DeepEqual(gotPaths, wantPaths) {
+				t.Errorf("warning paths = %v, want %v", gotPaths, wantPaths)
+			}
+			for _, w := range warns {
+				for _, p := range tc.wantInMsgs {
+					if !strings.Contains(w.Msg, p) {
+						t.Errorf("warning %q does not list %s", w.Msg, p)
+					}
+				}
+			}
+			if _, shadowed := specKinds(specs)["rbt"]; shadowed && tc.name == "side-by-side wrapper equals another add-on's function" {
+				t.Errorf("rbt itself must stay unshadowed in side-by-side mode")
+			}
+		})
+	}
+}
+
+// TestWrapNameCharset (edge WRAP-01/encoding): the escape-hatch and wrapper names
+// are matched byte for byte against the charset; the side-by-side default is the
+// wrapped command plus -enhanced and passes the same rule.
+func TestWrapNameCharset(t *testing.T) {
+	for _, name := range []string{"rbt-ördinary", strings.Repeat("a", 33), "rbt ordinary", "rbt\n"} {
+		t.Run("original "+name, func(t *testing.T) {
+			specs, _, warns := resolveNames(cfgWrap(nil, &config.Wrap{Original: strp(name)}), []loadedAddon{rbtLike()}, dialect.Bash)
+			if got := specKinds(specs); got["rbt"] != dialect.KindWrap || len(got) != 2 {
+				t.Errorf("functions = %v, want the wrapper and review only", got)
+			}
+			if len(warns) != 1 || warns[0].Path != "addons.rbt.wraps.rbt.original" || !strings.Contains(warns[0].Msg, "invalid name") {
+				t.Errorf("warnings = %+v, want one invalid-name warning at addons.rbt.wraps.rbt.original", warns)
+			}
+		})
+	}
+	t.Run("wrapper", func(t *testing.T) {
+		specs, _, warns := resolveNames(cfgWrap(map[string]string{"rbt": "rbt-ördinary"}, nil), []loadedAddon{rbtLike()}, dialect.Bash)
+		if got := specKinds(specs); got["rbt-ördinary"] != 0 || len(got) != 2 {
+			t.Errorf("functions = %v", got)
+		}
+		if len(warns) != 1 || warns[0].Path != "addons.rbt.commands.rbt" {
+			t.Errorf("warnings = %+v", warns)
+		}
+	})
+	t.Run("side-by-side default name too long", func(t *testing.T) {
+		long := strings.Repeat("a", 30) // 30 + "-enhanced" = 39 > 32
+		a := addonNamed("tool", protocol.Command{ID: long, DefaultName: long})
+		a.Manifest.Wraps = []protocol.Wrap{{Command: long}}
+		cfg := config.Default()
+		cfg.Addons = map[string]config.Addon{"tool": {Enabled: true, Wraps: map[string]config.Wrap{long: {Mode: strp("side-by-side")}}}}
+		specs, _, warns := resolveNames(cfg, []loadedAddon{a}, dialect.Bash)
+		if len(specs) != 0 {
+			t.Errorf("specs = %+v, want the wrapper skipped", specs)
+		}
+		if len(warns) != 1 || warns[0].Path != "commands."+long+" (manifest default)" || !strings.Contains(warns[0].Msg, "invalid default name") {
+			t.Errorf("warnings = %+v, want one invalid default name warning", warns)
+		}
+	})
 }

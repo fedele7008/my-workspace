@@ -164,13 +164,126 @@ func TestUnknownKeys(t *testing.T) {
 			t.Fatalf("paths = %v", paths)
 		}
 	})
-	t.Run("wraps is reserved", func(t *testing.T) {
-		_, _, warns, err := load(t, str("schema: 1\naddons:\n  example:\n    enabled: true\n    wraps: [rbt]\n"))
+}
+
+// TestLoadWraps (D-28): addons.<name>.wraps.<cmd> carries the wrap's mode and the
+// escape-hatch name. A wrong mode skips only that wrap and warns at its key path
+// and line without echoing the value; the Phase 1 placeholder warning is gone.
+func TestLoadWraps(t *testing.T) {
+	const head = "schema: 1\naddons:\n  rbt:\n    enabled: true\n"
+	t.Run("decodes mode and original", func(t *testing.T) {
+		_, cfg, warns, err := load(t, str(head+"    wraps:\n      rbt: {mode: side-by-side, original: x}\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(warns) != 1 || warns[0].Path != "addons.example.wraps" || !strings.Contains(warns[0].Msg, "Phase 4") || warns[0].Line != 5 {
+		if len(warns) != 0 {
+			t.Fatalf("warnings = %+v, want none (the Phase 1 placeholder warning is gone)", warns)
+		}
+		w, ok := cfg.Addons["rbt"].Wraps["rbt"]
+		if !ok || w.Mode == nil || *w.Mode != WrapSideBySide || w.Original == nil || *w.Original != "x" {
+			t.Fatalf("Wraps = %+v", cfg.Addons["rbt"].Wraps)
+		}
+		if WrapOverride != "override" || WrapSideBySide != "side-by-side" {
+			t.Fatalf("constants = %q %q", WrapOverride, WrapSideBySide)
+		}
+	})
+	t.Run("absent keys stay nil", func(t *testing.T) {
+		_, cfg, warns, err := load(t, str(head+"    wraps:\n      rbt: {}\n"))
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("err %v warnings %+v", err, warns)
+		}
+		w := cfg.Addons["rbt"].Wraps["rbt"]
+		if w.Mode != nil || w.Original != nil {
+			t.Fatalf("Wrap = %+v, want both nil (absent is not empty)", w)
+		}
+	})
+	t.Run("empty strings stay empty", func(t *testing.T) {
+		_, cfg, warns, err := load(t, str(head+"    wraps:\n      rbt: {original: \"\"}\n"))
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("err %v warnings %+v", err, warns)
+		}
+		if w := cfg.Addons["rbt"].Wraps["rbt"]; w.Original == nil || *w.Original != "" {
+			t.Fatalf("Original = %v, want a non-nil empty string", w.Original)
+		}
+	})
+	for _, mode := range []string{"sideways", `""`} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			yaml := head + "    wraps:\n      rbt:\n        mode: " + mode + "\n"
+			_, cfg, warns, err := load(t, &yaml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(warns) != 1 {
+				t.Fatalf("warnings = %+v, want exactly one", warns)
+			}
+			w := warns[0]
+			if w.Source != "config.yaml" || w.Path != "addons.rbt.wraps.rbt.mode" || w.Line != 7 ||
+				!strings.Contains(w.Msg, "must be override or side-by-side; this wrap is skipped") {
+				t.Fatalf("warning = %+v", w)
+			}
+			if strings.Contains(w.String(), "sideways") {
+				t.Fatalf("warning echoes the value: %q", w.String())
+			}
+			if got := cfg.Addons["rbt"].Wraps["rbt"].Mode; got == nil {
+				t.Fatalf("Mode = nil: an unknown mode must stay visible to the names step, not read as the default")
+			}
+		})
+	}
+	t.Run("unknown key", func(t *testing.T) {
+		_, _, warns, err := load(t, str(head+"    wraps:\n      rbt:\n        colour: red\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(warns) != 1 || warns[0].Path != "addons.rbt.wraps.rbt.colour" || warns[0].Line != 7 || !strings.Contains(warns[0].Msg, "unknown key, ignored") {
 			t.Fatalf("warnings = %+v", warns)
+		}
+	})
+	t.Run("invalid command name", func(t *testing.T) {
+		_, cfg, warns, err := load(t, str(head+"    wraps:\n      \"rbt;x\": {mode: override}\n      rbt: {}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(warns) != 1 || warns[0].Path != "addons.rbt.wraps.rbt;x" || warns[0].Line != 6 || !strings.Contains(warns[0].Msg, "not a valid command name, ignored") {
+			t.Fatalf("warnings = %+v", warns)
+		}
+		if _, bad := cfg.Addons["rbt"].Wraps["rbt;x"]; bad {
+			t.Fatalf("the invalid name was kept: %+v", cfg.Addons["rbt"].Wraps)
+		}
+		if _, ok := cfg.Addons["rbt"].Wraps["rbt"]; !ok {
+			t.Fatalf("the valid sibling was lost: %+v", cfg.Addons["rbt"].Wraps)
+		}
+	})
+	t.Run("wrong type is a broken file without the value", func(t *testing.T) {
+		_, _, _, err := load(t, str(head+"    wraps: s3cr3t\n"))
+		b := mustBroken(t, err)
+		if b.Line != 5 || strings.Contains(b.Error(), "s3cr3t") || !strings.Contains(b.Error(), "addons.rbt.wraps") {
+			t.Fatalf("broken = %+v", b)
+		}
+	})
+	t.Run("a snapshot without wraps decodes with nil", func(t *testing.T) {
+		var cfg Config
+		snap := `{"schema":1,"core":{"entry_name":"mw","addon_timeout":2000000000},"addons":{"rbt":{"enabled":true,"commands":null,"settings":null}},"ui":{}}`
+		if err := json.Unmarshal([]byte(snap), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Addons["rbt"].Wraps != nil {
+			t.Fatalf("Wraps = %+v, want nil", cfg.Addons["rbt"].Wraps)
+		}
+	})
+	t.Run("snapshot round trip keeps wraps", func(t *testing.T) {
+		mode, orig := WrapSideBySide, ""
+		in := Config{Schema: 1, Addons: map[string]Addon{"rbt": {Wraps: map[string]Wrap{"rbt": {Mode: &mode, Original: &orig}}}}}
+		b, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out Config
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatal(err)
+		}
+		w := out.Addons["rbt"].Wraps["rbt"]
+		if w.Mode == nil || *w.Mode != mode || w.Original == nil || *w.Original != "" {
+			t.Fatalf("round trip = %+v from %s", w, b)
 		}
 	})
 }

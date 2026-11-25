@@ -74,3 +74,65 @@ func TestWrapOverride(t *testing.T) {
 		}
 	})
 }
+
+// TestWrapSideBySide (WRAP-02; D-28): with addons.rbt.wraps.rbt.mode set to
+// side-by-side, rbt is untouched (the PATH file), rbt-enhanced is the wrapper and
+// no escape hatch is defined. bash only so far.
+func TestWrapSideBySide(t *testing.T) {
+	RequireContainer(t)
+	t.Run("bash", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\naddons:\n  rbt:\n    enabled: true\n    wraps:\n      rbt:\n        mode: side-by-side\n")
+		logPath := h.Path("fake.log")
+		s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
+
+		if got := s.TypeOf("rbt"); got != "file" {
+			t.Fatalf("type of rbt = %q, want file (side-by-side leaves rbt untouched)\ntranscript:\n%s", got, s.Transcript())
+		}
+		if got := s.TypeOf("rbt-enhanced"); got != "function" {
+			t.Fatalf("type of rbt-enhanced = %q, want function\ntranscript:\n%s", got, s.Transcript())
+		}
+		if got := s.TypeOf("rbt-ordinary"); got != "" {
+			t.Fatalf("type of rbt-ordinary = %q, want nothing (side-by-side defines no escape hatch)\ntranscript:\n%s", got, s.Transcript())
+		}
+		if r := s.Run("rbt-enhanced status"); r.RC != 0 {
+			t.Fatalf("rbt-enhanced status rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		if got, want := fakeLog(t, logPath), "rbt\x00status\x00\n"; got != want {
+			t.Errorf("rbt-enhanced status reached the fake rbt as %q, want %q\ntranscript:\n%s", got, want, s.Transcript())
+		}
+	})
+}
+
+// TestWrapNames (ROADMAP SC1: both names are configurable): commands.rbt renames
+// the wrapper and wraps.rbt.original renames the escape hatch. bash only so far.
+func TestWrapNames(t *testing.T) {
+	RequireContainer(t)
+	t.Run("bash", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\naddons:\n  rbt:\n    enabled: true\n    commands:\n      rbt: rr\n    wraps:\n      rbt:\n        original: rbt-plain\n")
+		logPath := h.Path("fake.log")
+		s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
+
+		if got := s.TypeOf("rbt"); got != "file" {
+			t.Fatalf("type of rbt = %q, want file (the wrapper is renamed to rr)\ntranscript:\n%s", got, s.Transcript())
+		}
+		for _, name := range []string{"rr", "rbt-plain"} {
+			if got := s.TypeOf(name); got != "function" {
+				t.Fatalf("type of %s = %q, want function\ntranscript:\n%s", name, got, s.Transcript())
+			}
+		}
+		if got := s.TypeOf("rbt-ordinary"); got != "" {
+			t.Fatalf("type of rbt-ordinary = %q, want nothing (renamed to rbt-plain)\ntranscript:\n%s", got, s.Transcript())
+		}
+		for _, cmd := range []string{"rr status", "rbt-plain status"} {
+			_ = os.Remove(logPath)
+			if r := s.Run(cmd); r.RC != 0 {
+				t.Fatalf("%q rc = %d\ntranscript:\n%s", cmd, r.RC, s.Transcript())
+			}
+			if got, want := fakeLog(t, logPath), "rbt\x00status\x00\n"; got != want {
+				t.Errorf("%q reached the fake rbt as %q, want %q\ntranscript:\n%s", cmd, got, want, s.Transcript())
+			}
+		}
+	})
+}

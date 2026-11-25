@@ -63,9 +63,31 @@ func (c Core) Timeout() time.Duration {
 type Addon struct {
 	Enabled  bool              `yaml:"enabled" json:"enabled"`
 	Commands map[string]string `yaml:"commands" json:"commands"`
+	// Wraps is the per-wrapped-command wrap settings (wrapped command -> Wrap).
+	// nil when the key is absent: every wrap then takes the override defaults.
+	Wraps map[string]Wrap `yaml:"wraps" json:"wraps,omitempty"`
 	// Settings is the add-on's own configuration (D-22). The core passes it to
 	// the add-on uninterpreted (MW_ADDON_SETTINGS) and never validates inside it.
 	Settings map[string]any `yaml:"settings" json:"settings"`
+}
+
+// The two wrap modes (D-28). In override mode the wrapper takes the wrapped
+// command's own name and an escape hatch keeps the real command reachable; in
+// side-by-side mode the real command is untouched and the wrapper is a second
+// function named <command>-enhanced.
+const (
+	WrapOverride   = "override"
+	WrapSideBySide = "side-by-side"
+)
+
+// Wrap is the config of one wrapped command (addons.<name>.wraps.<cmd>). A nil
+// field is an absent key and takes the default; a non-nil empty string is a
+// written value and is never read as the default (D-03).
+type Wrap struct {
+	// Mode is override or side-by-side; any other value skips the wrap.
+	Mode *string `yaml:"mode" json:"mode,omitempty"`
+	// Original names the escape-hatch function in override mode.
+	Original *string `yaml:"original" json:"original,omitempty"`
 }
 
 // Default is the built-in configuration used when config.yaml is missing or
