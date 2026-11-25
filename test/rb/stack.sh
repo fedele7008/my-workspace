@@ -13,6 +13,11 @@
 #   RB_WAIT              seconds to wait for the stack to become healthy (default 240)
 #   RB_NET               internal network of the stack (default mw-rb-net)
 #   RB_SMOKE_IMAGE       sandbox image the smoke post runs from (smoke only)
+# up pulls, starts, seeds (git repos, users, group, two review requests), adds the second
+# hostname rb2.test, verifies the seed through the API and only then prints the summary.
+# clean removes the stack, its volumes, its network and the four pulled images (never by force,
+# so an image still used by a container is kept and reported); smoke removes only the images
+# it pulled itself.
 # The internal network belongs to this script, never to compose: removing a network that
 # only a stopped container is attached to would break that container's next `docker start`.
 set -eu
@@ -123,8 +128,15 @@ ensure_net() {
   fi
 }
 
-# quiet DESCRIPTION CMD...: run silently, show the output only when the command fails.
-quiet() {
+# left_up: after a failed seeding step the persistent stack stays up for inspection (the
+# smoke stack is removed by its own trap).
+left_up() {
+  [ "$verb" != up ] || say "the stack is left up for inspection; make rb-clean starts over"
+}
+
+# seed_step DESCRIPTION CMD...: run silently; on failure show the command's own output, then
+# `<verb>: seeding failed: DESCRIPTION`, and leave the stack up for inspection.
+seed_step() {
   desc=$1
   shift
   qout=$(mktemp)
@@ -133,9 +145,44 @@ quiet() {
   else
     cat "$qout" >&2
     rm -f "$qout"
-    say "$desc failed"
+    say "seeding failed: $desc"
+    left_up
     exit 1
   fi
+}
+
+# image_digref REF: the repository@sha256:... form of a pinned ref (the :tag part dropped), so
+# an image removal drops only the digest reference and leaves a developer's own tag alone.
+image_digref() {
+  r=${1%@*}
+  case "${r##*/}" in *:*) r=${r%:*} ;; esac
+  printf '%s@%s\n' "$r" "${1#*@}"
+}
+
+image_refs() {
+  seen=
+  for ref in "$RB_IMAGE" "$RB_DB_IMAGE" "$RB_MEMCACHED_IMAGE" "$RB_NGINX_IMAGE"; do
+    case " $seen " in *" $ref "*) continue ;; esac
+    seen="$seen $ref"
+    printf '%s\n' "$ref"
+  done
+}
+
+# remove_image REF: never with -f, so Docker refuses an image any container still uses.
+remove_image() {
+  dk image inspect "$1" >/dev/null 2>&1 || return 0
+  rerr=$(dk image rm "$(image_digref "$1")" 2>&1 >/dev/null) && {
+    say "removed image $1"
+    return 0
+  }
+  case "$rerr" in
+    *"in use"* | *"being used"* | *"used by"*) say "kept image $1 (in use)" ;;
+    *) say "kept image $1 (docker said: $(printf '%s' "$rerr" | head -n 1))" ;;
+  esac
+}
+
+remove_images() {
+  for ref in $(image_refs); do remove_image "$ref"; done
 }
 
 remove_stack() {
@@ -149,21 +196,96 @@ remove_stack() {
   fi
 }
 
+# bring_up: start (or restart) the stack and wait for it. Any failure names the cause and the
+# variable to change, stops the stack (data kept) and exits 1: nothing is left half-up and silent.
+bring_up() {
+  uout=$(mktemp)
+  if compose up -d --wait --wait-timeout "$RB_WAIT" >"$uout" 2>&1; then
+    rm -f "$uout"
+    return 0
+  fi
+  if grep -Eqi 'port is already allocated|address already in use' "$uout"; then
+    say "127.0.0.1:$RB_PORT is already in use; pick another port, for example make rb-up RB_PORT=18090"
+  else
+    say "Review Board did not become ready within $RB_WAIT s"
+    compose ps >&2 || true
+    compose logs --tail 40 reviewboard >&2 || true
+  fi
+  rm -f "$uout"
+  compose stop >/dev/null 2>&1 || true
+  [ "$verb" != up ] || say "stopped the stack (data kept); make rb-up tries again, make rb-clean starts over"
+  exit 1
+}
+
+# curl_host HOST: the web UI's API answers under the Host name through the published port.
+curl_host() {
+  curl -fsS -o /dev/null --max-time 10 -H "Host: $1" "http://127.0.0.1:$RB_PORT/api/"
+}
+
+# start_stack: pull, start, seed, verify. Sets SEED_DEV and SEED_ALICE (the seeded request ids).
 start_stack() {
   ensure_net
   compose pull --quiet || {
     say "cannot pull the Review Board images, Docker Hub is needed once"
     exit 1
   }
-  compose up -d --wait --wait-timeout "$RB_WAIT" || {
-    say "the stack did not come up within ${RB_WAIT}s (a 'port is already allocated' error means: change RB_PORT; a slow first pull: raise RB_WAIT)"
-    exit 1
-  }
+  bring_up
   # The repos volume is created root-owned; the repos must be made by the reviewboard user
   # (uid 1001), or git's ownership check refuses them when Review Board and the daemon read them.
-  quiet "chown of /repos" compose exec -T -u root reviewboard chown reviewboard:reviewboard /repos
-  quiet "seeding the git repositories" compose exec -T -u reviewboard reviewboard sh /mw-seed/seed-git.sh
-  quiet "seeding users, group and repositories" compose exec -T -u reviewboard reviewboard rb-site manage /site shell -- -c "exec(open('/mw-seed/seed.py').read())"
+  seed_step "chown of /repos" compose exec -T -u root reviewboard chown reviewboard:reviewboard /repos
+  seed_step "seeding the git repositories" compose exec -T -u reviewboard reviewboard sh /mw-seed/seed-git.sh
+  seed_step "seeding users, group and repositories" compose exec -T -u reviewboard reviewboard rb-site manage /site shell -- -c "exec(open('/mw-seed/seed.py').read())"
+
+  # The second hostname (rb2.test) is added once; Review Board reads ALLOWED_HOSTS at start only.
+  # The file is root-owned (the entrypoint writes it); nothing but rb2.test is added.
+  hout=$(mktemp)
+  if ! compose exec -T -u root reviewboard sh -c \
+    'grep -q rb2.test /site/conf/settings_local.py || { printf "\nALLOWED_HOSTS += [\"rb2.test\"]\n" >>/site/conf/settings_local.py && echo appended; }' >"$hout" 2>&1; then
+    cat "$hout" >&2
+    rm -f "$hout"
+    say "seeding failed: adding rb2.test to ALLOWED_HOSTS"
+    exit 1
+  fi
+  if grep -qx appended "$hout"; then
+    rm -f "$hout"
+    seed_step "restarting Review Board for rb2.test" compose restart reviewboard
+    bring_up
+  else
+    rm -f "$hout"
+  fi
+
+  seed_step "seeding the review requests" compose exec -T -u reviewboard reviewboard sh /mw-seed/seed-rr.sh
+  vout=$(mktemp)
+  if ! compose exec -T -u reviewboard reviewboard python3 /mw-seed/verify-seed.py >"$vout" 2>&1; then
+    cat "$vout" >&2
+    rm -f "$vout"
+    say "seeding failed: the seed check"
+    left_up
+    exit 1
+  fi
+  SEED_DEV=$(sed -n 's/^seed ok: dev=\([0-9][0-9]*\) alice=\([0-9][0-9]*\)$/\1/p' "$vout" | head -n 1)
+  SEED_ALICE=$(sed -n 's/^seed ok: dev=\([0-9][0-9]*\) alice=\([0-9][0-9]*\)$/\2/p' "$vout" | head -n 1)
+  if [ -z "$SEED_DEV" ] || [ -z "$SEED_ALICE" ]; then
+    cat "$vout" >&2
+    rm -f "$vout"
+    say "seeding failed: the seed check printed no 'seed ok' line"
+    exit 1
+  fi
+  rm -f "$vout"
+
+  # Both hostnames through the published port (a restart can need a moment to serve again).
+  for host in reviewboard.test rb2.test; do
+    n=0
+    until curl_host "$host" 2>/dev/null; do
+      n=$((n + 1))
+      if [ "$n" -ge 30 ]; then
+        say "seeding failed: http://127.0.0.1:$RB_PORT/api/ does not answer under the Host name $host"
+        left_up
+        exit 1
+      fi
+      sleep 1
+    done
+  done
 }
 
 # ---- verbs --------------------------------------------------------------------------
@@ -173,22 +295,46 @@ case "$verb" in
     ;;
   up)
     start_stack
-    say "Review Board is up at http://127.0.0.1:$RB_PORT/ (inside the sandbox: http://reviewboard.test/)"
+    echo "rb-up: seed verified"
+    cat <<EOF_SUMMARY
+  web UI on this Mac:   http://127.0.0.1:$RB_PORT/
+  inside the sandbox:   http://reviewboard.test/   (second name: http://rb2.test/)
+  demo repositories:    git://git.test/demo-core.git   git://git.test/demo-tools.git
+  throwaway logins:     admin/admin (site admin)   dev/dev   alice/alice
+  review group:         core
+  seeded requests:      #$SEED_DEV by dev, #$SEED_ALICE by alice (not saved under any alias)
+  The logins are throwaway and reachable only on 127.0.0.1 and the private network $RB_NET.
+EOF_SUMMARY
     ;;
   down)
     compose down
     ;;
   clean)
     remove_stack
+    remove_images
     ;;
   smoke)
-    trap remove_stack EXIT
+    sout=
+    serr=
+    # Only the images this run pulled itself are removed afterwards: a developer's
+    # already-pulled stack images stay.
+    pre_present=
+    for ref in $(image_refs); do
+      if dk image inspect "$ref" >/dev/null 2>&1; then pre_present="$pre_present $ref"; fi
+    done
+    smoke_cleanup() {
+      rm -f "$sout" "$serr"
+      remove_stack
+      for ref in $(image_refs); do
+        case " $pre_present " in *" $ref "*) ;; *) remove_image "$ref" ;; esac
+      done
+    }
+    trap smoke_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     start_stack
     sout=$(mktemp)
     serr=$(mktemp)
-    trap 'rm -f "$sout" "$serr"; remove_stack' EXIT
     # The fixed client script: clone over the git daemon, commit a change, post as dev. The
     # credentials are passed so no prompt appears (Python 2 getpass has no terminal here).
     if ! dk run --rm --label "$RB_LABEL" --network "$RB_NET" --cap-drop ALL --security-opt no-new-privileges \
