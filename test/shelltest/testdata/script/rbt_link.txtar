@@ -1,0 +1,213 @@
+# RBT-02, D-11 through D-15, D-17 through the shipped binaries: a repo (or a
+# pattern) is linked to a rbt profile, and rbt run inside that repo applies it. The
+# repo comes from the core's repo.resolve (the rbt add-on never reads repo.yaml);
+# the repo add-on is enabled with p72 and p73 registered. The fake rbt (argv logger)
+# stands in for rbt 0.6, and --dry-run shows the line without running it.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:$PATH:/usr/local/bin:/usr/bin:/bin
+
+exec my-workspace run rbt review -- profile add work --server https://rb.work
+exec my-workspace run rbt review -- profile add other --server https://rb.other
+exec my-workspace run rbt review -- profile add dflt --server https://rb.dflt
+exec my-workspace run rbt review -- profile use dflt --global
+mkdir $WORK/home/work/prod-7.2/src
+mkdir $WORK/home/work/prod-7.3/src
+mkdir $WORK/home/work/notes
+
+# D-12: outside every registered repo there is nothing to link to, and the way out
+# is named
+cd $WORK/home
+! exec my-workspace run rbt review -- link work
+stderr 'not inside a registered repo; name one: review link <repo> <profile>'
+! exec my-workspace run rbt review -- unlink
+stderr 'not inside a registered repo; name one: review unlink <repo>'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile dflt \(default\)$'
+
+# RBT-02, D-15: `link work` inside p72 links the current repo, and from then on
+# every rbt call there applies work and says why
+cd $WORK/home/work/prod-7.2/src
+exec my-workspace run rbt review -- link work
+stderr '^linked p72 -> work$'
+exec my-workspace run rbt rbt -- --dry-run status
+stdout '--server=https://rb.work'
+stderr '^→ rbt profile work \(linked to p72\)$'
+exec my-workspace run rbt review -- profile
+stdout '^work \(linked to p72\)$'
+# the same under the rbt wrapper's own verbs (D-01)
+exec my-workspace run rbt rbt -- link
+stdout '^p72 -> work$'
+
+# D-13: a pattern links every repo it matches; an exact link beats a pattern
+exec my-workspace run rbt review -- link 'p7*' other
+stderr '^linked p7\* -> other$'
+! stderr 'now matches two links'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile work \(linked to p72\)$'
+cd $WORK/home/work/prod-7.3/src
+exec my-workspace run rbt rbt -- --dry-run status
+stdout '--server=https://rb.other'
+stderr '^→ rbt profile other \(linked to p73 by p7\*\)$'
+
+# D-13: a second pattern that matches a repo with no exact link is said out loud
+# when it is created, and the wrapper refuses before rbt runs
+exec my-workspace run rbt review -- link 'p*' work
+stderr '^p73 now matches two links: p7\* and p\*; add an exact link'
+! stderr 'p72 now matches'
+env MW_FAKE_LOG=$WORK/ambiguous.log
+exec sh -c 'my-workspace run rbt rbt -- status 2>err.txt; echo $? > rc.txt; true'
+grep '^2$' rc.txt
+grep 'repo p73 matches two rbt profile links: p7\* -> other, p\* -> work' err.txt
+grep 'add an exact link \(review link p73 <profile>\) or pass --profile' err.txt
+! argvlog $WORK/ambiguous.log
+exec sh -c 'my-workspace run rbt rbt -- --dry-run status 2>err2.txt >out2.txt; echo $? > rc2.txt; true'
+grep '^2$' rc2.txt
+! grep . out2.txt
+# the way out the message names works: --profile, and an exact link
+exec my-workspace run rbt rbt -- --profile work --dry-run status
+stderr '^→ rbt profile work \(--profile\)$'
+exec my-workspace run rbt review -- link p73 other
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile other \(linked to p73\)$'
+exec my-workspace run rbt review -- unlink p73
+exec my-workspace run rbt review -- unlink 'p*'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile other \(linked to p73 by p7\*\)$'
+
+# D-11: --profile and MW_RBT_PROFILE beat this terminal, this terminal beats the
+# link, the link beats the default
+cd $WORK/home/work/prod-7.2/src
+exec my-workspace run rbt rbt -- --profile other --dry-run status
+stderr '^→ rbt profile other \(--profile\)$'
+env MW_RBT_PROFILE=dflt
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile dflt \(MW_RBT_PROFILE\)$'
+env MW_RBT_PROFILE=
+env MW_RBT_PROFILE_TERMINAL=dflt
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile dflt \(this terminal\)$'
+env MW_RBT_PROFILE_TERMINAL=
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile work \(linked to p72\)$'
+
+# a repo no link names falls to the default
+cd $WORK/home/work/notes
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile dflt \(default\)$'
+
+# D-14: when the repo cannot be asked, the call goes on as unlinked with one note
+# saying why, and rbt still runs
+cd $WORK/home/work/prod-7.2/src
+cp $WORK/config-repo-off.yaml $WORK/xdg/config/my-workspace/config.yaml
+exec my-workspace run rbt rbt -- --dry-run status
+stderr 'rbt profile links not checked: the repo add-on is not enabled'
+stderr '^→ rbt profile dflt \(default\)$'
+env MW_FAKE_LOG=$WORK/off.log
+exec my-workspace run rbt rbt -- status
+stderr 'rbt profile links not checked: the repo add-on is not enabled'
+argvlog $WORK/off.log
+stdout '^rbt \[status\] \[--server=https://rb.dflt\]$'
+cp $WORK/config-repo-on.yaml $WORK/xdg/config/my-workspace/config.yaml
+
+# D-17: a link names a repo that is not registered (yet); it is kept, said so when
+# it is made, and listed as dangling
+exec my-workspace run rbt review -- link nosuch work
+stderr '^linked nosuch -> work$'
+stderr 'no repo nosuch is registered \(yet\); the link waits for it'
+exec my-workspace run rbt review -- link
+stdout '^p72    -> work$'
+stdout '^p7\*    -> other  \(glob\)$'
+stdout '^nosuch -> work  \(dangling: no repo nosuch\)$'
+! stdout 'p72.*dangling'
+# replacing a link says what it replaced; the same link again changes nothing
+exec my-workspace run rbt review -- link nosuch other
+stderr '^linked nosuch -> other \(was work\)$'
+cp $WORK/xdg/config/my-workspace/rbt.yaml before-same.yaml
+exec my-workspace run rbt review -- link nosuch other
+stderr '^linked nosuch -> other \(already linked\)$'
+cmp $WORK/xdg/config/my-workspace/rbt.yaml before-same.yaml
+exec my-workspace run rbt review -- link nosuch work
+
+# a link needs an existing profile and a usable key
+cp $WORK/xdg/config/my-workspace/rbt.yaml before-bad-link.yaml
+exec sh -c 'my-workspace run rbt review -- link p72 nosuchprofile 2>err3.txt; echo $? > rc3.txt; true'
+grep '^2$' rc3.txt
+grep 'rbt profile nosuchprofile does not exist' err3.txt
+exec sh -c 'my-workspace run rbt review -- link "[" work 2>err4.txt; echo $? > rc4.txt; true'
+grep '^2$' rc4.txt
+grep 'is not a valid pattern' err4.txt
+exec sh -c 'my-workspace run rbt review -- link a/b work 2>err5.txt; echo $? > rc5.txt; true'
+grep '^2$' rc5.txt
+cmp $WORK/xdg/config/my-workspace/rbt.yaml before-bad-link.yaml
+
+# a link whose profile is gone stops the call before rbt runs and names the link
+cp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-gone.yaml
+exec sh -c 'sed "s/profile: other/profile: ghost/" $WORK/xdg/config/my-workspace/rbt.yaml > $WORK/rbt-ghost.yaml'
+cd $WORK/home/work/prod-7.3/src
+cp $WORK/rbt-ghost.yaml $WORK/xdg/config/my-workspace/rbt.yaml
+env MW_FAKE_LOG=$WORK/ghost.log
+exec sh -c 'my-workspace run rbt rbt -- status 2>err6.txt; echo $? > rc6.txt; true'
+grep '^2$' rc6.txt
+grep 'rbt profile link p7\* names profile ghost, which does not exist' err6.txt
+! argvlog $WORK/ghost.log
+cp $WORK/before-gone.yaml $WORK/xdg/config/my-workspace/rbt.yaml
+
+# D-15: unlink removes this repo's exact link, or the key given (a pattern too); a
+# key with no link exits 1; the removed repo's other links stay
+cd $WORK/home/work/prod-7.2/src
+exec my-workspace run rbt review -- unlink
+stderr '^unlinked p72$'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile other \(linked to p72 by p7\*\)$'
+exec my-workspace run rbt review -- unlink 'p7*'
+stderr '^unlinked p7\*$'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile dflt \(default\)$'
+exec sh -c 'my-workspace run rbt review -- unlink p72 2>err7.txt; echo $? > rc7.txt; true'
+grep '^1$' rc7.txt
+grep 'no rbt profile link for p72' err7.txt
+exec my-workspace run rbt review -- link
+stdout '^nosuch -> work  \(dangling: no repo nosuch\)$'
+
+-- config-repo-on.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  rbt:
+    enabled: true
+-- config-repo-off.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: false
+  rbt:
+    enabled: true
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  rbt:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+  - alias: p73
+    parent: ~/work
+    dir: prod-7.3
+    project: prod
+    version: "7.3"
+    remote: git@example.com:team/prod.git
+    ref: release/7.3
+  - parent: ~/work
+    dir: notes
+    remote: git@example.com:team/notes.git
+    ref: main

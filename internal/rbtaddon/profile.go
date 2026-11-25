@@ -17,7 +17,7 @@ import (
 )
 
 // This file is rbt.yaml, the add-on's own state: the rbt profiles, which one is
-// the default, and (left to a later plan) the links from repos to profiles. A
+// the default, and the links from repos to profiles (links.go). A
 // profile is a set of rbt command-line options. The add-on never reads, writes or
 // generates rbt's own configuration; a profile acts only through options placed on
 // the command line (RBT-04).
@@ -141,10 +141,6 @@ func (p Profile) hasOptions() bool {
 	}
 	return len(p.Extra) > 0
 }
-
-// Link ties a repo (an alias or a glob) to a profile. This plan only decodes
-// the links section and keeps it untouched; the link verbs come later.
-type Link struct{ Repo, Profile string }
 
 // File is the decoded rbt.yaml: the default profile's name, the usable profiles
 // in file order, and the links.
@@ -543,19 +539,12 @@ func (m *model) readLinks() {
 		return
 	}
 	for i, item := range v.Content {
-		_, r, ri := yamlio.MapLookup(item, "repo")
-		_, pr, pi := yamlio.MapLookup(item, "profile")
-		if ri < 0 || pi < 0 {
-			m.warns = append(m.warns, lineWarn(item, "links[%d]: needs repo and profile, ignored", i))
+		l, why := decodeLink(item)
+		if why != "" {
+			m.warns = append(m.warns, lineWarn(item, "links[%d]: %s, ignored", i, why))
 			continue
 		}
-		repo, ok1 := scalarOf(r)
-		prof, ok2 := scalarOf(pr)
-		if !ok1 || !ok2 {
-			m.warns = append(m.warns, lineWarn(item, "links[%d]: not plain values, ignored", i))
-			continue
-		}
-		m.file.Links = append(m.file.Links, Link{Repo: repo, Profile: prof})
+		m.file.Links = append(m.file.Links, l)
 	}
 }
 

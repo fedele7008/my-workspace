@@ -230,10 +230,7 @@ func (a *App) showProfile() int {
 	sel, err := a.selectProfile(ownFlags{})
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "%s profile: %v\n", a.name(a.cmdID()), err)
-		if errors.Is(err, errNoSuchProfile) {
-			return 2
-		}
-		return 1
+		return selectExit(err)
 	}
 	if sel.Profile == nil {
 		fmt.Fprintln(a.Stdout, "none")

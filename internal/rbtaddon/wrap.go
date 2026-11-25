@@ -236,12 +236,8 @@ func (a *App) wrap(args []string) int {
 	if isRbtVerb(verb) {
 		sel, err = a.selectProfile(own)
 		if err != nil {
-			code := 1
-			if errors.Is(err, errNoSuchProfile) {
-				code = 2
-			}
 			fmt.Fprintf(a.Stderr, "%s: %v\n", a.name("rbt"), err)
-			return code
+			return selectExit(err)
 		}
 	}
 	plan := buildPlan(verb, rest[1:], sel)
