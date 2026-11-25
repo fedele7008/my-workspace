@@ -87,9 +87,9 @@ func commandEdit(name, id, fn string) configEdit {
 // writes it: `commands: {}` and every key of the add-on's settings declaration as
 // an empty value of its type ("" for a string, false for a bool, [] for a list).
 // With no manifest, or one that declares no settings, `settings: {}` stands in.
-// Nothing here changes a value that is already in the file, and `wraps` is never
-// written (it is reserved and warns). The keys come from a validated manifest
-// (addon.ParseManifest) and are checked again by yamlio.EnsureKey.
+// Nothing here changes a value that is already in the file; the `wraps` block of an
+// add-on that wraps a command is written by wrapEdits. The keys come from a
+// validated manifest (addon.ParseManifest) and are checked again by yamlio.EnsureKey.
 func fillEdits(name string, m *protocol.Manifest) []configEdit {
 	base := []string{"addons", name}
 	edits := []configEdit{{path: append(base[:2:2], "commands"), value: "{}", ensure: true}}
@@ -281,9 +281,39 @@ func parseRenames(flag string, raw []string, m protocol.Manifest, name string) (
 	return out, nil
 }
 
+// wrapDefaults is the name a wrapper command gets when config.yaml names nothing
+// for it, command id to name: the wrapped command's own name in override mode,
+// <command>-enhanced in side-by-side mode (the mode config.yaml has, override when
+// it has none). A command that wraps nothing is not in the map.
+func wrapDefaults(cfg config.Config, name string, m protocol.Manifest) map[string]string {
+	bare := cfg
+	bare.Addons = make(map[string]config.Addon, len(cfg.Addons)+1)
+	for k, v := range cfg.Addons {
+		bare.Addons[k] = v
+	}
+	a := bare.Addons[name]
+	a.Commands = nil
+	bare.Addons[name] = a
+	out := map[string]string{}
+	for _, w := range initgen.WrapNames(bare, name, m) {
+		out[w.Command] = w.Wrapper
+	}
+	return out
+}
+
+// defaultName is the name command c has when nothing overrides it.
+func defaultName(c protocol.Command, wrapDefs map[string]string) string {
+	if d, ok := wrapDefs[c.ID]; ok {
+		return d
+	}
+	return c.DefaultName
+}
+
 // namesToUse is the function name each command will have: the new value, else the
-// name already in config.yaml, else the manifest default.
+// name already in config.yaml, else the default (the manifest's, or for a wrapper
+// the one its wrap mode gives).
 func namesToUse(cfg config.Config, name string, m protocol.Manifest, picked []idValue) []string {
+	defs := wrapDefaults(cfg, name, m)
 	override := map[string]string{}
 	for id, v := range cfg.Addons[name].Commands {
 		override[id] = v
@@ -293,7 +323,7 @@ func namesToUse(cfg config.Config, name string, m protocol.Manifest, picked []id
 	}
 	out := make([]string, 0, len(m.Commands))
 	for _, c := range m.Commands {
-		n := c.DefaultName
+		n := defaultName(c, defs)
 		if v := override[c.ID]; v != "" {
 			n = v
 		}
@@ -320,6 +350,12 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	if err != nil {
 		return err
 	}
+	// D-30: an add-on that wraps a command has nothing to wrap without it. This is
+	// the first thing a fresh enable checks, before any question.
+	wrapped, err := s.wrappedOnPath(name, m, !enabled)
+	if err != nil {
+		return err
+	}
 	picked, err := parseRenames("--name", rawRenames, m, name)
 	if err != nil {
 		return err
@@ -334,6 +370,7 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	for i, c := range m.Commands {
 		fmt.Fprintf(out, "  %s  %s  (command %s)\n", matcher.Sanitize(names[i]), matcher.Sanitize(c.Summary), matcher.Sanitize(c.ID))
 	}
+	s.listWraps(out, name, m, names, wrapped)
 
 	// On a terminal, without --yes, a fresh enable is guided (D-11): y/N, then a
 	// form with the names prefilled. The names are checked after the form, where a
@@ -390,6 +427,9 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	for _, p := range picked {
 		edits = append(edits, commandEdit(name, p.id, p.value))
 	}
+	if !enabled {
+		edits = append(edits, wrapEdits(s.cfg, name, m)...)
+	}
 	edits = append(edits, fillEdits(name, &m)...)
 	if err := s.write(edits); err != nil {
 		return err
@@ -423,14 +463,14 @@ func (s *addonSession) guidedNames(tty *os.File, addon string, m protocol.Manife
 		}
 		hard, soft := s.findClashes(addon, m, full, names, allowed)
 		for _, c := range hard {
-			fmt.Fprintf(errw, "my-workspace: command %s: %s\n", matcher.Sanitize(c.ID), matcher.Sanitize(c.Msg))
+			fmt.Fprintf(errw, "my-workspace: %s: %s\n", clashLabel(c.ID), matcher.Sanitize(c.Msg))
 		}
 		if len(hard) > 0 {
 			continue
 		}
 		declined := false
 		for _, c := range soft {
-			ok, haveTTY := confirmShadow(fmt.Sprintf("%q shadows %s; use it anyway? [y/N] ", c.Name, c.What))
+			ok, haveTTY := confirmShadow(c.question())
 			if !haveTTY {
 				return nil, s.fail(1, "%s; no terminal to ask on; nothing was written", c.Msg)
 			}
@@ -452,9 +492,10 @@ func (s *addonSession) guidedNames(tty *os.File, addon string, m protocol.Manife
 func (s *addonSession) finishEnable(out io.Writer, name string, m protocol.Manifest, final []string) error {
 	edits := []configEdit{enabledEdit(name, true)}
 	have := s.cfg.Addons[name].Commands
+	defs := wrapDefaults(s.cfg, name, m)
 	for i, c := range m.Commands {
 		cur, has := have[c.ID]
-		if final[i] == c.DefaultName {
+		if final[i] == defaultName(c, defs) {
 			if has && cur != final[i] {
 				edits = append(edits, commandEdit(name, c.ID, final[i]))
 			}
@@ -464,6 +505,7 @@ func (s *addonSession) finishEnable(out io.Writer, name string, m protocol.Manif
 			edits = append(edits, commandEdit(name, c.ID, final[i]))
 		}
 	}
+	edits = append(edits, wrapEdits(s.cfg, name, m)...)
 	edits = append(edits, fillEdits(name, &m)...)
 	if err := s.write(edits); err != nil {
 		return err
@@ -632,6 +674,20 @@ func applyEdits(old config.Config, edits []configEdit) config.Config {
 		case e.ensure:
 			// commands {} and settings {} add an empty mapping, which loads like
 			// none: emptyMapsAsNil makes the two compare equal.
+		case len(e.path) == 5 && e.path[2] == "wraps":
+			wm := make(map[string]config.Wrap, len(a.Wraps)+1)
+			for k, v := range a.Wraps {
+				wm[k] = v
+			}
+			w, v := wm[e.path[3]], e.value
+			switch e.path[4] {
+			case "mode":
+				w.Mode = &v
+			case "original":
+				w.Original = &v
+			}
+			wm[e.path[3]] = w
+			a.Wraps = wm
 		case e.path[2] == "enabled":
 			a.Enabled = e.value == "true"
 		case e.path[2] == "commands":
@@ -659,6 +715,9 @@ func emptyMapsAsNil(cfg config.Config) config.Config {
 		}
 		if len(a.Settings) == 0 {
 			a.Settings = nil
+		}
+		if len(a.Wraps) == 0 {
+			a.Wraps = nil
 		}
 		out.Addons[k] = a
 	}
@@ -792,14 +851,23 @@ func patchViaTree(src []byte, edits []configEdit) ([]byte, error) {
 	return yamlio.Encode(root)
 }
 
+// originalSuffix ends the shadow id of an escape hatch: "<wrapped command>.original"
+// is the id --allow-shadow takes for the name of that wrap's escape hatch. A command
+// id never holds a dot, so it cannot be taken for one.
+const originalSuffix = ".original"
+
 // parseShadows reads the --allow-shadow values: each must be a command id of the
-// add-on.
+// add-on, or <wrapped command>.original for a wrap the add-on declares.
 func parseShadows(raw []string, m protocol.Manifest, name string) (map[string]bool, error) {
-	ids := make([]string, 0, len(m.Commands))
+	ids := make([]string, 0, len(m.Commands)+len(m.Wraps))
 	known := map[string]bool{}
 	for _, c := range m.Commands {
 		ids = append(ids, c.ID)
 		known[c.ID] = true
+	}
+	for _, w := range m.Wraps {
+		ids = append(ids, w.Command+originalSuffix)
+		known[w.Command+originalSuffix] = true
 	}
 	out := map[string]bool{}
 	for _, id := range raw {
@@ -820,7 +888,28 @@ type clash struct {
 	ID, Name, Msg string
 	// What is what a soft clash would hide, phrased for "shadows <what>".
 	What string
+	// Ask, when set, is the whole y/N question of a soft clash that is not a plain
+	// shadow (the intended shadow of a wrapper); the default question is built from
+	// Name and What.
+	Ask  string
 	Soft bool
+}
+
+// question is the y/N put to the user for a soft clash.
+func (c clash) question() string {
+	if c.Ask != "" {
+		return c.Ask
+	}
+	return fmt.Sprintf("%q shadows %s; use it anyway? [y/N] ", c.Name, c.What)
+}
+
+// clashLabel says what a clash is about in the one line printed for it: the
+// command, or for an id ending in .original the escape hatch of a wrapped command.
+func clashLabel(id string) string {
+	if w, ok := strings.CutSuffix(id, originalSuffix); ok {
+		return "escape hatch of " + matcher.Sanitize(w)
+	}
+	return "command " + matcher.Sanitize(id)
 }
 
 // clashShells are the shells every name is checked for: config.yaml is shared, so
@@ -939,20 +1028,33 @@ func (s *addonSession) loadOthers(skip string) []initgen.LoadedAddon {
 // after the change) and returns the hard clashes and the soft ones not accepted
 // with --allow-shadow (allowed are the ids that were).
 func (s *addonSession) findClashes(addon string, m protocol.Manifest, full []string, toCheck map[string]string, allowed map[string]bool) (hard, soft []clash) {
-	cfg := s.cfg
-	cfg.Addons = make(map[string]config.Addon, len(s.cfg.Addons)+1)
-	for k, v := range s.cfg.Addons {
-		cfg.Addons[k] = v
-	}
-	a := cfg.Addons[addon]
-	cm := map[string]string{}
-	for i, c := range m.Commands {
-		cm[c.ID] = full[i]
-	}
-	a.Commands = cm
-	cfg.Addons[addon] = a
+	cfg := cfgWithNames(s.cfg, addon, m, full)
 
-	for _, c := range clashes(cfg, s.loadOthers(addon), addon, toCheck, os.Getenv) {
+	// The escape hatch of an override wrap is checked like a command name, under
+	// the id <wrapped command>.original, whenever its wrapper is checked (D-28).
+	wraps := map[string]initgen.WrapName{}
+	check := make(map[string]string, len(toCheck)+1)
+	for id, n := range toCheck {
+		check[id] = n
+	}
+	for _, w := range initgen.WrapNames(cfg, addon, m) {
+		wraps[w.Command] = w
+		if _, asked := toCheck[w.Command]; asked && w.Mode == config.WrapOverride {
+			check[w.Command+originalSuffix] = w.Original
+		}
+	}
+
+	for _, c := range clashes(cfg, s.loadOthers(addon), addon, check, os.Getenv) {
+		// A wrapper that takes its wrapped command's own name shadows it on purpose:
+		// say so, rather than reporting an accident.
+		if w, ok := wraps[c.ID]; ok && c.Soft && w.Mode == config.WrapOverride && c.Name == w.Command &&
+			strings.HasPrefix(c.What, "the PATH command ") {
+			path := strings.TrimPrefix(c.What, "the PATH command ")
+			c.Msg = fmt.Sprintf("%q wraps the PATH command %s on purpose (override mode); the original stays reachable as %s",
+				c.Name, path, w.Original)
+			c.Ask = fmt.Sprintf("%q wraps the PATH command %s on purpose; the original stays reachable as %s; enable it? [y/N] ",
+				c.Name, path, w.Original)
+		}
 		switch {
 		case !c.Soft:
 			hard = append(hard, c)
@@ -974,7 +1076,7 @@ func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []s
 	if len(hard) == 0 && len(soft) > 0 && ask {
 		var standing []clash
 		for _, c := range soft {
-			ok, haveTTY := confirmShadow(fmt.Sprintf("%q shadows %s; use it anyway? [y/N] ", c.Name, c.What))
+			ok, haveTTY := confirmShadow(c.question())
 			if !haveTTY || !ok {
 				standing = append(standing, c)
 			}
@@ -986,19 +1088,100 @@ func (s *addonSession) refuseClashes(addon string, m protocol.Manifest, full []s
 	}
 	errw := s.cmd.ErrOrStderr()
 	for _, c := range append(hard, soft...) {
-		fmt.Fprintf(errw, "my-workspace: command %s: %s\n", matcher.Sanitize(c.ID), matcher.Sanitize(c.Msg))
+		fmt.Fprintf(errw, "my-workspace: %s: %s\n", clashLabel(c.ID), matcher.Sanitize(c.Msg))
 	}
-	fix := func(id string) string {
-		if via == "rename" {
-			return fmt.Sprintf("my-workspace addons rename %s %s=<new>", addon, id)
+	// choose is how to pick another name: --name or rename for a command, the
+	// config.yaml key for an escape hatch (its name is not a command id).
+	choose := func(id string) string {
+		if w, ok := strings.CutSuffix(id, originalSuffix); ok {
+			return fmt.Sprintf("set another name at addons.%s.wraps.%s.original in config.yaml", addon, w)
 		}
-		return fmt.Sprintf("--name %s=<new>", id)
+		if via == "rename" {
+			return fmt.Sprintf("choose another name with my-workspace addons rename %s %s=<new>", addon, id)
+		}
+		return fmt.Sprintf("choose another name with --name %s=<new>", id)
 	}
 	switch {
 	case len(hard) > 0:
-		return s.fail(1, "choose another name with %s; nothing was written", fix(hard[0].ID))
+		return s.fail(1, "%s; nothing was written", choose(hard[0].ID))
 	default:
-		return s.fail(1, "pass --allow-shadow %s to shadow it on purpose, or choose another name with %s; nothing was written",
-			soft[0].ID, fix(soft[0].ID))
+		return s.fail(1, "pass --allow-shadow %s to shadow it on purpose, or %s; nothing was written",
+			soft[0].ID, choose(soft[0].ID))
 	}
+}
+
+// cfgWithNames is base with the names full (one per manifest command, in order)
+// set as the add-on's command names, the way they would stand after the change.
+func cfgWithNames(base config.Config, addon string, m protocol.Manifest, full []string) config.Config {
+	cfg := base
+	cfg.Addons = make(map[string]config.Addon, len(base.Addons)+1)
+	for k, v := range base.Addons {
+		cfg.Addons[k] = v
+	}
+	a := cfg.Addons[addon]
+	cm := map[string]string{}
+	for i, c := range m.Commands {
+		cm[c.ID] = full[i]
+	}
+	a.Commands = cm
+	cfg.Addons[addon] = a
+	return cfg
+}
+
+// wrappedOnPath finds, for every command the add-on wraps, the file it names on
+// PATH, command to path. With require set a command that is not there refuses the
+// enable (D-30): there is nothing to wrap, and nothing is written.
+func (s *addonSession) wrappedOnPath(name string, m protocol.Manifest, require bool) (map[string]string, error) {
+	found := map[string]string{}
+	for _, w := range m.Wraps {
+		p, ok := namecheck.PathCommand(os.Getenv("PATH"), w.Command, 500*time.Millisecond)
+		if ok {
+			found[w.Command] = p
+			continue
+		}
+		if require {
+			return nil, s.fail(1, "cannot enable %s: it wraps %s, which is not on PATH; install %s first; nothing was written",
+				name, w.Command, w.Command)
+		}
+	}
+	return found, nil
+}
+
+// listWraps says what each wrap of the add-on does, below the list of its
+// commands: in override mode the wrapper takes the name of the PATH command it
+// wraps and the escape hatch keeps the original reachable; in side-by-side mode
+// the wrapped command is left alone (D-28). names are the function names the
+// commands will have; wrapped is wrappedOnPath's answer.
+func (s *addonSession) listWraps(out io.Writer, name string, m protocol.Manifest, names []string, wrapped map[string]string) {
+	for _, w := range initgen.WrapNames(cfgWithNames(s.cfg, name, m, names), name, m) {
+		wrapper, cmd := matcher.Sanitize(w.Wrapper), matcher.Sanitize(w.Command)
+		if w.Mode != config.WrapOverride {
+			fmt.Fprintf(out, "  %s  wraps %s; %s itself is untouched\n", wrapper, cmd, cmd)
+			continue
+		}
+		orig := matcher.Sanitize(w.Original)
+		if p := wrapped[w.Command]; p != "" {
+			fmt.Fprintf(out, "  %s  wraps the PATH command %s; the original stays reachable as %s\n", wrapper, matcher.Sanitize(p), orig)
+		} else {
+			fmt.Fprintf(out, "  %s  wraps %s; the original stays reachable as %s\n", wrapper, cmd, orig)
+		}
+		fmt.Fprintf(out, "  %s  runs the original %s (escape hatch)\n", orig, cmd)
+	}
+}
+
+// wrapEdits writes the wraps block of a wrap that config.yaml has none for, so the
+// user sees where side-by-side is chosen: mode override and the escape-hatch name
+// (D-28). A wrap that already has a block is never touched (T-04-20).
+func wrapEdits(cfg config.Config, name string, m protocol.Manifest) []configEdit {
+	var out []configEdit
+	for _, w := range initgen.WrapNames(cfg, name, m) {
+		if _, has := cfg.Addons[name].Wraps[w.Command]; has {
+			continue
+		}
+		base := []string{"addons", name, "wraps", w.Command}
+		out = append(out,
+			configEdit{path: append(base[:4:4], "mode"), value: config.WrapOverride, tag: "!!str"},
+			configEdit{path: append(base[:4:4], "original"), value: w.Original, tag: "!!str"})
+	}
+	return out
 }
