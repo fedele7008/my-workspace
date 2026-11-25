@@ -49,6 +49,25 @@ func TestSandboxPins(t *testing.T) {
 	if !py2.MatchString(df) {
 		t.Errorf("Dockerfile: the py2 stage is not 'FROM python:2.7-slim@sha256:<64 hex> AS py2'")
 	}
+
+	mk := readRepoFile(t, "Makefile")
+	if n := strings.Count(mk, "\nSANDBOX_RBTOOLS ?= 0.6.3\n"); n != 1 {
+		t.Errorf("Makefile: 'SANDBOX_RBTOOLS ?= 0.6.3' appears %d time(s), want 1", n)
+	}
+	const allow = `case " 0.6 0.6.0 0.6.1 0.6.2 0.6.3 " in *" $(SANDBOX_RBTOOLS) "*)`
+	if !strings.Contains(mk, allow) {
+		t.Errorf("Makefile: the SANDBOX_RBTOOLS allow-list is not exactly 0.6 0.6.0 0.6.1 0.6.2 0.6.3")
+	}
+	// Every pinned release must be selectable (0.6.0 is the extra spelling of the 0.6 tarball).
+	for _, p := range pins {
+		if !strings.Contains(allow, " "+p.Release+" ") {
+			t.Errorf("sandbox_pins_test: pinned release %s is not in the expected allow-list", p.Release)
+		}
+	}
+	build := regexp.MustCompile(`(?m)^SANDBOX_BUILD = .*--build-arg RBTOOLS_VERSION=\$\(SANDBOX_RBTOOLS_REL\)`)
+	if !build.MatchString(mk) {
+		t.Errorf("Makefile: the SANDBOX_BUILD line does not pass --build-arg RBTOOLS_VERSION=$(SANDBOX_RBTOOLS_REL)")
+	}
 }
 
 func TestRBStackImagesPinned(t *testing.T) {
