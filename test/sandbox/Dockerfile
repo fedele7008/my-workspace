@@ -5,6 +5,10 @@
 # For manual use only: this is never a test lane (see test/docker/Dockerfile).
 # The build context is filtered by test/sandbox/Dockerfile.dockerignore.
 
+# The RBTools release installed in the sandbox (latest lane). Each release has its sha256
+# pinned in the install block below, equal to the pins in tools/rbt-oracle/main.go.
+ARG RBTOOLS_VERSION=0.6.3
+
 # ---- gomod: Go toolchain and a complete module cache for offline builds ----------
 FROM golang:1.26 AS gomod
 ENV GOMODCACHE=/opt/gomodcache \
@@ -16,6 +20,9 @@ RUN go mod download
 COPY . .
 # Proves that the cache is complete for offline build, vet and test.
 RUN GOPROXY=off go list -deps -test ./... >/dev/null
+
+# ---- py2: a digest-pinned Python 2.7 that the latest lane copies (RBTools 0.6 is Python 2) --
+FROM python:2.7-slim@sha256:6c1ffdff499e29ea663e6e67c9b6b9a3b401d554d2c9f061f9a45344e3992363 AS py2
 
 # ---- latest: bash 5.2, zsh 5.9, fish 4.9.3 (static release) ----------------------
 FROM debian:trixie AS latest
@@ -46,6 +53,28 @@ RUN ARCH="$(uname -m)" \
  && echo "${SHA}  /tmp/fish.tar.xz" | sha256sum -c - \
  && tar -xJf /tmp/fish.tar.xz -C /usr/local/bin \
  && rm /tmp/fish.tar.xz
+# Python 2.7 and OpenSSL 1.1 from the pinned py2 stage, then the real RBTools. Both are EOL
+# and only for this manual sandbox; they are installed by root and stay read-only for dev.
+COPY --from=py2 /usr/local/bin/python2.7 /usr/local/bin/python2.7
+COPY --from=py2 /usr/local/lib/python2.7 /usr/local/lib/python2.7
+COPY --from=py2 /usr/local/lib/libpython2.7.so.1.0 /usr/local/lib/libpython2.7.so.1.0
+COPY --from=py2 /usr/lib/*-linux-gnu/libssl.so.1.1 /usr/lib/*-linux-gnu/libcrypto.so.1.1 /usr/local/lib/
+ARG RBTOOLS_VERSION
+# RBTools 0.6.x has install_requires = [] on Python 2.7, so --no-deps is complete: its only
+# run-time need, pkg_resources, is the setuptools copied from the pinned py2 stage.
+RUN ldconfig && ln -s python2.7 /usr/local/bin/python2 \
+ && python2.7 -c 'import ssl, zlib, json, pkg_resources' \
+ && case "$RBTOOLS_VERSION" in \
+      0.6)   SHA=473eea80aee8b2d68411e4ab7785eafbe9c7372307f5d5391e35583193857df8 ;; \
+      0.6.1) SHA=485c5875f704d39418375802d3def52aa124eca3fce411bf76004cb010687735 ;; \
+      0.6.2) SHA=86ad4e3fc92abe39d7a3178a34cbc60992c7dac02d621feb574bda18fa1710fd ;; \
+      0.6.3) SHA=5f61ce90f73d086f6a6242c0ed30c55a20a18f4174e39124517cfe32a74a556f ;; \
+      *) echo "unknown RBTools release: $RBTOOLS_VERSION" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/rbt.tgz "https://downloads.reviewboard.org/releases/RBTools/0.6/RBTools-${RBTOOLS_VERSION}.tar.gz" \
+ && echo "${SHA}  /tmp/rbt.tgz" | sha256sum -c - \
+ && python2.7 -m pip install --no-index --no-deps --disable-pip-version-check /tmp/rbt.tgz \
+ && rm /tmp/rbt.tgz && rbt --version
 COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
