@@ -768,19 +768,25 @@ func (s *ProfileStore) SetDefault(name string) error {
 		if m.find(name) < 0 {
 			return false, &missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(name))}
 		}
-		if _, _, idx := yamlio.MapLookup(m.root, "default"); idx >= 0 {
-			return yamlio.MapSetScalar(m.root, "default", name), nil
-		}
-		// A new key goes right after the schema line, where a reader looks for it.
-		at := 0
-		if _, _, si := yamlio.MapLookup(m.root, "schema"); si >= 0 {
-			at = si + 2
-		}
-		m.root.Content = append(m.root.Content, nil, nil)
-		copy(m.root.Content[at+2:], m.root.Content[at:])
-		m.root.Content[at], m.root.Content[at+1] = yamlio.NewScalar("default"), yamlio.NewScalar(name)
-		return true, nil
+		return setDefaultNode(m.root, name), nil
 	})
+}
+
+// setDefaultNode writes the default key of the root mapping and reports a change.
+// An existing key is set in place; a new one goes right after the schema line,
+// where a reader looks for it. The profile is not checked: the caller has.
+func setDefaultNode(root *yamlio.Node, name string) bool {
+	if _, _, idx := yamlio.MapLookup(root, "default"); idx >= 0 {
+		return yamlio.MapSetScalar(root, "default", name)
+	}
+	at := 0
+	if _, _, si := yamlio.MapLookup(root, "schema"); si >= 0 {
+		at = si + 2
+	}
+	root.Content = append(root.Content, nil, nil)
+	copy(root.Content[at+2:], root.Content[at:])
+	root.Content[at], root.Content[at+1] = yamlio.NewScalar("default"), yamlio.NewScalar(name)
+	return true
 }
 
 // ClearDefault removes the default. No default is no change.

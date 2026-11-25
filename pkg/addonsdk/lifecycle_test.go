@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,12 +36,21 @@ func TestMainExport(t *testing.T) {
 	rc, out, errOut := capture(t, func() int {
 		return mainArgs([]string{"__export"}, testManifest, h, strings.NewReader(`{"schema":1,"home":"/h"}`))
 	})
-	if rc != 0 || errOut != "" || got != (protocol.ExportRequest{Schema: 1, Home: "/h"}) {
+	if rc != 0 || errOut != "" || !reflect.DeepEqual(got, protocol.ExportRequest{Schema: 1, Home: "/h"}) {
 		t.Fatalf("rc %d err %q request %+v", rc, errOut, got)
 	}
 	want := `{"schema":1,"payload_schema":0,"summary":"two","files":[{"path":"a","data":"eA=="}]}` + "\n"
 	if out != want {
 		t.Errorf("out %q, want %q", out, want)
+	}
+
+	// The extras the user asked for reach the handler (D-31).
+	got = protocol.ExportRequest{}
+	rc, _, errOut = capture(t, func() int {
+		return mainArgs([]string{"__export"}, testManifest, h, strings.NewReader(`{"schema":1,"home":"/h","extras":["rbt-cookies","later"]}`))
+	})
+	if wantReq := (protocol.ExportRequest{Schema: 1, Home: "/h", Extras: []string{"rbt-cookies", "later"}}); rc != 0 || !reflect.DeepEqual(got, wantReq) {
+		t.Errorf("rc %d err %q request %+v, want %+v", rc, errOut, got, wantReq)
 	}
 
 	// A handler that returns no files still answers "files":[], never null.
@@ -55,7 +65,7 @@ func TestMainExport(t *testing.T) {
 	big := `{"home":"` + strings.Repeat("a", 64<<10) + `"}`
 	got = protocol.ExportRequest{}
 	rc, out, _ = capture(t, func() int { return mainArgs([]string{"__export"}, testManifest, h, strings.NewReader(big)) })
-	if rc != 2 || out != "" || got != (protocol.ExportRequest{}) {
+	if rc != 2 || out != "" || !reflect.DeepEqual(got, protocol.ExportRequest{}) {
 		t.Errorf("64 KiB+1 request: rc %d out %q handler saw %+v, want exit 2, no output, no handler call", rc, out, got)
 	}
 
