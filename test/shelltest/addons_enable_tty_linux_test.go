@@ -135,3 +135,73 @@ func TestAddonsEnableForm(t *testing.T) {
 		}
 	})
 }
+
+// TestEnableRbtGuided (D-28, 03.2 D-12): on a terminal `addons enable rbt` says what
+// the override does, asks y/N, shows the names form, and puts the intended shadow of
+// the real rbt as one question that says it is on purpose. Yes enables with the
+// wraps block and no name override; no leaves config.yaml as it was.
+func TestEnableRbtGuided(t *testing.T) {
+	RequireContainer(t)
+	const (
+		ask       = "enable add-on rbt? [y/N]"
+		listing   = "rbt-ordinary  runs the original rbt"
+		reviewIn  = "(command review)"
+		onPurpose = "on purpose"
+	)
+	// The fake rbt of the fixtures stands in for the real one on PATH.
+	env := append([]string{fakePATH}, enableFormEnv...)
+
+	t.Run("yes enables", func(t *testing.T) {
+		h := NewHome(t)
+		res := ptyRunFull(t, h, env, []string{"addons", "enable", "rbt"}, []Key{
+			{WaitFor: listing, Send: ""},
+			{WaitFor: ask, Send: "y\r"},
+			// Enter on the first input moves to the second; the help line then reads
+			// "submit", which is when the last Enter is safe.
+			{WaitFor: reviewIn, Send: "\r"},
+			{WaitFor: "submit", Send: "\r"},
+			{WaitFor: onPurpose, Send: "y\r"},
+		})
+		if res.Code != 0 {
+			t.Fatalf("rc = %d\n%s", res.Code, res.Transcript)
+		}
+		if !strings.Contains(res.Transcript, `"rbt" wraps the PATH command `+fixturesBin+`/rbt on purpose`) {
+			t.Errorf("the question does not say the shadow is on purpose:\n%s", res.Transcript)
+		}
+		cfg := enableConfig(t, h)
+		for _, want := range []string{"enabled: true", "mode: override", "original: rbt-ordinary"} {
+			if !strings.Contains(cfg, want) {
+				t.Errorf("config.yaml lacks %q:\n%s", want, cfg)
+			}
+		}
+		if regexp.MustCompile(`(?m)^ {6}(rbt|review): \S`).MatchString(cfg) {
+			t.Errorf("config.yaml carries an override for a command whose default name was kept:\n%s", cfg)
+		}
+		if !strings.Contains(res.Transcript, "exec $SHELL") {
+			t.Errorf("transcript lacks the `exec $SHELL` hint:\n%s", res.Transcript)
+		}
+	})
+
+	t.Run("no changes nothing", func(t *testing.T) {
+		h := NewHome(t)
+		const start = "schema: 1\n"
+		h.WriteConfig(start)
+		res := ptyRunFull(t, h, env, []string{"addons", "enable", "rbt"}, []Key{
+			{WaitFor: ask, Send: "y\r"},
+			{WaitFor: reviewIn, Send: "\r"},
+			{WaitFor: "submit", Send: "\r"},
+			{WaitFor: onPurpose, Send: "n\r"},
+			// A no reopens the form; Esc leaves it with nothing written.
+			{WaitFor: reviewIn, Send: "\x1b"},
+		})
+		if res.Code != 1 {
+			t.Fatalf("rc = %d, want 1\n%s", res.Code, res.Transcript)
+		}
+		if !strings.Contains(res.Transcript, "not enabled; nothing changed") {
+			t.Errorf("transcript lacks the cancel message:\n%s", res.Transcript)
+		}
+		if got := enableConfig(t, h); got != start {
+			t.Errorf("config.yaml changed to:\n%s", got)
+		}
+	})
+}
