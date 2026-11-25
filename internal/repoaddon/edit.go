@@ -11,7 +11,6 @@ import (
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
-	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -195,20 +194,6 @@ func (a *App) applyEdit(target Profile, mutate func(*Profile) error, remoteChang
 	fmt.Fprintf(a.Stderr, "updated %s\n", matcher.Sanitize(updated.Name()))
 	a.notifyRenamed(target.Name(), updated.Name())
 	return 0
-}
-
-// notifyRenamed tells the other add-ons that keep links by this repo's name
-// (D-17) that its effective name changed from oldName to newName, through the
-// core. Nothing is sent when the name is the same. It is a hint, delivered at
-// most once: the caller has already stored its change, so a failure is only one
-// warning line and never changes an exit status.
-func (a *App) notifyRenamed(oldName, newName string) {
-	if oldName == newName {
-		return
-	}
-	if err := a.Ctx.Notify(protocol.EventRepoRenamed, protocol.RepoRenamed{Old: oldName, New: newName}); err != nil {
-		a.errRepo("%s: warning: other add-ons were not told about the rename: %v\n", matcher.Sanitize(newName), err)
-	}
 }
 
 // editInteractive is `repo edit <target>` with no field flags: the form prefilled

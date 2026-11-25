@@ -12,6 +12,7 @@ import (
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -174,6 +175,20 @@ func runMv(a *App, args []string) int {
 	// profile are both settled; a failure is one warning and the move stands.
 	a.notifyRenamed(name, updated.Name())
 	return 0
+}
+
+// notifyRenamed tells the other add-ons that keep links by this repo's name
+// (D-17) that its effective name changed from oldName to newName, through the
+// core. Nothing is sent when the name is the same. It is a hint, delivered at
+// most once: the caller has already stored its change, so a failure is only one
+// warning line and never changes an exit status.
+func (a *App) notifyRenamed(oldName, newName string) {
+	if oldName == newName {
+		return
+	}
+	if err := a.Ctx.Notify(protocol.EventRepoRenamed, protocol.RepoRenamed{Old: oldName, New: newName}); err != nil {
+		a.errRepo("%s: warning: other add-ons were not told about the rename: %v\n", matcher.Sanitize(newName), err)
+	}
 }
 
 // mvRefusal returns why src cannot be moved to dst, or "" when it can. The checks
