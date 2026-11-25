@@ -565,90 +565,165 @@ func outsideSingleQuotes(s string) string {
 	return b.String()
 }
 
-// TestRenderWrap (T-04-01, bash): RenderWrap and RenderWrapOriginal refuse a name
-// that is not the anchored charset and a wrapped command that is not a plain
+// outsideFishQuotes is outsideSingleQuotes for fish: inside single quotes a
+// backslash escapes the next character (only \\ and \' mean anything there), so
+// an escaped quote does not close the segment; outside quotes it escapes the next
+// character as well.
+func outsideFishQuotes(s string) string {
+	var b strings.Builder
+	in := false
+	for i := 0; i < len(s); i++ {
+		switch {
+		case in && s[i] == '\\' && i+1 < len(s):
+			i++
+		case in && s[i] == '\'':
+			in = false
+		case in:
+		case s[i] == '\'':
+			in = true
+		case s[i] == '\\' && i+1 < len(s):
+			i++
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// TestRenderWrap (T-04-01, T-04-49): RenderWrap and RenderWrapOriginal refuse a
+// name that is not the anchored charset and a wrapped command that is not a plain
 // program name, before anything is spliced; a hostile core path renders as one
-// inert word. Plan 04-23 adds the zsh and fish cases with their templates.
+// inert word. Every case runs for bash, zsh and fish; the fish wrapper keeps to
+// the fish 3.1 floor (no &&, || or $( )).
 func TestRenderWrap(t *testing.T) {
 	spec := FunctionSpec{Name: "rbt", Addon: "rbt", CommandID: "rbt", Wrap: "rbt", Kind: KindWrap}
 	orig := FunctionSpec{Name: "rbt-ordinary", Addon: "rbt", CommandID: "rbt", Wrap: "rbt", Kind: KindOriginal}
 
 	t.Run("shape", func(t *testing.T) {
-		got, err := Bash.RenderWrap("/opt/mw/bin/my-workspace", spec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, want := range []string{
-			`function rbt {`,
-			`[ ! -x '/opt/mw/bin/my-workspace' ]`,
-			`run --wrap 'rbt' 'rbt' 'rbt' -- "$@"`,
-			// the message is two adjacent single-quoted words, the wrapped command quoted
-			// on its own, which the shell joins into one
-			`core binary not found; running the original ''rbt'`,
-			`mktemp failed; running the original ''rbt'`,
-			`\command 'rbt' "$@"`,
+		for _, tc := range []struct {
+			sh       Shell
+			wrapWant []string
+			origWant string
+		}{
+			{Bash, []string{
+				`function rbt {`,
+				`[ ! -x '/opt/mw/bin/my-workspace' ]`,
+				`run --wrap 'rbt' 'rbt' 'rbt' -- "$@"`,
+				// the message is two adjacent single-quoted words, the wrapped command quoted
+				// on its own, which the shell joins into one
+				`core binary not found; running the original ''rbt'`,
+				`mktemp failed; running the original ''rbt'`,
+				`\command 'rbt' "$@"`,
+			}, "\\builtin unalias -- rbt-ordinary 2>/dev/null || :\n" +
+				"function rbt-ordinary { \\command 'rbt' \"$@\"; }\n"},
+			{Zsh, []string{
+				`function rbt {`,
+				`emulate -L zsh`,
+				`[ ! -x '/opt/mw/bin/my-workspace' ]`,
+				`MW_SHELL=zsh '/opt/mw/bin/my-workspace' run --wrap 'rbt' 'rbt' 'rbt' -- "$@"`,
+				`core binary not found; running the original ''rbt'`,
+				`mktemp failed; running the original ''rbt'`,
+				`\command 'rbt' "$@"`,
+			}, "\\builtin unalias -- rbt-ordinary 2>/dev/null || :\n" +
+				"function rbt-ordinary { \\command 'rbt' \"$@\"; }\n"},
+			{Fish, []string{
+				`function rbt --description 'my-workspace: rbt rbt'`,
+				`if not test -x '/opt/mw/bin/my-workspace'`,
+				`MW_SHELL=fish '/opt/mw/bin/my-workspace' run --wrap 'rbt' 'rbt' 'rbt' -- $argv`,
+				`core binary not found; running the original ''rbt'`,
+				`mktemp failed; running the original ''rbt'`,
+				`command 'rbt' $argv`,
+				`return $status`,
+			}, "function rbt-ordinary --description 'my-workspace: original rbt'\n" +
+				"    command 'rbt' $argv\n" +
+				"end\n"},
 		} {
-			if !strings.Contains(got, want) {
-				t.Errorf("RenderWrap lacks %q:\n%s", want, got)
-			}
-		}
-		want := "\\builtin unalias -- rbt-ordinary 2>/dev/null || :\n" +
-			"function rbt-ordinary { \\command 'rbt' \"$@\"; }\n"
-		got2, err := Bash.RenderWrapOriginal(orig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got2 != want {
-			t.Errorf("RenderWrapOriginal =\n%q\nwant\n%q", got2, want)
+			t.Run(string(tc.sh), func(t *testing.T) {
+				got, err := tc.sh.RenderWrap("/opt/mw/bin/my-workspace", spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range tc.wrapWant {
+					if !strings.Contains(got, want) {
+						t.Errorf("RenderWrap lacks %q:\n%s", want, got)
+					}
+				}
+				if tc.sh == Fish {
+					for _, bad := range []string{"&&", "||", "$("} {
+						if strings.Contains(got, bad) {
+							t.Errorf("fish RenderWrap contains %q (fish 3.1 has none of them):\n%s", bad, got)
+						}
+					}
+				}
+				got2, err := tc.sh.RenderWrapOriginal(orig)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got2 != tc.origWant {
+					t.Errorf("RenderWrapOriginal =\n%q\nwant\n%q", got2, tc.origWant)
+				}
+			})
 		}
 	})
 
 	t.Run("hostile names", func(t *testing.T) {
-		for _, n := range []string{"rbt;x", "rbt-ördinary", strings.Repeat("a", 33), "", "1rbt", "r bt", "rbt$(x)"} {
-			s, o := spec, orig
-			s.Name, o.Name = n, n
-			if out, err := Bash.RenderWrap("/x", s); err == nil || out != "" {
-				t.Errorf("RenderWrap accepted name %q (out=%q)", n, out)
-			}
-			if out, err := Bash.RenderWrapOriginal(o); err == nil || out != "" {
-				t.Errorf("RenderWrapOriginal accepted name %q (out=%q)", n, out)
+		for _, sh := range []Shell{Bash, Zsh, Fish} {
+			for _, n := range []string{"rbt;x", "rbt-ördinary", strings.Repeat("a", 33), "", "1rbt", "r bt", "rbt$(x)"} {
+				s, o := spec, orig
+				s.Name, o.Name = n, n
+				if out, err := sh.RenderWrap("/x", s); err == nil || out != "" {
+					t.Errorf("%s: RenderWrap accepted name %q (out=%q)", sh, n, out)
+				}
+				if out, err := sh.RenderWrapOriginal(o); err == nil || out != "" {
+					t.Errorf("%s: RenderWrapOriginal accepted name %q (out=%q)", sh, n, out)
+				}
 			}
 		}
 	})
 
 	t.Run("hostile wrapped command", func(t *testing.T) {
-		for _, c := range []string{"rbt;x", "-p", "", "r bt", "rbt$(x)", "rbt\n", strings.Repeat("a", 65)} {
-			s, o := spec, orig
-			s.Wrap, o.Wrap = c, c
-			if out, err := Bash.RenderWrap("/x", s); err == nil || out != "" {
-				t.Errorf("RenderWrap accepted wrapped command %q (out=%q)", c, out)
-			}
-			if out, err := Bash.RenderWrapOriginal(o); err == nil || out != "" {
-				t.Errorf("RenderWrapOriginal accepted wrapped command %q (out=%q)", c, out)
+		for _, sh := range []Shell{Bash, Zsh, Fish} {
+			for _, c := range []string{"rbt;x", "-p", "", "r bt", "rbt$(x)", "rbt\n", strings.Repeat("a", 65)} {
+				s, o := spec, orig
+				s.Wrap, o.Wrap = c, c
+				if out, err := sh.RenderWrap("/x", s); err == nil || out != "" {
+					t.Errorf("%s: RenderWrap accepted wrapped command %q (out=%q)", sh, c, out)
+				}
+				if out, err := sh.RenderWrapOriginal(o); err == nil || out != "" {
+					t.Errorf("%s: RenderWrapOriginal accepted wrapped command %q (out=%q)", sh, c, out)
+				}
 			}
 		}
 	})
 
 	t.Run("hostile core path", func(t *testing.T) {
 		const core = "/tmp/a b/it's $(x)/my-workspace"
-		got, err := Bash.RenderWrap(core, spec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(got, `'/tmp/a b/it'\''s $(x)/my-workspace'`) {
-			t.Errorf("core path not quoted as one word:\n%s", got)
-		}
-		outside := outsideSingleQuotes(got)
-		for _, bad := range []string{"$(x)", "a b", "workspace"} {
-			if strings.Contains(outside, bad) {
-				t.Errorf("%q reaches the shell unquoted:\n%s", bad, got)
+		for _, sh := range []Shell{Bash, Zsh, Fish} {
+			got, err := sh.RenderWrap(core, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, _ := sh.Quote(core)
+			if strings.Count(got, q) < 2 {
+				t.Errorf("%s: core path not quoted as %s in both uses:\n%s", sh, q, got)
+			}
+			outside := outsideSingleQuotes(got)
+			if sh == Fish {
+				outside = outsideFishQuotes(got)
+			}
+			for _, bad := range []string{"$(x)", "a b", "workspace"} {
+				if strings.Contains(outside, bad) {
+					t.Errorf("%s: %q reaches the shell unquoted:\n%s", sh, bad, got)
+				}
 			}
 		}
 	})
 
 	t.Run("NUL", func(t *testing.T) {
-		if out, err := Bash.RenderWrap("/x\x00y", spec); err == nil || out != "" {
-			t.Errorf("RenderWrap accepted a NUL core path (out=%q)", out)
+		for _, sh := range []Shell{Bash, Zsh, Fish} {
+			if out, err := sh.RenderWrap("/x\x00y", spec); err == nil || out != "" {
+				t.Errorf("%s: RenderWrap accepted a NUL core path (out=%q)", sh, out)
+			}
 		}
 	})
 }

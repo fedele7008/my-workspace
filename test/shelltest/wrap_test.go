@@ -23,20 +23,22 @@ func fakeLog(t *testing.T, path string) string {
 	return string(b)
 }
 
-// TestWrapOverride (WRAP-01, RBT-05, SHELL-06; D-28): in a live bash, with the rbt
-// add-on enabled and no wraps key, `rbt` is the wrapper function and the fake rbt
-// receives exactly the words typed, through the wrapper, the core `run --wrap` and
-// the rbt add-on; `rbt-ordinary` reaches the fake rbt directly; rbt's exit status
-// comes back from both; and nothing runs rbt at shell start. The wrapper is a
-// function although a PATH rbt exists (D-07: no PATH lookup at init).
-// bash only so far: the zsh and fish wrappers come with Plan 04-23.
+// wrapModes are the long-lived modes the wrap tests run in: a wrapper is used by
+// a person typing at a prompt, so the one-shot -c mode has nothing to prove.
+var wrapModes = []Mode{Interactive, Login}
+
+// TestWrapOverride (WRAP-01, RBT-05, SHELL-06; D-28): in a live bash, zsh and fish,
+// with the rbt add-on enabled and no wraps key, `rbt` is the wrapper function and
+// the fake rbt receives exactly the words typed, through the wrapper, the core
+// `run --wrap` and the rbt add-on; `rbt-ordinary` reaches the fake rbt directly;
+// rbt's exit status comes back from both; and nothing runs rbt at shell start. The
+// wrapper is a function although a PATH rbt exists (D-07: no PATH lookup at init).
 func TestWrapOverride(t *testing.T) {
-	RequireContainer(t)
-	t.Run("bash", func(t *testing.T) {
+	ForEachShellModeIn(t, wrapModes, func(t *testing.T, sh Shell, mode Mode) {
 		h := NewHome(t)
 		enableRbt(h)
 		logPath := h.Path("fake.log")
-		s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
+		s := Start(t, h, sh, mode, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
 
 		// MUST NOT run rbt, or ask the add-on anything beyond the cached manifest
 		// handshake, at shell start.
@@ -66,7 +68,7 @@ func TestWrapOverride(t *testing.T) {
 		// SHELL-06: rbt's own exit status, from the wrapper and from the escape hatch.
 		h3 := NewHome(t)
 		enableRbt(h3)
-		s3 := Start(t, h3, Bash, Interactive, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath, "MW_FAKE_RC=3"}})
+		s3 := Start(t, h3, sh, mode, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath, "MW_FAKE_RC=3"}})
 		for _, cmd := range []string{"rbt status", "rbt-ordinary status"} {
 			if r := s3.Run(cmd); r.RC != 3 {
 				t.Errorf("MW_FAKE_RC=3: %q rc = %d, want 3\ntranscript:\n%s", cmd, r.RC, strings.TrimSpace(s3.Transcript()))
@@ -77,14 +79,13 @@ func TestWrapOverride(t *testing.T) {
 
 // TestWrapSideBySide (WRAP-02; D-28): with addons.rbt.wraps.rbt.mode set to
 // side-by-side, rbt is untouched (the PATH file), rbt-enhanced is the wrapper and
-// no escape hatch is defined. bash only so far.
+// no escape hatch is defined, in bash, zsh and fish.
 func TestWrapSideBySide(t *testing.T) {
-	RequireContainer(t)
-	t.Run("bash", func(t *testing.T) {
+	ForEachShellModeIn(t, wrapModes, func(t *testing.T, sh Shell, mode Mode) {
 		h := NewHome(t)
 		h.WriteConfig("schema: 1\naddons:\n  rbt:\n    enabled: true\n    wraps:\n      rbt:\n        mode: side-by-side\n")
 		logPath := h.Path("fake.log")
-		s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
+		s := Start(t, h, sh, mode, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
 
 		if got := s.TypeOf("rbt"); got != "file" {
 			t.Fatalf("type of rbt = %q, want file (side-by-side leaves rbt untouched)\ntranscript:\n%s", got, s.Transcript())
@@ -105,14 +106,14 @@ func TestWrapSideBySide(t *testing.T) {
 }
 
 // TestWrapNames (ROADMAP SC1: both names are configurable): commands.rbt renames
-// the wrapper and wraps.rbt.original renames the escape hatch. bash only so far.
+// the wrapper and wraps.rbt.original renames the escape hatch, in bash, zsh and
+// fish.
 func TestWrapNames(t *testing.T) {
-	RequireContainer(t)
-	t.Run("bash", func(t *testing.T) {
+	ForEachShellModeIn(t, wrapModes, func(t *testing.T, sh Shell, mode Mode) {
 		h := NewHome(t)
 		h.WriteConfig("schema: 1\naddons:\n  rbt:\n    enabled: true\n    commands:\n      rbt: rr\n    wraps:\n      rbt:\n        original: rbt-plain\n")
 		logPath := h.Path("fake.log")
-		s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
+		s := Start(t, h, sh, mode, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
 
 		if got := s.TypeOf("rbt"); got != "file" {
 			t.Fatalf("type of rbt = %q, want file (the wrapper is renamed to rr)\ntranscript:\n%s", got, s.Transcript())
