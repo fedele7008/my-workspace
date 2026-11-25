@@ -1,0 +1,99 @@
+# Local Review Board 8.1 for the manual rbt sandbox (never a test lane).
+# Started by test/rb/stack.sh (make rb-up). Adapted from Review Board's own
+# contrib/docker/examples/docker-compose.postgres.yaml (release-8.1).
+#
+# - Image refs come from the environment (test/rb/images.env, or an override that also
+#   carries a digest), so no digest literal lives in this file.
+# - The internal network (no gateway, no internet) is created and removed by stack.sh,
+#   never by compose, so `rb-down` cannot break a sandbox container attached to it.
+# - nginx is the only service with a published port, bound to 127.0.0.1 only.
+# - Hostnames use the reserved .test TLD (RFC 6761), never .mw (a real ccTLD).
+name: mw-rb
+x-label: &label
+  dev.my-workspace.project: my-workspace
+services:
+  db:
+    image: ${RB_DB_IMAGE:?set by make (test/rb/images.env)}
+    labels: *label
+    environment:
+      POSTGRES_USER: reviewboard
+      POSTGRES_PASSWORD: reviewboard
+      POSTGRES_DB: reviewboard
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reviewboard"]
+      interval: 2s
+      retries: 30
+  memcached:
+    image: ${RB_MEMCACHED_IMAGE:?set by make (test/rb/images.env)}
+    labels: *label
+    networks: [internal]
+  reviewboard:
+    image: ${RB_IMAGE:?set by make (test/rb/images.env)}
+    labels: *label
+    depends_on:
+      db: {condition: service_healthy}
+      memcached: {condition: service_started}
+    environment:
+      DATABASE_TYPE: postgresql
+      DATABASE_SERVER: db
+      DATABASE_NAME: reviewboard
+      DATABASE_USERNAME: reviewboard
+      DATABASE_PASSWORD: reviewboard
+      MEMCACHED_SERVER: memcached:11211
+      COMPANY: my-workspace sandbox
+      DOMAIN: reviewboard.test
+    volumes:
+      - sitedir:/site
+      - repos:/repos
+      - ./:/mw-seed:ro
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+  git:
+    image: ${RB_IMAGE:?set by make (test/rb/images.env)}
+    labels: *label
+    user: "1001:1001"
+    # The Review Board image carries a HEALTHCHECK that would mark this service unhealthy.
+    healthcheck: {disable: true}
+    # Read-only daemon: the repos volume is mounted read-only and receive-pack is not enabled.
+    entrypoint: ["git", "daemon", "--reuseaddr", "--base-path=/repos", "--export-all", "--listen=0.0.0.0", "/repos"]
+    volumes:
+      - repos:/repos:ro
+    networks:
+      internal:
+        aliases: [git.test]
+  nginx:
+    image: ${RB_NGINX_IMAGE:?set by make (test/rb/images.env)}
+    labels: *label
+    depends_on:
+      reviewboard: {condition: service_healthy}
+    environment:
+      NGINX_HOST: "_"     # "_" so any hostname is served
+      NGINX_PORT: "80"
+    ports:
+      - "127.0.0.1:${RB_PORT:-18088}:80"   # explicit 127.0.0.1: the default would be 0.0.0.0
+    volumes:
+      - sitedir:/var/www/reviewboard
+      - ./nginx_templates:/etc/nginx/templates:ro
+    networks:
+      internal:
+        aliases: [reviewboard.test, rb2.test]
+      publish: {}
+volumes:
+  db_data: {labels: *label}
+  sitedir: {labels: *label}
+  repos: {labels: *label}
+networks:
+  internal:
+    name: ${RB_NET:-mw-rb-net}
+    external: true
+  publish:
+    name: ${RB_PUB_NET:-mw-rb-pub}
+    labels: *label
