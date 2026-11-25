@@ -101,7 +101,8 @@ stdout '^rbt \[status\] \[--server=https://other.example.com\]\nrbt \[status\] \
 # a flags-only call and a word rbt does not know are rbt's business: no profile line
 env MW_FAKE_LOG=$WORK/plain.log
 exec my-workspace run rbt rbt -- --version
-! stderr .
+stderr '^RBTools 0.6.3$'
+! stderr 'rbt profile'
 exec my-workspace run rbt rbt -- frobnicate --dry-run
 ! stderr .
 argvlog $WORK/plain.log
