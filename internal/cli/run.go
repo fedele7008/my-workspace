@@ -132,32 +132,44 @@ var wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var execWrapped = syscall.Exec
 
 // runAddon runs command cmdID of add-on name. wrap is the real command the call
-// wraps ("" for a plain add-on function); this plan only carries it, the fallback
-// to the real command when the add-on cannot start is Plan 04-06.
+// wraps ("" for a plain add-on function). With wrap set, every way the call can
+// fail before the add-on starts ends in the real command, run with the original
+// arguments (D-29, WRAP-03): the user typed rbt, not "rbt through my-workspace",
+// so a broken add-on, config or temp directory must never cost them the command.
+// Once the add-on has started, its own status is the answer and is never a reason
+// to fall back, because the real command may then have run already.
 func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
-	_ = wrap
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "my-workspace: "+format+"\n", a...)
 		return code
 	}
+	// bail reports a failure before the add-on started: without a wrap it is the
+	// failure's own exit code, with one it is the fallback. addonName is the add-on
+	// the reason is about ("" when the reason is not about one).
+	bail := func(code int, addonName, reason, format string, a ...any) int {
+		if wrap != "" {
+			return wrapFallback(stderr, wrap, addonName, reason, rest)
+		}
+		return fail(code, format, a...)
+	}
 	dirs, _, err := paths.Resolve(os.Getenv)
 	if err != nil {
-		return fail(exitBadConfig, "%v", err)
+		return bail(exitBadConfig, "", "my-workspace directories unusable", "%v", err)
 	}
 	cfg, err := runConfig(stderr, dirs)
 	if err != nil {
-		return fail(exitBadConfig, "%v", err)
+		return bail(exitBadConfig, "", "config.yaml unusable", "%v", err)
 	}
 	if !cfg.Addons[name].Enabled {
-		return fail(exitNotEnabled, "add-on %s is not enabled in config.yaml", name)
+		return bail(exitNotEnabled, name, "is not enabled", "add-on %s is not enabled in config.yaml", name)
 	}
 	exe, err := addon.Resolve(name, dirs, os.Getenv("PATH"))
 	if err != nil {
-		return fail(exitNotEnabled, "add-on %s: %v", name, err)
+		return bail(exitNotEnabled, name, "not found", "add-on %s: %v", name, err)
 	}
 	core, err := os.Executable()
 	if err != nil {
-		return fail(1, "locate core binary: %v", err)
+		return bail(1, "", "core binary not locatable", "locate core binary: %v", err)
 	}
 
 	shellFile := os.Getenv(protocol.EnvDirectiveFile)
@@ -167,8 +179,10 @@ func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
 	}
 	df, err := os.CreateTemp(tmpDir, "mw.addon.*")
 	if err != nil {
-		return fail(exitWriteFail, "create directive channel: %v", err)
+		return bail(exitWriteFail, "", "directive channel unavailable", "create directive channel: %v", err)
 	}
+	// A fallback replaces the process, so the deferred remove would never run: the
+	// start-failure path below removes the file itself first.
 	defer os.Remove(df.Name())
 	_ = df.Close()
 
@@ -208,8 +222,13 @@ func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
 	// on; the add-on is then ended by the kill at the bound (status 130 or 131)
 	// rather than by the signal. The ignored disposition is never used: it
 	// survives exec and the add-on would inherit it.
-	childCode, err := runPassthrough(child, nil, false)
+	started := false
+	childCode, err := runPassthrough(child, func() { started = true }, false)
 	if err != nil {
+		if !started && wrap != "" {
+			_ = os.Remove(df.Name())
+			return wrapFallback(stderr, wrap, name, "could not start", rest)
+		}
 		return fail(1, "run add-on %s: %v", name, err)
 	}
 
@@ -237,6 +256,32 @@ func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
 		}
 	}
 	return childCode
+}
+
+// wrapFallback runs the real command a wrap stands for, in place of the add-on
+// that could not run: one stderr line naming the reason, then the real command
+// found by exec.LookPath (files on PATH only, never a shell function and never a
+// relative PATH entry, which LookPath refuses) replaces this process with the
+// original arguments and the environment minus the directive file. name is the
+// add-on the reason is about; with it the line reads "add-on <name> <reason>",
+// without it the reason stands alone. It is called before any directive file is
+// left behind, so nothing remains. It returns only when the real command cannot
+// be run: 127 when it is not on PATH, 126 when the exec itself failed.
+func wrapFallback(stderr io.Writer, wrap, name, reason string, args []string) int {
+	if name != "" {
+		reason = "add-on " + name + " " + reason
+	}
+	path, err := exec.LookPath(wrap)
+	if err != nil {
+		fmt.Fprintf(stderr, "my-workspace: %s: %s not found on PATH\n", wrap, wrap)
+		return exitNotEnabled
+	}
+	fmt.Fprintf(stderr, "my-workspace: %s: %s; running the original %s\n", wrap, reason, wrap)
+	if err := execWrapped(path, append([]string{wrap}, args...), childEnv(os.Environ(), nil)); err != nil {
+		fmt.Fprintf(stderr, "my-workspace: %s: cannot run the original %s: %v\n", wrap, wrap, err)
+		return 126
+	}
+	return 0
 }
 
 // commandNames resolves the names of the add-on's own commands as init defines
