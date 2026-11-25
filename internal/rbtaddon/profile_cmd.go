@@ -7,9 +7,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
 
+	"my-workspace/internal/backup"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 )
@@ -406,15 +408,21 @@ func sameProfile(x, y Profile) bool {
 }
 
 // runProfileRm is `profile rm <name>`: it removes the profile, and clears the
-// default when it was the default (it says so). Links that name it are Plan
-// 04-11's.
+// default when it was the default (it says so). While links name the profile it
+// refuses and lists them (D-18); --force first copies rbt.yaml into the backups
+// folder and says where, then removes the profile, its links and the default in
+// one edit. A profile no link names is removed the same way with or without
+// --force, and needs no backup.
 func runProfileRm(a *App, args []string) int {
+	var force bool
+	fs := pflag.NewFlagSet("profile rm", pflag.ContinueOnError)
+	fs.BoolVar(&force, "force", false, "also remove the links that name the profile (rbt.yaml is backed up first)")
 	spec := addonsdk.CommandSpec{
 		Sub:      "profile rm",
 		Summary:  "remove a profile; if it was the default there is no default afterwards",
-		Usage:    "profile rm <name>",
-		Examples: []string{"profile rm work"},
-		Flags:    pflag.NewFlagSet("profile rm", pflag.ContinueOnError),
+		Usage:    "profile rm <name> [--force]",
+		Examples: []string{"profile rm work", "profile rm work --force"},
+		Flags:    fs,
 		MinArgs:  1,
 		MaxArgs:  1,
 	}
@@ -424,18 +432,84 @@ func runProfileRm(a *App, args []string) int {
 	}
 	name := rest[0]
 	store := a.profileStore()
+	file, warns, err := store.Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s profile rm: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
+	}
+	if err != nil {
+		return a.profileFailure("rm", err)
+	}
+	if _, ok := file.find(name); !ok {
+		return a.profileFailure("rm", a.missingHint(&missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(name))}))
+	}
+	var links []Link
+	for _, l := range file.Links {
+		if l.Profile == name {
+			links = append(links, l)
+		}
+	}
+	if len(links) > 0 {
+		return a.removeLinked(store, name, links, force)
+	}
 	if _, err := store.Remove(name); err != nil {
 		return a.profileFailure("rm", a.missingHint(err))
 	}
 	fmt.Fprintf(a.Stderr, "removed rbt profile %s\n", name)
-	if file, _, err := store.Load(); err == nil && file.Default == name {
+	if file.Default == name {
 		if err := store.ClearDefault(); err != nil {
 			return a.profileFailure("rm", err)
 		}
 		fmt.Fprintf(a.Stderr, "rbt profile %s was the default; there is no default now\n", name)
 	}
+	a.warnStaleTerminal(name)
+	return 0
+}
+
+// warnStaleTerminal tells the user when this terminal's switch names a profile
+// that was just removed.
+func (a *App) warnStaleTerminal(name string) {
 	if a.Getenv(envTerminal) == name {
 		fmt.Fprintf(a.Stderr, "this terminal still uses rbt profile %s; run %s profile use --auto\n", matcher.Sanitize(name), a.name("review"))
 	}
+}
+
+// removeLinked is `profile rm` for a profile some links name: without --force it
+// lists them and changes nothing (exit 1); with it the old rbt.yaml is copied into
+// <state>/backups/<UTC stamp>/rbt/ before the profile, its links and the default go.
+func (a *App) removeLinked(store *ProfileStore, name string, links []Link, force bool) int {
+	keys := make([]string, len(links))
+	for i, l := range links {
+		keys[i] = l.Repo
+	}
+	review := a.name(a.cmdID())
+	if !force {
+		fmt.Fprintf(a.Stderr, "%s profile rm: rbt profile %s is linked from: %s; unlink them or pass --force\n",
+			review, matcher.Sanitize(name), matcher.Sanitize(strings.Join(keys, ", ")))
+		return 1
+	}
+	if a.StateDir == "" {
+		fmt.Fprintf(a.Stderr, "%s profile rm: no state directory to keep a backup in (MW_STATE_DIR is unset); nothing was changed\n", review)
+		return 1
+	}
+	sess := backup.New(a.StateDir, time.Now())
+	if _, err := sess.Save(a.Ctx.AddonConfig, "rbt/rbt.yaml"); err != nil {
+		fmt.Fprintf(a.Stderr, "%s profile rm: %s; nothing was changed\n", review, matcher.Sanitize(err.Error()))
+		return 1
+	}
+	fmt.Fprintf(a.Stderr, "backed up rbt.yaml to %s\n", sess.AddonDir("rbt"))
+	removed, wasDefault, err := store.RemoveWithLinks(name)
+	if err != nil {
+		return a.profileFailure("rm", a.missingHint(err))
+	}
+	fmt.Fprintf(a.Stderr, "removed rbt profile %s\n", name)
+	noun := "links"
+	if len(removed) == 1 {
+		noun = "link"
+	}
+	fmt.Fprintf(a.Stderr, "removed %d %s: %s\n", len(removed), noun, matcher.Sanitize(strings.Join(keys, ", ")))
+	if wasDefault {
+		fmt.Fprintf(a.Stderr, "rbt profile %s was the default; there is no default now\n", name)
+	}
+	a.warnStaleTerminal(name)
 	return 0
 }

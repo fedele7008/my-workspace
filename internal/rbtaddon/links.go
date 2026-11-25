@@ -212,6 +212,33 @@ func (s *ProfileStore) RenameLinkKey(from, to string) (int, error) {
 	return n, err
 }
 
+// RemoveWithLinks deletes the profile called name, every link that names it and
+// the default when it is the default, in one locked edit, and returns the links
+// it removed in file order. A profile that does not exist is errNoSuchProfile and
+// nothing changes.
+func (s *ProfileStore) RemoveWithLinks(name string) (removed []Link, wasDefault bool, err error) {
+	err = s.mutate(func(m *model) (bool, error) {
+		i := m.find(name)
+		if i < 0 {
+			return false, &missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(name))}
+		}
+		yamlio.SeqRemove(m.seq, i)
+		if seq := linksSeq(m.root); seq != nil {
+			for j := len(seq.Content) - 1; j >= 0; j-- {
+				if l, why := decodeLink(seq.Content[j]); why == "" && l.Profile == name {
+					removed = append([]Link{l}, removed...)
+					yamlio.SeqRemove(seq, j)
+				}
+			}
+		}
+		if m.file.Default == name {
+			wasDefault = yamlio.MapDelete(m.root, "default")
+		}
+		return true, nil
+	})
+	return removed, wasDefault, err
+}
+
 // LinksOf lists the links that name profile, in file order.
 func (s *ProfileStore) LinksOf(profile string) ([]Link, error) {
 	file, _, err := s.Load()

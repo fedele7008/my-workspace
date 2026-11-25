@@ -169,6 +169,35 @@ grep 'no rbt profile link for p72' err7.txt
 exec my-workspace run rbt review -- link
 stdout '^nosuch -> work  \(dangling: no repo nosuch\)$'
 
+# D-18: a profile that links point at is not removed silently. Without --force the
+# links are listed and nothing changes; with --force rbt.yaml is copied into the
+# backups folder first, and the profile, its links and the default go together.
+cd $WORK/home/work/prod-7.2/src
+exec my-workspace run rbt review -- link work
+exec my-workspace run rbt review -- link 'p7*' work
+exec my-workspace run rbt review -- link notes other
+exec my-workspace run rbt review -- profile use work --global
+cp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-rm.yaml
+exec sh -c 'my-workspace run rbt review -- profile rm work 2>err8.txt; echo $? > rc8.txt; true'
+grep '^1$' rc8.txt
+grep 'rbt profile work is linked from: nosuch, p72, p7\*; unlink them or pass --force' err8.txt
+cmp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-rm.yaml
+! exists $WORK/xdg/state/my-workspace/backups
+exec my-workspace run rbt review -- profile rm work --force
+stderr '^backed up rbt.yaml to .*/backups/[0-9]{8}T[0-9]{6}Z/rbt$'
+stderr '^removed rbt profile work$'
+stderr '^removed 3 links: nosuch, p72, p7\*$'
+stderr 'rbt profile work was the default; there is no default now'
+exec sh -c 'cat $XDG_STATE_HOME/my-workspace/backups/*/rbt/rbt.yaml > $WORK/backup.yaml'
+cmp $WORK/backup.yaml $WORK/before-rm.yaml
+! grep 'name: work$' $WORK/xdg/config/my-workspace/rbt.yaml
+! grep 'profile: work' $WORK/xdg/config/my-workspace/rbt.yaml
+! grep '^default:' $WORK/xdg/config/my-workspace/rbt.yaml
+grep 'repo: notes' $WORK/xdg/config/my-workspace/rbt.yaml
+exec my-workspace run rbt review -- link
+stdout '^notes -> other$'
+! stdout 'p72'
+
 -- config-repo-on.yaml --
 schema: 1
 addons:
