@@ -8,12 +8,12 @@ import (
 	"unicode/utf8"
 
 	"my-workspace/internal/matcher"
-	"my-workspace/internal/repoaddon"
+	"my-workspace/internal/shellarg"
 )
 
 // TestShellArgRoundTrip is the real-shell oracle for the words doctor, mv and
 // relocate print inside command hints (WR-04): bash, zsh and fish read every
-// ShellArg word back as the original bytes, nothing in it runs, and a value the
+// shellarg.Quote word back as the original bytes, nothing in it runs, and a value the
 // terminal text is cleaned of becomes a placeholder that is no word at all. A
 // leading ~ stays unquoted, so it expands to the user's home in all three.
 func TestShellArgRoundTrip(t *testing.T) {
@@ -39,15 +39,15 @@ func TestShellArgRoundTrip(t *testing.T) {
 			if strings.HasPrefix(v, "~") || !utf8.ValidString(v) {
 				continue // tilde is covered below; the corpus is valid UTF-8
 			}
-			word := repoaddon.ShellArg(v)
+			word := shellarg.Quote(v)
 			if strings.HasPrefix(word, "<") { // only the placeholder starts with "<": a word never does
 				if matcher.Sanitize(v) == v {
-					t.Errorf("ShellArg(%q) = %q, a placeholder for a value that prints fine", trunc(v), word)
+					t.Errorf("Quote(%q) = %q, a placeholder for a value that prints fine", trunc(v), word)
 				}
 				continue
 			}
 			if matcher.Sanitize(v) != v {
-				t.Errorf("ShellArg(%q) = %q, want the placeholder for an unprintable value", trunc(v), trunc(word))
+				t.Errorf("Quote(%q) = %q, want the placeholder for an unprintable value", trunc(v), trunc(word))
 				continue
 			}
 			script := filepath.Join(home, "script."+string(sh))
@@ -55,7 +55,7 @@ func TestShellArgRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := oneShot(t, sh, script, cwd, home); err != nil {
-				t.Errorf("%s: ShellArg(%q) = %q: %v", sh, trunc(v), trunc(word), err)
+				t.Errorf("%s: Quote(%q) = %q: %v", sh, trunc(v), trunc(word), err)
 				continue
 			}
 			got, err := os.ReadFile(out)
@@ -63,20 +63,20 @@ func TestShellArgRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			if string(got) != v {
-				t.Errorf("%s: ShellArg(%q) = %q read back as %q", sh, trunc(v), trunc(word), trunc(string(got)))
+				t.Errorf("%s: Quote(%q) = %q read back as %q", sh, trunc(v), trunc(word), trunc(string(got)))
 			}
 		}
 		for in, want := range map[string]string{"~": home, "~/": home + "/", "~/my work": home + "/my work", "~/it's": home + "/it's"} {
 			script := filepath.Join(home, "tilde."+string(sh))
-			if err := os.WriteFile(script, []byte("printf %s "+repoaddon.ShellArg(in)+" > '"+out+"'\n"), 0o600); err != nil {
+			if err := os.WriteFile(script, []byte("printf %s "+shellarg.Quote(in)+" > '"+out+"'\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := oneShot(t, sh, script, cwd, home); err != nil {
-				t.Errorf("%s: ShellArg(%q): %v", sh, in, err)
+				t.Errorf("%s: Quote(%q): %v", sh, in, err)
 				continue
 			}
 			if got, _ := os.ReadFile(out); string(got) != want {
-				t.Errorf("%s: ShellArg(%q) read back as %q, want %q", sh, in, got, want)
+				t.Errorf("%s: Quote(%q) read back as %q, want %q", sh, in, got, want)
 			}
 		}
 	}
