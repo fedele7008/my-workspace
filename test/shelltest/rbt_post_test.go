@@ -4,7 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // The post tests run the rbt wrapper in a live shell on a pty with the fake rbt
@@ -324,5 +328,164 @@ func TestWrapPostPromptOrder(t *testing.T) {
 				t.Errorf("rbt.reviews.yaml lacks %q:\n%s", want, rec)
 			}
 		}
+	})
+}
+
+// setSessionSize sets the window size of the session's terminal, which makes the
+// kernel send SIGWINCH to the terminal's foreground job. The ioctl runs inside
+// RawConn.Control: File.Fd() would switch the harness's master to blocking mode.
+func setSessionSize(t *testing.T, s *Session, rows, cols uint16) {
+	t.Helper()
+	rc, err := s.f.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ioErr error
+	if err := rc.Control(func(fd uintptr) {
+		ioErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ioErr != nil {
+		t.Fatalf("TIOCSWINSZ: %v", ioErr)
+	}
+}
+
+// TestWrapPostPTY (D-29, SHELL-06): what has to hold while rbt writes to a
+// pseudo-terminal the add-on reads. Ctrl-C at rbt's prompt returns 130 with the
+// terminal's settings and the records unchanged; rbt's own status comes back;
+// `rbt post | cat` keeps the pipe and still reads and offers the post; a stderr that
+// goes to a file stays rbt's own while the rest still goes through the pty; and rbt
+// sees the terminal's size, also after a resize while it runs.
+func TestWrapPostPTY(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, _ Mode) {
+		session := func(t *testing.T, extra ...string) (*Home, *Session, string) {
+			t.Helper()
+			h, path := postHome(t)
+			stdoutLog := h.Path("stdout.log")
+			s := startPost(t, h, path, sh, append([]string{"MW_FAKE_STDOUT_LOG=" + stdoutLog}, extra...)...)
+			return h, s, stdoutLog
+		}
+		readLog := func(p string) string {
+			b, _ := os.ReadFile(p)
+			return string(b)
+		}
+
+		t.Run("Ctrl-C at the prompt returns 130 and changes nothing", func(t *testing.T) {
+			h, s, _ := session(t)
+			if r := s.Run("stty -g > ~/stty.before"); r.RC != 0 {
+				t.Fatalf("stty rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if r := s.Run(exportCmd(sh, "MW_FAKE_RBT_RR", "4569", "MW_FAKE_RBT_PROMPT", "auth")); r.RC != 0 {
+				t.Fatalf("export rc = %d", r.RC)
+			}
+			mark := len(s.Transcript())
+			r := s.RunKeys("rbt post", Key{WaitFor: "Username: ", Send: "\x03"})
+			if r.RC != 130 {
+				t.Fatalf("rbt post after Ctrl-C: rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if r := s.Run("stty -g > ~/stty.after"); r.RC != 0 {
+				t.Fatalf("stty rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			before, _ := os.ReadFile(h.Path("stty.before"))
+			after, _ := os.ReadFile(h.Path("stty.after"))
+			if len(before) == 0 || string(before) != string(after) {
+				t.Errorf("the terminal's settings changed: before %q, after %q", before, after)
+			}
+			if rec := reviewRecords(h); rec != "" {
+				t.Errorf("rbt.reviews.yaml exists after Ctrl-C:\n%s", rec)
+			}
+			tr := s.Transcript()[mark:]
+			for _, bad := range []string{"save review request", "could not read"} {
+				if strings.Contains(tr, bad) {
+					t.Errorf("the transcript has %q after Ctrl-C:\n%s", bad, tr)
+				}
+			}
+		})
+
+		t.Run("rbt's own status comes back", func(t *testing.T) {
+			_, s, _ := session(t, "MW_FAKE_RBT_PROMPT=auth", "MW_FAKE_RC=7")
+			mark := len(s.Transcript())
+			r := s.RunKeys("rbt post", Key{WaitFor: "Username: ", Send: "dev\n"})
+			if r.RC != 7 {
+				t.Fatalf("rbt post rc = %d, want rbt's 7\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if tr := s.Transcript()[mark:]; strings.Contains(tr, "save review request") {
+				t.Errorf("a failed post opened the form:\n%s", tr)
+			}
+		})
+
+		t.Run("a pipe keeps the pipe and still offers the post", func(t *testing.T) {
+			h, s, stdoutLog := session(t, "MW_FAKE_RBT_RR=4568")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post | cat"), Key{WaitFor: "p72-fix-login", Send: "\x1b"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post | cat rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if got := readLog(stdoutLog); got != "stdout-not-tty\n" {
+				t.Errorf("rbt's stdout log = %q, want stdout-not-tty (a pipe is not a terminal)", got)
+			}
+			tr := s.Transcript()[mark:]
+			for _, want := range []string{"Review request #4568 posted.", "save review request #4568 (https://rb.test)"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if strings.Contains(tr, "saved review request") {
+				t.Errorf("Esc saved something:\n%s", tr)
+			}
+			if rec := reviewRecords(h); rec != "" {
+				t.Errorf("rbt.reviews.yaml exists after Esc:\n%s", rec)
+			}
+		})
+
+		t.Run("a stderr that goes to a file stays rbt's own", func(t *testing.T) {
+			h, s, stdoutLog := session(t, "MW_FAKE_RBT_PROMPT=auth")
+			redirect := `2>"$HOME/err.txt"`
+			if sh == Fish {
+				redirect = "2>$HOME/err.txt"
+			}
+			mark := len(s.Transcript())
+			r := s.RunKeys("rbt post "+redirect, Key{WaitFor: "Enter authorization information", Send: "dev\n"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			errText, _ := os.ReadFile(h.Path("err.txt"))
+			if !strings.Contains(string(errText), "Username: ") {
+				t.Errorf("err.txt = %q, want rbt's prompt in it", errText)
+			}
+			if tr := s.Transcript()[mark:]; strings.Contains(tr, "Username: ") {
+				t.Errorf("rbt's stderr reached the terminal although it was redirected:\n%s", tr)
+			}
+			if got := readLog(stdoutLog); !strings.HasPrefix(got, "stdout-is-tty ") {
+				t.Errorf("rbt's stdout log = %q, want stdout-is-tty (stdout is still the terminal)", got)
+			}
+		})
+
+		t.Run("rbt sees the window size and a resize reaches it", func(t *testing.T) {
+			_, s, stdoutLog := session(t, "MW_FAKE_RBT_SLEEP=3")
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				deadline := time.Now().Add(10 * time.Second)
+				for !strings.Contains(readLog(stdoutLog), "\n") {
+					if time.Now().After(deadline) {
+						t.Errorf("rbt never wrote its first stdout log line")
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				setSessionSize(t, s, 30, 100)
+			}()
+			r := s.Run("rbt post")
+			wg.Wait()
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if got, want := readLog(stdoutLog), "stdout-is-tty 40 200\nstdout-is-tty 30 100\n"; got != want {
+				t.Errorf("rbt's stdout log = %q, want %q", got, want)
+			}
+		})
 	})
 }

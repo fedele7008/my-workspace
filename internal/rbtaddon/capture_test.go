@@ -102,6 +102,32 @@ func TestRunChild(t *testing.T) {
 			t.Errorf("the tail is not the last %d bytes of the output", keep)
 		}
 	})
+	t.Run("a stdout file that is not a terminal keeps the pipe", func(t *testing.T) {
+		f, err := os.Create(filepath.Join(t.TempDir(), "out.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		sink(t, f)
+		rbt := script(t, `if [ -t 1 ]; then echo tty; else echo not-tty; fi
+echo first
+echo second`)
+		code, tail, err := runChild(rbt, []string{"rbt", "post"}, os.Environ(), true)
+		if err != nil || code != 0 {
+			t.Fatalf("code = %d, err = %v", code, err)
+		}
+		const want = "not-tty\nfirst\nsecond\n"
+		got, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("the file holds %q, want %q (LF-only: no pseudo-terminal for a file)", got, want)
+		}
+		if string(tail) != want {
+			t.Errorf("tail = %q, want %q", tail, want)
+		}
+	})
 	t.Run("a short output is kept whole", func(t *testing.T) {
 		var out bytes.Buffer
 		sink(t, &out)
