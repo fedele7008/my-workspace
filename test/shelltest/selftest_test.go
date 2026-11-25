@@ -405,6 +405,27 @@ func TestFakeRbt06Knobs(t *testing.T) {
 		}
 		argvIs("prompt", 1, "post")
 	})
+	t.Run("auth", func(t *testing.T) {
+		// RBTools 0.6's credentials_prompt: the login message on stdout, then the
+		// prompt on stderr (F-01).
+		stdoutLog := filepath.Join(dir, "stdout.log")
+		banner := func(host string) string {
+			return "\n==> HTTP Authentication Required\nEnter authorization information for \"Web API\" at " + host + "\n"
+		}
+		r := runFake(t, "rbt", append([]string{"MW_FAKE_RBT_PROMPT=auth", "MW_FAKE_STDOUT_LOG=" + stdoutLog}, base...), "alice\n", "post")
+		if r.rc != 0 || r.stdout != banner("rb.test") || r.stderr != "Username: " {
+			t.Errorf("auth = stdout %q stderr %q rc %d, want %q, %q, 0", r.stdout, r.stderr, r.rc, banner("rb.test"), "Username: ")
+		}
+		if got, want := read(stdoutLog), "stdout-not-tty\n"; got != want {
+			t.Errorf("stdout log = %q, want %q", got, want)
+		}
+		argvIs("auth", 1, "post")
+		r = runFake(t, "rbt", append([]string{"MW_FAKE_RBT_PROMPT=auth", "MW_FAKE_RBT_URL=http://reviewboard.test/s/x"}, base...), "alice\n", "post")
+		if r.stdout != banner("reviewboard.test") {
+			t.Errorf("auth banner for a URL with a path = %q, want %q", r.stdout, banner("reviewboard.test"))
+		}
+		_ = os.Remove(logPath)
+	})
 	t.Run("sleep", func(t *testing.T) {
 		start := time.Now()
 		r := runFake(t, "rbt", append([]string{"MW_FAKE_RBT_SLEEP=1"}, base...), "", "post")

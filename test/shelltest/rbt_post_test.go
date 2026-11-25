@@ -249,3 +249,80 @@ func TestWrapPostRepeat(t *testing.T) {
 		}
 	})
 }
+
+// TestWrapPostPromptOrder (F-01, D-29, SHELL-06): on a terminal, RBTools 0.6 prints
+// its login message on stdout and its `Username:` prompt on stderr, and the wrapper
+// must not let the prompt overtake the message. With the fake rbt's auth mode in a
+// live bash, zsh and fish, the message line and the `Enter authorization
+// information` line come before `Username: ` in three runs out of three; rbt's
+// stdout is a terminal under the wrapper (the add-on gives it a pseudo-terminal,
+// not a pipe); and the posted lines are still read through that terminal (CR LF)
+// so the save offer works.
+func TestWrapPostPromptOrder(t *testing.T) {
+	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, _ Mode) {
+		h, path := postHome(t)
+		stdoutLog := h.Path("stdout.log")
+		s := startPost(t, h, path, sh, "MW_FAKE_RBT_PROMPT=auth", "MW_FAKE_STDOUT_LOG="+stdoutLog)
+
+		const banner = "==> HTTP Authentication Required"
+		const realm = `Enter authorization information for "Web API" at rb.test`
+		const prompt = "Username: "
+		late := 0
+		var lateTr string
+		for i := 0; i < 3; i++ {
+			mark := len(s.Transcript())
+			r := s.RunKeys("rbt post", Key{WaitFor: prompt, Send: "dev\n"})
+			if r.RC != 0 {
+				t.Fatalf("run %d: rbt post rc = %d, want 0\ntranscript:\n%s", i+1, r.RC, s.Transcript())
+			}
+			tr := s.Transcript()[mark:]
+			b, rl, u := strings.Index(tr, banner), strings.Index(tr, realm), strings.Index(tr, prompt)
+			if b < 0 || rl < 0 || u < 0 || b > rl || rl > u {
+				late++
+				lateTr = tr
+			}
+		}
+		if late > 0 {
+			t.Errorf("the login message came after (or without) the Username prompt in %d of 3 runs; last bad run:\n%s", late, lateTr)
+		}
+
+		log, _ := os.ReadFile(stdoutLog)
+		lines := strings.Split(strings.TrimSpace(string(log)), "\n")
+		ok := len(lines) == 3
+		for _, l := range lines {
+			if !strings.HasPrefix(l, "stdout-is-tty ") {
+				ok = false
+			}
+		}
+		if !ok {
+			t.Errorf("rbt's stdout under the wrapper: %q, want stdout-is-tty lines", string(log))
+		}
+
+		// The posted line is read through the terminal and the save offer works.
+		if r := s.Run(exportCmd(sh, "MW_FAKE_RBT_RR", "4567")); r.RC != 0 {
+			t.Fatalf("export rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		mark := len(s.Transcript())
+		r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
+			Key{WaitFor: prompt, Send: "dev\n"},
+			Key{WaitFor: "p72-fix-login", Send: "\r"})
+		if r.RC != 0 {
+			t.Fatalf("rbt post with a posted request: rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		tr := s.Transcript()[mark:]
+		for _, want := range []string{"Review request #4567 posted.", "saved review request 4567 as p72-fix-login"} {
+			if !strings.Contains(tr, want) {
+				t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+			}
+		}
+		if strings.Contains(tr, "could not read the new review request id") {
+			t.Errorf("the posted line was not read through the terminal:\n%s", tr)
+		}
+		rec := reviewRecords(h)
+		for _, want := range []string{"id: 4567", "alias: p72-fix-login"} {
+			if !strings.Contains(rec, want) {
+				t.Errorf("rbt.reviews.yaml lacks %q:\n%s", want, rec)
+			}
+		}
+	})
+}
