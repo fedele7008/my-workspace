@@ -1,0 +1,87 @@
+# RBT-09, D-23, SHELL-06 through the shipped binaries, with no terminal (testscript
+# has none): `rbt post` through the wrapper shows rbt's own output byte for byte and
+# keeps rbt's status; the new review request is never saved without a terminal, the
+# user gets one hint line instead; output the wrapper cannot read, a failed post and
+# a request that is already recorded never produce more than that. The fake rbt
+# (argv logger) answers a post the way RBTools 0.6.3 does.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+
+# D-23: a post that created review request 77, with no terminal: rbt's four lines
+# come through unchanged on stdout, and stderr says how to save it
+env MW_FAKE_LOG=$WORK/post.log
+env MW_FAKE_RBT_RR=77
+exec my-workspace run rbt rbt -- post
+cmp stdout post.want
+stderr '^review request 77 created — save with: review alias add 77 <alias> --bug …$'
+! exists xdg/config/my-workspace/rbt.reviews.yaml
+
+# the same call through the verbs command's name for the wrapper
+exec my-workspace run rbt rbt -- post HEAD
+stderr '^review request 77 created — save with: review alias add 77 <alias> --bug …$'
+! exists xdg/config/my-workspace/rbt.reviews.yaml
+
+# D-23: output with no parseable id says so, and rbt's output is still passed on
+env MW_FAKE_RBT_OUT=garbage
+exec my-workspace run rbt rbt -- post
+stdout '^ok$'
+stderr '^could not read the new review request id$'
+! stderr 'save with'
+! exists xdg/config/my-workspace/rbt.reviews.yaml
+env MW_FAKE_RBT_OUT=
+
+# SHELL-06: a failed post keeps rbt's status and says nothing of its own, and
+# so does an interrupted one (130 is what rbt's handler returns after Ctrl-C)
+env MW_FAKE_RC=3
+exec sh -c 'my-workspace run rbt rbt -- post > out3.txt 2> err3.txt; echo rc=$?'
+stdout '^rc=3$'
+! grep 'save with' err3.txt
+! grep 'could not read' err3.txt
+env MW_FAKE_RC=130
+exec sh -c 'my-workspace run rbt rbt -- post > out130.txt 2> err130.txt; echo rc=$?'
+stdout '^rc=130$'
+! grep 'save with' err130.txt
+! grep 'could not read' err130.txt
+env MW_FAKE_RC=0
+! exists xdg/config/my-workspace/rbt.reviews.yaml
+
+# RBT-09 idempotency: a review request that is already recorded produces no hint,
+# and the records file is byte for byte what it was
+exec my-workspace run rbt review -- alias add 77 x --server https://rb.test
+cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+exec my-workspace run rbt rbt -- post -r 77
+cmp stdout post.want
+! stderr 'save with'
+! stderr 'could not read'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+# ...and a different request on that server is still offered
+env MW_FAKE_RBT_RR=78
+exec my-workspace run rbt rbt -- post
+stderr '^review request 78 created — save with: review alias add 78 <alias> --bug …$'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+env MW_FAKE_RBT_RR=77
+
+# F14, F15: only post is piped. For post rbt gets an unbuffered Python and a UTF-8
+# stream encoding; for any other verb it is exec'd with the environment untouched
+env MW_FAKE_ENV_LOG=$WORK/env-post.log
+exec my-workspace run rbt rbt -- post
+grep '^PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 MW_RBT_WRAP_ACTIVE=1$' env-post.log
+env MW_FAKE_ENV_LOG=$WORK/env-status.log
+exec my-workspace run rbt rbt -- status
+grep '^PYTHONUNBUFFERED= PYTHONIOENCODING= MW_RBT_WRAP_ACTIVE=1$' env-status.log
+# an encoding the user chose is kept
+env MW_FAKE_ENV_LOG=$WORK/env-latin.log
+env PYTHONIOENCODING=latin-1
+exec my-workspace run rbt rbt -- post
+grep '^PYTHONUNBUFFERED=1 PYTHONIOENCODING=latin-1 MW_RBT_WRAP_ACTIVE=1$' env-latin.log
+
+-- post.want --
+Review request #77 posted.
+
+https://rb.test/r/77/
+https://rb.test/r/77/diff/
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
