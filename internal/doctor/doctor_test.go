@@ -548,3 +548,116 @@ func TestAddonFeatures(t *testing.T) {
 		})
 	}
 }
+
+// rbtWrapManifest is an rbt-like add-on: the command rbt is the wrapper of the
+// wrapped command rbt, and review is an ordinary command.
+const rbtWrapManifest = `{"protocol":1,"name":"rbt","version":"1","commands":[{"id":"rbt","default_name":"rbt-x"},{"id":"review","default_name":"review"}],"wraps":[{"command":"rbt"}]}`
+
+// findCheck returns the check with the given ID whose message contains sub.
+func findCheck(cs []Check, id, sub string) (Check, bool) {
+	for _, c := range cs {
+		if c.ID == id && strings.Contains(c.Message, sub) {
+			return c, true
+		}
+	}
+	return Check{}, false
+}
+
+// TestDoctorWrap (RESEARCH Pitfall 10): the shadow of a wrapper over the command it
+// wraps is the user's choice, so doctor reports it as ok and says where the
+// original stays reachable, instead of warning that rbt shadows rbt on PATH. A
+// shadow of anything else is still a warning.
+func TestDoctorWrap(t *testing.T) {
+	const enableRbt = "schema: 1\naddons:\n  rbt:\n    enabled: true\n"
+	t.Run("override is on purpose", func(t *testing.T) {
+		f := newFixture(t)
+		f.shells("rbt")
+		f.addon("rbt", rbtWrapManifest)
+		f.config(enableRbt)
+		cs := f.run()
+		want := "rbt wraps rbt (" + filepath.Join(f.bin, "rbt") + ") on purpose; the original stays reachable as rbt-ordinary"
+		c, ok := findCheck(cs, "names.wrap", want)
+		if !ok {
+			t.Fatalf("no names.wrap check %q in %+v", want, cs)
+		}
+		if c.Status != OK || c.Fix != "" {
+			t.Errorf("check = %+v, want ok without a fix", c)
+		}
+		if c, ok := findCheck(cs, "names.shadows", "rbt shadows"); ok {
+			t.Errorf("the intended shadow is still reported: %+v", c)
+		}
+	})
+	t.Run("escape hatch name comes from config", func(t *testing.T) {
+		f := newFixture(t)
+		f.shells("rbt")
+		f.addon("rbt", rbtWrapManifest)
+		f.config(enableRbt + "    wraps:\n      rbt:\n        original: rbt-plain\n")
+		cs := f.run()
+		if _, ok := findCheck(cs, "names.wrap", "the original stays reachable as rbt-plain"); !ok {
+			t.Errorf("no check names rbt-plain: %+v", cs)
+		}
+	})
+	t.Run("side by side", func(t *testing.T) {
+		f := newFixture(t)
+		f.shells("rbt")
+		f.addon("rbt", rbtWrapManifest)
+		f.config(enableRbt + "    wraps:\n      rbt:\n        mode: side-by-side\n")
+		cs := f.run()
+		want := "rbt-enhanced wraps rbt (" + filepath.Join(f.bin, "rbt") + ")"
+		c, ok := findCheck(cs, "names.wrap", want)
+		if !ok {
+			t.Fatalf("no names.wrap check %q in %+v", want, cs)
+		}
+		if c.Status != OK || strings.Contains(c.Message, "on purpose") {
+			t.Errorf("check = %+v, want a plain ok line", c)
+		}
+		if c, ok := findCheck(cs, "names.shadows", "shadows"); ok {
+			t.Errorf("side by side shadows nothing, got %+v", c)
+		}
+	})
+	t.Run("wrap target missing keeps its warning", func(t *testing.T) {
+		f := newFixture(t)
+		f.addon("rbt", rbtWrapManifest)
+		f.config(enableRbt)
+		cs := f.run()
+		c, ok := findCheck(cs, "names.wrap", "wraps rbt, which is not on PATH")
+		if !ok {
+			t.Fatalf("no missing-target warning in %+v", cs)
+		}
+		if c.Status != Warn || !strings.Contains(c.Fix, "install rbt") {
+			t.Errorf("check = %+v, want a warning with the install fix", c)
+		}
+	})
+	t.Run("an escape hatch that is not defined is a warning", func(t *testing.T) {
+		f := newFixture(t)
+		f.shells("rbt")
+		f.addon("rbt", rbtWrapManifest)
+		f.config(enableRbt + "    wraps:\n      rbt:\n        original: cd\n")
+		cs := f.run()
+		for _, c := range cs {
+			if c.ID == "names.wrap" && strings.Contains(c.Message, "on purpose") {
+				t.Errorf("claims the original stays reachable although its function is dropped: %+v", c)
+			}
+		}
+		c, ok := findCheck(cs, "names.wrap", "rbt-ordinary")
+		if !ok {
+			c, ok = findCheck(cs, "names.wrap", "cd")
+		}
+		if !ok {
+			t.Fatalf("no names.wrap check about the missing escape hatch in %+v", cs)
+		}
+		if c.Status != Warn || !strings.Contains(c.Fix, "addons.rbt.wraps.rbt.original") {
+			t.Errorf("check = %+v, want a warning whose fix names addons.rbt.wraps.rbt.original", c)
+		}
+	})
+	t.Run("other shadows still warn", func(t *testing.T) {
+		f := newFixture(t)
+		f.shells("rbt", "review")
+		f.addon("rbt", rbtWrapManifest)
+		f.config(enableRbt)
+		cs := f.run()
+		if _, ok := findCheck(cs, "names.shadows", "review shadows"); !ok {
+			t.Errorf("review shadowing a PATH binary is no longer reported: %+v", cs)
+		}
+	})
+}

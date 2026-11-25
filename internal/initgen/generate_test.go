@@ -558,3 +558,53 @@ func TestGenerateKeepsSnapshotAfterAddonFailure(t *testing.T) {
 		t.Fatalf("snapshot was replaced by the degraded run: %v\n%q", err, lg.Script)
 	}
 }
+
+// TestWrapInitStable (WRAP-01, WRAP-02 ordering edge): init output with the rbt and
+// example add-ons is byte-identical across two runs and whatever order the loader
+// hands the add-ons back, in override and in side-by-side mode, and lists the
+// functions sorted by name.
+func TestWrapInitStable(t *testing.T) {
+	for _, tc := range []struct {
+		name, cfg string
+		want      []string
+	}{
+		{"override", "schema: 1\naddons:\n  example:\n    enabled: true\n  rbt:\n    enabled: true\n",
+			[]string{"bm", "rbt", "rbt-ordinary", "review"}},
+		{"side-by-side", "schema: 1\naddons:\n  rbt:\n    enabled: true\n    wraps:\n      rbt:\n        mode: side-by-side\n  example:\n    enabled: true\n",
+			[]string{"bm", "rbt-enhanced", "review"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var first string
+			for i, order := range [][]loadedAddon{
+				{rbtLike(), exampleAddon()}, {rbtLike(), exampleAddon()}, {exampleAddon(), rbtLike()},
+			} {
+				order := order
+				withLoader(t, func(config.Config, paths.Dirs, Options) ([]loadedAddon, []diag.Warning) {
+					return order, nil
+				})
+				f := newFixture(t)
+				f.writeConfig(tc.cfg)
+				script, stderr := f.generate(nil)
+				if stderr != "" {
+					t.Fatalf("run %d: unexpected warnings %q", i, stderr)
+				}
+				if i == 0 {
+					first = script
+					var names []string
+					for _, l := range strings.Split(script, "\n") {
+						if strings.HasPrefix(l, "function ") && !strings.HasPrefix(l, "function mw ") && !strings.HasPrefix(l, "function __mw") {
+							names = append(names, strings.Fields(l)[1])
+						}
+					}
+					if strings.Join(names, ",") != strings.Join(tc.want, ",") {
+						t.Fatalf("functions = %v, want %v\n%s", names, tc.want, script)
+					}
+					continue
+				}
+				if script != first {
+					t.Fatalf("run %d: init text differs from the first run\n got: %q\nwant: %q", i, script, first)
+				}
+			}
+		})
+	}
+}

@@ -664,3 +664,52 @@ func TestWrapNameCharset(t *testing.T) {
 		}
 	})
 }
+
+// TestResolvedNamesWrap (Plan 04-04 decision item 4): in override mode the names
+// the add-on receives carry "<cmd>.original", the escape-hatch function, but only
+// when that function is really defined: side-by-side has none, and a hatch init
+// would drop for its charset, its tier, a duplicate inside the add-on or an
+// unknown mode has no key. An add-on that read a key for a function that does not
+// exist would tell the user to type a command that is not there.
+func TestResolvedNamesWrap(t *testing.T) {
+	m := rbtLike().Manifest
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		sh   dialect.Shell
+		want map[string]string
+	}{
+		{"override default", cfgWrap(nil, nil), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review", "rbt.original": "rbt-ordinary"}},
+		{"explicit override mode", cfgWrap(nil, &config.Wrap{Mode: strp("override")}), dialect.Fish,
+			map[string]string{"rbt": "rbt", "review": "review", "rbt.original": "rbt-ordinary"}},
+		{"side by side has no escape hatch", cfgWrap(nil, &config.Wrap{Mode: strp("side-by-side")}), dialect.Bash,
+			map[string]string{"rbt": "rbt-enhanced", "review": "review"}},
+		{"side by side ignores original", cfgWrap(nil, &config.Wrap{Mode: strp("side-by-side"), Original: strp("rbt-plain")}), dialect.Bash,
+			map[string]string{"rbt": "rbt-enhanced", "review": "review"}},
+		{"original override", cfgWrap(nil, &config.Wrap{Original: strp("rbt-plain")}), dialect.Zsh,
+			map[string]string{"rbt": "rbt", "review": "review", "rbt.original": "rbt-plain"}},
+		{"renamed wrapper keeps its hatch", cfgWrap(map[string]string{"rbt": "rr"}, nil), dialect.Bash,
+			map[string]string{"rbt": "rr", "review": "review", "rbt.original": "rbt-ordinary"}},
+		{"hatch dropped by charset", cfgWrap(nil, &config.Wrap{Original: strp("rbt plain")}), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review"}},
+		{"hatch dropped by the empty override", cfgWrap(nil, &config.Wrap{Original: strp("")}), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review"}},
+		{"hatch dropped by a builtin", cfgWrap(nil, &config.Wrap{Original: strp("cd")}), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review"}},
+		{"hatch dropped by an internal name", cfgWrap(nil, &config.Wrap{Original: strp("my-workspace-x")}), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review"}},
+		{"hatch dropped by a duplicate in the add-on", cfgWrap(nil, &config.Wrap{Original: strp("review")}), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review"}},
+		{"hatch dropped when it equals the wrapper", cfgWrap(nil, &config.Wrap{Original: strp("rbt")}), dialect.Bash,
+			map[string]string{"rbt": "rbt", "review": "review"}},
+		{"unknown mode skips the whole wrap", cfgWrap(nil, &config.Wrap{Mode: strp("sideways")}), dialect.Bash,
+			map[string]string{"review": "review"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ResolvedNames(tc.cfg, "rbt", m, tc.sh); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ResolvedNames = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
