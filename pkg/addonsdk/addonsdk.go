@@ -250,6 +250,13 @@ type Handlers struct {
 	// checks that file and answers its problems (line and message). Setting it
 	// makes the printed manifest list the "validate" feature.
 	Validate func(ctx Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error)
+	// Event serves `__event <event>` for each event the manifest lists in Events:
+	// data is the sender's JSON object as the core passed it on. The warnings it
+	// returns are shown to the user on stderr; an error is answered as ok:false
+	// with its text as the message. Events are hints delivered at most once, so a
+	// handler must leave its add-on's stored state correct whether or not one
+	// arrives, and must not run long: the core stops it at core.addon_timeout.
+	Event func(ctx Context, event string, data json.RawMessage) (warnings []string, err error)
 }
 
 // Main dispatches the verbs an add-on must answer and returns the process exit
@@ -318,6 +325,11 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 			return notSupported(m, protocol.VerbImport)
 		}
 		return runImport(m, h.Import)
+	case protocol.VerbEvent:
+		if h.Event == nil {
+			return notSupported(m, protocol.VerbEvent)
+		}
+		return runEvent(args[1:], m, h.Event, stdin)
 	case protocol.VerbDoctor:
 		if h.Doctor == nil {
 			return notSupported(m, protocol.VerbDoctor)

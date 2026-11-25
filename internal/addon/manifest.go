@@ -136,6 +136,16 @@ func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 		}
 		provides[c] = i
 	}
+	events := map[string]int{}
+	for i, e := range m.Events {
+		if !ValidCapability(e) {
+			return protocol.Manifest{}, fmt.Errorf("events[%d] %q is invalid (must match %s)", i, e, capabilityRE)
+		}
+		if j, dup := events[e]; dup {
+			return protocol.Manifest{}, fmt.Errorf("events[%d] %q is a duplicate of events[%d]", i, e, j)
+		}
+		events[e] = i
+	}
 	if err := checkFiles(m.Files); err != nil {
 		return protocol.Manifest{}, err
 	}
@@ -256,8 +266,9 @@ type cacheKey struct {
 // Manifest.Lifecycle (no cache key in the entry), 2 adds it, 3 adds features and
 // files, 4 adds settings, so an entry cached before Phase 03.2 (or before the
 // settings declaration) is a miss and an add-on that now declares them is read
-// again.
-const manifestCacheGen = 4
+// again. 5 adds events, so an entry cached before Phase 4 is a miss and a
+// listener that now declares events is read again.
+const manifestCacheGen = 5
 
 // cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
 // manifest as compact JSON; a hit parses it again, so an entry written under

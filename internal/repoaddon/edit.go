@@ -11,6 +11,7 @@ import (
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -192,6 +193,14 @@ func (a *App) applyEdit(target Profile, mutate func(*Profile) error, remoteChang
 		a.errRepo("warning: the remote of %s contains a password; prefer an ssh remote or a git credential helper\n", matcher.Sanitize(updated.Name()))
 	}
 	fmt.Fprintf(a.Stderr, "updated %s\n", matcher.Sanitize(updated.Name()))
+	// Other add-ons that keep links by this repo's name (D-17) are told through
+	// the core. It is a hint: the edit is already stored, so a failure is only a
+	// warning and never changes the exit status.
+	if oldName, newName := target.Name(), updated.Name(); oldName != newName {
+		if err := a.Ctx.Notify(protocol.EventRepoRenamed, protocol.RepoRenamed{Old: oldName, New: newName}); err != nil {
+			a.errRepo("%s: warning: other add-ons were not told about the rename: %v\n", newName, err)
+		}
+	}
 	return 0
 }
 

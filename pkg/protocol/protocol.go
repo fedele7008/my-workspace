@@ -35,6 +35,11 @@ const (
 	// a capability query. A query issued while it is set is refused, so a chained
 	// query (A asks B, B asks C) cannot loop.
 	EnvQueryDepth = "MW_QUERY_DEPTH"
+	// EnvEventDepth is set to "1" by the core on every event handler call it makes
+	// for `notify`. A notify issued while it is set is refused, so a handler that
+	// notifies again cannot start a loop. It is core owned: an add-on cannot
+	// export or unset it.
+	EnvEventDepth = "MW_EVENT_DEPTH"
 	// EnvCommandNames holds the names of the invoked add-on's own commands as the
 	// user's init defines them: a compact JSON object, command id to shell
 	// function name ({"jump":"go2","repo":"rp"}). The core sets it on run,
@@ -116,6 +121,14 @@ type Manifest struct {
 	// Provides lists the capabilities this add-on answers to a query, each
 	// spelled <name>.<capability> with the add-on's own name as the prefix.
 	Provides []string `json:"provides,omitempty"`
+	// Events lists the events this add-on wants to hear about, each spelled
+	// <sender>.<word> with the sending add-on's name as the prefix (for example
+	// "repo.renamed"). The core calls the add-on's __event verb for each of them
+	// (see EventRequest). The names use the capability charset, and an entry that
+	// does not or is listed twice makes the manifest invalid. It is optional: an
+	// absent list means the add-on hears nothing, and an older core ignores the
+	// field.
+	Events []string `json:"events,omitempty"`
 	// Lifecycle lists the lifecycle verbs this add-on answers: any of
 	// LifecycleExport, LifecycleImport and LifecycleDoctor. It is optional: an
 	// absent list means none, so an add-on that predates it is never sent

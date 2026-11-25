@@ -1,0 +1,100 @@
+# D-17: renaming a repo alias makes the core tell every enabled add-on whose
+# manifest lists `repo.renamed` (the repo add-on is the sender and is never
+# called back). `listener` records the request it gets on stdin and answers one
+# warning; `broken` answers text that is not JSON. The rename itself succeeds
+# whatever a listener does (events are hints: the stored alias is the truth), a
+# listener's warning or failure is one sanitised stderr line naming it, and an
+# add-on that is not enabled is never called.
+#
+# Prohibition covered here: a listener that answers badly MUST NOT change the
+# exit status of `repo edit`. The slow-listener case (core.addon_timeout) and the
+# `repo mv` side are Plan 04-25.
+env PATH=$WORK/lbin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+mkdir home
+chmod 755 lbin/my-workspace-listener
+chmod 755 lbin/my-workspace-broken
+chmod 755 lbin/my-workspace-off
+
+# (a) The rename reaches the listener with the exact event envelope, and its
+# warning is shown; the broken listener costs one line and nothing else.
+exec my-workspace run repo repo -- edit p72 --alias p72b
+stderr 'updated p72b'
+stderr 'listener: repo\.renamed: heard it'
+stderr 'broken: repo\.renamed handler failed: answer is not JSON'
+grep '"schema":1' home/heard
+grep '"event":"repo.renamed"' home/heard
+grep '"old":"p72"' home/heard
+grep '"new":"p72b"' home/heard
+# The disabled add-on was never executed.
+! exists off-ran
+grep 'alias: p72b' xdg/config/my-workspace/repo.yaml
+
+# (b) An edit that does not change the name tells nobody.
+rm home/heard
+exec my-workspace run repo repo -- edit p72b --ref main
+! exists home/heard
+
+# (c) A notify issued from inside a handler is refused and calls nobody.
+env MW_EVENT_DEPTH=1
+stdin $WORK/data.json
+! exec my-workspace notify repo.renamed
+stderr 'nested event notifications are not allowed'
+! exists home/heard
+env MW_EVENT_DEPTH=
+
+-- data.json --
+{"old":"a","new":"b"}
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  listener:
+    enabled: true
+  broken:
+    enabled: true
+  off:
+    enabled: false
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+-- lbin/my-workspace-listener --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"listener","version":"0.1.0","commands":[{"id":"go","default_name":"listengo"}],"events":["repo.renamed"]}'
+    ;;
+  __event)
+    cat >> "$HOME/heard"
+    printf '%s\n' '{"ok":true,"warnings":["heard it"]}'
+    ;;
+esac
+-- lbin/my-workspace-broken --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"broken","version":"0.1.0","commands":[{"id":"go","default_name":"brokengo"}],"events":["repo.renamed"]}'
+    ;;
+  __event)
+    printf '%s\n' 'not json'
+    ;;
+esac
+-- lbin/my-workspace-off --
+#!/bin/sh
+: > "$HOME/../off-ran"
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"off","version":"0.1.0","commands":[{"id":"go","default_name":"offgo"}],"events":["repo.renamed"]}'
+    ;;
+  __event)
+    printf '%s\n' '{"ok":true}'
+    ;;
+esac

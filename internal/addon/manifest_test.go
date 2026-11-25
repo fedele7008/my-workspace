@@ -2,6 +2,7 @@ package addon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -423,6 +424,7 @@ func TestParseManifestLifecycle(t *testing.T) {
 // lifecycle field has no cache key, so it is a miss and the handshake runs
 // again, now picking up what the add-on declares (T-03-04).
 func TestManifestCacheGeneration(t *testing.T) {
+	curGen := fmt.Sprintf(`"cache":%d`, manifestCacheGen)
 	dirs := paths.Dirs{Cache: t.TempDir()}
 	log := filepath.Join(t.TempDir(), "log")
 	const withLifecycle = `{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}],"lifecycle":["export"]}`
@@ -433,12 +435,12 @@ func TestManifestCacheGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(cache)
-	if err != nil || !strings.Contains(string(b), `"cache":4`) {
-		t.Fatalf("cache entry = %q (%v), want the key to carry cache:4", b, err)
+	if err != nil || !strings.Contains(string(b), curGen) {
+		t.Fatalf("cache entry = %q (%v), want the key to carry %s", b, err, curGen)
 	}
 
 	// Age the entry: no cache key, and a manifest as an older core stored it.
-	stale := strings.Replace(string(b), `,"cache":4`, "", 1)
+	stale := strings.Replace(string(b), ","+curGen, "", 1)
 	stale = strings.Replace(stale, `,"lifecycle":["export"]`, "", 1)
 	if stale == string(b) || strings.Contains(stale, "lifecycle") || strings.Contains(stale, `"cache"`) {
 		t.Fatalf("could not age the entry: %s", stale)
@@ -483,7 +485,7 @@ func TestManifestCacheGen2Miss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := strings.Replace(string(b), `"cache":4`, `"cache":2`, 1)
+	old := strings.Replace(string(b), fmt.Sprintf(`"cache":%d`, manifestCacheGen), `"cache":2`, 1)
 	old = strings.Replace(old, `,"features":["help"],"files":[{"id":"main","path":"x.yaml"}]`, "", 1)
 	if old == string(b) || strings.Contains(old, "features") {
 		t.Fatalf("could not age the entry to generation 2: %s", old)
@@ -547,8 +549,8 @@ func TestParseManifestFeaturesAndFiles(t *testing.T) {
 // settings declaration) is a miss, so an add-on that now declares settings is
 // asked again and the core sees them.
 func TestManifestCacheGen3Miss(t *testing.T) {
-	if manifestCacheGen != 4 {
-		t.Fatalf("manifestCacheGen = %d, want 4 (settings added)", manifestCacheGen)
+	if manifestCacheGen < 4 {
+		t.Fatalf("manifestCacheGen = %d, want at least 4 (settings added)", manifestCacheGen)
 	}
 	dirs := paths.Dirs{Cache: t.TempDir()}
 	log := filepath.Join(t.TempDir(), "log")
@@ -563,7 +565,7 @@ func TestManifestCacheGen3Miss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := strings.Replace(string(b), `"cache":4`, `"cache":3`, 1)
+	old := strings.Replace(string(b), fmt.Sprintf(`"cache":%d`, manifestCacheGen), `"cache":3`, 1)
 	old = strings.Replace(old, `,"settings":[{"key":"work_root","type":"string"}]`, "", 1)
 	if old == string(b) || strings.Contains(old, "settings") {
 		t.Fatalf("could not age the entry to generation 3: %s", old)

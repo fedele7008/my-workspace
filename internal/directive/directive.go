@@ -105,6 +105,9 @@ var coreNames = map[string]bool{
 	// The query depth guard: an add-on named query owns MW_QUERY_ and must still
 	// not clear it (T-02-17).
 	protocol.EnvQueryDepth: true,
+	// The event depth guard: an add-on named event owns MW_EVENT_ and must still
+	// not clear it, or a handler could make notify call it again.
+	protocol.EnvEventDepth: true,
 	// The lifecycle contract's descriptors, the bundle password and the doctor
 	// online flag: an add-on named request, result, bundle or doctor owns the
 	// matching MW_ prefix and must still not export or unset them.
