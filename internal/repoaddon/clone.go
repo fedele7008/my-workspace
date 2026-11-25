@@ -15,6 +15,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/spf13/pflag"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -483,12 +484,12 @@ func (a *App) duplicateAlias(ps []Profile, dup Profile, url, ref string) (string
 	}
 	spec := fieldSpec{fieldAlias, "Alias", &value, validate}
 	title := "Second copy of " + shown + ": choose an alias"
-	input := newHintedInput(huh.NewInput().Title(spec.Title).Value(spec.Value).Validate(spec.Validate), 1)
+	input := formrun.NewHintedInput(huh.NewInput().Title(spec.Title).Value(spec.Value).Validate(spec.Validate), 1)
 	if accessible {
 		fmt.Fprintln(tty, title)
 	}
 	form := huh.NewForm(huh.NewGroup(input).Title(title))
-	err = runFormWith(tty, form, profileFormFilter(form, []huh.Field{input}, []fieldSpec{spec}))
+	err = runFormWith(tty, form, specFilter(form, []huh.Field{input}, []fieldSpec{spec}))
 	if errors.Is(err, ErrFormCancelled) {
 		a.errSub("clone", "cancelled; nothing was cloned\n")
 		return "", exitCancelled

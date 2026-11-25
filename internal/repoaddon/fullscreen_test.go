@@ -15,6 +15,8 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
+
+	"my-workspace/internal/formrun"
 )
 
 // keysFunc plays keys against a running full-screen form: drawn waits for text
@@ -343,7 +345,7 @@ func TestProfileFormFilterEnter(t *testing.T) {
 	t.Run("valid form submits", func(t *testing.T) {
 		p := fullProfile()
 		f, inputs, specs := build(&p)
-		filter := profileFormFilter(f, inputs, specs)
+		filter := specFilter(f, inputs, specs)
 		focus(f, inputs, 2)
 		msg := filter(nil, enter)
 		if _, ok := msg.(tea.KeyPressMsg); ok || msg == nil {
@@ -357,7 +359,7 @@ func TestProfileFormFilterEnter(t *testing.T) {
 		p := fullProfile()
 		p.Ref = ""
 		f, inputs, specs := build(&p)
-		filter := profileFormFilter(f, inputs, specs)
+		filter := specFilter(f, inputs, specs)
 		focus(f, inputs, 1)
 		msg := filter(nil, enter)
 		if _, ok := msg.(tea.BatchMsg); !ok {
@@ -371,7 +373,7 @@ func TestProfileFormFilterEnter(t *testing.T) {
 		p := fullProfile()
 		p.Project = ""
 		f, inputs, specs := build(&p)
-		filter := profileFormFilter(f, inputs, specs)
+		filter := specFilter(f, inputs, specs)
 		focus(f, inputs, 3)
 		filter(nil, enter)
 		if f.GetFocusedField() != inputs[1] || f.State != huh.StateNormal {
@@ -382,7 +384,7 @@ func TestProfileFormFilterEnter(t *testing.T) {
 		p := fullProfile()
 		p.Project = ""
 		f, inputs, specs := build(&p)
-		filter := profileFormFilter(f, inputs, specs)
+		filter := specFilter(f, inputs, specs)
 		focus(f, inputs, 1)
 		if msg := filter(nil, enter); msg != enter {
 			t.Errorf("filter returned %v, want the Enter unchanged", msg)
@@ -392,7 +394,7 @@ func TestProfileFormFilterEnter(t *testing.T) {
 		p := fullProfile()
 		p.Project = ""
 		f, inputs, specs := build(&p)
-		filter := profileFormFilter(f, inputs, specs)
+		filter := specFilter(f, inputs, specs)
 		focus(f, inputs, 1)
 		msg, ok := filter(nil, tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl}).(tea.KeyPressMsg)
 		if !ok || msg.String() != "tab" || f.GetFocusedField() != inputs[1] {
@@ -402,7 +404,7 @@ func TestProfileFormFilterEnter(t *testing.T) {
 	t.Run("movement at the ends does nothing", func(t *testing.T) {
 		p := fullProfile()
 		f, inputs, specs := build(&p)
-		filter := profileFormFilter(f, inputs, specs)
+		filter := specFilter(f, inputs, specs)
 		focus(f, inputs, 0)
 		if msg := filter(nil, tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}); msg != nil {
 			t.Errorf("ctrl-k on the first field: %v, want it dropped", msg)
@@ -424,11 +426,11 @@ func indexOf(fields []huh.Field, f huh.Field) int {
 }
 
 // TestProfileFormHint: the hint line under the profile forms is built from the key
-// lists profileFormFilter acts on, says what those keys do, and never mentions
+// lists specFilter acts on, says what those keys do, and never mentions
 // huh's own next/back keys.
 func TestProfileFormHint(t *testing.T) {
 	render := func(fields int) string {
-		return ansi.Strip(help.New().ShortHelpView(profileHintKeys(fields)))
+		return ansi.Strip(help.New().ShortHelpView(formrun.FieldKeys(fields)))
 	}
 	if got, want := render(6), "↑/↓ ctrl+n/p ctrl+j/k move • enter save • esc cancel"; got != want {
 		t.Errorf("hint of a form = %q, want %q", got, want)
@@ -437,7 +439,7 @@ func TestProfileFormHint(t *testing.T) {
 		t.Errorf("hint of a single input = %q, want %q", got, want)
 	}
 	for _, n := range []int{1, 2, 6} {
-		for _, b := range profileHintKeys(n) {
+		for _, b := range formrun.FieldKeys(n) {
 			h := b.Help()
 			for _, bad := range []string{"shift+tab", "next", "back"} {
 				if strings.Contains(h.Key, bad) || strings.Contains(h.Desc, bad) {
@@ -452,7 +454,7 @@ func TestProfileFormHint(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	keys := profileHintKeys(2)
+	keys := formrun.FieldKeys(2)
 	if len(keys) != 3 {
 		t.Fatalf("%d bindings, want move, save, cancel", len(keys))
 	}
@@ -466,13 +468,13 @@ func TestProfileFormHint(t *testing.T) {
 		}
 	}
 	// ... and they are exactly the lists the filter switches on.
-	if got, want := sorted(keys[0].Keys()), sorted(prevKeys, nextKeys); !slices.Equal(got, want) {
+	if got, want := sorted(keys[0].Keys()), sorted(formrun.PrevKeys, formrun.NextKeys); !slices.Equal(got, want) {
 		t.Errorf("move keys = %v, filter prev+next = %v", got, want)
 	}
-	if got, want := keys[1].Keys(), submitKeys; !slices.Equal(got, want) {
+	if got, want := keys[1].Keys(), formrun.SubmitKeys; !slices.Equal(got, want) {
 		t.Errorf("save keys = %v, filter submit = %v", got, want)
 	}
-	if got, want := sorted(keys[2].Keys()), sorted(cancelKeys); !slices.Equal(got, want) {
+	if got, want := sorted(keys[2].Keys()), sorted(formrun.CancelKeys); !slices.Equal(got, want) {
 		t.Errorf("cancel keys = %v, want %v", got, want)
 	}
 }

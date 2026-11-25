@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 
-	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 
@@ -151,14 +150,14 @@ func profileForm(tty *os.File, title string, p *Profile, fields []string, extra 
 		specs = append(specs, e)
 	}
 	for _, s := range specs {
-		inputs = append(inputs, newHintedInput(huh.NewInput().Title(s.Title).Value(s.Value).Validate(s.Validate), len(specs)))
+		inputs = append(inputs, formrun.NewHintedInput(huh.NewInput().Title(s.Title).Value(s.Value).Validate(s.Validate), len(specs)))
 	}
 	if accessible {
 		// Accessible mode draws no group title; say what the form is for.
 		fmt.Fprintln(tty, title)
 	}
 	form := huh.NewForm(huh.NewGroup(inputs...).Title(title))
-	err := runFormWith(tty, form, profileFormFilter(form, inputs, specs))
+	err := runFormWith(tty, form, specFilter(form, inputs, specs))
 	if masked && p.Remote == shown {
 		p.Remote = secret
 	}
@@ -199,174 +198,15 @@ func formFilter(onResize func(width int)) func(tea.Model, tea.Msg) tea.Msg {
 	return formrun.FormFilter(onResize)
 }
 
-// The keys of the profile forms. profileFormFilter acts on prevKeys, nextKeys and
-// submitKeys; cancelKeys are formrun's Quit binding. profileHintKeys draws the hint
-// line from these same lists.
-var (
-	prevKeys   = []string{"up", "ctrl+k", "ctrl+p"}
-	nextKeys   = []string{"down", "ctrl+j", "ctrl+n"}
-	submitKeys = []string{"enter"}
-	cancelKeys = []string{"esc", "ctrl+c"}
-)
-
-// profileHintKeys is the hint line under a profile form: move (only when there is
-// more than one field), save and cancel. huh's own footer would say "enter next"
-// and "shift+tab back", which are not what these forms do.
-func profileHintKeys(fields int) []key.Binding {
-	var out []key.Binding
-	if fields > 1 {
-		out = append(out, key.NewBinding(key.WithKeys(slices.Concat(prevKeys, nextKeys)...), key.WithHelp("↑/↓ ctrl+n/p ctrl+j/k", "move")))
+// specFilter is the full-screen filter of the profile forms (add, edit, the clone
+// questions; D-13): formrun.FieldsFilter over the inputs of f, with each field's
+// rule read from its spec. None of these forms has a list field.
+func specFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(tea.Model, tea.Msg) tea.Msg {
+	checks := make([]func() error, len(specs))
+	for i, s := range specs {
+		checks[i] = func() error { return s.Validate(*s.Value) }
 	}
-	return append(out,
-		key.NewBinding(key.WithKeys(submitKeys...), key.WithHelp("enter", "save")),
-		key.NewBinding(key.WithKeys(cancelKeys...), key.WithHelp("esc", "cancel")),
-	)
-}
-
-// hintedInput is a huh input whose footer is profileHintKeys. huh enables its own
-// Prev/Next/Submit bindings by the field's position and never shows Quit, so its
-// keymap alone cannot give a stable, true hint; the wrapper overrides KeyBinds and
-// delegates everything else to the input.
-type hintedInput struct {
-	*huh.Input
-	fields int
-}
-
-func newHintedInput(in *huh.Input, fields int) *hintedInput {
-	return &hintedInput{Input: in, fields: fields}
-}
-
-// KeyBinds is the hint line of the form.
-func (h *hintedInput) KeyBinds() []key.Binding { return profileHintKeys(h.fields) }
-
-// Update delegates to the input and returns the wrapper itself, so huh keeps the
-// wrapper (and its hint) in the group.
-func (h *hintedInput) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
-	m, cmd := h.Input.Update(msg)
-	if in, ok := m.(*huh.Input); ok {
-		h.Input = in
-	}
-	return h, cmd
-}
-
-// profileFormFilter is the Bubble Tea message filter of the full-screen profile
-// forms (add, edit, the clone questions; D-13). It keeps formFilter's rules and
-// adds the form keys the user asked for:
-//
-//   - Down, Ctrl-J and Ctrl-N go to the next field, Up, Ctrl-K and Ctrl-P to the
-//     previous one. The text input never sees them, so Ctrl-K cannot kill the
-//     rest of a prefilled value (movement wins over kill-line). Leaving a field
-//     downward is checked like huh's Tab: an invalid field keeps the focus and
-//     shows its error. Down on the last field and Up on the first do nothing:
-//     huh would submit on a Tab at the end.
-//   - Enter submits from any field, but only when every field passes its rule;
-//     otherwise focus goes to the first invalid field and its error is shown, and
-//     nothing is submitted.
-//
-// Esc and Ctrl-C are huh's Quit binding (see runFormBody). The key lists the
-// filter switches on are the package variables below, and the hint line under the
-// form (hintedInput, profileHintKeys) is built from the same lists, so what the
-// hint says is what the filter does. fields and specs are the inputs of f and the
-// rules they were built from, in the same order. The filter runs on the program's
-// event loop before Update, so it may move focus itself without racing the form.
-func profileFormFilter(f *huh.Form, fields []huh.Field, specs []fieldSpec) func(tea.Model, tea.Msg) tea.Msg {
-	base := formrun.FormFilter(nil)
-	focused := func() int {
-		cur := f.GetFocusedField()
-		for i, fl := range fields {
-			if fl == cur {
-				return i
-			}
-		}
-		return -1
-	}
-	return func(m tea.Model, msg tea.Msg) tea.Msg {
-		msg = base(m, msg)
-		k, ok := msg.(tea.KeyPressMsg)
-		if !ok {
-			return msg
-		}
-		switch name := k.String(); {
-		case slices.Contains(prevKeys, name):
-			cur := focused()
-			if cur == 0 {
-				return nil
-			}
-			if cur < 0 {
-				return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
-			}
-			return moveFocus(f.PrevField)
-		case slices.Contains(nextKeys, name):
-			cur := focused()
-			if cur == len(fields)-1 {
-				return nil
-			}
-			if cur < 0 || specs[cur].Validate(*specs[cur].Value) != nil {
-				// huh's own Tab: it checks the field it leaves and shows the error.
-				return tea.KeyPressMsg{Code: tea.KeyTab}
-			}
-			return moveFocus(f.NextField)
-		case slices.Contains(submitKeys, name):
-			first := -1
-			for i, s := range specs {
-				if s.Validate(*s.Value) != nil {
-					first = i
-					break
-				}
-			}
-			if first < 0 {
-				return submitForm(f)
-			}
-			cur := focused()
-			if cur < 0 || cur == first {
-				return msg // huh validates the field and shows its error
-			}
-			// Move to the first invalid field, then press Enter there so huh
-			// validates it and draws the error. The moves are made here, at once,
-			// not as queued keys: a queued key would be read by the field that is
-			// still focused.
-			var cmds []tea.Cmd
-			for n := 0; cur != first && n < len(fields); n++ {
-				if cur < first {
-					cmds = append(cmds, f.NextField())
-				} else {
-					cmds = append(cmds, f.PrevField())
-				}
-				cur = focused()
-			}
-			cmds = append(cmds, func() tea.Msg { return tea.KeyPressMsg{Code: tea.KeyEnter} })
-			return tea.BatchMsg(cmds)
-		}
-		return msg
-	}
-}
-
-// moveFocus moves the focus of a form with step, which is f.NextField or f.PrevField,
-// at once, and returns the message that gets the commands step produced run and
-// the form drawn. The move is made here, on the event loop, and not by queueing
-// a Tab: a queued Tab moves focus only when huh's follow-up message arrives, so
-// a key typed right after it would still land in the field that was left.
-func moveFocus(step func() tea.Cmd) tea.Msg {
-	redraw := func() tea.Msg { return formRedrawn{} }
-	return tea.BatchMsg{step(), redraw}
-}
-
-// formRedrawn is a message that changes nothing: it makes the event loop draw
-// the form once more before the message that follows it in a sequence.
-type formRedrawn struct{}
-
-// submitForm submits f the way huh does when Enter is pressed on its last field,
-// so the form's last frame is erased from the terminal, and returns the message
-// that ends the program. If huh refuses (a field still carries an error) the
-// program is ended without the erase: the values were already checked.
-func submitForm(f *huh.Form) tea.Msg {
-	cmd := f.NextGroup()
-	if f.State != huh.StateCompleted || cmd == nil {
-		return tea.QuitMsg{}
-	}
-	// A sequence is delivered in order and each message is processed, with its
-	// redraw, before the next is read: the blank view is drawn, then Quit.
-	return tea.Sequence(func() tea.Msg { return formRedrawn{} }, cmd)()
+	return formrun.FieldsFilter(f, fields, checks, make([]bool, len(specs)))
 }
 
 // runForm runs f on tty with the multi-select keys of huh (scan and import); see
