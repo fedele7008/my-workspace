@@ -73,10 +73,20 @@ func (a *App) safeWrap(args []string) (code int) {
 	if a.Getenv(envWrapActive) != "" {
 		return a.passthrough(args)
 	}
+	fault("before")
 	if len(args) > 0 {
 		if sc, ok := findSubcommand(args[0]); ok {
 			return sc.run(a, args[1:])
 		}
 	}
-	return a.passthrough(args)
+	code = a.passthrough(args)
+	fault("after")
+	return code
+}
+
+// fault calls the test hook at phase, when one is set.
+func fault(phase string) {
+	if wrapFault != nil {
+		wrapFault(phase)
+	}
 }
