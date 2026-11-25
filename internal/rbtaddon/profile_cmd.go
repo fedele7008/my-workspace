@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,8 +13,10 @@ import (
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/backup"
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -152,6 +155,14 @@ func runProfileAdd(a *App, args []string) int {
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
+	}
+	if spec.Flags.NFlag() == 0 {
+		// D-19: no field flag on a terminal opens the form; without one the profile
+		// is created empty, as before.
+		if tty, err := openTTY(); err == nil {
+			defer tty.Close()
+			return a.addByForm(tty, rest[0])
+		}
 	}
 	p := o.profile(rest[0])
 	if err := a.profileStore().Add(p); err != nil {
@@ -345,7 +356,7 @@ func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
 
 // runProfileEdit is `profile edit <name> [flags]`: only the flags given change
 // (pflag's Changed, so an untouched field is never rewritten), through the same
-// validation as add. Without a flag on a terminal the form opens (a later plan);
+// validation as add. Without a flag on a terminal the form opens (form.go);
 // without a terminal it is a usage error.
 func runProfileEdit(a *App, args []string) int {
 	var o addOptions
@@ -357,6 +368,11 @@ func runProfileEdit(a *App, args []string) int {
 	}
 	fs := spec.Flags
 	if fs.NFlag() == 0 {
+		// D-19: no field flag on a terminal opens the form, prefilled.
+		if tty, err := openTTY(); err == nil {
+			defer tty.Close()
+			return a.editByForm(tty, rest[0])
+		}
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one field flag; on a terminal it opens the form"))
 	}
 	if fs.Changed("extra") && noExtra {
@@ -512,4 +528,192 @@ func (a *App) removeLinked(store *ProfileStore, name string, links []Link, force
 	}
 	a.warnStaleTerminal(name)
 	return 0
+}
+
+// formRepos asks the core for the repos the form's linked-repos field offers. When
+// there are none to offer it says why in one line (`links not offered: ...`) and
+// returns nil, and the form has no such field: the profile is still saved.
+func (a *App) formRepos() []protocol.RepoListEntry {
+	repos, truncated, err := a.listRepos()
+	switch {
+	case errors.Is(err, addonsdk.ErrQueryUnavailable):
+		fmt.Fprintf(a.Stderr, "links not offered: %s\n", noteRepoOff)
+		return nil
+	case err != nil:
+		fmt.Fprintf(a.Stderr, "links not offered: repo.list failed: %s\n", matcher.Sanitize(err.Error()))
+		return nil
+	case len(repos) == 0:
+		fmt.Fprintln(a.Stderr, "links not offered: no repos are registered")
+		return nil
+	}
+	if truncated {
+		fmt.Fprintf(a.Stderr, "only the first %d repos are offered for linking: the list was cut short\n", len(repos))
+	}
+	return repos
+}
+
+// runForm runs the profile form and maps how it ended to the verb's exit: ok is
+// true when the profile and picked are to be saved, otherwise code is the exit
+// status (130 for a cancellation, with nothing written).
+func (a *App) runForm(tty *os.File, verb, title string, p *Profile, repos []protocol.RepoListEntry, linked map[string]bool) (picked map[string]bool, code int, ok bool) {
+	interruptName = a.name(a.cmdID())
+	picked, err := runProfileForm(tty, title, p, repos, linked)
+	switch {
+	case errors.Is(err, formrun.ErrFormCancelled):
+		fmt.Fprintf(a.Stderr, "%s profile %s: cancelled; nothing written\n", a.name(a.cmdID()), verb)
+		return nil, exitCancelled, false
+	case err != nil:
+		fmt.Fprintf(a.Stderr, "%s profile %s: %s\n", a.name(a.cmdID()), verb, matcher.Sanitize(err.Error()))
+		return nil, 1, false
+	}
+	return picked, 0, true
+}
+
+// addByForm is `profile add <name>` with no field flag on a terminal: the form with
+// empty fields, then the profile and the links ticked in it. A name that is not
+// valid or already exists is refused before the form opens.
+func (a *App) addByForm(tty *os.File, name string) int {
+	p := Profile{Name: name}
+	if err := p.validate(); err != nil {
+		return a.profileFailure("add", err)
+	}
+	store := a.profileStore()
+	file, warns, err := store.Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s profile add: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
+	}
+	if err != nil {
+		return a.profileFailure("add", err)
+	}
+	if _, exists := file.find(name); exists {
+		return a.profileFailure("add", refuse("rbt profile %s already exists", name))
+	}
+	repos := a.formRepos()
+	picked, code, ok := a.runForm(tty, "add", "add rbt profile "+matcher.Sanitize(name), &p, repos, nil)
+	if !ok {
+		return code
+	}
+	if err := store.Add(p); err != nil {
+		return a.profileFailure("add", err)
+	}
+	fmt.Fprintf(a.Stderr, "saved rbt profile %s\n", p.Name)
+	if !p.hasOptions() {
+		fmt.Fprintf(a.Stderr, "rbt profile %s injects nothing yet\n", p.Name)
+	}
+	a.warnSecretExtras(p.Extra)
+	_, rc := a.applyLinks(store, name, repos, picked, nil)
+	return rc
+}
+
+// exactLinksOf is the repos, among those the form lists, that have an exact link to
+// the profile called name. Pattern links are never shown in the form and never changed by it,
+// and a link to a repo the list does not show cannot be unticked, so it stays.
+func exactLinksOf(links []Link, name string, repos []protocol.RepoListEntry) map[string]bool {
+	shown := map[string]bool{}
+	for _, o := range repoOptions(repos) {
+		shown[o.key] = true
+	}
+	out := map[string]bool{}
+	for _, l := range links {
+		if l.Profile == name && !isGlob(l.Repo) && shown[l.Repo] {
+			out[l.Repo] = true
+		}
+	}
+	return out
+}
+
+// editByForm is `profile edit <name>` with no field flag on a terminal: the form
+// prefilled with the stored values and with the repos exactly linked to the profile
+// ticked. Only what changed is written: the profile through Update (untouched
+// fields keep their bytes), and for the repos an AddLink for each newly ticked one
+// (moving it, and saying so, when it was linked to another profile) and a
+// RemoveLink for each unticked one.
+func (a *App) editByForm(tty *os.File, name string) int {
+	store := a.profileStore()
+	file, warns, err := store.Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s profile edit: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
+	}
+	if err != nil {
+		return a.profileFailure("edit", err)
+	}
+	orig, ok := file.find(name)
+	if !ok {
+		return a.profileFailure("edit", a.missingHint(&missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(name))}))
+	}
+	repos := a.formRepos()
+	var current map[string]bool
+	if len(repos) > 0 {
+		current = exactLinksOf(file.Links, name, repos)
+	}
+	edited := orig
+	edited.Extra = slices.Clone(orig.Extra)
+	picked, code, ok := a.runForm(tty, "edit", "edit rbt profile "+matcher.Sanitize(name), &edited, repos, current)
+	if !ok {
+		return code
+	}
+	changed := !sameProfile(orig, edited)
+	if changed {
+		_, err := store.Update(name, func(p *Profile) error {
+			for _, f := range profileFields {
+				if f.boolean {
+					*p.boolField(f.key) = *edited.boolField(f.key)
+				} else {
+					*p.strField(f.key) = *edited.strField(f.key)
+				}
+			}
+			p.Extra = edited.Extra
+			return nil
+		})
+		if err != nil {
+			return a.profileFailure("edit", a.missingHint(err))
+		}
+		a.warnSecretExtras(edited.Extra)
+	}
+	n, rc := a.applyLinks(store, name, repos, picked, current)
+	if rc != 0 {
+		return rc
+	}
+	if changed || n > 0 {
+		fmt.Fprintf(a.Stderr, "saved rbt profile %s\n", name)
+	} else {
+		fmt.Fprintf(a.Stderr, "rbt profile %s is already as given\n", name)
+	}
+	return 0
+}
+
+// applyLinks makes the exact links of repos match what was ticked: a repo ticked
+// and not linked to this profile gets AddLink (a move from another profile is
+// said), a repo linked to it and left unticked gets RemoveLink. It returns how many
+// links changed and the exit code (1 on the first store failure; what was done
+// before it stays done, and was said).
+func (a *App) applyLinks(store *ProfileStore, name string, repos []protocol.RepoListEntry, picked, current map[string]bool) (changes, code int) {
+	review := a.name(a.cmdID())
+	for _, o := range repoOptions(repos) {
+		switch {
+		case picked[o.key] && !current[o.key]:
+			prev, err := store.AddLink(o.key, name)
+			if err != nil {
+				fmt.Fprintf(a.Stderr, "%s profile: cannot link %s: %s\n", review, matcher.Sanitize(o.key), matcher.Sanitize(err.Error()))
+				return changes, 1
+			}
+			switch {
+			case prev == name:
+				continue // linked already (another terminal got there first)
+			case prev != "":
+				fmt.Fprintf(a.Stderr, "%s was linked to %s; now %s\n", matcher.Sanitize(o.key), matcher.Sanitize(prev), name)
+			default:
+				fmt.Fprintf(a.Stderr, "linked %s -> %s\n", matcher.Sanitize(o.key), name)
+			}
+			changes++
+		case !picked[o.key] && current[o.key]:
+			if err := store.RemoveLink(o.key); err != nil && !errors.Is(err, errNoSuchLink) {
+				fmt.Fprintf(a.Stderr, "%s profile: cannot unlink %s: %s\n", review, matcher.Sanitize(o.key), matcher.Sanitize(err.Error()))
+				return changes, 1
+			}
+			fmt.Fprintf(a.Stderr, "unlinked %s\n", matcher.Sanitize(o.key))
+			changes++
+		}
+	}
+	return changes, 0
 }
