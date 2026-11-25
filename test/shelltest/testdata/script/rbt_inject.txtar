@@ -45,6 +45,149 @@ env MW_FAKE_LOG=$WORK/nosuch.log
 stderr 'rbt profile nosuch does not exist \(from --profile\)'
 ! argvlog nosuch.log
 
+# RBT-04: the wrapper never reads, writes or points rbt at an rc file. RBTools reads
+# the dot-file in the working directory and in $HOME (and $HOME wins in 0.6); both
+# copies are compared byte for byte at the end of the script.
+cd $WORK/proj
+
+# WRAP-05, D-10: --dry-run prints the exact command as one pasteable line on stdout
+# and the injections on stderr, runs nothing and works with rbt missing from PATH.
+env PATH=/opt/mw/bin
+env MW_FAKE_LOG=$WORK/dry.log
+exec my-workspace run rbt rbt -- --dry-run post HEAD
+stdout '^rbt post --server=https://rb.example.com --repository=core --target-groups=core HEAD\n$'
+stderr '^→ rbt profile work \(default\)$'
+stderr '^injected: --server=https://rb.example.com \(profile work\)$'
+stderr '^injected: --repository=core \(profile work\)$'
+stderr '^injected: --target-groups=core \(profile work\)$'
+exec my-workspace run rbt rbt -- post --dry-run --summary 'a b'
+stdout '^rbt post --server=https://rb.example.com --repository=core --target-groups=core --summary .a b.\n$'
+! argvlog $WORK/dry.log
+# without --dry-run and without rbt the call fails the way a missing rbt does
+! exec my-workspace run rbt rbt -- post HEAD
+stderr 'rbt not found on PATH'
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin
+
+# Pitfall 9: a nested call (MW_RBT_WRAP_ACTIVE set) strips nothing and injects
+# nothing, so even --dry-run reaches rbt as the user typed it
+env MW_FAKE_LOG=$WORK/guard.log
+env MW_RBT_WRAP_ACTIVE=1
+exec my-workspace run rbt rbt -- --dry-run post
+argvlog $WORK/guard.log
+stdout '^rbt \[--dry-run\] \[post\]$'
+! stderr 'injected:'
+env MW_RBT_WRAP_ACTIVE=
+
+# D-07, D-08, D-11: a profile for one call. The flag beats the environment, which
+# beats the default; --no-profile injects nothing and says so.
+exec my-workspace run rbt review -- profile add other --server https://other.example.com
+env MW_FAKE_LOG=$WORK/override.log
+env MW_RBT_PROFILE=other
+exec my-workspace run rbt rbt -- status
+stderr '^→ rbt profile other \(MW_RBT_PROFILE\)$'
+exec my-workspace run rbt rbt -- --profile work status
+stderr '^→ rbt profile work \(--profile\)$'
+exec my-workspace run rbt rbt -- status -P work
+stderr '^→ rbt profile work \(--profile\)$'
+env MW_RBT_PROFILE=nosuch
+! exec my-workspace run rbt rbt -- status
+stderr 'rbt profile nosuch does not exist \(from MW_RBT_PROFILE\)'
+env MW_RBT_PROFILE=
+exec my-workspace run rbt rbt -- --no-profile status --all
+stderr '^no rbt profile \(--no-profile\)$'
+argvlog $WORK/override.log
+stdout '^rbt \[status\] \[--server=https://other.example.com\]\nrbt \[status\] \[--server=https://rb.example.com\] \[--repository=core\]\nrbt \[status\] \[--server=https://rb.example.com\] \[--repository=core\]\nrbt \[status\] \[--all\]\n$'
+
+# a flags-only call and a word rbt does not know are rbt's business: no profile line
+env MW_FAKE_LOG=$WORK/plain.log
+exec my-workspace run rbt rbt -- --version
+! stderr .
+exec my-workspace run rbt rbt -- frobnicate --dry-run
+! stderr .
+argvlog $WORK/plain.log
+stdout '^rbt \[--version\]\nrbt \[frobnicate\] \[--dry-run\]\n$'
+
+# D-14: with no profile at all the call reaches rbt unchanged after one note
+env XDG_CONFIG_HOME=$WORK/xdg2/config
+env MW_FAKE_LOG=$WORK/none.log
+exec my-workspace run rbt review -- profile ls
+stdout '^no rbt profiles$'
+exec my-workspace run rbt rbt -- post HEAD
+stderr '^no rbt profile applies here$'
+argvlog $WORK/none.log
+stdout '^rbt \[post\] \[HEAD\]$'
+# an empty profile is allowed and says it injects nothing
+exec my-workspace run rbt review -- profile add blank
+stderr 'rbt profile blank injects nothing yet'
+env XDG_CONFIG_HOME=$WORK/xdg/config
+cd $WORK
+
+# an extra option no 0.6 verb accepts is refused naming it, and rbt.yaml is unchanged
+cp xdg/config/my-workspace/rbt.yaml before-extra.yaml
+! exec my-workspace run rbt review -- profile add bad --extra --nosuch=1
+stderr 'extra option --nosuch is not an rbt 0.6 option'
+cmp xdg/config/my-workspace/rbt.yaml before-extra.yaml
+# a secret-looking extra warns that it is stored and printed, without echoing it
+exec my-workspace run rbt review -- profile add risky --extra --password=hunter2
+stderr 'stored in rbt.yaml'
+! stderr hunter2
+
+# idempotency: add refuses the second time, use --global twice changes no byte
+cp xdg/config/my-workspace/rbt.yaml before-dup.yaml
+! exec my-workspace run rbt review -- profile add work
+stderr 'rbt profile work already exists'
+cmp xdg/config/my-workspace/rbt.yaml before-dup.yaml
+exec my-workspace run rbt review -- profile use work --global
+cp xdg/config/my-workspace/rbt.yaml use-once.yaml
+exec my-workspace run rbt review -- profile use work --global
+cmp xdg/config/my-workspace/rbt.yaml use-once.yaml
+! exec my-workspace run rbt review -- profile use nosuch --global
+stderr 'rbt profile nosuch does not exist'
+
+# concurrency (CONF-03): eight processes at once all add their profile
+exec my-workspace run rbt review -- profile add c1 --server https://rb1.test &
+exec my-workspace run rbt review -- profile add c2 --server https://rb2.test &
+exec my-workspace run rbt review -- profile add c3 --server https://rb3.test &
+exec my-workspace run rbt review -- profile add c4 --server https://rb4.test &
+exec my-workspace run rbt review -- profile add c5 --server https://rb5.test &
+exec my-workspace run rbt review -- profile add c6 --server https://rb6.test &
+exec my-workspace run rbt review -- profile add c7 --server https://rb7.test &
+exec my-workspace run rbt review -- profile add c8 --server https://rb8.test &
+wait
+exec my-workspace run rbt review -- profile ls
+stdout '^c1 +https://rb1.test$'
+stdout '^c2 +https://rb2.test$'
+stdout '^c3 +https://rb3.test$'
+stdout '^c4 +https://rb4.test$'
+stdout '^c5 +https://rb5.test$'
+stdout '^c6 +https://rb6.test$'
+stdout '^c7 +https://rb7.test$'
+stdout '^c8 +https://rb8.test$'
+stdout '^work +https://rb.example.com +\(default\)$'
+# the list is in file order, the same on every run
+cp stdout ls-first.txt
+exec my-workspace run rbt review -- profile ls
+cmp stdout ls-first.txt
+
+# RBT-04 (T-04-16): rbt's own configuration files were never touched
+cmp proj/.reviewboardrc proj/rc.orig
+cmp home/.reviewboardrc home/rc.orig
+! exists xdg/config/my-workspace/.reviewboardrc
+
+-- proj/.reviewboardrc --
+REVIEWBOARD_URL = "https://from-the-project.example.com"
+-- proj/rc.orig --
+REVIEWBOARD_URL = "https://from-the-project.example.com"
+-- home/.reviewboardrc --
+TARGET_GROUPS = "from-home"
+-- home/rc.orig --
+TARGET_GROUPS = "from-home"
+-- xdg2/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
