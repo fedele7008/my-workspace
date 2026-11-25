@@ -604,7 +604,11 @@ var completeEntryShells = []Shell{Bash, Zsh, Fish}
 // TestCompleteEntry (FB-03, SHELL-09, D-05): the entry function completes the
 // core's own commands through cobra's `__complete`. The example add-on sits in the
 // add-on directory without being enabled and repo is enabled, so the add-on names
-// that `addons enable` offers show what Tab may find without running anything.
+// that `addons enable` offers show what Tab may find without running anything. The
+// directory holds just those two (links to the lane's binaries): fish draws no
+// pager on the harness's TERM=dumb, so the test needs exactly one candidate, and
+// every add-on the lane image gains later (rbt, kube, env) would otherwise be a
+// second one.
 // The file-fallback subtest checks that a command taking a file falls back to the
 // shell's own file completion and that --work-root asks for folders only.
 func TestCompleteEntry(t *testing.T) {
@@ -613,7 +617,16 @@ func TestCompleteEntry(t *testing.T) {
 		t.Run(string(sh), func(t *testing.T) {
 			h := NewHome(t)
 			enableRepo(h)
-			s := startComplete(t, h, sh, StartOpts{})
+			dir := h.Path("addons")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"my-workspace-example", "my-workspace-repo"} {
+				if err := os.Symlink("/opt/mw/addons/"+name, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := startComplete(t, h, sh, StartOpts{ExtraEnv: []string{"MW_ADDON_DIR=" + dir}})
 
 			// A unique prefix completes and Enter runs the command.
 			r := s.RunTab("mw ad", "addons")
