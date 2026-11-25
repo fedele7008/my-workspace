@@ -1,0 +1,160 @@
+# RBT-06, D-24, D-27 through the shipped binaries: bugs hold several review requests,
+# a request can be filed under several bugs or none, `bug rm` keeps its requests,
+# every verb works under both names, the records file keeps what the tool does not
+# touch and refuses what it cannot read, and eight processes can add at once.
+env MW_ADDON_DIR=/opt/mw/addons
+
+exec my-workspace run rbt review -- profile add work --server https://rb.test
+exec my-workspace run rbt review -- profile use work --global
+
+# RBT-06 empty: nothing recorded is said in words
+exec my-workspace run rbt review -- alias ls
+stdout '^no review request aliases\n$'
+exec my-workspace run rbt rbt -- bug ls
+stdout '^no bugs\n$'
+
+# a bug, then requests filed under it; a --bug that is new is created with a note
+exec my-workspace run rbt review -- bug add JIRA-1234 --title 'fix the thing'
+stderr 'added bug JIRA-1234'
+exec my-workspace run rbt rbt -- alias add 4567 p72-fix --bug JIRA-1234 --bug JIRA-2
+stderr 'created bug JIRA-2'
+exec my-workspace run rbt review -- alias add 4568 p72-more --bug JIRA-1234
+exec my-workspace run rbt rbt -- alias add 4569 loose
+
+# RBT-06 ordering: file order, under both names, the same on every run
+exec my-workspace run rbt review -- alias ls
+stdout '^p72-fix   #4567  https://rb.test  JIRA-1234, JIRA-2\np72-more  #4568  https://rb.test  JIRA-1234\nloose     #4569  https://rb.test  unfiled\n$'
+cp stdout ls-first.txt
+exec my-workspace run rbt rbt -- alias ls
+cmp stdout ls-first.txt
+exec my-workspace run rbt review -- bug ls
+stdout '^JIRA-1234  2 requests  fix the thing\nJIRA-2     1 request\n$'
+exec my-workspace run rbt rbt -- bug show JIRA-1234
+stdout '^p72-fix   #4567  https://rb.test  JIRA-1234, JIRA-2\np72-more  #4568  https://rb.test  JIRA-1234\n$'
+! exec my-workspace run rbt review -- bug show NOSUCH
+stderr 'no bug NOSUCH'
+
+# D-24: one request in many bugs or none; a bug with no requests shows 0
+exec my-workspace run rbt rbt -- alias edit p72-fix --bug JIRA-9
+stderr 'created bug JIRA-9'
+exec my-workspace run rbt review -- alias edit p72-fix --drop-bug JIRA-2
+exec my-workspace run rbt review -- bug show JIRA-2
+stdout '^no review requests under bug JIRA-2\n$'
+exec my-workspace run rbt review -- bug ls
+stdout '^JIRA-2     0 requests\n'
+exec my-workspace run rbt review -- alias edit loose --bug JIRA-1234
+exec my-workspace run rbt review -- alias edit p72-more --no-bug
+exec my-workspace run rbt review -- alias edit p72-more --bug JIRA-1234
+
+# the same edit twice changes no byte and says so
+cp xdg/config/my-workspace/rbt.reviews.yaml before-same.yaml
+exec my-workspace run rbt review -- alias edit p72-more --bug JIRA-1234
+stderr 'is already as given'
+cmp xdg/config/my-workspace/rbt.reviews.yaml before-same.yaml
+
+# D-27: a whole search result line is an alias (text from the first tab is ignored)
+exec my-workspace run rbt review -- alias edit 'p72-fix	https://rb.test	4567	fix the thing' --note 'round two'
+stderr 'updated review request alias p72-fix'
+grep 'note: round two' xdg/config/my-workspace/rbt.reviews.yaml
+
+# bug rm keeps the requests: the ones with no bug left are listed as unfiled
+exec my-workspace run rbt review -- bug rm JIRA-1234
+stderr 'removed bug JIRA-1234; 2 review requests are now unfiled'
+exec my-workspace run rbt review -- alias ls
+stdout '^p72-fix   #4567  https://rb.test  JIRA-9\np72-more  #4568  https://rb.test  unfiled\nloose     #4569  https://rb.test  unfiled\n$'
+! exec my-workspace run rbt review -- bug rm JIRA-1234
+stderr 'no bug JIRA-1234'
+
+# rename keeps uniqueness; rm forgets only the alias
+cp xdg/config/my-workspace/rbt.reviews.yaml before-rename.yaml
+! exec my-workspace run rbt review -- alias edit loose --alias p72-fix
+stderr 'review request alias p72-fix is already used'
+cmp xdg/config/my-workspace/rbt.reviews.yaml before-rename.yaml
+exec my-workspace run rbt review -- alias edit loose --alias lost
+exec my-workspace run rbt rbt -- alias rm lost
+stderr 'removed review request alias lost'
+! exec my-workspace run rbt review -- alias rm lost
+stderr 'no review request alias lost'
+exec my-workspace run rbt review -- bug ls
+stdout 'JIRA-9  1 request'
+
+# RBT-06 concurrency (CONF-03): eight processes at once all add their request
+env XDG_CONFIG_HOME=$WORK/xdg-c/config
+exec my-workspace run rbt review -- alias add 101 a1 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 102 a2 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 103 a3 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 104 a4 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 105 a5 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 106 a6 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 107 a7 --server https://rb.test &
+exec my-workspace run rbt review -- alias add 108 a8 --server https://rb.test &
+wait
+exec my-workspace run rbt review -- alias ls
+stdout -count=8 '^a[1-8] +#10[1-8] +https://rb.test +unfiled$'
+
+# a file the tool cannot use is refused with its line and never rewritten
+env XDG_CONFIG_HOME=$WORK/xdg-newer/config
+! exec my-workspace run rbt review -- alias ls
+stderr 'rbt.reviews.yaml line 1: schema 2 is newer than this add-on supports'
+cp xdg-newer/config/my-workspace/rbt.reviews.yaml newer.yaml
+! exec my-workspace run rbt review -- alias add 1 x --server https://rb.test
+cmp xdg-newer/config/my-workspace/rbt.reviews.yaml newer.yaml
+env XDG_CONFIG_HOME=$WORK/xdg-broken/config
+! exec my-workspace run rbt review -- bug ls
+stderr 'rbt.reviews.yaml line [0-9]+:'
+cp xdg-broken/config/my-workspace/rbt.reviews.yaml broken.yaml
+! exec my-workspace run rbt review -- bug add JIRA-1
+cmp xdg-broken/config/my-workspace/rbt.reviews.yaml broken.yaml
+
+# comments and an unknown key survive an edit
+env XDG_CONFIG_HOME=$WORK/xdg-hand/config
+exec my-workspace run rbt review -- alias add 7 seven --server https://rb.test
+grep '^# keep me$' xdg-hand/config/my-workspace/rbt.reviews.yaml
+grep 'flavour: mint' xdg-hand/config/my-workspace/rbt.reviews.yaml
+grep 'alias: seven' xdg-hand/config/my-workspace/rbt.reviews.yaml
+exec my-workspace run rbt review -- alias ls
+stdout '^old    #1  https://rb.test  unfiled\nseven  #7  https://rb.test  unfiled\n$'
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg-c/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg-newer/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg-broken/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg-hand/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg-newer/config/my-workspace/rbt.reviews.yaml --
+schema: 2
+requests: []
+-- xdg-broken/config/my-workspace/rbt.reviews.yaml --
+schema: 1
+requests: [
+-- xdg-hand/config/my-workspace/rbt.reviews.yaml --
+# keep me
+schema: 1
+flavour: mint
+requests:
+  - alias: old
+    server: https://rb.test
+    id: 1

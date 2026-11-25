@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -226,6 +227,107 @@ func runAliasLs(a *App, args []string) int {
 	return 0
 }
 
-func runAliasEdit(a *App, args []string) int { return a.recFailure("alias edit", errTodo) }
+// aliasEditOptions holds the values of `alias edit`'s flags.
+type aliasEditOptions struct {
+	alias, note string
+	bugs, drop  []string
+	noBug       bool
+}
 
-func runAliasRm(a *App, args []string) int { return a.recFailure("alias rm", errTodo) }
+func aliasEditSpec(o *aliasEditOptions) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("alias edit", pflag.ContinueOnError)
+	fs.SetInterspersed(true)
+	fs.StringVar(&o.alias, "alias", "", "rename the alias")
+	fs.StringArrayVar(&o.bugs, "bug", nil, "also file the request under this bug; repeat for more (a new bug is created)")
+	fs.StringArrayVar(&o.drop, "drop-bug", nil, "take the request out of this bug; repeat for more")
+	fs.BoolVar(&o.noBug, "no-bug", false, "take the request out of every bug (with --bug: file it under exactly those)")
+	fs.StringVar(&o.note, "note", "", "replace the note (an empty value removes it)")
+	return addonsdk.CommandSpec{
+		Sub:     "alias edit",
+		Summary: "rename an alias or change the bugs it is filed under; only the flags given change",
+		Usage:   "alias edit <alias> [--alias NEW] [--bug B]... [--drop-bug B]... [--no-bug] [--note N]",
+		Examples: []string{
+			"alias edit p72-fix --bug JIRA-9",
+			"alias edit p72-fix --drop-bug JIRA-1234",
+			"alias edit p72-fix --alias p72-second --no-bug",
+		},
+		Flags:   fs,
+		MinArgs: 1,
+		MaxArgs: 1,
+	}
+}
+
+// runAliasEdit is `alias edit <alias> [flags]`: only the flags given change. The
+// argument may be a whole search result line (the text from the first tab is
+// ignored).
+func runAliasEdit(a *App, args []string) int {
+	var o aliasEditOptions
+	spec := aliasEditSpec(&o)
+	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
+	if done {
+		return code
+	}
+	fs := spec.Flags
+	switch {
+	case fs.NFlag() == 0:
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one of --alias, --bug, --drop-bug, --no-bug, --note"))
+	case o.noBug && len(o.drop) > 0:
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--no-bug and --drop-bug cannot be combined"))
+	}
+	changed := false
+	q, created, err := a.recordStore().updateRequest(aliasArg(rest[0]), func(q *Request) error {
+		before := *q
+		before.Bugs = slices.Clone(q.Bugs)
+		if o.noBug {
+			q.Bugs = nil
+		}
+		for _, b := range o.bugs {
+			if !slices.Contains(q.Bugs, b) {
+				q.Bugs = append(q.Bugs, b)
+			}
+		}
+		q.Bugs = slices.DeleteFunc(q.Bugs, func(b string) bool { return slices.Contains(o.drop, b) })
+		if fs.Changed("alias") {
+			q.Alias = o.alias
+		}
+		if fs.Changed("note") {
+			q.Note = o.note
+		}
+		changed = q.Alias != before.Alias || q.Note != before.Note || !slices.Equal(q.Bugs, before.Bugs)
+		return nil
+	})
+	if err != nil {
+		return a.recFailure("alias edit", err)
+	}
+	a.noteCreatedBugs(created)
+	if !changed {
+		fmt.Fprintf(a.Stderr, "review request alias %s is already as given\n", q.Alias)
+		return 0
+	}
+	fmt.Fprintf(a.Stderr, "updated review request alias %s\n", q.Alias)
+	return 0
+}
+
+// runAliasRm is `alias rm <alias>`: it forgets the alias. The review request on
+// the server and the bugs it was filed under are untouched.
+func runAliasRm(a *App, args []string) int {
+	spec := addonsdk.CommandSpec{
+		Sub:      "alias rm",
+		Summary:  "forget an alias; the review itself and its bugs are untouched",
+		Usage:    "alias rm <alias>",
+		Examples: []string{"alias rm p72-fix"},
+		Flags:    pflag.NewFlagSet("alias rm", pflag.ContinueOnError),
+		MinArgs:  1,
+		MaxArgs:  1,
+	}
+	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
+	if done {
+		return code
+	}
+	alias := aliasArg(rest[0])
+	if err := a.recordStore().RemoveRequest(alias); err != nil {
+		return a.recFailure("alias rm", err)
+	}
+	fmt.Fprintf(a.Stderr, "removed review request alias %s\n", matcher.Sanitize(alias))
+	return 0
+}

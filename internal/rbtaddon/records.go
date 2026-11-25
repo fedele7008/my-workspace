@@ -609,8 +609,8 @@ func (m *recModel) ensureBugs(ids []string) (created []string) {
 
 // requestNode builds the entry of q.
 func requestNode(q Request) *yamlio.Node {
-	n := yamlio.NewMapping("alias", q.Alias, "server", q.Server)
-	syncRequest(n, q)
+	n := &yamlio.Node{Kind: yamlio.MappingNode, Tag: "!!map"}
+	syncRequest(n, Request{}, q)
 	return n
 }
 
@@ -653,21 +653,38 @@ func setStringList(n *yamlio.Node, key string, values []string) bool {
 	return true
 }
 
-// syncRequest writes every field of q into its entry node in the order the file
-// is read in, and reports a change. A field that already holds the value is left
-// alone, spelling and comments included.
-func syncRequest(n *yamlio.Node, q Request) bool {
-	changed := yamlio.MapSetScalar(n, "alias", q.Alias)
-	changed = yamlio.MapSetScalar(n, "server", q.Server) || changed
-	changed = yamlio.MapSetTagged(n, "id", strconv.Itoa(q.ID), "!!int") || changed
-	changed = setOptional(n, "server_source", q.ServerSource) || changed
-	changed = setStringList(n, "bugs", q.Bugs) || changed
-	changed = setOptional(n, "repo", q.Repo) || changed
-	changed = setOptional(n, "note", q.Note) || changed
-	if q.Created.IsZero() {
-		changed = yamlio.MapDelete(n, "created") || changed
-	} else {
-		changed = yamlio.MapSetTagged(n, "created", q.Created.UTC().Format(time.RFC3339), "!!timestamp") || changed
+// syncRequest writes the fields of q that differ from old into its entry node, in
+// the order the file is read in, and reports a change. A field that did not change
+// is left alone, spelling and comments included.
+func syncRequest(n *yamlio.Node, old, q Request) bool {
+	changed := false
+	if q.Alias != old.Alias {
+		changed = yamlio.MapSetScalar(n, "alias", q.Alias) || changed
+	}
+	if q.Server != old.Server {
+		changed = yamlio.MapSetScalar(n, "server", q.Server) || changed
+	}
+	if q.ID != old.ID {
+		changed = yamlio.MapSetTagged(n, "id", strconv.Itoa(q.ID), "!!int") || changed
+	}
+	if q.ServerSource != old.ServerSource {
+		changed = setOptional(n, "server_source", q.ServerSource) || changed
+	}
+	if !slices.Equal(q.Bugs, old.Bugs) {
+		changed = setStringList(n, "bugs", q.Bugs) || changed
+	}
+	if q.Repo != old.Repo {
+		changed = setOptional(n, "repo", q.Repo) || changed
+	}
+	if q.Note != old.Note {
+		changed = setOptional(n, "note", q.Note) || changed
+	}
+	if !q.Created.Equal(old.Created) {
+		if q.Created.IsZero() {
+			changed = yamlio.MapDelete(n, "created") || changed
+		} else {
+			changed = yamlio.MapSetTagged(n, "created", q.Created.UTC().Format(time.RFC3339), "!!timestamp") || changed
+		}
 	}
 	return changed
 }
@@ -739,32 +756,168 @@ func (s *RecordStore) FindByID(server string, id int) (Request, bool) {
 	return recs.byID(server, id)
 }
 
-// errTodo marks an operation the next commit implements.
-var errTodo = errors.New("not implemented")
+// removeNode removes node from the sequence by identity.
+func removeNode(seq, node *yamlio.Node) {
+	for i, it := range seq.Content {
+		if it == node {
+			yamlio.SeqRemove(seq, i)
+			return
+		}
+	}
+}
 
-// UpdateRequest applies mutate to the request with this alias.
+// UpdateRequest applies mutate to the request called alias and writes back only the
+// fields that changed. The new alias must be free and valid, and the (server, id)
+// unique; a bug the request is newly filed under that does not exist is created in
+// the same edit. It returns the updated request.
 func (s *RecordStore) UpdateRequest(alias string, mutate func(*Request) error) (Request, error) {
 	q, _, err := s.updateRequest(alias, mutate)
 	return q, err
 }
 
-func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (Request, []string, error) {
-	return Request{}, nil, errTodo
+// updateRequest is UpdateRequest that also returns the ids of the bugs it created.
+func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (out Request, created []string, err error) {
+	err = s.mutate(func(m *recModel) (bool, error) {
+		i := m.findReq(alias)
+		if i < 0 {
+			return false, refuse("no review request alias %s", matcher.Sanitize(alias))
+		}
+		orig := m.reqs[i].q
+		q := orig
+		q.Bugs = slices.Clone(orig.Bugs)
+		if err := mutate(&q); err != nil {
+			return false, err
+		}
+		q, err := q.validate()
+		if err != nil {
+			return false, err
+		}
+		if err := m.clash(q, i); err != nil {
+			return false, err
+		}
+		var added []string
+		for _, b := range q.Bugs {
+			if !slices.Contains(orig.Bugs, b) {
+				added = append(added, b)
+			}
+		}
+		created = m.ensureBugs(added)
+		changed := syncRequest(m.reqs[i].node, orig, q)
+		m.reqs[i].q = q
+		out = q
+		return changed || len(created) > 0, nil
+	})
+	if err != nil {
+		created = nil
+	}
+	return out, created, err
 }
 
-// RemoveRequest removes the request with this alias.
-func (s *RecordStore) RemoveRequest(alias string) error { return errTodo }
+// RemoveRequest removes the request called alias. The bugs it was filed under stay.
+func (s *RecordStore) RemoveRequest(alias string) error {
+	return s.mutate(func(m *recModel) (bool, error) {
+		i := m.findReq(alias)
+		if i < 0 {
+			return false, refuse("no review request alias %s", matcher.Sanitize(alias))
+		}
+		removeNode(m.seqFor("requests"), m.reqs[i].node)
+		return true, nil
+	})
+}
 
-// AddBug records a new bug.
-func (s *RecordStore) AddBug(b Bug) error { return errTodo }
+// bugNode builds the entry of b: id, then the title and note when there are any.
+func bugNode(b Bug) *yamlio.Node {
+	n := yamlio.NewMapping("id", b.ID)
+	setOptional(n, "title", b.Title)
+	setOptional(n, "note", b.Note)
+	return n
+}
 
-// UpdateBug applies mutate to the bug with this id.
-func (s *RecordStore) UpdateBug(id string, mutate func(*Bug) error) error { return errTodo }
+// AddBug records a new bug. An id that already exists is a refusal.
+func (s *RecordStore) AddBug(b Bug) error {
+	if err := b.validate(); err != nil {
+		return err
+	}
+	return s.mutate(func(m *recModel) (bool, error) {
+		if m.findBug(b.ID) >= 0 {
+			return false, refuse("bug %s already exists", matcher.Sanitize(b.ID))
+		}
+		node := bugNode(b)
+		yamlio.SeqAppend(m.seqFor("bugs"), node)
+		m.bugs = append(m.bugs, recBug{node: node, b: b, ok: true})
+		return true, nil
+	})
+}
 
-// RemoveBug removes the bug with this id from the file and from every request.
+// UpdateBug applies mutate to the bug called id and writes back only the fields
+// that changed. The id cannot change.
+func (s *RecordStore) UpdateBug(id string, mutate func(*Bug) error) error {
+	return s.mutate(func(m *recModel) (bool, error) {
+		i := m.findBug(id)
+		if i < 0 {
+			return false, refuse("no bug %s", matcher.Sanitize(id))
+		}
+		orig := m.bugs[i].b
+		b := orig
+		if err := mutate(&b); err != nil {
+			return false, err
+		}
+		b.ID = orig.ID
+		if err := b.validate(); err != nil {
+			return false, err
+		}
+		changed := false
+		if b.Title != orig.Title {
+			changed = setOptional(m.bugs[i].node, "title", b.Title) || changed
+		}
+		if b.Note != orig.Note {
+			changed = setOptional(m.bugs[i].node, "note", b.Note) || changed
+		}
+		m.bugs[i].b = b
+		return changed, nil
+	})
+}
+
+// RemoveBug removes the bug called id from the file and from every request filed
+// under it. The requests stay; one with no bug left is unfiled.
 func (s *RecordStore) RemoveBug(id string) error {
 	_, err := s.removeBug(id)
 	return err
 }
 
-func (s *RecordStore) removeBug(id string) (unfiled int, err error) { return 0, errTodo }
+// removeBug is RemoveBug that also returns how many requests it left unfiled. A bug
+// that only requests name (a hand-edited file) is removed from them all the same.
+func (s *RecordStore) removeBug(id string) (unfiled int, err error) {
+	err = s.mutate(func(m *recModel) (bool, error) {
+		bi := m.findBug(id)
+		referenced := false
+		for _, e := range m.reqs {
+			if e.ok && slices.Contains(e.q.Bugs, id) {
+				referenced = true
+			}
+		}
+		if bi < 0 && !referenced {
+			return false, refuse("no bug %s", matcher.Sanitize(id))
+		}
+		if bi >= 0 {
+			removeNode(m.seqFor("bugs"), m.bugs[bi].node)
+			m.bugs[bi].ok = false
+		}
+		for j, e := range m.reqs {
+			if !e.ok || !slices.Contains(e.q.Bugs, id) {
+				continue
+			}
+			rest := slices.DeleteFunc(slices.Clone(e.q.Bugs), func(b string) bool { return b == id })
+			setStringList(e.node, "bugs", rest)
+			m.reqs[j].q.Bugs = rest
+			if len(rest) == 0 {
+				unfiled++
+			}
+		}
+		return true, nil
+	})
+	if err != nil {
+		unfiled = 0
+	}
+	return unfiled, err
+}
