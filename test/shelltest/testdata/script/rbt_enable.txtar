@@ -1,0 +1,63 @@
+# D-28, D-30 through the shipped binaries: enabling the rbt wrapper refuses without
+# rbt on PATH, shows what the wrap does before it asks, takes the intended shadow
+# only with --allow-shadow (no terminal here), writes the wraps block on a fresh
+# enable and leaves an existing one alone. The fake rbt stands in for rbt 0.6.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+
+exec my-workspace config init
+cp xdg/config/my-workspace/config.yaml before.yaml
+
+# D-30: no rbt on PATH, so there is nothing to wrap: refused before anything else.
+env PATH=/opt/mw/bin
+! exec my-workspace addons enable rbt --yes
+stderr 'cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+
+# With rbt on PATH the listing says what rbt will mean and where the original stays.
+# --yes alone does not accept the shadow of the real rbt: it names --allow-shadow rbt.
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin
+! exec my-workspace addons enable rbt --yes
+stdout 'wraps the PATH command /opt/mw/fixtures/bin/rbt; the original stays reachable as rbt-ordinary'
+stdout '  rbt-ordinary  runs the original rbt'
+stderr '"rbt" wraps the PATH command /opt/mw/fixtures/bin/rbt on purpose'
+stderr '--allow-shadow rbt'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+
+# The intended shadow is accepted on purpose; the wraps block shows where side-by-side
+# would be chosen, and the starter's comments stay.
+exec my-workspace addons enable rbt --yes --allow-shadow rbt
+stdout 'to get: rbt, review'
+grep '^    enabled: true$' xdg/config/my-workspace/config.yaml
+grep '^    wraps:$' xdg/config/my-workspace/config.yaml
+grep '^        mode: override$' xdg/config/my-workspace/config.yaml
+grep '^        original: rbt-ordinary$' xdg/config/my-workspace/config.yaml
+grep '^# my-workspace configuration' xdg/config/my-workspace/config.yaml
+! stderr 'blank lines normalised'
+
+# A new shell's init defines the wrapper, the escape hatch and review.
+exec my-workspace init bash
+stdout 'function rbt '
+stdout 'function rbt-ordinary '
+stdout 'function review '
+
+# An existing wraps block is never changed: side-by-side stays and lists rbt-enhanced.
+exec my-workspace addons disable rbt
+cp side-by-side.yaml xdg/config/my-workspace/config.yaml
+exec my-workspace addons enable rbt --yes
+stdout 'rbt-enhanced  wraps rbt; rbt itself is untouched'
+! stdout 'rbt-ordinary'
+! grep 'original' xdg/config/my-workspace/config.yaml
+grep '^        mode: side-by-side$' xdg/config/my-workspace/config.yaml
+exec my-workspace init bash
+stdout 'function rbt-enhanced '
+! stdout 'function rbt-ordinary '
+
+-- side-by-side.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: false
+    wraps:
+      rbt:
+        mode: side-by-side

@@ -1190,3 +1190,302 @@ func TestAddonsEnableFillSkipsWhatThePatchCannotPlace(t *testing.T) {
 		t.Errorf("a second enable changed the file:\n%s\nwas:\n%s", after, before)
 	}
 }
+
+// wrapAddon is a POSIX sh add-on shaped like the rbt add-on: a wrapper command
+// whose id equals the wrapped command (rbt), a verbs command, and one wrap.
+const wrapAddon = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"rbt\",\"version\":\"1.0\",\"commands\":[" +
+	"{\"id\":\"rbt\",\"default_name\":\"rbt\",\"summary\":\"rbt with your profile\"}," +
+	"{\"id\":\"review\",\"default_name\":\"review\",\"summary\":\"review verbs\"}]," +
+	"\"wraps\":[{\"command\":\"rbt\",\"summary\":\"applies profiles\"}]}'\n" +
+	"fi\n"
+
+// wrapOrdinaryAddon is another add-on whose function is called rbt-ordinary.
+const wrapOrdinaryAddon = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"other\",\"version\":\"1.0\",\"commands\":[" +
+	"{\"id\":\"x\",\"default_name\":\"rbt-ordinary\",\"summary\":\"x it\"}]}'\n" +
+	"fi\n"
+
+// wrapEnv is clashEnv with the wrapping add-on installed. withRbt puts a real
+// `rbt` file on PATH (in the returned bin dir); without it PATH holds nothing.
+func wrapEnv(t *testing.T, withRbt bool) (cfg, bin string) {
+	t.Helper()
+	cfg = enableEnv(t)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("MW_SHELL", "")
+	writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-rbt", wrapAddon)
+	bin = filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if withRbt {
+		writeExe(t, bin, "rbt", "#!/bin/sh\n")
+	}
+	t.Setenv("PATH", bin)
+	return cfg, bin
+}
+
+// TestEnableWrapNeedsRbt (D-30): an add-on that wraps rbt is not enabled while rbt
+// is not on PATH: exit 1 with the reason before any question, config.yaml as it was.
+func TestEnableWrapNeedsRbt(t *testing.T) {
+	cfg, _ := wrapEnv(t, false)
+	const start = "# my notes\nschema: 1\n"
+	writeConfig(t, cfg, start)
+	stubConfirm(t, func(string) (bool, bool) { t.Error("asked although rbt is missing"); return true, true })
+
+	for _, args := range [][]string{
+		{"addons", "enable", "rbt", "--yes"},
+		{"addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt"},
+		{"addons", "enable", "rbt"},
+	} {
+		rc, _, errb := runCLI(args...)
+		want := "cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written"
+		if rc != 1 || !strings.Contains(errb, want) {
+			t.Errorf("%v: rc = %d, stderr = %q", args, rc, errb)
+		}
+		if got := readConfig(t, cfg); got != start {
+			t.Errorf("%v: config.yaml changed:\n%s", args, got)
+		}
+	}
+}
+
+// TestEnableWrapOverrideListingAndShadow (D-28): enable shows what the override does
+// before asking, the intended shadow needs --allow-shadow without a terminal, and the
+// fresh enable writes the wraps block and keeps the user's comments.
+func TestEnableWrapOverrideListingAndShadow(t *testing.T) {
+	cfg, bin := wrapEnv(t, true)
+	const start = "# my notes\nschema: 1\n"
+	writeConfig(t, cfg, start)
+	stubConfirm(t, func(string) (bool, bool) { t.Error("asked although --yes"); return true, true })
+	rbtPath := filepath.Join(bin, "rbt")
+
+	rc, out, errb := runCLI("addons", "enable", "rbt", "--yes")
+	if rc != 1 || !strings.Contains(errb, "--allow-shadow rbt") ||
+		!strings.Contains(errb, `"rbt" wraps the PATH command `+rbtPath+` on purpose (override mode); the original stays reachable as rbt-ordinary`) {
+		t.Errorf("--yes alone: rc = %d, stderr = %q", rc, errb)
+	}
+	for _, want := range []string{
+		"wraps the PATH command " + rbtPath + "; the original stays reachable as rbt-ordinary",
+		"rbt-ordinary  runs the original rbt",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the listing lacks %q:\n%s", want, out)
+		}
+	}
+	if got := readConfig(t, cfg); got != start {
+		t.Errorf("config.yaml changed by the refusal:\n%s", got)
+	}
+
+	rc, _, errb = runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt")
+	if rc != 0 {
+		t.Fatalf("--allow-shadow rbt: rc = %d, stderr = %q", rc, errb)
+	}
+	a := loadAddon(t, "rbt")
+	w, ok := a.Wraps["rbt"]
+	if !a.Enabled || !ok || w.Mode == nil || *w.Mode != config.WrapOverride || w.Original == nil || *w.Original != "rbt-ordinary" {
+		t.Errorf("rbt after enable: %+v (wrap %+v)", a, w)
+	}
+	got := readConfig(t, cfg)
+	if !strings.HasPrefix(got, "# my notes\nschema: 1\n") || !strings.Contains(got, "mode: override") || !strings.Contains(got, "original: rbt-ordinary") {
+		t.Errorf("config.yaml:\n%s", got)
+	}
+	if _, warns, err := config.Load(os.Getenv("MW_CONFIG_DIR")); err != nil || len(warns) != 0 {
+		t.Errorf("config.Load = %v, %v", warns, err)
+	}
+	if len(a.Commands) != 0 {
+		t.Errorf("a default name was written as an override: %v", a.Commands)
+	}
+}
+
+// TestEnableWrapSideBySide (D-28): an existing wraps block is kept as it is and
+// the listing shows the side-by-side wrapper and says rbt itself is untouched.
+func TestEnableWrapSideBySide(t *testing.T) {
+	cfg, _ := wrapEnv(t, true)
+	const start = "schema: 1\naddons:\n  rbt:\n    enabled: false\n    wraps:\n      rbt:\n        mode: side-by-side\n"
+	writeConfig(t, cfg, start)
+	stubConfirm(t, func(string) (bool, bool) { t.Error("asked although --yes"); return true, true })
+
+	rc, out, errb := runCLI("addons", "enable", "rbt", "--yes")
+	if rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb)
+	}
+	for _, want := range []string{"rbt-enhanced  wraps rbt; rbt itself is untouched", "to get: rbt-enhanced, review"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "rbt-ordinary") {
+		t.Errorf("side-by-side lists an escape hatch:\n%s", out)
+	}
+	a := loadAddon(t, "rbt")
+	w := a.Wraps["rbt"]
+	if !a.Enabled || w.Mode == nil || *w.Mode != config.WrapSideBySide || w.Original != nil || len(a.Commands) != 0 {
+		t.Errorf("rbt after enable: %+v (wrap %+v)", a, w)
+	}
+	got := readConfig(t, cfg)
+	if strings.Contains(got, "rbt-enhanced") || strings.Contains(got, "original") {
+		t.Errorf("an existing wraps block was changed or a default written:\n%s", got)
+	}
+}
+
+// TestEnableWrapEscapeHatchClash: the escape-hatch name is checked like a command
+// name. A hard clash names the config key to change; a soft one needs
+// --allow-shadow rbt.original.
+func TestEnableWrapEscapeHatchClash(t *testing.T) {
+	t.Run("another add-on's function is a hard clash", func(t *testing.T) {
+		cfg, _ := wrapEnv(t, true)
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-other", wrapOrdinaryAddon)
+		start := "schema: 1\naddons:\n  other:\n    enabled: true\n"
+		writeConfig(t, cfg, start)
+		stubConfirm(t, func(string) (bool, bool) { t.Error("asked although a hard clash stands"); return true, true })
+		rc, _, errb := runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt", "--allow-shadow", "rbt.original")
+		if rc != 1 || !strings.Contains(errb, `"rbt-ordinary" is already a function of add-on other`) ||
+			!strings.Contains(errb, "addons.rbt.wraps.rbt.original") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != start {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("a shell keyword written as the escape hatch is a hard clash", func(t *testing.T) {
+		cfg, _ := wrapEnv(t, true)
+		start := "schema: 1\naddons:\n  rbt:\n    enabled: false\n    wraps:\n      rbt:\n        original: if\n"
+		writeConfig(t, cfg, start)
+		rc, _, errb := runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt")
+		if rc != 1 || !strings.Contains(errb, `"if" is a bash reserved word`) || !strings.Contains(errb, "addons.rbt.wraps.rbt.original") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != start {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("the escape hatch cannot be the wrapper's name", func(t *testing.T) {
+		cfg, _ := wrapEnv(t, true)
+		start := "schema: 1\naddons:\n  rbt:\n    enabled: false\n    wraps:\n      rbt:\n        original: rbt\n"
+		writeConfig(t, cfg, start)
+		rc, _, errb := runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt", "--allow-shadow", "rbt.original")
+		if rc != 1 || !strings.Contains(errb, "addons.rbt.wraps.rbt.original") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != start {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("a PATH file is a soft clash", func(t *testing.T) {
+		cfg, bin := wrapEnv(t, true)
+		writeExe(t, bin, "rbt-ordinary", "#!/bin/sh\n")
+		start := "schema: 1\n"
+		writeConfig(t, cfg, start)
+		rc, _, errb := runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt")
+		if rc != 1 || !strings.Contains(errb, `"rbt-ordinary" is already a PATH command `+filepath.Join(bin, "rbt-ordinary")) ||
+			!strings.Contains(errb, "--allow-shadow rbt.original") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != start {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+		if rc, _, errb = runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt", "--allow-shadow", "rbt.original"); rc != 0 {
+			t.Fatalf("both shadows allowed: rc = %d, stderr = %q", rc, errb)
+		}
+		if !loadAddon(t, "rbt").Enabled {
+			t.Error("rbt not enabled")
+		}
+	})
+}
+
+// TestEnableWrapGuided (D-28): on a terminal the form shows the wrapper's real
+// default name, the intended shadow is one y/N that says "on purpose", yes enables
+// with the wraps block and no name override, no writes nothing.
+func TestEnableWrapGuided(t *testing.T) {
+	t.Run("yes", func(t *testing.T) {
+		cfg, _ := wrapEnv(t, true)
+		writeConfig(t, cfg, "schema: 1\naddons:\n  rbt:\n    enabled: false\n    wraps:\n      rbt:\n        mode: side-by-side\n")
+		fs := &formScript{answers: []map[string]string{{}}}
+		installForm(t, fs)
+		stubConfirm(t, func(string) (bool, bool) { return true, true })
+		rc, _, errb := runCLI("addons", "enable", "rbt")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if len(fs.opened) != 1 || fs.opened[0]["rbt"] != "rbt-enhanced" {
+			t.Errorf("the form was opened with %v, want the side-by-side wrapper name prefilled", fs.opened)
+		}
+		if len(fs.shadowQ) != 0 {
+			t.Errorf("a side-by-side wrapper shadows nothing, asked %q", fs.shadowQ)
+		}
+		if a := loadAddon(t, "rbt"); !a.Enabled || len(a.Commands) != 0 {
+			t.Errorf("rbt: %+v (a default name was written as an override)", a)
+		}
+	})
+
+	t.Run("override asks once and no leaves the file alone", func(t *testing.T) {
+		cfg, bin := wrapEnv(t, true)
+		const start = "schema: 1\n"
+		writeConfig(t, cfg, start)
+		fs := &formScript{answers: []map[string]string{{}}, shadowA: []bool{false}, err: formrun.ErrFormCancelled}
+		installForm(t, fs)
+		stubConfirm(t, func(string) (bool, bool) { return true, true })
+		rc, _, _ := runCLI("addons", "enable", "rbt")
+		if rc != 1 || len(fs.shadowQ) != 1 ||
+			!strings.Contains(fs.shadowQ[0], `"rbt" wraps the PATH command `+filepath.Join(bin, "rbt")+" on purpose") {
+			t.Errorf("rc = %d, questions = %q", rc, fs.shadowQ)
+		}
+		if got := readConfig(t, cfg); got != start {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("override yes writes the block", func(t *testing.T) {
+		cfg, _ := wrapEnv(t, true)
+		writeConfig(t, cfg, "schema: 1\n")
+		fs := &formScript{answers: []map[string]string{{}}, shadowA: []bool{true}}
+		installForm(t, fs)
+		stubConfirm(t, func(string) (bool, bool) { return true, true })
+		if rc, _, errb := runCLI("addons", "enable", "rbt"); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		a := loadAddon(t, "rbt")
+		if w := a.Wraps["rbt"]; !a.Enabled || w.Mode == nil || *w.Mode != config.WrapOverride || w.Original == nil || *w.Original != "rbt-ordinary" || len(a.Commands) != 0 {
+			t.Errorf("rbt: %+v (wrap %+v)", a, w)
+		}
+	})
+}
+
+// TestParseShadows: --allow-shadow takes a command id of the add-on, and
+// <wrapped command>.original for a wrap the add-on declares; anything else is a
+// usage error that lists what is accepted.
+func TestParseShadows(t *testing.T) {
+	wrapping := protocol.Manifest{
+		Commands: []protocol.Command{{ID: "rbt"}, {ID: "review"}},
+		Wraps:    []protocol.Wrap{{Command: "rbt"}},
+	}
+	plain := protocol.Manifest{Commands: []protocol.Command{{ID: "open"}, {ID: "jump"}}}
+
+	got, err := parseShadows([]string{"rbt", "rbt.original"}, wrapping, "rbt")
+	if err != nil || !got["rbt"] || !got["rbt.original"] || len(got) != 2 {
+		t.Errorf("parseShadows(rbt, rbt.original) = %v, %v", got, err)
+	}
+	for _, tc := range []struct {
+		name string
+		m    protocol.Manifest
+		id   string
+	}{
+		{"unknown id", wrapping, "nope"},
+		{"a command that is not wrapped", wrapping, "review.original"},
+		{"no wrap declared", plain, "open.original"},
+		{"original of nothing", wrapping, ".original"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseShadows([]string{tc.id}, tc.m, "x")
+			var ue *usageError
+			if err == nil || !strings.Contains(err.Error(), "commands: ") || !errors.As(err, &ue) {
+				t.Errorf("parseShadows(%q) error = %v", tc.id, err)
+			}
+		})
+	}
+}
