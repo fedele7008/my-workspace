@@ -2,6 +2,7 @@ package repoaddon
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,6 +214,112 @@ func TestQueryHandler(t *testing.T) {
 		got, err := Query(addonsdk.Context{AddonConfig: filepath.Join(home, "none.yaml")}, protocol.CapRepoResolve, json.RawMessage(`{"path":"/"}`))
 		if err != nil || got.(protocol.RepoResolveResponse).Found {
 			t.Errorf("got %+v, %v, want found=false", got, err)
+		}
+	})
+}
+
+func TestQueryRepoList(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	write := func(name, body string) addonsdk.Context {
+		t.Helper()
+		p := filepath.Join(home, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return addonsdk.Context{AddonConfig: p}
+	}
+	list := func(ctx addonsdk.Context) (protocol.RepoListResponse, int, error) {
+		t.Helper()
+		got, err := Query(ctx, protocol.CapRepoList, json.RawMessage(`{}`))
+		if err != nil {
+			return protocol.RepoListResponse{}, 0, err
+		}
+		b, mErr := json.Marshal(got)
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		return got.(protocol.RepoListResponse), len(b), nil
+	}
+
+	t.Run("profiles in file order with their paths", func(t *testing.T) {
+		ctx := write("three.yaml", "schema: 1\nprofiles:\n"+
+			"  - alias: zeta\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"7.2\"\n    remote: https://u:hunter2@h/x.git\n    ref: main\n"+
+			"  - parent: ~/notes-parent\n    dir: notes\n    remote: r\n    ref: main\n"+
+			"  - alias: alpha\n    parent: /srv\n    dir: lib\n    project: lib\n    version: \"1.0\"\n    remote: r\n    ref: main\n")
+		got, _, err := list(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []protocol.RepoListEntry{
+			{Alias: "zeta", Dir: "prod-7.2", Project: "prod", Version: "7.2", Path: filepath.Join(home, "work/prod-7.2")},
+			{Dir: "notes", Path: filepath.Join(home, "notes-parent/notes")},
+			{Alias: "alpha", Dir: "lib", Project: "lib", Version: "1.0", Path: "/srv/lib"},
+		}
+		if got.Truncated || len(got.Profiles) != len(want) {
+			t.Fatalf("got %+v, want 3 profiles, not truncated", got)
+		}
+		for i := range want {
+			if got.Profiles[i] != want[i] {
+				t.Errorf("profile %d = %+v, want %+v", i, got.Profiles[i], want[i])
+			}
+		}
+		b, _ := json.Marshal(got)
+		if strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "remote") {
+			t.Errorf("answer %s leaks the remote", b)
+		}
+	})
+	t.Run("an answer past QueryLimit stops at a whole entry", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString("schema: 1\nprofiles:\n")
+		for i := 0; i < 3000; i++ {
+			name := fmt.Sprintf("repo-%034d", i) // 40 characters
+			sb.WriteString("  - alias: " + name + "\n    parent: ~/work\n    dir: " + name + "\n    remote: r\n    ref: main\n")
+		}
+		got, size, err := list(write("many.yaml", sb.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Truncated {
+			t.Error("truncated = false, want true for 3000 profiles")
+		}
+		if size > protocol.QueryLimit {
+			t.Errorf("answer is %d bytes, want at most %d", size, protocol.QueryLimit)
+		}
+		if n := len(got.Profiles); n == 0 || n >= 3000 {
+			t.Fatalf("got %d profiles, want a non-empty prefix", n)
+		}
+		for i, p := range got.Profiles { // a prefix of the file order, every entry whole
+			name := fmt.Sprintf("repo-%034d", i)
+			if p.Alias != name || p.Dir != name || p.Path != filepath.Join(home, "work", name) {
+				t.Fatalf("entry %d = %+v, want a whole %s", i, p, name)
+			}
+		}
+	})
+	t.Run("repo.resolve still answers", func(t *testing.T) {
+		ctx := write("one.yaml", "schema: 1\nprofiles:\n  - alias: p72\n    parent: ~/work\n    dir: prod-7.2\n    remote: r\n    ref: main\n")
+		got, err := Query(ctx, protocol.CapRepoResolve, json.RawMessage(`{"path":"`+filepath.Join(home, "work/prod-7.2")+`"}`))
+		if err != nil || !got.(protocol.RepoResolveResponse).Found {
+			t.Errorf("got %+v, %v, want found", got, err)
+		}
+	})
+	t.Run("a missing repo.yaml is an empty list", func(t *testing.T) {
+		got, _, err := list(addonsdk.Context{AddonConfig: filepath.Join(home, "absent.yaml")})
+		if err != nil || got.Truncated || got.Profiles == nil || len(got.Profiles) != 0 {
+			t.Errorf("got %+v, %v, want an empty non-nil list", got, err)
+		}
+	})
+	t.Run("an unparsable repo.yaml is an error", func(t *testing.T) {
+		if _, _, err := list(write("bad2.yaml", "profiles: [unclosed\n")); err == nil {
+			t.Error("want an error for an unparseable repo.yaml")
+		}
+	})
+	t.Run("a request that is not a JSON object is an error", func(t *testing.T) {
+		ctx := write("ok.yaml", "schema: 1\nprofiles: []\n")
+		for _, req := range []string{`[1]`, `nope`, ``} {
+			if got, err := Query(ctx, protocol.CapRepoList, json.RawMessage(req)); err == nil {
+				t.Errorf("request %q: got %+v, want an error", req, got)
+			}
 		}
 	})
 }

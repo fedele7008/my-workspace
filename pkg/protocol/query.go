@@ -42,3 +42,30 @@ type RepoResolveResponse struct {
 	Profile *RepoProfile `json:"profile,omitempty"`
 	Subpath string       `json:"subpath,omitempty"`
 }
+
+// CapRepoList is the repo add-on's capability that lists every registered repo
+// (D-13, D-15, D-17: another add-on offers or rewrites links by repo).
+const CapRepoList = "repo.list"
+
+// RepoListRequest is the (empty) request of repo.list: it is always `{}`.
+type RepoListRequest struct{}
+
+// RepoListEntry is one registered repo as repo.list reports it. Path is
+// absolute. There is no remote field on purpose: a remote URL can carry a
+// credential, and a list answer goes to other add-ons.
+type RepoListEntry struct {
+	Alias   string `json:"alias,omitempty"`
+	Dir     string `json:"dir"`
+	Project string `json:"project,omitempty"`
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path"`
+}
+
+// RepoListResponse answers repo.list: the repos in repo.yaml file order. When
+// the answer would pass QueryLimit it stops at the last whole entry and
+// Truncated is true, so a consumer is never handed a cut entry or a silently
+// short list.
+type RepoListResponse struct {
+	Profiles  []RepoListEntry `json:"profiles"`
+	Truncated bool            `json:"truncated"`
+}
