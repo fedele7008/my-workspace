@@ -6,6 +6,13 @@
 #                      and the python:2.7-slim image gen-rbt-oracle pulled
 #   MW_BUILDER=        the project buildx builder (empty falls back to plain docker build)
 #   make docker-clean  remove every project container, image and the project builder
+#
+# Local Review Board for the manual rbt sandbox (test/rb, never part of test-docker):
+#   make rb-up         start the persistent Review Board 8.1 stack and seed it
+#   make rb-down       stop it (data and the network stay)
+#   make rb-clean      remove the stack, its volumes and its network
+#   make rb-smoke      throwaway stack plus a real rbt post, leaves nothing behind
+#   RB_PORT=18088      host port (127.0.0.1 only), RB_WAIT=240 seconds to wait for the stack
 
 # Lanes, always run in this fixed order. Lane images are tagged $(IMAGE)-<lane>.
 # Plans that run in the same wave pass distinct IMAGE values so parallel runs never
@@ -45,6 +52,23 @@ PROJECT_LABEL := dev.my-workspace.project=my-workspace
 # Image name patterns that belong to this project (lane, UAT, sandbox and resource
 # images). docker-clean removes images matching these or carrying PROJECT_LABEL.
 PROJECT_IMAGE_PATTERNS := mw-test* mw-uat* mw-sandbox* mwres-*
+
+# ---- Local Review Board knobs (test/rb) -------------------------------------------
+# These live here, above the manual sandbox section, on purpose: that section's offline
+# (SANDBOX_NET=0) branch and SANDBOX_RUN_FLAGS use `:=`, which expands at parse time, and
+# the offline sandbox's `--network $(RB_NET)` flag is built inside them, so an RB_NET
+# defined further down would expand to an empty network name.
+# images.env is the single source of the stack's image digests (an override on the make
+# command line must also carry a digest, stack.sh refuses anything else).
+include test/rb/images.env
+RB_PORT ?= 18088
+RB_SMOKE_PORT ?= 18089
+RB_WAIT ?= 240
+RB_NET := mw-rb-net
+RB_DOCKER = $(DOCKER)
+RB_LABEL = $(PROJECT_LABEL)
+# Values reach test/rb/stack.sh through the environment, never through recipe text.
+export RB_IMAGE RB_DB_IMAGE RB_MEMCACHED_IMAGE RB_NGINX_IMAGE RB_PORT RB_SMOKE_PORT RB_WAIT RB_NET RB_DOCKER RB_LABEL
 ifneq ($(strip $(MW_BUILDER)),)
 BUILD := $(DOCKER) buildx build --builder $(MW_BUILDER) --load --label $(PROJECT_LABEL)
 # Create the builder when it is missing (stdout silenced, stderr kept). The last leg
@@ -231,6 +255,7 @@ SANDBOX_SSH ?= 0
 # Docker Desktop's forwarded host agent socket: root:root, mode 0660, hence --group-add 0.
 SANDBOX_SSH_SOCK := /run/host-services/ssh-auth.sock
 SANDBOX_REF = mw-sandbox-$(SANDBOX_LANE)
+SANDBOX_BUILD = $(BUILD) -f test/sandbox/Dockerfile --target $(SANDBOX_LANE) -t $(SANDBOX_REF) .
 ifeq ($(SANDBOX_NET),0)
 SANDBOX_NET_FLAGS := --network none -e GOPROXY=off
 SANDBOX_WANT_NONE := yes
@@ -275,7 +300,7 @@ sandbox: sandbox-up
 sandbox-up:
 	@set -u; $(SANDBOX_CHECK); \
 	$(ENSURE_BUILDER) || { echo "sandbox: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
-	$(BUILD) -f test/sandbox/Dockerfile --target $(SANDBOX_LANE) -t $(SANDBOX_REF) . || exit 1; \
+	$(SANDBOX_BUILD) || exit 1; \
 	if $(DOCKER) container inspect $(SANDBOX_REF) >/dev/null 2>&1; then \
 		if [ "$$($(DOCKER) container inspect -f '{{.State.Running}}' $(SANDBOX_REF))" != true ]; then \
 			$(DOCKER) start $(SANDBOX_REF) >/dev/null || exit 1; \
@@ -336,3 +361,30 @@ sandbox-clean:
 		$(DOCKER) image rm $$old >/dev/null 2>&1 && echo "sandbox: removed untagged image"; \
 	fi; \
 	true
+
+# ---- Local Review Board (test/rb) --------------------------------------------------
+# Review Board 8.1 (digest-pinned images, test/rb/images.env) with seeded demo users,
+# group and git repositories, for trying the rbt wrapper against real software. The
+# recipes only call test/rb/stack.sh, which validates the RB_* values and owns the
+# internal network. Never part of test-docker.
+.PHONY: rb-up rb-down rb-clean rb-smoke
+
+# Start the persistent stack (project mw-rb) and seed it.
+rb-up:
+	@sh test/rb/stack.sh up
+
+# Stop the stack; its volumes and the network stay.
+rb-down:
+	@sh test/rb/stack.sh down
+
+# Remove the stack with its volumes and the network.
+rb-clean:
+	@sh test/rb/stack.sh clean
+
+# Build the sandbox image of SANDBOX_LANE (latest by default), start an isolated
+# throwaway stack, run one real rbt post from a one-shot container, and clean up.
+rb-smoke:
+	@set -u; $(SANDBOX_CHECK); \
+	$(ENSURE_BUILDER) || { echo "rb-smoke: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
+	$(SANDBOX_BUILD) || exit 1; \
+	RB_SMOKE_IMAGE=$(SANDBOX_REF) sh test/rb/stack.sh smoke
