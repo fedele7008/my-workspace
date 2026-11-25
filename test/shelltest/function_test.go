@@ -196,6 +196,32 @@ func TestFunctionTemplate(t *testing.T) {
 					t.Error("the core ran although mktemp failed")
 				}
 			})
+
+			// The opposite of the plain function (D-29): a wrapper whose directive file
+			// cannot be made does not refuse, it says so and runs the real command, with
+			// the arguments unchanged and rbt's own status. The core is never started.
+			t.Run("wrapMktempfail", func(t *testing.T) {
+				h := NewHome(t)
+				h.WriteFile("failbin/mktemp", "#!/bin/sh\nexit 1\n")
+				if err := os.Chmod(h.Path("failbin/mktemp"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				h, s := setupWrap(t, d, sh, h, "failbin")
+				logPath := h.Path("fake.log")
+				r := s.Run("rbt post -r 42")
+				if r.RC != 4 {
+					t.Fatalf("rc = %d, want rbt's own 4\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if want := "my-workspace: rbt: mktemp failed; running the original rbt"; !strings.Contains(s.Transcript(), want) {
+					t.Errorf("transcript lacks %q\n%s", want, s.Transcript())
+				}
+				if got, want := fakeLog(t, logPath), "rbt\x00post\x00-r\x0042\x00\n"; got != want {
+					t.Errorf("real rbt was called as %q, want %q", got, want)
+				}
+				if _, err := os.Stat(h.Path("standin.log")); err == nil {
+					t.Error("the core ran although mktemp failed")
+				}
+			})
 		})
 	}
 }
@@ -241,6 +267,34 @@ func renderSample(t *testing.T, sh Shell) string {
 		part, err := step()
 		if err != nil {
 			t.Fatalf("render sample for %s: %v", sh, err)
+		}
+		if !strings.HasSuffix(part, "\n") {
+			part += "\n"
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+// renderWrapSample is the wrapper text init writes for an override wrap of rbt:
+// the wrapper function followed by its escape hatch rbt-ordinary, with a fixed
+// core path, so the golden file pins both templates byte for byte.
+func renderWrapSample(t *testing.T, sh Shell) string {
+	t.Helper()
+	d := dialectOf(t, sh)
+	const core = "/opt/mw/bin/my-workspace"
+	var b strings.Builder
+	for _, step := range []func() (string, error){
+		func() (string, error) {
+			return d.RenderWrap(core, dialect.FunctionSpec{Name: "rbt", Addon: "rbt", CommandID: "rbt", Wrap: "rbt", Kind: dialect.KindWrap})
+		},
+		func() (string, error) {
+			return d.RenderWrapOriginal(dialect.FunctionSpec{Name: "rbt-ordinary", Wrap: "rbt", Kind: dialect.KindOriginal})
+		},
+	} {
+		part, err := step()
+		if err != nil {
+			t.Fatalf("render wrap sample for %s: %v", sh, err)
 		}
 		if !strings.HasSuffix(part, "\n") {
 			part += "\n"
@@ -303,6 +357,26 @@ func TestRenderGolden(t *testing.T) {
 		})
 	}
 	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		name := "wrap-" + string(sh)
+		t.Run(name, func(t *testing.T) {
+			got := renderWrapSample(t, sh)
+			path := filepath.Join("testdata", "golden", name+".golden")
+			if *update {
+				if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+					t.Fatalf("write %s: %v", path, err)
+				}
+				return
+			}
+			want, err := goldenFS.ReadFile("testdata/golden/" + name + ".golden")
+			if err != nil {
+				t.Fatalf("read embedded golden: %v", err)
+			}
+			if !bytes.Equal([]byte(got), want) {
+				t.Fatalf("rendered %s wrapper text differs from %s (rerun with -update after reviewing)\n--- got ---\n%s\n--- want ---\n%s", sh, path, got, want)
+			}
+		})
+	}
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
 		name := "complete-" + string(sh)
 		t.Run(name, func(t *testing.T) {
 			got := renderCompleteSample(t, sh)
@@ -333,7 +407,7 @@ func TestRenderSyntax(t *testing.T) {
 		Fish: {"fish", "--no-execute"},
 	}
 	// Each golden file with the shell that must accept it: the init text and the
-	// completion text of every shell.
+	// completion text and the wrapper text of every shell.
 	for _, g := range []struct {
 		name   string
 		sh     Shell
@@ -341,6 +415,7 @@ func TestRenderSyntax(t *testing.T) {
 	}{
 		{"bash", Bash, "bash"}, {"zsh", Zsh, "zsh"}, {"fish", Fish, "fish"},
 		{"complete-bash", Bash, "complete-bash"}, {"complete-zsh", Zsh, "complete-zsh"}, {"complete-fish", Fish, "complete-fish"},
+		{"wrap-bash", Bash, "wrap-bash"}, {"wrap-zsh", Zsh, "wrap-zsh"}, {"wrap-fish", Fish, "wrap-fish"},
 	} {
 		sh := g.sh
 		t.Run(g.name, func(t *testing.T) {
@@ -374,4 +449,33 @@ func TestRenderSyntax(t *testing.T) {
 			}
 		})
 	}
+}
+
+// setupWrap starts a shell whose rc defines the rendered wrapper and escape hatch
+// of rbt over a stand-in core, with the fake rbt on PATH (after the optional
+// failbin directory of h, which holds a failing mktemp). MW_FAKE_RC=4 makes the
+// fake rbt exit 4, so a returned status is told from the shell's own.
+func setupWrap(t *testing.T, d dialect.Shell, sh Shell, h *Home, failDir string) (*Home, *Session) {
+	t.Helper()
+	h.WriteFile("bin/mw-standin", standinScript)
+	if err := os.Chmod(h.Path("bin/mw-standin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(h.Path("tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wrap, err := d.RenderWrap(h.Path("bin/mw-standin"), dialect.FunctionSpec{Name: "rbt", Addon: "rbt", CommandID: "rbt", Wrap: "rbt", Kind: dialect.KindWrap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig, err := d.RenderWrapOriginal(dialect.FunctionSpec{Name: "rbt-ordinary", Wrap: "rbt", Kind: dialect.KindOriginal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fixturesBin + ":/opt/mw/bin:/usr/local/bin:/usr/bin:/bin"
+	if failDir != "" {
+		path = h.Path(failDir) + ":" + path
+	}
+	env := []string{"TMPDIR=" + h.Path("tmp"), "PATH=" + path, "MW_FAKE_LOG=" + h.Path("fake.log"), "MW_FAKE_RC=4"}
+	return h, Start(t, h, sh, Interactive, StartOpts{RCPostlude: wrap + orig, ExtraEnv: env})
 }

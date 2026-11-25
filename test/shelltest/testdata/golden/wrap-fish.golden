@@ -1,0 +1,27 @@
+function rbt --description 'my-workspace: rbt rbt'
+    set -l __mw_f
+    if test ! -x '/opt/mw/bin/my-workspace'
+        builtin printf '%s\n' 'my-workspace: rbt: core binary not found; running the original ''rbt' >&2
+        command 'rbt' $argv
+        return $status
+    end
+    for __mw_d in "$XDG_RUNTIME_DIR" "$TMPDIR" /tmp
+        test -n "$__mw_d"; and test -d "$__mw_d"; and test -w "$__mw_d"; or continue
+        set __mw_f (command mktemp $__mw_d/mw.XXXXXXXX 2>/dev/null)
+        test -n "$__mw_f"; and break
+        set __mw_f
+    end
+    if test -z "$__mw_f"
+        builtin printf '%s\n' 'my-workspace: rbt: mktemp failed; running the original ''rbt' >&2
+        command 'rbt' $argv
+        return $status
+    end
+    MW_DIRECTIVE_FILE=$__mw_f MW_SHELL=fish '/opt/mw/bin/my-workspace' run --wrap 'rbt' 'rbt' 'rbt' -- $argv
+    set -l __mw_rc $status
+    test -s $__mw_f; and source $__mw_f
+    command rm -f -- $__mw_f
+    return $__mw_rc
+end
+function rbt-ordinary --description 'my-workspace: original rbt'
+    command 'rbt' $argv
+end
