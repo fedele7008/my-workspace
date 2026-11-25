@@ -1,0 +1,145 @@
+# RBT-06, RBT-07, D-25, D-26 through the shipped binaries: a review request the
+# user names with an alias is updated with `review update <alias>`, which posts
+# `rbt post -r <id>` with the active profile's options and is refused whenever it
+# would reach another Review Board server than the one the alias was recorded on.
+# The fake rbt (argv logger) stands in for rbt 0.6.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:$PATH
+
+exec my-workspace run rbt review -- profile add work --server https://rb.test --repository core
+exec my-workspace run rbt review -- profile add other --server https://rb.other
+exec my-workspace run rbt review -- profile add blank
+exec my-workspace run rbt review -- profile use work --global
+
+# RBT-06: the alias is recorded with the active profile's server, filed under a bug
+# that is created because it is new
+exec my-workspace run rbt review -- alias add 4567 p72-fix --bug JIRA-1
+stderr 'created bug JIRA-1'
+stderr 'recorded review request 4567 on https://rb.test as p72-fix'
+exec my-workspace run rbt review -- alias ls
+stdout '^p72-fix  #4567  https://rb.test  JIRA-1\n$'
+cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# RBT-07: update posts to that request, the profile's options right after the verb,
+# and says which request it updates before it posts
+env MW_FAKE_LOG=$WORK/update.log
+exec my-workspace run rbt review -- update p72-fix
+stderr '^→ rbt profile work \(default\)$'
+stderr '^→ updating review request 4567 on https://rb.test \(p72-fix\)$'
+argvlog update.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\]$'
+
+# every verb works under both names; the wrapper's own flags may come before the verb
+env MW_FAKE_LOG=$WORK/rbtname.log
+exec my-workspace run rbt rbt -- update p72-fix
+argvlog rbtname.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\]$'
+exec my-workspace run rbt rbt -- --dry-run update p72-fix
+stdout '^rbt post --server=https://rb.test --repository=core -r 4567\n$'
+exec my-workspace run rbt rbt -- alias ls
+stdout '^p72-fix  #4567  https://rb.test  JIRA-1\n$'
+
+# the user's own words follow -r <id>, and a revision range stays one word
+env MW_FAKE_LOG=$WORK/words.log
+exec my-workspace run rbt review -- update p72-fix --summary 'second round' HEAD~2..HEAD
+argvlog words.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\] \[--summary\] \[second round\] \[HEAD~2..HEAD\]$'
+
+# D-10: --dry-run prints the exact post line and runs nothing, wherever it is typed
+env MW_FAKE_LOG=$WORK/dry.log
+exec my-workspace run rbt review -- update p72-fix --dry-run
+stdout '^rbt post --server=https://rb.test --repository=core -r 4567\n$'
+exec my-workspace run rbt review -- update --dry-run p72-fix
+stdout '^rbt post --server=https://rb.test --repository=core -r 4567\n$'
+! argvlog dry.log
+
+# RBT-07, T-04-24: update never uses -u and never takes -r from the user, in any
+# spelling; rbt does not run
+env MW_FAKE_LOG=$WORK/refused.log
+! exec my-workspace run rbt review -- update p72-fix -u
+stderr 'update sets -r itself'
+! exec my-workspace run rbt review -- update p72-fix --update
+stderr 'update sets -r itself'
+! exec my-workspace run rbt review -- update p72-fix -r 9
+stderr 'update sets -r itself'
+! exec my-workspace run rbt review -- update p72-fix --review-request-id=9
+stderr 'update sets -r itself'
+! exec my-workspace run rbt review -- update p72-fix -pu
+stderr 'update sets -r itself'
+! exec my-workspace run rbt review -- update nosuch
+stderr 'no review request alias nosuch'
+! argvlog refused.log
+
+# T-04-23: another profile's server is refused, naming both servers, the alias and
+# the id, and rbt does not run
+! exec my-workspace run rbt review -- update p72-fix --profile other
+stderr 'p72-fix belongs to https://rb.test \(review request 4567\); the active rbt profile other posts to https://rb.other'
+! exec my-workspace run rbt rbt -- update p72-fix -P other
+stderr 'p72-fix belongs to https://rb.test'
+! argvlog refused.log
+
+# an unknown effective server refuses (fail closed): a profile without a server, or
+# no profile at all, names what to set
+! exec my-workspace run rbt review -- update p72-fix --profile blank
+stderr 'cannot check the server for p72-fix: set server in rbt profile blank or pass --server'
+! exec my-workspace run rbt review -- update p72-fix --no-profile
+stderr 'cannot check the server for p72-fix: no rbt profile applies here; pass --server URL'
+! argvlog refused.log
+
+# a --server on the line that names the recorded server (spelled differently) is
+# allowed, and no second --server is injected
+env MW_FAKE_LOG=$WORK/flag.log
+exec my-workspace run rbt review -- update p72-fix --profile other --server https://RB.test:443/
+argvlog flag.log
+stdout '^rbt \[post\] \[-r\] \[4567\] \[--server\] \[https://RB.test:443/\]$'
+exec my-workspace run rbt review -- update p72-fix --no-profile --server=https://rb.test
+# ...and one that names another server is refused even when the profile matches
+! exec my-workspace run rbt review -- update p72-fix --server https://rb.other
+stderr 'p72-fix belongs to https://rb.test \(review request 4567\); --server on the line posts to https://rb.other'
+# ...and a --server rbt would not read as an option (after a revision) cannot be trusted
+! exec my-workspace run rbt review -- update p72-fix HEAD --server https://rb.test
+stderr 'cannot tell which server p72-fix would post to'
+
+# RBT-07 idempotency: the same update twice runs rbt with the same words both times
+# and writes nothing to the records
+env MW_FAKE_LOG=$WORK/twice.log
+exec my-workspace run rbt review -- update p72-fix HEAD
+exec my-workspace run rbt review -- update p72-fix HEAD
+argvlog twice.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\] \[HEAD\]\nrbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\] \[HEAD\]\n$'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# RBT-06 adjacency: the alias and the (server, id) are each recorded once, servers
+# compared after normalisation, and a refused add changes nothing
+! exec my-workspace run rbt review -- alias add 9999 p72-fix
+stderr 'review request alias p72-fix is already used \(review request 4567 on https://rb.test\)'
+! exec my-workspace run rbt review -- alias add 4567 again --server https://RB.test:443/
+stderr 'review request 4567 on https://RB.test:443/ is already recorded as alias p72-fix'
+! exec my-workspace run rbt review -- alias add 4570 hotfix --server rb.test
+stderr 'must be an http or https URL'
+! exec my-workspace run rbt review -- alias add 4570 4570
+stderr 'only digits'
+! exec my-workspace run rbt review -- alias add abc hotfix
+stderr 'is not a review request id'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# RBT-06 empty: with no records `alias ls` says so
+env XDG_CONFIG_HOME=$WORK/xdg2/config
+exec my-workspace run rbt review -- alias ls
+stdout '^no review request aliases\n$'
+# ...and without a server to record it on (no profile, no --server) an add refuses
+! exec my-workspace run rbt review -- alias add 4570 hotfix
+stderr 'no server known for review request 4570: pass --server URL or set server in the rbt profile'
+exec my-workspace run rbt review -- alias ls
+stdout '^no review request aliases\n$'
+-- xdg2/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true

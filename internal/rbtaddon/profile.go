@@ -301,12 +301,16 @@ type model struct {
 var yamlLineRE = regexp.MustCompile(`line (\d+): (.*)`)
 
 // parseError turns a YAML library error into `rbt.yaml line N: msg`.
-func parseError(err error) error {
+func parseError(err error) error { return parseErrorFor("rbt.yaml", err) }
+
+// parseErrorFor is parseError for the file called label (rbt.reviews.yaml shares
+// the parsing code).
+func parseErrorFor(label string, err error) error {
 	msg := strings.TrimPrefix(err.Error(), "yaml: ")
 	if m := yamlLineRE.FindStringSubmatch(msg); m != nil {
-		return fmt.Errorf("rbt.yaml line %s: %s", m[1], strings.SplitN(m[2], "\n", 2)[0])
+		return fmt.Errorf("%s line %s: %s", label, m[1], strings.SplitN(m[2], "\n", 2)[0])
 	}
-	return fmt.Errorf("rbt.yaml: %s", strings.SplitN(msg, "\n", 2)[0])
+	return fmt.Errorf("%s: %s", label, strings.SplitN(msg, "\n", 2)[0])
 }
 
 func lineErr(n *yamlio.Node, format string, args ...any) error {
@@ -336,9 +340,14 @@ func isNullDocument(n *yamlio.Node) bool {
 // parseDoc reads the bytes into a document. doc is nil for an empty or
 // comment-only file, with the comment text carried for the bootstrap.
 func parseDoc(data []byte) (doc *yamlio.Node, comment string, err error) {
+	return parseDocFor("rbt.yaml", data)
+}
+
+// parseDocFor is parseDoc for the file called label.
+func parseDocFor(label string, data []byte) (doc *yamlio.Node, comment string, err error) {
 	n, err := yamlio.UnmarshalNode(data)
 	if err != nil {
-		return nil, "", parseError(err)
+		return nil, "", parseErrorFor(label, err)
 	}
 	if n.Kind == 0 || len(n.Content) == 0 || isNullDocument(n) {
 		var comments []string
