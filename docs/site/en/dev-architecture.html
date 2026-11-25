@@ -58,7 +58,9 @@
 <li><a href="#components">Components</a></li>
 <li><a href="#shell-start">Shell start</a></li>
 <li><a href="#running-a-command">Running a command</a></li>
+<li><a href="#wrapped-commands">Wrapped commands</a></li>
 <li><a href="#capability-queries">Capability queries</a></li>
+<li><a href="#events">Events</a></li>
 <li><a href="#the-picker">The picker</a></li>
 <li><a href="#signals-and-the-bounded-wait">Signals and the bounded wait</a></li>
 <li><a href="#tab-completion">Tab completion</a></li>
@@ -79,12 +81,12 @@
 <h2 id="components"><a class="anchor" href="#components">Components</a></h2>
 <p>Each part has one job, and most safety rules live at the borders between them.</p>
 <h3 id="the-core-binary"><a class="anchor" href="#the-core-binary">The core binary</a></h3>
-<p><code>my-workspace</code> (entry point <code>cmd/my-workspace</code>, command tree in <code>internal/cli</code>) is a static Go binary. Its public commands are <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code> (with <code>enable</code>, <code>disable</code> and <code>rename</code>), <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code> and <code>version</code>. The hidden commands <code>run</code>, <code>query</code>, <code>pick</code> and <code>__complete-fn</code> are called by generated functions and add-ons and are never typed by hand. Cobra's own <code>__complete</code> is hidden too, and the entry function's completer calls it.</p>
+<p><code>my-workspace</code> (entry point <code>cmd/my-workspace</code>, command tree in <code>internal/cli</code>) is a static Go binary. Its public commands are <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code> (with <code>enable</code>, <code>disable</code> and <code>rename</code>), <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code> and <code>version</code>. The hidden commands <code>run</code>, <code>query</code>, <code>notify</code>, <code>pick</code> and <code>__complete-fn</code> are called by generated functions and add-ons and are never typed by hand. Cobra's own <code>__complete</code> is hidden too, and the entry function's completer calls it.</p>
 <p>The core loads the configuration, finds add-ons, reads each one's <a href="glossary.html#manifest">manifest</a> and generates the init script. It also validates directives, passes <a href="glossary.html#capability-query">capability queries</a> between add-ons and draws the <a href="glossary.html#picker">picker</a>. It answers Tab completion, edits <code>config.yaml</code> for the user and never changes shell state itself.</p>
 <p>The core also owns the workspace bundle and the <code>doctor</code> report. It also owns the shell hook in the user's <a href="glossary.html#rc-file">rc files</a>. <a href="#exporting-a-workspace">Exporting a workspace</a>, <a href="#importing-a-workspace">Importing a workspace</a> and <a href="#checking-the-setup">Checking the setup</a> follow those paths.</p>
 <h3 id="add-on-executables"><a class="anchor" href="#add-on-executables">Add-on executables</a></h3>
 <p>An add-on is any executable named <code>my-workspace-NAME</code> that speaks <a href="glossary.html#protocol">protocol</a> 1, the contract between the core and its add-ons. The core looks in the add-on directory first and then on <code>PATH</code>, and runs an add-on only when <code>config.yaml</code> enables it.</p>
-<p>Two add-ons ship in this repository. <code>my-workspace-repo</code> manages repository <a href="glossary.html#profile">profiles</a>. <code>my-workspace-example</code> is a small bookmark jumper, and the protocol conformance tests also run against it.</p>
+<p>Three add-ons ship in this repository. <code>my-workspace-repo</code> manages repository <a href="glossary.html#profile">profiles</a>. <code>my-workspace-rbt</code> wraps <code>rbt</code> and keeps review profiles and aliases (see <a href="#wrapped-commands">Wrapped commands</a>). <code>my-workspace-example</code> is a small bookmark jumper, and the protocol conformance tests also run against it.</p>
 <p>Add-ons never write shell code. They append typed JSON directives (<code>cd</code>, <code>export</code>, <code>unset</code>, <code>path_prepend</code>, <code>path_remove</code>), and the core renders them. Shell quoting therefore lives in one audited place, and add-on authors never need to know which shell the user runs.</p>
 <h3 id="the-generated-shell-functions"><a class="anchor" href="#the-generated-shell-functions">The generated shell functions</a></h3>
 <p><code>eval "$(my-workspace init bash)"</code> defines the functions in bash, and the same line with <code>zsh</code> works in zsh; fish uses <code>my-workspace init fish | source</code>. The script defines one <a href="glossary.html#entry-function">entry function</a>, named by <code>core.entry_name</code> (default <code>mw</code>), and one function per add-on command under the name the user chose.</p>
@@ -145,10 +147,95 @@
 </tbody>
 </table>
 </div>
+<h2 id="wrapped-commands"><a class="anchor" href="#wrapped-commands">Wrapped commands</a></h2>
+<p>A wrapped command is one the user already types, such as <code>rbt</code>, that an add-on takes over. It follows the path in <a href="#running-a-command">Running a command</a>, with a fallback at every step. The user typed <code>rbt</code> and expects rbt to run, whatever state my-workspace is in. This section follows one call from the keyboard to the real program: the shell wrapper calls <code>run --wrap</code> in the core, the core runs the add-on, and the add-on runs the real command. <a href="dev-addon-protocol.html#wrapped-commands">Add-on protocol and SDK</a> is the contract, and the <a href="addon-rbt.html#how-the-wrapper-works">rbt add-on guide</a> is the user's side.</p>
+<h3 id="the-wrapper-and-the-escape-hatch"><a class="anchor" href="#the-wrapper-and-the-escape-hatch">The wrapper and the escape hatch</a></h3>
+<p>In the default override mode, init defines a function named <code>rbt</code> in the user's shell. The templates for bash, zsh and fish are in <code>internal/dialect/templates</code>. Typing <code>rbt post</code> does this:</p>
+<ol>
+<li>The function checks that the core binary is executable. If not, it prints one line on stderr and runs the real command with the same arguments.</li>
+<li>It makes the temporary directive file. If that fails, the answer is the same: one line, then the real command.</li>
+<li>It runs <code>my-workspace run --wrap rbt rbt rbt -- post</code>: the wrapped command, the add-on and the command id.</li>
+<li><code>run</code> starts the add-on as in <a href="#running-a-command">Running a command</a>. If anything fails before the add-on starts, <code>run</code> prints one line and replaces itself with the real command, found on <code>PATH</code> as a file, with the same arguments.</li>
+<li>The add-on has its own guard. A panic before it launched rbt becomes one line and a plain run of rbt with the original arguments. A call made while <code>MW_RBT_WRAP_ACTIVE</code> is set is nested, for example a script that rbt runs and that calls <code>rbt</code> again, and it goes straight to the real rbt with no profile and no wrapper verbs.</li>
+<li>The add-on hands the terminal to real rbt. For most calls it replaces itself with rbt, so rbt has the user's terminal and process group, and the status the shell sees is rbt's own. Ctrl-C reaches rbt directly. The core and the add-on catch their own copies and wait, as in <a href="#signals-and-the-bounded-wait">Signals and the bounded wait</a>.</li>
+<li>When rbt is done, the function sources the directive file if it holds anything. That is how <code>review profile use</code> sets a variable in the live shell.</li>
+</ol>
+<p>Each layer has its own failure and its own answer:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>What fails</th>
+<th>What the user gets</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shell function</td>
+<td>The core binary is not executable, or no temporary file can be made</td>
+<td>One line on stderr, then the real command with the same arguments</td>
+</tr>
+<tr>
+<td><code>run --wrap</code></td>
+<td>The directories or <code>config.yaml</code> are unusable, the add-on is not enabled, not found or cannot start, the core cannot find itself, or the directive channel cannot be made</td>
+<td>One line on stderr, then the real command takes the core's place</td>
+</tr>
+<tr>
+<td>Add-on</td>
+<td>A panic before rbt was launched</td>
+<td>One line, then rbt with the same arguments</td>
+</tr>
+<tr>
+<td>Add-on</td>
+<td><code>MW_RBT_WRAP_ACTIVE</code> is already set</td>
+<td>rbt with the same arguments, nothing added</td>
+</tr>
+<tr>
+<td>Nothing</td>
+<td>The real command is not on <code>PATH</code></td>
+<td><code>rbt not found on PATH</code>, exit status 127</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>One rule holds at every layer. After the add-on has started, nobody falls back, because the real command may have run already. A panic after the launch prints <code>internal error after rbt started</code> and never starts rbt a second time.</p>
+<p>The escape hatch is the second generated function. In override mode it is <code>rbt-ordinary</code> by default, and its whole body runs the real command (<code>command rbt</code> in every shell) with the arguments it got, so it never involves the core and works when the core is broken. In side-by-side mode there is no hatch. The real command stays <code>rbt</code>, and the wrapper is <code>rbt-enhanced</code>. <code>my-workspace doctor</code> reports a wrapper with its hatch as being there on purpose, and warns, with the config key to set, when the hatch name was dropped.</p>
+<h3 id="profiles-and-injected-options"><a class="anchor" href="#profiles-and-injected-options">Profiles and injected options</a></h3>
+<p>For an rbt verb that has options a profile can set, the add-on chooses a profile and builds one argument list for the real rbt.</p>
+<ul>
+<li><strong>The wrapper's own flags</strong> are <code>--dry-run</code>, <code>--no-profile</code> and <code>--profile NAME</code> (<code>-P NAME</code>). They are removed before rbt sees the line. They are looked for before the verb and in the option region of an rbt verb, up to the first free argument. After that, the words belong to rbt. A wrapper verb such as <code>review</code>, or a word rbt does not know, keeps everything after it.</li>
+<li><strong>The profile</strong> is chosen by precedence, highest first: <code>--no-profile</code> (none), the one-call override (<code>--profile</code>, else <code>MW_RBT_PROFILE</code>), the terminal's switch (<code>MW_RBT_PROFILE_TERMINAL</code>, exported by <code>review profile use</code>), the link of the repo the call is made in, the default profile, none. A profile named at the override or terminal level that does not exist is an error and never falls back to the default, because the call could reach another server than the one the user asked for.</li>
+<li><strong>The repo of the call</strong> comes from the core. The add-on asks <code>repo.resolve</code> for the working directory. Links in <code>rbt.yaml</code> name a repo by its effective name, the alias else the directory name. An exact link beats a single pattern link, and two matching patterns are ambiguous and refused.</li>
+<li><strong>The option table</strong> is generated from the real RBTools 0.6 releases by <code>make gen-rbt-oracle</code> (<code>tools/rbt-oracle</code>) into <code>internal/rbtaddon/optable_gen.go</code>. For each verb it lists every option, whether it takes a value, and the first 0.6.x release that has it.</li>
+<li><strong>Injection</strong> adds a profile's option only when rbt 0.6 accepts it for that verb and the user has not passed it in any spelling. Each one is added as a single <code>--option=value</code> token right after the verb, never at the end, because after the first free argument rbt reads options as free arguments. The user's own words keep their order and content. Extra options stored in the profile follow, for every verb whose table lists them. The argument list is a <code>[]string</code> from start to end, so a stored value can never become a second word.</li>
+<li><strong><code>--dry-run</code></strong> shows the call and does not run it. It prints the profile line, then the exact command on stdout as one line that pastes into bash, zsh and fish, then one <code>injected:</code> line on stderr per added token. It never looks for rbt, and it exits 0.</li>
+</ul>
+<p>One stderr line says which profile applies and why, or that none does. Verbs that no profile option applies to print nothing.</p>
+<h3 id="capturing-a-new-review-request"><a class="anchor" href="#capturing-a-new-review-request">Capturing a new review request</a></h3>
+<p><code>rbt post</code> is the one verb whose output the add-on reads, because it needs the number of the review request that was created. Every other verb is handed over to rbt with <code>exec</code>.</p>
+<p>For <code>post</code>, real rbt runs as a waited child. Its stdout is a pipe: every byte is copied to the terminal as it arrives, and the last 64 KiB are kept. Its stdin and stderr stay the terminal, so rbt's prompts work. RBTools is a Python program, and with stdout a pipe it would buffer its output and pick the locale's encoding, which can fail on a title. The add-on therefore sets <code>PYTHONUNBUFFERED=1</code>, so prompts and lines appear when rbt prints them, and <code>PYTHONIOENCODING=utf-8</code> unless the user set one.</p>
+<p>When rbt exits 0, the add-on reads the kept output for the line rbt 0.6 prints, <code>Review request #N posted.</code>, and for the review's URL on a line of its own. When either is missing, nothing is offered. The status the wrapper returns is rbt's in every case.</p>
+<p>Two things run after a successful call, both as run hooks (<code>registerRunHook</code> in <code>internal/rbtaddon/capture.go</code>). A hook that wants to run after a call turns that call into a waited child too, and hooks run only when rbt exited 0.</p>
+<ul>
+<li>The save offer follows <code>post</code>. When a terminal can be opened, one small form offers to save the new request under bugs and an alias in <code>rbt.reviews.yaml</code>.</li>
+<li>The link offer follows a call in a repo that has no link, made with a profile the user chose by hand. It asks once whether to link the repo to that profile. A yes writes the link, and anything else is remembered in <code>state.json</code> so the repo is not asked again. Anything the user typed while rbt ran is thrown away first, so a stray key can never answer a question they have not seen.</li>
+</ul>
+<p>Neither offer changes rbt's output or its exit status.</p>
 <h2 id="capability-queries"><a class="anchor" href="#capability-queries">Capability queries</a></h2>
 <p>Sometimes one add-on needs an answer that only another add-on has. An add-on never reads or runs another add-on, so it asks the core instead.</p>
 <p>It runs <code>my-workspace query &lt;provider&gt;.&lt;capability&gt;</code> with a JSON request on stdin. The core checks that the provider is enabled and lists the capability in its manifest <code>provides</code>. It then calls <code>__query &lt;capability&gt;</code> with the same limits as other protocol calls, an answer capped at 64 KiB, and <code>MW_QUERY_DEPTH=1</code>. A query made while that variable is set is refused, so queries cannot chain.</p>
-<p>Exit codes are 2 for a usage problem, 69 when the provider failed, 78 for an unusable config and 127 when the provider is unavailable. The one capability today is <code>repo.resolve</code>, which maps an absolute path to the registered repo profile that contains it.</p>
+<p>Exit codes are 2 for a usage problem, 69 when the provider failed, 78 for an unusable config and 127 when the provider is unavailable. Two capabilities exist today, and the repo add-on answers both. <code>repo.resolve</code> maps an absolute path to the registered repo profile that contains it, and <code>repo.list</code> lists every registered repo, without its remote.</p>
+<h2 id="events"><a class="anchor" href="#events">Events</a></h2>
+<p>An event is how one add-on tells others that something happened. <a href="dev-addon-protocol.html#events">Events in the protocol page</a> has the contract. This section follows the one event that exists, <code>repo.renamed</code>, from the repo add-on to the rbt add-on.</p>
+<p>A link in <code>rbt.yaml</code> names a repo by its effective name, the alias else the directory name. When <code>repo edit</code> or <code>repo mv</code> changes that name, the link would go stale. This is what happens:</p>
+<ol>
+<li>The repo add-on stores the change first. Then it calls <code>Notify</code>, which runs <code>my-workspace notify repo.renamed</code> with <code>{"old":"p72","new":"p72b"}</code> on stdin.</li>
+<li>The core refuses the call when <code>MW_EVENT_DEPTH</code> is set. Otherwise it loads the config and takes every enabled add-on except the sender whose manifest lists <code>repo.renamed</code> in <code>events</code>.</li>
+<li>For each one it makes a bounded <code>__event</code> call, with <code>MW_EVENT_DEPTH=1</code> in the environment so the handler cannot send another event. The core prints a failing handler's one line on stderr and goes on. <code>notify</code> exits 0.</li>
+<li>The rbt handler rewrites the exact links of the old name, and says so in one line. A pattern link is never rewritten. When the rename changes which profile a repo gets through a pattern, the line says that instead. It also forgets the declined link offers for both names in <code>state.json</code>. A delivery whose rename is already done says nothing and writes nothing, and a link-less <code>rbt.yaml</code> is never created or touched by an event.</li>
+</ol>
+<p>The event is a hint, delivered at most once. <code>rbt.yaml</code> and the repo list are the truth. When the event is missed, the link names a repo that is not registered. <code>my-workspace doctor</code> asks <code>repo.list</code> and lists that link as dangling, together with the commands that fix it: link the new name and unlink the old one, or just unlink. So nothing about the links depends on the event arriving.</p>
 <h2 id="the-picker"><a class="anchor" href="#the-picker">The picker</a></h2>
 <p>The picker is the list the user sees when a name matches several profiles. The core draws it, so every add-on gets the same picker and the same keys. Repo add-on forms share its Ctrl-Z rule, covered here too.</p>
 <h3 id="drawing-and-keys"><a class="anchor" href="#drawing-and-keys">Drawing and keys</a></h3>
@@ -386,6 +473,21 @@
 <td>When each repo profile was last used, for ordering (with its own <code>.recent.json.lock</code>).</td>
 </tr>
 <tr>
+<td><code>rbt.yaml</code></td>
+<td>config</td>
+<td>The rbt add-on's profiles, default profile and repo links. It is the add-on's own file (<code>MW_ADDON_CONFIG</code>).</td>
+</tr>
+<tr>
+<td><code>rbt.reviews.yaml</code></td>
+<td>config</td>
+<td>The rbt add-on's bugs and review request aliases, next to <code>rbt.yaml</code> in the config directory.</td>
+</tr>
+<tr>
+<td><code>rbt/state.json</code></td>
+<td>state</td>
+<td>The repos where the user declined the rbt link offer. It is a convenience, so a missing or bad file is only a warning.</td>
+</tr>
+<tr>
 <td><code>init-last-good-&lt;shell&gt;.json</code></td>
 <td>cache</td>
 <td>The last good init script and effective config for one shell.</td>
@@ -393,7 +495,7 @@
 <tr>
 <td><code>manifests/&lt;name&gt;.json</code></td>
 <td>cache</td>
-<td>The cached manifest or deterministic failure of one add-on executable. The entry carries a generation number (<code>manifestCacheGen</code>, 3 now), so a manifest cached before a field existed is read again.</td>
+<td>The cached manifest or deterministic failure of one add-on executable. The entry carries a generation number (<code>manifestCacheGen</code>, 5 now), so a manifest cached before a field existed is read again.</td>
 </tr>
 <tr>
 <td><code>backups/&lt;timestamp&gt;/</code></td>
@@ -416,6 +518,7 @@
 <li>Add-ons are opt-in and are never executed unless enabled. Discovery only reads directory entries and file modes.</li>
 <li>A program from a bundle is installed and run only after the user's yes (<code>--yes</code>, or <code>y</code> on the terminal). Without one it is not written at all, so nothing can run it later, and <code>import --resume</code> asks the same question.</li>
 <li>The shell never breaks: configuration problems become warnings, a last good replay or the entry function alone.</li>
+<li>The real command is always reachable. A wrapper falls back to the original command at every step before the add-on starts, passes nested calls straight through and never starts the original twice. In override mode an escape-hatch function that never involves the core keeps the original one word away, and side-by-side mode leaves the original untouched.</li>
 <li>stdout is the data channel and stderr is for people. Init prints only the script on stdout, and add-on progress goes to stderr.</li>
 <li>Everything printed from files the user might have pasted from elsewhere is stripped of control characters, and credentials in remote URLs are shown redacted.</li>
 <li>Protocol calls are bounded in time, size and input, and they all go through the one hardened runner in <code>internal/addon</code>: its own process group, a size cap and a deadline. Completion and validation use it too. The interactive <code>run</code> is the one deliberate exception, bounded by its directive file caps instead.</li>
