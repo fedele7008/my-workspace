@@ -1,0 +1,96 @@
+package shelltest
+
+import (
+	"strings"
+	"testing"
+)
+
+// searchHome is a home with the rbt add-on enabled, a default rbt profile on
+// https://rb.test and the records of the search tests: p72-fix (review request
+// #4567 under the bug JIRA-1), p73-ui (#4570, unfiled) and the bug JIRA-1. The fake
+// rbt is on PATH and logs to fake.log; it answers a post as review request 4567.
+func searchHome(t *testing.T) (*Home, *Session) {
+	t.Helper()
+	h := NewHome(t)
+	enableRbt(h)
+	s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{
+		fakePATH, "MW_FAKE_LOG=" + h.Path("fake.log"), "MW_FAKE_RBT_RR=4567",
+	}})
+	for _, cmd := range []string{
+		"review profile add work --server https://rb.test",
+		"review profile use work --global",
+		"review bug add JIRA-1 --title 'login is slow'",
+		"review alias add 4567 p72-fix --bug JIRA-1",
+		"review alias add 4570 p73-ui",
+	} {
+		if r := s.Run(cmd); r.RC != 0 {
+			t.Fatalf("%q rc = %d\ntranscript:\n%s", cmd, r.RC, s.Transcript())
+		}
+	}
+	return h, s
+}
+
+// searchPicker is a string only the picker draws (its header), so the pty's echo of
+// the typed command can never satisfy a wait for it.
+const searchPicker = "alias or bug"
+
+// TestRbtSearch (RBT-08; D-27): `review search fix` opens the core picker over the
+// saved review requests and bugs, pre-filtered with fix; Enter prints the pick as
+// alias, server, id and URL, tab separated, on stdout; that line composes into
+// `review update "$(review search fix)"`; Esc prints nothing and exits 130.
+func TestRbtSearch(t *testing.T) {
+	RequireContainer(t)
+	t.Run(Lane()+"/bash", func(t *testing.T) {
+		t.Run("Enter prints the picked request as one line", func(t *testing.T) {
+			h, s := searchHome(t)
+			r := s.RunKeys(`review search fix > "$MW_OUT/pick"`, Key{WaitFor: searchPicker, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review search fix rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			want := "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"
+			if got := readOut(t, h, "pick"); got != want {
+				t.Errorf("stdout = %q, want %q\ntranscript:\n%s", got, want, s.Transcript())
+			}
+			if !strings.Contains(s.Transcript(), "p72-fix") {
+				t.Errorf("the picker never showed p72-fix\ntranscript:\n%s", s.Transcript())
+			}
+		})
+
+		t.Run("the line composes with update", func(t *testing.T) {
+			h, s := searchHome(t)
+			r := s.RunKeys(`review update "$(review search fix)"`, Key{WaitFor: searchPicker, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review update \"$(review search fix)\" rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if log := fakeLog(t, h.Path("fake.log")); !strings.Contains(log, "\x00-r\x004567\x00") {
+				t.Errorf("the fake rbt was not asked to post -r 4567: %q\ntranscript:\n%s", log, s.Transcript())
+			}
+		})
+
+		t.Run("a bug prints a line for each request under it", func(t *testing.T) {
+			h, s := searchHome(t)
+			r := s.RunKeys(`review search login > "$MW_OUT/bug"`, Key{WaitFor: searchPicker, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review search login rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if got, want := readOut(t, h, "bug"), "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"; got != want {
+				t.Errorf("stdout = %q, want %q\ntranscript:\n%s", got, want, s.Transcript())
+			}
+		})
+
+		t.Run("Esc prints nothing and exits 130", func(t *testing.T) {
+			h, s := searchHome(t)
+			before := reviewRecords(h)
+			r := s.RunKeys(`review search > "$MW_OUT/esc"`, Key{WaitFor: searchPicker, Send: "\x1b"})
+			if r.RC != 130 {
+				t.Fatalf("review search + Esc rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if got := readOut(t, h, "esc"); got != "" {
+				t.Errorf("stdout = %q after Esc, want empty", got)
+			}
+			if got := reviewRecords(h); got != before {
+				t.Errorf("rbt.reviews.yaml changed by a cancelled search:\n%s\nwas:\n%s", got, before)
+			}
+		})
+	})
+}

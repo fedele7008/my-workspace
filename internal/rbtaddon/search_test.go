@@ -27,9 +27,9 @@ type pickAnswer struct {
 func newSearchEnv(t *testing.T, answers ...pickAnswer) *searchEnv {
 	t.Helper()
 	e := &searchEnv{offerEnv: newOfferEnv(t, ""), answers: answers}
-	old := pickFn
-	t.Cleanup(func() { pickFn = old })
-	pickFn = func(_ addonsdk.Context, req protocol.PickRequest) (string, error) {
+	pickStub = nil
+	t.Cleanup(func() { pickStub = nil })
+	pickStub = func(req protocol.PickRequest) (string, error) {
 		e.asked = append(e.asked, req)
 		if len(e.answers) == 0 {
 			t.Errorf("the picker was asked %d times, want fewer", len(e.asked))
@@ -58,7 +58,7 @@ func (e *searchEnv) seedSearch(t *testing.T) {
 // many requests they hold.
 func TestSearchRows(t *testing.T) {
 	recs := Records{
-		Bugs: []Bug{{ID: "JIRA-1", Title: "login\x1b[31m slow", Note: "n\x1b]0;x\a"}, {ID: "JIRA-2"}},
+		Bugs: []Bug{{ID: "JIRA-1", Title: "login\x1b[31m slow", Note: "n\x1b]0;x\a"}, {ID: "JIRA-2"}, {ID: "JIRA-3"}},
 		Requests: []Request{
 			{Alias: "p72-fix", Server: "https://rb.test:8080/", ID: 4567, Bugs: []string{"JIRA-1", "JIRA-2"}, Note: "see \x1b[2Jthis"},
 			{Alias: "p73-ui", Server: "https://rb.test", ID: 4570},
@@ -70,7 +70,7 @@ func TestSearchRows(t *testing.T) {
 	for _, it := range rows {
 		ids = append(ids, it.ID)
 	}
-	if want := []string{"r:p72-fix", "r:p73-ui", "r:p74", "b:JIRA-1", "b:JIRA-2"}; !reflect.DeepEqual(ids, want) {
+	if want := []string{"r:p72-fix", "r:p73-ui", "r:p74", "b:JIRA-1", "b:JIRA-2", "b:JIRA-3"}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("row ids = %v, want %v", ids, want)
 	}
 	if want := []string{"p72-fix", "#4567", "rb.test:8080", "JIRA-1, JIRA-2"}; !reflect.DeepEqual(rows[0].Cells, want) {
@@ -79,8 +79,8 @@ func TestSearchRows(t *testing.T) {
 	if want := []string{"p73-ui", "#4570", "rb.test", "unfiled"}; !reflect.DeepEqual(rows[1].Cells, want) {
 		t.Errorf("unfiled request cells = %q, want %q", rows[1].Cells, want)
 	}
-	if rows[3].Cells[0] != "bug JIRA-1" || rows[3].Cells[2] != "2 requests" || rows[4].Cells[2] != "0 requests" {
-		t.Errorf("bug cells = %q and %q, want the request counts 2 and 0", rows[3].Cells, rows[4].Cells)
+	if rows[3].Cells[0] != "bug JIRA-1" || rows[3].Cells[2] != "2 requests" || rows[4].Cells[2] != "1 request" || rows[5].Cells[2] != "0 requests" {
+		t.Errorf("bug cells = %q, %q and %q, want the request counts 2, 1 and 0", rows[3].Cells, rows[4].Cells, rows[5].Cells)
 	}
 	for _, it := range rows {
 		if len(it.Cells) != 4 {

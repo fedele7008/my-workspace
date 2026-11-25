@@ -1,0 +1,43 @@
+# RBT-08, D-27 through the shipped binaries, with no terminal (testscript has none):
+# `review search` cannot open the picker, so the core lists the candidates on stderr
+# and the command exits 75 with nothing on stdout; with no records at all it says so
+# and exits 1.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+
+# no records yet: the way out is in words, and nothing is printed on stdout
+! exec my-workspace run rbt review -- search
+! stdout .
+stderr '^no bugs or review request aliases yet$'
+! exists xdg/config/my-workspace/rbt.reviews.yaml
+
+exec my-workspace run rbt review -- profile add work --server https://rb.test
+exec my-workspace run rbt review -- profile use work --global
+exec my-workspace run rbt review -- bug add JIRA-1 --title 'login is slow'
+exec my-workspace run rbt review -- alias add 4567 p72-fix --bug JIRA-1
+exec my-workspace run rbt review -- alias add 4570 p73-ui
+cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# no terminal: exit 75, stdout empty, the candidates are on stderr
+exec sh -c 'my-workspace run rbt review -- search > out.txt 2> err.txt; echo rc=$?'
+stdout '^rc=75$'
+! grep . out.txt
+grep 'p72-fix' err.txt
+grep 'JIRA-1' err.txt
+grep 'p73-ui' err.txt
+
+# the query narrows the listing the core prints, and the same under the wrapper's name
+exec sh -c 'my-workspace run rbt rbt -- search fix > out2.txt 2> err2.txt; echo rc=$?'
+stdout '^rc=75$'
+! grep . out2.txt
+grep 'p72-fix' err2.txt
+! grep 'p73-ui' err2.txt
+
+# nothing was changed
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
