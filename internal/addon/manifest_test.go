@@ -585,6 +585,46 @@ func TestManifestCacheGen3Miss(t *testing.T) {
 	}
 }
 
+// TestManifestCacheGen4Miss: an entry written under generation 4 (before events)
+// is a miss, so a listener that now declares events is asked again and the core
+// sees them (a stale hit would make it deaf to every event until it was rebuilt).
+func TestManifestCacheGen4Miss(t *testing.T) {
+	if manifestCacheGen < 5 {
+		t.Fatalf("manifestCacheGen = %d, want at least 5 (events added)", manifestCacheGen)
+	}
+	dirs := paths.Dirs{Cache: t.TempDir()}
+	log := filepath.Join(t.TempDir(), "log")
+	const withEvents = `{"protocol":1,"name":"x","version":"1","commands":[{"id":"a","default_name":"xa"}],"events":["repo.renamed"]}`
+	exe := loggedAddon(t, t.TempDir(), log, printfManifest(withEvents), "gen4")
+	cache := filepath.Join(dirs.Cache, "manifests", "x.json")
+
+	if _, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(b), fmt.Sprintf(`"cache":%d`, manifestCacheGen), `"cache":4`, 1)
+	old = strings.Replace(old, `,"events":["repo.renamed"]`, "", 1)
+	if old == string(b) || strings.Contains(old, "events") {
+		t.Fatalf("could not age the entry to generation 4: %s", old)
+	}
+	if err := os.WriteFile(cache, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadManifest("x", exe, dirs, baseEnv, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := logLines(t, log); n != 2 {
+		t.Fatalf("the add-on ran %d times, want 2: a generation 4 entry must be a miss", n)
+	}
+	if len(m.Events) != 1 || m.Events[0] != "repo.renamed" {
+		t.Errorf("after the re-handshake events = %v, want repo.renamed", m.Events)
+	}
+}
+
 // TestParseManifestSettings: a settings declaration round-trips. It is only a
 // hint, so a key the core could not safely write into config.yaml, an unknown
 // type, a duplicate or an entry past the cap is dropped and the manifest stays
