@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbt 애드온 - my-workspace 문서</title>
+<meta name="description" content="bash, zsh, fish에서 원하는 이름의 셸 함수를 등록해 주는 도우미, my-workspace의 문서예요.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="../index.ko.html">my-workspace</a>
+<a class="lang-switch" href="../en/addon-rbt.html" hreflang="en" lang="en">English</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="메뉴 열기">
+<label for="nav-toggle" class="nav-btn">메뉴</label>
+<nav class="site-nav" aria-label="사이트">
+<p>처음 시작</p>
+<ul>
+<li><a href="index.html">개요</a></li>
+<li><a href="getting-started.html">시작하기</a></li>
+<li><a href="glossary.html">용어집</a></li>
+</ul>
+<p>가이드</p>
+<ul>
+<li><a href="install.html">설치와 셸 설정</a></li>
+<li><a href="configuration.html">설정</a></li>
+<li><a href="addon-repo.html">repo 애드온</a></li>
+<li><a href="addon-rbt.html" aria-current="page">rbt 애드온</a></li>
+<li><a href="troubleshooting.html">문제 해결</a></li>
+</ul>
+<p>레퍼런스</p>
+<ul>
+<li><a href="authoring.html">애드온 만들기</a></li>
+<li><a href="status.html">진행 상황</a></li>
+</ul>
+<p>기여하기</p>
+<ul>
+<li><a href="contributing.html">기여 안내</a></li>
+<li><a href="dev-architecture.html">아키텍처</a></li>
+<li><a href="dev-packages.html">패키지 구성</a></li>
+<li><a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a></li>
+<li><a href="dev-testing.html">테스트</a></li>
+<li><a href="dev-conventions.html">코딩 규칙</a></li>
+<li><a href="dev-workflow.html">작업 방식</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>rbt 애드온</h1>
+<p>rbt 애드온은 리뷰 설정을 한곳에 모아 줘요. ReviewBoard 명령줄 도구인 <code>rbt</code>에 주는 옵션을 이름 붙인 rbt 프로필로 저장해 두고, 지금 있는 저장소에 맞는 프로필을 알아서 적용해 주고, 리뷰 요청도 짧은 이름으로 업데이트할 수 있게 해 줘요. 진짜 rbt는 언제나 명령 하나로 닿는 곳에 그대로 있어요.</p>
+<p>이 도구는 my-workspace에 끼워 쓰는 별도 프로그램인 <a href="glossary.html#add-on">애드온(add-on)</a>이고, 셸에 <a href="glossary.html#shell-function">셸 함수(shell function)</a> 두 개를 추가해요. 하나는 내 프로필을 적용해서 진짜 rbt를 실행하는 <code>rbt</code>이고, 다른 하나는 애드온 자체의 명령을 모아 둔 <code>review</code>예요. <code>review</code>의 모든 명령은 <code>rbt</code> 뒤에 같은 단어를 붙여도 똑같이 동작해요. 세 번째 이름인 <code>rbt-ordinary</code>는 원래 rbt를 아무 손도 대지 않고 실행해요.</p>
+<p>이 페이지는 RBTools 0.6으로 확인했고, 0.6이 최신 RBTools와 다르게 동작하는 곳에서는 그렇다고 적어 뒀어요. rbt 프로필은 저장소 <a href="glossary.html#profile">프로필(profile)</a>과 달라요. 저장소 프로필은 체크아웃 하나를 저장한 항목이고, rbt 프로필은 rbt 옵션 묶음을 저장한 항목이에요.</p>
+<p>아래의 모든 명령과 출력 예시는 리눅스 컨테이너에서 애드온을 실제로 실행한 결과예요. 게시(post) 예시에서는 컨테이너 안에 RBTools 0.6이 출력하는 내용을 그대로 내는 작은 대역 프로그램을 두었기 때문에 리뷰 서버는 쓰지 않았어요. 내 환경의 이름, 폴더, 서버는 다를 수 있어요.</p>
+<nav class="toc" aria-label="이 페이지의 내용">
+<p>이 페이지의 내용</p>
+<ul>
+<li><a href="#quick-start">빠른 시작</a></li>
+<li><a href="#how-the-wrapper-works">래퍼가 동작하는 방식</a>
+<ul>
+<li><a href="#override-and-side-by-side">덮어쓰기와 나란히 두기</a></li>
+<li><a href="#the-escape-hatch">탈출구</a></li>
+<li><a href="#when-something-is-missing">빠진 것이 있을 때</a></li>
+</ul>
+</li>
+<li><a href="#profiles">프로필</a>
+<ul>
+<li><a href="#what-a-profile-holds">프로필에 들어 있는 것</a></li>
+<li><a href="#creating-and-changing-profiles">프로필 만들고 바꾸기</a></li>
+<li><a href="#rbt-0-6-and-your-own-options">RBTools 0.6과 내가 준 옵션</a></li>
+</ul>
+</li>
+<li><a href="#dry-run">실행될 내용 미리 보기</a></li>
+<li><a href="#choosing-a-profile">프로필 고르기</a></li>
+<li><a href="#linking-repos">저장소 연결하기</a></li>
+<li><a href="#saving-review-requests">리뷰 요청 저장하기</a></li>
+<li><a href="#bugs-and-aliases">버그와 별칭</a></li>
+<li><a href="#updating-a-review">리뷰 업데이트하기</a></li>
+<li><a href="#searching">검색하기</a></li>
+<li><a href="#commands">명령</a></li>
+<li><a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></li>
+<li><a href="#checking-with-doctor">doctor로 점검하기</a></li>
+<li><a href="#safety-notes">안전에 관한 참고</a></li>
+</ul>
+</nav>
+<h2 id="quick-start"><a class="anchor" href="#quick-start">빠른 시작</a></h2>
+<p>필요한 것은 두 가지예요. <code>PATH</code>에 있는 RBTools(<code>rbt</code> 명령)와, 켜 둔 애드온이에요. 애드온은 <code>my-workspace-rbt</code>라는 프로그램이고, repo 애드온과 같은 방식으로 찾아요. <a href="install.html#put-the-binaries-in-place">프로그램을 제자리에 두기</a>를 보세요.</p>
+<p><code>my-workspace addons enable rbt</code>로 켜요. 터미널에서는 추가될 이름을 보여 주고, y/N을 묻고, 이름을 바꿀 기회를 준 다음 질문을 하나 더 해요. 애드온의 <code>rbt</code>가 진짜 rbt의 이름을 가져가기 때문이에요(진짜 rbt는 <code>rbt-ordinary</code>로 계속 쓸 수 있어요). 스크립트에서는 두 질문의 답을 미리 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable rbt --yes --allow-shadow rbt &lt;/dev/null
+my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
+  rbt  rbt with your review profile applied  (command rbt)
+  review  review profiles, links, bugs and aliases  (command review)
+  rbt  wraps the PATH command /usr/local/bin/rbt; the original stays reachable as rbt-ordinary
+  rbt-ordinary  runs the original rbt (escape hatch)
+open a new shell or run 'exec $SHELL' to get: rbt, review</code></pre>
+<figcaption>새 셸을 열면 함수가 생겨요. 래퍼가 감싸는 프로그램이 어느 것인지 줄에 나와요.</figcaption>
+</figure>
+<p><code>--allow-shadow rbt</code> 없이 스크립트로 실행하면 거부당해요. 명령 이름을 가져가는 일은 내가 알고 골라야 하기 때문에, 그렇게 하기 전에는 아무것도 쓰지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable rbt --yes &lt;/dev/null
+my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
+  rbt  rbt with your review profile applied  (command rbt)
+  review  review profiles, links, bugs and aliases  (command review)
+  rbt  wraps the PATH command /usr/local/bin/rbt; the original stays reachable as rbt-ordinary
+  rbt-ordinary  runs the original rbt (escape hatch)
+<span class="e">my-workspace: command rbt: "rbt" wraps the PATH command /usr/local/bin/rbt on purpose (override mode); the original stays reachable as rbt-ordinary</span>
+<span class="e">my-workspace: pass --allow-shadow rbt to shadow it on purpose, or choose another name with --name rbt=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>종료 코드는 1이에요. 터미널에서는 같은 지점에서 y/N 질문이 나와요.</figcaption>
+</figure>
+<p>애드온은 rbt를 감싸는 것이라서, rbt가 설치되어 있지 않으면 켜기를 거부해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>PATH=$HOME/bin:/usr/bin:/bin my-workspace addons enable rbt --yes &lt;/dev/null
+<span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span></code></pre>
+<figcaption>이 PATH에는 rbt가 없어요. RBTools를 설치한 뒤 켜기 명령을 다시 실행하세요. 아무것도 쓰지 않았어요.</figcaption>
+</figure>
+<p>준비는 이게 전부예요. 그다음 첫 리뷰는 이렇게 진행돼요.</p>
+<ol>
+<li>리뷰 설정을 rbt 프로필로 한 번 저장해요. <a href="#creating-and-changing-profiles">프로필 만들고 바꾸기</a>를 보세요.</li>
+<li>작업하는 저장소를 <code>review link</code>로 그 프로필에 연결해요. <a href="#linking-repos">저장소 연결하기</a>를 보세요. 연결에는 <a href="addon-repo.html">repo 애드온</a>이 필요해요. 지금 어느 저장소에 있는지 아는 쪽이 repo 애드온이기 때문이에요.</li>
+<li>평소처럼 <code>rbt post</code>를 실행해요. 애드온이 프로필의 옵션을 붙여 주고, 새 리뷰 요청을 짧은 이름으로 저장할지 물어봐요. <a href="#saving-review-requests">리뷰 요청 저장하기</a>를 보세요.</li>
+<li>나중에 <code>review update NAME</code>으로 새 변경분을 그 리뷰 요청에 올려요. <a href="#updating-a-review">리뷰 업데이트하기</a>를 보세요.</li>
+</ol>
+<p>먼저 호출이 어떻게 실행될지 보고 싶다면 앞에 <code>--dry-run</code>을 붙이세요. <a href="#dry-run">실행될 내용 미리 보기</a>를 보세요. my-workspace가 처음이라면 <a href="getting-started.html">시작하기</a>에서 기본을 익힐 수 있어요.</p>
+<h2 id="how-the-wrapper-works"><a class="anchor" href="#how-the-wrapper-works">래퍼가 동작하는 방식</a></h2>
+<p>내가 입력하는 <code>rbt</code>는 애드온을 부르는 작은 셸 함수예요. 애드온은 어떤 프로필이 적용되는지 알아내고, 그 프로필의 옵션을 명령줄에 붙인 다음, 진짜 rbt를 실행해요. rbt는 내 터미널을 그대로 쓰기 때문에 rbt가 묻는 질문이나 프롬프트도 평소처럼 동작하고, rbt가 끝난 종료 상태가 그대로 내 종료 상태가 돼요. 애드온이 따로 처리하지 않는 명령, 예를 들어 <code>rbt diff</code>나 <code>rbt status</code>는 rbt가 받아들이는 옵션만 프로필에서 받고, 나머지는 그대로 넘겨요.</p>
+<h3 id="override-and-side-by-side"><a class="anchor" href="#override-and-side-by-side">덮어쓰기와 나란히 두기</a></h3>
+<p>래퍼를 셸에 끼우는 방법은 두 가지예요. 기본은 덮어쓰기(override)예요. <code>rbt</code>가 래퍼가 되고 원래 rbt는 <code>rbt-ordinary</code>가 돼요. 나란히 두기(side-by-side)는 <code>rbt</code>를 그대로 두고 래퍼를 <code>rbt-enhanced</code>라는 다른 이름으로 추가해서, 언제 쓸지 내가 정해요. 방식은 <code>config.yaml</code>에서 애드온의 <code>wraps</code> 키 아래에 골라요.</p>
+<pre><code class="language-yaml">addons:
+  rbt:
+    enabled: true
+    wraps:
+      rbt:
+        mode: side-by-side</code></pre>
+<p>키는 <code>addons.rbt.wraps.rbt.mode</code>와 <code>addons.rbt.wraps.rbt.original</code>이에요. 앞의 값은 <code>override</code> 또는 <code>side-by-side</code>이고, 뒤의 값은 덮어쓰기 방식에서 탈출구의 이름이에요. 애드온이 모르는 방식을 적으면 래퍼를 건너뛰고 <code>config.yaml</code>이 한 번 경고해요. 바꾼 뒤에는 새 셸을 여세요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons
+NAME  STATE           FUNCTIONS             PATH                              STATUS
+rbt   enabled         rbt-enhanced, review  /usr/local/bin/my-workspace-rbt   ok dev (protocol 1)
+repo  not configured  -                     /usr/local/bin/my-workspace-repo  -
+enable with: my-workspace addons enable repo</code></pre>
+<figcaption>위의 나란히 두기 설정에서는 래퍼가 rbt-enhanced이고 <code>rbt</code>는 그대로예요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt-enhanced --dry-run post
+<span class="e">no rbt profile applies here</span>
+rbt post
+<span class="p">$ </span>rbt --version
+<span class="e">RBTools 0.6.3</span></code></pre>
+<figcaption>래퍼는 자기 이름으로 부르고, 평범한 명령은 여전히 원래 rbt예요.</figcaption>
+</figure>
+<p>탈출구에 원하는 이름을 붙일 수도 있어요.</p>
+<pre><code class="language-yaml">addons:
+  rbt:
+    enabled: true
+    wraps:
+      rbt:
+        mode: override
+        original: rbt-plain</code></pre>
+<p>이름은 다른 애드온과 똑같이 검사해요. <a href="configuration.html#function-names">함수 이름</a>을 보세요. bash, zsh, fish가 쓰는 이름이나 다른 함수와 겹치는 이름은 거부해요. 래퍼 자체의 이름은 켤 때 <code>--name rbt=NEW</code>로 바꾸는 식으로, 애드온의 다른 함수 이름과 똑같이 바꿔요.</p>
+<h3 id="the-escape-hatch"><a class="anchor" href="#the-escape-hatch">탈출구</a></h3>
+<p>덮어쓰기 방식에서 <code>rbt-ordinary</code>는 진짜 rbt를 내가 입력한 그대로 실행해요. 프로필도, 미리 보기도, 저장도 없어요. 부를 때 명령을 찾아서 실행하고 my-workspace가 필요 없기 때문에, my-workspace 자체가 고장 나도 동작해요. 래퍼는 <code>PATH</code>에서 프로그램을 찾아 진짜 rbt를 찾기 때문에 자기 자신을 다시 부르는 일이 없어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt-ordinary --version
+<span class="e">RBTools 0.6.3</span></code></pre>
+<figcaption>RBTools 0.6은 버전을 stderr로 출력해요.</figcaption>
+</figure>
+<p><code>rbt -h</code>는 rbt 자체의 도움말을 먼저 보여 주고, 그다음 <code>added by my-workspace</code>라는 제목으로 애드온의 명령, 래퍼 플래그, 원래 rbt의 이름을 보여 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt -h | sed -n '/^added by my-workspace/,$p'
+added by my-workspace:
+usage: rbt [--profile NAME | -P NAME] [--no-profile] [--dry-run] &lt;rbt command&gt; [args]
+
+rbt applies your rbt profile to every rbt command and adds these:
+  rbt alias    name review requests so `update` can post to them: add, ls, edit, rm
+  rbt bug      bugs that hold review requests: add, ls, show, edit, rm
+  rbt link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  rbt profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
+  rbt search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
+  rbt unlink   remove the link of this repo, or of the key given
+  rbt update   post new changes to the review request an alias names, refused on any other server
+
+wrapper flags (taken out before rbt sees the line):
+  --profile NAME, -P NAME  use this rbt profile for this call
+  --no-profile             add no profile options to this call
+  --dry-run                show the rbt command line and run nothing
+
+the original rbt: rbt-ordinary</code></pre>
+<figcaption>애드온이 추가하는 부분만 보여 줘요. 진짜 rbt의 도움말은 이 앞에 나와요.</figcaption>
+</figure>
+<p>한 가지 규칙이 더 있어요. 애드온의 명령 이름이 진짜 rbt 명령과 같으면 애드온의 명령이 이기고, 진짜 명령은 <code>rbt-ordinary</code>로 쓸 수 있어요. RBTools 0.6에는 그런 명령이 없어요(명령은 <code>api-get</code>, <code>attach</code>, <code>close</code>, <code>diff</code>, <code>list-repo-types</code>, <code>patch</code>, <code>post</code>, <code>publish</code>, <code>setup-repo</code>, <code>status</code>예요). 더 새로운 rbt가 그런 명령을 추가하면 <a href="#checking-with-doctor">doctor</a>가 경고해요.</p>
+<h3 id="when-something-is-missing"><a class="anchor" href="#when-something-is-missing">빠진 것이 있을 때</a></h3>
+<p>래퍼 때문에 rbt를 못 쓰게 되는 일은 없어야 해요. 애드온 프로그램이나 코어가 없거나 고장 나면 <code>rbt</code> 함수는 stderr로 경고를 한 줄 출력하고, 인자를 그대로 둔 채 진짜 rbt를 실행해요. 래퍼가 rbt를 시작하기 전에 스스로 멈춰도 마찬가지예요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --version
+<span class="e">my-workspace: rbt: add-on rbt not found; running the original rbt</span>
+<span class="e">RBTools 0.6.3</span></code></pre>
+<pre><code><span class="p">$ </span>rbt --version
+<span class="e">my-workspace: rbt: core binary not found; running the original rbt</span>
+<span class="e">RBTools 0.6.3</span></code></pre>
+<figcaption>애드온 프로그램을 지운 경우와, 이어서 코어를 지운 경우예요.</figcaption>
+</figure>
+<p>rbt 자체가 <code>PATH</code>에서 사라지면 rbt를 실행하는 명령은 <code>rbt: rbt not found on PATH</code>라고 하고 종료 코드 127로 끝나요. 저장한 데이터만 쓰는 명령, 예를 들어 <code>review profile</code>, <code>review alias</code>, <code>review bug</code>는 계속 동작해요. rbt가 없는 것은 <a href="#checking-with-doctor">doctor</a>가 해결 방법과 함께 알려 줘요.</p>
+<h2 id="profiles"><a class="anchor" href="#profiles">프로필</a></h2>
+<h3 id="what-a-profile-holds"><a class="anchor" href="#what-a-profile-holds">프로필에 들어 있는 것</a></h3>
+<p>rbt 프로필은 이름 하나와 rbt 옵션 묶음이에요. rbt 명령을 실행하면 고른 프로필의 옵션이 명령줄에 붙기 때문에, 매번 같은 <code>--server</code>와 <code>--target-groups</code>를 입력하지 않아도 돼요. 비워 둔 항목은 아무것도 붙이지 않아요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>항목</th>
+<th>rbt 옵션이 되는 값</th>
+<th>붙는 명령</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>server</code></td>
+<td><code>--server</code></td>
+<td><code>list-repo-types</code>를 뺀 모든 rbt 명령</td>
+</tr>
+<tr>
+<td><code>repository</code>, <code>repository_type</code>, <code>repository_url</code></td>
+<td><code>--repository</code>, <code>--repository-type</code>, <code>--repository-url</code></td>
+<td><code>attach</code>, <code>close</code>, <code>diff</code>, <code>patch</code>, <code>post</code>, <code>publish</code>, <code>status</code></td>
+</tr>
+<tr>
+<td><code>tracking_branch</code>, <code>parent</code></td>
+<td><code>--tracking-branch</code>, <code>--parent</code></td>
+<td><code>diff</code>, <code>post</code></td>
+</tr>
+<tr>
+<td><code>target_groups</code>, <code>target_people</code>, <code>submit_as</code>, <code>branch</code></td>
+<td><code>--target-groups</code>, <code>--target-people</code>, <code>--submit-as</code>, <code>--branch</code></td>
+<td><code>post</code></td>
+</tr>
+<tr>
+<td><code>markdown</code>, <code>publish</code>, <code>open</code></td>
+<td><code>--markdown</code>, <code>--publish</code>, <code>--open</code></td>
+<td><code>post</code>, 그리고 프로필에서 켠 경우에만</td>
+</tr>
+<tr>
+<td><code>disable_proxy</code></td>
+<td><code>--disable-proxy</code></td>
+<td><code>list-repo-types</code>를 뺀 모든 rbt 명령</td>
+</tr>
+<tr>
+<td><code>extra</code></td>
+<td><code>--option=value</code> 꼴로 적는, 그 밖의 rbt 0.6 옵션</td>
+<td>그 옵션이 옵션 목록에 있는 각 명령</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>옵션은 그것을 받아들이는 명령에만 붙고, 받아들이는지는 RBTools 0.6의 옵션 목록으로 확인해요. 그래서 <code>--target-groups</code>는 <code>post</code>에는 붙지만 <code>diff</code>에는 붙지 않아요. 사용자 이름이나 비밀번호 항목은 없어요. 명령줄에 있으면 같은 컴퓨터의 다른 사용자가 볼 수 있기 때문이에요. 비밀처럼 보이는 extra 옵션도 동작은 하지만, <code>rbt.yaml</code>에 평문으로 저장되기 때문에 추가할 때 경고를 출력해요.</p>
+<h3 id="creating-and-changing-profiles"><a class="anchor" href="#creating-and-changing-profiles">프로필 만들고 바꾸기</a></h3>
+<p>프로필은 설정 디렉터리에서 <code>config.yaml</code> 옆의 <code>rbt.yaml</code>에 있어요. 손으로 고칠 일은 거의 없어요. 옵션 없이 <code>review profile add NAME</code>을 실행하면 터미널에서 양식이 열려요. 항목마다 한 줄, 켜고 끄는 옵션의 체크리스트, extra 옵션 입력칸이 있고, repo 애드온이 켜져 있으면 연결할 저장소의 체크리스트도 나와요. 옵션을 주면 양식 없이 바로 추가해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add work --server https://rb.example.com --repository core --target-groups core --publish
+<span class="e">added rbt profile work</span>
+<span class="p">$ </span>review profile add draft --server https://rb.example.com --extra --depends-on=12
+<span class="e">added rbt profile draft</span>
+<span class="p">$ </span>review profile ls
+work   https://rb.example.com
+draft  https://rb.example.com</code></pre>
+<figcaption>프로필 두 개예요. 목록에는 프로필마다 서버가 파일 순서대로 나와요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cat ~/.config/my-workspace/rbt.yaml
+schema: 1
+profiles:
+  - name: work
+    server: https://rb.example.com
+    repository: core
+    target_groups: core
+    publish: true
+  - name: draft
+    server: https://rb.example.com
+    extra:
+      - --depends-on=12</code></pre>
+<figcaption>지금 rbt.yaml에 든 내용이에요. extra 옵션은 적은 그대로 저장돼요.</figcaption>
+</figure>
+<p>이름은 소문자, 숫자, <code>.</code>, <code>_</code>, <code>-</code>로 쓰고, 글자나 숫자로 시작하며, 32자까지예요. <code>review profile edit NAME</code>은 현재 값이 채워진 양식을 다시 열거나, 준 옵션만 바꿔요. 빈 값은 그 옵션을 지우고, <code>--extra</code>는 extra 옵션 전체를 준 값들로 바꾸고, <code>--no-extra</code>는 extra 옵션을 모두 지워요. Esc나 Ctrl-C로 양식을 닫으면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
+<span class="e">review profile add: rbt profile draft already exists</span>
+<span class="p">$ </span>review profile add k --server https://rb.example.com --extra --bogus=1
+<span class="e">review profile add: extra option --bogus is not an rbt 0.6 option</span>
+<span class="p">$ </span>review profile add pw --server https://rb.example.com --extra --password=secret
+<span class="e">added rbt profile pw</span>
+<span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run</span></code></pre>
+<figcaption>이미 있는 이름과 rbt 0.6에 없는 옵션은 종료 코드 2로 거부해요. 비밀번호 경고는 추가를 막지 않아요.</figcaption>
+</figure>
+<p><code>review profile rm NAME</code>은 프로필을 지워요. 저장소가 연결되어 있는 동안에는 거부하고 그 연결을 보여 줘요. <code>--force</code>를 주면 먼저 <code>rbt.yaml</code>을 백업하고, 프로필과 그 연결, 기본 프로필 자리를 한꺼번에 지워요. <a href="#linking-repos">저장소 연결하기</a>를 보세요.</p>
+<h3 id="rbt-0-6-and-your-own-options"><a class="anchor" href="#rbt-0-6-and-your-own-options">RBTools 0.6과 내가 준 옵션</a></h3>
+<p>애드온은 내가 입력한 것을 덮어쓰지 않아요. 프로필 옵션은 내가 그 옵션을 직접 주지 않았을 때만 붙여요. 긴 형태, <code>--option=value</code>, 짧은 형태, rbt가 같은 옵션으로 읽을 줄임 표기 중 어떤 모양이든 마찬가지예요. 내가 준 <code>--target-groups qa</code>가 프로필의 <code>target_groups</code>보다 우선하고, 프로필의 나머지는 그대로 적용돼요. 옵션은 명령 이름 바로 뒤에, 하나씩 <code>--option=value</code> 한 단어로 붙어요.</p>
+<p>rbt에는 자체 설정 파일인 <code>.reviewboardrc</code>가 저장소와 홈 디렉터리에 있어요. 애드온은 이 파일을 읽지도, 쓰지도, 만들지도 않고, rbt의 환경이 다른 파일을 가리키도록 바꾸지도 않아요. 프로필은 명령줄 옵션으로만 동작해요. RBTools 0.6에서는 이 점이 중요해요. 0.6에서는 홈 디렉터리의 파일이 저장소의 파일보다 우선해서, 더 새로운 버전과 반대예요. 명령줄 옵션은 두 파일보다 우선하기 때문에, 저장소가 특정 서버로 게시하게 만드는 확실한 방법은 <code>server</code>가 있는 프로필이에요. <code>--no-profile</code>은 모든 것을 rbt 자체 파일에 맡겨요.</p>
+<p>RBTools 0.6에는 JSON 출력도 없고 별칭 명령도 없어요. 애드온은 <code>rbt post</code>가 출력하는 <code>Review request #N posted.</code> 줄에서 리뷰 요청 번호를 읽어요. <a href="#saving-review-requests">리뷰 요청 저장하기</a>를 보세요.</p>
+<h2 id="dry-run"><a class="anchor" href="#dry-run">실행될 내용 미리 보기</a></h2>
+<p>rbt 명령 앞에 <code>--dry-run</code>을 붙이면 아무것도 실행하지 않아요. 애드온은 그대로 복사해 쓸 수 있는 명령줄을 stdout으로 출력하고, 어떤 프로필을 골랐는지와 어떤 옵션을 왜 붙였는지를 stderr로 알려 줘요. 종료 코드는 0이고, rbt가 설치되어 있지 않아도 동작해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run post
+<span class="e">→ rbt profile work (default)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>기본 프로필이 적용돼요. 흐린 줄은 stderr이고, 명령줄은 stdout이에요.</figcaption>
+</figure>
+<p>내가 입력한 옵션은 입력한 자리에 그대로 있고, 이미 준 프로필 옵션은 두 번 붙지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run post --target-groups qa
+<span class="e">→ rbt profile work (default)</span>
+rbt post --server=https://rb.example.com --repository=core --publish --target-groups qa
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>--target-groups qa는 내가 준 것이라서 프로필의 target_groups는 빠져요.</figcaption>
+</figure>
+<p>같은 프로필이라도 <code>diff</code>는 받아들이는 옵션이 더 적어서 줄이 더 짧아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (default)</span>
+rbt diff --server=https://rb.example.com --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+</figure>
+<p>공백이나 특수 문자가 든 단어는 작은따옴표로 감싸기 때문에 bash, zsh, fish에서 모두 그대로 붙여 넣어 쓸 수 있어요. extra 옵션에 비밀번호를 넣은 프로필은 여기에 그대로 출력되고, 그래서 추가할 때 경고를 해요.</p>
+<h2 id="choosing-a-profile"><a class="anchor" href="#choosing-a-profile">프로필 고르기</a></h2>
+<p>호출 하나에 쓸 프로필은 여러 가지가 정할 수 있어요. 가장 먼저 해당하는 것이 이겨요.</p>
+<ol>
+<li>이번 호출: rbt 명령 앞의 <code>--profile NAME</code>(또는 <code>-P NAME</code>), 또는 스크립트에 알맞은 환경 변수 <code>MW_RBT_PROFILE</code>이에요.</li>
+<li>이 터미널: <code>review profile use NAME</code>이 만든 전환이고, <code>MW_RBT_PROFILE_TERMINAL</code>에 저장돼요.</li>
+<li>지금 있는 저장소: <code>review link</code>가 만든 연결이에요.</li>
+<li>기본 프로필: <code>review profile use NAME --global</code>로 기본으로 만든 프로필이에요.</li>
+<li>없음. 호출은 평범한 rbt처럼 그대로 넘어가고, stderr에 안내가 한 줄 나와요.</li>
+</ol>
+<p><code>--no-profile</code>은 한 번의 호출에서 이 모든 것을 건너뛰고 아무것도 붙이지 않아요. 인자 없이 <code>review profile</code>을 실행하면 어떤 프로필이 왜 쓰이는지 알려 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile use draft
+<span class="e">this terminal now uses rbt profile draft</span>
+<span class="p">$ </span>review profile
+draft (this terminal)
+<span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile draft (this terminal)</span>
+rbt diff --server=https://rb.example.com
+<span class="e">injected: --server=https://rb.example.com (profile draft)</span>
+<span class="p">$ </span>review profile use --auto
+<span class="e">this terminal follows links and the default again</span>
+<span class="p">$ </span>review profile
+work (default)</code></pre>
+<figcaption>이 터미널을 draft로 전환했다가 자동 선택으로 되돌려요. 터미널을 닫으면 전환은 사라져요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --profile draft --dry-run post
+<span class="e">→ rbt profile draft (--profile)</span>
+rbt post --server=https://rb.example.com --depends-on=12
+<span class="e">injected: --server=https://rb.example.com (profile draft)</span>
+<span class="e">injected: --depends-on=12 (profile draft)</span>
+<span class="p">$ </span>MW_RBT_PROFILE=draft rbt --dry-run post
+<span class="e">→ rbt profile draft (MW_RBT_PROFILE)</span>
+rbt post --server=https://rb.example.com --depends-on=12
+<span class="e">injected: --server=https://rb.example.com (profile draft)</span>
+<span class="e">injected: --depends-on=12 (profile draft)</span>
+<span class="p">$ </span>rbt --no-profile --dry-run post
+<span class="e">no rbt profile (--no-profile)</span>
+rbt post
+<span class="p">$ </span>rbt --profile nope --dry-run post
+<span class="e">rbt: rbt profile nope does not exist (from --profile); see review profile ls</span></code></pre>
+<figcaption>한 번의 호출만 다른 프로필을 써요. 없는 프로필은 종료 코드 2로 거부하고 아무것도 실행하지 않아요.</figcaption>
+</figure>
+<p><code>review profile use NAME --global</code>은 모든 터미널의 기본 프로필을 정하고, <code>review profile use --auto --global</code>은 기본 프로필을 없애요. <code>review profile use --auto</code>만 실행하면 이 터미널의 전환이 끝나요. 터미널의 상태는 셸 함수만 바꿀 수 있기 때문에, 이 명령들은 평범한 셸에서 입력하도록 만들어졌어요.</p>
+<p>프로필을 적용하는 호출은 먼저 stderr로 <code>→ rbt profile work (linked to p72)</code> 같은 줄을 한 줄 출력해서, 어떤 설정이 쓰였는지 항상 볼 수 있어요. 파이프에는 여전히 rbt 자신의 출력만 흘러요. 이 터미널의 전환이 이미 지운 프로필을 가리키고 있으면, 호출은 종료 코드 2와 해결 방법을 알려 주며 멈추고 조용히 기본 프로필로 돌아가는 일은 절대 없어요.</p>
+<h2 id="linking-repos"><a class="anchor" href="#linking-repos">저장소 연결하기</a></h2>
+<p>연결(link)은 저장소를 rbt 프로필에 묶어 두는 거예요. 그러면 그 저장소 안의 모든 rbt 명령이 말하지 않아도 그 프로필을 써요. 연결은 <code>rbt.yaml</code>에 저장돼요. repo 애드온 자체의 목록은 바뀌지 않아요. 지금 어느 저장소에 있는지는 애드온이 repo 애드온에 물어서 알기 때문에 repo 애드온이 켜져 있어야 해요. <a href="addon-repo.html#used-by-other-add-ons">다른 애드온에서 쓰는 방식</a>을 보세요.</p>
+<p><code>review link PROFILE</code>은 지금 있는 저장소를 연결해요. <code>review link REPO PROFILE</code>은 이름으로 저장소를 연결하고, 인자 없는 <code>review link</code>는 연결 목록을 보여 주고, <code>review unlink</code>는 연결을 지워요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review link
+no rbt profile links
+<span class="p">$ </span>review link work
+<span class="e">linked p72 -&gt; work</span>
+<span class="p">$ </span>review link
+p72 -&gt; work
+<span class="p">$ </span>review link p73 draft
+<span class="e">linked p73 -&gt; draft</span>
+<span class="p">$ </span>review link
+p72 -&gt; work
+p73 -&gt; draft
+<span class="p">$ </span>review profile
+work (linked to p72)
+<span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt diff --server=https://rb.example.com --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+<figcaption>연결 두 개와, 지금 있는 저장소의 연결을 골라 쓰는 래퍼예요.</figcaption>
+</figure>
+<p>저장소의 이름은 별칭이고, 별칭이 없으면 폴더 이름이에요. 패턴은 셸이 펼치지 않도록 따옴표로 감싸요. <code>review link 'p7*' work</code>는 이름이 <code>p7</code>로 시작하는 모든 저장소를 연결해요. 정확한 이름의 연결이 패턴보다 우선해요. 정확한 연결이 없는데 패턴 두 개가 같은 저장소와 맞으면 rbt를 시작하기 전에 종료 코드 2로 거부하고, 메시지에 두 연결이 모두 나와요. 두 번째 패턴을 만들 때는 <code>review link</code>가 미리 경고해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review unlink
+<span class="e">unlinked p72</span>
+<span class="p">$ </span>review link 'p7*' work
+<span class="e">linked p7* -&gt; work</span>
+<span class="p">$ </span>review link 'p*' draft
+<span class="e">linked p* -&gt; draft</span>
+<span class="e">p72 now matches two links: p7* and p*; add an exact link (review link p72 &lt;profile&gt;)</span>
+<span class="p">$ </span>review link
+p73 -&gt; draft
+p7* -&gt; work  (glob)
+p*  -&gt; draft  (glob)
+<span class="p">$ </span>rbt --dry-run diff
+<span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span>
+<span class="p">$ </span>review link p72 work
+<span class="e">linked p72 -&gt; work</span>
+<span class="p">$ </span>review unlink 'p*'
+<span class="e">unlinked p*</span>
+<span class="p">$ </span>review link
+p73 -&gt; draft
+p7* -&gt; work  (glob)
+p72 -&gt; work
+<span class="p">$ </span>review profile
+work (linked to p72)</code></pre>
+<figcaption>패턴 두 개가 p72와 맞아요. 정확한 연결이나 --profile로 정리할 수 있어요.</figcaption>
+</figure>
+<p>저장소 이름을 바꿔도 연결은 계속 동작해요. <code>repo edit p72 --alias p72b</code>나 <code>repo mv</code>를 하면 repo 애드온이 rbt 애드온에 알리고, rbt 애드온이 정확한 연결을 고쳐 써요. 패턴은 적은 그대로 두고, 이름 변경 때문에 패턴이 주는 프로필이 달라지면 경고해요. 이미 없는 저장소로의 연결은 그대로 남겨 두고, <code>review link</code>와 doctor가 끊어진(dangling) 연결로 보여 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review link p72 work
+<span class="e">linked p72 -&gt; work (already linked)</span>
+<span class="p">$ </span>repo edit p72 --alias p72b
+<span class="e">updated p72b</span>
+<span class="e">my-workspace: rbt: repo.renamed: renamed rbt profile link p72 -&gt; p72b</span>
+<span class="p">$ </span>review link
+p73     -&gt; draft
+p7*     -&gt; work  (glob)
+p72b    -&gt; work
+nothere -&gt; work  (dangling: no repo nothere)</code></pre>
+<figcaption>이름 변경으로 p72 연결이 p72b로 옮겨 갔어요. nothere 연결은 그 이름의 저장소가 생길 때까지 기다려요.</figcaption>
+</figure>
+<p>repo 애드온이 꺼져 있거나 제때 답하지 않으면, 호출은 저장소에 연결이 없는 것처럼 계속 진행하고 이유를 알려 주는 안내를 한 줄 출력해요. rbt가 막힐 만큼 중요한 일은 아니기 때문이에요.</p>
+<p>연결이 없는 저장소에서 프로필을 손으로 골랐고(<code>--profile</code>, <code>MW_RBT_PROFILE</code>, 이 터미널의 전환) rbt 명령이 성공하면, 터미널에서 저장소마다 한 번 질문을 해요.</p>
+<figure class="term" data-ui>
+<pre><code>link repo p72 to rbt profile work? [y/N]</code></pre>
+</figure>
+<p><code>y</code>나 <code>yes</code>만 저장소를 연결하고, 기본값은 아니요예요. 아니요는 기억해 두기 때문에 그 저장소에서는 다시 묻지 않아요. 그다음 나중에 연결하는 방법을 알려 줘요.</p>
+<figure class="term" data-ui>
+<pre><code>not asking again for p72; review link p72 work links it later</code></pre>
+</figure>
+<p>기억해 둔 답은 상태 디렉터리의 <code>state.json</code>에 저장돼요. <a href="configuration.html#directories">디렉터리</a>를 보세요. 터미널이 없는 호출은 절대 묻지 않아요. 질문이 나타나기 전에 미리 입력한 키는 버리기 때문에 미리 친 키가 질문에 답하는 일도 없어요.</p>
+<h2 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">리뷰 요청 저장하기</a></h2>
+<p>리뷰 요청 번호는 잊어버리기 쉬워요. <code>rbt post</code>가 성공해서 애드온이 처음 보는 리뷰 요청이 생기면, 애드온이 짧은 이름인 별칭(alias)으로 저장할지 물어봐요. 새 요청뿐 아니라 저장한 적 없는 번호를 준 <code>rbt post -r NUMBER</code>도 해당돼요. 이미 저장한 번호는 다시 묻지 않아요. 이 질문은 rbt가 끝난 뒤에 나오고, rbt 자신의 출력과 종료 상태는 절대 바뀌지 않아요.</p>
+<p>터미널에서는 <code>save review request #5001 (https://rb.example.com)</code> 같은 제목의 작은 양식이 열려요.</p>
+<ul>
+<li>bugs: 전에 저장한 버그를 고르거나 새 버그를 입력해요. 비워 둬도 돼요.</li>
+<li>alias: 제안이 미리 채워져 있어요. 저장소 이름에 현재 git 브랜치를 붙인 <code>p72-fix-login</code> 같은 이름이에요. 겹치지 않게 <code>-2</code> 같은 번호가 붙고, 고칠 수 있어요.</li>
+<li>note: 기억해 두고 싶은 내용이에요. 선택 사항이에요.</li>
+</ul>
+<p>Enter는 저장하고 Esc는 건너뛰어요. 서버도 요청과 함께 저장돼요. 내가 준 <code>--server</code>, 없으면 프로필의 서버, 그것도 없으면 rbt가 출력한 주소이고, 이때는 출력에서 알아낸 값이라고 표시해요.</p>
+<p>터미널이 없으면 아무것도 저장하지 않고, stderr의 한 줄이 저장하는 명령을 알려 줘요. rbt의 출력에서 번호를 읽지 못했을 때도 같은 안내가 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/
+<span class="e">review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</span></code></pre>
+<figcaption>이 예시에 쓴 가짜 rbt는 진짜 RBTools 0.6이 게시 뒤에 출력하는 줄을 그대로 내요. 안내는 애드온 자신의 출력이에요.</figcaption>
+</figure>
+<p>이미 저장한 번호는 조용히 지나가고, <code>post -r</code>에 준 새 번호는 다른 번호처럼 저장을 제안해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post -r 4567
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/
+<span class="p">$ </span>rbt post -r 9999
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #9999 posted.
+
+https://rb.example.com/r/9999/
+https://rb.example.com/r/9999/diff/
+<span class="e">review request 9999 created — save with: review alias add 9999 &lt;alias&gt; --bug …</span></code></pre>
+</figure>
+<h2 id="bugs-and-aliases"><a class="anchor" href="#bugs-and-aliases">버그와 별칭</a></h2>
+<p>리뷰 요청을 다시 찾도록 돕는 기록은 두 가지예요. 별칭은 리뷰 요청 하나에 붙이는 이름이에요. 버그는 <code>JIRA-1234</code> 같은 자유 형식의 버그 번호나 티켓 번호이고, 제목과 메모를 달 수 있으며 리뷰 요청이 그 아래에 분류돼요. 리뷰 요청은 여러 버그에 속할 수도 있고 어디에도 속하지 않을 수도 있어서, 같은 수정을 티켓 두 개 아래에 둘 수 있어요. 별칭은 모든 서버에 걸쳐 하나뿐이라서 <code>review update p72-fix</code>에 서버 이름이 필요 없어요. 기록은 <code>rbt.reviews.yaml</code>에 저장돼요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4567 p72-fix --bug JIRA-1234
+<span class="e">created bug JIRA-1234 (see review bug edit)</span>
+<span class="e">recorded review request 4567 on https://rb.example.com as p72-fix</span>
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234
+<span class="p">$ </span>review bug ls
+JIRA-1234  1 request
+<span class="p">$ </span>review bug show JIRA-1234
+p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
+<figcaption>아직 없는 버그는 그 아래에 요청을 분류할 때 만들어져요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review bug add JIRA-9 --title 'login redirect'
+<span class="e">added bug JIRA-9</span>
+<span class="p">$ </span>review alias add 4570 hotfix --bug JIRA-9 --bug JIRA-1234
+<span class="e">recorded review request 4570 on https://rb.example.com as hotfix</span>
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234
+hotfix   #4570  https://rb.example.com  JIRA-9, JIRA-1234
+<span class="p">$ </span>review bug ls
+JIRA-1234  2 requests
+JIRA-9     1 request  login redirect
+<span class="p">$ </span>review alias edit hotfix --drop-bug JIRA-9
+<span class="e">updated review request alias hotfix</span>
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234
+hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
+<figcaption>요청 하나를 버그 두 개 아래에 두었다가 하나에서 뺐어요. 마지막 열은 버그이고, 없으면 unfiled예요.</figcaption>
+</figure>
+<p><code>review alias add NUMBER NAME</code>은 리뷰 요청을 손으로 저장해요. <code>--server</code>가 없으면 적용되는 프로필의 서버를 써요. <code>review alias edit NAME</code>은 이름을 바꾸고, <code>--bug</code>로 버그를 더 추가하고, <code>--drop-bug</code>로 한 버그에서 빼고, <code>--no-bug</code>로 모든 버그에서 빼요. <code>--note</code>는 메모를 정하거나 지워요. <code>review bug edit</code>은 버그의 제목과 메모를 바꿔요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4567 again
+<span class="e">review alias add: review request 4567 on https://rb.example.com is already recorded as alias p72-fix</span>
+<span class="p">$ </span>review alias add 4571 p72-fix
+<span class="e">review alias add: review request alias p72-fix is already used (review request 4567 on https://rb.example.com)</span></code></pre>
+<figcaption>요청은 한 번만 저장하고, 이름은 한 번만 써요. 둘 다 종료 코드 2로 거부해요.</figcaption>
+</figure>
+<p>지우는 일은 언제나 기록에만 해당해요. <code>review alias rm NAME</code>은 별칭을 잊고, <code>review bug rm ID</code>는 버그를 잊되 그 요청은 남겨 둬요. 둘 다 서버에 있는 리뷰는 건드리지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias rm hotfix
+<span class="e">removed review request alias hotfix</span>
+<span class="p">$ </span>review bug rm JIRA-9
+<span class="e">removed bug JIRA-9</span></code></pre>
+</figure>
+<h2 id="updating-a-review"><a class="anchor" href="#updating-a-review">리뷰 업데이트하기</a></h2>
+<p><code>review update NAME</code>은 별칭이 가리키는 리뷰 요청에 새 변경분을 올려요. 적용되는 프로필로 <code>rbt post -r NUMBER</code>를 실행하고, 요청을 알아서 찾아 주는 rbt의 <code>-u</code>는 절대 쓰지 않아요. 덧붙이는 것은 모두 <code>rbt post</code>로 넘어가요. 다른 옵션과 올릴 리비전이 그래요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix --dry-run --summary 'second round' HEAD~2..HEAD
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish -r 4567 --summary 'second round' 'HEAD~2..HEAD'
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>여기서도 --dry-run이 동작해요. 별칭은 -r 4567이 되고 내가 쓴 단어가 뒤따라요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix
+<span class="e">→ rbt profile work (linked to p72)</span>
+<span class="e">→ updating review request 4567 on https://rb.example.com (p72-fix)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/</code></pre>
+<figcaption>진짜 업데이트예요. 두 번째 줄이 어떤 요청인지 알려 줘요.</figcaption>
+</figure>
+<p>리뷰 요청 번호는 자기 서버 안에서만 뜻이 있어요. 한 서버의 4567번과 다른 서버의 4567번은 서로 다른 리뷰예요. 그래서 <code>update</code>는 먼저 서버를 확인해요. 서버는 내가 준 <code>--server</code> 옵션이고, 없으면 적용되는 프로필의 서버예요. 별칭과 함께 저장한 서버와 다르면 업데이트를 종료 코드 2로 거부하고 rbt를 시작하지 않아요. 대소문자, 기본 포트, 끝의 <code>/</code> 차이는 다른 것으로 보지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix --profile other --dry-run
+<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); the active rbt profile other posts to https://rb2.example.com</span>
+<span class="p">$ </span>review update p72-fix --server https://rb2.example.com --dry-run
+<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); --server on the line posts to https://rb2.example.com</span>
+<span class="p">$ </span>review update nope --dry-run
+<span class="e">review update: no review request alias nope; see review alias ls</span></code></pre>
+<figcaption>다른 서버의 프로필, 다른 --server, 없는 이름은 모두 거부돼요.</figcaption>
+</figure>
+<p>프로필에 <code>server</code>가 없고 <code>--server</code>도 주지 않아서 서버를 전혀 알 수 없을 때도 거부하고, 무엇을 하면 되는지 알려 줘요. 별칭 뒤의 <code>-r</code>과 <code>-u</code>는 <code>update</code>가 <code>-r</code>을 스스로 정하기 때문에 거부해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix --dry-run
+<span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span></code></pre>
+</figure>
+<h2 id="searching"><a class="anchor" href="#searching">검색하기</a></h2>
+<p><code>review search</code>는 별칭과 버그 위에서 <a href="glossary.html#picker">피커(picker)</a>를 열고, 입력하는 글자로 퍼지 매칭해서 목록을 좁혀 줘요. 명령 뒤에 단어를 쓰면 검색어가 미리 채워지기 때문에 <code>review search login</code>은 이미 걸러진 채로 열려요. 별칭을 고르면 stdout으로 한 줄을 출력해요. 별칭, 서버, 번호, 리뷰 주소를 탭으로 구분한 줄이라서 다른 명령에서 쓸 수 있어요. 버그를 고르면 그 아래의 요청을 나열해요. 피커는 진짜 터미널에서만 열려요. 키는 <a href="addon-repo.html#the-picker">피커</a>를 보세요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review search fix
+p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
+<figcaption>피커가 열렸고, Enter로 p72-fix를 골랐고, 피커는 사라졌어요. 네 값 사이는 진짜 탭이에요.</figcaption>
+</figure>
+<p>이 줄은 <code>review update "$(review search fix)"</code>를 위해 만든 거예요. <code>update</code>가 줄의 맨 앞에서 별칭을 읽어요. 터미널이 없으면 명령은 가진 내용을 stderr로 나열하고, stdout에는 아무것도 출력하지 않고, 종료 코드 75로 끝나요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review search fix
+<span class="e">review search</span>
+<span class="e">   alias or bug  id     server          bugs</span>
+<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234</span></code></pre>
+</figure>
+<p><code>--action</code>을 붙이면 고른 뒤에 메뉴가 이어져요. 업데이트, 주소 출력, 양식으로 별칭·버그·메모 고치기, y/N 확인 뒤 별칭 지우기를 고를 수 있어요. 고치기와 지우기는 터미널이 필요하고, 터미널이 없으면 아무것도 바꾸지 않아요.</p>
+<h2 id="commands"><a class="anchor" href="#commands">명령</a></h2>
+<p>애드온의 명령은 이것이 전부예요. 모두 두 이름으로 쓸 수 있어요. <code>review VERB</code>나 <code>rbt VERB</code>예요. 모든 명령이 <code>-h</code>를 받고, <code>profile</code>, <code>alias</code>, <code>bug</code>는 <code>-h</code>로 하위 명령 개요를 보여 줘요. <code>rbt</code> 뒤의 그 밖의 단어는 진짜 rbt로 넘어가요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>명령</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>review profile</code></td>
+<td>쓰이는 프로필과 그 이유를 보여 줘요.</td>
+</tr>
+<tr>
+<td><code>review profile add NAME [options]</code></td>
+<td>프로필을 만들어요. 옵션이 없으면 터미널에서 양식이 열리고, 옵션이 있으면 그 옵션으로 만들어요.</td>
+</tr>
+<tr>
+<td><code>review profile ls</code></td>
+<td>프로필과 서버를 나열하고 기본 프로필을 표시해요.</td>
+</tr>
+<tr>
+<td><code>review profile use NAME</code></td>
+<td>이 터미널을 프로필로 전환해요. <code>--global</code>을 주면 그 프로필을 기본으로 만들어요.</td>
+</tr>
+<tr>
+<td><code>review profile use --auto</code></td>
+<td>이 터미널의 전환을 끝내요. <code>--global</code>을 주면 기본 프로필을 없애요.</td>
+</tr>
+<tr>
+<td><code>review profile edit NAME [options]</code></td>
+<td>준 옵션만 바꾸거나 양식을 다시 열어요.</td>
+</tr>
+<tr>
+<td><code>review profile rm NAME</code></td>
+<td>프로필을 지워요. <code>--force</code>는 그 연결도 함께 지워요.</td>
+</tr>
+<tr>
+<td><code>review link [REPO] PROFILE</code></td>
+<td>저장소나 패턴을 프로필에 연결해요. 인자 없이 쓰면 연결을 나열해요.</td>
+</tr>
+<tr>
+<td><code>review unlink [REPO]</code></td>
+<td>지금 저장소의 연결, 또는 이름을 준 저장소나 패턴의 연결을 지워요.</td>
+</tr>
+<tr>
+<td><code>review alias add NUMBER NAME</code></td>
+<td>리뷰 요청을 이름으로 저장해요. 버그(<code>--bug</code>), 메모(<code>--note</code>), 서버(<code>--server</code>)를 함께 줄 수 있어요.</td>
+</tr>
+<tr>
+<td><code>review alias ls</code>, <code>edit</code>, <code>rm</code></td>
+<td>별칭을 나열하거나, 바꾸거나, 잊어요.</td>
+</tr>
+<tr>
+<td><code>review bug add ID</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
+<td>버그를 기록하고, 요청 수와 함께 나열하고, 한 버그 아래의 요청을 나열하고, 바꾸거나 지워요.</td>
+</tr>
+<tr>
+<td><code>review update NAME</code></td>
+<td>별칭이 가리키는 리뷰 요청에 새 변경분을 올려요.</td>
+</tr>
+<tr>
+<td><code>review search [WORDS]</code></td>
+<td>퍼지 검색으로 별칭이나 버그를 골라요. <code>--action</code>은 메뉴를 더해요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>래퍼 플래그는 <code>--profile NAME</code>(<code>-P NAME</code>), <code>--no-profile</code>, <code>--dry-run</code>이에요. rbt 명령 앞에 쓰고, rbt가 명령줄을 보기 전에 빠져요. <code>review update</code>는 별칭 뒤에서도 받아요. 탭 자동 완성은 명령, 프로필 이름, 별칭, 버그 번호, 저장소 이름, rbt 자체의 옵션을 알아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review -h
+usage: review &lt;verb&gt; [args]
+
+verbs:
+  review alias    name review requests so `update` can post to them: add, ls, edit, rm
+  review bug      bugs that hold review requests: add, ls, show, edit, rm
+  review link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  review profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
+  review search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
+  review unlink   remove the link of this repo, or of the key given
+  review update   post new changes to the review request an alias names, refused on any other server
+
+these also work as rbt &lt;verb&gt;</code></pre>
+<figcaption>개요예요. 종료 코드는 0이에요.</figcaption>
+</figure>
+<h2 id="moving-to-another-machine"><a class="anchor" href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></h2>
+<p>애드온이 가진 모든 것은 워크스페이스의 나머지와 같은 암호화된 번들에 담겨 옮겨져요. 프로필, 연결, 버그, 별칭, 그리고 연결 질문에 대한 기억이에요. 번들 자체는 <a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>를, 모든 옵션은 <a href="configuration.html#cmd-export">export</a>와 <a href="configuration.html#cmd-import">import</a>를 보세요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work.mwbundle
+<span class="e">export: wrote /home/you/bundles/work.mwbundle (2 add-ons, 4 files)</span>
+<span class="e">export: bundle contains no secrets</span>
+/home/you/bundles/work.mwbundle
+<span class="p">$ </span>my-workspace inspect work.mwbundle | sed -n '1,8p'
+bundle:    work.mwbundle
+created:   2026-11-25T09:27:59Z by @workstation (home /home/you)
+tool:      my-workspace dev (protocol 1), format 1
+add-ons:   rbt dev (2 profiles, 1 links, 1 review requests, 1 bugs)
+           repo 0.1.0 (2 profiles)
+checksums: OK (4 files)
+secrets:   none
+shells:    none recorded</code></pre>
+<figcaption>rbt 애드온의 줄에 무엇을 담았는지 나와요.</figcaption>
+</figure>
+<p>rbt 로그인은 기본으로 담지 않아요. rbt는 로그인을 쿠키 파일 <code>~/.rbtools-cookies</code>에 보관하고, 로그인은 비밀이기 때문이에요. <code>--with-rbt-cookies</code>를 주면 그 파일이 암호화된 번들 안에 들어가고, export는 이것을 비밀 목록에 나열해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work-login.mwbundle --with-rbt-cookies
+<span class="e">export: wrote /home/you/bundles/work-login.mwbundle (2 add-ons, 5 files)</span>
+<span class="e">export: bundle contains 1 secrets (rbt: rbt cookies)</span>
+<span class="e">export:   cookie in rbt/cookies/rbtools-cookies file (rbt cookies)</span>
+/home/you/bundles/work-login.mwbundle
+<span class="p">$ </span>my-workspace inspect work-login.mwbundle | sed -n '1,8p'
+bundle:    work-login.mwbundle
+created:   2026-11-25T09:28:00Z by @workstation (home /home/you)
+tool:      my-workspace dev (protocol 1), format 1
+add-ons:   rbt dev (2 profiles, 1 links, 1 review requests, 1 bugs, rbt cookies)
+           repo 0.1.0 (2 profiles)
+checksums: OK (5 files)
+secrets:   1 cookie (rbt: rbt cookies)
+shells:    none recorded</code></pre>
+</figure>
+<p>새 컴퓨터에서 import는 다른 곳과 똑같이 병합해요. 새 컴퓨터에 이미 있는 것이 이기고, import가 무엇을 그대로 두었는지 알려 줘요. 쿠키 파일은 새 컴퓨터에 없을 때만, 권한 600으로 쓰고, 이미 있는 로그인을 절대 바꾸지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import work.mwbundle --yes --no-clone
+<span class="e">import: config.yaml: 0 added, 23 unchanged, 0 kept</span>
+<span class="e">import: rbt: 5 added, 0 unchanged, 0 kept</span>
+<span class="e">import: rbt: links waiting for their repo: p72</span>
+<span class="e">import: repo: 2 added, 0 unchanged, 0 kept, 2 skipped</span>
+<span class="e">import: repo: p72: skipped: not cloned (--no-clone)</span>
+<span class="e">import: repo: p73: skipped: not cloned (--no-clone)</span>
+<span class="e">import: repo: profiles from the bundle's work root were placed under ~/work</span>
+<span class="e">import: no shell hook recorded in the bundle; add one with: my-workspace hook install &lt;shell&gt;</span>
+<span class="p">$ </span>review profile ls
+work   https://rb.example.com
+draft  https://rb.example.com
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
+<figcaption>새 컴퓨터에 rbt 애드온이 이미 켜져 있어서 모두 추가됐어요. 연결 하나는 저장소가 생기기를 기다려요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import work-login.mwbundle --yes --no-clone 2&gt;&amp;1 | sed -n 1,4p
+import: config.yaml: 0 added, 23 unchanged, 0 kept
+import: rbt: 6 added, 0 unchanged, 0 kept
+import: rbt: rbt cookies: added: wrote ~/.rbtools-cookies
+import: rbt: links waiting for their repo: p72
+<span class="p">$ </span>stat -c '%a' ~/.rbtools-cookies
+600
+<span class="p">$ </span>my-workspace import work-login.mwbundle --yes --no-clone 2&gt;&amp;1 | sed -n 1,4p
+import: config.yaml: 0 added, 23 unchanged, 0 kept
+import: rbt: 0 added, 5 unchanged, 1 kept
+import: rbt: rbt cookies: kept: kept your ~/.rbtools-cookies
+import: repo: 0 added, 2 unchanged, 0 kept, 2 skipped</code></pre>
+<figcaption>첫 import가 쿠키 파일을 쓰고, 두 번째는 그대로 두었어요. 보여 준 줄은 각 import의 앞 네 줄이에요.</figcaption>
+</figure>
+<p>래퍼에는 rbt가 필요하기 때문에, rbt가 없는 컴퓨터에서는 import가 래퍼를 절대 켜지 않아요. 애드온의 데이터는 가져오고 애드온은 꺼 둔 채로 두고, 마무리하는 방법을 알려 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import work.mwbundle --yes --no-clone 2&gt;&amp;1 | sed -n 1,5p
+import: config.yaml written from the bundle
+import: rbt: 5 added, 0 unchanged, 0 kept
+import: rbt: links waiting for their repo: p72
+import: rbt: left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt
+import: repo: 2 added, 0 unchanged, 0 kept, 2 skipped
+<span class="p">$ </span>my-workspace addons | sed -n 1,2p
+NAME  STATE     FUNCTIONS  PATH                                  STATUS
+rbt   disabled  -          /home/you/.local/bin/my-workspace-rbt   -
+<span class="p">$ </span>my-workspace addons enable rbt --yes &lt;/dev/null
+<span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span></code></pre>
+<figcaption>새 컴퓨터에 RBTools를 설치한 뒤 애드온을 켜세요.</figcaption>
+</figure>
+<h2 id="checking-with-doctor"><a class="anchor" href="#checking-with-doctor">doctor로 점검하기</a></h2>
+<p><code>my-workspace doctor</code>는 rbt 애드온에 자체 점검을 요청하고 그 결과를 <code>rbt</code>라는 제목 아래에 보여 줘요. 보기만 해요. 문제마다 <code>fix:</code> 줄이 붙어요. 보고서는 <a href="troubleshooting.html#check-your-setup">설정 점검하기</a>에서 설명해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor | sed -n '/^Names/,/^repo/p' | sed '$d'
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+  ✓ rbt wraps rbt (/usr/local/bin/rbt) on purpose; the original stays reachable as rbt-ordinary
+
+rbt
+  ✓ rbt /usr/local/bin/rbt (RBTools 0.6.3)
+  ✓ no rbt command is shadowed
+  ✓ rbt.yaml: 2 profiles, 2 links
+  ✓ rbt.reviews.yaml: 1 alias, 1 bug
+  ✓ repo.resolve is available; rbt profile links can apply
+  ! rbt profile link nothere -&gt; work is dangling: no repo nothere is registered
+    fix: if the repo was renamed: review link &lt;new-name&gt; work, then review unlink nothere; or just: review unlink nothere</code></pre>
+<figcaption>보고서에서 이름과 rbt 애드온에 관한 부분만 보여 줘요. 경고는 등록되지 않은 저장소로의 연결이에요.</figcaption>
+</figure>
+<ul>
+<li>rbt가 <code>PATH</code>에 있는지, 어떤 버전이라고 답하는지, 애드온의 명령 때문에 가려진 rbt 명령이 있는지 봐요. <code>PATH</code>에 rbt가 없으면 오류이고, 해결 방법은 <code>install RBTools, or run: my-workspace addons disable rbt</code>예요.</li>
+<li><code>rbt.yaml</code>과 <code>rbt.reviews.yaml</code>: 프로필, 연결, 별칭, 버그가 몇 개인지, 읽을 수 없는 파일이 있는지 봐요.</li>
+<li>repo 애드온이 지금 어느 저장소에 있는지 답할 수 있는지 봐요. 연결이 있을 때만 repo 애드온이 없다고 경고해요.</li>
+<li>이미 없는 저장소로의 연결과 그것을 고치는 명령을 알려 줘요. 놓친 이름 변경도 여기에 나타나요. 저장된 데이터와 저장소 목록이 기준이기 때문이에요.</li>
+<li>애드온을 손으로 실행했을 때, 이 터미널의 전환이 이미 없는 프로필을 가리키는지 봐요.</li>
+</ul>
+<p class="deep-note">여기부터는 자세한 참고 내용이에요. 평소에 쓸 때는 몰라도 괜찮아요.</p>
+<h2 id="safety-notes"><a class="anchor" href="#safety-notes">안전에 관한 참고</a></h2>
+<ul>
+<li><strong>rbt는 늘 쓸 수 있어요.</strong> <code>rbt-ordinary</code>는 애드온을 절대 거치지 않고, 애드온이나 코어가 없거나 고장 나면 래퍼는 인자를 그대로 둔 채 진짜 rbt를 실행해요.</li>
+<li><strong>내가 준 옵션이 이겨요.</strong> 프로필은 내가 입력한 옵션을 절대 덮어쓰지 않고, 애드온은 <code>.reviewboardrc</code>나 rbt의 어떤 설정 파일도 읽거나 쓰지 않아요.</li>
+<li><strong>명령줄에 로그인 정보가 없어요.</strong> 프로필에는 사용자 이름이나 비밀번호 항목이 없어요. 비밀처럼 보이는 extra 옵션은 경고를 하고, <code>--dry-run</code>에 출력되며 <code>rbt.yaml</code>에 평문으로 저장돼요.</li>
+<li><strong>export할 때의 로그인.</strong> 쿠키 파일은 <code>--with-rbt-cookies</code>를 줄 때만 담겨요. 암호화된 번들 안에만 있고, import는 이미 있는 <code>~/.rbtools-cookies</code>를 바꾸지도 따라가지도 않아요.</li>
+<li><strong>업데이트는 알맞은 서버로 가요.</strong> <code>review update</code>는 다른 서버의 별칭이거나 서버를 알 수 없으면 거부해요.</li>
+<li><strong>질문에는 사람이 필요해요.</strong> 저장 양식과 연결 질문은 터미널에서만 열리고, 미리 입력한 키는 버리고, Ctrl-C는 답으로 치지 않아요. 터미널이 없으면 아무것도 저장하거나 연결하지 않아요.</li>
+<li><strong>여러 터미널.</strong> <code>rbt.yaml</code>과 <code>rbt.reviews.yaml</code>에 쓸 때는 <code>repo.yaml</code>처럼 항상 파일 잠금을 걸어요. <code>review profile rm --force</code>는 먼저 <code>rbt.yaml</code>을 상태 디렉터리에 백업해요.</li>
+<li><strong>터미널 출력.</strong> 저장한 이름과 메모에 든 제어 문자는 출력하기 전에 지워요.</li>
+</ul>
+</main>
+<footer class="site-footer">
+<p>Linux 셸 도우미 my-workspace의 문서예요. 모든 페이지는 HTML과 CSS로만 되어 있어서 네트워크에서 아무것도 불러오지 않아요.</p>
+<p><a href="status.html">제공 중인 기능과 계획 중인 기능</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>
