@@ -100,6 +100,7 @@ func TestMvNoAliasSaysNewName(t *testing.T) {
 	a, _, errb, _ := manageApp(t, "", "work/plain")
 	home := a.Home
 	addProfiles(t, a, Profile{Parent: "~/work", Dir: "plain", Project: "plain", Remote: "git@h:t/p.git", Ref: "main"})
+	a.Ctx.Core, _ = recordingCore(t, 0) // the move tells listeners, so the line below is all it prints
 	if code := runMv(a, []string{"plain", "fancy"}); code != 0 {
 		t.Fatalf("rc = %d, stderr %q", code, errb.String())
 	}

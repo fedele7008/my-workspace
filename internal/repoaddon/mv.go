@@ -139,7 +139,7 @@ func runMv(a *App, args []string) int {
 		}
 		return 1
 	}
-	_, err = storeUpdate(a.Store, isSrc, func(p *Profile) error {
+	updated, err := storeUpdate(a.Store, isSrc, func(p *Profile) error {
 		repoint(p)
 		return nil
 	})
@@ -169,6 +169,10 @@ func runMv(a *App, args []string) int {
 		line += "; it is now called " + matcher.Sanitize(filepath.Base(dst))
 	}
 	fmt.Fprintln(a.Stderr, line)
+	// A profile without an alias is called by its folder, so moving it changes the
+	// name other add-ons link by (D-17). Told only now, after the folder and the
+	// profile are both settled; a failure is one warning and the move stands.
+	a.notifyRenamed(name, updated.Name())
 	return 0
 }
 
