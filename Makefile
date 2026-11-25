@@ -5,7 +5,9 @@
 #   KEEP_IMAGES=1      keep the lane images a test-docker / gen-shell-names run built,
 #                      and the python:2.7-slim image gen-rbt-oracle pulled
 #   MW_BUILDER=        the project buildx builder (empty falls back to plain docker build)
-#   make docker-clean  remove every project container, image and the project builder
+#   make docker-clean  remove everything this project left in Docker: its containers, images,
+#                      labelled volumes and networks, the pinned Review Board images (never
+#                      forced) and the project builder; never another project's data
 #
 # Local Review Board for the manual rbt sandbox (test/rb, never part of test-docker):
 #   make rb-up         start the persistent Review Board 8.1 stack and seed it
@@ -198,12 +200,15 @@ gen-rbt-oracle:
 	if [ "$$had" = 0 ] && [ "$(KEEP_IMAGES)" != 1 ]; then $(DOCKER) image rm -f $(PY2_IMAGE) >/dev/null 2>&1 || true; fi; \
 	exit $$status
 
-# Remove everything this project left in Docker: its containers (mw-sandbox-*,
+# Remove everything this project left in Docker: its containers (mw-sandbox-*, mw-rb-*,
 # project-labelled, or started from a project image), its images (PROJECT_IMAGE_PATTERNS
-# or PROJECT_LABEL, plus project-labelled dangling ones) and the MW_BUILDER builder
-# with its build cache. Never touches volumes (except the builder's own state volume
-# that buildx deletes with the builder), base images, the shared moby/buildkit image,
-# the user's current builder, or any other project's artifacts. No unfiltered prune.
+# or PROJECT_LABEL, plus project-labelled dangling ones), its project-labelled volumes and
+# networks (the local Review Board's data and networks), the Review Board images pinned in
+# test/rb/images.env (by digest, never forced: one a container still uses is kept and
+# reported) and the MW_BUILDER builder with its build cache. Never touches another
+# project's images, containers, volumes or networks, base images, the shared moby/buildkit
+# image or the user's current builder (the builder's own state volume goes with the
+# builder), and never runs an unfiltered prune.
 docker-clean:
 	@set -fu; \
 	refs=""; \
@@ -215,9 +220,10 @@ docker-clean:
 	cids=$$( { \
 		$(DOCKER) ps -aq --filter "label=$(PROJECT_LABEL)"; \
 		$(DOCKER) ps -aq --filter "name=^/?mw-sandbox-"; \
+		$(DOCKER) ps -aq --filter "name=^/?mw-rb-"; \
 		for r in $$refs; do $(DOCKER) ps -aq --filter "ancestor=$$r"; done; \
 	} | sed '/^$$/d' | sort -u ); \
-	fail=0; nc=0; ni=0; \
+	fail=0; nc=0; ni=0; nv=0; nn=0; \
 	for c in $$cids; do \
 		echo "docker-clean: container $$($(DOCKER) inspect -f '{{.Name}} ({{.Config.Image}})' $$c)"; \
 		if $(DOCKER) rm -f $$c >/dev/null; then nc=$$((nc+1)); else fail=1; fi; \
@@ -227,6 +233,30 @@ docker-clean:
 		if $(DOCKER) image rm $$r >/dev/null; then ni=$$((ni+1)); else fail=1; fi; \
 	done; \
 	$(DOCKER) image prune -f --filter "label=$(PROJECT_LABEL)" >/dev/null || fail=1; \
+	for v in $$($(DOCKER) volume ls -q --filter "label=$(PROJECT_LABEL)"); do \
+		echo "docker-clean: volume $$v"; \
+		if $(DOCKER) volume rm $$v >/dev/null; then nv=$$((nv+1)); else fail=1; fi; \
+	done; \
+	for n in $$($(DOCKER) network ls -q --filter "label=$(PROJECT_LABEL)"); do \
+		echo "docker-clean: network $$($(DOCKER) network inspect -f '{{.Name}}' $$n)"; \
+		if $(DOCKER) network rm $$n >/dev/null; then nn=$$((nn+1)); else fail=1; fi; \
+	done; \
+	seen=""; \
+	for full in "$$RB_IMAGE" "$$RB_DB_IMAGE" "$$RB_MEMCACHED_IMAGE" "$$RB_NGINX_IMAGE"; do \
+		case "$$full" in *@sha256:*) ;; *) continue ;; esac; \
+		repo=$${full%@*}; \
+		case "$${repo##*/}" in *:*) repo=$${repo%:*} ;; esac; \
+		ref="$$repo@$${full#*@}"; \
+		case " $$seen " in *" $$ref "*) continue ;; esac; \
+		seen="$$seen $$ref"; \
+		if $(DOCKER) image inspect "$$ref" >/dev/null 2>&1; then \
+			if $(DOCKER) image rm "$$ref" >/dev/null 2>&1; then \
+				echo "docker-clean: image $$ref"; ni=$$((ni+1)); \
+			else \
+				echo "docker-clean: image $$ref kept (in use)"; \
+			fi; \
+		fi; \
+	done; \
 	case "$(MW_BUILDER)" in \
 		mw-*) \
 			if $(DOCKER) buildx inspect "$(MW_BUILDER)" >/dev/null 2>&1; then \
@@ -236,7 +266,7 @@ docker-clean:
 		"") ;; \
 		*) echo "docker-clean: not removing builder '$(MW_BUILDER)' (only mw-* builders belong to this project)" >&2 ;; \
 	esac; \
-	echo "docker-clean: removed $$nc containers, $$ni images"; \
+	echo "docker-clean: removed $$nc containers, $$ni images, $$nv volumes, $$nn networks"; \
 	exit $$fail
 
 # ---- Manual sandbox (test/sandbox/README.md) -------------------------------------
