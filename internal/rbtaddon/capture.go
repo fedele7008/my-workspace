@@ -14,29 +14,64 @@ import (
 
 // This file is how the wrapper runs real rbt when it has something to do after
 // rbt is done: the call is a waited child instead of an exec. `post` is the one
-// verb whose stdout is piped (to read the new review request id from, RBT-09);
-// every other verb keeps rbt's stdout as its own and is waited for only when a
-// registered run hook wants to run afterwards. Either way rbt's stdin and stderr
-// stay the terminal, so its prompts work, and the status the wrapper returns is
-// rbt's (SHELL-06).
+// verb whose stdout is read (to find the new review request id, RBT-09); every
+// other verb keeps rbt's stdout as its own and is waited for only when a
+// registered run hook wants to run afterwards. Either way rbt's stdin stays the
+// terminal, so its prompts work, and the status the wrapper returns is rbt's
+// (SHELL-06).
+//
+// How rbt's stdout is read matters for what the user sees. RBTools 0.6 prints its
+// login message (`==> HTTP Authentication Required`) on stdout and its
+// `Username:` prompt on stderr. A pipe for stdout that this file copies to the
+// terminal, next to a stderr that is the terminal itself, is two channels, and the
+// prompt overtakes the message (F-01, D-29). So when the add-on's stdout is a
+// terminal, rbt's stdout is a pseudo-terminal this file reads and copies on, and
+// rbt's stderr joins that same pseudo-terminal when the add-on's stderr is the
+// very same terminal: both streams then travel one channel in rbt's own order, and
+// every byte still reaches the terminal it would have reached without the add-on.
+// When stdout is not a terminal (a pipe, a file) or no pseudo-terminal can be
+// opened, rbt's stdout is a pipe, and a stderr that goes somewhere else stays
+// where the user sent it.
 
 // childStdout is where a child's stdout is copied to. It is os.Stdout; a test
 // replaces it.
 var childStdout io.Writer = os.Stdout
 
+// rbtPTY is the pseudo-terminal rbt writes to in place of a pipe: master is the
+// add-on's end (the output is read from it), slave is rbt's end. withStderr says
+// that rbt's stderr is the slave too, and resize copies the user's window size
+// onto it again (called on SIGWINCH).
+type rbtPTY struct {
+	master     *os.File
+	slave      *os.File
+	withStderr bool
+	resize     func()
+}
+
+// openRbtPTY opens the pseudo-terminal for a post whose output goes to stdout and
+// whose error output goes to stderr. It returns an error, and the caller uses a
+// pipe, when stdout is not a terminal or no pseudo-terminal can be opened. It is
+// nil until capture_pty_linux.go installs it from init(): the tool supports Linux
+// only, and other builds exist so that host tests compile, and they keep the pipe
+// (the same seam pattern as formrun.HoldSuspendKey).
+var openRbtPTY func(stdout, stderr io.Writer) (*rbtPTY, error)
+
 // tailKeep is how much of rbt's stdout is kept to read the posted request from.
 const tailKeep = 64 * 1024
 
 // pipeGrace is how long the reader of rbt's stdout may go on after rbt exited, for
-// a process rbt left behind that still holds the pipe (an ssh master, say). What
-// rbt wrote is already in the pipe and is read; the wait only ends a read that
-// would otherwise never return.
+// a process rbt left behind that still holds the pipe or the pseudo-terminal (an
+// ssh master, say). What rbt wrote is already there and is read; the wait only
+// ends a read that would otherwise never return.
 const pipeGrace = 2 * time.Second
 
 // postedRE and urlRE read what rbt 0.6 prints after a successful post (RESEARCH
 // F8): `Review request #4567 posted.`, then the review's URL on a line of its own.
+// The posted line may follow a prompt on its line (`Username: `): when rbt's
+// stderr shares the pseudo-terminal, the stream holds the prompt but not the
+// newline the user's own typing and echo supplied.
 var (
-	postedRE = regexp.MustCompile(`(?m)^Review request #([0-9]+) posted\.\r?$`)
+	postedRE = regexp.MustCompile(`(?m)^(?:[^\r\n]*: )?Review request #([0-9]+) posted\.\r?$`)
 	urlRE    = regexp.MustCompile(`(?m)^(https?://\S+?)/r/([0-9]+)/\r?$`)
 )
 
@@ -102,14 +137,26 @@ func exitStatus(ps *os.ProcessState) int {
 // runChild runs real rbt (path, with argv as its whole argument vector, argv[0]
 // included) as a waited child and returns its status. stdin and stderr are the
 // add-on's own (the terminal). Without tee the child's stdout is the add-on's;
-// with tee it is a pipe copied to the add-on's stdout as it arrives, byte for
-// byte, while the last 64 KiB are returned as tail. A write that fails never stops
-// the reads, so rbt is never blocked on a stdout nobody reads (T-04-29).
+// with tee it is copied to the add-on's stdout as it arrives, byte for byte, while
+// the last 64 KiB are returned as tail. A write that fails never stops the reads,
+// so rbt is never blocked on a stdout nobody reads (T-04-29).
+//
+// With tee the channel is a pseudo-terminal when the add-on's stdout is a
+// terminal (see the top of this file for why: rbt's login message and its prompt
+// must keep rbt's own order). rbt's stderr joins it only when the add-on's stderr
+// is the same terminal; otherwise stderr stays the add-on's own. rbt is started
+// as an ordinary child, in the shell job's session with the user's terminal as its
+// controlling terminal and its stdin, so Ctrl-C and the password prompt reach it
+// directly and nothing is forwarded or changed on the user's terminal. The pty's
+// line discipline stays the kernel default, so each newline in the tail is
+// CR LF, which parsePosted accepts. Without a terminal, or when no
+// pseudo-terminal opens, rbt's stdout is a pipe.
 //
 // The child's environment adds MW_RBT_WRAP_ACTIVE=1 and, with tee, an unbuffered
 // Python (so a prompt and each line reach the terminal when rbt prints it, not at
-// exit) and a UTF-8 stream encoding when the user has none: with stdout a pipe,
-// Python would otherwise pick the locale's encoding, which can fail on a title.
+// exit) and a UTF-8 stream encoding when the user has none: with stdout not a
+// terminal, Python would otherwise pick the locale's encoding, which can fail on a
+// title. The same environment is given in both modes.
 //
 // While the child runs the add-on only has to outlive it: SIGINT and SIGQUIT come
 // from the terminal to rbt as well, so the add-on catches them and goes on waiting
@@ -130,12 +177,31 @@ func runChild(path string, argv, env []string, tee bool) (code int, tail []byte,
 	cmd.Env = env
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 
-	var pr, pw *os.File
+	// reader is the read end of the channel rbt's stdout travels, and closeWrite
+	// closes the parent's copy of rbt's end once rbt holds it.
+	var reader *os.File
+	var closeWrite func()
+	var rp *rbtPTY
 	if tee {
-		if pr, pw, err = os.Pipe(); err != nil {
-			return 0, nil, err
+		if openRbtPTY != nil {
+			if p, perr := openRbtPTY(childStdout, os.Stderr); perr == nil {
+				rp = p
+			}
 		}
-		cmd.Stdout = pw
+		if rp != nil {
+			reader, closeWrite = rp.master, func() { rp.slave.Close() }
+			cmd.Stdout = rp.slave
+			if rp.withStderr {
+				cmd.Stderr = rp.slave
+			}
+		} else {
+			pr, pw, perr := os.Pipe()
+			if perr != nil {
+				return 0, nil, perr
+			}
+			reader, closeWrite = pr, func() { pw.Close() }
+			cmd.Stdout = pw
+		}
 	} else {
 		cmd.Stdout = childStdout
 	}
@@ -147,18 +213,18 @@ func runChild(path string, argv, env []string, tee bool) (code int, tail []byte,
 
 	if err = cmd.Start(); err != nil {
 		if tee {
-			pr.Close()
-			pw.Close()
+			reader.Close()
+			closeWrite()
 		}
 		return 0, nil, err
 	}
 	var readDone chan struct{}
 	if tee {
-		pw.Close() // the child holds the only write end now
+		closeWrite() // the child holds the only write end now
 		readDone = make(chan struct{})
 		go func() {
 			defer close(readDone)
-			tail = copyTail(pr, childStdout)
+			tail = copyTail(reader, childStdout)
 		}()
 	}
 
@@ -183,10 +249,10 @@ func runChild(path string, argv, env []string, tee bool) (code int, tail []byte,
 		select {
 		case <-readDone:
 		case <-time.After(pipeGrace):
-			pr.Close() // unblocks a read held by a process rbt left behind
+			reader.Close() // unblocks a read held by a process rbt left behind
 			<-readDone
 		}
-		pr.Close()
+		reader.Close()
 	}
 	return code, tail, nil
 }
