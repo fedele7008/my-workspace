@@ -1,0 +1,58 @@
+# repo.list through the shipped binaries: `my-workspace query repo.list` makes the
+# core ask the repo add-on (`__query repo.list`) and print its answer. The repos
+# come in repo.yaml order, with their absolute paths, and never with a remote
+# (T-04-07: a remote URL can carry a credential).
+env MW_ADDON_DIR=/opt/mw/addons
+
+stdin $WORK/empty.json
+exec my-workspace query repo.list
+stdout '"alias":"p72"'
+stdout '"dir":"notes"'
+stdout '"project":"prod"'
+stdout '"version":"7.2"'
+stdout '"truncated":false'
+# Absolute paths: the parent's ~ is expanded against the home.
+stdout '"path":"'$WORK'/home/work/prod-7.2"'
+stdout '"path":"'$WORK'/home/work/notes"'
+# File order: p72 is written before notes.
+stdout '"alias":"p72".*"dir":"notes"'
+# No remote, and no credential from the remote, ever.
+! stdout 'remote'
+! stdout 'hunter2'
+! stdout 'example.com'
+
+# repo.resolve keeps answering through the same provider.
+stdin $WORK/resolve.json
+exec my-workspace query repo.resolve
+stdout '"found":false'
+
+# A request that is not a JSON object is the provider failing, not an answer.
+stdin $WORK/array.json
+! exec my-workspace query repo.list
+! stdout .
+
+-- empty.json --
+{}
+-- array.json --
+[1]
+-- resolve.json --
+{"path":"/"}
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: https://dev:hunter2@example.com/team/prod.git
+    ref: release/7.2
+  - parent: ~/work
+    dir: notes
+    remote: git@example.com:team/notes.git
+    ref: main

@@ -12,13 +12,65 @@ import (
 	"my-workspace/pkg/protocol"
 )
 
-// Query answers the capabilities the manifest lists in Provides. Only
-// repo.resolve exists: the request carries an absolute path and the answer names
-// the registered profile that contains it (REPO-08, ADDON-05).
+// Query answers the capabilities the manifest lists in Provides.
+//
+// repo.resolve: the request carries an absolute path and the answer names the
+// registered profile that contains it (REPO-08, ADDON-05).
+//
+// repo.list: the request is `{}` and the answer lists every registered profile
+// in repo.yaml order, without its remote (D-13, D-15, D-17).
 func Query(ctx addonsdk.Context, capability string, req json.RawMessage) (any, error) {
-	if capability != protocol.CapRepoResolve {
-		return nil, fmt.Errorf("unknown capability %q", capability)
+	switch capability {
+	case protocol.CapRepoResolve:
+		return queryResolve(ctx, req)
+	case protocol.CapRepoList:
+		return queryList(ctx, req)
 	}
+	return nil, fmt.Errorf("unknown capability %q", capability)
+}
+
+// listReserve is the room kept below protocol.QueryLimit for the answer's own
+// framing, so the core's cap on an answer is never the one that cuts it.
+const listReserve = 256
+
+// queryList answers repo.list. It stops before the marshalled answer would pass
+// protocol.QueryLimit and says so with truncated:true, so the consumer gets whole
+// entries only and is told when the list is short.
+func queryList(ctx addonsdk.Context, req json.RawMessage) (any, error) {
+	var r protocol.RepoListRequest
+	if err := json.Unmarshal(req, &r); err != nil {
+		return nil, fmt.Errorf("bad request: %w", err)
+	}
+	a, err := newApp(ctx, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	profiles, _, err := a.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+	// The bytes of `{"profiles":[],"truncated":true}`, then one entry and one
+	// comma at a time.
+	size := len(`{"profiles":[],"truncated":true}`)
+	resp := protocol.RepoListResponse{Profiles: make([]protocol.RepoListEntry, 0, len(profiles))}
+	for _, p := range profiles {
+		e := protocol.RepoListEntry{Alias: p.Alias, Dir: p.Dir, Project: p.Project, Version: p.Version, Path: p.Path(a.Home)}
+		b, err := json.Marshal(e)
+		if err != nil {
+			return nil, err
+		}
+		if size+len(b)+1 > protocol.QueryLimit-listReserve {
+			resp.Truncated = true
+			break
+		}
+		size += len(b) + 1
+		resp.Profiles = append(resp.Profiles, e)
+	}
+	return resp, nil
+}
+
+// queryResolve answers repo.resolve.
+func queryResolve(ctx addonsdk.Context, req json.RawMessage) (any, error) {
 	var r protocol.RepoResolveRequest
 	if err := json.Unmarshal(req, &r); err != nil {
 		return nil, fmt.Errorf("bad request: %w", err)
