@@ -25,11 +25,16 @@ type confAddon struct {
 	Name       string
 	Commands   map[string][]string
 	ConfigBody string
+	// PassThrough lists the command ids whose bare command (sub "") hands words it
+	// does not know to the program it wraps, so a bad flag is that program's to
+	// judge and not a usage error (the rbt wrapper, RBT-05). Its -h, --help and
+	// help checks, and every sub-command's bad-flag check, still run.
+	PassThrough map[string]bool
 }
 
-// confAddons is every add-on that ships in this repository. Phases 4 to 6 add
-// the rbt, kube and env add-ons here: a row is all an add-on needs to be proven
-// against the same rules.
+// confAddons is every add-on that ships in this repository. Phases 5 and 6 add
+// the kube and env add-ons here (rbt is the row below): a row is all an add-on
+// needs to be proven against the same rules.
 var confAddons = []confAddon{
 	{
 		Name: "example",
