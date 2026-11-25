@@ -19,8 +19,10 @@ const stateVersion = 1
 
 // State is the add-on's machine-local memory (D-16): the repos where the user said
 // no to the link offer, keyed by the repo's name (alias, else directory) and
-// stamped with when. It lives under $MW_STATE_DIR, never in rbt.yaml: it is
-// regenerable and does not travel with a migration. The shape and the rules follow
+// stamped with when. It lives under $MW_STATE_DIR, never in rbt.yaml: it is a
+// convenience, not configuration, and a bad or missing file only means the offer
+// is asked again. It does travel with a migration (export.go sends it, and a bad
+// one there is a warning too). The shape and the rules follow
 // the repo add-on's recent.json: a missing file is an empty state, a bad one is a
 // warning and never a failure, a newer one is never overwritten.
 type State struct {

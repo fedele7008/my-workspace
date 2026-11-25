@@ -40,9 +40,10 @@ var (
 	// written into config.yaml as a plain mapping key, so nothing outside this set
 	// may reach the file.
 	settingKeyRule = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-	// wrapCommandRule is what a wrapped command name may look like. Wraps are
-	// reserved for Phase 4 and never acted on here, but a malformed one is
-	// rejected now so a later release cannot be surprised by old manifests.
+	// wrapCommandRule is what a wrapped command name may look like. A manifest
+	// wrap names a command the add-on takes over (the generated wrapper function
+	// and its escape hatch, see initgen), so a malformed name is rejected before
+	// it can reach a function name or a shell word.
 	wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 

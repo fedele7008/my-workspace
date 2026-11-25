@@ -101,9 +101,11 @@ type InitSpec struct {
 	Inputs     []string    `json:"inputs,omitempty"`
 }
 
-// Wrap declares a command the add-on wraps (ADDON-03). RESERVED: decoded and
-// validated in Phase 1, acted on only by the Phase 4 wrap modes, so adding wrap
-// behaviour later needs no protocol version bump.
+// Wrap declares a command the add-on wraps (ADDON-03), such as rbt. The core
+// renders a wrapper function for it that falls back to the real command, and, in
+// override mode, an escape hatch that reaches the real command without the core
+// (the wrap modes live in config under addons.<name>.wraps). Wrap was decoded and
+// validated from protocol 1 on, so declaring one needs no version bump.
 type Wrap struct {
 	Command string `json:"command"`
 	Summary string `json:"summary,omitempty"`
