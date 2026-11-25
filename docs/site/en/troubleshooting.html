@@ -598,7 +598,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 </figure>
 <p>After an import you may instead read <code>import: rbt: left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt</code>.</p>
 <p><strong>Why:</strong> the add-on wraps rbt, so it needs rbt, and it refuses to take over a command that is not there. In <code>override</code> mode it also takes over the name <code>rbt</code> from your real rbt, which you must agree to on purpose: with a terminal you are asked, and in a script you pass <code>--allow-shadow rbt</code>. An import does the same check for a bundle from another machine, so it never switches on a wrapper that has nothing to wrap.</p>
-<p><strong>Fix:</strong> install RBTools first, then run <code>my-workspace addons enable rbt</code> again. In a script add <code>--yes --allow-shadow rbt</code>, or choose another name for the wrapper with <code>--name rbt=NEW</code>, as the message says. <a href="addon-rbt.html#quick-start">Quick start</a> shows each case, and <a href="configuration.html#cmd-addons-enable">addons enable</a> lists the options.</p>
+<p><strong>Fix:</strong> install RBTools first, then run <code>my-workspace addons enable rbt</code> again. In a script add <code>--yes --allow-shadow rbt</code>, or choose another name for the wrapper with <code>--name rbt=NEW</code>, as the message says. <a href="addon-rbt.html#quick-start">Turn it on</a> shows each case, and <a href="configuration.html#cmd-addons-enable">addons enable</a> lists the options.</p>
 <h3 id="rbt-profile-links-not-checked"><a class="anchor" href="#rbt-profile-links-not-checked">rbt profile links not checked</a></h3>
 <p><strong>You see:</strong> one line on stderr before an rbt call, for example:</p>
 <figure class="term" data-ui>
@@ -606,14 +606,14 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <figcaption>The text after the second colon says why. It can also read <code>repo.resolve failed:</code> and what went wrong.</figcaption>
 </figure>
 <p><strong>Why:</strong> a link ties a repo to an rbt profile, and the rbt add-on learns which repo you are in by asking the repo add-on. That add-on is off, or it did not answer in time. The call carries on as if the repo had no link, so the default profile applies, or none. rbt is not worth blocking over.</p>
-<p><strong>Fix:</strong> run <code>my-workspace addons enable repo</code>, and check with <code>my-workspace addons</code> that it answers. <code>my-workspace doctor</code> warns about it when you have links. If you do not use links, you can ignore the line, or remove the links with <code>review unlink</code>. See <a href="addon-rbt.html#linking-repos">Linking repos</a>.</p>
+<p><strong>Fix:</strong> run <code>my-workspace addons enable repo</code>, and check with <code>my-workspace addons</code> that it answers. <code>my-workspace doctor</code> warns about it when you have links. If you do not use links, you can ignore the line, or remove the links with <code>review unlink</code>. See <a href="addon-rbt.html#linking-repos">Linking repos to profiles</a>.</p>
 <h3 id="two-links-match-one-repo"><a class="anchor" href="#two-links-match-one-repo">Two links match one repo</a></h3>
 <p><strong>You see:</strong> the call stops with exit 2, and rbt does not start:</p>
 <figure class="term" data-ui>
 <pre><code><span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span></code></pre>
 </figure>
 <p><strong>Why:</strong> two link patterns fit the repo you are in, and no exact link settles it. Choosing one would be a guess, and the guess decides which server a post goes to, so the add-on refuses. <code>review link</code> already warned you when you made the second pattern.</p>
-<p><strong>Fix:</strong> link this repo by its own name, which always wins: <code>review link p72 work</code>. Or pass <code>--profile work</code> for one call. Remove a pattern you do not need with <code>review unlink 'p*'</code>. <code>my-workspace doctor</code> lists the overlap too. See <a href="addon-rbt.html#linking-repos">Linking repos</a>.</p>
+<p><strong>Fix:</strong> link this repo by its own name, which always wins: <code>review link p72 work</code>. Or pass <code>--profile work</code> for one call. Remove a pattern you do not need with <code>review unlink 'p*'</code>. <code>my-workspace doctor</code> lists the overlap too. See <a href="addon-rbt.html#linking-repos">Linking repos to profiles</a>.</p>
 <h3 id="a-terminal-profile-no-longer-exists"><a class="anchor" href="#a-terminal-profile-no-longer-exists">This terminal's rbt profile no longer exists</a></h3>
 <p><strong>You see:</strong> the call stops with exit 2, and rbt does not start:</p>
 <figure class="term" data-ui>

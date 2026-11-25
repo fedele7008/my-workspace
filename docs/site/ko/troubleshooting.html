@@ -598,7 +598,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 </figure>
 <p>가져오기 뒤에는 대신 <code>import: rbt: left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt</code>가 보일 수도 있어요.</p>
 <p><strong>원인:</strong> 애드온은 rbt를 감싸기 때문에 rbt가 필요하고, 없는 명령을 가져가는 것은 거부해요. <code>override</code> 방식에서는 내 진짜 rbt에게서 <code>rbt</code>라는 이름도 가져가는데, 이는 내가 일부러 동의해야 해요. 터미널에서는 물어보고, 스크립트에서는 <code>--allow-shadow rbt</code>를 붙여요. 가져오기도 다른 컴퓨터에서 온 번들에 같은 검사를 해서, 감쌀 것이 없는 래퍼는 절대 켜지 않아요.</p>
-<p><strong>해결:</strong> 먼저 RBTools를 설치한 다음 <code>my-workspace addons enable rbt</code>를 다시 실행하세요. 스크립트에서는 <code>--yes --allow-shadow rbt</code>를 붙이거나, 메시지가 알려 주듯 <code>--name rbt=NEW</code>로 래퍼에 다른 이름을 고르세요. <a href="addon-rbt.html#quick-start">빠른 시작</a>에서 각 경우를 볼 수 있고, <a href="configuration.html#cmd-addons-enable">addons enable</a>에 옵션이 정리돼 있어요.</p>
+<p><strong>해결:</strong> 먼저 RBTools를 설치한 다음 <code>my-workspace addons enable rbt</code>를 다시 실행하세요. 스크립트에서는 <code>--yes --allow-shadow rbt</code>를 붙이거나, 메시지가 알려 주듯 <code>--name rbt=NEW</code>로 래퍼에 다른 이름을 고르세요. <a href="addon-rbt.html#quick-start">애드온 켜기</a>에서 각 경우를 볼 수 있고, <a href="configuration.html#cmd-addons-enable">addons enable</a>에 옵션이 정리돼 있어요.</p>
 <h3 id="rbt-profile-links-not-checked"><a class="anchor" href="#rbt-profile-links-not-checked">rbt profile links not checked</a></h3>
 <p><strong>증상:</strong> rbt를 호출하기 전에 stderr에 한 줄이 나와요. 예를 들면 이래요.</p>
 <figure class="term" data-ui>
@@ -606,14 +606,14 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <figcaption>두 번째 콜론 뒤의 글이 이유예요. <code>repo.resolve failed:</code> 뒤에 무엇이 잘못됐는지가 올 수도 있어요.</figcaption>
 </figure>
 <p><strong>원인:</strong> 연결은 저장소를 rbt 프로필에 묶어 주고, rbt 애드온은 repo 애드온에게 물어서 내가 어느 저장소에 있는지 알아요. 그 애드온이 꺼져 있거나 제때 답하지 않았어요. 호출은 저장소에 연결이 없는 것처럼 계속 진행되고, 그래서 기본 프로필이 적용되거나 아무것도 적용되지 않아요. rbt를 막을 만한 일은 아니에요.</p>
-<p><strong>해결:</strong> <code>my-workspace addons enable repo</code>를 실행하고, <code>my-workspace addons</code>로 응답하는지 확인하세요. 연결이 있으면 <code>my-workspace doctor</code>가 이를 경고해요. 연결을 쓰지 않는다면 이 줄은 무시해도 되고, <code>review unlink</code>로 연결을 지워도 돼요. <a href="addon-rbt.html#linking-repos">저장소 연결하기</a>를 보세요.</p>
+<p><strong>해결:</strong> <code>my-workspace addons enable repo</code>를 실행하고, <code>my-workspace addons</code>로 응답하는지 확인하세요. 연결이 있으면 <code>my-workspace doctor</code>가 이를 경고해요. 연결을 쓰지 않는다면 이 줄은 무시해도 되고, <code>review unlink</code>로 연결을 지워도 돼요. <a href="addon-rbt.html#linking-repos">저장소를 프로필에 연결하기</a>를 보세요.</p>
 <h3 id="two-links-match-one-repo"><a class="anchor" href="#two-links-match-one-repo">연결 두 개가 저장소 하나에 맞을 때</a></h3>
 <p><strong>증상:</strong> 호출이 종료 코드 2로 멈추고 rbt는 시작하지 않아요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span></code></pre>
 </figure>
 <p><strong>원인:</strong> 연결 패턴 두 개가 지금 있는 저장소에 맞고, 이를 정해 줄 정확한 연결이 없어요. 하나를 고르는 것은 추측이고, 그 추측이 게시할 서버를 정하기 때문에 애드온은 거부해요. 두 번째 패턴을 만들 때 <code>review link</code>가 이미 경고했어요.</p>
-<p><strong>해결:</strong> 이 저장소를 자기 이름으로 연결하세요. 정확한 연결은 늘 이겨요. <code>review link p72 work</code>예요. 한 번만 쓰려면 <code>--profile work</code>를 주세요. 필요 없는 패턴은 <code>review unlink 'p*'</code>로 지우세요. <code>my-workspace doctor</code>도 겹치는 것을 알려 줘요. <a href="addon-rbt.html#linking-repos">저장소 연결하기</a>를 보세요.</p>
+<p><strong>해결:</strong> 이 저장소를 자기 이름으로 연결하세요. 정확한 연결은 늘 이겨요. <code>review link p72 work</code>예요. 한 번만 쓰려면 <code>--profile work</code>를 주세요. 필요 없는 패턴은 <code>review unlink 'p*'</code>로 지우세요. <code>my-workspace doctor</code>도 겹치는 것을 알려 줘요. <a href="addon-rbt.html#linking-repos">저장소를 프로필에 연결하기</a>를 보세요.</p>
 <h3 id="a-terminal-profile-no-longer-exists"><a class="anchor" href="#a-terminal-profile-no-longer-exists">이 터미널의 rbt 프로필이 더 이상 없을 때</a></h3>
 <p><strong>증상:</strong> 호출이 종료 코드 2로 멈추고 rbt는 시작하지 않아요.</p>
 <figure class="term" data-ui>
