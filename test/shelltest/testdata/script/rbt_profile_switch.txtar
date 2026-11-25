@@ -19,18 +19,21 @@ exec my-workspace run rbt review -- profile use a
 stderr 'this terminal now uses rbt profile a'
 grep '^export MW_RBT_PROFILE_TERMINAL=.?a.?$' df-use
 cmp xdg/config/my-workspace/rbt.yaml before-switch.yaml
+env MW_DIRECTIVE_FILE=
 
 # a name that does not exist is refused before any directive
 env MW_DIRECTIVE_FILE=$WORK/df-missing
 ! exec my-workspace run rbt review -- profile use nosuch
 stderr 'rbt profile nosuch does not exist'
-! exists df-missing
+! grep . df-missing
+env MW_DIRECTIVE_FILE=
 
 # --auto unsets the switch
 env MW_DIRECTIVE_FILE=$WORK/df-auto
 exec my-workspace run rbt review -- profile use --auto
 stderr 'this terminal follows links and the default again'
 grep 'unset MW_RBT_PROFILE_TERMINAL$' df-auto
+env MW_DIRECTIVE_FILE=
 
 # D-11: with the switch set to a, a is what applies, and the wrapper says so
 env MW_RBT_PROFILE_TERMINAL=a
@@ -74,6 +77,7 @@ stderr 'no longer exists'
 env MW_DIRECTIVE_FILE=$WORK/df-out
 exec my-workspace run rbt review -- profile use --auto
 grep 'unset MW_RBT_PROFILE_TERMINAL$' df-out
+env MW_DIRECTIVE_FILE=
 env MW_RBT_PROFILE_TERMINAL=
 
 # D-06: --global sets the default and says when this terminal still follows
@@ -88,6 +92,10 @@ stderr 'no default rbt profile'
 exec my-workspace run rbt review -- profile
 stdout '^none$'
 
+-- df-use --
+-- df-missing --
+-- df-auto --
+-- df-out --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:

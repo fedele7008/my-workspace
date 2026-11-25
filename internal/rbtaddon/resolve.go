@@ -10,11 +10,18 @@ import (
 // does what --profile NAME does for the call.
 const envProfile = "MW_RBT_PROFILE"
 
+// envTerminal is the per-terminal switch (D-05): `review profile use NAME` exports
+// it in the live shell, so it lasts as long as that terminal and no other terminal
+// sees it. It is a second variable because one variable cannot hold the two
+// precedence levels the one-call override and the switch are.
+const envTerminal = "MW_RBT_PROFILE_TERMINAL"
+
 // The reasons a profile applies (or none does); they are the words in the
 // "→ rbt profile work (default)" line.
 const (
 	whyFlag      = "--profile"
 	whyEnv       = envProfile
+	whyTerminal  = "this terminal"
 	whyDefault   = "default"
 	whyNoProfile = "--no-profile"
 )
@@ -30,13 +37,14 @@ type Selection struct {
 func (a *App) profileStore() *ProfileStore { return &ProfileStore{Path: a.Ctx.AddonConfig} }
 
 // selectProfile picks the profile for one call, highest first: --no-profile (none),
-// the one-call override (--profile NAME, -P NAME, else MW_RBT_PROFILE), the
-// default profile, none (D-11 levels 1, 4 and 5; the terminal switch and the repo
-// links join in later plans).
+// the one-call override (--profile NAME, -P NAME, else MW_RBT_PROFILE), this
+// terminal's switch, the default profile, none (D-11 levels 1, 2, 4 and 5; the
+// repo links join in a later plan).
 //
-// An override that names a profile that does not exist is an error and never falls
-// back to the default: the call could otherwise reach another server than the one
-// the user asked for. A default that names a missing profile is only a warning and
+// A name chosen at the override or the terminal level that does not exist is an
+// error and never falls back to the default (Pitfall 8, T-04-21): the call could
+// otherwise reach another server than the one the user asked for, and a switch
+// that went stale because its profile was removed would do so silently. A default that names a missing profile is only a warning and
 // counts as none. A rbt.yaml that cannot be read stops a call that asked for a
 // profile by name; one that only wanted the default runs without a profile, with a
 // warning, because rbt itself is low-stakes and must stay usable.
@@ -47,6 +55,9 @@ func (a *App) selectProfile(o ownFlags) (Selection, error) {
 	name, why := o.Profile, whyFlag
 	if name == "" {
 		name, why = a.Getenv(envProfile), whyEnv
+	}
+	if name == "" {
+		name, why = a.Getenv(envTerminal), whyTerminal
 	}
 	file, warns, err := a.profileStore().Load()
 	for _, w := range warns {
@@ -62,6 +73,10 @@ func (a *App) selectProfile(o ownFlags) (Selection, error) {
 	if name != "" {
 		p, ok := file.find(name)
 		if !ok {
+			if why == whyTerminal {
+				return Selection{}, &missingProfile{fmt.Sprintf("this terminal's rbt profile %s no longer exists; run %s profile use --auto or %s profile use <other>",
+					matcher.Sanitize(name), a.name("review"), a.name("review"))}
+			}
 			return Selection{}, &missingProfile{fmt.Sprintf("rbt profile %s does not exist (from %s); see %s profile ls",
 				matcher.Sanitize(name), why, a.name("review"))}
 		}

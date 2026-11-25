@@ -15,7 +15,7 @@ import (
 func init() {
 	register(subcommand{
 		names:   []string{"profile"},
-		summary: "rbt profiles: add, ls, use",
+		summary: "rbt profiles: add, ls, use; alone it shows the one in use",
 		run:     runProfile,
 	})
 }
@@ -41,12 +41,12 @@ func (a *App) profileFailure(sub string, err error) int {
 	return 1
 }
 
-// runProfile is `review profile <add|ls|use> ...` (and `rbt profile ...`).
+// runProfile is `review profile <add|ls|use> ...` (and `rbt profile ...`);
+// without a sub-verb it shows which profile applies and why.
 func runProfile(a *App, args []string) int {
 	name := a.name(a.cmdID())
 	if len(args) == 0 {
-		printProfileOverview(a.Stderr, name)
-		return 2
+		return a.showProfile()
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
@@ -64,11 +64,15 @@ func runProfile(a *App, args []string) int {
 }
 
 func printProfileOverview(w io.Writer, name string) {
-	fmt.Fprintf(w, "usage: %s profile <add|ls|use> [args]\n\n", name)
+	fmt.Fprintf(w, "usage: %s profile [add|ls|use] [args]\n\n", name)
 	fmt.Fprintln(w, "sub-verbs:")
-	fmt.Fprintf(w, "  %s profile add <name> [--server URL ...]   create a profile of rbt options\n", name)
-	fmt.Fprintf(w, "  %s profile ls                              list the profiles\n", name)
-	fmt.Fprintf(w, "  %s profile use <name> --global             make a profile the default\n", name)
+	fmt.Fprintf(w, "  %s profile                                  show the profile in use and why\n", name)
+	fmt.Fprintf(w, "  %s profile add <name> [--server URL ...]    create a profile of rbt options\n", name)
+	fmt.Fprintf(w, "  %s profile ls                               list the profiles\n", name)
+	fmt.Fprintf(w, "  %s profile use <name>                       switch this terminal to a profile\n", name)
+	fmt.Fprintf(w, "  %s profile use --auto                       this terminal follows links and the default again\n", name)
+	fmt.Fprintf(w, "  %s profile use <name> --global              make a profile the default\n", name)
+	fmt.Fprintf(w, "  %s profile use --auto --global              remove the default\n", name)
 }
 
 // addOptions holds the values of `profile add`'s flags.
@@ -91,11 +95,8 @@ func (o *addOptions) profile(name string) Profile {
 	}
 }
 
-// addSpec is the one definition of `profile add`: its flag set bound to o and the
-// text of its help and usage errors.
-func addSpec(o *addOptions) addonsdk.CommandSpec {
-	fs := pflag.NewFlagSet("profile add", pflag.ContinueOnError)
-	fs.SetInterspersed(true)
+// bindProfileFlags binds the option flags `profile add` and `profile edit` share to o.
+func bindProfileFlags(fs *pflag.FlagSet, o *addOptions) {
 	fs.StringVar(&o.server, "server", "", "Review Board server URL")
 	fs.StringVar(&o.repository, "repository", "", "repository name on the server")
 	fs.StringVar(&o.repositoryType, "repository-type", "", "repository type")
@@ -110,6 +111,14 @@ func addSpec(o *addOptions) addonsdk.CommandSpec {
 	fs.BoolVar(&o.publish, "publish", false, "publish on every post")
 	fs.BoolVar(&o.open, "open", false, "open the review in a browser on every post")
 	fs.BoolVar(&o.disableProxy, "disable-proxy", false, "do not use a proxy")
+}
+
+// addSpec is the one definition of `profile add`: its flag set bound to o and the
+// text of its help and usage errors.
+func addSpec(o *addOptions) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("profile add", pflag.ContinueOnError)
+	fs.SetInterspersed(true)
+	bindProfileFlags(fs, o)
 	fs.StringArrayVar(&o.extra, "extra", nil, "another rbt option as --option=value; repeat for more")
 	return addonsdk.CommandSpec{
 		Sub:     "profile add",
@@ -142,12 +151,7 @@ func runProfileAdd(a *App, args []string) int {
 	if !p.hasOptions() {
 		fmt.Fprintf(a.Stderr, "rbt profile %s injects nothing yet\n", p.Name)
 	}
-	for _, x := range p.Extra {
-		if secretLooking(x) {
-			name, _, _ := strings.Cut(x, "=")
-			fmt.Fprintf(a.Stderr, "warning: extra option %s looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run\n", matcher.Sanitize(name))
-		}
-	}
+	a.warnSecretExtras(p.Extra)
 	return 0
 }
 
@@ -192,35 +196,120 @@ func runProfileLs(a *App, args []string) int {
 	return 0
 }
 
-// runProfileUse is `profile use <name> --global`: it makes the profile the default
-// for every terminal. The per-terminal switch is a later plan's.
+// missingHint adds the way to list the profiles to a "no such profile" error.
+func (a *App) missingHint(err error) error {
+	var m *missingProfile
+	if errors.As(err, &m) {
+		return &missingProfile{fmt.Sprintf("%s; see %s profile ls", m.msg, a.name(a.cmdID()))}
+	}
+	return err
+}
+
+// warnSecretExtras warns about every extra that looks like a secret, without
+// echoing its value.
+func (a *App) warnSecretExtras(extras []string) {
+	for _, x := range extras {
+		if secretLooking(x) {
+			name, _, _ := strings.Cut(x, "=")
+			fmt.Fprintf(a.Stderr, "warning: extra option %s looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run\n", matcher.Sanitize(name))
+		}
+	}
+}
+
+// showProfile is `profile` with no sub-verb: which profile applies to a call made
+// here, and why (D-11). A stale switch is exit 2 with the fix, as it is for rbt.
+func (a *App) showProfile() int {
+	sel, err := a.selectProfile(ownFlags{})
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s profile: %v\n", a.name(a.cmdID()), err)
+		if errors.Is(err, errNoSuchProfile) {
+			return 2
+		}
+		return 1
+	}
+	if sel.Profile == nil {
+		fmt.Fprintln(a.Stdout, "none")
+		return 0
+	}
+	fmt.Fprintf(a.Stdout, "%s (%s)\n", sel.Profile.Name, sel.Why)
+	return 0
+}
+
+// runProfileUse is `profile use`: NAME switches this terminal (an export directive
+// the core renders for the user's shell; nothing is written), --auto unsets that
+// switch, NAME --global makes the profile the default for every terminal, and
+// --auto --global removes the default.
 func runProfileUse(a *App, args []string) int {
-	var global bool
+	var global, auto bool
 	fs := pflag.NewFlagSet("profile use", pflag.ContinueOnError)
-	fs.BoolVar(&global, "global", false, "make the profile the default for every terminal")
+	fs.BoolVar(&global, "global", false, "change the default for every terminal, not just this one")
+	fs.BoolVar(&auto, "auto", false, "follow links and the default again (with --global: remove the default)")
 	spec := addonsdk.CommandSpec{
-		Sub:      "profile use",
-		Summary:  "make a profile the default",
-		Usage:    "profile use <name> --global",
-		Examples: []string{"profile use work --global"},
-		Flags:    fs,
-		MinArgs:  1,
-		MaxArgs:  1,
+		Sub:     "profile use",
+		Summary: "switch this terminal to a profile, or make one the default with --global",
+		Usage:   "profile use <name> [--global] | profile use --auto [--global]",
+		Examples: []string{
+			"profile use work",
+			"profile use --auto",
+			"profile use work --global",
+		},
+		Flags:   fs,
+		MinArgs: 0,
+		MaxArgs: 1,
 	}
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
 	}
-	if !global {
-		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--global is required for now"))
-	}
-	if err := a.profileStore().SetDefault(rest[0]); err != nil {
-		var m *missingProfile
-		if errors.As(err, &m) {
-			err = &missingProfile{fmt.Sprintf("%s; see %s profile ls", m.msg, a.name(a.cmdID()))}
+	review := a.name("review")
+	switch {
+	case auto && len(rest) > 0:
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--auto takes no profile name"))
+	case auto && global:
+		if err := a.profileStore().ClearDefault(); err != nil {
+			return a.profileFailure("use", err)
 		}
+		fmt.Fprintln(a.Stderr, "no default rbt profile")
+		return 0
+	case auto:
+		if err := a.Ctx.Unset(envTerminal); err != nil {
+			fmt.Fprintf(a.Stderr, "%s profile use: %v\n", a.name(a.cmdID()), err)
+			return 1
+		}
+		if a.Ctx.Directives == "" {
+			return 1
+		}
+		fmt.Fprintln(a.Stderr, "this terminal follows links and the default again")
+		return 0
+	case len(rest) == 0:
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("give a profile name or --auto"))
+	case global:
+		if err := a.profileStore().SetDefault(rest[0]); err != nil {
+			return a.profileFailure("use", a.missingHint(err))
+		}
+		fmt.Fprintf(a.Stderr, "rbt profile %s is now the default\n", rest[0])
+		if cur := a.Getenv(envTerminal); cur != "" && cur != rest[0] {
+			fmt.Fprintf(a.Stderr, "this terminal still uses rbt profile %s (%s profile use --auto)\n", matcher.Sanitize(cur), review)
+		}
+		return 0
+	}
+	file, warns, err := a.profileStore().Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s profile use: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
+	}
+	if err != nil {
 		return a.profileFailure("use", err)
 	}
-	fmt.Fprintf(a.Stderr, "rbt profile %s is now the default\n", rest[0])
+	if _, ok := file.find(rest[0]); !ok {
+		return a.profileFailure("use", a.missingHint(&missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(rest[0]))}))
+	}
+	if err := a.Ctx.Export(envTerminal, rest[0]); err != nil {
+		fmt.Fprintf(a.Stderr, "%s profile use: %v\n", a.name(a.cmdID()), err)
+		return 1
+	}
+	if a.Ctx.Directives == "" {
+		return 1
+	}
+	fmt.Fprintf(a.Stderr, "this terminal now uses rbt profile %s\n", rest[0])
 	return 0
 }
