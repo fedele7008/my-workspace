@@ -2,9 +2,12 @@ package shelltest
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -228,4 +231,123 @@ func allowedMount(mp string) bool {
 		}
 	}
 	return false
+}
+
+// fakeRun is one call of a fake from the fixtures directory, with a minimal
+// environment (the fakes are POSIX sh) plus env.
+type fakeRun struct {
+	stdout, stderr string
+	rc             int
+}
+
+func runFake(t *testing.T, name string, env []string, stdin string, args ...string) fakeRun {
+	t.Helper()
+	cmd := exec.Command(fixturesBin+"/"+name, args...)
+	cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + t.TempDir()}, env...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	rc := 0
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("run %s %q: %v", name, args, err)
+		}
+		rc = ee.ExitCode()
+	}
+	return fakeRun{stdout: out.String(), stderr: errb.String(), rc: rc}
+}
+
+// TestFakeRbt06: the fake rbt prints what RBTools 0.6.3 prints (RESEARCH F2, F8,
+// F13): the version on stderr only, the generated help text byte for byte, and
+// the four post lines. The argv record stays first and unchanged, and the exit
+// status is still MW_FAKE_RC.
+func TestFakeRbt06(t *testing.T) {
+	RequireContainer(t)
+	help, err := os.ReadFile("/opt/mw/fixtures/rbt-help.txt")
+	if err != nil {
+		t.Fatalf("the lane image lacks rbt-help.txt: %v", err)
+	}
+	if !strings.HasPrefix(string(help), "usage: rbt [--version]") {
+		t.Fatalf("rbt-help.txt does not look like rbt help: %.60q", help)
+	}
+	logPath := filepath.Join(t.TempDir(), "fake.log")
+	base := []string{"MW_FAKE_LOG=" + logPath}
+	record := func(args ...string) string {
+		return strings.Join(append([]string{"rbt"}, args...), "\x00") + "\x00\n"
+	}
+	logIs := func(what, want string) {
+		t.Helper()
+		got, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("%s: read log: %v", what, err)
+		}
+		if string(got) != want {
+			t.Errorf("%s: argv log = %q, want %q", what, got, want)
+		}
+		_ = os.Remove(logPath)
+	}
+	const post = "Review request #4567 posted.\n\nhttps://rb.test/r/4567/\nhttps://rb.test/r/4567/diff/\n"
+
+	t.Run("version", func(t *testing.T) {
+		r := runFake(t, "rbt", base, "", "--version")
+		if r.stdout != "" || r.stderr != "RBTools 0.6.3\n" || r.rc != 0 {
+			t.Errorf("--version = stdout %q stderr %q rc %d, want empty, %q, 0", r.stdout, r.stderr, r.rc, "RBTools 0.6.3\n")
+		}
+		logIs("--version", record("--version"))
+	})
+	t.Run("help", func(t *testing.T) {
+		for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}} {
+			r := runFake(t, "rbt", base, "", args...)
+			if r.stdout != string(help) || r.stderr != "" || r.rc != 0 {
+				t.Errorf("rbt %v = stdout %q stderr %q rc %d, want the help file", args, r.stdout, r.stderr, r.rc)
+			}
+			logIs("rbt "+strings.Join(args, " "), record(args...))
+		}
+		if r := runFake(t, "rbt", base, "", "-h", "post"); r.stdout != "" {
+			t.Errorf("-h with another argument printed %q, want nothing", r.stdout)
+		}
+		_ = os.Remove(logPath)
+	})
+	t.Run("post", func(t *testing.T) {
+		r := runFake(t, "rbt", append([]string{"MW_FAKE_RBT_RR=4567"}, base...), "", "post", "-r", "7")
+		if r.stdout != post || r.stderr != "" || r.rc != 0 {
+			t.Errorf("post = stdout %q stderr %q rc %d, want %q", r.stdout, r.stderr, r.rc, post)
+		}
+		logIs("post", record("post", "-r", "7"))
+
+		r = runFake(t, "rbt", append([]string{"MW_FAKE_RBT_RR=4567", "MW_FAKE_RBT_URL=https://rb.example.com/s/x"}, base...), "", "post")
+		want := "Review request #4567 posted.\n\nhttps://rb.example.com/s/x/r/4567/\nhttps://rb.example.com/s/x/r/4567/diff/\n"
+		if r.stdout != want {
+			t.Errorf("MW_FAKE_RBT_URL: stdout = %q, want %q", r.stdout, want)
+		}
+		_ = os.Remove(logPath)
+
+		r = runFake(t, "rbt", append([]string{"MW_FAKE_RBT_RR=4567", "MW_FAKE_RBT_OUT=garbage"}, base...), "", "post")
+		if r.stdout != "ok\n" {
+			t.Errorf("MW_FAKE_RBT_OUT=garbage: stdout = %q, want %q", r.stdout, "ok\n")
+		}
+		_ = os.Remove(logPath)
+
+		r = runFake(t, "rbt", append([]string{"MW_FAKE_RBT_RR=4567", "MW_FAKE_RC=1"}, base...), "", "post", "-r", "7")
+		if r.stdout != "" || r.rc != 1 {
+			t.Errorf("MW_FAKE_RC=1: stdout %q rc %d, want empty and 1", r.stdout, r.rc)
+		}
+		logIs("post with MW_FAKE_RC=1", record("post", "-r", "7"))
+
+		r = runFake(t, "rbt", base, "", "post")
+		if r.stdout != "" || r.rc != 0 {
+			t.Errorf("post without MW_FAKE_RBT_RR: stdout %q rc %d, want empty and 0", r.stdout, r.rc)
+		}
+	})
+	t.Run("others unchanged", func(t *testing.T) {
+		for _, name := range []string{"kubectl", "git"} {
+			r := runFake(t, name, append([]string{"MW_FAKE_RBT_RR=4567"}, base...), "", "post", "--version", "help")
+			if r.stdout != "" || r.stderr != "" || r.rc != 0 {
+				t.Errorf("%s printed stdout %q stderr %q rc %d, want silence", name, r.stdout, r.stderr, r.rc)
+			}
+		}
+	})
 }

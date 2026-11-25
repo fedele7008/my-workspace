@@ -46,6 +46,7 @@ COPY --from=build /out /opt/mw
 # Argv-logging fakes for kubectl, rbt and git. They are NOT on the default session
 # PATH: a test opts in by putting /opt/mw/fixtures/bin first (TEST-05).
 COPY test/fixtures/bin/mw-fake-argv /opt/mw/fixtures/bin/mw-fake-argv
+COPY test/fixtures/rbt-help.txt /opt/mw/fixtures/rbt-help.txt
 RUN cd /opt/mw/fixtures/bin && ln -s mw-fake-argv kubectl && ln -s mw-fake-argv rbt && ln -s mw-fake-argv git
 RUN touch /opt/mw/CONTAINER && echo latest > /opt/mw/LANE
 USER tester
@@ -62,6 +63,7 @@ COPY --from=build /out /opt/mw
 # Argv-logging fakes for kubectl, rbt and git. They are NOT on the default session
 # PATH: a test opts in by putting /opt/mw/fixtures/bin first (TEST-05).
 COPY test/fixtures/bin/mw-fake-argv /opt/mw/fixtures/bin/mw-fake-argv
+COPY test/fixtures/rbt-help.txt /opt/mw/fixtures/rbt-help.txt
 RUN cd /opt/mw/fixtures/bin && ln -s mw-fake-argv kubectl && ln -s mw-fake-argv rbt && ln -s mw-fake-argv git
 RUN touch /opt/mw/CONTAINER && echo min > /opt/mw/LANE
 USER tester
@@ -78,6 +80,7 @@ COPY --from=build /out /opt/mw
 # Argv-logging fakes for kubectl, rbt and git. They are NOT on the default session
 # PATH: a test opts in by putting /opt/mw/fixtures/bin first (TEST-05).
 COPY test/fixtures/bin/mw-fake-argv /opt/mw/fixtures/bin/mw-fake-argv
+COPY test/fixtures/rbt-help.txt /opt/mw/fixtures/rbt-help.txt
 RUN cd /opt/mw/fixtures/bin && ln -s mw-fake-argv kubectl && ln -s mw-fake-argv rbt && ln -s mw-fake-argv git
 RUN touch /opt/mw/CONTAINER && echo fish31 > /opt/mw/LANE
 USER tester
