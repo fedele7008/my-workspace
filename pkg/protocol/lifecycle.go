@@ -91,11 +91,22 @@ const (
 // trees (`export --with-trees`): the add-on then also declares, in
 // ExportResult.Trees, the folders the core may pack. Without it an add-on declares
 // none.
+//
+// Extras names optional things the user asked to have in the bundle that are not
+// part of an add-on's normal state, such as ExportExtraRbtCookies. An add-on acts
+// on the extras it knows and ignores the others, so a newer core can ask for an
+// extra an older add-on has never heard of.
 type ExportRequest struct {
-	Schema int    `json:"schema"`
-	Home   string `json:"home"`
-	Trees  bool   `json:"trees,omitempty"`
+	Schema int      `json:"schema"`
+	Home   string   `json:"home"`
+	Trees  bool     `json:"trees,omitempty"`
+	Extras []string `json:"extras,omitempty"`
 }
+
+// ExportExtraRbtCookies is the extra `my-workspace export --with-rbt-cookies`
+// sends: the rbt add-on then also bundles rbt's login cookie file. Without it no
+// cookie ever travels.
+const ExportExtraRbtCookies = "rbt-cookies"
 
 // TreeDecl is one working tree an add-on offers for a bundle. The add-on only
 // declares it: the core packs the folder itself, so tree data never travels in the

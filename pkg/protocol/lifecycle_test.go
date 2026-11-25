@@ -16,6 +16,8 @@ func TestLifecycleJSONKeys(t *testing.T) {
 		want string
 	}{
 		{"ExportRequest", ExportRequest{Schema: 1, Home: "/h"}, `{"schema":1,"home":"/h"}`},
+		{"ExportRequest with extras", ExportRequest{Schema: 1, Home: "/h", Trees: true, Extras: []string{ExportExtraRbtCookies}},
+			`{"schema":1,"home":"/h","trees":true,"extras":["rbt-cookies"]}`},
 		{"ExportResult", ExportResult{
 			Schema: 1, PayloadSchema: 2, Summary: "s", WorkRoot: "/w",
 			Files:    []PayloadFile{{Path: "a/b", Mode: 0o600, Data: []byte("hi")}},
