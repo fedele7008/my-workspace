@@ -628,7 +628,7 @@ func TestRenderWrap(t *testing.T) {
 				"function rbt-ordinary { \\command 'rbt' \"$@\"; }\n"},
 			{Fish, []string{
 				`function rbt --description 'my-workspace: rbt rbt'`,
-				`if not test -x '/opt/mw/bin/my-workspace'`,
+				`if test ! -x '/opt/mw/bin/my-workspace'`,
 				`MW_SHELL=fish '/opt/mw/bin/my-workspace' run --wrap 'rbt' 'rbt' 'rbt' -- $argv`,
 				`core binary not found; running the original ''rbt'`,
 				`mktemp failed; running the original ''rbt'`,

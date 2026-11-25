@@ -180,8 +180,8 @@ func validWrapCommand(cmd string) error {
 	return nil
 }
 
-// hasWrap reports whether the shell has the wrap templates.
-func (s Shell) hasWrap() bool { return s == Bash }
+// hasWrap reports whether the shell has the wrap templates: all three do.
+func (s Shell) hasWrap() bool { return s == Bash || s == Zsh || s == Fish }
 
 // RenderWrap renders the wrapper function f.Name of the command f.Wrap: the
 // add-on function of RenderFunction plus two fallbacks (D-29). When the core
@@ -190,7 +190,6 @@ func (s Shell) hasWrap() bool { return s == Bash }
 // call is `corePath run --wrap <cmd> <addon> <cmd-id> -- args`. The name is
 // checked against the anchored charset before it is spliced bare; the core path,
 // add-on name, command id and the wrapped command always go through the quoter.
-// Only bash has the template so far; another shell returns an error.
 func (s Shell) RenderWrap(corePath string, f FunctionSpec) (string, error) {
 	if err := validName(f.Name); err != nil {
 		return "", err
@@ -217,8 +216,12 @@ func (s Shell) RenderWrap(corePath string, f FunctionSpec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("wrapped command: %w", err)
 	}
-	return s.render("wrap", struct{ Name, CorePath, Addon, CommandID, Command string }{
-		f.Name, core, addon, cmdID, cmd,
+	desc, err := s.Quote("my-workspace: " + f.Addon + " " + f.CommandID)
+	if err != nil {
+		return "", fmt.Errorf("description: %w", err)
+	}
+	return s.render("wrap", struct{ Name, CorePath, Addon, CommandID, Command, Description string }{
+		f.Name, core, addon, cmdID, cmd, desc,
 	})
 }
 
@@ -240,7 +243,11 @@ func (s Shell) RenderWrapOriginal(f FunctionSpec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("wrapped command: %w", err)
 	}
-	return s.render("wrap-original", struct{ Name, Command string }{f.Name, cmd})
+	desc, err := s.Quote("my-workspace: original " + f.Wrap)
+	if err != nil {
+		return "", fmt.Errorf("description: %w", err)
+	}
+	return s.render("wrap-original", struct{ Name, Command, Description string }{f.Name, cmd, desc})
 }
 
 // HasCompletion reports whether the shell has completer templates. bash does

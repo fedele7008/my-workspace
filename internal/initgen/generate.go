@@ -399,8 +399,8 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 	for _, spec := range specs {
 		// A wrapper is the plain function plus the fallback to the real command; the
 		// escape hatch is a function that never involves the core, so it has no
-		// completer. A shell without the wrap templates skips both with a warning
-		// and still defines the add-on's other functions.
+		// completer. Should a shell lack the wrap templates, both are skipped with a
+		// warning and the add-on's other functions are still defined.
 		var fn string
 		var ferr error
 		wpath := "commands." + spec.CommandID

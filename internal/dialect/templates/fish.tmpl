@@ -23,6 +23,37 @@ function {{.Name}} --description {{.Description}}
     return $__mw_rc
 end
 {{end -}}
+{{- define "wrap" -}}
+function {{.Name}} --description {{.Description}}
+    set -l __mw_f
+    if test ! -x {{.CorePath}}
+        builtin printf '%s\n' 'my-workspace: {{.Name}}: core binary not found; running the original '{{.Command}} >&2
+        command {{.Command}} $argv
+        return $status
+    end
+    for __mw_d in "$XDG_RUNTIME_DIR" "$TMPDIR" /tmp
+        test -n "$__mw_d"; and test -d "$__mw_d"; and test -w "$__mw_d"; or continue
+        set __mw_f (command mktemp $__mw_d/mw.XXXXXXXX 2>/dev/null)
+        test -n "$__mw_f"; and break
+        set __mw_f
+    end
+    if test -z "$__mw_f"
+        builtin printf '%s\n' 'my-workspace: {{.Name}}: mktemp failed; running the original '{{.Command}} >&2
+        command {{.Command}} $argv
+        return $status
+    end
+    MW_DIRECTIVE_FILE=$__mw_f MW_SHELL=fish {{.CorePath}} run --wrap {{.Command}} {{.Addon}} {{.CommandID}} -- $argv
+    set -l __mw_rc $status
+    test -s $__mw_f; and source $__mw_f
+    command rm -f -- $__mw_f
+    return $__mw_rc
+end
+{{end -}}
+{{- define "wrap-original" -}}
+function {{.Name}} --description {{.Description}}
+    command {{.Command}} $argv
+end
+{{end -}}
 {{- define "complete-prelude" -}}
 function __mw_complete
     set -l __mw_core $argv[1]
