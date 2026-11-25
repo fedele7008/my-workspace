@@ -183,3 +183,69 @@ func TestWrapPostCapture(t *testing.T) {
 		})
 	})
 }
+
+// TestWrapPostRepeat (RBT-09 idempotency and failure edges, RBT-07): once review
+// request 4567 is saved as p72-fix-login, `review update p72-fix-login` posts it
+// again without opening the form or saying anything about saving, and leaves
+// rbt.reviews.yaml byte for byte as it was; a post that fails (status 1) or is
+// interrupted (130) opens no form, saves no record and returns rbt's status. The
+// session's terminal is a line-mode one (TERM=dumb), so a form that wrongly
+// opened would wait for answers and time the step out.
+func TestWrapPostRepeat(t *testing.T) {
+	RequireContainer(t)
+	sh := Bash
+	t.Run(Lane()+"/"+string(sh), func(t *testing.T) {
+		h, path := postHome(t)
+		s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4567")
+		savePost(t, s, sh, "4567")
+		saved := reviewRecords(h)
+		if !strings.Contains(saved, "alias: p72-fix-login") {
+			t.Fatalf("the first post did not save p72-fix-login:\n%s\ntranscript:\n%s", saved, s.Transcript())
+		}
+		quiet := func(what, tr string) {
+			t.Helper()
+			for _, bad := range []string{"alias", "save with", "saved review request", "could not read"} {
+				if strings.Contains(tr, bad) {
+					t.Errorf("%s: the transcript has %q\ntranscript:\n%s", what, bad, tr)
+				}
+			}
+		}
+
+		// An update of the saved request: no form, no hint, nothing written.
+		mark := len(s.Transcript())
+		if r := s.Run("review update p72-fix-login"); r.RC != 0 {
+			t.Fatalf("review update rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		tr := s.Transcript()[mark:]
+		if !strings.Contains(tr, "Review request #4567 posted.") {
+			t.Errorf("rbt's own output is missing from the update\ntranscript:\n%s", tr)
+		}
+		quiet("update of a saved request", tr)
+		if got := reviewRecords(h); got != saved {
+			t.Errorf("rbt.reviews.yaml changed by an update:\n%s\nwas:\n%s", got, saved)
+		}
+
+		// A post that fails: rbt's status, no form, no record.
+		if r := s.Run(exportCmd(sh, "MW_FAKE_RC", "1", "MW_FAKE_RBT_RR", "4569")); r.RC != 0 {
+			t.Fatalf("export rc = %d", r.RC)
+		}
+		mark = len(s.Transcript())
+		if r := s.Run("rbt post"); r.RC != 1 {
+			t.Fatalf("a failed post rc = %d, want rbt's 1\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		quiet("failed post", s.Transcript()[mark:])
+
+		// An interrupted post (130 is rbt's status after Ctrl-C).
+		if r := s.Run(exportCmd(sh, "MW_FAKE_RC", "130")); r.RC != 0 {
+			t.Fatalf("export rc = %d", r.RC)
+		}
+		mark = len(s.Transcript())
+		if r := s.Run("rbt post"); r.RC != 130 {
+			t.Fatalf("an interrupted post rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		quiet("interrupted post", s.Transcript()[mark:])
+		if got := reviewRecords(h); got != saved {
+			t.Errorf("rbt.reviews.yaml changed by a failed post:\n%s\nwas:\n%s", got, saved)
+		}
+	})
+}
