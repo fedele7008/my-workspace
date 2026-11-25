@@ -1,0 +1,99 @@
+# D-31, T-04-43 through the shipped binaries: `my-workspace export --with-rbt-cookies`
+# asks the add-ons for the rbt-cookies extra, so the bundle holds ~/.rbtools-cookies
+# inside the encryption, the export's secret report names `rbt cookies`, and inspect
+# shows the cookie without its value. Without the flag no cookie is in the bundle.
+# An import writes the cookie only where the new machine has none: a login it
+# already has stays, and a dangling symlink in its place is kept and never followed.
+#
+# Prohibitions covered here (D-31, MIG-04): no cookie travels without the flag, and
+# an import never replaces or follows anything at ~/.rbtools-cookies.
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the rbt add-on enabled, a profile, and a login.
+mkdir home
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-rbt.yaml xdg/config/my-workspace/rbt.yaml
+cp cfg/cookies home/.rbtools-cookies
+
+# Without the flag: no cookie in the bundle and none for inspect to show.
+exec my-workspace export $WORK/plain.mwbundle
+! stderr 'rbt cookies'
+exec my-workspace inspect $WORK/plain.mwbundle
+! stdout 'rbtools-cookies'
+! stdout 'rbt cookies'
+! stdout 'abc123'
+exec my-workspace inspect --extract $WORK/xp $WORK/plain.mwbundle
+! exists xp/addons/rbt/cookies/rbtools-cookies
+
+# With the flag: the secret report names the cookie, and no value is printed.
+exec my-workspace export $WORK/c.mwbundle --with-rbt-cookies
+stderr 'bundle contains [0-9]+ secrets? \(.*rbt: rbt cookies'
+! stderr 'abc123'
+! stdout 'abc123'
+! grep abc123 c.mwbundle
+
+# inspect lists the cookie and masks its value.
+exec my-workspace inspect $WORK/c.mwbundle
+stdout 'rbt cookies'
+stdout 'secrets: +.*1 cookie'
+! stdout 'abc123'
+! stderr 'abc123'
+exec my-workspace inspect --extract $WORK/xc $WORK/c.mwbundle
+exists xc/addons/rbt/cookies/rbtools-cookies
+grep abc123 xc/addons/rbt/cookies/rbtools-cookies
+
+# Home B has no cookie: it gets the same bytes, mode 0600.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+exec my-workspace import $WORK/c.mwbundle --yes
+cmp b/.rbtools-cookies cfg/cookies
+exec sh -c 'stat -c %a "$WORK/b/.rbtools-cookies"'
+stdout '^600$'
+
+# Home C keeps its own login; the import says it kept it.
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+mkdir c/.config/my-workspace
+cp cfg/c-cookies c/.rbtools-cookies
+exec my-workspace import $WORK/c.mwbundle --yes
+stderr 'kept'
+stderr 'cookie'
+cmp c/.rbtools-cookies cfg/c-cookies
+! grep abc123 c/.rbtools-cookies
+
+# Home D has a dangling symlink in its place: kept, never followed.
+env HOME=$WORK/d
+env XDG_CONFIG_HOME=$WORK/d/.config
+env XDG_STATE_HOME=$WORK/d/.local/state
+env XDG_CACHE_HOME=$WORK/d/.cache
+mkdir d/.config/my-workspace
+symlink d/.rbtools-cookies -> $WORK/d/elsewhere/jar
+exec my-workspace import $WORK/c.mwbundle --yes
+exec sh -c 'readlink "$WORK/d/.rbtools-cookies"'
+stdout 'elsewhere/jar'
+! exists d/elsewhere/jar
+! exists d/elsewhere
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+-- cfg/a-rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.example.com
+-- cfg/cookies --
+rb.example.com	FALSE	/	FALSE	0	rbsessionid	abc123
+-- cfg/c-cookies --
+rb.example.com	FALSE	/	FALSE	0	rbsessionid	old

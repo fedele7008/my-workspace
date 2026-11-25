@@ -76,6 +76,10 @@ type ExportOptions struct {
 	// WithBinaries also packs the running core (CorePath) and the executable of
 	// every add-on that was exported, for this machine's OS and CPU (D-04).
 	WithBinaries bool
+	// Extras name optional things the user asked for (protocol.ExportExtra*); each
+	// is handed to every add-on's __export, and an add-on ignores one it does not
+	// know (D-31).
+	Extras []string
 	// Trees, when set, also packs the working trees the add-ons declare, as the
 	// selection says (D-17, D-18). Nil packs none and the bundle stays format 1.
 	Trees *TreeSelection
@@ -207,7 +211,7 @@ func Export(o ExportOptions) (string, error) {
 			fmt.Fprintf(stderr, "export: add-on %s has no export hook; its state is not in the bundle\n", name)
 			continue
 		}
-		res, err := addon.RunExport(exe, env, protocol.ExportRequest{Schema: 1, Home: home, Trees: o.Trees != nil}, addon.ExportTimeout)
+		res, err := addon.RunExport(exe, env, protocol.ExportRequest{Schema: 1, Home: home, Trees: o.Trees != nil, Extras: o.Extras}, addon.ExportTimeout)
 		if err != nil {
 			return "", fail(exitFailure, "export: add-on %s: %s", name, matcher.Sanitize(err.Error()))
 		}

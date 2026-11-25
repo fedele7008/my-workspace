@@ -11,6 +11,7 @@ import (
 
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/portable"
+	"my-workspace/pkg/protocol"
 )
 
 func init() { addCommand(newExportCmd) }
@@ -20,10 +21,10 @@ func init() { addCommand(newExportCmd) }
 // password-encrypted bundle. It prints the bundle path on stdout and everything
 // else on stderr.
 func newExportCmd() *cobra.Command {
-	var force, withBinaries bool
+	var force, withBinaries, withRbtCookies bool
 	var withTrees string
 	cmd := &cobra.Command{
-		Use:   "export [FILE] [--force] [--with-binaries] [--with-trees[=a,b]]",
+		Use:   "export [FILE] [--force] [--with-binaries] [--with-rbt-cookies] [--with-trees[=a,b]]",
 		Short: "Write the workspace into one password-protected bundle",
 		Long: "Write config.yaml and the state of every enabled add-on into one encrypted\n" +
 			"bundle (FILE, default my-workspace-<date>-<time>.mwbundle in the current\n" +
@@ -37,6 +38,9 @@ func newExportCmd() *cobra.Command {
 			"the add-on's data waits for `my-workspace import --resume`. The core\n" +
 			"program is copied to ~/.local/bin/my-workspace when missing, and import\n" +
 			"never runs it.\n\n" +
+			"--with-rbt-cookies also packs rbt's login cookie (~/.rbtools-cookies) inside\n" +
+			"the encrypted bundle. Without it no login travels. Import writes the cookie\n" +
+			"only when the new machine has none, and never replaces a login it has.\n\n" +
 			"--with-trees also packs repo working trees byte for byte: everything in the\n" +
 			"folder, .git, untracked and ignored files included. Bare --with-trees packs\n" +
 			"every repo; on a terminal it first shows a checklist with every repo ticked\n" +
@@ -58,6 +62,10 @@ func newExportCmd() *cobra.Command {
 			var out string
 			if len(args) == 1 {
 				out = args[0]
+			}
+			var extras []string
+			if withRbtCookies {
+				extras = append(extras, protocol.ExportExtraRbtCookies)
 			}
 			var trees *portable.TreeSelection
 			if cmd.Flags().Changed("with-trees") {
@@ -87,6 +95,7 @@ func newExportCmd() *cobra.Command {
 				Out:          out,
 				Force:        force,
 				WithBinaries: withBinaries,
+				Extras:       extras,
 				Trees:        trees,
 				Ctx:          cmd.Context(),
 				TTY:          tty,
@@ -109,6 +118,7 @@ func newExportCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "replace FILE when it already exists")
 	cmd.Flags().BoolVar(&withBinaries, "with-binaries", false, "also pack this my-workspace and the exported add-ons (same OS and CPU only; import asks before it installs and runs an add-on from the bundle)")
+	cmd.Flags().BoolVar(&withRbtCookies, "with-rbt-cookies", false, "also pack rbt's login cookie (~/.rbtools-cookies) inside the encrypted bundle")
 	cmd.Flags().StringVar(&withTrees, "with-trees", "", "also pack repo working trees byte for byte: all of them, or only the aliases in --with-trees=a,b (use =)")
 	cmd.Flags().Lookup("with-trees").NoOptDefVal = "*"
 	return cmd
