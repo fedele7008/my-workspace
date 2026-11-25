@@ -1,0 +1,95 @@
+# RBT-03, D-05, D-06, D-11, Pitfall 8 through the shipped binaries: the per-terminal
+# profile switch goes through the directive channel, `review profile` says which
+# profile applies and why, the precedence is --profile > MW_RBT_PROFILE > this
+# terminal > the default, and a switch that names a profile that is gone stops the
+# call instead of quietly using the default. The fake rbt (argv logger) stands in
+# for rbt 0.6.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:$PATH
+env MW_SHELL=bash
+
+exec my-workspace run rbt review -- profile add a --server https://a.example.com
+exec my-workspace run rbt review -- profile add b --server https://b.example.com
+exec my-workspace run rbt review -- profile use b --global
+cp xdg/config/my-workspace/rbt.yaml before-switch.yaml
+
+# D-05: `use a` exports the switch through the directive channel and writes nothing
+env MW_DIRECTIVE_FILE=$WORK/df-use
+exec my-workspace run rbt review -- profile use a
+stderr 'this terminal now uses rbt profile a'
+grep '^export MW_RBT_PROFILE_TERMINAL=.?a.?$' df-use
+cmp xdg/config/my-workspace/rbt.yaml before-switch.yaml
+
+# a name that does not exist is refused before any directive
+env MW_DIRECTIVE_FILE=$WORK/df-missing
+! exec my-workspace run rbt review -- profile use nosuch
+stderr 'rbt profile nosuch does not exist'
+! exists df-missing
+
+# --auto unsets the switch
+env MW_DIRECTIVE_FILE=$WORK/df-auto
+exec my-workspace run rbt review -- profile use --auto
+stderr 'this terminal follows links and the default again'
+grep 'unset MW_RBT_PROFILE_TERMINAL$' df-auto
+
+# D-11: with the switch set to a, a is what applies, and the wrapper says so
+env MW_RBT_PROFILE_TERMINAL=a
+exec my-workspace run rbt review -- profile
+stdout '^a \(this terminal\)$'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile a \(this terminal\)$'
+stderr '^injected: --server=https://a.example.com \(profile a\)$'
+
+# the one-call override beats the switch: --profile, -P and MW_RBT_PROFILE
+exec my-workspace run rbt rbt -- --profile b --dry-run status
+stderr '^→ rbt profile b \(--profile\)$'
+env MW_RBT_PROFILE=b
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile b \(MW_RBT_PROFILE\)$'
+exec my-workspace run rbt review -- profile
+stdout '^b \(MW_RBT_PROFILE\)$'
+env MW_RBT_PROFILE=
+
+# without the switch the default applies
+env MW_RBT_PROFILE_TERMINAL=
+exec my-workspace run rbt review -- profile
+stdout '^b \(default\)$'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile b \(default\)$'
+
+# Pitfall 8, T-04-21: a switch naming a profile that is gone stops the call before
+# rbt runs, names the fix and never falls to the default; `profile` says the same
+env MW_RBT_PROFILE_TERMINAL=gone
+env MW_FAKE_LOG=$WORK/stale.log
+! exec my-workspace run rbt rbt -- --dry-run status
+stderr 'this terminal''s rbt profile gone no longer exists'
+stderr 'profile use --auto'
+! stdout .
+! exec my-workspace run rbt rbt -- status
+stderr 'no longer exists'
+! argvlog stale.log
+! exec my-workspace run rbt review -- profile
+stderr 'no longer exists'
+# the way out still works with the stale switch in place
+env MW_DIRECTIVE_FILE=$WORK/df-out
+exec my-workspace run rbt review -- profile use --auto
+grep 'unset MW_RBT_PROFILE_TERMINAL$' df-out
+env MW_RBT_PROFILE_TERMINAL=
+
+# D-06: --global sets the default and says when this terminal still follows
+# another profile; --auto --global removes the default
+env MW_RBT_PROFILE_TERMINAL=b
+exec my-workspace run rbt review -- profile use a --global
+stderr 'rbt profile a is now the default'
+stderr 'this terminal still uses rbt profile b'
+env MW_RBT_PROFILE_TERMINAL=
+exec my-workspace run rbt review -- profile use --auto --global
+stderr 'no default rbt profile'
+exec my-workspace run rbt review -- profile
+stdout '^none$'
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true

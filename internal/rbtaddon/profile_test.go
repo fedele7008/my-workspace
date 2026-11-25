@@ -399,12 +399,9 @@ func TestProfileCommands(t *testing.T) {
 			t.Errorf("the warning echoes the secret: %q", got)
 		}
 	})
-	t.Run("use needs --global and an existing name", func(t *testing.T) {
+	t.Run("use needs an existing name", func(t *testing.T) {
 		a, _, errb := newApp(t)
 		runProfile(a, []string{"add", "work"})
-		if rc := runProfile(a, []string{"use", "work"}); rc != 2 {
-			t.Errorf("use without --global: rc = %d", rc)
-		}
 		errb.Reset()
 		if rc := runProfile(a, []string{"use", "nosuch", "--global"}); rc != 2 || !strings.Contains(errb.String(), "rbt profile nosuch does not exist") {
 			t.Errorf("rc = %d, stderr = %q", rc, errb)
