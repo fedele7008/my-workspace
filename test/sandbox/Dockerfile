@@ -115,6 +115,27 @@ RUN chmod 0644 /etc/ssh/ssh_known_hosts \
  && grep -qF 'SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM' /tmp/fingerprints \
  && grep -qF 'SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s' /tmp/fingerprints \
  && rm /tmp/fingerprints
+# Python 2 from Rocky 8's default python27 module stream, then the real RBTools. curl is named
+# on purpose: the base image happens to ship it, but the download below and the curl calls of
+# the walkthrough in this lane must not rest on that. Installed by root, read-only for dev.
+RUN dnf -y -q install python2 python2-pip python2-setuptools curl && dnf clean all
+ARG RBTOOLS_VERSION
+# RBTools 0.6.x has install_requires = [] on Python 2.7, so --no-deps is complete: its only
+# run-time need, pkg_resources, comes from python2-setuptools. No --prefix: Rocky's sys.path
+# does not include /usr/local/lib/python2.7/site-packages, so the default /usr is the right one.
+RUN case "$RBTOOLS_VERSION" in \
+      0.6)   SHA=473eea80aee8b2d68411e4ab7785eafbe9c7372307f5d5391e35583193857df8 ;; \
+      0.6.1) SHA=485c5875f704d39418375802d3def52aa124eca3fce411bf76004cb010687735 ;; \
+      0.6.2) SHA=86ad4e3fc92abe39d7a3178a34cbc60992c7dac02d621feb574bda18fa1710fd ;; \
+      0.6.3) SHA=5f61ce90f73d086f6a6242c0ed30c55a20a18f4174e39124517cfe32a74a556f ;; \
+      *) echo "unknown RBTools release: $RBTOOLS_VERSION" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/rbt.tgz "https://downloads.reviewboard.org/releases/RBTools/0.6/RBTools-${RBTOOLS_VERSION}.tar.gz" \
+ && echo "${SHA}  /tmp/rbt.tgz" | sha256sum -c - \
+ && python2 -m pip install --no-index --no-deps --disable-pip-version-check /tmp/rbt.tgz \
+ && rm /tmp/rbt.tgz \
+ && mv /usr/bin/rbt /usr/local/bin/rbt \
+ && rbt --version
 COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
