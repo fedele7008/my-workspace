@@ -69,10 +69,11 @@
 <span class="p">$ </span>ls bin/
 my-workspace
 my-workspace-example
+my-workspace-rbt
 my-workspace-repo</code></pre>
 <figcaption>The build prints nothing when it works.</figcaption>
 </figure>
-<p>You now have three programs. The first, <code>my-workspace</code>, is the <a href="glossary.html#core">core</a>: the main program your shell talks to. The second, <code>my-workspace-repo</code>, is the <a href="glossary.html#add-on">add-on</a> that manages repositories, a separate program that plugs into the core. The third, <code>my-workspace-example</code>, is a small sample add-on that you can ignore.</p>
+<p>You now have four programs. The first, <code>my-workspace</code>, is the <a href="glossary.html#core">core</a>: the main program your shell talks to. The second, <code>my-workspace-repo</code>, is the <a href="glossary.html#add-on">add-on</a> that manages repositories, a separate program that plugs into the core. The third, <code>my-workspace-rbt</code>, is the add-on for rbt, the ReviewBoard command-line tool. You can leave it off until you want it, see <a href="addon-rbt.html">rbt add-on</a>. The fourth, <code>my-workspace-example</code>, is a small sample add-on that you can ignore.</p>
 <p>To build for Linux from another system, see <a href="install.html#build-from-source">Install and shell setup</a>.</p>
 <h2 id="put-the-programs-in-place"><a class="anchor" href="#put-the-programs-in-place">3. Put the programs in place</a></h2>
 <p>Your shell has to find the core by name, and the core has to find the add-on. So the core goes in a directory on your <code>PATH</code>, and the add-on goes in the add-on directory, where the core looks first.</p>
@@ -282,6 +283,7 @@ Add-on functions:
 <li><a href="configuration.html#cmd-config-edit">Open your config files</a>: <code>mw config edit</code> opens one in your editor and checks it afterwards, and <code>mw config edit repo</code> lets you pick the file, settings first.</li>
 <li><a href="configuration.html#display-options">Display options</a>: colours, symbols and the look of the picker.</li>
 <li><a href="addon-repo.html">Repo add-on</a>: edit, remove and scan, and every way to jump.</li>
+<li><a href="addon-rbt.html">rbt add-on</a>: an optional next step if you review code with ReviewBoard. It applies the right rbt profile for the repo you are in and lets you update a review by a short name. The real rbt stays one command away.</li>
 <li><a href="install.html#move-to-a-new-machine">Move to a new machine</a>: export your settings and import them on another computer.</li>
 <li><a href="troubleshooting.html#check-your-setup">Check your setup</a>: let <code>my-workspace doctor</code> find problems and print the fix.</li>
 <li><a href="troubleshooting.html">Troubleshooting</a>: what a warning at shell start means.</li>

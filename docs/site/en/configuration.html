@@ -167,9 +167,9 @@ addons:
 </tr>
 <tr>
 <td><code>addons.NAME.wraps</code></td>
-<td>any</td>
+<td>mapping</td>
 <td>none</td>
-<td>Reserved for a later feature. It is accepted, and a warning says it is ignored.</td>
+<td>For an add-on that wraps a command you already have, such as the rbt add-on: one entry per wrapped command, with <code>mode</code> and <code>original</code>. See <a href="#wrapping-a-command">Wrapping a command</a>.</td>
 </tr>
 <tr>
 <td><code>ui</code></td>
@@ -182,6 +182,49 @@ addons:
 </div>
 <p>An add-on name uses lower-case letters, digits and hyphens, starts with a letter and has at most 32 characters. The name <code>config</code> is reserved, because that add-on's own file would be <code>config.yaml</code>. A name that breaks these rules is skipped with a warning.</p>
 <p>The repo add-on's settings (<code>work_root</code>, <code>dir_template</code>, <code>version_regex</code>, <code>quiet_jump</code>, <code>single_branch</code> and <code>columns</code>) are described in the <a href="addon-repo.html#settings">repo add-on guide</a>.</p>
+<h3 id="wrapping-a-command"><a class="anchor" href="#wrapping-a-command">Wrapping a command: wraps</a></h3>
+<p>Some add-ons do not add a new command. They wrap one you already have: the rbt add-on wraps <code>rbt</code>, the ReviewBoard command-line tool. The <code>wraps</code> key says how the wrapper fits into your shell, one entry for each wrapped command. For the rbt add-on the wrapped command is <code>rbt</code>:</p>
+<pre><code class="language-yaml">addons:
+  rbt:
+    enabled: true
+    wraps:
+      rbt:
+        mode: override
+        original: rbt-ordinary</code></pre>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Allowed values</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>addons.NAME.wraps.CMD.mode</code></td>
+<td><code>override</code>, <code>side-by-side</code></td>
+<td><code>override</code></td>
+<td>In <code>override</code> mode the wrapper takes the name of the command, so <code>rbt</code> runs the wrapper. In <code>side-by-side</code> mode the command is left alone and the wrapper is a second function named <code>rbt-enhanced</code>.</td>
+</tr>
+<tr>
+<td><code>addons.NAME.wraps.CMD.original</code></td>
+<td>a function name</td>
+<td><code>rbt-ordinary</code></td>
+<td>Only in <code>override</code> mode: the name of the escape hatch, a function that always runs the real command, untouched.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>CMD</code> stands for the wrapped command. The default escape hatch is the command name with <code>-ordinary</code> added, and the default side-by-side name is the command name with <code>-enhanced</code> added. Both names are checked like every function name, see <a href="#function-names">Function names</a>: a name that bash, zsh or fish owns, or that another function already uses, is refused.</p>
+<ul>
+<li><code>my-workspace addons enable rbt</code> writes <code>mode: override</code> and <code>original: rbt-ordinary</code> for you when the file has no <code>wraps</code> entry yet. It never changes a <code>wraps</code> entry that is already there.</li>
+<li>A mode other than the two above skips only that wrap, with one warning on stderr that names the key, for example <code>addons.rbt.wraps.rbt.mode: must be override or side-by-side; this wrap is skipped</code>. The add-on's other functions still load.</li>
+<li>A key under <code>wraps</code> that is not a valid command name is ignored with a warning.</li>
+<li>Open a new shell after a change, because the functions are defined when a shell starts.</li>
+</ul>
+<p>The <a href="addon-rbt.html#override-and-side-by-side">rbt add-on guide</a> shows both modes at work, and <a href="troubleshooting.html#a-wrap-setting-was-ignored">Troubleshooting</a> explains the warning.</p>
 <h2 id="function-names"><a class="anchor" href="#function-names">Function names</a></h2>
 <p>Rename a function when you want a shorter name, or when the default clashes with something you already use. The entry name and each add-on command become <a href="glossary.html#shell-function">shell functions</a>, and you name them all in <code>config.yaml</code>.</p>
 <p>Every name, yours or the add-on's default, must pass these checks in order. A name that fails one is skipped with a warning that names the config key. Your other functions still load.</p>
@@ -343,7 +386,7 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <p>To move a directory, set its override variable to an absolute path. The override beats the XDG variable, which beats the default. An empty value counts as unset.</p>
 <p>What lives where:</p>
 <ul>
-<li><strong>Config:</strong> <code>config.yaml</code>, plus one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). This is the directory to back up.</li>
+<li><strong>Config:</strong> <code>config.yaml</code>, plus one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). The rbt add-on keeps two files here: <code>rbt.yaml</code> with your rbt profiles and links, and <code>rbt.reviews.yaml</code> with your review request aliases and bugs. This is the directory to back up.</li>
 <li><strong>State:</strong> things that change as you work, such as when each repo <a href="glossary.html#profile">profile</a> was last used (<code>repo/recent.json</code>). A profile is one saved checkout.</li>
 <li><strong>Backups:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>. Before an import changes a file you already have, it copies the old file here. The folder is named for the time the import started, for example <code>20261122T093000Z</code>, and holds one folder per part, such as <code>repo/</code>. Nothing deletes it for you. See <a href="install.html#when-something-is-already-there">When something is already there</a>.</li>
 <li><strong>Pending import data:</strong> <code>&lt;state&gt;/pending/</code>. When an add-on could not take its data at import time, an encrypted copy waits here until <code>my-workspace import --resume</code> applies it. A small index file says what waits for what, and holds no values. See <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a>.</li>
@@ -388,6 +431,18 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <tr>
 <td><code>VISUAL</code>, <code>EDITOR</code></td>
 <td>The editor that <code>config edit</code>, <code>repo add --editor</code> and <code>repo edit --editor</code> open. <code>VISUAL</code> is tried first.</td>
+</tr>
+<tr>
+<td><code>MW_RBT_PROFILE</code></td>
+<td>Picks the rbt profile for one call, which suits scripts: <code>MW_RBT_PROFILE=work rbt post</code>. <code>--profile</code> on the command line beats it. A name that does not exist stops the call with exit 2. See <a href="addon-rbt.html#choosing-a-profile">Choosing a profile</a>.</td>
+</tr>
+<tr>
+<td><code>MW_RBT_PROFILE_TERMINAL</code></td>
+<td>The rbt profile this terminal is switched to. <code>review profile use NAME</code> sets it and <code>review profile use --auto</code> removes it, so you never set it by hand. It lives only as long as the terminal.</td>
+</tr>
+<tr>
+<td><code>MW_EVENT_DEPTH</code></td>
+<td>The core sets it to <code>1</code> while it tells add-ons that something happened, for example a repo rename, so that a listening add-on cannot start another event. Do not export it in your own shell: in a shell where it is set, no add-on is told anything, and a rename prints a warning. See <a href="troubleshooting.html#other-add-ons-were-not-told">Other add-ons were not told</a>.</td>
 </tr>
 <tr>
 <td><code>MW_BUNDLE_PASSWORD</code></td>
@@ -497,7 +552,7 @@ my-workspace init fish | source</code></pre>
 </tr>
 <tr>
 <td><code>--file ID</code></td>
-<td>Picks the file without asking. It needs an add-on. For the repo add-on the ids are <code>settings</code> and <code>profiles</code>.</td>
+<td>Picks the file without asking. It needs an add-on. For the repo add-on the ids are <code>settings</code> and <code>profiles</code>. For the rbt add-on they are <code>profiles</code>, which is <code>rbt.yaml</code> with your rbt profiles and links, and <code>reviews</code>, which is <code>rbt.reviews.yaml</code> with your review request aliases and bugs.</td>
 <td>the picker asks when the add-on has several files</td>
 </tr>
 </tbody>
@@ -532,6 +587,7 @@ my-workspace: config edit needs a terminal; edit /home/you/.config/my-workspace/
 <li>Esc or Ctrl-C in the picker opens nothing. The command says <code>no file chosen; use --file &lt;id&gt; to pick one (ids: settings, profiles)</code> and exits with 1.</li>
 <li>Without a terminal, for example in a script, the command lists the choices as in the second example, names the file to edit by hand and exits with 1. It never starts an editor and writes nothing. A wrong <code>--file</code> id is a usage error that lists the ids, and it exits with 2.</li>
 <li>Without an add-on name, the command opens the core's <code>config.yaml</code>. If it does not exist yet, the starter file is written first.</li>
+<li>An rbt file that is changed is checked by the rbt add-on, which reports a problem with its line number. A file that does not exist yet counts as fine.</li>
 <li>The editor is the first one that is set of <code>$VISUAL</code>, <code>$EDITOR</code> and <code>vi</code>. It runs directly in your terminal, never through a shell.</li>
 <li>Before the editor opens, the file is copied into a <a href="glossary.html#backup-folder">backup folder</a> under your state directory. If you leave without a change, the command says <code>no changes</code> and removes that copy.</li>
 <li>A changed file is checked: <code>config.yaml</code> by the same loader that runs when a shell starts, and an add-on's own file by the add-on itself when it can. Otherwise you see <code>not validated</code>.</li>
@@ -588,7 +644,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 </tr>
 <tr>
 <td><code>--allow-shadow &lt;id&gt;</code></td>
-<td>Accepts a name that hides a command on your <code>PATH</code> or an alias. Repeat it for more commands.</td>
+<td>Accepts a name that hides a command on your <code>PATH</code> or an alias. Repeat it for more commands. For an add-on that wraps a command, <code>--allow-shadow rbt</code> accepts the wrapper taking the name of the command it wraps, and <code>--allow-shadow rbt.original</code> accepts an escape-hatch name that hides a program.</td>
 <td>off</td>
 </tr>
 </tbody>
@@ -622,6 +678,8 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <li>On a terminal, after you answer <code>y</code>, a small form shows one line per function with its default name. Enter keeps a name and Esc cancels, and then nothing changes. If there is no <code>config.yaml</code> yet, the starter file is written first.</li>
 <li>Without a terminal and without <code>--yes</code>, the command says <code>run again with --yes to enable without a terminal</code>, exits with 1 and writes nothing.</li>
 <li>Names are checked before anything is written. A shell builtin is always refused. A name that hides a command on your <code>PATH</code> or an alias is refused unless you accept it on purpose. <a href="#function-names">Function names</a> lists every rule.</li>
+<li>An add-on that wraps a command needs that command. <code>my-workspace addons enable rbt</code> looks for <code>rbt</code> on your <code>PATH</code> first, and without it says <code>cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</code> and exits with 1. Install the command, then run the enable command again.</li>
+<li>In <code>override</code> mode the wrapper takes the name of the command it wraps, so the listing says so and the shadow question is part of enabling: on a terminal one y/N, in a script <code>--yes --allow-shadow rbt</code>. With <code>--yes</code> alone the command refuses, names <code>--allow-shadow rbt</code> and writes nothing. The real command stays reachable under the name of the escape hatch, <code>rbt-ordinary</code> by default. See <a href="#wrapping-a-command">Wrapping a command</a> and the <a href="addon-rbt.html#quick-start">rbt add-on guide</a>.</li>
 </ul>
 <h3 id="cmd-addons-disable"><a class="anchor" href="#cmd-addons-disable">addons disable</a></h3>
 <p>Turns an add-on off. Your function names and settings stay in the file, so enabling the add-on later brings it back as it was.</p>
@@ -773,7 +831,7 @@ repo
 <h3 id="cmd-export"><a class="anchor" href="#cmd-export">export</a></h3>
 <p>Writes your <code>config.yaml</code> and the state of every enabled add-on into one encrypted <a href="glossary.html#bundle">bundle</a>, so you can move to a new machine.</p>
 <p><strong>Usage</strong></p>
-<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-trees[=a,b]]</code></pre>
+<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-rbt-cookies] [--with-trees[=a,b]]</code></pre>
 <p><strong>Options</strong></p>
 <div class="table-wrap">
 <table>
@@ -801,6 +859,11 @@ repo
 <td>off</td>
 </tr>
 <tr>
+<td><code>--with-rbt-cookies</code></td>
+<td>Also packs rbt's login, the cookie file <code>~/.rbtools-cookies</code>, inside the encrypted bundle. Without it no login travels. The report lists the cookie among the secrets.</td>
+<td>off</td>
+</tr>
+<tr>
 <td><code>--with-trees[=a,b]</code></td>
 <td>Also packs repo working trees byte for byte. Bare <code>--with-trees</code> packs every repo. <code>--with-trees=a,b</code> packs only those aliases. Write the <code>=</code>.</td>
 <td>off</td>
@@ -825,6 +888,7 @@ Repeat password:
 <li>On a terminal, a bare <code>--with-trees</code> first shows a checklist with every repo ticked and its size. Without a terminal it packs every repo. There is no size limit, and Ctrl-C stops the export, removes everything it wrote and exits with 130.</li>
 <li>The report lists the secrets inside the bundle and never prints their values. Export, inspect and import share the exit codes 0, 1, 75, 78 and 130, see <a href="install.html#export-and-import-exit-codes">Exit codes</a>.</li>
 <li>The whole move is in <a href="install.html#export-your-workspace">Export your workspace</a>. What the repo add-on adds is in <a href="addon-repo.html#moving-and-checking-your-repos">Moving and checking your repos</a>.</li>
+<li>With the rbt add-on on, the bundle carries your rbt profiles, links, review request aliases and bugs. Your rbt login is a secret, so it stays out unless you pass <code>--with-rbt-cookies</code>. <a href="addon-rbt.html#moving-to-another-machine">Moving to another machine</a> in the rbt guide shows both bundles.</li>
 </ul>
 <h3 id="cmd-import"><a class="anchor" href="#cmd-import">import</a></h3>
 <p>Restores a bundle written by <code>export</code> on this machine: it writes <code>config.yaml</code> when there is none, lets every enabled add-on take its part, clones missing repositories and puts the shell hook back.</p>
@@ -900,6 +964,8 @@ Bundle password:
 <li>On a terminal you tick the repositories to clone and confirm the hook. Without a terminal and without <code>--yes</code>, only profiles and settings are imported and nothing is cloned. A folder that already exists is never written into silently.</li>
 <li>The password comes from <code>MW_BUNDLE_PASSWORD</code> or a terminal prompt. Data for an add-on that is not installed or not enabled is kept aside, encrypted, until <code>import --resume</code> applies it.</li>
 <li>A program from a <code>--with-binaries</code> bundle is installed and run only after a yes to the question <code>Install and run these programs from the bundle? [y/N]</code> or with <code>--yes</code>. Without one, its data waits for <code>import --resume</code>. <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a> has the full story.</li>
+<li>An add-on that wraps a command is never switched on by an import where that command is missing. The import brings its data and leaves <code>enabled: false</code>, and says how to finish: <code>left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt</code>. This applies only to an add-on the import itself turned on, and a dry run says <code>would leave</code> instead and writes nothing.</li>
+<li>The rbt cookie file from a <code>--with-rbt-cookies</code> bundle is written only when this machine has no <code>~/.rbtools-cookies</code>, with mode 600. A login you already have is kept.</li>
 <li>The exit codes are the ones in <a href="install.html#export-and-import-exit-codes">Exit codes</a>. The whole move is in <a href="install.html#import-on-the-new-machine">Import on the new machine</a>.</li>
 </ul>
 <h3 id="cmd-inspect"><a class="anchor" href="#cmd-inspect">inspect</a></h3>

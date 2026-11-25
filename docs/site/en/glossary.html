@@ -103,6 +103,14 @@
 <dd>Pressing the Tab key to finish a word you have started, or to list the choices. In my-workspace it works in bash, zsh and fish for <code>mw</code> and for every add-on function, under the names you chose. When nothing can be offered, you get no choices and no error. See <a href="install.html#tab-completion">Install and shell setup</a>, or <a href="troubleshooting.html#tab-offers-nothing">Tab offers nothing</a> when it stays silent.</dd>
 <dt id="working-tree">Working tree</dt>
 <dd>The whole folder of a checkout: the files you edit, plus the hidden <code>.git</code> folder that holds the history, plus files git does not track or ignores. <code>my-workspace export --with-trees</code> packs these folders into the bundle, which is how a repo that was never pushed survives a move. See <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</dd>
+<dt id="wrapper">Wrapper</dt>
+<dd>A shell function that stands in front of a command you already have and adds something to it. The <code>rbt</code> function of the rbt add-on is a wrapper: it adds your rbt profile to the options, and then runs the real rbt. If the wrapper cannot run, it runs the real command with your words unchanged. See <a href="addon-rbt.html#how-the-wrapper-works">rbt add-on</a>.</dd>
+<dt id="escape-hatch">Escape hatch</dt>
+<dd>A function that always runs the real command, untouched, so the original stays one word away. For the rbt add-on it is <code>rbt-ordinary</code> by default. It does not need my-workspace, so it works even when my-workspace is broken. See <a href="addon-rbt.html#the-escape-hatch">The escape hatch</a>.</dd>
+<dt id="rbt-profile">rbt profile</dt>
+<dd>A saved set of rbt options with a name, such as the server and the target group. When you run rbt, the options of the profile that applies are added for you. It is not the same as a repo <a href="#profile">profile</a>, which is one saved checkout. See <a href="addon-rbt.html#profiles">rbt add-on</a>.</dd>
+<dt id="review-request-alias">Review request alias</dt>
+<dd>A short name you give one review request, such as <code>p72-fix</code>, so you do not have to remember its number. <code>review update p72-fix</code> then posts your new changes to it. Do not mix it up with the <a href="#alias">alias</a> of a repo profile. See <a href="addon-rbt.html#bugs-and-aliases">Bugs and aliases</a>.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
 <p>You meet these words when you read a warning, fix a problem or write your own add-on.</p>
@@ -131,6 +139,12 @@
 <dd>The small marks at the start of the lines in a report such as the one from <code>my-workspace doctor</code>: <code>✓</code> for fine, <code>!</code> for a warning and <code>✗</code> for an error, with <code>→</code> for an arrow. When your terminal cannot show them, the ASCII forms <code>ok</code>, <code>!</code>, <code>x</code> and <code>-&gt;</code> are used. The <code>ui.symbols</code> option chooses. See <a href="configuration.html#display-options">Display options</a>.</dd>
 <dt id="conformance-suite">Conformance suite</dt>
 <dd>The shared test that every add-on shipped with my-workspace passes. For each add-on it checks that <code>-h</code>, <code>--help</code> and <code>help</code> print the usage under the name you chose, that a wrong flag gives the usage error with exit code 2, and that Tab completion answers. See <a href="dev-testing.html">Testing</a>.</dd>
+<dt id="override-mode">Override mode</dt>
+<dd>The default way a wrapper fits in: it takes the name of the command it wraps, so <code>rbt</code> runs the wrapper, and the real command is reached through the <a href="#escape-hatch">escape hatch</a>. It is chosen with <code>mode: override</code> under <code>wraps</code>. See <a href="configuration.html#wrapping-a-command">Wrapping a command</a>.</dd>
+<dt id="side-by-side-mode">Side-by-side mode</dt>
+<dd>The other way a wrapper fits in: the real command is left alone, and the wrapper gets a second name, <code>rbt-enhanced</code>, so you decide when to use it. It is chosen with <code>mode: side-by-side</code> under <code>wraps</code>. See <a href="addon-rbt.html#override-and-side-by-side">Override and side-by-side</a>.</dd>
+<dt id="profile-link">Profile link</dt>
+<dd>A tie between a repo, or a pattern of repo names such as <code>p7*</code>, and an rbt profile. In a linked repo, every rbt command uses the profile without you saying so. <code>review link</code> makes one. See <a href="addon-rbt.html#linking-repos">Linking repos</a>.</dd>
 </dl>
 </main>
 <footer class="site-footer">

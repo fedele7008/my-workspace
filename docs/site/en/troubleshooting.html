@@ -65,6 +65,7 @@
 <li><a href="#ctrl-z-and-ctrl-c">Ctrl-Z and Ctrl-C</a></li>
 <li><a href="#repo-commands-and-repo-yaml">Cloning and repo.yaml</a></li>
 <li><a href="#moving-trees">Moving working trees</a></li>
+<li><a href="#the-rbt-add-on">The rbt add-on</a></li>
 <li><a href="#getting-a-clean-shell">Getting a clean shell</a></li>
 <li><a href="#how-stop-signals-are-handled">How Ctrl-C and other stop signals are handled</a></li>
 </ul>
@@ -136,7 +137,7 @@ repo
 <li><strong>Config:</strong> whether <code>config.yaml</code> can be read and has a schema this version supports.</li>
 <li><strong>Add-ons:</strong> whether each enabled add-on answers, and whether pending data waits for an add-on.</li>
 <li><strong>Names:</strong> whether a function name was rejected, hides a program on your <code>PATH</code> or matches an alias in your rc files.</li>
-<li>One more section per add-on, named after it, holds that add-on's own checks. The repo add-on looks for missing directories, for passwords in remotes and for checkouts that no longer match their profile.</li>
+<li>One more section per add-on, named after it, holds that add-on's own checks. The repo add-on looks for missing directories, for passwords in remotes and for checkouts that no longer match their profile. The rbt add-on checks that rbt is installed, that its files can be read and that your links point at repos that exist, see <a href="addon-rbt.html#checking-with-doctor">Checking with doctor</a>.</li>
 </ul>
 <p>The <a href="glossary.html#message-symbols">marks</a> tell you how much each line matters. <code>✓</code> means fine. <code>!</code> means a warning: it works, but look at it. <code>✗</code> means an error: something is broken. Each warning and error is followed by a <code>fix:</code> line with the exact command or edit.</p>
 <p>The last line counts the marks. It says <code>1 warning</code> or <code>2 errors</code> in the singular or plural as needed.</p>
@@ -419,7 +420,7 @@ Add-ons
 <ul>
 <li><code>config.yaml line 3: foo: unknown key, ignored</code>: the key is not part of the file format, often because of a typo.</li>
 <li><code>config.yaml: schema: missing; assuming schema 1</code>: the file has no <code>schema: 1</code> line.</li>
-<li>A warning that <code>addons.NAME.wraps</code> is reserved and ignored: the key is accepted but does nothing yet.</li>
+<li>A warning that a key under <code>addons.NAME.wraps</code> is not a valid command name: the entry is ignored. A wrong <code>mode</code> has its own entry, <a href="#a-wrap-setting-was-ignored">A wrap setting was ignored</a>.</li>
 <li><code>invalid add-on name</code> or <code>reserved add-on name</code>: a name under <code>addons</code> is not lower-case letters, digits and hyphens, or it is <code>config</code>. That add-on is skipped.</li>
 </ul>
 <p><strong>Fix:</strong> the first three are harmless, but fixing them keeps your terminal quiet. For a bad add-on name, use the name from the add-on's file name, <code>my-workspace-NAME</code>.</p>
@@ -456,6 +457,13 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 </figure>
 <p><strong>Why:</strong> a display option has a value the core cannot use. It falls back to the default for that one option, and the other options still apply. Nothing stops working, so this is only a warning.</p>
 <p><strong>Fix:</strong> correct the key the warning names, or delete the key to use the default. <a href="configuration.html#display-options">Display options</a> lists every key and its allowed values. <code>my-workspace config edit</code> shows the warning right after you save.</p>
+<h3 id="a-wrap-setting-was-ignored"><a class="anchor" href="#a-wrap-setting-was-ignored">A wrap setting was ignored</a></h3>
+<p><strong>You see:</strong> a warning for the <code>wraps</code> key of an add-on, in a new shell or in <code>my-workspace doctor</code>, and the wrapper function is missing:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: config.yaml line 7: addons.rbt.wraps.rbt.mode: must be override or side-by-side; this wrap is skipped</span></code></pre>
+</figure>
+<p><strong>Why:</strong> <code>mode</code> holds a word the core does not know, often a typo such as <code>sidebyside</code>. Only that wrap is skipped, so <code>rbt</code> stays the real rbt and the add-on's other functions, such as <code>review</code>, still load. The value is not printed back.</p>
+<p><strong>Fix:</strong> write <code>override</code> or <code>side-by-side</code>, or delete the <code>mode</code> line to get <code>override</code>, and open a new shell. <a href="configuration.html#wrapping-a-command">Wrapping a command</a> lists the keys, and the <a href="addon-rbt.html#override-and-side-by-side">rbt add-on guide</a> shows both modes.</p>
 <h2 id="jumping-and-the-repo-add-on"><a class="anchor" href="#jumping-and-the-repo-add-on">Jumping to a repo</a></h2>
 <p>Read this section when <code>rj</code> or <code>repo</code> doesn't take you where you expect. Both come from the repo add-on, and both jump to a registered checkout, called a <a href="glossary.html#profile">profile</a>.</p>
 <h3 id="a-jump-prints-a-list-and-exits-75"><a class="anchor" href="#a-jump-prints-a-list-and-exits-75">A jump prints a list and exits with 75</a></h3>
@@ -564,6 +572,91 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 </figure>
 <p><strong>Why:</strong> export packs every chosen folder into a temporary file next to the bundle before it writes the bundle, so it needs room for all of them together. It refuses when the free space in the bundle's folder is below the size of the chosen trees plus 64 MiB. Between that and a larger worst-case figure, it warns and goes on. After Ctrl-C or SIGTERM, export removes everything it wrote, so you never get a half-written bundle.</p>
 <p><strong>Fix:</strong> free some space, write the bundle on a disk with more room (<code>my-workspace export /mnt/big/alice.mwbundle --with-trees</code>), or pack fewer repos with <code>--with-trees=p72</code>. After Ctrl-C, nothing needs cleaning up: run the export again when you are ready.</p>
+<h2 id="the-rbt-add-on"><a class="anchor" href="#the-rbt-add-on">The rbt add-on</a></h2>
+<p>These entries cover the messages of the rbt add-on and of its wrapper. The <a href="addon-rbt.html">rbt add-on guide</a> explains how it works. The examples use the default names <code>rbt</code> and <code>review</code>, so read your own names if you changed them.</p>
+<h3 id="the-wrapper-ran-the-original-rbt"><a class="anchor" href="#the-wrapper-ran-the-original-rbt">The wrapper ran the original rbt</a></h3>
+<p><strong>You see:</strong> a line on stderr, and then rbt runs as if you had called it without the add-on:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: rbt: add-on rbt not found; running the original rbt</span>
+<span class="e">my-workspace: rbt: core binary not found; running the original rbt</span>
+<span class="e">my-workspace: rbt: mktemp failed; running the original rbt</span></code></pre>
+<figcaption>Three of the reasons. The part before the semicolon changes with the cause.</figcaption>
+</figure>
+<p>The other reasons read <code>add-on rbt is not enabled</code>, <code>add-on rbt could not start</code>, <code>config.yaml unusable</code> and <code>my-workspace directories unusable</code>. A wrapper that stumbles over its own bug before it starts rbt says <code>rbt: internal error; running rbt unchanged</code> and does the same.</p>
+<p><strong>Why:</strong> a wrapper must never cost you your rbt. When the add-on program, the core, the config or the temporary directory is broken, the function runs the real rbt with your arguments unchanged and says why. Your options are not added and nothing is saved, so the call is exactly plain rbt. If the wrapper only fails after rbt has started, you see <code>rbt: internal error after rbt started</code>, and rbt is never started a second time.</p>
+<p><strong>Fix:</strong> read the reason and mend it. For <code>add-on rbt not found</code>, put <code>my-workspace-rbt</code> in the add-on directory or on an absolute <code>PATH</code> directory, see <a href="configuration.html#directories">Directories</a>. For <code>is not enabled</code>, run <code>my-workspace addons enable rbt</code>. For <code>core binary not found</code>, make sure the <code>my-workspace</code> program is where your rc line expects it. For a broken config, see <a href="#the-config-is-broken-and-the-last-good-init-was-replayed">Your config is broken</a>. <code>my-workspace doctor</code> finds all of these, and <code>rbt-ordinary</code> is always the plain rbt, with or without the add-on, see <a href="addon-rbt.html#when-something-is-missing">When something is missing</a>.</p>
+<h3 id="rbt-not-found-on-path"><a class="anchor" href="#rbt-not-found-on-path">rbt not found on PATH</a></h3>
+<p><strong>You see:</strong> <code>rbt: rbt not found on PATH</code>, or <code>my-workspace: rbt: rbt not found on PATH</code>, and exit code 127. Nothing else runs.</p>
+<p><strong>Why:</strong> the wrapper looks for the real rbt among the files on your <code>PATH</code>. Shell functions and relative <code>PATH</code> entries do not count, so it can never find itself. RBTools is not installed, or its folder is not on <code>PATH</code> in this shell. Commands that only use your saved data, such as <code>review profile</code>, <code>review alias</code> and <code>review bug</code>, keep working.</p>
+<p><strong>Fix:</strong> install RBTools and check with <code>command -v rbt</code>, or add its folder to <code>PATH</code>. <code>my-workspace doctor</code> reports a missing rbt as an error with the fix <code>install RBTools, or run: my-workspace addons disable rbt</code>. <a href="addon-rbt.html#when-something-is-missing">When something is missing</a> has more.</p>
+<h3 id="cannot-enable-an-add-on-that-wraps-a-missing-command"><a class="anchor" href="#cannot-enable-an-add-on-that-wraps-a-missing-command">The rbt add-on will not turn on</a></h3>
+<p><strong>You see:</strong> one of these, and nothing is written:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span>
+<span class="e">my-workspace: pass --allow-shadow rbt to shadow it on purpose, or choose another name with --name rbt=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>The first line is a refusal because rbt is missing. The second line ends the refusal that follows <code>--yes</code> alone.</figcaption>
+</figure>
+<p>After an import you may instead read <code>import: rbt: left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt</code>.</p>
+<p><strong>Why:</strong> the add-on wraps rbt, so it needs rbt, and it refuses to take over a command that is not there. In <code>override</code> mode it also takes over the name <code>rbt</code> from your real rbt, which you must agree to on purpose: with a terminal you are asked, and in a script you pass <code>--allow-shadow rbt</code>. An import does the same check for a bundle from another machine, so it never switches on a wrapper that has nothing to wrap.</p>
+<p><strong>Fix:</strong> install RBTools first, then run <code>my-workspace addons enable rbt</code> again. In a script add <code>--yes --allow-shadow rbt</code>, or choose another name for the wrapper with <code>--name rbt=NEW</code>, as the message says. <a href="addon-rbt.html#quick-start">Quick start</a> shows each case, and <a href="configuration.html#cmd-addons-enable">addons enable</a> lists the options.</p>
+<h3 id="rbt-profile-links-not-checked"><a class="anchor" href="#rbt-profile-links-not-checked">rbt profile links not checked</a></h3>
+<p><strong>You see:</strong> one line on stderr before an rbt call, for example:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">rbt: rbt profile links not checked: the repo add-on is not enabled</span></code></pre>
+<figcaption>The text after the second colon says why. It can also read <code>repo.resolve failed:</code> and what went wrong.</figcaption>
+</figure>
+<p><strong>Why:</strong> a link ties a repo to an rbt profile, and the rbt add-on learns which repo you are in by asking the repo add-on. That add-on is off, or it did not answer in time. The call carries on as if the repo had no link, so the default profile applies, or none. rbt is not worth blocking over.</p>
+<p><strong>Fix:</strong> run <code>my-workspace addons enable repo</code>, and check with <code>my-workspace addons</code> that it answers. <code>my-workspace doctor</code> warns about it when you have links. If you do not use links, you can ignore the line, or remove the links with <code>review unlink</code>. See <a href="addon-rbt.html#linking-repos">Linking repos</a>.</p>
+<h3 id="two-links-match-one-repo"><a class="anchor" href="#two-links-match-one-repo">Two links match one repo</a></h3>
+<p><strong>You see:</strong> the call stops with exit 2, and rbt does not start:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span></code></pre>
+</figure>
+<p><strong>Why:</strong> two link patterns fit the repo you are in, and no exact link settles it. Choosing one would be a guess, and the guess decides which server a post goes to, so the add-on refuses. <code>review link</code> already warned you when you made the second pattern.</p>
+<p><strong>Fix:</strong> link this repo by its own name, which always wins: <code>review link p72 work</code>. Or pass <code>--profile work</code> for one call. Remove a pattern you do not need with <code>review unlink 'p*'</code>. <code>my-workspace doctor</code> lists the overlap too. See <a href="addon-rbt.html#linking-repos">Linking repos</a>.</p>
+<h3 id="a-terminal-profile-no-longer-exists"><a class="anchor" href="#a-terminal-profile-no-longer-exists">This terminal's rbt profile no longer exists</a></h3>
+<p><strong>You see:</strong> the call stops with exit 2, and rbt does not start:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">rbt: this terminal's rbt profile draft no longer exists; run review profile use --auto or review profile use &lt;other&gt;</span>
+<span class="e">rbt: rbt profile nope does not exist (from --profile); see review profile ls</span></code></pre>
+<figcaption>The first line is the switch of this terminal. The second is a name given by hand, here with <code>--profile</code>. It can also say <code>from MW_RBT_PROFILE</code>.</figcaption>
+</figure>
+<p><strong>Why:</strong> <code>review profile use NAME</code> switched this terminal to a profile, and the profile was removed or renamed afterwards. The call stops instead of quietly using the default, because a different profile could mean a different server. A name you gave yourself that does not exist is refused the same way.</p>
+<p><strong>Fix:</strong> run <code>review profile use --auto</code> to follow your links and the default again, or <code>review profile use OTHER</code> to switch. Look up the names with <code>review profile ls</code>. See <a href="addon-rbt.html#choosing-a-profile">Choosing a profile</a>.</p>
+<h3 id="could-not-read-the-new-review-request-id"><a class="anchor" href="#could-not-read-the-new-review-request-id">could not read the new review request id</a></h3>
+<p><strong>You see:</strong> after a successful <code>rbt post</code>, one line on stderr:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">could not read the new review request id</span></code></pre>
+</figure>
+<p><strong>Why:</strong> after a post, the add-on offers to save the new review request under a short name. It finds the number in the line <code>Review request #N posted.</code> that RBTools 0.6 prints, together with the review address on a line of its own, such as <code>https://rb.example.com/r/4567/</code>. This time one of the two was not in the output, for example because a wrapper script or a pipe around rbt changed what it printed. Your post is fine. The add-on never changes rbt's output or exit status, and it saves nothing without the number.</p>
+<p><strong>Fix:</strong> note the number from the review address, then save it by hand: <code>review alias add NUMBER NAME</code>. See <a href="addon-rbt.html#saving-review-requests">Saving review requests</a>. Without a terminal the add-on never opens the save form, and prints <code>review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</code> instead, which is a hint and not a problem.</p>
+<h3 id="update-refused-for-another-server"><a class="anchor" href="#update-refused-for-another-server">review update refuses another server</a></h3>
+<p><strong>You see:</strong> exit 2, and rbt does not start:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); the active rbt profile other posts to https://rb2.example.com</span>
+<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); --server on the line posts to https://rb2.example.com</span></code></pre>
+<figcaption>The text before <code>posts to</code> says where the other server came from: the active profile, or <code>--server</code>.</figcaption>
+</figure>
+<p><strong>Why:</strong> a review request number means something only on its own server. Number 4567 on one server is a different review on another. <code>review update</code> posts to the number its alias was saved with, so it first checks that the call goes to the same server. A difference in letter case, a default port or a trailing <code>/</code> does not count.</p>
+<p><strong>Fix:</strong> use the profile that posts to the server the alias belongs to: <code>review update p72-fix --profile work</code>, or drop the wrong <code>--server</code>. <code>review alias ls</code> shows each alias with its server.</p>
+<h3 id="update-cannot-check-the-server"><a class="anchor" href="#update-cannot-check-the-server">review update cannot tell the server</a></h3>
+<p><strong>You see:</strong> exit 2, and rbt does not start:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span>
+<span class="e">review update: cannot check the server for p72-fix: no rbt profile applies here; pass --server URL</span>
+<span class="e">review update: no review request alias nope; see review alias ls</span></code></pre>
+<figcaption>The first two lines are two causes of one problem. The last line is an alias that is not saved.</figcaption>
+</figure>
+<p><strong>Why:</strong> the add-on has to know which server the call would post to, and it works that out from <code>--server</code> or from the profile that applies. Your profile has no <code>server</code>, or no profile applies in this folder, so there is nothing to compare with the alias. Guessing could update the wrong review. In the last line, no alias has that name.</p>
+<p><strong>Fix:</strong> add the server to the profile with <code>review profile edit work --server https://rb.example.com</code>, or pass <code>--server URL</code> once. Link the repo to a profile with <code>review link</code> so one applies here. For the last line, run <code>review alias ls</code> and use a name from the list. <code>-r</code> and <code>-u</code> after the alias are refused too, because <code>update</code> sets <code>-r</code> itself. See <a href="addon-rbt.html#updating-a-review">Updating a review</a>.</p>
+<h3 id="other-add-ons-were-not-told"><a class="anchor" href="#other-add-ons-were-not-told">Other add-ons were not told</a></h3>
+<p><strong>You see:</strong> after you rename a repo with <code>repo edit</code> or <code>repo mv</code>, a warning, and your rbt link keeps the old name:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: nested event notifications are not allowed</span>
+<span class="e">repo: p72b: warning: other add-ons were not told about the rename: notify repo.renamed: the core refused it (exit status 2)</span></code></pre>
+</figure>
+<p><strong>Why:</strong> when a repo is renamed, the core tells the other add-ons, so the rbt add-on can move the link to the new name. The core does that only when <code>MW_EVENT_DEPTH</code> is not set, because the core sets it itself while it tells add-ons, to stop a loop. If you exported <code>MW_EVENT_DEPTH</code> in your own shell, no event is delivered from that shell. The rename itself worked.</p>
+<p><strong>Fix:</strong> run <code>unset MW_EVENT_DEPTH</code> (in fish, <code>set -e MW_EVENT_DEPTH</code>), and remove it from your rc file. Then move the link yourself: <code>review link p72b work</code> and <code>review unlink p72</code>. <a href="configuration.html#environment-variables">Environment variables</a> lists it.</p>
 <h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">Getting a clean shell</a></h2>
 <p>When you can't tell whether my-workspace causes a problem, start a shell without it. This line uses the <a href="glossary.html#kill-switch">kill switch</a> and opens a new bash:</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>

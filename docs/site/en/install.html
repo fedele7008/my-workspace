@@ -79,7 +79,7 @@
 <h2 id="build-from-source"><a class="anchor" href="#build-from-source">Build from source</a></h2>
 <p>my-workspace comes as source code, so you build it with Go. From a checkout of the repository, run:</p>
 <pre><code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code></pre>
-<p>The command prints nothing when it works. It writes three programs into <code>bin/</code>: <code>my-workspace</code>, the <a href="glossary.html#core">core</a>; <code>my-workspace-repo</code>, the repo <a href="glossary.html#add-on">add-on</a>; and <code>my-workspace-example</code>, a small sample add-on you don't need.</p>
+<p>The command prints nothing when it works. It writes four programs into <code>bin/</code>: <code>my-workspace</code>, the <a href="glossary.html#core">core</a>; <code>my-workspace-repo</code>, the repo <a href="glossary.html#add-on">add-on</a>; <code>my-workspace-rbt</code>, the <a href="addon-rbt.html">rbt add-on</a>; and <code>my-workspace-example</code>, a small sample add-on you don't need.</p>
 <p>To build on another system for Linux, put <code>GOOS=linux GOARCH=amd64</code> in front of the command. Use <code>arm64</code> instead of <code>amd64</code> for ARM machines.</p>
 <h2 id="put-the-binaries-in-place"><a class="anchor" href="#put-the-binaries-in-place">Put the binaries in place</a></h2>
 <p>Your shell must find the core by name, because your rc line runs <code>my-workspace</code>. So the core goes in a directory on your <code>PATH</code>, such as <code>~/.local/bin</code>.</p>
@@ -87,7 +87,7 @@
 <pre><code>mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
 install -m 0755 bin/my-workspace ~/.local/bin/
 install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></pre>
-<p>These commands print nothing when they work.</p>
+<p>These commands print nothing when they work. To use the rbt add-on as well, install <code>bin/my-workspace-rbt</code> into the same add-on directory in the same way, see <a href="addon-rbt.html#quick-start">Quick start</a> of the rbt add-on guide.</p>
 <h2 id="create-the-config-and-enable-the-repo-add-on"><a class="anchor" href="#create-the-config-and-enable-the-repo-add-on">Create the config and enable the repo add-on</a></h2>
 <p>my-workspace reads your settings from one file, <code>config.yaml</code>. This command creates a commented starter file:</p>
 <pre><code>my-workspace config init</code></pre>
