@@ -351,3 +351,79 @@ func TestFakeRbt06(t *testing.T) {
 		}
 	})
 }
+
+// TestFakeRbt06Knobs: the probes wrapper tests use to see what rbt was given: the
+// three environment variables, whether stdin is a terminal, and slow output. The
+// stdin-is-tty case needs a pty and is proven by the wrapper tests of plans 04-06
+// and 04-12.
+func TestFakeRbt06Knobs(t *testing.T) {
+	RequireContainer(t)
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "fake.log")
+	envLog := filepath.Join(dir, "env.log")
+	ttyLog := filepath.Join(dir, "tty.log")
+	read := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	// argvIs checks that the log holds n identical records of rbt called with args.
+	argvIs := func(what string, n int, args ...string) {
+		t.Helper()
+		want := strings.Repeat(strings.Join(append([]string{"rbt"}, args...), "\x00")+"\x00\n", n)
+		if got := read(logPath); got != want {
+			t.Errorf("%s: argv log = %q, want %q", what, got, want)
+		}
+		_ = os.Remove(logPath)
+	}
+	base := []string{"MW_FAKE_LOG=" + logPath}
+
+	t.Run("environment", func(t *testing.T) {
+		r := runFake(t, "rbt", append([]string{"MW_FAKE_ENV_LOG=" + envLog, "PYTHONUNBUFFERED=1"}, base...), "", "post")
+		if r.rc != 0 {
+			t.Fatalf("rc = %d, want 0", r.rc)
+		}
+		if got, want := read(envLog), "PYTHONUNBUFFERED=1 PYTHONIOENCODING= MW_RBT_WRAP_ACTIVE=\n"; got != want {
+			t.Errorf("env log = %q, want %q", got, want)
+		}
+		r = runFake(t, "rbt", append([]string{"MW_FAKE_ENV_LOG=" + envLog, "PYTHONIOENCODING=utf-8", "MW_RBT_WRAP_ACTIVE=1"}, base...), "", "post")
+		if got, want := read(envLog), "PYTHONUNBUFFERED=1 PYTHONIOENCODING= MW_RBT_WRAP_ACTIVE=\nPYTHONUNBUFFERED= PYTHONIOENCODING=utf-8 MW_RBT_WRAP_ACTIVE=1\n"; got != want {
+			t.Errorf("env log after the second call = %q, want %q", got, want)
+		}
+		argvIs("environment", 2, "post")
+	})
+	t.Run("prompt", func(t *testing.T) {
+		r := runFake(t, "rbt", append([]string{"MW_FAKE_RBT_PROMPT=1", "MW_FAKE_TTY_LOG=" + ttyLog}, base...), "alice\n", "post")
+		if r.rc != 0 || r.stderr != "Username: " || r.stdout != "" {
+			t.Errorf("prompt = stdout %q stderr %q rc %d, want empty, %q, 0", r.stdout, r.stderr, r.rc, "Username: ")
+		}
+		if got, want := read(ttyLog), "stdin-not-tty\n"; got != want {
+			t.Errorf("tty log = %q, want %q", got, want)
+		}
+		argvIs("prompt", 1, "post")
+	})
+	t.Run("sleep", func(t *testing.T) {
+		start := time.Now()
+		r := runFake(t, "rbt", append([]string{"MW_FAKE_RBT_SLEEP=1"}, base...), "", "post")
+		if d := time.Since(start); d < time.Second {
+			t.Errorf("MW_FAKE_RBT_SLEEP=1 took %v, want at least 1s", d)
+		}
+		if r.rc != 0 {
+			t.Errorf("rc = %d, want 0", r.rc)
+		}
+		argvIs("sleep", 1, "post")
+	})
+	t.Run("kubectl ignores the probes", func(t *testing.T) {
+		r := runFake(t, "kubectl", append([]string{"MW_FAKE_RBT_PROMPT=1", "MW_FAKE_ENV_LOG=" + envLog, "MW_FAKE_TTY_LOG=" + ttyLog}, base...), "", "get", "pods")
+		if r.stderr != "" || r.rc != 0 {
+			t.Errorf("kubectl stderr %q rc %d, want silence", r.stderr, r.rc)
+		}
+		if got := read(envLog); strings.Count(got, "\n") != 2 {
+			t.Errorf("kubectl wrote to the env log: %q", got)
+		}
+		_ = os.Remove(logPath)
+	})
+}
