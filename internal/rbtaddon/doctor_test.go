@@ -1,0 +1,518 @@
+package rbtaddon
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
+)
+
+const (
+	rbtHelpFixture = "../../test/fixtures/rbt-help.txt"
+	listTwoRepos   = `{"profiles":[{"alias":"p72","dir":"prod-7.2","path":"/w/prod-7.2"},{"alias":"p73","dir":"prod-7.3","path":"/w/prod-7.3"},{"dir":"notes","path":"/w/notes"}],"truncated":false}`
+	resolveHome    = `{"found":false}`
+)
+
+// queryCore is a stand-in `my-workspace` that answers `query repo.list` and
+// `query repo.resolve` separately: each with its body and exit status.
+func queryCore(t *testing.T, listBody string, listCode int, resolveBody string, resolveCode int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "my-workspace")
+	script := fmt.Sprintf(`#!/bin/sh
+cat >/dev/null
+case "$2" in
+repo.list) printf '%%s' '%s'; exit %d ;;
+repo.resolve) printf '%%s' '%s'; exit %d ;;
+esac
+exit 2
+`, listBody, listCode, resolveBody, resolveCode)
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// doctorEnv is what a __doctor call runs against: an rbt.yaml with the given
+// text (and no rbt.reviews.yaml unless a test writes one), real rbt found at
+// /usr/local/bin/rbt that answers --version and help from the fixtures, and a core
+// that knows the repos. Command names are rb (wrapper), rb-orig (escape hatch) and
+// rv (verbs).
+type doctorEnv struct {
+	ctx     addonsdk.Context
+	dir     string
+	version func() (string, string, error)
+	help    func() (string, string, error)
+}
+
+func newDoctorEnv(t *testing.T, yamlText string) *doctorEnv {
+	t.Helper()
+	t.Setenv("MW_COMMAND_NAMES", `{"review":"rv","rbt":"rb","rbt.original":"rb-orig"}`)
+	t.Setenv(envTerminal, "")
+	dir := t.TempDir()
+	ctx := addonsdk.FromEnv()
+	ctx.ConfigDir, ctx.AddonConfig, ctx.StateDir = dir, filepath.Join(dir, "rbt.yaml"), filepath.Join(dir, "state")
+	ctx.Core = queryCore(t, listTwoRepos, 0, resolveHome, 0)
+	if yamlText != "" {
+		if err := os.WriteFile(ctx.AddonConfig, []byte(yamlText), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	helpText, err := os.ReadFile(rbtHelpFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &doctorEnv{ctx: ctx, dir: dir}
+	e.version = func() (string, string, error) { return "", "RBTools 0.6.3\n", nil }
+	e.help = func() (string, string, error) { return string(helpText), "", nil }
+
+	oldLook, oldRun := lookRbt, runRbt
+	t.Cleanup(func() { lookRbt, runRbt = oldLook, oldRun })
+	lookRbt = func() (string, error) { return "/usr/local/bin/rbt", nil }
+	runRbt = func(path string, timeout time.Duration, args ...string) (string, string, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return e.version()
+		}
+		if len(args) > 0 && args[0] == "help" {
+			return e.help()
+		}
+		return "", "", fmt.Errorf("unexpected rbt call %q", args)
+	}
+	return e
+}
+
+func (e *doctorEnv) checks(t *testing.T) []protocol.DoctorCheck {
+	t.Helper()
+	got, err := Doctor(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// all is every message and fix of cs, for "this text never appears" assertions.
+func allText(cs []protocol.DoctorCheck) string {
+	var b strings.Builder
+	for _, c := range cs {
+		b.WriteString(c.Status + "|" + c.Message + "|" + c.Fix + "\n")
+	}
+	return b.String()
+}
+
+func findCheck(cs []protocol.DoctorCheck, status, sub string) (protocol.DoctorCheck, int) {
+	n := 0
+	var found protocol.DoctorCheck
+	for _, c := range cs {
+		if c.Status == status && strings.Contains(c.Message, sub) {
+			found = c
+			n++
+		}
+	}
+	return found, n
+}
+
+func wantOne(t *testing.T, cs []protocol.DoctorCheck, status, sub string) protocol.DoctorCheck {
+	t.Helper()
+	c, n := findCheck(cs, status, sub)
+	if n != 1 {
+		t.Fatalf("%d %s checks contain %q, want 1:\n%s", n, status, sub, allText(cs))
+	}
+	return c
+}
+
+func wantNone(t *testing.T, cs []protocol.DoctorCheck, status, sub string) {
+	t.Helper()
+	if _, n := findCheck(cs, status, sub); n != 0 {
+		t.Fatalf("%d %s checks contain %q, want none:\n%s", n, status, sub, allText(cs))
+	}
+}
+
+const healthyYAML = `schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.work
+  - name: other
+    server: https://rb.other
+links:
+  - repo: p72
+    profile: work
+`
+
+// TestDoctor (D-02, D-14, D-30): what `my-workspace doctor` shows under rbt.
+func TestDoctor(t *testing.T) {
+	t.Run("a healthy setup has only ok lines, and names the rbt found with its version", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		got := e.checks(t)
+		for _, c := range got {
+			if c.Status != "ok" {
+				t.Errorf("%s check %q (fix %q) in a healthy setup", c.Status, c.Message, c.Fix)
+			}
+		}
+		wantOne(t, got, "ok", "rbt /usr/local/bin/rbt (RBTools 0.6.3)")
+		wantOne(t, got, "ok", "no rbt command is shadowed")
+		wantOne(t, got, "ok", "repo.resolve is available")
+		wantOne(t, got, "ok", "rbt.yaml: 2 profiles, 1 link")
+	})
+
+	t.Run("a wrapper verb that is also a real rbt verb is a warning naming both ways in", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.help = func() (string, string, error) {
+			b, _ := os.ReadFile(rbtHelpFixture)
+			return strings.Replace(string(b), "  status\n", "  status\n  update\n  link\n", 1), "", nil
+		}
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt update is also a wrapper command")
+		for _, want := range []string{"rb update", "rb-orig update"} {
+			if !strings.Contains(c.Message+" "+c.Fix, want) {
+				t.Errorf("the warning %q (fix %q) lacks %q", c.Message, c.Fix, want)
+			}
+		}
+		wantOne(t, got, "warn", "rbt link is also a wrapper command")
+		wantNone(t, got, "ok", "no rbt command is shadowed")
+	})
+
+	t.Run("without an escape-hatch function the way in is `command rbt`", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		t.Setenv("MW_COMMAND_NAMES", `{"review":"rv","rbt":"rb"}`)
+		e.ctx = addonsdk.FromEnv()
+		e.ctx.ConfigDir, e.ctx.AddonConfig, e.ctx.StateDir = e.dir, filepath.Join(e.dir, "rbt.yaml"), filepath.Join(e.dir, "state")
+		e.ctx.Core = queryCore(t, listTwoRepos, 0, resolveHome, 0)
+		e.help = func() (string, string, error) {
+			b, _ := os.ReadFile(rbtHelpFixture)
+			return strings.Replace(string(b), "  status\n", "  status\n  update\n", 1), "", nil
+		}
+		c := wantOne(t, e.checks(t), "warn", "rbt update is also a wrapper command")
+		if !strings.Contains(c.Message+" "+c.Fix, "command rbt update") {
+			t.Errorf("warning %q (fix %q) lacks `command rbt update`", c.Message, c.Fix)
+		}
+	})
+
+	t.Run("rbt gone is an error with the fix, and the offline checks still run", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML+"  - repo: nosuch\n    profile: work\n")
+		lookRbt = func() (string, error) { return "", errors.New("not found") }
+		got := e.checks(t)
+		c := wantOne(t, got, "error", "rbt is not on PATH; the rbt wrapper cannot run rbt")
+		if c.Fix != "install RBTools, or run: my-workspace addons disable rbt" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantOne(t, got, "warn", "dangling")
+		wantOne(t, got, "ok", "rbt.yaml: 2 profiles")
+		wantNone(t, got, "ok", "no rbt command is shadowed")
+	})
+
+	t.Run("rbt that cannot say its version, or list its commands, is a warning each, with no rbt output in it", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.version = func() (string, string, error) { return "secret-token-in-output", "", errors.New("timed out after 3s") }
+		e.help = func() (string, string, error) { return "secret-token-in-output", "", errors.New("exit status 2") }
+		got := e.checks(t)
+		wantOne(t, got, "warn", "rbt /usr/local/bin/rbt did not report its version (timed out after 3s)")
+		wantOne(t, got, "warn", "rbt commands not checked: exit status 2")
+		if strings.Contains(allText(got), "secret-token") {
+			t.Errorf("rbt's output reached the report:\n%s", allText(got))
+		}
+	})
+
+	t.Run("escapes in rbt's output never reach the report; only a version token and verb names do", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.version = func() (string, string, error) { return "", "\x1b[2JRBTools 0.6.3\x1b]0;evil\x07 rest\n", nil }
+		e.help = func() (string, string, error) {
+			return "The most commonly used commands are:\n  post\n  \x1b[31mevil\n  status\n", "", nil
+		}
+		got := e.checks(t)
+		if strings.ContainsAny(allText(got), "\x1b\x07") {
+			t.Errorf("a control character reached the report: %q", allText(got))
+		}
+		wantOne(t, got, "ok", "(RBTools 0.6.3)")
+	})
+
+	t.Run("an rbt.yaml that does not parse is an error naming the line, with the way to edit it", func(t *testing.T) {
+		e := newDoctorEnv(t, "schema: 1\nprofiles: [a\n")
+		got := e.checks(t)
+		c := wantOne(t, got, "error", "rbt.yaml line")
+		if c.Fix != "my-workspace config edit rbt" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantOne(t, got, "ok", "rbt /usr/local/bin/rbt")
+	})
+
+	t.Run("an rbt.reviews.yaml that does not parse is an error naming the line", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		if err := os.WriteFile(filepath.Join(e.dir, "rbt.reviews.yaml"), []byte("schema: 1\nrequests: [a\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := e.checks(t)
+		c := wantOne(t, got, "error", "rbt.reviews.yaml line")
+		if c.Fix != "my-workspace config edit rbt" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantOne(t, got, "ok", "rbt.yaml: 2 profiles")
+	})
+
+	t.Run("a readable rbt.reviews.yaml is counted", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		if err := os.WriteFile(filepath.Join(e.dir, "rbt.reviews.yaml"), []byte(`schema: 1
+bugs:
+  - id: BUG-1
+requests:
+  - alias: fix1
+    server: https://rb.work
+    id: 12
+`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wantOne(t, e.checks(t), "ok", "rbt.reviews.yaml: 1 alias, 1 bug")
+	})
+
+	t.Run("a default that names a missing profile is a warning", func(t *testing.T) {
+		e := newDoctorEnv(t, "schema: 1\ndefault: ghost\nprofiles:\n  - name: work\n    server: https://rb.work\n")
+		c := wantOne(t, e.checks(t), "warn", "default rbt profile ghost does not exist")
+		if !strings.Contains(c.Fix, "rv profile use --auto --global") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+
+	t.Run("a dangling link, a repo two patterns match and a link to a missing profile are one warning each", func(t *testing.T) {
+		e := newDoctorEnv(t, `schema: 1
+profiles:
+  - name: work
+    server: https://rb.work
+links:
+  - repo: nosuch
+    profile: work
+  - repo: p72
+    profile: work
+  - repo: "p7*"
+    profile: work
+  - repo: "*3"
+    profile: work
+  - repo: notes
+    profile: gone
+`)
+		got := e.checks(t)
+		d := wantOne(t, got, "warn", "dangling")
+		if !strings.Contains(d.Message, "nosuch") || !strings.Contains(d.Fix, "rv unlink nosuch") {
+			t.Errorf("dangling check = %+v", d)
+		}
+		o := wantOne(t, got, "warn", "repo p73 matches two rbt profile links")
+		if !strings.Contains(o.Fix, "rv link p73 <profile>") {
+			t.Errorf("overlap fix = %q", o.Fix)
+		}
+		m := wantOne(t, got, "warn", "names profile gone, which does not exist")
+		if !strings.Contains(m.Message, "notes") {
+			t.Errorf("missing-profile check = %+v", m)
+		}
+		// p72 has its own link, so two patterns matching it is not a problem
+		wantNone(t, got, "warn", "repo p72 matches")
+	})
+
+	t.Run("a pattern link is quoted in the fix", func(t *testing.T) {
+		e := newDoctorEnv(t, "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.work\nlinks:\n  - repo: \"q*\"\n    profile: gone\n")
+		c := wantOne(t, e.checks(t), "warn", "names profile gone")
+		if !strings.Contains(c.Fix, "rv unlink 'q*'") {
+			t.Errorf("fix = %q, want the pattern quoted", c.Fix)
+		}
+	})
+
+	t.Run("a cut-short repo list means dangling links are not judged", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML+"  - repo: nosuch\n    profile: work\n")
+		e.ctx.Core = queryCore(t, `{"profiles":[{"alias":"p72","dir":"prod-7.2","path":"/w/p"}],"truncated":true}`, 0, resolveHome, 0)
+		got := e.checks(t)
+		wantOne(t, got, "warn", "the repo list was cut short")
+		wantNone(t, got, "warn", "dangling")
+	})
+
+	t.Run("without the repo add-on, links cannot apply: one warning", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.ctx.Core = queryCore(t, ``, 127, ``, 127)
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "the repo add-on is not enabled; rbt profile links will not apply")
+		if c.Fix != "my-workspace addons enable repo" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantNone(t, got, "warn", "dangling")
+	})
+
+	t.Run("without the repo add-on and without links there is nothing to warn about", func(t *testing.T) {
+		e := newDoctorEnv(t, "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.work\n")
+		e.ctx.Core = queryCore(t, ``, 127, ``, 127)
+		got := e.checks(t)
+		for _, c := range got {
+			if c.Status != "ok" {
+				t.Errorf("%s check %q with no links", c.Status, c.Message)
+			}
+		}
+		wantOne(t, got, "ok", "the repo add-on is not enabled")
+	})
+
+	t.Run("no core to ask (started by hand) is the same warning", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.ctx.Core = ""
+		wantOne(t, e.checks(t), "warn", "the repo add-on is not enabled; rbt profile links will not apply")
+	})
+
+	t.Run("repo.resolve that fails is a warning of its own", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.ctx.Core = queryCore(t, listTwoRepos, 0, ``, 69)
+		got := e.checks(t)
+		wantOne(t, got, "warn", "repo.resolve failed")
+		wantNone(t, got, "ok", "repo.resolve is available")
+	})
+
+	t.Run("an extra option that looks secret is named, its value never printed", func(t *testing.T) {
+		e := newDoctorEnv(t, `schema: 1
+profiles:
+  - name: work
+    server: https://rb.work
+    extra:
+      - --password=s3cret
+      - --depends-on=12
+  - name: other
+    server: https://rb.other
+    extra:
+      - "--api-token=abcdef123"
+      - "--cookie=sessionid=zzz"
+`)
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt profile work keeps --password in rbt.yaml")
+		if !strings.Contains(c.Fix, "rv profile edit work") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantOne(t, got, "warn", "rbt profile other keeps --api-token in rbt.yaml")
+		wantOne(t, got, "warn", "rbt profile other keeps --cookie in rbt.yaml")
+		wantNone(t, got, "warn", "--depends-on")
+		for _, secret := range []string{"s3cret", "abcdef123", "sessionid", "zzz"} {
+			if strings.Contains(allText(got), secret) {
+				t.Errorf("the value %q appears in the report:\n%s", secret, allText(got))
+			}
+		}
+	})
+
+	t.Run("a terminal switch that names a missing profile is a warning with the way to clear it", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		t.Setenv(envTerminal, "ghost")
+		c := wantOne(t, e.checks(t), "warn", "switch names profile ghost, which does not exist")
+		if c.Fix != "rv profile use --auto" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+
+	t.Run("a terminal switch that names a real profile is fine", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		t.Setenv(envTerminal, "other")
+		wantNone(t, e.checks(t), "warn", "switch")
+	})
+
+	t.Run("no config path is an error and nothing is run", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		e.ctx.AddonConfig = ""
+		if _, err := Doctor(e.ctx); err == nil {
+			t.Error("no error")
+		}
+	})
+
+	t.Run("doctor changes nothing on disk", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		before, _ := os.ReadFile(e.ctx.AddonConfig)
+		e.checks(t)
+		after, _ := os.ReadFile(e.ctx.AddonConfig)
+		if string(before) != string(after) {
+			t.Error("rbt.yaml changed")
+		}
+		if _, err := os.Stat(filepath.Join(e.dir, "rbt.reviews.yaml")); err == nil {
+			t.Error("rbt.reviews.yaml was created")
+		}
+		if _, err := os.Stat(e.ctx.StateDir); err == nil {
+			t.Error("the state directory was created")
+		}
+	})
+}
+
+// TestDoctorRegistered: the manifest lists the doctor lifecycle verb, so the core
+// asks, and the handler is Doctor.
+func TestDoctorRegistered(t *testing.T) {
+	m := Manifest("test")
+	if !slices.Contains(m.Lifecycle, protocol.LifecycleDoctor) {
+		t.Errorf("Manifest.Lifecycle = %q, want it to list doctor", m.Lifecycle)
+	}
+	if Handlers().Doctor == nil {
+		t.Error("Handlers().Doctor is nil")
+	}
+}
+
+// TestParseRbtHelpVerbs (D-02): the verbs of `rbt help` are the indented words
+// under the two command headings, nothing else.
+func TestParseRbtHelpVerbs(t *testing.T) {
+	b, err := os.ReadFile(rbtHelpFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseRbtHelpVerbs(string(b)); !slices.Equal(got, rbtVerbs) {
+		t.Errorf("verbs of the 0.6 help = %v, want %v", got, rbtVerbs)
+	}
+	extra := strings.Replace(string(b), "  status\n", "  status\n  update\n", 1)
+	if got := parseRbtHelpVerbs(extra); !slices.Contains(got, "update") || len(got) != len(rbtVerbs)+1 {
+		t.Errorf("verbs with update = %v", got)
+	}
+	for _, text := range []string{"", "usage: rbt\n  post\n", "Other commands:\n", "Other commands:\n  Bad Word\n  UPPER\n"} {
+		if got := parseRbtHelpVerbs(text); len(got) != 0 {
+			t.Errorf("parseRbtHelpVerbs(%q) = %v, want none", text, got)
+		}
+	}
+	// the same verb twice is listed once, and the list is sorted
+	if got := parseRbtHelpVerbs("Other commands:\n  zed\n  alpha\n  zed\n"); !slices.Equal(got, []string{"alpha", "zed"}) {
+		t.Errorf("verbs = %v", got)
+	}
+}
+
+// TestRunRbt: the real probe runs the program with the wrapper marker set, returns
+// stdout and stderr apart, cuts a program that outlives the timeout, and reports a
+// failure without the program's own text.
+func TestRunRbt(t *testing.T) {
+	dir := t.TempDir()
+	script := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Run("stdout, stderr and the wrapper marker", func(t *testing.T) {
+		p := script("ok", `echo "out:$1"; echo "err:$MW_RBT_WRAP_ACTIVE" >&2`)
+		out, errOut, err := runRbt(p, 5*time.Second, "help")
+		if err != nil || out != "out:help\n" || errOut != "err:1\n" {
+			t.Errorf("got %q, %q, %v", out, errOut, err)
+		}
+	})
+	t.Run("a program that outlives the timeout is cut", func(t *testing.T) {
+		p := script("slow", "sleep 5\n")
+		start := time.Now()
+		_, _, err := runRbt(p, 200*time.Millisecond, "help")
+		if err == nil || !strings.HasPrefix(err.Error(), "timed out after") {
+			t.Errorf("err = %v, want timed out after ...", err)
+		}
+		if time.Since(start) > 4*time.Second {
+			t.Errorf("took %v", time.Since(start))
+		}
+	})
+	t.Run("a failing program is its exit status, never its text", func(t *testing.T) {
+		p := script("bad", `echo "secret-text" >&2; exit 3`)
+		_, _, err := runRbt(p, 5*time.Second)
+		if err == nil || err.Error() != "exit status 3" {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("output is capped", func(t *testing.T) {
+		p := script("loud", `i=0; while [ $i -lt 4000 ]; do echo "0123456789012345678901234567890123456789012345678901234567890123456789"; i=$((i+1)); done`)
+		out, _, _ := runRbt(p, 5*time.Second)
+		if len(out) > 64<<10 {
+			t.Errorf("len(out) = %d, want at most 64 KiB", len(out))
+		}
+	})
+}
