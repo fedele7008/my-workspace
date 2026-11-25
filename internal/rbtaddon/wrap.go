@@ -278,7 +278,7 @@ func (a *App) printDryRun(p Plan) int {
 	a.announce(p)
 	words := make([]string, len(p.Argv))
 	for i, w := range p.Argv {
-		words[i] = quoteWord(w)
+		words[i] = QuoteWord(w)
 	}
 	fmt.Fprintln(a.Stdout, strings.Join(words, " "))
 	for _, in := range p.Injected {
@@ -289,14 +289,14 @@ func (a *App) printDryRun(p Plan) int {
 
 var plainOptionName = regexp.MustCompile(`^--[a-z][a-z0-9-]*$`)
 
-// quoteWord is one word of the dry-run line. A `--option=value` word keeps its
+// QuoteWord is one word of the dry-run line. A `--option=value` word keeps its
 // option name and quotes only the value, so the common line reads
 // `--server=https://rb.example.com` and still pastes as one word in bash, zsh and
 // fish: shellarg.Quote on the whole word would quote it because of the "=", which
 // is only unsafe at the start of a word. A value that starts with "~" is left to
 // quote the whole word, so no shell can expand it after the "=". Every other word
 // goes through shellarg.Quote as it is.
-func quoteWord(w string) string {
+func QuoteWord(w string) string {
 	if name, val, ok := strings.Cut(w, "="); ok && plainOptionName.MatchString(name) && !strings.HasPrefix(val, "~") {
 		return name + "=" + shellarg.Quote(val)
 	}
