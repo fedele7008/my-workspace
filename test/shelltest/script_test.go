@@ -56,6 +56,7 @@ func TestScript(t *testing.T) {
 			"mkremote2": cmdMkremote2,
 			"mkclones":  cmdMkclones,
 			"treehash":  cmdTreehash,
+			"argvlog":   cmdArgvlog,
 		},
 	})
 }
@@ -184,6 +185,48 @@ func cmdTreehash(ts *testscript.TestScript, neg bool, args []string) {
 	sort.Strings(lines)
 	if err := os.WriteFile(ts.MkAbs(args[0]), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		ts.Fatalf("treehash: %v", err)
+	}
+}
+
+// cmdArgvlog implements `argvlog <file>`: it prints the records the argv-logging
+// fakes (test/fixtures/bin/mw-fake-argv) appended to $MW_FAKE_LOG, one line per
+// record, `<name> [<arg1>] [<arg2>] ...`: each argument in its own brackets, so a
+// token with a space stays one visible unit (`rbt [post] [--summary] [a b]`) and an
+// empty argument shows as `[]`. <file> is relative to the script's $WORK. A record
+// is `name NUL arg NUL ... NUL newline`; it is split on the NUL-newline ending, so
+// only an argument that starts with a newline right after another argument could be
+// misread (the fake's format has no escape for it).
+//
+// A log that does not exist prints nothing and fails with `no such log` on stderr
+// (so `! argvlog file` asserts that the fake never ran); negated with an existing
+// log it fails, as testscript commands do.
+func cmdArgvlog(ts *testscript.TestScript, neg bool, args []string) {
+	if len(args) != 1 {
+		ts.Fatalf("usage: argvlog <file>")
+	}
+	data, err := os.ReadFile(ts.MkAbs(args[0]))
+	if err != nil {
+		fmt.Fprintf(ts.Stderr(), "no such log: %s\n", args[0])
+		if !neg {
+			ts.Fatalf("no such log: %s", args[0])
+		}
+		return
+	}
+	if neg {
+		ts.Fatalf("unexpected: %s exists", args[0])
+	}
+	out := ts.Stdout()
+	for _, rec := range strings.Split(string(data), "\x00\n") {
+		if rec == "" {
+			continue
+		}
+		fields := strings.Split(rec, "\x00")
+		var b strings.Builder
+		b.WriteString(fields[0])
+		for _, a := range fields[1:] {
+			b.WriteString(" [" + a + "]")
+		}
+		fmt.Fprintln(out, b.String())
 	}
 }
 

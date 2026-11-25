@@ -1,0 +1,25 @@
+# The `argvlog` testscript command prints what the argv-logging fake rbt received,
+# one bracketed line per call, so later rbt scripts can assert exact argv. It uses
+# the fake as it is (argv logging only).
+env PATH=/opt/mw/fixtures/bin:$PATH
+env MW_FAKE_LOG=$WORK/log
+
+exec rbt post -r 42
+argvlog log
+stdout '^rbt \[post\] \[-r\] \[42\]$'
+
+# a token with a space stays one bracketed unit, and calls are one line each
+exec rbt post --summary 'a b'
+argvlog log
+stdout '^rbt \[post\] \[-r\] \[42\]\nrbt \[post\] \[--summary\] \[a b\]\n$'
+
+# an empty argument and a call without arguments
+exec rbt status ''
+exec rbt
+argvlog log
+stdout '\nrbt \[status\] \[\]\nrbt\n$'
+
+# no log means the fake never ran: the command fails and says so
+! argvlog nolog
+stderr 'no such log'
+! stdout .
