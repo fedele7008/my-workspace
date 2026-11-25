@@ -1,14 +1,17 @@
 package rbtaddon
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -27,19 +30,23 @@ func init() {
 }
 
 // searchOptions holds the values of `search`'s flags.
-type searchOptions struct{}
+type searchOptions struct{ action bool }
 
 // searchSpec is the one definition of `search`: its help text and its flags.
-func searchSpec(_ *searchOptions) addonsdk.CommandSpec {
+func searchSpec(o *searchOptions) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("search", pflag.ContinueOnError)
+	fs.SetInterspersed(true)
+	fs.BoolVar(&o.action, "action", false, "after the pick, offer a menu: update, show the URL, edit or remove the alias")
 	return addonsdk.CommandSpec{
 		Sub:     "search",
 		Summary: "pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL",
-		Usage:   "search [query...]",
+		Usage:   "search [query...] [--action]",
 		Examples: []string{
 			"search fix",
 			`update "$(review search fix)"`,
+			"search --action login",
 		},
-		Flags:   pflag.NewFlagSet("search", pflag.ContinueOnError),
+		Flags:   fs,
 		MinArgs: 0,
 		MaxArgs: -1,
 	}
@@ -59,7 +66,28 @@ func (a *App) askPicker(req protocol.PickRequest) (string, error) {
 
 // confirmTTY asks a yes/no question on the controlling terminal; a test replaces
 // it. An error means no answer could be asked for (no terminal): never a yes.
-var confirmTTY = func(prompt string) (bool, error) { return false, errors.New("no terminal to confirm on") }
+var confirmTTY = askYesNo
+
+// askYesNo prints prompt on the controlling terminal and reads one line from it
+// (never from stdin, which may be a pipe or the output of another command). Only
+// y or yes, in any case, is a yes.
+func askYesNo(prompt string) (bool, error) {
+	tty, err := openTTY()
+	if err != nil {
+		return false, err
+	}
+	defer tty.Close()
+	fmt.Fprint(tty, prompt+" ")
+	line, err := bufio.NewReader(tty).ReadString('\n')
+	if err != nil && line == "" {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
+}
 
 // reviewURL is the web address of review request id on server: the server without a
 // trailing slash, then /r/<id>/.
@@ -155,13 +183,16 @@ func (a *App) pickIn(req protocol.PickRequest) (id string, code int, ok bool) {
 	return id, 0, true
 }
 
-// runSearch is `search [query...]`: it opens the core picker over every saved review
-// request and bug, pre-filtered with the query words, and prints what was picked.
-// A request prints its requestLine, a bug prints one for each request filed under
-// it. Cancelling prints nothing and exits 130; with no terminal the core lists the
-// candidates on stderr and the exit status is 75.
+// runSearch is `search [query...] [--action]`: it opens the core picker over every
+// saved review request and bug, pre-filtered with the query words, and prints what
+// was picked. A request prints its requestLine, a bug prints one for each request
+// filed under it. With --action the pick is followed by a menu instead (a bug first
+// by a second pick over its requests). Cancelling prints nothing and exits 130;
+// with no terminal the core lists the candidates on stderr and the exit status is
+// 75.
 func (a *App) runSearch(args []string) int {
-	spec := searchSpec(&searchOptions{})
+	var o searchOptions
+	spec := searchSpec(&o)
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
@@ -191,29 +222,173 @@ func (a *App) runSearch(args []string) int {
 	}
 	if alias, isReq := strings.CutPrefix(id, "r:"); isReq {
 		if q, found := recs.byAlias(alias); found {
+			if o.action {
+				return a.requestMenu(recs, q)
+			}
 			fmt.Fprintln(a.Stdout, requestLine(q))
 			return 0
 		}
 	}
 	if bugID, isBug := strings.CutPrefix(id, "b:"); isBug {
 		if _, found := recs.bug(bugID); found {
-			return a.printBugRequests(recs, bugID)
+			return a.pickedBug(recs, bugID, o.action)
 		}
 	}
 	fmt.Fprintf(a.Stderr, "%s search: the picker returned an unknown choice\n", a.name("review"))
 	return 1
 }
 
-// printBugRequests prints a requestLine for each request filed under the bug, in
-// file order; a bug with none says so and fails.
-func (a *App) printBugRequests(recs Records, bugID string) int {
+// pickedBug handles a picked bug: its requests' lines, or with action a second pick
+// over those requests followed by the menu. A bug with no requests says so and
+// fails either way.
+func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	reqs := recs.under(bugID)
 	if len(reqs) == 0 {
 		fmt.Fprintf(a.Stderr, "bug %s has no review requests\n", matcher.Sanitize(bugID))
 		return 1
 	}
-	for _, q := range reqs {
-		fmt.Fprintln(a.Stdout, requestLine(q))
+	if !action {
+		for _, q := range reqs {
+			fmt.Fprintln(a.Stdout, requestLine(q))
+		}
+		return 0
 	}
+	rows := make([]protocol.PickItem, len(reqs))
+	for i, q := range reqs {
+		rows[i] = requestRow(q)
+	}
+	id, code, ok := a.pickIn(protocol.PickRequest{
+		Title:  matcher.Sanitize(bugID) + " requests",
+		Header: searchHeader,
+		Items:  rows,
+		Prompt: "> ",
+	})
+	if !ok {
+		return code
+	}
+	if alias, isReq := strings.CutPrefix(id, "r:"); isReq {
+		if q, found := recs.byAlias(alias); found {
+			return a.requestMenu(recs, q)
+		}
+	}
+	fmt.Fprintf(a.Stderr, "%s search: the picker returned an unknown choice\n", a.name("review"))
+	return 1
+}
+
+// menuItems are the actions --action offers for a picked request.
+var menuItems = []protocol.PickItem{
+	{ID: "update", Cells: []string{"update", "post new changes to this review request"}, Search: []string{"update"}},
+	{ID: "url", Cells: []string{"url", "print its address"}, Search: []string{"url"}},
+	{ID: "edit", Cells: []string{"edit", "change the alias, bugs or note"}, Search: []string{"edit"}},
+	{ID: "remove", Cells: []string{"remove", "forget the alias (the review itself stays)"}, Search: []string{"remove"}},
+}
+
+// requestMenu asks which action to take on q and runs it. The menu's title names
+// the request.
+func (a *App) requestMenu(recs Records, q Request) int {
+	id, code, ok := a.pickIn(protocol.PickRequest{
+		Title:  matcher.Sanitize(fmt.Sprintf("%s (#%d on %s)", q.Alias, q.ID, q.Server)),
+		Header: []string{"action", "what it does"},
+		Items:  menuItems,
+		Prompt: "> ",
+	})
+	if !ok {
+		return code
+	}
+	switch id {
+	case "update":
+		return a.runUpdate([]string{q.Alias})
+	case "url":
+		fmt.Fprintln(a.Stdout, matcher.Sanitize(reviewURL(q.Server, q.ID)))
+		return 0
+	case "edit":
+		return a.editRequest(recs, q)
+	case "remove":
+		return a.removeRequest(q)
+	}
+	fmt.Fprintf(a.Stderr, "%s search: the picker returned an unknown choice\n", a.name("review"))
+	return 1
+}
+
+// editRequest is the menu's edit: the save form (offerForm(), reached through the
+// runOfferForm seam) prefilled with the request's alias, bugs and note, saved
+// through the records file with the same rules as `alias edit`: the alias stays
+// unique and a new bug is created in the same edit. Bugs the form keeps stay in
+// their recorded order, and a bug the records no longer know is not dropped.
+func (a *App) editRequest(recs Records, q Request) int {
+	name := a.name("review")
+	tty, err := openTTY()
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s search: editing needs a terminal; nothing changed (without one use: %s alias edit %s ...)\n", name, name, matcher.Sanitize(q.Alias))
+		return 1
+	}
+	defer tty.Close()
+	taken := func(alias string) bool {
+		if alias == q.Alias {
+			return false
+		}
+		_, used := recs.byAlias(alias)
+		return used
+	}
+	ans := offerAnswer{Bugs: slices.Clone(q.Bugs), Alias: q.Alias, Note: q.Note, Taken: taken}
+	if err := runOfferForm(tty, "edit "+matcher.Sanitize(q.Alias), recs.Bugs, &ans); err != nil {
+		var interrupted *formrun.InterruptedError
+		if errors.Is(err, formrun.ErrFormCancelled) || errors.As(err, &interrupted) {
+			fmt.Fprintln(a.Stderr, "nothing changed")
+			return protocol.PickExitCancelled
+		}
+		fmt.Fprintf(a.Stderr, "%s search: %s\n", name, matcher.Sanitize(err.Error()))
+		return 1
+	}
+	var bugs []string
+	for _, b := range q.Bugs {
+		if _, known := recs.bug(b); !known || slices.Contains(ans.Bugs, b) {
+			bugs = append(bugs, b)
+		}
+	}
+	for _, b := range ans.Bugs {
+		if !slices.Contains(bugs, b) {
+			bugs = append(bugs, b)
+		}
+	}
+	if nb := strings.TrimSpace(ans.NewBug); nb != "" && !slices.Contains(bugs, nb) {
+		bugs = append(bugs, nb)
+	}
+	changed := false
+	nq, created, err := a.recordStore().updateRequest(q.Alias, func(r *Request) error {
+		before := *r
+		r.Alias, r.Note, r.Bugs = strings.TrimSpace(ans.Alias), strings.TrimSpace(ans.Note), bugs
+		changed = r.Alias != before.Alias || r.Note != before.Note || !slices.Equal(r.Bugs, before.Bugs)
+		return nil
+	})
+	if err != nil {
+		return a.recFailure("search", err)
+	}
+	a.noteCreatedBugs(created)
+	if !changed {
+		fmt.Fprintf(a.Stderr, "review request alias %s is already as given\n", nq.Alias)
+		return 0
+	}
+	fmt.Fprintf(a.Stderr, "updated review request alias %s\n", nq.Alias)
+	return 0
+}
+
+// removeRequest is the menu's remove: it forgets the alias after an explicit y on
+// the terminal. Without a terminal, or with any other answer, nothing is removed.
+func (a *App) removeRequest(q Request) int {
+	prompt := fmt.Sprintf("remove alias %s (review request %d on %s)? [y/N]", q.Alias, q.ID, q.Server)
+	yes, err := confirmTTY(matcher.Sanitize(prompt))
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s search: cannot ask for confirmation: %s; nothing changed\n", a.name("review"), matcher.Sanitize(err.Error()))
+		return 1
+	}
+	if !yes {
+		fmt.Fprintln(a.Stderr, "nothing changed")
+		return 0
+	}
+	if err := a.recordStore().RemoveRequest(q.Alias); err != nil {
+		return a.recFailure("search", err)
+	}
+	fmt.Fprintf(a.Stderr, "removed alias %s (the review request itself is untouched)\n", matcher.Sanitize(q.Alias))
 	return 0
 }
