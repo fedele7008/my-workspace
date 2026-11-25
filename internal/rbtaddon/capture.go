@@ -161,6 +161,7 @@ func exitStatus(ps *os.ProcessState) int {
 // While the child runs the add-on only has to outlive it: SIGINT and SIGQUIT come
 // from the terminal to rbt as well, so the add-on catches them and goes on waiting
 // (the same rule as core run), and SIGTERM and SIGHUP are forwarded to the child.
+// In pty mode SIGWINCH makes the pseudo-terminal take the user's new window size.
 // err is not nil only when the child could not be started.
 func runChild(path string, argv, env []string, tee bool) (code int, tail []byte, err error) {
 	env = envWith(env, envWrapActive, "1")
@@ -208,7 +209,11 @@ func runChild(path string, argv, env []string, tee bool) (code int, tail []byte,
 
 	// Catch before the child exists: a signal that arrives first finds a handler.
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	notify := []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
+	if rp != nil && rp.resize != nil {
+		notify = append(notify, syscall.SIGWINCH) // the user's window changed: so does rbt's
+	}
+	signal.Notify(sigs, notify...)
 	defer signal.Stop(sigs)
 
 	if err = cmd.Start(); err != nil {
@@ -233,8 +238,11 @@ func runChild(path string, argv, env []string, tee bool) (code int, tail []byte,
 		for {
 			select {
 			case sig := <-sigs:
-				if sig == syscall.SIGTERM || sig == syscall.SIGHUP {
+				switch sig {
+				case syscall.SIGTERM, syscall.SIGHUP:
 					_ = cmd.Process.Signal(sig)
+				case syscall.SIGWINCH:
+					rp.resize() // only subscribed to in pty mode, so rp is set
 				}
 			case <-exited:
 				return
