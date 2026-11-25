@@ -181,8 +181,9 @@ func normServer(s string) string {
 	return out
 }
 
-// checkServer refuses a server that is not an absolute http or https URL: a
-// record whose server cannot be compared would let update post to the wrong one.
+// checkServer refuses a server that is not an absolute http or https URL (a
+// record whose server cannot be compared would let update post to the wrong one)
+// and one that carries a user name or password.
 func checkServer(s string) error {
 	if err := checkValue("server", s); err != nil {
 		return err
@@ -190,6 +191,10 @@ func checkServer(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return refuse("server %q must be an http or https URL such as https://rb.example.com", matcher.Sanitize(s))
+	}
+	if u.User != nil {
+		// A record is printed by alias ls and kept in plain text: never a credential.
+		return refuse("server must not carry a user name or password; rbt asks for credentials itself")
 	}
 	return nil
 }

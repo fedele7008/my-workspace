@@ -114,6 +114,21 @@ func TestRecordStore(t *testing.T) {
 			t.Error("a refused add changed the file")
 		}
 	})
+	t.Run("a server that is not an http(s) URL, or carries a credential, is refused", func(t *testing.T) {
+		s := newRecStore(t)
+		for _, server := range []string{"rb.example.com", "ftp://rb.example.com", "https://", "https://user:secret@rb.example.com", "https://user@rb.example.com", ""} {
+			q := req("x", 1)
+			q.Server = server
+			if err := s.AddRequest(q); !isRefusal(err) {
+				t.Errorf("server %q: err = %v, want a refusal", server, err)
+			} else if strings.Contains(err.Error(), "secret") {
+				t.Errorf("the refusal echoed the credential: %v", err)
+			}
+		}
+		if _, err := os.Stat(s.Path); !os.IsNotExist(err) {
+			t.Errorf("a refused add created the file: %v", err)
+		}
+	})
 	t.Run("a (server, id) is refused twice after normalisation", func(t *testing.T) {
 		s := newRecStore(t)
 		if err := s.AddRequest(req("first", 4567)); err != nil {
