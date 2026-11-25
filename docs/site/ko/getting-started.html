@@ -69,10 +69,11 @@
 <span class="p">$ </span>ls bin/
 my-workspace
 my-workspace-example
+my-workspace-rbt
 my-workspace-repo</code></pre>
 <figcaption>빌드가 성공하면 아무것도 출력하지 않아요.</figcaption>
 </figure>
-<p>프로그램이 세 개 생겼어요. <code>my-workspace</code>는 셸이 직접 상대하는 중심 프로그램, 곧 <a href="glossary.html#core">코어(core)</a>예요. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 코어에 끼워 쓰는 별도 프로그램이에요. <code>my-workspace-example</code>은 작은 예제 애드온이라 신경 쓰지 않아도 돼요.</p>
+<p>프로그램이 네 개 생겼어요. <code>my-workspace</code>는 셸이 직접 상대하는 중심 프로그램, 곧 <a href="glossary.html#core">코어(core)</a>예요. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 코어에 끼워 쓰는 별도 프로그램이에요. <code>my-workspace-rbt</code>는 ReviewBoard 명령줄 도구인 rbt를 위한 애드온이에요. 쓰고 싶어질 때까지 꺼 둬도 돼요. <a href="addon-rbt.html">rbt 애드온</a>을 보세요. <code>my-workspace-example</code>은 작은 예제 애드온이라 신경 쓰지 않아도 돼요.</p>
 <p>다른 시스템에서 Linux용으로 빌드하는 방법은 <a href="install.html#build-from-source">설치와 셸 설정</a>에 있어요.</p>
 <h2 id="put-the-programs-in-place"><a class="anchor" href="#put-the-programs-in-place">3. 프로그램을 제자리에 두기</a></h2>
 <p>셸은 이름만으로 코어를 찾아야 하고, 코어는 애드온을 찾아야 해요. 그래서 코어는 <code>PATH</code>에 있는 디렉터리에, 애드온은 코어가 가장 먼저 살펴보는 애드온 디렉터리에 넣어요.</p>
@@ -282,6 +283,7 @@ Add-on functions:
 <li><a href="configuration.html#cmd-config-edit">설정 파일 열기</a>: <code>mw config edit</code>으로 편집기에서 파일을 열고, 닫은 뒤 검사하기. <code>mw config edit repo</code>는 설정 블록이 맨 위에 있는 목록에서 파일을 고르게 해 줘요</li>
 <li><a href="configuration.html#display-options">화면 옵션</a>: 색, 기호, 피커의 모양</li>
 <li><a href="addon-repo.html">repo 애드온</a>: 수정, 삭제, 스캔과 여러 가지 이동 방법</li>
+<li><a href="addon-rbt.html">rbt 애드온</a>: ReviewBoard로 코드를 리뷰한다면 선택으로 해 볼 다음 단계예요. 지금 있는 저장소에 맞는 rbt 프로필을 적용하고, 짧은 이름으로 리뷰를 업데이트하게 해 줘요. 진짜 rbt는 언제나 명령 하나로 닿는 곳에 있어요.</li>
 <li><a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>: 설정을 내보내서 다른 컴퓨터로 가져오기</li>
 <li><a href="troubleshooting.html#check-your-setup">설정 점검하기</a>: <code>my-workspace doctor</code>로 문제를 찾고 해결 방법 보기</li>
 <li><a href="troubleshooting.html">문제 해결</a>: 셸이 시작할 때 나오는 경고의 의미</li>

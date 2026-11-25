@@ -79,7 +79,7 @@
 <h2 id="build-from-source"><a class="anchor" href="#build-from-source">소스에서 빌드하기</a></h2>
 <p>my-workspace는 소스 코드로 나오기 때문에 Go로 빌드해요. 저장소를 체크아웃한 곳에서 다음 명령을 실행하세요.</p>
 <pre><code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code></pre>
-<p>성공하면 아무것도 출력하지 않고, <code>bin/</code>에 프로그램 세 개가 생겨요. <code>my-workspace</code>는 <a href="glossary.html#core">코어(core)</a>, <code>my-workspace-repo</code>는 repo <a href="glossary.html#add-on">애드온(add-on)</a>이에요. <code>my-workspace-example</code>은 작은 예제 애드온이라 없어도 돼요.</p>
+<p>성공하면 아무것도 출력하지 않고, <code>bin/</code>에 프로그램 네 개가 생겨요. <code>my-workspace</code>는 <a href="glossary.html#core">코어(core)</a>, <code>my-workspace-repo</code>는 repo <a href="glossary.html#add-on">애드온(add-on)</a>, <code>my-workspace-rbt</code>는 <a href="addon-rbt.html">rbt 애드온</a>이에요. <code>my-workspace-example</code>은 작은 예제 애드온이라 없어도 돼요.</p>
 <p>다른 시스템에서 Linux용으로 빌드하려면 명령 앞에 <code>GOOS=linux GOARCH=amd64</code>를 붙이세요. ARM 컴퓨터용이라면 <code>amd64</code> 대신 <code>arm64</code>를 쓰면 돼요.</p>
 <h2 id="put-the-binaries-in-place"><a class="anchor" href="#put-the-binaries-in-place">바이너리를 제자리에 두기</a></h2>
 <p>rc 파일의 줄이 <code>my-workspace</code>를 이름으로 실행하기 때문에, 셸이 코어를 찾을 수 있어야 해요. 그래서 코어는 <code>~/.local/bin</code>처럼 <code>PATH</code>에 있는 디렉터리에 둬요.</p>
@@ -87,7 +87,7 @@
 <pre><code>mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
 install -m 0755 bin/my-workspace ~/.local/bin/
 install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></pre>
-<p>성공하면 이 명령들은 아무것도 출력하지 않아요.</p>
+<p>성공하면 이 명령들은 아무것도 출력하지 않아요. rbt 애드온도 쓰려면 <code>bin/my-workspace-rbt</code>를 같은 애드온 디렉터리에 같은 방법으로 설치하세요. rbt 애드온 가이드의 <a href="addon-rbt.html#quick-start">빠른 시작</a>을 보세요.</p>
 <h2 id="create-the-config-and-enable-the-repo-add-on"><a class="anchor" href="#create-the-config-and-enable-the-repo-add-on">설정 파일을 만들고 repo 애드온 켜기</a></h2>
 <p>my-workspace는 설정을 <code>config.yaml</code> 파일 하나에서 읽어요. 다음 명령으로 주석이 달린 시작용 파일을 만들 수 있어요.</p>
 <pre><code>my-workspace config init</code></pre>
