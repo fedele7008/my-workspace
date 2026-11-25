@@ -24,6 +24,11 @@ var (
 	execRbt = syscall.Exec
 )
 
+// wrapFault is a test-only hook: when set, safeWrap calls it with "before" ahead
+// of the wrapper's own work and with "after" once real rbt has been launched, so a
+// test can inject a fault at either point. Nil in production.
+var wrapFault func(phase string)
+
 // findRealRbt resolves real rbt from PATH files only.
 func findRealRbt() (string, error) { return lookRbt() }
 

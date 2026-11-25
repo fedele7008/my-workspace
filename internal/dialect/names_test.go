@@ -23,6 +23,18 @@ func generatedText(t *testing.T, sh Shell) string {
 		t.Fatalf("RenderFunction: %v", err)
 	}
 	b.WriteString(entry + fn)
+	if sh.hasWrap() {
+		// The wrapper and the escape hatch invoke words too.
+		wrap, err := sh.RenderWrap("/opt/mw/bin/my-workspace", FunctionSpec{Name: "rbt", Addon: "rbt", CommandID: "rbt", Wrap: "rbt", Kind: KindWrap})
+		if err != nil {
+			t.Fatalf("RenderWrap: %v", err)
+		}
+		orig, err := sh.RenderWrapOriginal(FunctionSpec{Name: "rbt-ordinary", Addon: "rbt", CommandID: "rbt", Wrap: "rbt", Kind: KindOriginal})
+		if err != nil {
+			t.Fatalf("RenderWrapOriginal: %v", err)
+		}
+		b.WriteString(wrap + orig)
+	}
 	if sh.HasCompletion() {
 		// The completer is generated code too: the shared prelude and one stub.
 		pre, err := sh.RenderCompletePrelude()
