@@ -1,0 +1,94 @@
+# D-17 through the shipped binaries: renaming a repo alias makes the core tell the
+# rbt add-on (it lists `repo.renamed` in its manifest), and the add-on moves the
+# repo's exact rbt profile link to the new name. A pattern link is never rewritten;
+# the user is told when a rename moves a repo out of one. Events are hints, so the
+# same event delivered twice changes nothing, and a removed repo keeps its links
+# (doctor lists them as dangling). The repo and rbt add-ons are the shipped ones;
+# the fake rbt (argv logger) stands in for rbt 0.6 and --dry-run shows the line.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:$PATH:/usr/local/bin:/usr/bin:/bin
+
+exec my-workspace run rbt review -- profile add work --server https://rb.work
+exec my-workspace run rbt review -- profile add other --server https://rb.other
+mkdir $WORK/home/work/prod-7.2/src
+mkdir $WORK/home/work/prod-7.3/src
+
+# two links: an exact one for p72 and a pattern for every p7*
+cd $WORK/home/work/prod-7.2/src
+exec my-workspace run rbt review -- link work
+stderr '^linked p72 -> work$'
+exec my-workspace run rbt review -- link 'p7*' other
+stderr '^linked p7\* -> other$'
+exec my-workspace run rbt rbt -- --dry-run status
+stderr '^→ rbt profile work \(linked to p72\)$'
+
+# the rename: the repo add-on tells the core, the core tells rbt, the exact link
+# moves with the repo and the user hears it
+cd $WORK
+exec my-workspace run repo repo -- edit p72 --alias p72b
+stderr 'updated p72b'
+stderr 'rbt: repo\.renamed: renamed rbt profile link p72 -> p72b'
+grep 'repo: p72b' xdg/config/my-workspace/rbt.yaml
+! grep 'repo: p72$' xdg/config/my-workspace/rbt.yaml
+grep 'repo: p7\*' xdg/config/my-workspace/rbt.yaml
+cd $WORK/home/work/prod-7.2/src
+exec my-workspace run rbt rbt -- --dry-run status
+stdout '--server=https://rb.work'
+stderr '^→ rbt profile work \(linked to p72b\)$'
+exec my-workspace run rbt review -- link
+stdout '^p72b -> work$'
+
+# delivering the same event again changes nothing and says nothing (at-most-once
+# delivery makes a repeat harmless, not meaningful)
+cp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-again.yaml
+stdin $WORK/data.json
+exec my-workspace notify repo.renamed
+! stderr 'renamed rbt profile link'
+cmp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-again.yaml
+
+# a pattern link is never rewritten: renaming p73 out of p7* leaves the pattern as
+# it is and tells the user which profile the repo uses now
+cd $WORK
+cp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-glob.yaml
+exec my-workspace run repo repo -- edit p73 --alias q73
+stderr 'updated q73'
+stderr 'rbt: repo\.renamed: q73 no longer matches p7\*; it now uses (no profile|the default profile)'
+cmp $WORK/xdg/config/my-workspace/rbt.yaml $WORK/before-glob.yaml
+cd $WORK/home/work/prod-7.3/src
+exec my-workspace run rbt rbt -- --dry-run status
+! stderr 'linked to'
+
+# D-17: a removed repo keeps its links, and they are listed as dangling
+cd $WORK
+exec my-workspace run repo repo -- rm p72b
+cd $WORK/home
+exec my-workspace run rbt review -- link
+stdout '^p72b +-> work +\(dangling: no repo p72b\)$'
+stdout '^p7\* +-> other +\(glob\)$'
+
+-- data.json --
+{"old":"p72","new":"p72b"}
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  rbt:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+  - alias: p73
+    parent: ~/work
+    dir: prod-7.3
+    project: prod
+    version: "7.3"
+    remote: git@example.com:team/prod.git
+    ref: release/7.3
