@@ -1,0 +1,155 @@
+# RBT-01, RBT-02, RBT-06, D-31, D-32, Phase 3 D-13 through the shipped binaries: one
+# `my-workspace export` and one `my-workspace import` bring the rbt add-on's
+# profiles, default, links, bugs, review request aliases and link-offer memory to
+# another home, merging into what is already there with existing-wins; a second
+# import changes nothing. rbt's login cookie is not in the bundle unless the export
+# asked for it (the core's --with-rbt-cookies flag is Plan 04-18; the add-on's side,
+# the cookie rules and the merge table are pinned by the unit tests of this plan).
+#
+# Prohibition covered here (D-31): no ~/.rbtools-cookies travels by default, and an
+# import never touches a login the new machine already has.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the workspace that is exported, with a login cookie that must stay home.
+mkdir home
+mkdir xdg/config/my-workspace
+mkdir xdg/state/my-workspace/rbt
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-rbt.yaml xdg/config/my-workspace/rbt.yaml
+cp cfg/a-reviews.yaml xdg/config/my-workspace/rbt.reviews.yaml
+cp cfg/a-state.json xdg/state/my-workspace/rbt/state.json
+cp cfg/cookies home/.rbtools-cookies
+exec my-workspace export $WORK/b.mwbundle
+
+# The bundle carries the rbt files and no cookie.
+exec my-workspace inspect --extract $WORK/x $WORK/b.mwbundle
+exists x/addons/rbt/rbt.yaml
+exists x/addons/rbt/rbt.reviews.yaml
+exists x/addons/rbt/state.json
+! exists x/addons/rbt/cookies
+! grep SESSIONVALUE x/addons/rbt/rbt.yaml
+
+# Home B: nothing of A's. The bundle's config enables the rbt add-on there.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+
+# A dry run says what it would do and writes no rbt file.
+exec my-workspace import --dry-run $WORK/b.mwbundle --yes
+stderr 'import \(dry run\): rbt: 8 added, 0 unchanged, 0 kept'
+! exists b/.config/my-workspace/rbt.yaml
+! exists b/.config/my-workspace/rbt.reviews.yaml
+! exists b/.local/state/my-workspace/rbt/state.json
+! exists b/.local/state/my-workspace/backups
+
+exec my-workspace import $WORK/b.mwbundle --yes
+stderr 'import: rbt: 8 added, 0 unchanged, 0 kept'
+stderr 'import: rbt: declined link offers: added: 1 entry'
+! stderr 'SESSIONVALUE'
+! exists b/.rbtools-cookies
+
+# B shows the same data through the commands.
+exec my-workspace run rbt review -- profile ls
+stdout 'work'
+stdout 'other'
+exec my-workspace run rbt review -- profile
+stdout '^work \(default\)$'
+exec my-workspace run rbt review -- link
+stdout '^p72 -> work\np7\* -> other  \(glob\)\n$'
+exec my-workspace run rbt review -- alias ls
+stdout '^p72-fix  #4567  https://rb.example.com  JIRA-1\n$'
+exec my-workspace run rbt review -- bug ls
+stdout '^JIRA-1  1 request  the thing\n$'
+grep '^      - --depends-on=12$' b/.config/my-workspace/rbt.yaml
+grep '"web"' b/.local/state/my-workspace/rbt/state.json
+
+# A second import of the same bundle changes nothing, byte for byte.
+cp b/.config/my-workspace/rbt.yaml b-rbt-1.yaml
+cp b/.config/my-workspace/rbt.reviews.yaml b-reviews-1.yaml
+cp b/.local/state/my-workspace/rbt/state.json b-state-1.json
+exec my-workspace import $WORK/b.mwbundle --yes
+stderr 'import: rbt: 0 added, 8 unchanged, 0 kept'
+cmp b/.config/my-workspace/rbt.yaml b-rbt-1.yaml
+cmp b/.config/my-workspace/rbt.reviews.yaml b-reviews-1.yaml
+cmp b/.local/state/my-workspace/rbt/state.json b-state-1.json
+
+# Home C: an alias of its own on another review request, a profile of its own with
+# another server, and a login. All of it stays; the import says what it kept.
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+mkdir c/.config/my-workspace
+cp cfg/config.yaml c/.config/my-workspace/config.yaml
+cp cfg/c-rbt.yaml c/.config/my-workspace/rbt.yaml
+cp cfg/c-reviews.yaml c/.config/my-workspace/rbt.reviews.yaml
+cp cfg/c-cookies c/.rbtools-cookies
+exec my-workspace import $WORK/b.mwbundle --yes
+stderr 'p72-fix'
+stderr 'kept'
+stderr 'bundle had https://rb\.example\.com #4567'
+grep 'id: 9' c/.config/my-workspace/rbt.reviews.yaml
+! grep 'id: 4567' c/.config/my-workspace/rbt.reviews.yaml
+grep 'server: https://mine\.example\.com' c/.config/my-workspace/rbt.yaml
+! grep 'server: https://rb\.example\.com' c/.config/my-workspace/rbt.yaml
+grep 'OLDSESSION' c/.rbtools-cookies
+exists c/.local/state/my-workspace/backups
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+-- cfg/a-rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.example.com
+    repository: main
+    extra:
+      - --depends-on=12
+  - name: other
+    server: https://rb2.example.com
+links:
+  - repo: p72
+    profile: work
+  - repo: p7*
+    profile: other
+-- cfg/a-reviews.yaml --
+schema: 1
+bugs:
+  - id: JIRA-1
+    title: the thing
+requests:
+  - alias: p72-fix
+    server: https://rb.example.com
+    id: 4567
+    bugs:
+      - JIRA-1
+-- cfg/a-state.json --
+{
+  "version": 1,
+  "declined_links": {
+    "web": "2026-11-20T10:00:00Z"
+  }
+}
+-- cfg/cookies --
+rb.example.com	FALSE	/	FALSE	0	rbsessionid	SESSIONVALUE
+-- cfg/c-cookies --
+rb.example.com	FALSE	/	FALSE	0	rbsessionid	OLDSESSION
+-- cfg/c-rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://mine.example.com
+-- cfg/c-reviews.yaml --
+schema: 1
+requests:
+  - alias: p72-fix
+    server: https://rb.example.com
+    id: 9
