@@ -3,6 +3,7 @@ package rbtaddon
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -299,5 +300,48 @@ func QuoteWord(w string) string {
 	return shellarg.Quote(w)
 }
 
-// runPlan hands the plan's argv to real rbt (see passthrough).
-func (a *App) runPlan(p Plan) int { return a.passthrough(p.Argv[1:]) }
+// runChildFn is runChild; a test replaces it so no real rbt is started.
+var runChildFn = runChild
+
+// runPlan runs the plan's argv with real rbt. A call that has nothing to do
+// afterwards is handed over as it always was (passthrough: exec, so rbt is the
+// shell job). Two things make rbt a waited child instead: the verb post, whose
+// stdout is piped to read the new review request id from (RBT-09, D-21), and a
+// registered run hook that wants to run after this call. Only then, and only when
+// rbt exits 0, the offer after a post and each hook run; the status returned is
+// rbt's, always (SHELL-06).
+func (a *App) runPlan(p Plan) int {
+	tee := p.Verb == "post"
+	var hooks []runHook
+	for _, h := range runHooks {
+		if h.Wants != nil && h.Wants(a, p) {
+			hooks = append(hooks, h)
+		}
+	}
+	if !tee && len(hooks) == 0 {
+		return a.passthrough(p.Argv[1:])
+	}
+	path, err := findRealRbt()
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s: rbt not found on PATH\n", a.name("rbt"))
+		return 127
+	}
+	a.launched = true
+	code, tail, err := runChildFn(path, p.Argv, append(os.Environ(), envWrapActive+"=1"), tee)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s: cannot run rbt: %v\n", a.name("rbt"), err)
+		return 126
+	}
+	if code != 0 {
+		return code
+	}
+	if tee {
+		a.afterPost(p, tail)
+	}
+	for _, h := range hooks {
+		if h.After != nil {
+			h.After(a, p)
+		}
+	}
+	return code
+}

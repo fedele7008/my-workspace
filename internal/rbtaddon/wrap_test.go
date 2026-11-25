@@ -332,7 +332,9 @@ func TestWrapAnnounce(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"post", []string{"post", "HEAD"}, "→ rbt profile work (default)\n"},
+		// post runs rbt as a waited child (Plan 04-12): the stand-in prints nothing, so
+		// the wrapper adds its could-not-read line after the profile line.
+		{"post", []string{"post", "HEAD"}, "→ rbt profile work (default)\ncould not read the new review request id\n"},
 		{"flags only", []string{"--version"}, ""},
 		{"unknown word", []string{"frobnicate"}, ""},
 		{"verb without profile options", []string{"list-repo-types"}, ""},

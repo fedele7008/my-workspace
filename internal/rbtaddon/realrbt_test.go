@@ -38,8 +38,10 @@ func newWrapEnv(t *testing.T, env map[string]string, lookErr, execErr error) *wr
 		Stderr: w.stderr,
 		Getenv: func(k string) string { return env[k] },
 	}
-	oldLook, oldExec, oldFault, oldSubs := lookRbt, execRbt, wrapFault, slices.Clone(subcommands)
-	t.Cleanup(func() { lookRbt, execRbt, wrapFault, subcommands = oldLook, oldExec, oldFault, oldSubs })
+	oldLook, oldExec, oldFault, oldSubs, oldChild := lookRbt, execRbt, wrapFault, slices.Clone(subcommands), runChildFn
+	t.Cleanup(func() {
+		lookRbt, execRbt, wrapFault, subcommands, runChildFn = oldLook, oldExec, oldFault, oldSubs, oldChild
+	})
 	lookRbt = func() (string, error) {
 		if lookErr != nil {
 			return "", lookErr
@@ -49,6 +51,12 @@ func newWrapEnv(t *testing.T, env map[string]string, lookErr, execErr error) *wr
 	execRbt = func(path string, argv, envv []string) error {
 		w.execs = append(w.execs, execCall{path: path, argv: slices.Clone(argv), env: slices.Clone(envv)})
 		return execErr
+	}
+	// A call that runs rbt as a waited child (the verb post, a run hook) is recorded
+	// the same way as an exec, and rbt prints nothing and exits 0.
+	runChildFn = func(path string, argv, envv []string, tee bool) (int, []byte, error) {
+		w.execs = append(w.execs, execCall{path: path, argv: slices.Clone(argv), env: slices.Clone(envv)})
+		return 0, nil, execErr
 	}
 	wrapFault = nil
 	return w
