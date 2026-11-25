@@ -16,7 +16,7 @@ The core is the `my-workspace` binary, and an add-on is a separate executable th
 | Parsing and validating directives, and the safe write to the shell's file | `internal/directive` |
 | Init generation and function naming | `internal/initgen` |
 | Shell rendering and quoting | `internal/dialect` |
-| `run`, `query` and `pick` commands | `internal/cli` |
+| `run`, `query`, `pick` and `notify` commands | `internal/cli` |
 | The `export`, `import` and `inspect` commands | `internal/portable` |
 | The bundle file: format, encryption and its limits | `internal/bundle` |
 | The `doctor` command | `internal/doctor` |
@@ -44,6 +44,8 @@ The [manifest](../site/en/glossary.html#manifest) is the JSON an add-on prints t
 - Each `provides` entry must start with the add-on's own name.
 - Each `files` entry needs a valid, unique id and a safe path, with at most 16 entries (see [Editable files and validation](#editable-files-and-validation)). `features` is kept as given.
 - Each `settings` entry is a hint, not a rule: one without a valid, unique `key`, with an unknown `type`, or past the 64th (`usableSettings`, `protocol.MaxSettings`) is dropped and the manifest stays valid, so an add-on that declares something newer keeps working. This differs from `files`, where a broken rule rejects the whole manifest. The strict check that protects `config.yaml` is where the keys are written.
+- Each `wraps` entry needs a `command` that matches `^[A-Za-z0-9._-]{1,64}$`, and no command may be listed twice (see [Wrapped commands](#wrapped-commands)).
+- Each `events` entry must be spelled like a capability, `<sender>.<word>`, and no event may be listed twice (see [Events](#events)).
 - Unknown fields are ignored.
 
 The optional `lifecycle` field lists the [lifecycle verbs](../site/en/glossary.html#lifecycle-verbs) the add-on answers: `export`, `import` and `doctor`. `HasLifecycle` is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.
@@ -54,7 +56,7 @@ The optional `features` field lists what the add-on implements: `help`, `complet
 
 Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and `cache`. A cache hit is parsed again under the running core's rules.
 
-The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is `manifestCacheGen` in `internal/addon/manifest.go` and is 4 now: 1 was the shape without `lifecycle`, 2 added it, 3 added `features` and `files`, and 4 added `settings`. A manifest cached before `settings` existed misses once, and an add-on that now declares it is read again.
+The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is `manifestCacheGen` in `internal/addon/manifest.go` and is 5 now: 1 was the shape without `lifecycle`, 2 added it, 3 added `features` and `files`, 4 added `settings` and 5 added `events`. A manifest cached before `events` existed misses once, and a listener that now declares it is read again.
 
 ### Completion and help
 
@@ -81,6 +83,52 @@ Two manifest features say what an add-on implements. `help` means every command 
 
 Two checks keep the contract honest. `internal/doctor` shows one warning, `addons.features`, for an enabled add-on whose manifest does not declare `help`, `complete` or both. A warning makes doctor exit 1 and never stops the add-on: its functions are defined as for any other. The conformance suite `TestAddonConformanceHelp` in `test/shelltest` runs every add-on that ships in this repository (the `confAddons` table) through `-h`, `--help`, `help`, a bad flag and `__complete`, with the user's own names in the environment. A new in-repo add-on adds a row to that table.
 
+### Wrapped commands
+
+A wrapped command is one the user already types, such as `rbt`, that an add-on takes over. The add-on does its own work first, and then the real command runs. The rbt add-on wraps `rbt` this way. This section is the contract. [Add-on authoring](../site/en/authoring.html#wrapping-a-command) is the author's side, and [Wrapped commands in the architecture page](architecture.md#wrapped-commands) follows one call from the keyboard to the real program.
+
+An add-on declares what it wraps in the manifest:
+
+```json
+{"wraps": [{"command": "rbt", "summary": "applies rbt profiles"}]}
+```
+
+`command` is the name of the real program. It must match `^[A-Za-z0-9._-]{1,64}$` and may be listed once, and `summary` is optional. A bad `wraps` entry rejects the whole manifest, as a bad `provides` entry does.
+
+The wrapper is found by a naming convention, not by another field. The manifest command whose `id` equals the wrapped command is its wrapper: the rbt add-on lists a command with the id `rbt` next to its `wraps` entry for `rbt`. `wrapOf` in `internal/initgen/names.go` makes the match. A wrap with no command of that id defines no function. Because a command id may use only lower-case letters, digits, `_` and `-`, a wrapped command with an upper-case letter or a dot in its name cannot have a wrapper yet.
+
+The user decides how the wrapper is installed, in `config.yaml` and never in the manifest. Two keys live under `addons.<name>.wraps.<command>`:
+
+| Key | Meaning |
+| --- | --- |
+| `mode` | `override` (the default) or `side-by-side`. Any other value skips the whole wrap, and `config.yaml` loading warns about it. |
+| `original` | The name of the escape-hatch function in override mode. The default is the wrapped command plus `-ordinary`, for example `rbt-ordinary`. |
+
+In override mode, the wrapper takes the wrapped command's own name, and a second function, the escape hatch, keeps the real command reachable. In side-by-side mode the real command stays untouched and the wrapper is named `<command>-enhanced`, such as `rbt-enhanced`. No escape hatch is defined then, because the real command is still just `rbt`. In both modes `addons.<name>.commands.<id>` renames the wrapper like any command, and the name passes the same checks as every function name.
+
+Init generates two kinds of function for a wrap, in `internal/dialect` for all three shells:
+
+- The wrapper (`RenderWrap`) does what a plain add-on function does, and adds two fallbacks that need nothing from the core. When the core binary is not executable, or no temporary directive file can be made, it prints one line on stderr and runs the real command with the arguments unchanged. Otherwise it calls `my-workspace run --wrap <command> <addon> <command-id> -- args`.
+- The escape hatch (`RenderWrapOriginal`) only runs the real command, looked up when it is called, and never involves the core. It still works when the core binary is broken.
+
+`run --wrap` is the core half of the wrapper, and it is what keeps a broken add-on from costing the user their command. `--wrap` is a hidden flag, an interface between the generated function and the core. It is not meant to be typed, and its value must match the same charset as a wrapped command (a usage error, exit 2, otherwise). Without it, `run` fails with its own exit codes. With it, every failure before the add-on starts ends in the real command instead:
+
+- the directories or `config.yaml` cannot be used,
+- the add-on is not enabled or cannot be found,
+- the core cannot find its own binary,
+- the directive channel cannot be created,
+- the add-on process cannot be started.
+
+The fallback (`wrapFallback` in `internal/cli/run.go`) prints one line, `my-workspace: <command>: <reason>; running the original <command>`. It then replaces the core process with the real command through `syscall.Exec`, with the original arguments and the environment minus the directive file. It finds the command with `exec.LookPath`, so only a file on `PATH` counts: never a shell function, which would be the wrapper itself, and never a relative `PATH` entry. When the real command cannot be run either, `run` exits 127 (not on `PATH`) or 126 (the exec failed).
+
+The rule has one edge. Once the add-on has started, its own exit status is the answer, and it is never a reason to fall back, because the real command may have run already and running it twice is worse than a failure. A wrapping add-on must therefore own its panics, and do its risky work before it starts the real command.
+
+The escape-hatch name reaches the add-on through `MW_COMMAND_NAMES`. In override mode, when init really defines the hatch, the compact JSON carries one more key next to the command ids: `"<wrapped command>.original"`, for example `{"rbt":"rbt","review":"review","rbt.original":"rbt-ordinary"}`. A command id cannot contain a dot, so the key never clashes with one. `ResolvedNames` leaves it out in side-by-side mode, and when the hatch name is dropped because another claim of the same add-on or the entry function holds it or it fails the checks of the user's shell. An older core never sends it. So an absent key means "no hatch function".
+
+In the SDK, `Context.OriginalName(cmd)` returns the hatch name, or `command <cmd>` when the key is absent. That string reaches the real command from every shell. An add-on builds every message that tells the user how to skip the wrapper from `OriginalName`, never from a literal such as `rbt-ordinary`.
+
+One more rule protects a user who moves to another machine. An import must not switch on a wrapper for a command the new machine does not have, because the wrapper would fall back on every call. `wrapGuard` in `internal/portable/step.go` runs after each add-on's own import step. It applies when the import itself wrote the add-on's `enabled` key into `config.yaml`; a value the target already had wins and is never touched. It reads `wraps` from the add-on's manifest, so it works for any add-on, and looks up each wrapped command on the target's `PATH` (`namecheck.PathCommand`, at most 500 ms per command). When one is missing, it sets `addons.<name>.enabled` to `false` through the import's backup session, keeps the file's comments, and prints one line that names the command. The add-on's data is imported as usual. When the file cannot be patched, the import says so, with the edit to make by hand, and counts a failure. A dry run writes nothing and says what would happen. See [The import call](#the-import-call) for the call itself.
+
 ## Directive validation and rendering
 
 You change this code when you add a directive op or a rule about environment names. A [directive](../site/en/glossary.html#directive) is one change an add-on asks the shell to make, such as `cd` or setting a variable. Validation is all or nothing: if one directive is invalid, none is applied. It also depends on context. At init, `cd` and `path_remove` are rejected, because init text may be replayed later from the last good snapshot.
@@ -103,9 +151,84 @@ Every new shell runs the init script, so a mistake here shows up in every termin
 
 These are the hidden commands that generated functions and add-ons call.
 
-- `run` is the one interactive pass-through. It is a deliberate exception to the limits on protocol calls, and relies on the caps on the directive file instead.
+- `run` is the one interactive pass-through. It is a deliberate exception to the limits on protocol calls, and relies on the caps on the directive file instead. With the hidden `--wrap <command>` flag it is also the entry of a [wrapped command](#wrapped-commands).
 - `query` passes a capability question from one add-on to the add-on that answers it. It routes by the part before the first dot, and the provider must be enabled and list the capability. It sets `MW_QUERY_DEPTH=1` on the provider call, so queries cannot chain.
 - `pick` draws the [picker](../site/en/glossary.html#picker), the interactive list for choosing one candidate, on `/dev/tty` only. It sanitizes every string it draws.
+- `notify` is the event fan-out. An add-on tells the core that something happened, and the core tells the add-ons that listen for it. [Events](#events) has the rules.
+
+### The repo.list capability
+
+`repo.list` is the repo add-on's second capability, next to `repo.resolve`. It lets another add-on ask which repos are registered, for example to check that a name it stored still exists. It is asked like any capability, through `my-workspace query repo.list`, and shares the 64 KiB `QueryLimit`.
+
+The request is always `{}` (`RepoListRequest`; `null` is accepted too, and anything else is an error). The answer is a `RepoListResponse`: the registered repos in `repo.yaml` file order.
+
+```json
+{"profiles": [{"alias": "p72", "dir": "prod-7.2", "project": "prod", "version": "7.2", "path": "/home/you/work/prod-7.2"}],
+ "truncated": false}
+```
+
+- `path` is absolute. A repo's effective name is its `alias`, else its `dir`. That is the name other add-ons keep, and the name the `repo.renamed` event carries.
+- There is no remote. `repo.resolve` returns the remote with any password replaced by `***`, but `repo.list` has no remote field at all. A remote URL can carry a credential, and a list answer goes to other add-ons.
+- The answer never passes `QueryLimit`. The repo add-on keeps 256 bytes in reserve, and when the list would not fit it stops at the last whole entry and sets `truncated` to `true`. A consumer is therefore never handed a cut entry or a silently short list. When `truncated` is `true`, a consumer must not conclude that a repo is missing from the list. The rbt add-on skips its dangling-link check then.
+
+## Events
+
+An event is how one add-on tells the others that something happened, without knowing who listens. The sender never calls another add-on. It tells the core, and the core calls every enabled add-on that asked to hear about it. One event exists today, `repo.renamed`, sent by the repo add-on and heard by the rbt add-on.
+
+### The design rule
+
+This rule shapes everything else on this page, so read it first.
+
+- **Delivery is at most once.** The core calls each listener one time and never retries. An event sent while a listener is disabled, not installed, broken or slow is lost for that listener.
+- **Events are hints, and stored state is the truth.** A sender stores its own change before it sends anything. A listener keeps its own state in its own files. Nothing may depend on an event arriving.
+- **Every listener must be able to reconcile from stored state.** If a listener can be wrong after it missed an event, it needs a way to notice and fix that from what is stored. The rbt add-on does it through `my-workspace doctor`. A link in `rbt.yaml` names a repo, so after a missed `repo.renamed` the link names a repo that `repo.list` no longer has. Doctor reports the link as dangling and prints the commands that fix it.
+- **A failed or slow handler never blocks the sender.** The core waits for each listener at most `core.addon_timeout`, kills its process group after that, prints one line on stderr and goes on. `notify` exits 0 whatever the listeners did.
+
+Before you add an event, write down what a listener reconciles from when it misses that event. If there is nothing, the event is carrying state, and it should not be an event.
+
+### Declaring, sending and routing
+
+A listener declares the events it wants in the optional manifest field `events`. Each one is spelled like a capability, `<sender>.<word>`, with the sending add-on's name first, as in `"events": ["repo.renamed"]`. An entry that does not match `^[a-z][a-z0-9-]*\.[a-z][a-z0-9._-]*$`, or that is listed twice, rejects the manifest. An older core ignores the field, which is why the manifest cache generation went to 5. Unlike `complete` and `validate`, the SDK does not add `events` for you: list them in the manifest and set `Handlers.Event`.
+
+A sender calls `Context.Notify(event, data)`. It runs `my-workspace notify <event>` with `data` encoded as one JSON object on stdin, using the core binary named by `MW_CORE`. `notify` is a hidden command in `internal/cli/notify.go`, and it works in this order:
+
+1. It refuses with exit 2 when `MW_EVENT_DEPTH` is set, when the event name is malformed, when the data is over 4 KiB (`EventRequestLimit`) or when it is not one JSON object. These are the only failures it has.
+2. From here on nothing is a failure. When the paths or `config.yaml` cannot be used, it prints one line saying nobody was told, and exits 0.
+3. It takes the enabled add-ons other than the sender, in name order. The sender is the part of the event name before the first dot, and it is never called back for its own event. An add-on that is not installed, or whose manifest does not load, is skipped without a word, because `doctor` and the shell start already report a broken add-on.
+4. For each add-on whose manifest lists the event, it makes one `__event` call.
+5. It exits 0.
+
+The sender never hears from a listener. It only learns whether the core accepted the notify.
+
+### Calling a listener
+
+The core runs `<exe> __event <event>` under the hardened runner: its own process group, killed at `core.addon_timeout`, stderr discarded and stdout capped at 64 KiB (`EventAnswerLimit`). The environment is the explicit lifecycle list plus `MW_COMMAND_NAMES` and `MW_EVENT_DEPTH=1`. The request arrives on stdin. The core builds it and does not copy the sender's bytes, and `data` is the sender's object, passed on untouched.
+
+```json
+{"schema":1,"event":"repo.renamed","data":{"old":"p72","new":"p72b"}}
+```
+
+The listener answers with one JSON value:
+
+```json
+{"ok":true,"warnings":["moved the link of p72 to p72b"]}
+```
+
+`ok` set to `false`, with an optional `message`, says the handler could not do its part. The core prints one stderr line per result and nothing more. A failure is `my-workspace: <add-on>: <event> handler failed: <reason>`, and it covers a timeout, a non-zero exit, an answer that is not one JSON value and `ok: false`. Each warning is `my-workspace: <add-on>: <event>: <warning>`. The core removes control characters from the message and from each warning, cuts each at 500 characters and keeps at most 20 warnings (`EventMaxWarnings`). It never repeats text the add-on printed on a failed call, and an answer that is not one JSON value is reported as `answer is not JSON` whatever it said.
+
+The SDK side is `runEvent`. It reads the request, at most 4 KiB (a larger one, or one that is not JSON of that shape, exits 2), calls `Handlers.Event(ctx, event, data)` and prints the answer. A handler that returns an error is answered as `ok: false` with the error text as the message. Both outcomes exit 0, because the handler ran. Write a handler so that a second delivery changes nothing. The rbt add-on says nothing and writes nothing when the rename was already applied.
+
+### The loop guard
+
+The core sets `MW_EVENT_DEPTH=1` on every listener call, and `notify` refuses while it is set. A handler therefore cannot send an event, so events cannot chain or loop, and `Context.Notify` returns an error inside a handler. When a handler needs another add-on to react, it must change stored state instead. The name is in `coreNames`, so no directive can export or unset it. The guard covers `notify` only: a handler may still ask a capability query, which has its own guard, `MW_QUERY_DEPTH`.
+
+Only the core is meant to set the variable. `run` passes the user's environment on, so one exported by hand in a terminal reaches every add-on and makes its `notify` calls fail with exit 2.
+
+### Sending and listening with the SDK
+
+The repo add-on is the only sender today. It stores its change first, and then, when `repo edit` or `repo mv` changed a repo's effective name, it calls `Notify(protocol.EventRepoRenamed, protocol.RepoRenamed{Old: ..., New: ...})`. Both values are effective names, the alias else the directory name, and nothing is sent when they are equal. A failed notify is one warning line and never changes an exit status (`notifyRenamed` in `internal/repoaddon/mv.go`). `repo mv` notifies only after the folder is renamed and the profile is saved, so a rollback never sends an event for a move that did not stick.
+
+The rbt add-on is the only listener today. It lists `repo.renamed` in its manifest and sets `Handlers.Event`. The handler rewrites the exact links of the old name and answers with one line saying so. [Add-on authoring](../site/en/authoring.html#listening-for-an-event) shows both sides in code.
 
 ## Lifecycle verbs
 
@@ -124,6 +247,14 @@ Each verb has one caller and one runner. Use this table to find the code. The li
 `__export` has its own constant because it reads a whole add-on's state, which is a different job from a handshake that runs at every shell start. An add-on that does not list a verb is skipped for it. Export says so on stderr, doctor shows a line saying the add-on has no checks, and import keeps that add-on's data for later.
 
 A failing `__export` fails the whole export, because a bundle with a hole in it would look complete. The core checks every answer and names the rule that failed. It never repeats text the add-on sent.
+
+### Export extras
+
+Some things belong in a bundle only when the user asks for them. The core sends such a request in `ExportRequest.Extras`, a list of names that is left out when it is empty. Today there is one name, `rbt-cookies` (`protocol.ExportExtraRbtCookies`), which `my-workspace export --with-rbt-cookies` sets. The core sends the same list to every add-on that lists `export`. An add-on acts on the extras it knows and ignores the rest, so a newer core can ask for an extra that an older add-on has never heard of. Without the flag the list is empty and nothing extra travels.
+
+Only the rbt add-on knows `rbt-cookies`. When the extra is present, it reads rbt's login cookie file, `~/.rbtools-cookies` (at most 1 MiB), and answers it as the bundle file `cookies/rbtools-cookies` with mode 0600. It also declares the file in `ExportResult.Secrets` as a secret of the kind `cookie`, so the core's report and `inspect` name it without printing it. The bundle is encrypted, so the cookie travels inside the encryption. A missing cookie file is a warning, and nothing is packed. An unreadable one fails the export, because the user asked for it and leaving it out silently would be worse.
+
+On import, the rbt add-on accepts that one path for a cookie. Any other bundle file whose path contains `cookie` is refused as an error and nothing is written, and other unknown paths are skipped with a warning. The cookie is written to `~/.rbtools-cookies` only when the new machine has none, so an existing login is never replaced.
 
 ### The import call
 
@@ -202,9 +333,13 @@ Only the core sets them. `childEnv` in `internal/cli/run.go` drops a value from 
 
 The names exist because the user may rename any function. An add-on builds every message that tells the user what to type from `MW_COMMAND_NAMES`, never from a literal default. In the SDK, `Context.CommandName(id)` falls back to the manifest's default name and then to the id itself, and `Context.Symbols()` falls back to the unicode set, so an add-on run by an older core or by hand still prints sensible text. `PickRequest.Title` follows the same rule for picker titles.
 
+A wrapped command adds one more key to `MW_COMMAND_NAMES`, `"<command>.original"`, which carries the name of its escape hatch. The rules for it are in [Wrapped commands](#wrapped-commands).
+
+One more variable belongs to events: `MW_EVENT_DEPTH`. The core sets it to `1` on every `__event` call, and `notify` refuses while it is set, which is the whole loop guard (see [The loop guard](#the-loop-guard)). It is in `coreNames`, like the others, and it is not in `addon.ContractEnv`, because only an event call carries it.
+
 ### Limits that compose
 
-Every value below is a constant in `pkg/protocol` (`lifecycle.go` and `complete.go`), `internal/addon` or `internal/bundle`. Read the constants, not this table, when you need to be sure.
+Every value below is a constant in `pkg/protocol` (`lifecycle.go`, `complete.go` and `event.go`), `internal/addon` or `internal/bundle`. Read the constants, not this table, when you need to be sure.
 
 | Call | What is capped | Limit |
 | --- | --- | --- |
@@ -226,6 +361,11 @@ Every value below is a constant in `pkg/protocol` (`lifecycle.go` and `complete.
 | `__validate` | the answer on stdout | 64 KiB |
 | `__validate` | problems in one answer | 50 |
 | `__validate` | one message | 500 characters |
+| `__event` | the request, which is also the data of `notify` | 4 KiB |
+| `__event` | the answer on stdout | 64 KiB |
+| `__event` | warnings kept from one answer | 20 |
+| `__event` | one message or warning | 500 characters |
+| `__event` | time allowed | `core.addon_timeout` |
 | manifest | `files` entries | 16 |
 | manifest | `settings` entries | 64 |
 | bundle | entries | 256 |
@@ -248,9 +388,11 @@ Add-ons are built separately from the core, so a change here can break add-ons t
 - **Lifecycle verbs** came in without a version change. An older core ignores the `lifecycle` field and never sends the verbs. An add-on without the field is skipped for them. The `cache` number in the manifest cache key makes a newer core ask such an add-on again.
 - **`MW_DOCTOR_ONLINE`** also came in without a version change. It is an environment variable and not a request field or a new argument for three reasons. `__doctor` has no request, so a field would change the shape of the call for every add-on. The handler signature stays the same, because the SDK reads the variable into `Context.DoctorOnline`. And an older add-on, or one that does not use the SDK, simply ignores a variable it does not know, whereas a new argument could make a third-party add-on exit with a usage error. An add-on that ignores it keeps doing its offline checks, and an older core never sets it.
 - **Completion, validation, files, names and symbols** came in without a version change either. `__complete` and `__validate` are verbs that an older core never sends. `features` and `files` are optional manifest fields it ignores. `MW_COMMAND_NAMES` and `MW_UI` are variables an older add-on ignores, and `PickRequest.Title` is an optional field. Working trees need no new version either: `ExportRequest.Trees` is left out unless asked, and a bundle with trees is format 2 with `min_reader` 2, which an older reader refuses cleanly, while a bundle without trees stays format 1. `settings` is one more optional manifest field that an older core ignores, so a manifest that declares it still loads there.
+- **Events, wraps, `repo.list`, export extras and escape-hatch names** came in without a version change too. The `events` and `wraps` manifest fields are optional and an older core ignores them, and `__event` is a verb that an older core never sends. `repo.list` is one more capability, and `ExportRequest.Extras` is left out unless the user asks. The `<command>.original` key of `MW_COMMAND_NAMES` and `MW_EVENT_DEPTH` are an environment key and variable that an older add-on ignores. Each side ignores what it does not know, so an older add-on keeps working under a newer core and the other way around. The manifest cache generation 5 makes a newer core ask an add-on again for `events`.
+- **These shapes are frozen within protocol 1.** The `events` field, the `__event` request and answer, `MW_EVENT_DEPTH`, the `repo.list` request and answer, `ExportRequest.Extras` with `rbt-cookies`, the `<command>.original` key, the `wraps` field and the way `run --wrap` falls back never change within protocol 1. Changing one needs a new protocol version, like any other shape in the contract. New events and new extras may still be added, because a consumer ignores one it does not know.
 - **Help and completion are mandatory since this release.** An add-on that ships in this repository must declare `help` and answer `__complete`, and the conformance suite enforces it. Every other add-on is expected to do the same. An older add-on keeps working: it is never sent `__complete`, its functions are defined as before, and `doctor` shows a warning (exit 1) that it does not declare `help` or `complete`. The SDK makes both cheap with `CommandSpec` and `CompleteArgs`. An add-on run by an older core gets neither `MW_COMMAND_NAMES` nor `MW_UI`, so the SDK falls back to the manifest's default names and the unicode symbols.
 - **Needs a new version:** removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.
-- **Reserved fields** (`wraps`, `init.inputs`) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests.
+- **Reserved fields** (`init.inputs`) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests. `wraps` was reserved this way until the rbt add-on shipped. It is acted on now, with the shape it always had.
 - A new version changes `protocol.Version` and `Supported`. The manifest cache key includes the protocol, so cached manifests are never trusted across versions.
 
 ### Changing an exit code or a limit
@@ -273,5 +415,7 @@ The SDK in `pkg/addonsdk` is what add-on authors import, so keep it small and st
 - To add a verb, add the constant to `pkg/protocol` and dispatch it in `addonsdk.mainArgs`, which exits 2 when there is no handler. Then add the core call site with the runner's limits and exercise it in `cmd/my-workspace-example`.
 - With a new verb, also add conformance tests in `test/shelltest`, and update the authoring page and this page.
 - Keep the example add-on honest. A test in `cmd/my-workspace-example` pins its imports to the public packages (plus `internal/yamlio`), so a protocol gap cannot hide behind a private helper.
-- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call, `MW_DOCTOR_ONLINE`, `MW_COMMAND_NAMES` and `MW_UI` are the exceptions, because not every call carries them.
+- A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call, `MW_DOCTOR_ONLINE`, `MW_COMMAND_NAMES`, `MW_UI` and `MW_EVENT_DEPTH` are the exceptions, because not every call carries them.
 - A new lifecycle limit goes into the limits table above and into `TestLimitsCompose`.
+- A new event gets a constant in `pkg/protocol/event.go`, with a typed data struct next to it. Write down what a listener reconciles from when it misses the event (see [The design rule](#the-design-rule)), and cover the event in `internal/cli/notify_test.go`.
+- A new wrapped command needs no protocol change: list it under `wraps`, add a command with the same id, and build every message that points to the original from `Context.OriginalName`.

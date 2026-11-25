@@ -68,6 +68,8 @@
 <li><a href="#your-users-names">Your user's names</a></li>
 <li><a href="#editable-files-and-validation">Editable files and validation</a></li>
 <li><a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></li>
+<li><a href="#wrapping-a-command">Wrapping a command</a></li>
+<li><a href="#listening-for-an-event">Listening for an event</a></li>
 <li><a href="#the-go-sdk">The Go SDK</a></li>
 <li><a href="#details">Details</a></li>
 </ul>
@@ -184,6 +186,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </div>
 <p>Four verbs are short calls: <code>__manifest</code>, <code>__init</code>, <code>__query</code> and <code>__complete</code>. The first three must answer within <code>core.addon_timeout</code>, 2 seconds by default. <code>__complete</code> has a shorter deadline, 500 ms, because the user is waiting at a Tab. The verb <code>run</code> is the interactive one: your add-on owns the terminal, Ctrl-C reaches it, and there is no time limit. How the short calls are isolated is in <a href="#how-the-short-calls-run">Details</a>.</p>
 <p>Four more verbs are optional: <code>__export</code>, <code>__import</code>, <code>__doctor</code> and <code>__validate</code>. The first three let your add-on move with the workspace and report its health. <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a> explains them. <code>__validate</code> checks a file your add-on owns, and <a href="#editable-files-and-validation">Editable files and validation</a> explains it.</p>
+<p>One more verb, <code>__event</code>, is optional too. The core sends it when another add-on announces an event that your manifest lists under <code>events</code>. <a href="#listening-for-an-event">Listening for an event</a> explains it.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">The manifest</a></h3>
 <p>The manifest is how the core learns your add-on's name and commands, so every add-on needs one. Your program prints it as JSON when the core runs <code>__manifest</code>. Here is the repo add-on's manifest:</p>
 <pre><code class="language-json">{
@@ -248,7 +251,11 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>wraps</code></td>
-<td>Reserved. It is read and checked, but not acted on yet.</td>
+<td>Optional. The commands the add-on wraps, each with a <code>command</code> and an optional <code>summary</code>. A command of the same id is the wrapper. See <a href="#wrapping-a-command">Wrapping a command</a>.</td>
+</tr>
+<tr>
+<td><code>events</code></td>
+<td>Optional. The events the add-on wants to hear about, each spelled <code>SENDER.word</code>. The SDK does not add them for you. See <a href="#listening-for-an-event">Listening for an event</a>.</td>
 </tr>
 </tbody>
 </table>
@@ -405,7 +412,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
-<p>The only capability today is <code>repo.resolve</code>, answered by the repo add-on. The request names an absolute path. The answer says which registered profile contains it, after following symlinks. When profiles are nested, the deepest one wins:</p>
+<p>The repo add-on answers two capabilities today, <code>repo.resolve</code> and <code>repo.list</code>. The first one is <code>repo.resolve</code>. The request names an absolute path. The answer says which registered profile contains it, after following symlinks. When profiles are nested, the deepest one wins:</p>
 <pre><code>{"path": "/home/you/work/prod-7.2/src/lib"}</code></pre>
 <pre><code>{"found": true,
  "profile": {"alias": "p72", "project": "prod", "version": "7.2",
@@ -413,6 +420,11 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
              "remote": "ssh://git@example.com/acme/prod.git", "ref": "7.2", "ref_type": "branch"},
  "subpath": "src/lib"}</code></pre>
 <p>At the repository root, <code>subpath</code> is empty. For a path outside every profile, <code>found</code> is <code>false</code>. Any password or token in <code>remote</code> is replaced by <code>***</code>, so a consumer never receives a credential.</p>
+<p>The second capability, <code>repo.list</code>, lists every registered repo. The request is <code>{}</code>. The answer holds the repos in <code>repo.yaml</code> order, each with an absolute <code>path</code>, and it has no remote at all, because a list goes to other add-ons and a remote can carry a credential. The Go types are <code>protocol.RepoListRequest</code> and <code>protocol.RepoListResponse</code>:</p>
+<pre><code class="language-json">{"profiles": [{"alias": "p72", "dir": "prod-7.2", "project": "prod", "version": "7.2",
+               "path": "/home/you/work/prod-7.2"}],
+ "truncated": false}</code></pre>
+<p>An entry's effective name is its <code>alias</code>, else its <code>dir</code>. The answer stays under 64 KiB. When the list would not fit, it stops at a whole entry and sets <code>truncated</code> to <code>true</code>, so never conclude from a truncated answer that a repo is missing.</p>
 <h2 id="pickers"><a class="anchor" href="#pickers">Pickers</a></h2>
 <p>When the user must choose from a list, ask the core to draw the picker instead of writing your own. Every add-on then gets the same keys and the same look:</p>
 <pre><code>my-workspace pick</code></pre>
@@ -681,6 +693,106 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <p>The <code>status</code> is <code>ok</code>, <code>warn</code> or <code>error</code>. For a warning or an error, give a <code>fix</code>: the command or the edit that solves it. Without one, the user sees <code>run my-workspace addons to check add-on NAME</code>, which helps less.</p>
 <p>Under <code>my-workspace doctor --online</code>, the call has <code>MW_DOCTOR_ONLINE=1</code> in its environment. In the Go SDK that is <code>Context.DoctorOnline</code>. It means your add-on may use the network for its checks, for example to ask a remote. Without <code>--online</code> the variable is not set, and your checks should stay on the disk. Never prompt for a password: the user cannot answer.</p>
 <p>A doctor check only looks, online or not. It must never change, clone or delete anything. If your add-on has no <code>doctor</code>, the user sees a line saying it has no checks. If your call fails or times out, the user sees <code>__doctor failed</code> with the reason.</p>
+<h2 id="wrapping-a-command"><a class="anchor" href="#wrapping-a-command">Wrapping a command</a></h2>
+<p>Some commands the user already types all day, such as <code>rbt</code>. An add-on can <a href="glossary.html#wrapper">wrap</a> one: the user keeps typing the same command, your add-on runs first and can look at or change the arguments, and then the real command runs. People depend on the real command, so the core makes sure it still runs when your add-on is missing, disabled or broken.</p>
+<p>Three things make a wrapper:</p>
+<ol>
+<li>List the command under <code>wraps</code> in the manifest.</li>
+<li>Add a command whose <code>id</code> is the same as the wrapped command, such as <code>make</code>. That command is the wrapper. The core generates its shell function and takes the name from the user's config: the wrapped command's own name by default, or <code>make-enhanced</code> when the user chose side-by-side mode. You do not pick the name.</li>
+<li>In your <code>run</code> handler, do your work and then start the real command.</li>
+</ol>
+<p>This add-on prints the directory first and then hands the call to the real <code>make</code>:</p>
+<pre><code class="language-go">package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
+
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
+)
+
+func main() {
+	os.Exit(addonsdk.Main(protocol.Manifest{
+		Protocol: protocol.Version,
+		Name:     "banner",
+		Version:  "0.1.0",
+		Summary:  "say where make runs",
+		Commands: []protocol.Command{{ID: "make", DefaultName: "make", Summary: "make, with a banner"}},
+		Wraps:    []protocol.Wrap{{Command: "make", Summary: "prints the directory first"}},
+	}, run))
+}
+
+func run(ctx addonsdk.Context, cmdID string, args []string) int {
+	wd, _ := os.Getwd()
+	fmt.Fprintf(os.Stderr, "make in %s (plain make: %s)\n", wd, ctx.OriginalName("make"))
+	path, err := exec.LookPath("make")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "banner: make not found on PATH")
+		return 127
+	}
+	err = syscall.Exec(path, append([]string{"make"}, args...), os.Environ())
+	fmt.Fprintf(os.Stderr, "banner: cannot run make: %v\n", err)
+	return 126
+}</code></pre>
+<p>Four rules keep a wrapper honest:</p>
+<ul>
+<li>Start the real command with <code>exec</code>, as the example does, so it keeps the terminal, the signals and the exit status. Look it up with <code>exec.LookPath</code>. It finds files on <code>PATH</code> and never the shell function that is your own wrapper.</li>
+<li>Do your risky work before you start the real command, and recover from your own panics. If your add-on cannot start at all, the core runs the real command for the user. Once your add-on has started, nobody falls back, because the real command may have run already.</li>
+<li>Guard against calls that come back around. A script that the real command runs may call the command again. Set a variable of your own in the environment of the real command, and when your add-on sees it, hand the call straight through. The rbt add-on does this with <code>MW_RBT_WRAP_ACTIVE</code>.</li>
+<li>When a message tells the user how to skip your wrapper, build it with <code>ctx.OriginalName(cmd)</code>. It returns the escape-hatch name the user's config defines, such as <code>make-ordinary</code>, and <code>command make</code> when there is none. Never print a literal name.</li>
+</ul>
+<p>The user's side, the two modes and the escape hatch are in <a href="configuration.html#wrapping-a-command">Wrapping a command</a> in the configuration guide. The contract is in <a href="dev-addon-protocol.html#wrapped-commands">Add-on protocol and SDK</a>.</p>
+<h2 id="listening-for-an-event"><a class="anchor" href="#listening-for-an-event">Listening for an event</a></h2>
+<p>An event tells your add-on that something happened in another add-on, such as a repo being renamed. The sender never calls you. It tells the core, and the core calls every enabled add-on whose manifest lists the event.</p>
+<p>One rule shapes everything here: <strong>events are hints, delivered at most once, and your stored state is the truth.</strong> The core calls you one time and never retries. If you are disabled, broken or slow when it happens, you miss it. Your add-on must still be right afterwards. Keep your own state in your own files, and give your <code>__doctor</code> a way to notice and fix what a missed event would have changed. A handler that fails or is slow never blocks the sender.</p>
+<p>To listen, list the event under <code>events</code> in the manifest, because the SDK does not add it for you, and set <code>Handlers.Event</code>. This add-on follows repo renames:</p>
+<pre><code class="language-go">package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
+)
+
+func main() {
+	m := protocol.Manifest{
+		Protocol: protocol.Version,
+		Name:     "notes",
+		Version:  "0.1.0",
+		Summary:  "notes that follow your repos",
+		Commands: []protocol.Command{{ID: "notes", DefaultName: "nt", Summary: "show your notes"}},
+		Events:   []string{protocol.EventRepoRenamed},
+	}
+	os.Exit(addonsdk.MainFull(m, addonsdk.Handlers{Run: run, Event: onEvent}))
+}
+
+func run(ctx addonsdk.Context, cmdID string, args []string) int {
+	fmt.Fprintln(os.Stderr, "no notes yet")
+	return 0
+}
+
+func onEvent(ctx addonsdk.Context, event string, data json.RawMessage) ([]string, error) {
+	var rn protocol.RepoRenamed
+	if err := json.Unmarshal(data, &amp;rn); err != nil {
+		return nil, fmt.Errorf("%s: the data is not {\"old\":...,\"new\":...}", event)
+	}
+	// Change your own stored state here. A second delivery must change nothing.
+	return []string{fmt.Sprintf("notes for %s now belong to %s", rn.Old, rn.New)}, nil
+}</code></pre>
+<p>The handler gets the event name and the sender's data as JSON. The warnings it returns are shown to the user on stderr, and an error is shown as <code>handler failed</code>. Both leave the exit code at 0. Write the handler so that a second delivery changes nothing. The core allows 4 KiB for the data, 64 KiB for your answer and <code>core.addon_timeout</code> for the call.</p>
+<p>The core sets <code>MW_EVENT_DEPTH=1</code> while it calls you, and a notify is refused while it is set. So a handler cannot send an event, and <code>ctx.Notify</code> returns an error inside one.</p>
+<p>To send an event of your own, change your stored state first. Then call <code>ctx.Notify</code> with a name of the form <code>YOUR-ADDON.word</code> and data that is one JSON object. A failed notify is a warning, never a reason to fail the user's command:</p>
+<pre><code class="language-go">err := ctx.Notify("notes.archived", map[string]string{"name": name})
+if err != nil {
+	fmt.Fprintf(os.Stderr, "notes: warning: other add-ons were not told: %v\n", err)
+}</code></pre>
+<p>One event exists today, <code>repo.renamed</code>. The repo add-on sends it with <code>{"old": ..., "new": ...}</code>, the repo's effective names (its alias, else its directory name), and the rbt add-on listens. The full contract is in <a href="dev-addon-protocol.html#events">Add-on protocol and SDK</a>.</p>
 <h2 id="the-go-sdk"><a class="anchor" href="#the-go-sdk">The Go SDK</a></h2>
 <p>The SDK handles the verbs, the environment and the directive file for you, so your code only does the real work. These are the pieces you use most:</p>
 <div class="table-wrap">
@@ -719,6 +831,18 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <tr>
 <td><code>ctx.CommandName(id)</code>, <code>ctx.Symbols()</code></td>
 <td>The user's name for one of your commands, and the message symbols the user chose.</td>
+</tr>
+<tr>
+<td><code>addonsdk.Handlers{Event}</code></td>
+<td>Serves <code>__event</code>. List the events in <code>Events</code> in the manifest yourself.</td>
+</tr>
+<tr>
+<td><code>ctx.Notify(event, data)</code></td>
+<td>Tells the add-ons that listen for an event, through the core. An error means the core could not be asked. Treat it as a warning.</td>
+</tr>
+<tr>
+<td><code>ctx.OriginalName(cmd)</code></td>
+<td>What the user types to run the real command your wrapper stands for: the escape-hatch name, else <code>command CMD</code>.</td>
 </tr>
 <tr>
 <td><code>addonsdk.PortablePaths</code>, <code>addonsdk.BackupFile</code></td>
@@ -800,6 +924,7 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <li><code>GIT_ALLOW_PROTOCOL</code>, which limits git to the transports <code>file</code>, <code>git</code>, <code>http</code>, <code>https</code> and <code>ssh</code></li>
 </ul>
 <p>The <code>__doctor</code> call also gets <code>MW_COMMAND_NAMES</code>, so a fix line can name the user's own command. Nothing else reaches your add-on. That includes the bundle password, which the core reads once from <code>MW_BUNDLE_PASSWORD</code> and then removes from its own environment. The import call also has <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>.</p>
+<p>An <code>__event</code> call gets the same explicit environment, plus <code>MW_COMMAND_NAMES</code> and <code>MW_EVENT_DEPTH=1</code>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
