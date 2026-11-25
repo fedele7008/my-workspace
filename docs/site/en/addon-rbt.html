@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbt add-on - my-workspace docs</title>
+<meta name="description" content="Documentation for my-workspace, a shell helper that registers user-named functions for bash, zsh and fish.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<header class="site-header">
+<a class="brand" href="../index.html">my-workspace</a>
+<a class="lang-switch" href="../ko/addon-rbt.html" hreflang="ko" lang="ko">한국어</a>
+<input type="checkbox" id="nav-toggle" class="nav-check" aria-label="Show the menu">
+<label for="nav-toggle" class="nav-btn">Menu</label>
+<nav class="site-nav" aria-label="Site">
+<p>Start here</p>
+<ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="glossary.html">Glossary</a></li>
+</ul>
+<p>Guide</p>
+<ul>
+<li><a href="install.html">Install and shell setup</a></li>
+<li><a href="configuration.html">Configuration</a></li>
+<li><a href="addon-repo.html">Repo add-on</a></li>
+<li><a href="addon-rbt.html" aria-current="page">rbt add-on</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p>Reference</p>
+<ul>
+<li><a href="authoring.html">Add-on authoring</a></li>
+<li><a href="status.html">Status</a></li>
+</ul>
+<p>Contributing</p>
+<ul>
+<li><a href="contributing.html">Contributing</a></li>
+<li><a href="dev-architecture.html">Architecture</a></li>
+<li><a href="dev-packages.html">Package map</a></li>
+<li><a href="dev-addon-protocol.html">Add-on protocol and SDK</a></li>
+<li><a href="dev-testing.html">Testing</a></li>
+<li><a href="dev-conventions.html">Conventions</a></li>
+<li><a href="dev-workflow.html">Workflow</a></li>
+</ul>
+</nav>
+</header>
+<div class="content">
+<main id="main">
+<h1>rbt add-on</h1>
+<p>The rbt add-on keeps your review settings in one place. It saves the options you give <code>rbt</code>, the ReviewBoard command-line tool, as named rbt profiles, applies the right one for the repo you are in, and lets you update a review request by a short name. The real rbt stays one command away.</p>
+<p>It is an <a href="glossary.html#add-on">add-on</a>, a separate program that plugs into my-workspace, and it adds two <a href="glossary.html#shell-function">shell functions</a> to your shell: <code>rbt</code>, which runs the real rbt with your profile applied, and <code>review</code>, which holds the add-on's own commands. Every <code>review</code> command also works as <code>rbt</code> followed by the same word. A third name, <code>rbt-ordinary</code>, runs the original rbt untouched.</p>
+<p>The page was checked against RBTools 0.6, and it says so where 0.6 behaves differently from newer RBTools. An rbt profile is not the same thing as a repo <a href="glossary.html#profile">profile</a>: a repo profile is one saved checkout, an rbt profile is a saved set of rbt options.</p>
+<p>Every command and sample output below comes from a real run of the add-on in a Linux container. Where a sample shows a post, the container holds a small stand-in for rbt that prints what RBTools 0.6 prints, so no review server is involved. Your own names, folders and servers will differ.</p>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<ul>
+<li><a href="#quick-start">Quick start</a></li>
+<li><a href="#how-the-wrapper-works">How the wrapper works</a>
+<ul>
+<li><a href="#override-and-side-by-side">Override and side-by-side</a></li>
+<li><a href="#the-escape-hatch">The escape hatch</a></li>
+<li><a href="#when-something-is-missing">When something is missing</a></li>
+</ul>
+</li>
+<li><a href="#profiles">Profiles</a>
+<ul>
+<li><a href="#what-a-profile-holds">What a profile holds</a></li>
+<li><a href="#creating-and-changing-profiles">Creating and changing profiles</a></li>
+<li><a href="#rbt-0-6-and-your-own-options">RBTools 0.6 and your own options</a></li>
+</ul>
+</li>
+<li><a href="#dry-run">Seeing what would run</a></li>
+<li><a href="#choosing-a-profile">Choosing a profile</a></li>
+<li><a href="#linking-repos">Linking repos</a></li>
+<li><a href="#saving-review-requests">Saving review requests</a></li>
+<li><a href="#bugs-and-aliases">Bugs and aliases</a></li>
+<li><a href="#updating-a-review">Updating a review</a></li>
+<li><a href="#searching">Searching</a></li>
+<li><a href="#commands">Commands</a></li>
+<li><a href="#moving-to-another-machine">Moving to another machine</a></li>
+<li><a href="#checking-with-doctor">Checking with doctor</a></li>
+<li><a href="#safety-notes">Safety notes</a></li>
+</ul>
+</nav>
+<h2 id="quick-start"><a class="anchor" href="#quick-start">Quick start</a></h2>
+<p>You need two things: RBTools (the <code>rbt</code> command) on your <code>PATH</code>, and the add-on turned on. The add-on is the program <code>my-workspace-rbt</code>, found the same way as the repo add-on, see <a href="install.html#put-the-binaries-in-place">Put the binaries in place</a>.</p>
+<p>Turn it on with <code>my-workspace addons enable rbt</code>. On a terminal it lists the names it adds, asks y/N, lets you change the names, and asks one more question, because the add-on's <code>rbt</code> takes over the name of your real rbt (the real one stays available as <code>rbt-ordinary</code>). In a script, answer both questions up front:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable rbt --yes --allow-shadow rbt &lt;/dev/null
+my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
+  rbt  rbt with your review profile applied  (command rbt)
+  review  review profiles, links, bugs and aliases  (command review)
+  rbt  wraps the PATH command /usr/local/bin/rbt; the original stays reachable as rbt-ordinary
+  rbt-ordinary  runs the original rbt (escape hatch)
+open a new shell or run 'exec $SHELL' to get: rbt, review</code></pre>
+<figcaption>Open a new shell and the functions exist. The line shows which program the wrapper wraps.</figcaption>
+</figure>
+<p>Without <code>--allow-shadow rbt</code> a script is refused. Taking over a command name is something you should choose on purpose, so nothing is written until you do:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable rbt --yes &lt;/dev/null
+my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
+  rbt  rbt with your review profile applied  (command rbt)
+  review  review profiles, links, bugs and aliases  (command review)
+  rbt  wraps the PATH command /usr/local/bin/rbt; the original stays reachable as rbt-ordinary
+  rbt-ordinary  runs the original rbt (escape hatch)
+<span class="e">my-workspace: command rbt: "rbt" wraps the PATH command /usr/local/bin/rbt on purpose (override mode); the original stays reachable as rbt-ordinary</span>
+<span class="e">my-workspace: pass --allow-shadow rbt to shadow it on purpose, or choose another name with --name rbt=&lt;new&gt;; nothing was written</span></code></pre>
+<figcaption>Exit 1. On a terminal the same point is a y/N question instead.</figcaption>
+</figure>
+<p>The add-on wraps rbt, so it refuses to turn on when rbt is not installed:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>PATH=$HOME/bin:/usr/bin:/bin my-workspace addons enable rbt --yes &lt;/dev/null
+<span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span></code></pre>
+<figcaption>This PATH has no rbt in it. Install RBTools, then run the enable command again. Nothing was written.</figcaption>
+</figure>
+<p>That is all the setup. After it, a first review goes like this:</p>
+<ol>
+<li>Save your review settings once as an rbt profile, see <a href="#creating-and-changing-profiles">Creating and changing profiles</a>.</li>
+<li>Link the repo you work in to that profile with <code>review link</code>, see <a href="#linking-repos">Linking repos</a>. Linking needs the <a href="addon-repo.html">repo add-on</a>, because it is what knows which repo you are in.</li>
+<li>Run <code>rbt post</code> as always. The add-on adds the profile's options, and offers to save the new review request under a short name, see <a href="#saving-review-requests">Saving review requests</a>.</li>
+<li>Later, <code>review update NAME</code> posts your new changes to that review request, see <a href="#updating-a-review">Updating a review</a>.</li>
+</ol>
+<p>Want to see what a call would do first? Put <code>--dry-run</code> in front, see <a href="#dry-run">Seeing what would run</a>. New to my-workspace? <a href="getting-started.html">Getting started</a> covers the basics.</p>
+<h2 id="how-the-wrapper-works"><a class="anchor" href="#how-the-wrapper-works">How the wrapper works</a></h2>
+<p>The <code>rbt</code> you type is a small shell function that calls the add-on. The add-on works out which profile applies, adds that profile's options to the command line, and starts the real rbt. rbt keeps your terminal, so its questions and prompts work as usual, and rbt's own exit status is the status you get. A command that the add-on has no use for, such as <code>rbt diff</code> or <code>rbt status</code>, gets the profile's options when rbt accepts them and otherwise passes straight through.</p>
+<h3 id="override-and-side-by-side"><a class="anchor" href="#override-and-side-by-side">Override and side-by-side</a></h3>
+<p>There are two ways to fit the wrapper into your shell. Override is the default: <code>rbt</code> becomes the wrapper, and the original is <code>rbt-ordinary</code>. Side-by-side leaves <code>rbt</code> alone and adds the wrapper under another name, <code>rbt-enhanced</code>, so you decide when to use it. You pick the mode in <code>config.yaml</code>, under the <code>wraps</code> key of the add-on:</p>
+<pre><code class="language-yaml">addons:
+  rbt:
+    enabled: true
+    wraps:
+      rbt:
+        mode: side-by-side</code></pre>
+<p>The keys are <code>addons.rbt.wraps.rbt.mode</code>, which is <code>override</code> or <code>side-by-side</code>, and <code>addons.rbt.wraps.rbt.original</code>, the name of the escape hatch in override mode. A mode the add-on does not know makes it skip the wrapper, and <code>config.yaml</code> warns once. Open a new shell after a change.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons
+NAME  STATE           FUNCTIONS             PATH                              STATUS
+rbt   enabled         rbt-enhanced, review  /usr/local/bin/my-workspace-rbt   ok dev (protocol 1)
+repo  not configured  -                     /usr/local/bin/my-workspace-repo  -
+enable with: my-workspace addons enable repo</code></pre>
+<figcaption>With the side-by-side setting above, the wrapper is rbt-enhanced and <code>rbt</code> is untouched.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt-enhanced --dry-run post
+<span class="e">no rbt profile applies here</span>
+rbt post
+<span class="p">$ </span>rbt --version
+<span class="e">RBTools 0.6.3</span></code></pre>
+<figcaption>The wrapper under its own name. The plain command is still the original rbt.</figcaption>
+</figure>
+<p>You can also give the escape hatch a name of your choice:</p>
+<pre><code class="language-yaml">addons:
+  rbt:
+    enabled: true
+    wraps:
+      rbt:
+        mode: override
+        original: rbt-plain</code></pre>
+<p>Names are checked as for every add-on, see <a href="configuration.html#function-names">Function names</a>: a name that bash, zsh or fish owns, or that clashes with another function, is refused. The wrapper's own name is changed like any other function name of an add-on, with <code>--name rbt=NEW</code> when you enable it.</p>
+<h3 id="the-escape-hatch"><a class="anchor" href="#the-escape-hatch">The escape hatch</a></h3>
+<p>In override mode, <code>rbt-ordinary</code> runs your real rbt exactly as you typed it: no profile, no dry run, nothing saved. It looks the command up when you call it, and it does not need my-workspace, so it works even when my-workspace itself is broken. The wrapper finds the real rbt by searching <code>PATH</code> for the program, so it never calls itself.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt-ordinary --version
+<span class="e">RBTools 0.6.3</span></code></pre>
+<figcaption>RBTools 0.6 prints its version on stderr.</figcaption>
+</figure>
+<p><code>rbt -h</code> shows rbt's own help first, then a section headed <code>added by my-workspace</code> with the add-on's commands, the wrapper flags and the name of the original.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt -h | sed -n '/^added by my-workspace/,$p'
+added by my-workspace:
+usage: rbt [--profile NAME | -P NAME] [--no-profile] [--dry-run] &lt;rbt command&gt; [args]
+
+rbt applies your rbt profile to every rbt command and adds these:
+  rbt alias    name review requests so `update` can post to them: add, ls, edit, rm
+  rbt bug      bugs that hold review requests: add, ls, show, edit, rm
+  rbt link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  rbt profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
+  rbt search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
+  rbt unlink   remove the link of this repo, or of the key given
+  rbt update   post new changes to the review request an alias names, refused on any other server
+
+wrapper flags (taken out before rbt sees the line):
+  --profile NAME, -P NAME  use this rbt profile for this call
+  --no-profile             add no profile options to this call
+  --dry-run                show the rbt command line and run nothing
+
+the original rbt: rbt-ordinary</code></pre>
+<figcaption>Only the section the add-on adds is shown. Real rbt's own help comes before it.</figcaption>
+</figure>
+<p>One more rule: when a command of the add-on has the same name as a real rbt command, the add-on's command wins, and the real one stays reachable through <code>rbt-ordinary</code>. RBTools 0.6 has no such command (its commands are <code>api-get</code>, <code>attach</code>, <code>close</code>, <code>diff</code>, <code>list-repo-types</code>, <code>patch</code>, <code>post</code>, <code>publish</code>, <code>setup-repo</code> and <code>status</code>), and <a href="#checking-with-doctor">doctor</a> would warn if a newer rbt ever added one.</p>
+<h3 id="when-something-is-missing"><a class="anchor" href="#when-something-is-missing">When something is missing</a></h3>
+<p>A wrapper must never cost you your rbt. If the add-on program or the core is missing or broken, the <code>rbt</code> function prints one warning on stderr and runs the real rbt with your arguments unchanged. The same happens when the wrapper itself crashes before it starts rbt.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --version
+<span class="e">my-workspace: rbt: add-on rbt not found; running the original rbt</span>
+<span class="e">RBTools 0.6.3</span></code></pre>
+<pre><code><span class="p">$ </span>rbt --version
+<span class="e">my-workspace: rbt: core binary not found; running the original rbt</span>
+<span class="e">RBTools 0.6.3</span></code></pre>
+<figcaption>The add-on program was removed, then the core.</figcaption>
+</figure>
+<p>If rbt itself is gone from <code>PATH</code>, the commands that run rbt fail with <code>rbt: rbt not found on PATH</code> and exit 127. The commands that only use your saved data, such as <code>review profile</code>, <code>review alias</code> and <code>review bug</code>, keep working. <a href="#checking-with-doctor">Doctor</a> reports a missing rbt together with the fix.</p>
+<h2 id="profiles"><a class="anchor" href="#profiles">Profiles</a></h2>
+<h3 id="what-a-profile-holds"><a class="anchor" href="#what-a-profile-holds">What a profile holds</a></h3>
+<p>An rbt profile has a name and a set of rbt options. When you run an rbt command, the options of the chosen profile are added to its command line, so you stop typing the same <code>--server</code> and <code>--target-groups</code> each time. A field you leave empty adds nothing.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Becomes the rbt option</th>
+<th>Added to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>server</code></td>
+<td><code>--server</code></td>
+<td>every rbt command except <code>list-repo-types</code></td>
+</tr>
+<tr>
+<td><code>repository</code>, <code>repository_type</code>, <code>repository_url</code></td>
+<td><code>--repository</code>, <code>--repository-type</code>, <code>--repository-url</code></td>
+<td><code>attach</code>, <code>close</code>, <code>diff</code>, <code>patch</code>, <code>post</code>, <code>publish</code>, <code>status</code></td>
+</tr>
+<tr>
+<td><code>tracking_branch</code>, <code>parent</code></td>
+<td><code>--tracking-branch</code>, <code>--parent</code></td>
+<td><code>diff</code>, <code>post</code></td>
+</tr>
+<tr>
+<td><code>target_groups</code>, <code>target_people</code>, <code>submit_as</code>, <code>branch</code></td>
+<td><code>--target-groups</code>, <code>--target-people</code>, <code>--submit-as</code>, <code>--branch</code></td>
+<td><code>post</code></td>
+</tr>
+<tr>
+<td><code>markdown</code>, <code>publish</code>, <code>open</code></td>
+<td><code>--markdown</code>, <code>--publish</code>, <code>--open</code></td>
+<td><code>post</code>, and only when the profile turns them on</td>
+</tr>
+<tr>
+<td><code>disable_proxy</code></td>
+<td><code>--disable-proxy</code></td>
+<td>every rbt command except <code>list-repo-types</code></td>
+</tr>
+<tr>
+<td><code>extra</code></td>
+<td>any other rbt 0.6 option, written as <code>--option=value</code></td>
+<td>each command whose option list has it</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Each option is added only to the commands that accept it, checked against the option lists of RBTools 0.6. That is why <code>--target-groups</code> shows up for <code>post</code> and not for <code>diff</code>. There is no field for a user name or password: they would sit on the command line where other users of the machine can read them. An extra option that looks like a secret still works, but adding one prints a warning, because it is stored in <code>rbt.yaml</code> in plain text.</p>
+<h3 id="creating-and-changing-profiles"><a class="anchor" href="#creating-and-changing-profiles">Creating and changing profiles</a></h3>
+<p>Profiles live in <code>rbt.yaml</code>, next to <code>config.yaml</code> in your config directory. You rarely edit it by hand. <code>review profile add NAME</code> with no options opens a form on a terminal, with one line per field, a checklist for the on/off options, a box for extra options and, when the repo add-on is on, a checklist of repos to link. With options it adds the profile straight away:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add work --server https://rb.example.com --repository core --target-groups core --publish
+<span class="e">added rbt profile work</span>
+<span class="p">$ </span>review profile add draft --server https://rb.example.com --extra --depends-on=12
+<span class="e">added rbt profile draft</span>
+<span class="p">$ </span>review profile ls
+work   https://rb.example.com
+draft  https://rb.example.com</code></pre>
+<figcaption>Two profiles. The list shows the server of each, in the order of the file.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>cat ~/.config/my-workspace/rbt.yaml
+schema: 1
+profiles:
+  - name: work
+    server: https://rb.example.com
+    repository: core
+    target_groups: core
+    publish: true
+  - name: draft
+    server: https://rb.example.com
+    extra:
+      - --depends-on=12</code></pre>
+<figcaption>What rbt.yaml holds now. An extra option is stored as you wrote it.</figcaption>
+</figure>
+<p>Names are lower-case letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, start with a letter or digit, and have at most 32 characters. <code>review profile edit NAME</code> reopens the form with the current values, or changes only the options you give. An empty value clears an option, <code>--extra</code> replaces all the extra options with the ones you give, and <code>--no-extra</code> removes them all. Esc or Ctrl-C closes a form with nothing written and exit 130.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
+<span class="e">review profile add: rbt profile draft already exists</span>
+<span class="p">$ </span>review profile add k --server https://rb.example.com --extra --bogus=1
+<span class="e">review profile add: extra option --bogus is not an rbt 0.6 option</span>
+<span class="p">$ </span>review profile add pw --server https://rb.example.com --extra --password=secret
+<span class="e">added rbt profile pw</span>
+<span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run</span></code></pre>
+<figcaption>A taken name and an option rbt 0.6 does not have are refused with exit 2. The password warning does not stop the add.</figcaption>
+</figure>
+<p><code>review profile rm NAME</code> removes a profile. It refuses while a repo is linked to it and lists the links. With <code>--force</code> it backs up <code>rbt.yaml</code> first and removes the profile, its links and its place as the default in one step, see <a href="#linking-repos">Linking repos</a>.</p>
+<h3 id="rbt-0-6-and-your-own-options"><a class="anchor" href="#rbt-0-6-and-your-own-options">RBTools 0.6 and your own options</a></h3>
+<p>The add-on never overrides what you type. It adds a profile option only when you have not given that option yourself, in any spelling: the long form, <code>--option=value</code>, a short form, or an abbreviation that rbt would read as the same option. Your <code>--target-groups qa</code> wins over the profile's <code>target_groups</code>, and the rest of the profile still applies. The options are added right after the command name, as one <code>--option=value</code> word each.</p>
+<p>rbt has its own settings files, <code>.reviewboardrc</code> in your repo and in your home directory. The add-on never reads, writes or creates them, and it never sets rbt's environment to point at another file. A profile works only through options on the command line. This matters in RBTools 0.6, where the file in your home directory wins over the one in a repo, the opposite of newer versions. An option on the command line beats both files, so a profile with a <code>server</code> is the one reliable way to make a repo post to a given server. <code>--no-profile</code> leaves everything to rbt's own files.</p>
+<p>RBTools 0.6 also has no JSON output and no command for aliases. The add-on reads the review request number from the line <code>Review request #N posted.</code> that <code>rbt post</code> prints, see <a href="#saving-review-requests">Saving review requests</a>.</p>
+<h2 id="dry-run"><a class="anchor" href="#dry-run">Seeing what would run</a></h2>
+<p>Put <code>--dry-run</code> before the rbt command and nothing runs. The add-on prints the exact command line, ready to copy, on stdout, and says on stderr which profile it chose and which options it added and why. It exits with 0, and it works even when rbt is not installed.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run post
+<span class="e">→ rbt profile work (default)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>The default profile applies. Dimmed lines are on stderr, the command line is on stdout.</figcaption>
+</figure>
+<p>Your own options stay where you typed them, and a profile option you already gave is not added a second time:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run post --target-groups qa
+<span class="e">→ rbt profile work (default)</span>
+rbt post --server=https://rb.example.com --repository=core --publish --target-groups qa
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>--target-groups qa is yours, so the profile's target_groups is left out.</figcaption>
+</figure>
+<p>The same profile gives a shorter line for <code>diff</code>, because <code>diff</code> accepts fewer of its options:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (default)</span>
+rbt diff --server=https://rb.example.com --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+</figure>
+<p>Words with spaces or special characters are put in single quotes, so the line works in bash, zsh and fish. A profile that holds a password in an extra option is printed in full here, which is why adding one warns you.</p>
+<h2 id="choosing-a-profile"><a class="anchor" href="#choosing-a-profile">Choosing a profile</a></h2>
+<p>Several things can pick the profile for a call. The first one that applies wins:</p>
+<ol>
+<li>This call: <code>--profile NAME</code> (or <code>-P NAME</code>) before the rbt command, or the environment variable <code>MW_RBT_PROFILE</code>, which suits scripts.</li>
+<li>This terminal: the switch made by <code>review profile use NAME</code>, kept in <code>MW_RBT_PROFILE_TERMINAL</code>.</li>
+<li>The repo you are in: a link made by <code>review link</code>.</li>
+<li>The default: the profile made default with <code>review profile use NAME --global</code>.</li>
+<li>None. The call goes through like plain rbt, with a note on stderr.</li>
+</ol>
+<p><code>--no-profile</code> skips all of this for one call and adds nothing. <code>review profile</code> with no arguments tells you which profile is in use and why:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile use draft
+<span class="e">this terminal now uses rbt profile draft</span>
+<span class="p">$ </span>review profile
+draft (this terminal)
+<span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile draft (this terminal)</span>
+rbt diff --server=https://rb.example.com
+<span class="e">injected: --server=https://rb.example.com (profile draft)</span>
+<span class="p">$ </span>review profile use --auto
+<span class="e">this terminal follows links and the default again</span>
+<span class="p">$ </span>review profile
+work (default)</code></pre>
+<figcaption>Switching this terminal to draft, then back to automatic choice. Closing the terminal forgets the switch.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --profile draft --dry-run post
+<span class="e">→ rbt profile draft (--profile)</span>
+rbt post --server=https://rb.example.com --depends-on=12
+<span class="e">injected: --server=https://rb.example.com (profile draft)</span>
+<span class="e">injected: --depends-on=12 (profile draft)</span>
+<span class="p">$ </span>MW_RBT_PROFILE=draft rbt --dry-run post
+<span class="e">→ rbt profile draft (MW_RBT_PROFILE)</span>
+rbt post --server=https://rb.example.com --depends-on=12
+<span class="e">injected: --server=https://rb.example.com (profile draft)</span>
+<span class="e">injected: --depends-on=12 (profile draft)</span>
+<span class="p">$ </span>rbt --no-profile --dry-run post
+<span class="e">no rbt profile (--no-profile)</span>
+rbt post
+<span class="p">$ </span>rbt --profile nope --dry-run post
+<span class="e">rbt: rbt profile nope does not exist (from --profile); see review profile ls</span></code></pre>
+<figcaption>One call with another profile. A profile that does not exist is refused with exit 2 and nothing runs.</figcaption>
+</figure>
+<p><code>review profile use NAME --global</code> makes a profile the default for every terminal, and <code>review profile use --auto --global</code> removes the default. <code>review profile use --auto</code> on its own ends this terminal's switch. Only the shell function can change your terminal, so these commands are meant to be typed in an ordinary shell.</p>
+<p>Every call that applies a profile prints one line on stderr first, like <code>→ rbt profile work (linked to p72)</code>, so you always see which settings were used. Pipes still carry only rbt's own output. If this terminal's switch names a profile you have since removed, the call stops with exit 2 and the fix, and never quietly falls back to the default.</p>
+<h2 id="linking-repos"><a class="anchor" href="#linking-repos">Linking repos</a></h2>
+<p>A link ties a repo to an rbt profile, so every rbt command in that repo uses the profile without you saying so. Links are kept in <code>rbt.yaml</code>. The repo add-on's own list is never changed. To know which repo you are in, the add-on asks the repo add-on, which is why it has to be turned on, see <a href="addon-repo.html#used-by-other-add-ons">Used by other add-ons</a>.</p>
+<p><code>review link PROFILE</code> links the repo you are in. <code>review link REPO PROFILE</code> links a repo by its name, <code>review link</code> alone lists the links, and <code>review unlink</code> removes one.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review link
+no rbt profile links
+<span class="p">$ </span>review link work
+<span class="e">linked p72 -&gt; work</span>
+<span class="p">$ </span>review link
+p72 -&gt; work
+<span class="p">$ </span>review link p73 draft
+<span class="e">linked p73 -&gt; draft</span>
+<span class="p">$ </span>review link
+p72 -&gt; work
+p73 -&gt; draft
+<span class="p">$ </span>review profile
+work (linked to p72)
+<span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt diff --server=https://rb.example.com --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+<figcaption>Two links, and the wrapper picking the one for the repo you are in.</figcaption>
+</figure>
+<p>The name of a repo is its alias, or its folder name when it has none. Quote a pattern so your shell does not expand it: <code>review link 'p7*' work</code> links every repo whose name starts with <code>p7</code>. An exact link beats a pattern. When two patterns match the same repo and no exact link exists, the call is refused with exit 2 before rbt starts, the message names both links, and <code>review link</code> warned you when you made the second one.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review unlink
+<span class="e">unlinked p72</span>
+<span class="p">$ </span>review link 'p7*' work
+<span class="e">linked p7* -&gt; work</span>
+<span class="p">$ </span>review link 'p*' draft
+<span class="e">linked p* -&gt; draft</span>
+<span class="e">p72 now matches two links: p7* and p*; add an exact link (review link p72 &lt;profile&gt;)</span>
+<span class="p">$ </span>review link
+p73 -&gt; draft
+p7* -&gt; work  (glob)
+p*  -&gt; draft  (glob)
+<span class="p">$ </span>rbt --dry-run diff
+<span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span>
+<span class="p">$ </span>review link p72 work
+<span class="e">linked p72 -&gt; work</span>
+<span class="p">$ </span>review unlink 'p*'
+<span class="e">unlinked p*</span>
+<span class="p">$ </span>review link
+p73 -&gt; draft
+p7* -&gt; work  (glob)
+p72 -&gt; work
+<span class="p">$ </span>review profile
+work (linked to p72)</code></pre>
+<figcaption>Two patterns match p72. An exact link, or --profile, settles it.</figcaption>
+</figure>
+<p>A link keeps working when you rename the repo: after <code>repo edit p72 --alias p72b</code> or <code>repo mv</code>, the repo add-on tells the rbt add-on, which rewrites the exact link. Patterns stay as you wrote them, and you are warned if a rename changes which profile a pattern gives you. A link to a repo that no longer exists is kept, and <code>review link</code> and doctor list it as dangling.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review link p72 work
+<span class="e">linked p72 -&gt; work (already linked)</span>
+<span class="p">$ </span>repo edit p72 --alias p72b
+<span class="e">updated p72b</span>
+<span class="e">my-workspace: rbt: repo.renamed: renamed rbt profile link p72 -&gt; p72b</span>
+<span class="p">$ </span>review link
+p73     -&gt; draft
+p7*     -&gt; work  (glob)
+p72b    -&gt; work
+nothere -&gt; work  (dangling: no repo nothere)</code></pre>
+<figcaption>The rename moved the link p72 to p72b. The link to nothere waits for a repo of that name.</figcaption>
+</figure>
+<p>When the repo add-on is off, or does not answer in time, the call carries on as if the repo had no link, with one note saying why. rbt is not worth blocking over.</p>
+<p>If you choose a profile by hand (<code>--profile</code>, <code>MW_RBT_PROFILE</code> or this terminal's switch) in a repo with no link, and the rbt command succeeds, a terminal gets one question, once per repo:</p>
+<figure class="term" data-ui>
+<pre><code>link repo p72 to rbt profile work? [y/N]</code></pre>
+</figure>
+<p>Only <code>y</code> or <code>yes</code> links the repo, and the default is no. A no is remembered, so the question is not asked again for that repo. The add-on then says how to link it later:</p>
+<figure class="term" data-ui>
+<pre><code>not asking again for p72; review link p72 work links it later</code></pre>
+</figure>
+<p>The memory is kept in <code>state.json</code> in your state directory, see <a href="configuration.html#directories">Directories</a>. A call without a terminal never asks. Typed ahead keys cannot answer the question, because the add-on throws away input from before it appeared.</p>
+<h2 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">Saving review requests</a></h2>
+<p>A review request number is easy to lose. After a successful <code>rbt post</code> that gives a review request the add-on has not seen before, it offers to save it under a short name, an alias. That covers a new request and also <code>rbt post -r NUMBER</code> with a number you never saved. A number that is already saved is not offered again. The offer happens after rbt has finished, and rbt's own output and exit status are never changed.</p>
+<p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>:</p>
+<ul>
+<li>bugs: tick bugs you saved before, or type a new one. You can leave it empty.</li>
+<li>alias: filled in with a suggestion, the repo's name plus the current git branch, like <code>p72-fix-login</code>. A number such as <code>-2</code> is added to keep it unique. You can edit it.</li>
+<li>note: anything you want to remember. Optional.</li>
+</ul>
+<p>Enter saves and Esc skips. The server is saved with the request: the <code>--server</code> you gave, else your profile's server, else the address rbt printed, marked as worked out from the output.</p>
+<p>Without a terminal nothing is saved, and a line on stderr tells you the command that saves it. The same hint appears when the number cannot be read from rbt's output:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/
+<span class="e">review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</span></code></pre>
+<figcaption>The fake rbt used for these samples prints the line a real RBTools 0.6 prints after a post. The hint is the add-on's own.</figcaption>
+</figure>
+<p>An already saved number stays quiet, and a new one handed to <code>post -r</code> is offered like any other:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post -r 4567
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/
+<span class="p">$ </span>rbt post -r 9999
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #9999 posted.
+
+https://rb.example.com/r/9999/
+https://rb.example.com/r/9999/diff/
+<span class="e">review request 9999 created — save with: review alias add 9999 &lt;alias&gt; --bug …</span></code></pre>
+</figure>
+<h2 id="bugs-and-aliases"><a class="anchor" href="#bugs-and-aliases">Bugs and aliases</a></h2>
+<p>Two kinds of record help you find a review request again. An alias names one review request. A bug is a bug or ticket number, free text like <code>JIRA-1234</code>, with an optional title and note, that review requests are filed under. A review request can belong to several bugs, or to none, so the same fix can sit under two tickets. Aliases are unique across all servers, so <code>review update p72-fix</code> never needs a server name. The records are kept in <code>rbt.reviews.yaml</code>.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4567 p72-fix --bug JIRA-1234
+<span class="e">created bug JIRA-1234 (see review bug edit)</span>
+<span class="e">recorded review request 4567 on https://rb.example.com as p72-fix</span>
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234
+<span class="p">$ </span>review bug ls
+JIRA-1234  1 request
+<span class="p">$ </span>review bug show JIRA-1234
+p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
+<figcaption>A bug that does not exist yet is created when you file a request under it.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review bug add JIRA-9 --title 'login redirect'
+<span class="e">added bug JIRA-9</span>
+<span class="p">$ </span>review alias add 4570 hotfix --bug JIRA-9 --bug JIRA-1234
+<span class="e">recorded review request 4570 on https://rb.example.com as hotfix</span>
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234
+hotfix   #4570  https://rb.example.com  JIRA-9, JIRA-1234
+<span class="p">$ </span>review bug ls
+JIRA-1234  2 requests
+JIRA-9     1 request  login redirect
+<span class="p">$ </span>review alias edit hotfix --drop-bug JIRA-9
+<span class="e">updated review request alias hotfix</span>
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234
+hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
+<figcaption>One request under two bugs, then taken out of one. The last column is the bugs, or unfiled.</figcaption>
+</figure>
+<p><code>review alias add NUMBER NAME</code> saves a request by hand. Without <code>--server</code> it uses the server of the profile that applies. <code>review alias edit NAME</code> renames it, files it under more bugs with <code>--bug</code>, takes it out of a bug with <code>--drop-bug</code>, or out of all of them with <code>--no-bug</code>. <code>--note</code> sets or clears the note. <code>review bug edit</code> changes a bug's title and note.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4567 again
+<span class="e">review alias add: review request 4567 on https://rb.example.com is already recorded as alias p72-fix</span>
+<span class="p">$ </span>review alias add 4571 p72-fix
+<span class="e">review alias add: review request alias p72-fix is already used (review request 4567 on https://rb.example.com)</span></code></pre>
+<figcaption>A request is saved once, and a name is used once. Both are refused with exit 2.</figcaption>
+</figure>
+<p>Removing is always about the record. <code>review alias rm NAME</code> forgets the alias, and <code>review bug rm ID</code> forgets the bug and keeps its requests. Neither touches the review on the server.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias rm hotfix
+<span class="e">removed review request alias hotfix</span>
+<span class="p">$ </span>review bug rm JIRA-9
+<span class="e">removed bug JIRA-9</span></code></pre>
+</figure>
+<h2 id="updating-a-review"><a class="anchor" href="#updating-a-review">Updating a review</a></h2>
+<p><code>review update NAME</code> posts your new changes to the review request the alias names. It runs <code>rbt post -r NUMBER</code> with the profile that applies, and it never uses rbt's <code>-u</code>, which tries to work out the request for you. Everything you add goes to <code>rbt post</code>: other options, and the revisions to post.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix --dry-run --summary 'second round' HEAD~2..HEAD
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish -r 4567 --summary 'second round' 'HEAD~2..HEAD'
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>--dry-run works here too. The alias is turned into -r 4567 and your own words follow.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix
+<span class="e">→ rbt profile work (linked to p72)</span>
+<span class="e">→ updating review request 4567 on https://rb.example.com (p72-fix)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/</code></pre>
+<figcaption>A real update. The second line says which request it is.</figcaption>
+</figure>
+<p>A review request number means something only on its own server: number 4567 on one server is another review on another. So <code>update</code> checks the server first. The server is the one in your <code>--server</code> option, else the active profile's. When it differs from the server saved with the alias, the update is refused with exit 2 and rbt is not started. A difference in letter case, a default port or a trailing <code>/</code> does not count.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix --profile other --dry-run
+<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); the active rbt profile other posts to https://rb2.example.com</span>
+<span class="p">$ </span>review update p72-fix --server https://rb2.example.com --dry-run
+<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); --server on the line posts to https://rb2.example.com</span>
+<span class="p">$ </span>review update nope --dry-run
+<span class="e">review update: no review request alias nope; see review alias ls</span></code></pre>
+<figcaption>A profile for another server, a different --server and an unknown name are all refused.</figcaption>
+</figure>
+<p>When the add-on cannot tell the server at all, because the profile has no <code>server</code> and you gave no <code>--server</code>, it refuses too, and says what to do. <code>-r</code> and <code>-u</code> after the alias are refused, because <code>update</code> sets <code>-r</code> itself.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update p72-fix --dry-run
+<span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span></code></pre>
+</figure>
+<h2 id="searching"><a class="anchor" href="#searching">Searching</a></h2>
+<p><code>review search</code> opens the <a href="glossary.html#picker">picker</a> over your aliases and bugs, and what you type narrows the list by fuzzy matching. Words after the command pre-fill the search, so <code>review search login</code> opens it already filtered. Picking an alias prints one line on stdout: the alias, server, number and review address, separated by tabs, so the result can be used by another command. Picking a bug lists the requests under it. The picker only opens in a real terminal, see <a href="addon-repo.html#the-picker">The picker</a> for its keys.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review search fix
+p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
+<figcaption>The picker opened, Enter picked p72-fix, and the picker went away. The tabs between the four values are real tabs.</figcaption>
+</figure>
+<p>That line is made for <code>review update "$(review search fix)"</code>: <code>update</code> reads the alias from the start of the line. Without a terminal the command lists what it holds on stderr, prints nothing on stdout, and exits 75:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review search fix
+<span class="e">review search</span>
+<span class="e">   alias or bug  id     server          bugs</span>
+<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234</span></code></pre>
+</figure>
+<p>Add <code>--action</code> and a menu follows your pick: update it, print its address, edit its alias, bugs and note in a form, or remove the alias after a y/N confirmation. Editing and removing need a terminal and change nothing without one.</p>
+<h2 id="commands"><a class="anchor" href="#commands">Commands</a></h2>
+<p>These are all the add-on's commands. Each works under both names: <code>review VERB</code> or <code>rbt VERB</code>. Every one accepts <code>-h</code>, and <code>profile</code>, <code>alias</code> and <code>bug</code> show an overview of their sub-commands with it. Any other word after <code>rbt</code> goes to the real rbt.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>review profile</code></td>
+<td>Shows the profile in use and why.</td>
+</tr>
+<tr>
+<td><code>review profile add NAME [options]</code></td>
+<td>Creates a profile: a form on a terminal when you give no options, otherwise from the options.</td>
+</tr>
+<tr>
+<td><code>review profile ls</code></td>
+<td>Lists the profiles and their servers, and marks the default.</td>
+</tr>
+<tr>
+<td><code>review profile use NAME</code></td>
+<td>Switches this terminal to a profile. With <code>--global</code> it makes the profile the default.</td>
+</tr>
+<tr>
+<td><code>review profile use --auto</code></td>
+<td>Ends this terminal's switch. With <code>--global</code> it removes the default.</td>
+</tr>
+<tr>
+<td><code>review profile edit NAME [options]</code></td>
+<td>Changes the options you give, or reopens the form.</td>
+</tr>
+<tr>
+<td><code>review profile rm NAME</code></td>
+<td>Removes a profile. <code>--force</code> also removes its links.</td>
+</tr>
+<tr>
+<td><code>review link [REPO] PROFILE</code></td>
+<td>Links a repo or a pattern to a profile. Alone it lists the links.</td>
+</tr>
+<tr>
+<td><code>review unlink [REPO]</code></td>
+<td>Removes the link of this repo, or of the repo or pattern you name.</td>
+</tr>
+<tr>
+<td><code>review alias add NUMBER NAME</code></td>
+<td>Saves a review request under a name, optionally under bugs (<code>--bug</code>), with a note (<code>--note</code>) and a server (<code>--server</code>).</td>
+</tr>
+<tr>
+<td><code>review alias ls</code>, <code>edit</code>, <code>rm</code></td>
+<td>Lists, changes or forgets aliases.</td>
+</tr>
+<tr>
+<td><code>review bug add ID</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
+<td>Records a bug, lists bugs with the number of requests, lists the requests under one, changes or removes one.</td>
+</tr>
+<tr>
+<td><code>review update NAME</code></td>
+<td>Posts new changes to the review request an alias names.</td>
+</tr>
+<tr>
+<td><code>review search [WORDS]</code></td>
+<td>Picks an alias or bug by fuzzy search. <code>--action</code> adds a menu.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The wrapper flags are <code>--profile NAME</code> (<code>-P NAME</code>), <code>--no-profile</code> and <code>--dry-run</code>. They go before the rbt command and are taken out before rbt sees the line. <code>review update</code> accepts them after the alias. Tab completion knows the commands, profile names, aliases, bug numbers, repo names and rbt's own options.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review -h
+usage: review &lt;verb&gt; [args]
+
+verbs:
+  review alias    name review requests so `update` can post to them: add, ls, edit, rm
+  review bug      bugs that hold review requests: add, ls, show, edit, rm
+  review link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  review profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
+  review search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
+  review unlink   remove the link of this repo, or of the key given
+  review update   post new changes to the review request an alias names, refused on any other server
+
+these also work as rbt &lt;verb&gt;</code></pre>
+<figcaption>The overview. Exit 0.</figcaption>
+</figure>
+<h2 id="moving-to-another-machine"><a class="anchor" href="#moving-to-another-machine">Moving to another machine</a></h2>
+<p>Everything the add-on keeps travels in the same encrypted bundle as the rest of your workspace: your profiles, links, bugs, aliases and the memory of the link question. See <a href="install.html#move-to-a-new-machine">Move to a new machine</a> for the bundle itself, and <a href="configuration.html#cmd-export">export</a> and <a href="configuration.html#cmd-import">import</a> for every option.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work.mwbundle
+<span class="e">export: wrote /home/you/bundles/work.mwbundle (2 add-ons, 4 files)</span>
+<span class="e">export: bundle contains no secrets</span>
+/home/you/bundles/work.mwbundle
+<span class="p">$ </span>my-workspace inspect work.mwbundle | sed -n '1,8p'
+bundle:    work.mwbundle
+created:   2026-11-25T09:27:59Z by @workstation (home /home/you)
+tool:      my-workspace dev (protocol 1), format 1
+add-ons:   rbt dev (2 profiles, 1 links, 1 review requests, 1 bugs)
+           repo 0.1.0 (2 profiles)
+checksums: OK (4 files)
+secrets:   none
+shells:    none recorded</code></pre>
+<figcaption>The line for the rbt add-on shows what it packed.</figcaption>
+</figure>
+<p>Your rbt login is not packed by default. rbt keeps it in the cookie file <code>~/.rbtools-cookies</code>, and a login is a secret. With <code>--with-rbt-cookies</code> the file goes into the bundle, which is encrypted, and export lists it among the secrets:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work-login.mwbundle --with-rbt-cookies
+<span class="e">export: wrote /home/you/bundles/work-login.mwbundle (2 add-ons, 5 files)</span>
+<span class="e">export: bundle contains 1 secrets (rbt: rbt cookies)</span>
+<span class="e">export:   cookie in rbt/cookies/rbtools-cookies file (rbt cookies)</span>
+/home/you/bundles/work-login.mwbundle
+<span class="p">$ </span>my-workspace inspect work-login.mwbundle | sed -n '1,8p'
+bundle:    work-login.mwbundle
+created:   2026-11-25T09:28:00Z by @workstation (home /home/you)
+tool:      my-workspace dev (protocol 1), format 1
+add-ons:   rbt dev (2 profiles, 1 links, 1 review requests, 1 bugs, rbt cookies)
+           repo 0.1.0 (2 profiles)
+checksums: OK (5 files)
+secrets:   1 cookie (rbt: rbt cookies)
+shells:    none recorded</code></pre>
+</figure>
+<p>On the new machine, the import merges as everywhere else: what you already have there wins, and the import says what it kept. The cookie file is written only when the new machine has none, with mode 600, and never replaces a login you already have.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import work.mwbundle --yes --no-clone
+<span class="e">import: config.yaml: 0 added, 23 unchanged, 0 kept</span>
+<span class="e">import: rbt: 5 added, 0 unchanged, 0 kept</span>
+<span class="e">import: rbt: links waiting for their repo: p72</span>
+<span class="e">import: repo: 2 added, 0 unchanged, 0 kept, 2 skipped</span>
+<span class="e">import: repo: p72: skipped: not cloned (--no-clone)</span>
+<span class="e">import: repo: p73: skipped: not cloned (--no-clone)</span>
+<span class="e">import: repo: profiles from the bundle's work root were placed under ~/work</span>
+<span class="e">import: no shell hook recorded in the bundle; add one with: my-workspace hook install &lt;shell&gt;</span>
+<span class="p">$ </span>review profile ls
+work   https://rb.example.com
+draft  https://rb.example.com
+<span class="p">$ </span>review alias ls
+p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
+<figcaption>The new machine already had the rbt add-on turned on, so everything was added. A link waits for its repo.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import work-login.mwbundle --yes --no-clone 2&gt;&amp;1 | sed -n 1,4p
+import: config.yaml: 0 added, 23 unchanged, 0 kept
+import: rbt: 6 added, 0 unchanged, 0 kept
+import: rbt: rbt cookies: added: wrote ~/.rbtools-cookies
+import: rbt: links waiting for their repo: p72
+<span class="p">$ </span>stat -c '%a' ~/.rbtools-cookies
+600
+<span class="p">$ </span>my-workspace import work-login.mwbundle --yes --no-clone 2&gt;&amp;1 | sed -n 1,4p
+import: config.yaml: 0 added, 23 unchanged, 0 kept
+import: rbt: 0 added, 5 unchanged, 1 kept
+import: rbt: rbt cookies: kept: kept your ~/.rbtools-cookies
+import: repo: 0 added, 2 unchanged, 0 kept, 2 skipped</code></pre>
+<figcaption>The first import wrote the cookie file, and the second kept it. The lines shown are the first four of each import.</figcaption>
+</figure>
+<p>Because the wrapper needs rbt, an import never switches it on where rbt is missing. The add-on's data is imported and the add-on is left turned off, with the way to finish:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace import work.mwbundle --yes --no-clone 2&gt;&amp;1 | sed -n 1,5p
+import: config.yaml written from the bundle
+import: rbt: 5 added, 0 unchanged, 0 kept
+import: rbt: links waiting for their repo: p72
+import: rbt: left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt
+import: repo: 2 added, 0 unchanged, 0 kept, 2 skipped
+<span class="p">$ </span>my-workspace addons | sed -n 1,2p
+NAME  STATE     FUNCTIONS  PATH                                  STATUS
+rbt   disabled  -          /home/you/.local/bin/my-workspace-rbt   -
+<span class="p">$ </span>my-workspace addons enable rbt --yes &lt;/dev/null
+<span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span></code></pre>
+<figcaption>Install RBTools on the new machine, then enable the add-on.</figcaption>
+</figure>
+<h2 id="checking-with-doctor"><a class="anchor" href="#checking-with-doctor">Checking with doctor</a></h2>
+<p><code>my-workspace doctor</code> asks the rbt add-on for its own checks and shows them under the heading <code>rbt</code>. It only looks. Each problem comes with a <code>fix:</code> line. The report is explained in <a href="troubleshooting.html#check-your-setup">Check your setup</a>.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor | sed -n '/^Names/,/^repo/p' | sed '$d'
+Names
+  ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
+  ✓ rbt wraps rbt (/usr/local/bin/rbt) on purpose; the original stays reachable as rbt-ordinary
+
+rbt
+  ✓ rbt /usr/local/bin/rbt (RBTools 0.6.3)
+  ✓ no rbt command is shadowed
+  ✓ rbt.yaml: 2 profiles, 2 links
+  ✓ rbt.reviews.yaml: 1 alias, 1 bug
+  ✓ repo.resolve is available; rbt profile links can apply
+  ! rbt profile link nothere -&gt; work is dangling: no repo nothere is registered
+    fix: if the repo was renamed: review link &lt;new-name&gt; work, then review unlink nothere; or just: review unlink nothere</code></pre>
+<figcaption>Only the part of the report about names and the rbt add-on is shown. The warning is a link to a repo that is not registered.</figcaption>
+</figure>
+<ul>
+<li>rbt is on <code>PATH</code>, and which version it reports, and whether any rbt command is hidden by one of the add-on's commands. Without rbt on <code>PATH</code> this is an error, with the fix <code>install RBTools, or run: my-workspace addons disable rbt</code>.</li>
+<li><code>rbt.yaml</code> and <code>rbt.reviews.yaml</code>: how many profiles, links, aliases and bugs they hold, and a file that cannot be read.</li>
+<li>Whether the repo add-on can say which repo you are in. It warns about a missing repo add-on only when you have links.</li>
+<li>Links to repos that no longer exist, with the commands that fix them. A rename that was missed shows up here too, because the saved data and the repo list are what count.</li>
+<li>A switch of this terminal that names a profile that is gone, when the add-on is run by hand.</li>
+</ul>
+<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
+<h2 id="safety-notes"><a class="anchor" href="#safety-notes">Safety notes</a></h2>
+<ul>
+<li><strong>rbt stays reachable.</strong> <code>rbt-ordinary</code> never goes through the add-on, and a broken or missing add-on or core makes the wrapper run the real rbt with your arguments unchanged.</li>
+<li><strong>Your own options win.</strong> A profile never overrides an option you typed, and the add-on never reads or writes <code>.reviewboardrc</code> or any rbt settings file.</li>
+<li><strong>No logins on the command line.</strong> Profiles have no user name or password field. An extra option that looks like a secret warns, and is printed by <code>--dry-run</code> and kept in plain text in <code>rbt.yaml</code>.</li>
+<li><strong>Your login on export.</strong> The cookie file is left out unless you pass <code>--with-rbt-cookies</code>. It stays inside the encrypted bundle, and import never replaces or follows an existing <code>~/.rbtools-cookies</code>.</li>
+<li><strong>Updates go to the right server.</strong> <code>review update</code> refuses an alias on another server, and when it cannot tell the server.</li>
+<li><strong>Questions need a person.</strong> The save form and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal, nothing is saved or linked.</li>
+<li><strong>Several terminals.</strong> Every write to <code>rbt.yaml</code> and <code>rbt.reviews.yaml</code> happens under a file lock, like <code>repo.yaml</code>. <code>review profile rm --force</code> backs up <code>rbt.yaml</code> into the state directory first.</li>
+<li><strong>Terminal output.</strong> Control characters in saved names and notes are removed before anything is printed.</li>
+</ul>
+</main>
+<footer class="site-footer">
+<p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
+<p><a href="status.html">What is shipped and what is not yet</a></p>
+</footer>
+</div>
+</div>
+</body>
+</html>
