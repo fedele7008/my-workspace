@@ -1,0 +1,149 @@
+package rbtaddon
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The fixtures under test/fixtures/rbt06-real are what real RBTools 0.6.3 printed
+// against the real local Review Board of the manual sandbox (Phase 4.1, plan 05),
+// copied byte for byte. These are characterization tests (D-24, fake vs real
+// honesty): the wrapper's parser must read the real successful post and refuse the
+// real failures, and the fake rbt the automated lanes use must print exactly what
+// the real rbt prints.
+
+const real06Dir = "../../test/fixtures/rbt06-real"
+
+// real06Files returns the file names in the fixture directory that match re, and
+// fails the test when there is none, so a renamed or missing fixture is loud.
+func real06Files(t *testing.T, re *regexp.Regexp) []string {
+	t.Helper()
+	entries, err := os.ReadDir(real06Dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", real06Dir, err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && re.MatchString(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) == 0 {
+		t.Fatalf("no fixture in %s matches %s", real06Dir, re)
+	}
+	return names
+}
+
+func readReal06(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(real06Dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// postedLineRE finds the number a real success transcript announces.
+var postedLineRE = regexp.MustCompile(`(?m)^Review request #([0-9]+) posted\.$`)
+
+// TestRealRbt06Posted: parsePosted reads real rbt 0.6's successful post. The
+// selector takes a release number right after `post-`, so the denied and the
+// duplicate transcripts never match.
+func TestRealRbt06Posted(t *testing.T) {
+	for _, name := range real06Files(t, regexp.MustCompile(`^post-(0\.6(\.[0-9]+)?)\.txt$`)) {
+		t.Run(name, func(t *testing.T) {
+			out := readReal06(t, name)
+			m := postedLineRE.FindSubmatch(out)
+			if m == nil {
+				t.Fatalf("%s has no `Review request #N posted.` line:\n%s", name, out)
+			}
+			want, _ := strconv.Atoi(string(m[1]))
+			id, url, server, ok := parsePosted(out)
+			if !ok {
+				t.Fatalf("parsePosted refused the real transcript:\n%s", out)
+			}
+			if id != want {
+				t.Errorf("id = %d, want %d", id, want)
+			}
+			if wantURL := "http://reviewboard.test/r/" + string(m[1]) + "/"; url != wantURL {
+				t.Errorf("reviewURL = %q, want %q", url, wantURL)
+			}
+			if server != "http://reviewboard.test" {
+				t.Errorf("server = %q, want http://reviewboard.test", server)
+			}
+		})
+	}
+}
+
+// TestRealRbt06NotPosted: the real refused `post -r` and the real repeated commit
+// (HTTP 409) print no posted line, and parsePosted must not invent one. stdout and
+// stderr are together in these files, which is the worst case for the parser.
+func TestRealRbt06NotPosted(t *testing.T) {
+	for _, pattern := range []string{
+		`^post-r-denied-(0\.6(\.[0-9]+)?)\.txt$`,
+		`^post-dup-(0\.6(\.[0-9]+)?)\.txt$`,
+	} {
+		for _, name := range real06Files(t, regexp.MustCompile(pattern)) {
+			t.Run(name, func(t *testing.T) {
+				out := readReal06(t, name)
+				if id, url, server, ok := parsePosted(out); ok {
+					t.Fatalf("parsePosted = (%d, %q, %q, true) on a transcript that posted nothing:\n%s", id, url, server, out)
+				}
+			})
+		}
+	}
+}
+
+// TestFakeMatchesRealRbt06: the fake rbt of the automated lanes (mw-fake-argv, run
+// under the name rbt) prints, byte for byte, what the real rbt printed: the post
+// output on stdout and `--version` on stderr.
+func TestFakeMatchesRealRbt06(t *testing.T) {
+	realPost := readReal06(t, "post-0.6.3.txt")
+	realVersion := readReal06(t, "version-0.6.3.txt")
+	m := postedLineRE.FindSubmatch(realPost)
+	if m == nil {
+		t.Fatalf("post-0.6.3.txt has no posted line:\n%s", realPost)
+	}
+
+	fake, err := filepath.Abs("../../test/fixtures/bin/mw-fake-argv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	rbt := filepath.Join(dir, "rbt")
+	if err := os.Symlink(fake, rbt); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"MW_FAKE_LOG=" + filepath.Join(dir, "fake.log"),
+		"MW_FAKE_RBT_RR=" + string(m[1]),
+		"MW_FAKE_RBT_URL=http://reviewboard.test",
+		"PATH=/usr/bin:/bin",
+	}
+	run := func(args ...string) (stdout, stderr []byte) {
+		t.Helper()
+		var so, se bytes.Buffer
+		cmd := exec.Command(rbt, args...)
+		cmd.Env = env
+		cmd.Stdout, cmd.Stderr = &so, &se
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("fake rbt %s: %v (stderr %q)", strings.Join(args, " "), err, se.String())
+		}
+		return so.Bytes(), se.Bytes()
+	}
+
+	stdout, _ := run("post")
+	if !bytes.Equal(stdout, realPost) {
+		t.Errorf("fake `rbt post` stdout differs from real 0.6.3:\n fake: %q\n real: %q", stdout, realPost)
+	}
+	_, stderr := run("--version")
+	if !bytes.Equal(stderr, realVersion) {
+		t.Errorf("fake `rbt --version` stderr differs from real 0.6.3:\n fake: %q\n real: %q", stderr, realVersion)
+	}
+}
