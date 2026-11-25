@@ -8,6 +8,7 @@
 #
 # Prohibition covered here (D-31): no ~/.rbtools-cookies travels by default, and an
 # import never touches a login the new machine already has.
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin
 env MW_ADDON_DIR=/opt/mw/addons
 env MW_BUNDLE_PASSWORD=correct-horse-battery
 

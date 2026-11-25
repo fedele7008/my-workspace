@@ -212,6 +212,10 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	// writes nothing, so it plans against these bytes instead of the disk.
 	var effective []byte
 	wouldBackup := false
+	// What the config merge added, for the wrap guard: only an enabled key this
+	// import put there is its to turn off.
+	var cfgOut configOutcome
+	cfgMerged := false
 	if bundled, ok := c.Files["core/config.yaml"]; ok {
 		// A path of the old home in the bundle's config is re-rooted under this
 		// home before anything is merged, so an existing value still wins (W-3).
@@ -227,6 +231,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			return Summary{}, err
 		}
 		changed = out.Changed
+		cfgOut, cfgMerged = out, true
 		effective = out.Effective
 		wouldBackup = out.WouldBackup
 		reportConfigPaths(say, notes, out)
@@ -268,6 +273,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	step := &addonStep{
 		o: o, say: say, dirs: dirs, manifestDirs: manifestDirs, cfg: cfg,
 		getenv: getenv, home: home, host: host, pathEnv: getenv("PATH"), session: session,
+		freshConfig: cfgMerged && cfgOut.Fresh,
 	}
 
 	// Programs the bundle carries are installed before the add-on step, so an
@@ -296,8 +302,22 @@ func Import(o ImportOptions) (sum Summary, err error) {
 
 	var counts reportCounts
 	kept := 0 // add-ons whose data was set aside for `import --resume`
+	wrapNotes := 0
 	took := map[string]bool{}
 	targets := map[string]protocol.TreeTarget{}
+	// guard runs after an add-on's own step, whether or not it took any data: an
+	// add-on this import switched on for a command that is missing here is left off.
+	guard := func(name string) {
+		disabled, missing, gerr := step.wrapGuard(name, cfgMerged && addedByImport(cfgOut, name))
+		switch {
+		case gerr != nil:
+			say("%s: could not leave it disabled, and it wraps %s, which is not on PATH here: %s; set addons.%s.enabled to false in config.yaml yourself", clean(name), clean(strings.Join(missing, ", ")), clean(gerr.Error()), clean(name))
+			sum.Failures++
+		case disabled:
+			say("%s", wrapGuardLine(name, missing, o.DryRun))
+			wrapNotes++
+		}
+	}
 	addons := append([]bundle.Addon(nil), c.Manifest.Addons...)
 	sort.Slice(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
 	for _, ba := range addons {
@@ -309,10 +329,12 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			switch {
 			case o.DryRun && prog.consent == consentYes:
 				say("add-on %s: would take its data once its program is installed from the bundle", clean(name))
+				guard(name)
 				continue
 			case prog.consent == consentDryRun:
 				say("add-on %s: a real import asks before it installs and runs its program; on yes the add-on takes its data, otherwise its data is kept for later", clean(name))
 				kept++
+				guard(name)
 				continue
 			}
 		}
@@ -324,6 +346,7 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			if !step.keep(raw, c, name, why, now()) {
 				sum.Failures++
 			}
+			guard(name)
 			continue
 		}
 		r := step.run(name, ba, c, exe, env)
@@ -334,8 +357,10 @@ func Import(o ImportOptions) (sum Summary, err error) {
 			return sum, fail(r.interrupted, "import interrupted during add-on %s", matcher.Sanitize(name))
 		case r.failed:
 			sum.Failed++
+			guard(name)
 			continue
 		}
+		guard(name)
 		took[name] = true
 		for _, t := range r.trees {
 			targets[t.ID] = t
@@ -378,11 +403,26 @@ func Import(o ImportOptions) (sum Summary, err error) {
 	if len(counts.failedNames) > 0 {
 		say("failed: %s", strings.Join(counts.failedNames, ", "))
 	}
-	if !changed && prog.installed == 0 && len(prog.held) == 0 && len(prog.disabled) == 0 && kept == 0 && treeChanges == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
+	if !changed && prog.installed == 0 && len(prog.held) == 0 && len(prog.disabled) == 0 && kept == 0 && wrapNotes == 0 && treeChanges == 0 && counts.added == 0 && counts.cloned == 0 && counts.undone == 0 && counts.failures == 0 &&
 		sum.Failed == 0 && !session.Used() && !hook.pending && hook.failed == 0 {
 		say("nothing to change")
 	}
 	return sum, nil
+}
+
+// addedByImport reports whether the config merge is what put the add-on's enabled
+// key into config.yaml: the file was new, or the merge added the addons section,
+// the add-on's section or its enabled key. A value the target already had is not.
+func addedByImport(out configOutcome, name string) bool {
+	if out.Fresh {
+		return true
+	}
+	for _, p := range out.Added {
+		if p == "addons" || p == "addons."+name || p == "addons."+name+".enabled" {
+			return true
+		}
+	}
+	return false
 }
 
 // importTrees restores the bundle's working trees where the add-ons that took

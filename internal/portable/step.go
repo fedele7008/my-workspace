@@ -10,8 +10,11 @@ import (
 	"my-workspace/internal/backup"
 	"my-workspace/internal/bundle"
 	"my-workspace/internal/config"
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/namecheck"
 	"my-workspace/internal/paths"
+	"my-workspace/internal/yamlio"
 	"my-workspace/pkg/protocol"
 )
 
@@ -69,6 +72,95 @@ type addonStep struct {
 	home, host         string
 	pathEnv            string
 	session            *backup.Session
+	// freshConfig is true when this import created config.yaml: there is nothing
+	// of the user's in it to back up before it is edited again.
+	freshConfig bool
+}
+
+// wrapCheckTimeout bounds the PATH lookup of one wrapped command (a dead network
+// mount in PATH costs at most this long).
+const wrapCheckTimeout = 500 * time.Millisecond
+
+// wrapGuard keeps an import from switching on a wrapper for a command this machine
+// does not have (D-30). When addedByImport is true (the import itself put the
+// add-on's enabled key into config.yaml; a value the target already had wins and is
+// never touched) and the add-on is enabled, every command its manifest wraps is
+// looked up on this machine's PATH. If one is missing, addons.<name>.enabled is set
+// to false in config.yaml, through the import's backup session and keeping the
+// file's comments, and s.cfg follows. The add-on's data is not affected: the caller
+// runs this after the add-on's own import step.
+//
+// disabled is true when the add-on was left (on a dry run: would be left) disabled;
+// missing lists the commands that are not on PATH. An add-on that cannot be
+// resolved or whose manifest does not load is not this guard's business (ready
+// reports it) and gives false, nil, nil. A dry run writes nothing.
+func (s *addonStep) wrapGuard(name string, addedByImport bool) (disabled bool, missing []string, err error) {
+	a, ok := s.cfg.Addons[name]
+	if !ok || !a.Enabled || !addedByImport {
+		return false, nil, nil
+	}
+	exe, rerr := addon.Resolve(name, s.dirs, s.pathEnv)
+	if rerr != nil {
+		return false, nil, nil
+	}
+	env := addon.LifecycleEnv(name, s.dirs, s.o.CorePath, s.o.CoreVersion, a.Settings, s.getenv)
+	m, lerr := addon.LoadManifest(name, exe, s.manifestDirs, env, s.cfg.Core.Timeout())
+	if lerr != nil {
+		return false, nil, nil
+	}
+	seen := map[string]bool{}
+	for _, w := range m.Wraps {
+		if seen[w.Command] {
+			continue
+		}
+		seen[w.Command] = true
+		if _, found := namecheck.PathCommand(s.pathEnv, w.Command, wrapCheckTimeout); !found {
+			missing = append(missing, w.Command)
+		}
+	}
+	if len(missing) == 0 {
+		return false, nil, nil
+	}
+	if s.o.DryRun {
+		return true, missing, nil
+	}
+	cfgPath := filepath.Join(s.dirs.Config, config.FileName)
+	err = fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
+		if old == nil {
+			return nil, fmt.Errorf("%s is gone", config.FileName)
+		}
+		if !s.freshConfig {
+			if _, err := s.session.Save(cfgPath, "core/config.yaml"); err != nil {
+				return nil, err
+			}
+		}
+		return yamlio.SetScalar(old, []string{"addons", name, "enabled"}, "false")
+	})
+	if err != nil {
+		return false, missing, err
+	}
+	a.Enabled = false
+	s.cfg.Addons[name] = a
+	return true, missing, nil
+}
+
+// wrapGuardLine is what the import says about an add-on wrapGuard left disabled.
+func wrapGuardLine(name string, missing []string, dryRun bool) string {
+	cmds := make([]string, len(missing))
+	for i, c := range missing {
+		cmds[i] = matcher.Sanitize(c)
+	}
+	list := strings.Join(cmds, ", ")
+	are := "which is"
+	if len(cmds) > 1 {
+		are = "which are"
+	}
+	name = matcher.Sanitize(name)
+	lead := name + ": left disabled"
+	if dryRun {
+		lead = "would leave " + name + " disabled"
+	}
+	return fmt.Sprintf("%s — it wraps %s, %s not on PATH here; install %s, then run: my-workspace addons enable %s", lead, list, are, list, name)
 }
 
 // ready finds out whether name can take its data: it is enabled in the config,

@@ -1,0 +1,97 @@
+# D-30, T-04-44 through the shipped binaries: importing a bundle in which the rbt
+# add-on was enabled, on a machine where rbt is not on PATH, imports the rbt data
+# but leaves the add-on disabled in config.yaml and says how to switch it on later.
+# --dry-run says it would and writes nothing; an add-on the target had already
+# enabled is left as it is (existing wins); with rbt on PATH nothing is flipped.
+#
+# Prohibition covered here (D-30): an import never switches on a wrapper for a
+# command the new machine does not have, so the shell stays as usable as before.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: rbt on PATH, the add-on enabled, one profile.
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/bin:/bin
+mkdir home
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-rbt.yaml xdg/config/my-workspace/rbt.yaml
+exec my-workspace export $WORK/a.mwbundle
+
+# From here on the machine has no rbt.
+env PATH=/opt/mw/bin:/usr/bin:/bin
+
+# Home C (first, so nothing of it exists yet): a dry run says what it would do and
+# writes nothing.
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+mkdir c/.config/my-workspace
+exec my-workspace import --dry-run $WORK/a.mwbundle --yes
+stderr 'import \(dry run\): would leave rbt disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt'
+! exists c/.config/my-workspace/config.yaml
+! exists c/.config/my-workspace/rbt.yaml
+! exists c/.local/state/my-workspace/backups
+
+# Home B: no rbt on PATH. The data is imported, the add-on stays off, exit 0.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'import: rbt: left disabled — it wraps rbt, which is not on PATH here; install rbt, then run: my-workspace addons enable rbt'
+stderr 'import: rbt: 2 added, 0 unchanged, 0 kept'
+grep '^  rbt:$' b/.config/my-workspace/config.yaml
+grep '^    enabled: false$' b/.config/my-workspace/config.yaml
+! grep 'enabled: true' b/.config/my-workspace/config.yaml
+grep 'name: work' b/.config/my-workspace/rbt.yaml
+grep 'server: https://rb.example.com' b/.config/my-workspace/rbt.yaml
+
+# The shell stays as usable as before: no rbt wrapper in a new shell's init.
+env MW_SHELL=bash
+exec my-workspace init bash
+! stdout 'function rbt '
+
+# The hint works: with rbt installed, the add-on switches on as the line said.
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/bin:/bin
+exec my-workspace addons enable rbt --yes --allow-shadow rbt
+grep '^    enabled: true$' b/.config/my-workspace/config.yaml
+exec my-workspace run rbt review -- profile ls
+stdout 'work'
+env PATH=/opt/mw/bin:/usr/bin:/bin
+
+# Home D already enabled rbt in its own config.yaml: existing wins, nothing flipped.
+env HOME=$WORK/d
+env XDG_CONFIG_HOME=$WORK/d/.config
+env XDG_STATE_HOME=$WORK/d/.local/state
+env XDG_CACHE_HOME=$WORK/d/.cache
+mkdir d/.config/my-workspace
+cp cfg/config.yaml d/.config/my-workspace/config.yaml
+exec my-workspace import $WORK/a.mwbundle --yes
+! stderr 'left disabled'
+grep '^    enabled: true$' d/.config/my-workspace/config.yaml
+cmp d/.config/my-workspace/config.yaml cfg/config.yaml
+
+# Home E has rbt on PATH: nothing flipped.
+env HOME=$WORK/e
+env XDG_CONFIG_HOME=$WORK/e/.config
+env XDG_STATE_HOME=$WORK/e/.local/state
+env XDG_CACHE_HOME=$WORK/e/.cache
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/bin:/bin
+mkdir e/.config/my-workspace
+exec my-workspace import $WORK/a.mwbundle --yes
+! stderr 'left disabled'
+grep '^    enabled: true$' e/.config/my-workspace/config.yaml
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+-- cfg/a-rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.example.com
