@@ -738,3 +738,33 @@ func (s *RecordStore) FindByID(server string, id int) (Request, bool) {
 	}
 	return recs.byID(server, id)
 }
+
+// errTodo marks an operation the next commit implements.
+var errTodo = errors.New("not implemented")
+
+// UpdateRequest applies mutate to the request with this alias.
+func (s *RecordStore) UpdateRequest(alias string, mutate func(*Request) error) (Request, error) {
+	q, _, err := s.updateRequest(alias, mutate)
+	return q, err
+}
+
+func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (Request, []string, error) {
+	return Request{}, nil, errTodo
+}
+
+// RemoveRequest removes the request with this alias.
+func (s *RecordStore) RemoveRequest(alias string) error { return errTodo }
+
+// AddBug records a new bug.
+func (s *RecordStore) AddBug(b Bug) error { return errTodo }
+
+// UpdateBug applies mutate to the bug with this id.
+func (s *RecordStore) UpdateBug(id string, mutate func(*Bug) error) error { return errTodo }
+
+// RemoveBug removes the bug with this id from the file and from every request.
+func (s *RecordStore) RemoveBug(id string) error {
+	_, err := s.removeBug(id)
+	return err
+}
+
+func (s *RecordStore) removeBug(id string) (unfiled int, err error) { return 0, errTodo }

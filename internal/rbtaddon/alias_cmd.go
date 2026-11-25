@@ -113,6 +113,10 @@ func runAlias(a *App, args []string) int {
 		return runAliasAdd(a, args[1:])
 	case "ls":
 		return runAliasLs(a, args[1:])
+	case "edit":
+		return runAliasEdit(a, args[1:])
+	case "rm":
+		return runAliasRm(a, args[1:])
 	}
 	fmt.Fprintf(a.Stderr, "%s alias %s: unknown sub-verb; run '%s alias -h' for the list\n", name, matcher.Sanitize(args[0]), name)
 	return 2
@@ -221,3 +225,7 @@ func runAliasLs(a *App, args []string) int {
 	writeRequests(a.Stdout, recs.Requests)
 	return 0
 }
+
+func runAliasEdit(a *App, args []string) int { return a.recFailure("alias edit", errTodo) }
+
+func runAliasRm(a *App, args []string) int { return a.recFailure("alias rm", errTodo) }
