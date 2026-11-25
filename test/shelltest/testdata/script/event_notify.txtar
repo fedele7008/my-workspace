@@ -6,22 +6,34 @@
 # listener's warning or failure is one sanitised stderr line naming it, and an
 # add-on that is not enabled is never called.
 #
-# Prohibition covered here: a listener that answers badly MUST NOT change the
-# exit status of `repo edit`. The slow-listener case (core.addon_timeout) and the
-# `repo mv` side are Plan 04-25.
+# Prohibition covered here: a listener that answers badly or slowly MUST NOT
+# change the exit status or the stored change of `repo edit` or `repo mv`.
+# `slowpoke` sleeps far past core.addon_timeout (500ms): the edit still exits 0,
+# in a few seconds, with one line naming it. `repo mv` of a profile without an
+# alias changes the name other add-ons link by, so it tells them too (Plan 04-25).
 env PATH=$WORK/lbin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
 env MW_ADDON_DIR=/opt/mw/addons
 mkdir home
 chmod 755 lbin/my-workspace-listener
 chmod 755 lbin/my-workspace-broken
 chmod 755 lbin/my-workspace-off
+chmod 755 lbin/my-workspace-slowpoke
 
 # (a) The rename reaches the listener with the exact event envelope, and its
-# warning is shown; the broken listener costs one line and nothing else.
-exec my-workspace run repo repo -- edit p72 --alias p72b
+# warning is shown; the broken listener costs one line and nothing else. The slow
+# listener is killed at core.addon_timeout (500ms, its sleeping child with it, or
+# the pipe would stay open): the edit exits 0 within a few seconds, says so in
+# one line naming the listener, and the new alias is stored and listed.
+exec sh -c 'start=$(date +%s); my-workspace run repo repo -- edit p72 --alias p72b; rc=$?; end=$(date +%s); echo "elapsed=$((end-start))"; exit $rc'
+stdout '^elapsed=[0-4]$'
 stderr 'updated p72b'
 stderr 'listener: repo\.renamed: heard it'
 stderr 'broken: repo\.renamed handler failed: answer is not JSON'
+stderr 'slowpoke: repo\.renamed handler failed'
+! stderr 'other add-ons were not told'
+exists home/slow-heard
+exec my-workspace run repo repo -- ls
+stdout 'p72b'
 grep '"schema":1' home/heard
 grep '"event":"repo.renamed"' home/heard
 grep '"old":"p72"' home/heard
@@ -35,24 +47,53 @@ rm home/heard
 exec my-workspace run repo repo -- edit p72b --ref main
 ! exists home/heard
 
-# (c) A notify issued from inside a handler is refused and calls nobody.
+# (c) A notify issued from inside a handler is refused (exit 2) and calls
+# nobody: no listener log grows, the slow one included.
+rm home/slow-heard
 env MW_EVENT_DEPTH=1
 stdin $WORK/data.json
 ! exec my-workspace notify repo.renamed
 stderr 'nested event notifications are not allowed'
 ! exists home/heard
+! exists home/slow-heard
 env MW_EVENT_DEPTH=
+
+# (d) `repo mv` of a profile without an alias changes its effective name (the
+# folder name), so listeners hear old and new directory names; the move itself
+# stands whatever the slow and broken listeners do. A move of an aliased profile
+# keeps its name and tells nobody.
+exec my-workspace run repo repo -- mv plain fancy
+stderr 'moved plain: ~/work/plain .* ~/work/fancy; it is now called fancy'
+stderr 'listener: repo\.renamed: heard it'
+stderr 'slowpoke: repo\.renamed handler failed'
+! stderr 'other add-ons were not told'
+grep '"old":"plain"' home/heard
+grep '"new":"fancy"' home/heard
+! exists home/work/plain
+exists home/work/fancy/.git/HEAD
+grep 'dir: fancy' xdg/config/my-workspace/repo.yaml
+rm home/heard
+exec my-workspace run repo repo -- mv p72b p72-old
+stderr 'moved p72b:'
+! exists home/heard
+
+# (e) The disabled listener was never executed, by any of the events above.
+! exists off-ran
 
 -- data.json --
 {"old":"a","new":"b"}
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
+core:
+  addon_timeout: 500ms
 addons:
   repo:
     enabled: true
   listener:
     enabled: true
   broken:
+    enabled: true
+  slowpoke:
     enabled: true
   off:
     enabled: false
@@ -66,6 +107,15 @@ profiles:
     version: "7.2"
     remote: git@example.com:team/prod.git
     ref: release/7.2
+  - parent: ~/work
+    dir: plain
+    project: plain
+    remote: git@example.com:team/plain.git
+    ref: main
+-- home/work/plain/.git/HEAD --
+ref: refs/heads/main
+-- home/work/prod-7.2/.git/HEAD --
+ref: refs/heads/release/7.2
 -- lbin/my-workspace-listener --
 #!/bin/sh
 case "$1" in
@@ -95,6 +145,18 @@ case "$1" in
     printf '%s\n' '{"protocol":1,"name":"off","version":"0.1.0","commands":[{"id":"go","default_name":"offgo"}],"events":["repo.renamed"]}'
     ;;
   __event)
+    printf '%s\n' '{"ok":true}'
+    ;;
+esac
+-- lbin/my-workspace-slowpoke --
+#!/bin/sh
+case "$1" in
+  __manifest)
+    printf '%s\n' '{"protocol":1,"name":"slowpoke","version":"0.1.0","commands":[{"id":"go","default_name":"slowgo"}],"events":["repo.renamed"]}'
+    ;;
+  __event)
+    : > "$HOME/slow-heard"
+    sleep 20
     printf '%s\n' '{"ok":true}'
     ;;
 esac
