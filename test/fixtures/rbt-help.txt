@@ -1,0 +1,24 @@
+usage: rbt [--version] <command> [options] [<args>]
+
+positional arguments:
+  command        The RBTools command to execute, and any arguments. (See
+                 below)
+
+optional arguments:
+  -v, --version  show program's version number and exit
+  -h, --help
+
+The most commonly used commands are:
+  post
+  patch
+  close
+  diff
+
+Other commands:
+  api-get
+  attach
+  list-repo-types
+  publish
+  setup-repo
+  status
+See 'rbt help <command>' for more information on a specific command.

@@ -1,0 +1,1255 @@
+{
+  "schema": 1,
+  "releases": [
+    "0.6",
+    "0.6.1",
+    "0.6.2",
+    "0.6.3"
+  ],
+  "verbs": [
+    {
+      "name": "api-get",
+      "options": [
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--pretty"
+          ],
+          "shorts": [],
+          "dest": "pretty_print",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "attach",
+      "options": [
+        {
+          "longs": [
+            "--caption"
+          ],
+          "shorts": [],
+          "dest": "caption",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--filename"
+          ],
+          "shorts": [],
+          "dest": "filename",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "close",
+      "options": [
+        {
+          "longs": [
+            "--close-type"
+          ],
+          "shorts": [],
+          "dest": "close_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--description"
+          ],
+          "shorts": [],
+          "dest": "description",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "diff",
+      "options": [
+        {
+          "longs": [
+            "--basedir"
+          ],
+          "shorts": [],
+          "dest": "basedir",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--diff-filename"
+          ],
+          "shorts": [],
+          "dest": "diff_filename",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--include"
+          ],
+          "shorts": [
+            "-I"
+          ],
+          "dest": "include_files",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-client"
+          ],
+          "shorts": [],
+          "dest": "p4_client",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-passwd"
+          ],
+          "shorts": [],
+          "dest": "p4_passwd",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-port"
+          ],
+          "shorts": [],
+          "dest": "p4_port",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--parent"
+          ],
+          "shorts": [],
+          "dest": "parent_branch",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--revision-range"
+          ],
+          "shorts": [],
+          "dest": "revision_range",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--svn-changelist"
+          ],
+          "shorts": [],
+          "dest": "svn_changelist",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--svn-show-copies-as-adds"
+          ],
+          "shorts": [],
+          "dest": "svn_show_copies_as_adds",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--tracking-branch"
+          ],
+          "shorts": [],
+          "dest": "tracking",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "list-repo-types",
+      "options": [
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "patch",
+      "options": [
+        {
+          "longs": [
+            "--commit"
+          ],
+          "shorts": [
+            "-c"
+          ],
+          "dest": "commit",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--diff-revision"
+          ],
+          "shorts": [],
+          "dest": "diff_revision",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--print"
+          ],
+          "shorts": [],
+          "dest": "patch_stdout",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--px"
+          ],
+          "shorts": [],
+          "dest": "px",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "post",
+      "options": [
+        {
+          "longs": [
+            "--basedir"
+          ],
+          "shorts": [],
+          "dest": "basedir",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--branch"
+          ],
+          "shorts": [],
+          "dest": "branch",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--bugs-closed"
+          ],
+          "shorts": [],
+          "dest": "bugs_closed",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--change-description"
+          ],
+          "shorts": [],
+          "dest": "change_description",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--change-only"
+          ],
+          "shorts": [],
+          "dest": "change_only",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--depends-on"
+          ],
+          "shorts": [],
+          "dest": "depends_on",
+          "takes": "value",
+          "since": "0.6.1"
+        },
+        {
+          "longs": [
+            "--description"
+          ],
+          "shorts": [],
+          "dest": "description",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--description-file"
+          ],
+          "shorts": [],
+          "dest": "description_file",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--diff-filename"
+          ],
+          "shorts": [],
+          "dest": "diff_filename",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--diff-only"
+          ],
+          "shorts": [],
+          "dest": "diff_only",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--guess-description"
+          ],
+          "shorts": [],
+          "dest": "guess_description",
+          "takes": "optional",
+          "choices": [
+            "auto",
+            "yes",
+            "no"
+          ],
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--guess-fields"
+          ],
+          "shorts": [
+            "-g"
+          ],
+          "dest": "guess_fields",
+          "takes": "optional",
+          "choices": [
+            "auto",
+            "yes",
+            "no"
+          ],
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--guess-summary"
+          ],
+          "shorts": [],
+          "dest": "guess_summary",
+          "takes": "optional",
+          "choices": [
+            "auto",
+            "yes",
+            "no"
+          ],
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--include"
+          ],
+          "shorts": [
+            "-I"
+          ],
+          "dest": "include_files",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--markdown"
+          ],
+          "shorts": [],
+          "dest": "markdown",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--open"
+          ],
+          "shorts": [
+            "-o"
+          ],
+          "dest": "open_browser",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-client"
+          ],
+          "shorts": [],
+          "dest": "p4_client",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-passwd"
+          ],
+          "shorts": [],
+          "dest": "p4_passwd",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-port"
+          ],
+          "shorts": [],
+          "dest": "p4_port",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--parent"
+          ],
+          "shorts": [],
+          "dest": "parent_branch",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--publish"
+          ],
+          "shorts": [
+            "-p"
+          ],
+          "dest": "publish",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--review-request-id"
+          ],
+          "shorts": [
+            "-r"
+          ],
+          "dest": "rid",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--revision-range"
+          ],
+          "shorts": [],
+          "dest": "revision_range",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--submit-as"
+          ],
+          "shorts": [],
+          "dest": "submit_as",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--summary"
+          ],
+          "shorts": [],
+          "dest": "summary",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--svn-changelist"
+          ],
+          "shorts": [],
+          "dest": "svn_changelist",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--svn-show-copies-as-adds"
+          ],
+          "shorts": [],
+          "dest": "svn_show_copies_as_adds",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--target-groups"
+          ],
+          "shorts": [],
+          "dest": "target_groups",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--target-people"
+          ],
+          "shorts": [],
+          "dest": "target_people",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--testing-done"
+          ],
+          "shorts": [],
+          "dest": "testing_done",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--testing-done-file"
+          ],
+          "shorts": [],
+          "dest": "testing_file",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--tracking-branch"
+          ],
+          "shorts": [],
+          "dest": "tracking",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--update"
+          ],
+          "shorts": [
+            "-u"
+          ],
+          "dest": "update",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "publish",
+      "options": [
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "setup-repo",
+      "options": [
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-client"
+          ],
+          "shorts": [],
+          "dest": "p4_client",
+          "takes": "value",
+          "since": "0.6.1"
+        },
+        {
+          "longs": [
+            "--p4-passwd"
+          ],
+          "shorts": [],
+          "dest": "p4_passwd",
+          "takes": "value",
+          "since": "0.6.1"
+        },
+        {
+          "longs": [
+            "--p4-port"
+          ],
+          "shorts": [],
+          "dest": "p4_port",
+          "takes": "value",
+          "since": "0.6.1"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "options": [
+        {
+          "longs": [
+            "--all"
+          ],
+          "shorts": [],
+          "dest": "all_repositories",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--debug"
+          ],
+          "shorts": [
+            "-d"
+          ],
+          "dest": "debug",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--disable-proxy"
+          ],
+          "shorts": [],
+          "dest": "enable_proxy",
+          "takes": "none",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-client"
+          ],
+          "shorts": [],
+          "dest": "p4_client",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-passwd"
+          ],
+          "shorts": [],
+          "dest": "p4_passwd",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--p4-port"
+          ],
+          "shorts": [],
+          "dest": "p4_port",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--password"
+          ],
+          "shorts": [],
+          "dest": "password",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository"
+          ],
+          "shorts": [],
+          "dest": "repository_name",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-type"
+          ],
+          "shorts": [],
+          "dest": "repository_type",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--repository-url"
+          ],
+          "shorts": [],
+          "dest": "repository_url",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--server"
+          ],
+          "shorts": [],
+          "dest": "server",
+          "takes": "value",
+          "since": "0.6"
+        },
+        {
+          "longs": [
+            "--username"
+          ],
+          "shorts": [],
+          "dest": "username",
+          "takes": "value",
+          "since": "0.6"
+        }
+      ]
+    }
+  ]
+}

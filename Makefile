@@ -2,7 +2,8 @@
 # macOS, so no GNU/BSD-divergent text tools here (Pitfall 13).
 #
 # Docker housekeeping knobs (see the variables below):
-#   KEEP_IMAGES=1      keep the lane images a test-docker / gen-shell-names run built
+#   KEEP_IMAGES=1      keep the lane images a test-docker / gen-shell-names run built,
+#                      and the python:2.7-slim image gen-rbt-oracle pulled
 #   MW_BUILDER=        the project buildx builder (empty falls back to plain docker build)
 #   make docker-clean  remove every project container, image and the project builder
 
@@ -64,7 +65,7 @@ RUN_FLAGS := --rm --network none --read-only --cap-drop ALL \
 	--tmpfs /home/tester:exec,uid=1000,gid=1000 \
 	-e HOME=/home/tester -e MW_REQUIRE_CONTAINER=1
 
-.PHONY: test test-docker test-docker-amd64 gen-shell-names docker-clean
+.PHONY: test test-docker test-docker-amd64 gen-shell-names gen-rbt-oracle docker-clean
 
 # Host-safe unit tests only: shell tests skip outside a lane.
 test:
@@ -135,6 +136,42 @@ gen-shell-names:
 	if [ "$(KEEP_IMAGES)" != 1 ]; then \
 		for lane in $(KNOWN_LANES); do $(DOCKER) image rm -f $(IMAGE)-$$lane >/dev/null 2>&1 || true; done; \
 	fi; \
+	exit $$status
+
+# Regenerate the rbt add-on's oracle from the REAL RBTools 0.6 releases: the option
+# table (internal/rbtaddon/optable_gen.go and testdata/oracle/optable.json), the
+# argparse corpus (testdata/oracle/argparse-corpus.json) and test/fixtures/rbt-help.txt.
+# Developer step, needs the network once; commit the result. TestOracleDrift is the
+# read-only gate that the generated table still matches the committed JSON.
+#   1. tools/rbt-oracle -fetch downloads RBTools 0.6, 0.6.1, 0.6.2 and 0.6.3 from
+#      downloads.reviewboard.org and refuses any tarball whose sha256 differs from the
+#      pinned value (nothing is kept, Docker never starts).
+#   2. tools/rbt-oracle -pack streams the four tarballs and introspect.py as one tar
+#      into a python:2.7-slim container that has no network, no capabilities, a
+#      read-only root and NO host mount; it installs each release offline, reads the
+#      real argparse parsers and prints one JSON document.
+#   3. tools/rbt-oracle -out validates that document and writes all four files, or
+#      none when any part is missing. No errexit and no pipefail (not POSIX): a failure
+#      in an earlier stage leaves -out with empty or partial input, which it refuses,
+#      so the pipeline status (the last stage) is the whole answer.
+# python:2.7-slim is pulled by the deliberate developer run only. It is removed
+# afterwards when this run pulled it, unless KEEP_IMAGES=1; an image that was already
+# present is left alone, and no other image is ever touched.
+PY2_IMAGE := python:2.7-slim
+gen-rbt-oracle:
+	@set -u; \
+	tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/mw-rbt-oracle.XXXXXX") || exit 1; \
+	go run ./tools/rbt-oracle -fetch "$$tmp" || { rm -rf "$$tmp"; exit 1; }; \
+	had=0; if $(DOCKER) image inspect $(PY2_IMAGE) >/dev/null 2>&1; then had=1; fi; \
+	go run ./tools/rbt-oracle -pack "$$tmp" \
+	| $(DOCKER) run -i --rm --network none --read-only --cap-drop ALL \
+		--security-opt no-new-privileges --user 1000:1000 \
+		--tmpfs /w:exec,mode=1777,uid=1000,gid=1000 --tmpfs /tmp:exec,mode=1777 -e HOME=/tmp \
+		$(PY2_IMAGE) sh -c 'mkdir -p /w/in && tar xf - -C /w/in && exec python /w/in/introspect.py' \
+	| go run ./tools/rbt-oracle -out .; \
+	status=$$?; \
+	rm -rf "$$tmp"; \
+	if [ "$$had" = 0 ] && [ "$(KEEP_IMAGES)" != 1 ]; then $(DOCKER) image rm -f $(PY2_IMAGE) >/dev/null 2>&1 || true; fi; \
 	exit $$status
 
 # Remove everything this project left in Docker: its containers (mw-sandbox-*,
