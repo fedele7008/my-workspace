@@ -1,6 +1,6 @@
 #!/bin/sh
 # Orchestrates the local Review Board 8.1 stack of the manual rbt sandbox (test/rb).
-# Called by the thin rb-* make targets:   sh test/rb/stack.sh net|up|down|clean|smoke
+# Called by the thin rb-* make targets:   sh test/rb/stack.sh net|up|down|clean|smoke|attach [container...]
 #
 # Inputs (environment; make exports them, see the RB_* block of the Makefile):
 #   RB_DOCKER            docker command (default docker)
@@ -18,6 +18,10 @@
 # clean removes the stack, its volumes, its network and the four pulled images (never by force,
 # so an image still used by a container is kept and reported); smoke removes only the images
 # it pulled itself.
+# attach joins the running sandbox containers (default mw-sandbox-latest and mw-sandbox-min) to the
+# stack's network; make sandbox-up calls it for an online sandbox. up ends with it, and clean
+# disconnects online sandboxes from the network, or keeps the network while an offline sandbox
+# (network mode = the stack network) uses it.
 # The internal network belongs to this script, never to compose: removing a network that
 # only a stopped container is attached to would break that container's next `docker start`.
 set -eu
@@ -27,11 +31,12 @@ verb=${1:-}
 
 case "$verb" in
   net | up) P=rb-up ;;
+  attach) P=sandbox ;;
   down) P=rb-down ;;
   clean) P=rb-clean ;;
   smoke) P=rb-smoke ;;
   *)
-    echo "usage: sh test/rb/stack.sh net|up|down|clean|smoke" >&2
+    echo "usage: sh test/rb/stack.sh net|up|down|clean|smoke|attach [container...]" >&2
     exit 2
     ;;
 esac
@@ -185,9 +190,68 @@ remove_images() {
   for ref in $(image_refs); do remove_image "$ref"; done
 }
 
+# attach_one PREFIX NAME: join a running sandbox to the stack network. Sets ATTACH_RUNNING=1 for
+# every running container it looked at. Stopped or missing containers are skipped.
+ATTACH_RUNNING=0
+attach_one() {
+  apfx=$1
+  aname=$2
+  [ "$(dk container inspect -f '{{.State.Running}}' "$aname" 2>/dev/null)" = true ] || return 0
+  ATTACH_RUNNING=1
+  amode=$(dk container inspect -f '{{.HostConfig.NetworkMode}}' "$aname")
+  case "$amode" in
+    none)
+      echo "sandbox $aname is offline from an older make (network none); make sandbox-reset SANDBOX_LANE=${aname#mw-sandbox-} SANDBOX_NET=0 puts it on $RB_NET" >&2
+      return 0
+      ;;
+    "$RB_NET") return 0 ;;
+  esac
+  case " $(dk container inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$aname") " in
+    *" $RB_NET "*) return 0 ;;
+  esac
+  dk network connect "$RB_NET" "$aname" || return 1
+  echo "$apfx: $aname joined $RB_NET; Review Board answers there at http://reviewboard.test/" >&2
+}
+
+# attach_all PREFIX [NAME...]: nothing happens while the stack network does not exist.
+attach_all() {
+  apfx=$1
+  shift
+  dk network inspect "$RB_NET" >/dev/null 2>&1 || return 0
+  if ! net_is_ours; then
+    echo "$apfx: not joining sandboxes to $RB_NET (it is not this project's internal network)" >&2
+    return 0
+  fi
+  [ "$#" -gt 0 ] || set -- mw-sandbox-latest mw-sandbox-min
+  for aname in "$@"; do attach_one "$apfx" "$aname" || return 1; done
+}
+
+# release_net: before the network is removed, disconnect the online sandboxes (their network
+# mode is not the stack network) and keep the network while an offline sandbox (mode = the stack
+# network, running or stopped) uses it: removing it would break that container's next start.
+KEEP_NET=0
+release_net() {
+  dk network inspect "$RB_NET" >/dev/null 2>&1 || return 0
+  net_is_ours || return 0
+  for rname in $(dk ps -a --filter "label=$RB_LABEL" --format '{{.Names}}'); do
+    rmode=$(dk container inspect -f '{{.HostConfig.NetworkMode}}' "$rname" 2>/dev/null) || continue
+    if [ "$rmode" = "$RB_NET" ]; then
+      say "kept $RB_NET: $rname (offline sandbox) uses it; make sandbox-clean SANDBOX_LANE=${rname#mw-sandbox-} removes the sandbox, make docker-clean removes everything"
+      KEEP_NET=1
+      continue
+    fi
+    case " $(dk container inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$rname" 2>/dev/null) " in
+      *" $RB_NET "*)
+        dk network disconnect "$RB_NET" "$rname" >/dev/null 2>&1 || say "could not disconnect $rname from $RB_NET"
+        ;;
+    esac
+  done
+}
+
 remove_stack() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
-  if dk network inspect "$RB_NET" >/dev/null 2>&1; then
+  release_net
+  if [ "$KEEP_NET" != 1 ] && dk network inspect "$RB_NET" >/dev/null 2>&1; then
     if net_is_ours; then
       dk network rm "$RB_NET" >/dev/null 2>&1 || say "kept network $RB_NET (still in use by a container)"
     else
@@ -296,6 +360,10 @@ case "$verb" in
   net)
     ensure_net
     ;;
+  attach)
+    shift
+    attach_all sandbox "$@"
+    ;;
   up)
     start_stack
     echo "rb-up: seed verified"
@@ -308,6 +376,9 @@ case "$verb" in
   seeded requests:      #$SEED_DEV by dev, #$SEED_ALICE by alice (not saved under any alias)
   The logins are throwaway and reachable only on 127.0.0.1 and the private network $RB_NET.
 EOF_SUMMARY
+    ATTACH_RUNNING=0
+    attach_all rb-up mw-sandbox-latest mw-sandbox-min
+    [ "$ATTACH_RUNNING" = 1 ] || say "start a sandbox with make sandbox; it joins $RB_NET by itself"
     ;;
   down)
     compose down

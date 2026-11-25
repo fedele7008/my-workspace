@@ -245,7 +245,8 @@ docker-clean:
 # configuring my-workspace by hand. Image and container are both mw-sandbox-<lane>.
 #   SANDBOX_LANE   latest (debian:trixie) or min (rockylinux:8)
 #   SANDBOX_SHELL  bash, zsh or fish: the shell make sandbox opens
-#   SANDBOX_NET    1 (default) network on, 0 offline (applies when the container is created)
+#   SANDBOX_NET    1 (default) internet on, 0 only the project's private Review Board network mw-rb-net (no internet); applies when the container is created.
+#                  With 1 the sandbox also joins mw-rb-net whenever it exists (every sandbox-up, and make rb-up).
 #   SANDBOX_SSH    0 (default), 1 forwards Docker Desktop's SSH agent (applies when the container is created)
 #   SANDBOX_RBTOOLS 0.6.3 (default), 0.6.2, 0.6.1, 0.6 or 0.6.0: the real RBTools in the image; applies when the image is built, switch with make sandbox-reset
 SANDBOX_LANES := latest min
@@ -261,11 +262,11 @@ SANDBOX_SSH_SOCK := /run/host-services/ssh-auth.sock
 SANDBOX_REF = mw-sandbox-$(SANDBOX_LANE)
 SANDBOX_BUILD = $(BUILD) -f test/sandbox/Dockerfile --target $(SANDBOX_LANE) --build-arg RBTOOLS_VERSION=$(SANDBOX_RBTOOLS_REL) -t $(SANDBOX_REF) .
 ifeq ($(SANDBOX_NET),0)
-SANDBOX_NET_FLAGS := --network none -e GOPROXY=off
-SANDBOX_WANT_NONE := yes
+SANDBOX_NET_FLAGS := --network $(RB_NET) -e GOPROXY=off
+SANDBOX_WANT_NET := rb
 else
 SANDBOX_NET_FLAGS :=
-SANDBOX_WANT_NONE := no
+SANDBOX_WANT_NET := bridge
 endif
 ifeq ($(SANDBOX_SSH),1)
 SANDBOX_SSH_FLAGS := --mount type=bind,src=$(SANDBOX_SSH_SOCK),dst=$(SANDBOX_SSH_SOCK) -e SSH_AUTH_SOCK=$(SANDBOX_SSH_SOCK) --group-add 0
@@ -307,9 +308,12 @@ sandbox-up:
 	@set -u; $(SANDBOX_CHECK); \
 	$(ENSURE_BUILDER) || { echo "sandbox: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
 	$(SANDBOX_BUILD) || exit 1; \
+	if [ "$(SANDBOX_NET)" = 0 ]; then sh test/rb/stack.sh net || exit 1; fi; \
 	if $(DOCKER) container inspect $(SANDBOX_REF) >/dev/null 2>&1; then \
 		if [ "$$($(DOCKER) container inspect -f '{{.State.Running}}' $(SANDBOX_REF))" != true ]; then \
-			$(DOCKER) start $(SANDBOX_REF) >/dev/null || exit 1; \
+			$(DOCKER) start $(SANDBOX_REF) >/dev/null || { \
+				echo "sandbox: $(SANDBOX_REF) did not start; if its network was removed, make sandbox-reset SANDBOX_NET=$(SANDBOX_NET) recreates it" >&2; \
+				exit 1; }; \
 		fi; \
 		have=$$($(DOCKER) container inspect -f '{{.Image}}' $(SANDBOX_REF)); \
 		want=$$($(DOCKER) image inspect -f '{{.Id}}' $(SANDBOX_REF)); \
@@ -317,7 +321,7 @@ sandbox-up:
 			echo "sandbox: $(SANDBOX_REF) runs an older image than the current source; make sandbox-reset starts fresh from it and discards everything inside the container" >&2; \
 		fi; \
 		mode=$$($(DOCKER) container inspect -f '{{.HostConfig.NetworkMode}}' $(SANDBOX_REF)); \
-		if { [ "$$mode" = none ] && [ "$(SANDBOX_WANT_NONE)" = no ]; } || { [ "$$mode" != none ] && [ "$(SANDBOX_WANT_NONE)" = yes ]; }; then \
+		if { [ "$(SANDBOX_WANT_NET)" = rb ] && [ "$$mode" != "$(RB_NET)" ]; } || { [ "$(SANDBOX_WANT_NET)" = bridge ] && { [ "$$mode" = none ] || [ "$$mode" = "$(RB_NET)" ]; }; }; then \
 			echo "sandbox: $(SANDBOX_REF) was created with network mode '$$mode'; make sandbox-reset SANDBOX_NET=$(SANDBOX_NET) recreates it with the requested one" >&2; \
 		fi; \
 		ssh=$$($(DOCKER) container inspect -f '{{range .Mounts}}{{if eq .Destination "$(SANDBOX_SSH_SOCK)"}}on{{end}}{{end}}' $(SANDBOX_REF)); \
@@ -330,7 +334,8 @@ sandbox-up:
 			if [ "$(SANDBOX_SSH)" = 1 ]; then echo "sandbox: SANDBOX_SSH=1 needs Docker Desktop, which provides the SSH agent socket" >&2; fi; \
 			exit 1; }; \
 		echo "sandbox: created $(SANDBOX_REF)" >&2; \
-	fi
+	fi; \
+	if [ "$(SANDBOX_NET)" = 1 ]; then sh test/rb/stack.sh attach $(SANDBOX_REF) || exit 1; fi
 
 # Open another shell in the running sandbox (needs a terminal).
 sandbox-shell:
