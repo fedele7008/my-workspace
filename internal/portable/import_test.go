@@ -637,3 +637,181 @@ func TestImportTrees(t *testing.T) {
 		}
 	})
 }
+
+// installWrapping writes an add-on like install, with a manifest that says it
+// wraps the given commands.
+func (h *importHome) installWrapping(t *testing.T, name string, wraps ...string) {
+	t.Helper()
+	var ws []string
+	for _, w := range wraps {
+		ws = append(ws, `{"command":"`+w+`"}`)
+	}
+	script := "#!/bin/sh\ncase \"$1\" in\n  __manifest)\n    printf '%s\\n' '{\"protocol\":1,\"name\":\"" + name +
+		"\",\"version\":\"0.0.1\",\"commands\":[{\"id\":\"x\",\"default_name\":\"" + name + "x\"}],\"wraps\":[" + strings.Join(ws, ",") +
+		"],\"lifecycle\":[\"import\"]}'\n    ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(h.dir, "addons", "my-workspace-"+name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// withPath is the home's Getenv with PATH replaced.
+func (h *importHome) withPath(pathEnv string) func(string) string {
+	return func(k string) string {
+		if k == "PATH" {
+			return pathEnv
+		}
+		return h.getenv(k)
+	}
+}
+
+// binDir makes a folder holding an executable called name and returns it.
+func (h *importHome) binDir(t *testing.T, name string) string {
+	t.Helper()
+	dir := h.path("bin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestImportWrapGuard (D-30): an import never switches on a wrapper for a command
+// the new machine does not have. The add-on still takes its data; its enabled key,
+// when this import is what added it, is left false with a hint; a target that
+// already had a value wins; PATH with the command changes nothing; a dry run says
+// what it would do and writes nothing.
+func TestImportWrapGuard(t *testing.T) {
+	const bundled = "# from the bundle\nschema: 1\naddons:\n  w:\n    enabled: true\n"
+	const hint = "w: left disabled — it wraps mwwrapped, which is not on PATH here; install mwwrapped, then run: my-workspace addons enable w\n"
+	run := func(t *testing.T, h *importHome, getenv func(string) string, dry bool) (string, []string, Summary, error) {
+		t.Helper()
+		var stderr bytes.Buffer
+		var ran []string
+		sum, err := Import(ImportOptions{
+			Path: goodBundle(t, bundled, "w"), Password: importPassword, Getenv: getenv, Stderr: &stderr, DryRun: dry,
+			Now: func() time.Time { return importNow }, Run: fakeRun(t, h, nil, map[string]string{"w": `{"schema":1,"changes":[]}`}, &ran),
+		})
+		return stderr.String(), ran, sum, err
+	}
+	const cfgPath = ".config/my-workspace/config.yaml"
+
+	t.Run("fresh target, command missing", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped")
+		out, ran, sum, err := run(t, h, h.getenv, false)
+		if err != nil || sum.Failures != 0 || sum.Failed != 0 {
+			t.Fatalf("Import: %v, summary %+v\n%s", err, sum, out)
+		}
+		if strings.Join(ran, ",") != "w" {
+			t.Errorf("add-ons run = %v, want w to take its data", ran)
+		}
+		if !strings.Contains(out, "import: "+hint) {
+			t.Errorf("report lacks the left-disabled line:\n%s", out)
+		}
+		cfg := h.read(t, cfgPath)
+		if !strings.Contains(cfg, "# from the bundle") || !strings.Contains(cfg, "enabled: false") || strings.Contains(cfg, "enabled: true") {
+			t.Errorf("config.yaml = %q, want enabled flipped to false and the comment kept", cfg)
+		}
+	})
+	t.Run("existing config without the add-on", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped")
+		h.write(t, cfgPath, "# mine\nschema: 1\n")
+		out, _, _, err := run(t, h, h.getenv, false)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "import: "+hint) {
+			t.Errorf("report lacks the left-disabled line:\n%s", out)
+		}
+		cfg := h.read(t, cfgPath)
+		if !strings.Contains(cfg, "# mine") || !strings.Contains(cfg, "enabled: false") {
+			t.Errorf("config.yaml = %q, want the user's comment and enabled: false", cfg)
+		}
+		matches, _ := filepath.Glob(h.path(".local/state/my-workspace/backups/*/core/config.yaml"))
+		if len(matches) != 1 {
+			t.Fatalf("backup copies of config.yaml = %v, want exactly one", matches)
+		}
+		if b, _ := os.ReadFile(matches[0]); string(b) != "# mine\nschema: 1\n" {
+			t.Errorf("the backup holds %q, want the config as it was before the import", b)
+		}
+	})
+	t.Run("target already enabled it", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped")
+		const mine = "schema: 1\naddons:\n  w:\n    enabled: true\n"
+		h.write(t, cfgPath, mine)
+		out, ran, _, err := run(t, h, h.getenv, false)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "left disabled") || h.read(t, cfgPath) != mine {
+			t.Errorf("the target's own choice must stay as it is:\n%s\n%s", out, h.read(t, cfgPath))
+		}
+		if strings.Join(ran, ",") != "w" {
+			t.Errorf("add-ons run = %v, want w", ran)
+		}
+	})
+	t.Run("target had it off", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped")
+		const mine = "schema: 1\naddons:\n  w:\n    enabled: false\n"
+		h.write(t, cfgPath, mine)
+		out, _, _, err := run(t, h, h.getenv, false)
+		if err != nil || strings.Contains(out, "left disabled") || h.read(t, cfgPath) != mine {
+			t.Errorf("err %v; nothing may change here:\n%s\n%s", err, out, h.read(t, cfgPath))
+		}
+	})
+	t.Run("command on PATH", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped")
+		out, _, _, err := run(t, h, h.withPath(h.binDir(t, "mwwrapped")+":/usr/bin:/bin"), false)
+		if err != nil || strings.Contains(out, "left disabled") {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		if cfg := h.read(t, cfgPath); !strings.Contains(cfg, "enabled: true") {
+			t.Errorf("config.yaml = %q, want enabled: true", cfg)
+		}
+	})
+	t.Run("several commands, one missing", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped", "mwother")
+		dir := h.binDir(t, "mwwrapped")
+		out, _, _, err := run(t, h, h.withPath(dir+":/usr/bin:/bin"), false)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		want := "w: left disabled — it wraps mwother, which is not on PATH here; install mwother, then run: my-workspace addons enable w\n"
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	})
+	t.Run("dry run", func(t *testing.T) {
+		h := newImportHome(t)
+		h.installWrapping(t, "w", "mwwrapped")
+		const mine = "# mine\nschema: 1\n"
+		h.write(t, cfgPath, mine)
+		out, _, _, err := run(t, h, h.getenv, true)
+		if err != nil {
+			t.Fatalf("Import: %v\n%s", err, out)
+		}
+		if want := "import (dry run): would leave w disabled — it wraps mwwrapped, which is not on PATH here; install mwwrapped, then run: my-workspace addons enable w\n"; !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+		if h.read(t, cfgPath) != mine || h.exists(".local/state/my-workspace/backups") {
+			t.Errorf("a dry run wrote something: config %q", h.read(t, cfgPath))
+		}
+	})
+	t.Run("add-on not installed", func(t *testing.T) {
+		h := newImportHome(t)
+		out, ran, _, err := run(t, h, h.getenv, false)
+		if err != nil || len(ran) != 0 || strings.Contains(out, "left disabled") {
+			t.Fatalf("err %v, ran %v:\n%s", err, ran, out)
+		}
+		if cfg := h.read(t, cfgPath); !strings.Contains(cfg, "enabled: true") {
+			t.Errorf("config.yaml = %q: without a manifest the guard has nothing to go on", cfg)
+		}
+	})
+}
