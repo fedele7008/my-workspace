@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -100,6 +101,32 @@ func TestRealRbt06NotPosted(t *testing.T) {
 	}
 }
 
+// TestRealRbt06AuthBanner: what every pinned release prints on stdout when `rbt
+// post` has no login cookie (F-01, D-29): a newline, the line
+// `==> HTTP Authentication Required` and the line `Enter authorization information
+// for "Web API" at <host>`, and nothing else; its `Username: ` prompt goes to
+// stderr, so it is not in these files. The text is the same in every release.
+func TestRealRbt06AuthBanner(t *testing.T) {
+	const want063 = "auth-banner-0.6.3.txt"
+	ref := readReal06(t, want063)
+	re := regexp.MustCompile(`^Enter authorization information for "Web API" at [a-z0-9.]+$`)
+	for _, name := range real06Files(t, regexp.MustCompile(`^auth-banner-(0\.6(\.[0-9]+)?)\.txt$`)) {
+		t.Run(name, func(t *testing.T) {
+			out := readReal06(t, name)
+			if !bytes.HasPrefix(out, []byte("\n")) || !bytes.HasSuffix(out, []byte("\n")) {
+				t.Fatalf("%s does not start and end with a newline: %q", name, out)
+			}
+			lines := strings.Split(strings.TrimSuffix(string(out[1:]), "\n"), "\n")
+			if len(lines) != 2 || lines[0] != "==> HTTP Authentication Required" || !re.MatchString(lines[1]) {
+				t.Errorf("%s = %q, want the login line and the `Enter authorization information` line", name, out)
+			}
+			if !bytes.Equal(out, ref) {
+				t.Errorf("%s differs from %s:\n %q\n %q", name, want063, out, ref)
+			}
+		})
+	}
+}
+
 // TestFakeMatchesRealRbt06: the fake rbt of the automated lanes (mw-fake-argv, run
 // under the name rbt) prints, byte for byte, what the real rbt printed: the post
 // output on stdout and `--version` on stderr.
@@ -142,6 +169,26 @@ func TestFakeMatchesRealRbt06(t *testing.T) {
 	if !bytes.Equal(stdout, realPost) {
 		t.Errorf("fake `rbt post` stdout differs from real 0.6.3:\n fake: %q\n real: %q", stdout, realPost)
 	}
+	// The login banner: the fake's auth mode prints what real rbt printed with no
+	// login cookie, on stdout, and asks for the user name on stderr.
+	realBanner := readReal06(t, "auth-banner-0.6.3.txt")
+	authEnv := append(append([]string(nil), env...), "MW_FAKE_RBT_PROMPT=auth")
+	authEnv = slices.DeleteFunc(authEnv, func(e string) bool { return strings.HasPrefix(e, "MW_FAKE_RBT_RR=") })
+	var aso, ase bytes.Buffer
+	authCmd := exec.Command(rbt, "post")
+	authCmd.Env = authEnv
+	authCmd.Stdin = strings.NewReader("")
+	authCmd.Stdout, authCmd.Stderr = &aso, &ase
+	if err := authCmd.Run(); err != nil {
+		t.Fatalf("fake rbt post (auth): %v (stderr %q)", err, ase.String())
+	}
+	if !bytes.Equal(aso.Bytes(), realBanner) {
+		t.Errorf("fake `rbt post` auth banner differs from real 0.6.3:\n fake: %q\n real: %q", aso.Bytes(), realBanner)
+	}
+	if !strings.HasPrefix(ase.String(), "Username: ") {
+		t.Errorf("fake `rbt post` auth stderr = %q, want it to start with %q", ase.String(), "Username: ")
+	}
+
 	_, stderr := run("--version")
 	if !bytes.Equal(stderr, realVersion) {
 		t.Errorf("fake `rbt --version` stderr differs from real 0.6.3:\n fake: %q\n real: %q", stderr, realVersion)
