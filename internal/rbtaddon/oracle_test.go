@@ -209,6 +209,7 @@ func TestOracleCorpus(t *testing.T) {
 			for _, s := range toks {
 				if s.Kind == tokError {
 					at = s.Index
+					break
 				}
 			}
 			if at < 0 {

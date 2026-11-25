@@ -68,7 +68,7 @@ func TestScan(t *testing.T) {
 		want []string
 	}{
 		{"optional value takes a valid choice", []string{"-g", "yes"}, []string{"opt:guess_fields", "val:guess_fields"}},
-		{"-g's optional value is constrained to auto|yes|no", []string{"-g", "HEAD"}, []string{"opt:guess_fields", "err"}},
+		{"-g's optional value is constrained to auto|yes|no", []string{"-g", "HEAD"}, []string{"err"}},
 		{"options end at the first positional", []string{"--summary", "s", "HEAD", "--target-groups", "x"},
 			[]string{"opt:summary", "val:summary", "pos", "pos", "pos"}},
 		{"a bare -- starts the free arguments", []string{"-p", "--", "-r", "5"},
@@ -78,7 +78,7 @@ func TestScan(t *testing.T) {
 		{"attached value", []string{"-r5"}, []string{"opt:rid"}},
 		{"ambiguous prefix stops the scan", []string{"--target", "x"}, []string{"err"}},
 		{"unknown option", []string{"--bogus"}, []string{"err"}},
-		{"missing value", []string{"--summary"}, []string{"opt:summary", "err"}},
+		{"missing value", []string{"--summary"}, []string{"err"}},
 		{"nothing", nil, []string{}},
 	}
 	for _, tc := range cases {
@@ -111,14 +111,15 @@ func TestScanErrorIndexAndClass(t *testing.T) {
 		if class != tc.class {
 			t.Errorf("parseArgs(post, %q) class = %q, want %q", tc.args, class, tc.class)
 		}
-		last := scanned{Index: -1}
+		first := scanned{Index: -1}
 		for _, s := range sc {
 			if s.Kind == tokError {
-				last = s
+				first = s
+				break
 			}
 		}
-		if last.Index != tc.index {
-			t.Errorf("parseArgs(post, %q): tokError at %d, want %d (scan %v)", tc.args, last.Index, tc.index, kinds(sc))
+		if first.Index != tc.index {
+			t.Errorf("parseArgs(post, %q): tokError at %d, want %d (scan %v)", tc.args, first.Index, tc.index, kinds(sc))
 		}
 	}
 }
