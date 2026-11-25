@@ -247,15 +247,19 @@ docker-clean:
 #   SANDBOX_SHELL  bash, zsh or fish: the shell make sandbox opens
 #   SANDBOX_NET    1 (default) network on, 0 offline (applies when the container is created)
 #   SANDBOX_SSH    0 (default), 1 forwards Docker Desktop's SSH agent (applies when the container is created)
+#   SANDBOX_RBTOOLS 0.6.3 (default), 0.6.2, 0.6.1, 0.6 or 0.6.0: the real RBTools in the image; applies when the image is built, switch with make sandbox-reset
 SANDBOX_LANES := latest min
 SANDBOX_LANE ?= latest
 SANDBOX_SHELL ?= bash
 SANDBOX_NET ?= 1
 SANDBOX_SSH ?= 0
+SANDBOX_RBTOOLS ?= 0.6.3
+# 0.6.0 and 0.6 are the same release; its tarball is named RBTools-0.6.tar.gz.
+SANDBOX_RBTOOLS_REL = $(if $(filter 0.6.0,$(SANDBOX_RBTOOLS)),0.6,$(SANDBOX_RBTOOLS))
 # Docker Desktop's forwarded host agent socket: root:root, mode 0660, hence --group-add 0.
 SANDBOX_SSH_SOCK := /run/host-services/ssh-auth.sock
 SANDBOX_REF = mw-sandbox-$(SANDBOX_LANE)
-SANDBOX_BUILD = $(BUILD) -f test/sandbox/Dockerfile --target $(SANDBOX_LANE) -t $(SANDBOX_REF) .
+SANDBOX_BUILD = $(BUILD) -f test/sandbox/Dockerfile --target $(SANDBOX_LANE) --build-arg RBTOOLS_VERSION=$(SANDBOX_RBTOOLS_REL) -t $(SANDBOX_REF) .
 ifeq ($(SANDBOX_NET),0)
 SANDBOX_NET_FLAGS := --network none -e GOPROXY=off
 SANDBOX_WANT_NONE := yes
@@ -283,7 +287,9 @@ SANDBOX_CHECK = case " $(SANDBOX_LANES) " in *" $(SANDBOX_LANE) "*) ;; \
 	case " 1 0 " in *" $(SANDBOX_NET) "*) ;; \
 	*) echo "sandbox: unknown SANDBOX_NET '$(SANDBOX_NET)' (known: 1 0)" >&2; exit 2 ;; esac; \
 	case " 0 1 " in *" $(SANDBOX_SSH) "*) ;; \
-	*) echo "sandbox: unknown SANDBOX_SSH '$(SANDBOX_SSH)' (known: 0 1)" >&2; exit 2 ;; esac
+	*) echo "sandbox: unknown SANDBOX_SSH '$(SANDBOX_SSH)' (known: 0 1)" >&2; exit 2 ;; esac; \
+	case " 0.6 0.6.0 0.6.1 0.6.2 0.6.3 " in *" $(SANDBOX_RBTOOLS) "*) ;; \
+	*) echo "sandbox: unknown SANDBOX_RBTOOLS '$(SANDBOX_RBTOOLS)' (known: 0.6 0.6.0 0.6.1 0.6.2 0.6.3)" >&2; exit 2 ;; esac
 # Open a non-login interactive shell (what a terminal emulator starts), or say why not.
 SANDBOX_ENTER = if [ -t 0 ]; then exec $(DOCKER) exec -it -w /home/dev $(SANDBOX_REF) $(SANDBOX_SHELL); \
 	else echo "sandbox: $(SANDBOX_REF) is up; stdin is not a terminal, so no shell was opened (run make sandbox-shell from a terminal)" >&2; fi
