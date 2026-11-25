@@ -1,0 +1,81 @@
+package shelltest
+
+import (
+	"strings"
+	"testing"
+)
+
+// rbtCompleteHome starts a live shell of kind sh in a home with the rbt add-on
+// enabled, two profiles (work, the default, and other) and one review request
+// alias, p72-fix on work's server. The fake rbt is first on PATH and logs every
+// call it gets to fake.log, so a test can tell which line Tab really built.
+func rbtCompleteHome(t *testing.T, sh Shell) (*Home, *Session, string) {
+	t.Helper()
+	h := NewHome(t)
+	enableRbt(h)
+	if sh == Zsh {
+		zshBare(h)
+	}
+	logPath := h.Path("fake.log")
+	s := startComplete(t, h, sh, StartOpts{ExtraEnv: []string{fakePATH, "MW_FAKE_LOG=" + logPath}})
+	for _, cmd := range []string{
+		"review profile add work --server https://rb.test",
+		"review profile add other --server https://other.test",
+		"review profile use work --global",
+		"review alias add 4567 p72-fix --server https://rb.test",
+	} {
+		if r := s.Run(cmd); r.RC != 0 {
+			t.Fatalf("%q rc = %d\ntranscript:\n%s", cmd, r.RC, s.Transcript())
+		}
+	}
+	return h, s, logPath
+}
+
+// TestRbtComplete (RBT-03, RBT-07, WRAP-01, SHELL-09 for the new functions): in a
+// live bash, zsh and fish the user's rbt and review functions complete like every
+// other command. `rbt po<Tab>` is rbt 0.6's post, `rbt up<Tab>` the wrapper's
+// update, `rbt --profile <Tab><Tab>` lists the profile names and
+// `review update p7<Tab>` completes the alias. A completed line is run, and the
+// fake rbt's log (or the add-on's exit status) shows which words reached it.
+func TestRbtComplete(t *testing.T) {
+	RequireContainer(t)
+	t.Run(Lane(), func(t *testing.T) {
+		for _, sh := range []Shell{Bash, Zsh, Fish} {
+			t.Run(string(sh), func(t *testing.T) {
+				_, s, logPath := rbtCompleteHome(t, sh)
+
+				// An rbt 0.6 verb: `rbt po` becomes `rbt post`, which the wrapper hands to
+				// the fake rbt.
+				if r := s.RunTab("rbt po", "st"); r.RC != 0 {
+					t.Fatalf("rbt po<Tab> rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if log := fakeLog(t, logPath); !strings.Contains(log, "post\x00") {
+					t.Errorf("`rbt po<Tab>` did not run `rbt post`; the fake rbt saw %q\ntranscript:\n%s", log, s.Transcript())
+				}
+
+				// A wrapper verb: `rbt up` becomes `rbt update`, which asks for an alias
+				// (exit 2) and never reaches the fake rbt.
+				if r := s.RunTab("rbt up", "date"); r.RC != 2 {
+					t.Fatalf("rbt up<Tab> rc = %d, want 2 (update without an alias)\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+
+				// The value of --profile: both profile names are offered.
+				flat := listCandidates(t, s, sh, "rbt --profile ", "other")
+				for _, want := range []string{"work", "other"} {
+					if !strings.Contains(flat, want) {
+						t.Errorf("`rbt --profile <Tab><Tab>` lacks %q:\n%s", want, flat)
+					}
+				}
+
+				// An alias: `review update p7` becomes `review update p72-fix`, which posts
+				// to review request 4567 through the fake rbt.
+				if r := s.RunTab("review update p7", "2-fix"); r.RC != 0 {
+					t.Fatalf("review update p7<Tab> rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if log := fakeLog(t, logPath); !strings.Contains(log, "-r\x004567\x00") {
+					t.Errorf("`review update p7<Tab>` did not post to request 4567; the fake rbt saw %q\ntranscript:\n%s", log, s.Transcript())
+				}
+			})
+		}
+	})
+}

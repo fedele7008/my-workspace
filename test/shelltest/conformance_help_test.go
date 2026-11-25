@@ -51,6 +51,15 @@ var confAddons = []confAddon{
 		},
 		ConfigBody: "schema: 1\nprofiles:\n  - alias: notes\n    parent: ~/work\n    dir: notes\n",
 	},
+	{
+		Name: "rbt",
+		Commands: map[string][]string{
+			"rbt":    {"", "update", "alias", "bug", "profile", "link", "unlink", "search"},
+			"review": {"", "update", "alias", "bug", "profile", "link", "unlink", "search"},
+		},
+		ConfigBody:  "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.test\n",
+		PassThrough: map[string]bool{"rbt": true},
+	},
 }
 
 // confRun is one direct invocation of an add-on binary.
@@ -167,6 +176,9 @@ func TestAddonConformanceHelp(t *testing.T) {
 						}
 					}
 
+					if sub == "" && a.PassThrough[id] {
+						continue
+					}
 					args := append([]string{protocol.VerbRun, id, "--"}, append(slices.Clone(subArgs), "--definitely-not-a-flag")...)
 					r := confExec(t, h, a, env, "", args...)
 					lines := strings.Split(strings.TrimSuffix(r.Stderr, "\n"), "\n")

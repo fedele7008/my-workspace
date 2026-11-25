@@ -62,12 +62,12 @@ func bindBugFlags(fs *pflag.FlagSet, o *bugFields) {
 	fs.StringVar(&o.note, "note", "", "a note kept with the bug")
 }
 
-func runBugAdd(a *App, args []string) int {
-	var o bugFields
+// bugAddSpec is the one definition of `bug add`, its flags bound to o.
+func bugAddSpec(o *bugFields) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("bug add", pflag.ContinueOnError)
 	fs.SetInterspersed(true)
-	bindBugFlags(fs, &o)
-	spec := addonsdk.CommandSpec{
+	bindBugFlags(fs, o)
+	return addonsdk.CommandSpec{
 		Sub:      "bug add",
 		Summary:  "record a bug that review requests can be filed under",
 		Usage:    "bug add <id> [--title T] [--note N]",
@@ -76,6 +76,11 @@ func runBugAdd(a *App, args []string) int {
 		MinArgs:  1,
 		MaxArgs:  1,
 	}
+}
+
+func runBugAdd(a *App, args []string) int {
+	var o bugFields
+	spec := bugAddSpec(&o)
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
@@ -154,13 +159,12 @@ func runBugShow(a *App, args []string) int {
 	return 0
 }
 
-// runBugEdit is `bug edit <id> [flags]`: only the flags given change.
-func runBugEdit(a *App, args []string) int {
-	var o bugFields
+// bugEditSpec is the one definition of `bug edit`, its flags bound to o.
+func bugEditSpec(o *bugFields) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("bug edit", pflag.ContinueOnError)
 	fs.SetInterspersed(true)
-	bindBugFlags(fs, &o)
-	spec := addonsdk.CommandSpec{
+	bindBugFlags(fs, o)
+	return addonsdk.CommandSpec{
 		Sub:      "bug edit",
 		Summary:  "change a bug's title or note; only the flags given change (an empty value removes one)",
 		Usage:    "bug edit <id> [--title T] [--note N]",
@@ -169,6 +173,13 @@ func runBugEdit(a *App, args []string) int {
 		MinArgs:  1,
 		MaxArgs:  1,
 	}
+}
+
+// runBugEdit is `bug edit <id> [flags]`: only the flags given change.
+func runBugEdit(a *App, args []string) int {
+	var o bugFields
+	spec := bugEditSpec(&o)
+	fs := spec.Flags
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code

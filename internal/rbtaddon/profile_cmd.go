@@ -252,16 +252,13 @@ func (a *App) showProfile() int {
 	return 0
 }
 
-// runProfileUse is `profile use`: NAME switches this terminal (an export directive
-// the core renders for the user's shell; nothing is written), --auto unsets that
-// switch, NAME --global makes the profile the default for every terminal, and
-// --auto --global removes the default.
-func runProfileUse(a *App, args []string) int {
-	var global, auto bool
+// useSpec is the one definition of `profile use`, its flags bound to global and
+// auto.
+func useSpec(global, auto *bool) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("profile use", pflag.ContinueOnError)
-	fs.BoolVar(&global, "global", false, "change the default for every terminal, not just this one")
-	fs.BoolVar(&auto, "auto", false, "follow links and the default again (with --global: remove the default)")
-	spec := addonsdk.CommandSpec{
+	fs.BoolVar(global, "global", false, "change the default for every terminal, not just this one")
+	fs.BoolVar(auto, "auto", false, "follow links and the default again (with --global: remove the default)")
+	return addonsdk.CommandSpec{
 		Sub:     "profile use",
 		Summary: "switch this terminal to a profile, or make one the default with --global",
 		Usage:   "profile use <name> [--global] | profile use --auto [--global]",
@@ -274,6 +271,15 @@ func runProfileUse(a *App, args []string) int {
 		MinArgs: 0,
 		MaxArgs: 1,
 	}
+}
+
+// runProfileUse is `profile use`: NAME switches this terminal (an export directive
+// the core renders for the user's shell; nothing is written), --auto unsets that
+// switch, NAME --global makes the profile the default for every terminal, and
+// --auto --global removes the default.
+func runProfileUse(a *App, args []string) int {
+	var global, auto bool
+	spec := useSpec(&global, &auto)
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
@@ -422,17 +428,11 @@ func sameProfile(x, y Profile) bool {
 	return slices.Equal(xe, ye) && reflect.DeepEqual(x, y)
 }
 
-// runProfileRm is `profile rm <name>`: it removes the profile, and clears the
-// default when it was the default (it says so). While links name the profile it
-// refuses and lists them (D-18); --force first copies rbt.yaml into the backups
-// folder and says where, then removes the profile, its links and the default in
-// one edit. A profile no link names is removed the same way with or without
-// --force, and needs no backup.
-func runProfileRm(a *App, args []string) int {
-	var force bool
+// profileRmSpec is the one definition of `profile rm`, its flag bound to force.
+func profileRmSpec(force *bool) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("profile rm", pflag.ContinueOnError)
-	fs.BoolVar(&force, "force", false, "also remove the links that name the profile (rbt.yaml is backed up first)")
-	spec := addonsdk.CommandSpec{
+	fs.BoolVar(force, "force", false, "also remove the links that name the profile (rbt.yaml is backed up first)")
+	return addonsdk.CommandSpec{
 		Sub:      "profile rm",
 		Summary:  "remove a profile; if it was the default there is no default afterwards",
 		Usage:    "profile rm <name> [--force]",
@@ -441,6 +441,17 @@ func runProfileRm(a *App, args []string) int {
 		MinArgs:  1,
 		MaxArgs:  1,
 	}
+}
+
+// runProfileRm is `profile rm <name>`: it removes the profile, and clears the
+// default when it was the default (it says so). While links name the profile it
+// refuses and lists them (D-18); --force first copies rbt.yaml into the backups
+// folder and says where, then removes the profile, its links and the default in
+// one edit. A profile no link names is removed the same way with or without
+// --force, and needs no backup.
+func runProfileRm(a *App, args []string) int {
+	var force bool
+	spec := profileRmSpec(&force)
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
