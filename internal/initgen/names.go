@@ -161,11 +161,34 @@ func commandClaimant(cfg config.Config, addon string, c protocol.Command, wraps 
 // still returned. It is a pure function of its inputs.
 func ResolvedNames(cfg config.Config, addon string, m protocol.Manifest, sh dialect.Shell) map[string]string {
 	out := make(map[string]string, len(m.Commands))
+	own := map[string]bool{cfg.Core.EntryName: true} // names this add-on's own claims already hold
 	for _, c := range m.Commands {
 		cl := commandClaimant(cfg, addon, c, m.Wraps)
+		if !cl.skip {
+			own[cl.name] = true
+		}
 		if !cl.skip && cl.check(sh) == "" {
 			out[c.ID] = cl.name
 		}
+	}
+	// The escape hatch of an override wrap rides along as "<cmd>.original" (Plan
+	// 04-04 decision item 4; a command id never holds a dot, so the key cannot clash
+	// with one). It is there only when init really defines that function: the claim
+	// passes its tiers and no other claim of this add-on or the entry function holds
+	// the name. A name two add-ons both claim stays doctor's report, as for commands.
+	for _, c := range m.Commands {
+		w, ok := wrapOf(m.Wraps, c.ID)
+		if !ok {
+			continue
+		}
+		if mode, valid := wrapMode(cfg, addon, w.Command); !valid || mode != config.WrapOverride {
+			continue
+		}
+		oc := originalClaimant(cfg, addon, c.ID, w.Command)
+		if oc.check(sh) != "" || own[oc.name] {
+			continue
+		}
+		out[w.Command+".original"] = oc.name
 	}
 	return out
 }

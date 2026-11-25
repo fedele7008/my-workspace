@@ -11,6 +11,8 @@ import (
 	"my-workspace/internal/diag"
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/fsutil"
+	"my-workspace/internal/initgen"
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/namecheck"
 )
 
@@ -22,8 +24,13 @@ func init() {
 const maxRCRead = namecheck.MaxRCRead
 
 // nameClaim is one function name the init will define and the config key that
-// decides it.
-type nameClaim struct{ Name, Key string }
+// decides it. Intended marks the wrapper of an override wrap, whose name is the
+// wrapped command's own: shadowing that command on PATH is the point of the wrap,
+// so it is no PATH-shadow finding (wrapTargets reports it instead).
+type nameClaim struct {
+	Name, Key string
+	Intended  bool
+}
 
 // functionNames are the names the generated init defines: the entry function and
 // one per add-on command, in name order.
@@ -31,10 +38,17 @@ func functionNames(st *State, env Env) []nameClaim {
 	rep := st.Report(env, st.firstShell())
 	var out []nameClaim
 	if rep.EntryName != "" {
-		out = append(out, nameClaim{rep.EntryName, "core.entry_name"})
+		out = append(out, nameClaim{Name: rep.EntryName, Key: "core.entry_name"})
 	}
 	for _, s := range rep.Specs {
-		out = append(out, nameClaim{s.Name, "addons." + s.Addon + ".commands." + s.CommandID})
+		switch s.Kind {
+		case dialect.KindOriginal:
+			out = append(out, nameClaim{Name: s.Name, Key: "addons." + s.Addon + ".wraps." + s.Wrap + ".original"})
+		case dialect.KindWrap:
+			out = append(out, nameClaim{Name: s.Name, Key: "addons." + s.Addon + ".commands." + s.CommandID, Intended: s.Name == s.Wrap})
+		default:
+			out = append(out, nameClaim{Name: s.Name, Key: "addons." + s.Addon + ".commands." + s.CommandID})
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -58,7 +72,7 @@ func pathShadows(env Env, st *State, claims []nameClaim) []Check {
 	}
 	for _, c := range claims {
 		h := hits[c.Name]
-		if len(h) == 0 {
+		if len(h) == 0 || c.Intended {
 			continue
 		}
 		out = append(out, Check{
@@ -150,7 +164,11 @@ func nameWarnings(ws []diag.Warning) []Check {
 	return out
 }
 
-// wrapTargets looks each loaded add-on's declared wrap targets up on PATH (A8).
+// wrapTargets looks each loaded add-on's declared wrap targets up on PATH (A8). A
+// wrap whose wrapper function init really defines is reported by the wrapper's own
+// name: in override mode the shadow of the wrapped command is the user's choice
+// and the line says where the original stays reachable (RESEARCH Pitfall 10), in
+// side-by-side mode it names rbt-enhanced style wrapper and nothing is shadowed.
 func wrapTargets(env Env, st *State) []Check {
 	rep := st.Report(env, st.firstShell())
 	var cmds []string
@@ -166,22 +184,61 @@ func wrapTargets(env Env, st *State) []Check {
 	if len(cmds) == 0 {
 		return nil
 	}
+	// The functions init defines, by add-on and kind: a name init dropped (a tier,
+	// a duplicate) is not a wrapper or an escape hatch the user can type.
+	type defined struct {
+		addon, name string
+		kind        dialect.FuncKind
+	}
+	have := map[defined]bool{}
+	for _, sp := range rep.Specs {
+		have[defined{sp.Addon, sp.Name, sp.Kind}] = true
+	}
 	hits := st.scan.find(env, cmds)
 	var out []Check
 	for _, a := range rep.Addons {
+		names := initgen.WrapNames(rep.Config, a.Name, a.Manifest)
 		for _, w := range a.Manifest.Wraps {
-			if h := hits[w.Command]; len(h) > 0 {
+			h := hits[w.Command]
+			if len(h) == 0 {
+				out = append(out, Check{
+					ID: "names.wrap", Addon: a.Name, Status: Warn,
+					Message: fmt.Sprintf("%s wraps %s, which is not on PATH", a.Name, w.Command),
+					Fix:     fmt.Sprintf("install %s, or disable add-on %s", w.Command, a.Name),
+				})
+				continue
+			}
+			var wn *initgen.WrapName
+			for i := range names {
+				if names[i].Command == w.Command && have[defined{a.Name, names[i].Wrapper, dialect.KindWrap}] {
+					wn = &names[i]
+				}
+			}
+			switch {
+			case wn == nil:
 				out = append(out, Check{
 					ID: "names.wrap", Addon: a.Name, Status: OK,
 					Message: fmt.Sprintf("%s wraps %s (%s)", a.Name, w.Command, h[0].Path),
 				})
-				continue
+			case wn.Mode != initgen.WrapModeOverride:
+				out = append(out, Check{
+					ID: "names.wrap", Addon: a.Name, Status: OK,
+					Message: fmt.Sprintf("%s wraps %s (%s)", matcher.Sanitize(wn.Wrapper), matcher.Sanitize(w.Command), h[0].Path),
+				})
+			case have[defined{a.Name, wn.Original, dialect.KindOriginal}]:
+				out = append(out, Check{
+					ID: "names.wrap", Addon: a.Name, Status: OK,
+					Message: fmt.Sprintf("%s wraps %s (%s) on purpose; the original stays reachable as %s",
+						matcher.Sanitize(wn.Wrapper), matcher.Sanitize(w.Command), h[0].Path, matcher.Sanitize(wn.Original)),
+				})
+			default:
+				out = append(out, Check{
+					ID: "names.wrap", Addon: a.Name, Status: Warn,
+					Message: fmt.Sprintf("%s wraps %s (%s) but its escape hatch %s is not defined, so the original is reachable only as command %s",
+						matcher.Sanitize(wn.Wrapper), matcher.Sanitize(w.Command), h[0].Path, matcher.Sanitize(wn.Original), matcher.Sanitize(w.Command)),
+					Fix: fmt.Sprintf("choose another escape-hatch name at %s in config.yaml", wn.OriginalPath),
+				})
 			}
-			out = append(out, Check{
-				ID: "names.wrap", Addon: a.Name, Status: Warn,
-				Message: fmt.Sprintf("%s wraps %s, which is not on PATH", a.Name, w.Command),
-				Fix:     fmt.Sprintf("install %s, or disable add-on %s", w.Command, a.Name),
-			})
 		}
 	}
 	return out
