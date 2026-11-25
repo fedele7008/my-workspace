@@ -97,16 +97,6 @@ func TestOracleDrift(t *testing.T) {
 	}
 }
 
-// findOption returns the option of verb that has the given long spelling.
-func findOption(verb, long string) (optSpec, bool) {
-	for _, o := range verbOptions[verb] {
-		if slices.Contains(o.Longs, long) {
-			return o, true
-		}
-	}
-	return optSpec{}, false
-}
-
 // TestOracleVerbs pins RESEARCH F2 (the ten verbs) and F3 (--depends-on is new in
 // 0.6.1, so a 0.6.0 user would get exit 2 from it).
 func TestOracleVerbs(t *testing.T) {
@@ -114,7 +104,7 @@ func TestOracleVerbs(t *testing.T) {
 	if !slices.Equal(rbtVerbs, want) {
 		t.Fatalf("rbtVerbs = %v, want %v", rbtVerbs, want)
 	}
-	dep, ok := findOption("post", "--depends-on")
+	dep, ok := optionByLong("post", "--depends-on")
 	if !ok {
 		t.Fatal("post has no --depends-on")
 	}
@@ -122,19 +112,19 @@ func TestOracleVerbs(t *testing.T) {
 		t.Errorf("post --depends-on Since = %q, want 0.6.1", dep.Since)
 	}
 	for _, long := range []string{"--target-groups", "--server", "--repository"} {
-		o, ok := findOption("post", long)
+		o, ok := optionByLong("post", long)
 		if !ok || o.Since != "0.6" || o.Takes != takesValue {
 			t.Errorf("post %s = %+v (found %v), want a value option since 0.6", long, o, ok)
 		}
 	}
 	// F3: the p4 options of setup-repo arrived in 0.6.1 as well.
 	for _, long := range []string{"--p4-client", "--p4-passwd", "--p4-port"} {
-		if o, ok := findOption("setup-repo", long); !ok || o.Since != "0.6.1" {
+		if o, ok := optionByLong("setup-repo", long); !ok || o.Since != "0.6.1" {
 			t.Errorf("setup-repo %s = %+v (found %v), want since 0.6.1", long, o, ok)
 		}
 	}
 	// -g's optional value is constrained (F11).
-	g, ok := findOption("post", "--guess-fields")
+	g, ok := optionByLong("post", "--guess-fields")
 	if !ok || g.Takes != takesOptional || !slices.Equal(g.Choices, []string{"auto", "yes", "no"}) || !slices.Equal(g.Shorts, []string{"-g"}) {
 		t.Errorf("post --guess-fields = %+v (found %v)", g, ok)
 	}
@@ -167,6 +157,112 @@ func TestOwnFlagsFree(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+type corpusCase struct {
+	Verb       string   `json:"verb"`
+	Args       []string `json:"args"`
+	Dests      []string `json:"dests"`
+	Rest       []string `json:"rest"`
+	Error      string   `json:"error"`
+	ErrorIndex int      `json:"error_index"`
+}
+
+// TestOracleCorpus replays every case that real Python 2.7 argparse (RBTools
+// 0.6.3) answered through scan: the options argparse assigned, the free
+// arguments it left, and the error class and token when it refused the line.
+// A case the detector gets wrong means a wrong injection decision.
+func TestOracleCorpus(t *testing.T) {
+	data, err := os.ReadFile("testdata/oracle/argparse-corpus.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Schema int          `json:"schema"`
+		Cases  []corpusCase `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &corpus); err != nil {
+		t.Fatal(err)
+	}
+	if corpus.Schema != 1 || len(corpus.Cases) < 300 {
+		t.Fatalf("corpus: schema %d, %d cases", corpus.Schema, len(corpus.Cases))
+	}
+	classes := map[string]int{}
+	failures := 0
+	fail := func(c corpusCase, format string, args ...any) {
+		failures++
+		if failures <= 25 {
+			t.Errorf("%s %q: "+format, append([]any{c.Verb, c.Args}, args...)...)
+		}
+	}
+	for _, c := range corpus.Cases {
+		classes[c.Error]++
+		toks, class := parseArgs(c.Verb, c.Args)
+		if class != c.Error {
+			fail(c, "error class %q, argparse said %q (scan %v)", class, c.Error, kinds(toks))
+			continue
+		}
+		if c.Error != "" {
+			at := -1
+			for _, s := range toks {
+				if s.Kind == tokError {
+					at = s.Index
+				}
+			}
+			if at < 0 {
+				fail(c, "argparse refused the line (%s) but scan has no tokError (scan %v)", c.Error, kinds(toks))
+			} else if c.ErrorIndex >= 0 && at != c.ErrorIndex {
+				fail(c, "tokError at %d, argparse named token %d (%s)", at, c.ErrorIndex, c.Error)
+			}
+			continue
+		}
+		assigned := map[string]bool{}
+		first := -1
+		for _, s := range toks {
+			switch s.Kind {
+			case tokOption:
+				assigned[s.Dest] = true
+			case tokPositional, tokTerminator:
+				if first < 0 {
+					first = s.Index
+				}
+			case tokError:
+				fail(c, "scan reports an error argparse did not (scan %v)", kinds(toks))
+			}
+		}
+		var gotDests []string
+		for d := range assigned {
+			gotDests = append(gotDests, d)
+		}
+		slices.Sort(gotDests)
+		wantDests := slices.Clone(c.Dests)
+		slices.Sort(wantDests)
+		if !slices.Equal(gotDests, wantDests) {
+			fail(c, "dests %v, argparse assigned %v", gotDests, wantDests)
+		}
+		var rest []string
+		if first >= 0 {
+			rest = c.Args[first:]
+			// every token from the first free argument on is free: no option, no value
+			for _, s := range toks {
+				if s.Index >= first && s.Kind != tokPositional && s.Kind != tokTerminator {
+					fail(c, "token %d after the first free argument is %v", s.Index, s.Kind)
+				}
+			}
+		}
+		if !slices.Equal(rest, c.Rest) && !(len(rest) == 0 && len(c.Rest) == 0) {
+			fail(c, "free arguments %q, argparse left %q", rest, c.Rest)
+		}
+	}
+	if failures > 0 {
+		t.Fatalf("%d of %d corpus cases disagree with real argparse", failures, len(corpus.Cases))
+	}
+	// the corpus must hold every class, or a vacuous pass could hide a gap
+	for _, class := range []string{"", "ambiguous", "unrecognized", "expected-argument", "invalid-choice", "ignored-explicit"} {
+		if classes[class] == 0 {
+			t.Errorf("corpus has no %q case", class)
 		}
 	}
 }
