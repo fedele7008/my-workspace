@@ -606,7 +606,7 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 <p>A review request number is easy to lose. The add-on keeps a small record of your review requests, so you can find one again and post to it by name. It never changes anything on the review server itself.</p>
 <h3 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">Saving review requests</a></h3>
 <p>After a successful <code>rbt post</code> that gives a review request the add-on has not seen before, it offers to save it under a short name, an alias. That covers a new request and also <code>rbt post -r NUMBER</code> with a number you never saved.</p>
-<p>A number that is already saved is not offered again. The offer happens after rbt has finished, and rbt's own output and exit status are never changed.</p>
+<p>A number that is already saved is not offered again. The offer happens after rbt has finished, and rbt's own output and exit status are never changed. The add-on reads rbt's output on its way to your terminal, and on a terminal rbt still writes to a terminal, so its login message and its <code>Username:</code> prompt appear in the same order as without the add-on.</p>
 <p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>:</p>
 <ul>
 <li>bugs: tick bugs you saved before, or type a new one. You can leave it empty.</li>

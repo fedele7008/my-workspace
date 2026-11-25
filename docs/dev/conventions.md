@@ -20,7 +20,7 @@ Go, with a floor of Go 1.26 (`go 1.26.0` in `go.mod`). Linux is the only target 
 | `github.com/sahilm/fuzzy` | [Fuzzy matching](../site/en/glossary.html#fuzzy-match), only through `internal/matcher`. |
 | `github.com/gofrs/flock` | The advisory lock behind `fsutil.UpdateFile`. |
 | `github.com/charmbracelet/colorprofile`, `x/ansi` | Detecting how many colors the terminal supports, and width-aware truncation for the picker. |
-| `github.com/creack/pty`, `github.com/rogpeppe/go-internal` | A pseudo-terminal for the interactive tests, and `testscript`. Tests only. |
+| `github.com/creack/pty`, `github.com/rogpeppe/go-internal` | A pseudo-terminal for the interactive tests, and `testscript`. Tests only, except that `creack/pty` is also used in `internal/rbtaddon` to open the pseudo-terminal rbt writes to on Linux. |
 
 ## What not to use
 

@@ -358,11 +358,15 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 | `TestWrapCoreGone` | 셸이 시작된 뒤 코어 바이너리를 지우면 `rbt`는 코어를 찾을 수 없다고 말하고 진짜 rbt를 실행하고, `rbt-ordinary`는 아무 말 없이 실행해요. |
 | `TestWrapHostile` | 적대적인 rc에서, 그리고 init 줄을 두 번 더 source한 뒤에도, 호출은 가짜 rbt에 정확히 한 번 닿고 별칭은 실행되지 않아요. |
 | `TestWrapPostCapture`, `TestWrapPostRepeat` | 래퍼를 거친 `rbt post`는 rbt 자신의 출력을 보여 준 다음, repo와 브랜치로 만든 별칭으로 새 리뷰 요청을 저장하는 작은 폼을 제안해요. `review update ALIAS`는 폼 없이 다시 올리고 `rbt.reviews.yaml`을 그대로 두며, 실패했거나 중단된 post는 아무것도 저장하지 않아요. |
+| `TestWrapPostPromptOrder` | 터미널에서 rbt의 로그인 안내가 `Username:` 프롬프트 위에 세 번 중 세 번 나오고, 래퍼를 거쳐도 rbt의 stdout은 터미널이며, 올라간 줄은 그 터미널을 통해서도 그대로 읽혀서 저장 제안이 동작해요. |
+| `TestWrapPostPTY` | rbt의 프롬프트에서 Ctrl-C를 누르면 130이 돌아오고 터미널 설정과 기록은 그대로예요. rbt 자신의 종료 상태가 돌아오고, `cat`으로 이어진 `rbt post`는 파이프를 유지하면서도 post를 제안해요. 파일로 돌린 stderr는 rbt 자신의 것으로 남고, rbt는 창 크기를 보며 실행 중에 창 크기가 바뀌어도 따라가요. |
 | `TestRbtProfileSwitch` | `review profile use`는 디렉티브 채널로 터미널 하나만 바꾸고, 두 번째 터미널은 계속 기본값을 따라요. |
 | `TestRbtComplete` | Tab이 rbt 자신의 동사와 래퍼의 동사, `--profile` 뒤의 프로필 이름, 리뷰 별칭을 완성해요. |
 | `TestRbtSearch` | `review search`는 저장된 리뷰 요청 위에 미리 걸러 둔 피커를 열어요. Enter는 `review update "$(review search fix)"`로 이어 쓸 수 있는, 탭으로 나눈 한 줄을 출력하고, Esc는 아무것도 출력하지 않고 130으로 끝나요. |
 | `TestRbtProfileForm`, `TestRbtLinkOffer` | 프로필 폼은 프로필과 링크를 만들고 고쳐요. 링크되지 않은 repo에서 성공한 래퍼 호출 뒤에 링크 제안은 한 번만 묻고, 거절은 `state.json`에 기억하고, 실패한 호출 뒤에는 묻지 않아요. |
 | `TestEnableRbtGuided` | 터미널에서 `addons enable rbt`는 덮어쓰기가 무슨 일을 하는지 알려 주고 물은 뒤, 진짜 rbt를 가리는 일을 일부러 하는 것이라고 말하는 질문 하나로 보여 줘요. |
+
+`internal/rbtaddon`의 `TestRunChildPTY`는 의사 터미널 한 쌍만으로 같은 보장을 확인해요. rbt가 쓰는 순서, rbt의 세션과 제어 터미널, 터미널 설정, 창 크기, rbt가 남긴 프로세스, 파이프로의 되돌아감이에요. Linux에서만 돌고 건너뛰는 일이 없으며, 레인 이미지를 만들 때마다 실행돼요.
 
 `test/shelltest/testdata/golden`의 `wrap-bash.golden`, `wrap-zsh.golden`, `wrap-fish.golden`은 렌더링된 래퍼 함수를 고정해요. `TestRenderGolden`이 비교하고 `TestRenderSyntax`가 각 셸의 문법 검사 전용 모드로 돌려 보며, `-update`로 다시 쓰는 방법은 [다른 골든](#golden-init-output)과 같아요. `test/shelltest/testdata/script`의 `rbt_*.txtar` 스크립트는 배포되는 바이너리로 프로필 주입, 링크, 기록, post 캡처, 검색, doctor, export, import를 다루고, 가짜 rbt의 인자 기록을 써요.
 
@@ -377,9 +381,12 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 | `MW_FAKE_RBT_RR` | `post`가 성공하고 이 리뷰 요청 번호를 알려 줘요. 없으면 `post`는 아무것도 출력하지 않아요. |
 | `MW_FAKE_RBT_URL` | `post`가 출력하는 줄의 서버 주소예요. 기본값은 `https://rb.test`예요. |
 | `MW_FAKE_RBT_OUT` | `garbage`로 두면 `post`가 `ok`만 출력해요. 래퍼가 읽을 수 없는 출력을 시험할 때 써요. |
-| `MW_FAKE_RBT_PROMPT` | `1`로 두면 가짜 rbt가 stderr에 `Username: `을 묻고 stdin에서 한 줄을 읽어요. `MW_FAKE_TTY_LOG`와 함께 쓰면 `stdin-is-tty` 또는 `stdin-not-tty`를 기록해요. |
+| `MW_FAKE_RBT_PROMPT` | `1`로 두면 가짜 rbt가 stderr에 `Username: `을 묻고 stdin에서 한 줄을 읽어요. `auth`로 두면 먼저 RBTools 0.6이 stdout에 출력하는 로그인 안내를 출력한 다음 같은 방식으로 물어요. `MW_FAKE_TTY_LOG`와 함께 쓰면 `stdin-is-tty` 또는 `stdin-not-tty`를 기록해요. |
+| `MW_FAKE_STDOUT_LOG` | 가짜 rbt가 시작할 때 한 줄을 덧붙이고, `MW_FAKE_RBT_SLEEP` 뒤에 한 줄을 더 덧붙여요. stdout이 터미널이면 `stdout-is-tty ROWS COLS`, 아니면 `stdout-not-tty`예요. |
 | `MW_FAKE_ENV_LOG` | 가짜 rbt가 시작될 때 받은 `PYTHONUNBUFFERED`, `PYTHONIOENCODING`, `MW_RBT_WRAP_ACTIVE`의 값을 덧붙여요. |
 | `MW_FAKE_RBT_SLEEP` | 답하기 전에 기다릴 초예요. 느린 출력과 시그널 테스트에 써요. |
+
+로그인 안내도 진짜 출력에 고정해 두었어요. `test/fixtures/rbt06-real/auth-banner-*.txt`에는 로그인 쿠키 없이 `rbt post`를 했을 때 진짜 RBTools 0.6과 0.6.3이 stdout에 출력한 내용이 있어요. `TestRealRbt06AuthBanner`가 모든 릴리스를 읽고, `TestFakeMatchesRealRbt06`이 가짜의 `auth` 모드를 그것과 바이트 단위로 비교해요.
 
 txtar 스크립트에서 `argvlog FILE`은 가짜 rbt가 쓴 기록을 한 줄씩 출력해요. 인자마다 자기 대괄호 안에 넣어서 `rbt [post] [--summary] [a b]`처럼 보여요. 인자 안의 공백이 그대로 보이고, 빈 인자는 `[]`로 보여요. 없는 로그는 `no such log`를 출력하고 실패하므로, `! argvlog FILE`로 가짜 rbt가 실행되지 않았음을 확인할 수 있어요. `rbt_inject.txtar`처럼 먼저 `MW_FAKE_LOG`를 `$WORK` 아래 파일로 정하세요.
 

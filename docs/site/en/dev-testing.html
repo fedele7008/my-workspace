@@ -675,6 +675,14 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <td><code>rbt post</code> through the wrapper shows rbt's own output, then offers a small form that saves the new review request under an alias made of the repo and the branch. <code>review update ALIAS</code> posts again without the form and leaves <code>rbt.reviews.yaml</code> as it was, and a failed or interrupted post saves nothing.</td>
 </tr>
 <tr>
+<td><code>TestWrapPostPromptOrder</code></td>
+<td>On a terminal, rbt's login message comes above its <code>Username:</code> prompt in three runs out of three, rbt's stdout is a terminal under the wrapper, and the posted lines are still read through it, so the save offer works.</td>
+</tr>
+<tr>
+<td><code>TestWrapPostPTY</code></td>
+<td>Ctrl-C at rbt's prompt returns 130 and leaves the terminal settings and the records alone, rbt's own status comes back, <code>rbt post</code> piped to <code>cat</code> keeps the pipe and still offers the post, a stderr redirected to a file stays rbt's own, and rbt sees the window size, also after a resize while it runs.</td>
+</tr>
+<tr>
 <td><code>TestRbtProfileSwitch</code></td>
 <td><code>review profile use</code> switches one terminal through the directive channel, and a second terminal keeps following the default.</td>
 </tr>
@@ -697,6 +705,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tbody>
 </table>
 </div>
+<p><code>TestRunChildPTY</code> in <code>internal/rbtaddon</code> checks the same guarantees on a bare pair of pseudo-terminals: the order of rbt's writes, its session and controlling terminal, the terminal settings, the window size, a process that rbt leaves behind and the pipe fallback. It is Linux only, never skips, and runs when each lane image is built.</p>
 <p><code>wrap-bash.golden</code>, <code>wrap-zsh.golden</code> and <code>wrap-fish.golden</code> in <code>test/shelltest/testdata/golden</code> pin the rendered wrapper functions. <code>TestRenderGolden</code> compares them and <code>TestRenderSyntax</code> runs them through each shell's syntax-only mode, and <code>-update</code> rewrites them like the <a href="#golden-init-output">other goldens</a>. Scripts named <code>rbt_*.txtar</code> in <code>test/shelltest/testdata/script</code> cover profile injection, links, records, post capture, search, doctor, export and import through the shipped binaries, using the fake rbt's argument log.</p>
 <h3 id="the-fake-rbt-and-the-rbtools-oracle"><a class="anchor" href="#the-fake-rbt-and-the-rbtools-oracle">The fake rbt and the RBTools oracle</a></h3>
 <p>No test runs the real rbt, which is Python 2 code and needs a server. <code>test/fixtures/bin/mw-fake-argv</code> is installed once and linked under the names <code>kubectl</code>, <code>rbt</code> and <code>git</code>. Each call appends one record to the file named by <code>MW_FAKE_LOG</code> (the name and every argument, each followed by a NUL byte) and exits with <code>MW_FAKE_RC</code>. Called as <code>rbt</code>, it also answers the way RBTools 0.6.3 does: <code>--version</code> prints <code>RBTools 0.6.3</code> on stderr, <code>help</code> prints <code>test/fixtures/rbt-help.txt</code> byte for byte and <code>post</code> prints the four lines of a real post. <code>TestFakeRbt06</code> and <code>TestFakeRbt06Knobs</code> pin this.</p>
@@ -724,7 +733,11 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tr>
 <tr>
 <td><code>MW_FAKE_RBT_PROMPT</code></td>
-<td>Set to <code>1</code>, the fake asks <code>Username: </code> on stderr and reads one line from stdin. With <code>MW_FAKE_TTY_LOG</code> it records <code>stdin-is-tty</code> or <code>stdin-not-tty</code>.</td>
+<td>Set to <code>1</code>, the fake asks <code>Username: </code> on stderr and reads one line from stdin. Set to <code>auth</code>, it first prints the login message that RBTools 0.6 prints on stdout, and then asks the same way. With <code>MW_FAKE_TTY_LOG</code> it records <code>stdin-is-tty</code> or <code>stdin-not-tty</code>.</td>
+</tr>
+<tr>
+<td><code>MW_FAKE_STDOUT_LOG</code></td>
+<td>The fake appends one line when it starts, and one more after <code>MW_FAKE_RBT_SLEEP</code>: <code>stdout-is-tty ROWS COLS</code> when its stdout is a terminal, else <code>stdout-not-tty</code>.</td>
 </tr>
 <tr>
 <td><code>MW_FAKE_ENV_LOG</code></td>
@@ -737,6 +750,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tbody>
 </table>
 </div>
+<p>The login message is pinned to real output too. <code>test/fixtures/rbt06-real/auth-banner-*.txt</code> holds what real RBTools 0.6 and 0.6.3 print on stdout when <code>rbt post</code> has no login cookie. <code>TestRealRbt06AuthBanner</code> reads every release, and <code>TestFakeMatchesRealRbt06</code> compares the fake's <code>auth</code> mode with it byte for byte.</p>
 <p>In a txtar script, <code>argvlog FILE</code> prints the records the fake wrote, one line each, with every argument in its own brackets, like <code>rbt [post] [--summary] [a b]</code>. A space inside an argument stays visible and an empty argument shows as <code>[]</code>. A log that does not exist prints <code>no such log</code> and fails, so <code>! argvlog FILE</code> asserts that the fake never ran. Set <code>MW_FAKE_LOG</code> to a file under <code>$WORK</code> first, as <code>rbt_inject.txtar</code> does.</p>
 <p>The wrapper must know which options rbt 0.6 accepts, in every spelling that Python 2.7's argparse allows. That knowledge is generated from the real releases, never written by hand. <code>make gen-rbt-oracle</code> downloads RBTools 0.6, 0.6.1, 0.6.2 and 0.6.3 and refuses any tarball whose sha256 differs from the pinned value. It then installs them offline in a <code>python:2.7-slim</code> container (no network, no capabilities, a read-only root and no host mount), reads the real argparse parsers and writes <code>internal/rbtaddon/optable_gen.go</code>, <code>internal/rbtaddon/testdata/oracle/optable.json</code>, <code>internal/rbtaddon/testdata/oracle/argparse-corpus.json</code> and <code>test/fixtures/rbt-help.txt</code>. It needs the network once. Afterwards it removes the <code>python:2.7-slim</code> image, unless that image was already there or <code>KEEP_IMAGES=1</code>, and it touches no other image. Run it on purpose and commit the result.</p>
 <p><code>TestOracleDrift</code> is the read-only gate. It fails when <code>optable_gen.go</code> and <code>optable.json</code> disagree, so neither can be edited by hand. <code>TestOracleCorpus</code> replays every case that the real argparse answered through the add-on's matcher: the options assigned, the free arguments left and the error it gave. Both are unit tests in <code>internal/rbtaddon</code>. They need no Docker, and <code>make test</code> runs them.</p>

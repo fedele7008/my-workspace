@@ -217,7 +217,13 @@
 <p>어떤 프로필이 왜 적용되는지, 또는 적용되는 프로필이 없다는 stderr 한 줄이 나와요. 적용할 프로필 옵션이 없는 동사는 아무것도 출력하지 않아요.</p>
 <h3 id="capturing-a-new-review-request"><a class="anchor" href="#capturing-a-new-review-request">새 리뷰 요청 가져오기</a></h3>
 <p><code>rbt post</code>는 애드온이 출력을 읽는 유일한 동사예요. 만들어진 리뷰 요청의 번호가 필요하기 때문이에요. 다른 동사는 모두 <code>exec</code>로 rbt에 넘겨요.</p>
-<p><code>post</code>에서는 진짜 rbt를 기다리는 자식 프로세스로 실행해요. stdout은 파이프이고, 바이트가 도착하는 대로 터미널에 그대로 복사하면서 마지막 64 KiB를 보관해요. stdin과 stderr는 터미널 그대로여서 rbt의 질문이 동작해요. RBTools는 Python 프로그램이라서, stdout이 파이프이면 출력을 버퍼링하고 로케일의 인코딩을 고르는데, 제목에서 실패할 수 있어요. 그래서 애드온은 <code>PYTHONUNBUFFERED=1</code>을 설정해 질문과 줄이 rbt가 출력하는 때에 나타나게 하고, 사용자가 정해 둔 것이 없으면 <code>PYTHONIOENCODING=utf-8</code>도 설정해요.</p>
+<p><code>post</code>에서는 진짜 rbt를 기다리는 자식 프로세스로 실행하고, 출력을 읽는 방식은 애드온 자신의 출력이 어디로 가는지에 따라 달라져요.</p>
+<ul>
+<li>터미널에서는 rbt의 stdout이 애드온이 <code>capture_pty_linux.go</code>에서 여는 의사 터미널이에요. 애드온은 여기서 읽어 바이트가 도착하는 대로 터미널에 복사하고 마지막 64 KiB를 보관해요. rbt의 stderr는 stdout과 똑같은 터미널일 때만 같은 의사 터미널에 합쳐지고, 아니면 사용자가 보낸 곳에 그대로 남아서 <code>2&gt;file</code>은 여전히 파일로 가요. 이유는 순서예요. RBTools는 로그인 안내를 stdout에, <code>Username:</code> 프롬프트를 stderr에 출력하는데, 통로가 둘로 나뉘면 프롬프트가 안내를 앞지를 수 있어요. 통로가 하나이면 rbt 자신의 순서가 지켜지고, 모든 바이트는 애드온이 없을 때 닿았을 터미널에 그대로 닿아요. 의사 터미널을 지나는 줄은 CR LF로 끝나는데, 파서가 이를 받아들여요. 의사 터미널은 사용자 창의 크기를 따르고, 창 크기가 바뀌면 <code>SIGWINCH</code>로 따라가요.</li>
+<li>rbt는 여전히 평범한 자식 프로세스예요. 셸 작업의 세션에 그대로 머물고 사용자의 터미널을 stdin과 제어 터미널로 가지므로, Ctrl-C와 비밀번호 질문은 rbt에 바로 닿아요. 사용자가 입력하는 것은 애드온을 거치지 않고, 터미널 설정도 절대 바꾸지 않아요.</li>
+<li>stdout이 터미널이 아니거나(파이프나 파일) 의사 터미널을 열 수 없으면 rbt의 stdout은 파이프예요. 바이트가 도착하는 대로 복사하고, 마지막 64 KiB를 보관해요.</li>
+</ul>
+<p>두 경우 모두 rbt의 stdin은 터미널 그대로여서 rbt의 질문이 동작해요. RBTools는 Python 프로그램이라서, stdout이 터미널이 아니면 출력을 버퍼링하고 로케일의 인코딩을 고르는데, 제목에서 실패할 수 있어요. 그래서 애드온은 <code>PYTHONUNBUFFERED=1</code>을 설정해 질문과 줄이 rbt가 출력하는 때에 나타나게 하고, 사용자가 정해 둔 것이 없으면 <code>PYTHONIOENCODING=utf-8</code>도 설정해요.</p>
 <p>rbt가 종료 코드 0으로 끝나면 애드온은 보관한 출력에서 rbt 0.6이 출력하는 줄 <code>Review request #N posted.</code>와, 따로 한 줄에 있는 리뷰 URL을 찾아요. 둘 중 하나라도 없으면 아무것도 제안하지 않아요. 래퍼가 돌려주는 상태는 어느 경우에나 rbt의 것이에요.</p>
 <p>호출이 성공한 뒤에 두 가지가 실행되는데, 둘 다 실행 훅(<code>internal/rbtaddon/capture.go</code>의 <code>registerRunHook</code>)이에요. 호출 뒤에 실행하고 싶은 훅이 있으면 그 호출도 기다리는 자식 프로세스가 되고, 훅은 rbt가 종료 코드 0으로 끝났을 때만 실행돼요.</p>
 <ul>

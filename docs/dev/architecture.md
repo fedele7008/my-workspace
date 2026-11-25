@@ -115,7 +115,13 @@ One stderr line says which profile applies and why, or that none does. Verbs tha
 
 `rbt post` is the one verb whose output the add-on reads, because it needs the number of the review request that was created. Every other verb is handed over to rbt with `exec`.
 
-For `post`, real rbt runs as a waited child. Its stdout is a pipe: every byte is copied to the terminal as it arrives, and the last 64 KiB are kept. Its stdin and stderr stay the terminal, so rbt's prompts work. RBTools is a Python program, and with stdout a pipe it would buffer its output and pick the locale's encoding, which can fail on a title. The add-on therefore sets `PYTHONUNBUFFERED=1`, so prompts and lines appear when rbt prints them, and `PYTHONIOENCODING=utf-8` unless the user set one.
+For `post`, real rbt runs as a waited child, and how its output is read depends on where the add-on's own output goes.
+
+- On a terminal, rbt's stdout is a pseudo-terminal that the add-on opens in `capture_pty_linux.go`. The add-on reads it, copies every byte to the terminal as it arrives and keeps the last 64 KiB. rbt's stderr joins the same pseudo-terminal only when it is the very same terminal as stdout, and stays where the user sent it otherwise, so `2>file` still reaches the file. The reason is order: RBTools prints its login message on stdout and its `Username:` prompt on stderr, and with two separate channels the prompt can overtake the message. One channel keeps rbt's own order, and every byte still reaches the terminal it would have reached without the add-on. Lines through a pseudo-terminal end in CR LF, which the parser accepts. The pseudo-terminal takes the size of the user's window and follows a resize through `SIGWINCH`.
+- rbt is still an ordinary child. It stays in the shell job's session and keeps the user's terminal as its stdin and controlling terminal, so Ctrl-C and the password prompt reach rbt directly, nothing the user types passes through the add-on, and the terminal's settings are never changed.
+- When stdout is not a terminal (a pipe or a file), or no pseudo-terminal can be opened, rbt's stdout is a pipe: every byte is copied as it arrives, and the last 64 KiB are kept.
+
+In both cases rbt's stdin stays the terminal, so its prompts work. RBTools is a Python program, and with stdout not a terminal it would buffer its output and pick the locale's encoding, which can fail on a title. The add-on therefore sets `PYTHONUNBUFFERED=1`, so prompts and lines appear when rbt prints them, and `PYTHONIOENCODING=utf-8` unless the user set one.
 
 When rbt exits 0, the add-on reads the kept output for the line rbt 0.6 prints, `Review request #N posted.`, and for the review's URL on a line of its own. When either is missing, nothing is offered. The status the wrapper returns is rbt's in every case.
 

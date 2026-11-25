@@ -354,11 +354,15 @@ The rbt add-on is proven in live bash, zsh and fish sessions with a fake rbt on 
 | `TestWrapCoreGone` | With the core binary deleted after the shell started, `rbt` says the core is not found and runs the real rbt, and `rbt-ordinary` runs it without a word. |
 | `TestWrapHostile` | Under the hostile rc, and after sourcing the init line two more times, each call reaches the fake rbt exactly once and no alias runs. |
 | `TestWrapPostCapture`, `TestWrapPostRepeat` | `rbt post` through the wrapper shows rbt's own output, then offers a small form that saves the new review request under an alias made of the repo and the branch. `review update ALIAS` posts again without the form and leaves `rbt.reviews.yaml` as it was, and a failed or interrupted post saves nothing. |
+| `TestWrapPostPromptOrder` | On a terminal, rbt's login message comes above its `Username:` prompt in three runs out of three, rbt's stdout is a terminal under the wrapper, and the posted lines are still read through it, so the save offer works. |
+| `TestWrapPostPTY` | Ctrl-C at rbt's prompt returns 130 and leaves the terminal settings and the records alone, rbt's own status comes back, `rbt post` piped to `cat` keeps the pipe and still offers the post, a stderr redirected to a file stays rbt's own, and rbt sees the window size, also after a resize while it runs. |
 | `TestRbtProfileSwitch` | `review profile use` switches one terminal through the directive channel, and a second terminal keeps following the default. |
 | `TestRbtComplete` | Tab completes rbt's own verbs and the wrapper's, the profile names after `--profile` and the review aliases. |
 | `TestRbtSearch` | `review search` opens the picker over the saved review requests, pre-filtered. Enter prints one tab-separated line that composes into `review update "$(review search fix)"`, and Esc prints nothing and exits 130. |
 | `TestRbtProfileForm`, `TestRbtLinkOffer` | The profile form creates and edits a profile and its links. After a wrapped call that worked in an unlinked repo, the link offer asks once, remembers a no in `state.json` and asks nothing after a failed call. |
 | `TestEnableRbtGuided` | `addons enable rbt` on a terminal says what the override does, asks, and puts the shadow of the real rbt as one question that says it is on purpose. |
+
+`TestRunChildPTY` in `internal/rbtaddon` checks the same guarantees on a bare pair of pseudo-terminals: the order of rbt's writes, its session and controlling terminal, the terminal settings, the window size, a process that rbt leaves behind and the pipe fallback. It is Linux only, never skips, and runs when each lane image is built.
 
 `wrap-bash.golden`, `wrap-zsh.golden` and `wrap-fish.golden` in `test/shelltest/testdata/golden` pin the rendered wrapper functions. `TestRenderGolden` compares them and `TestRenderSyntax` runs them through each shell's syntax-only mode, and `-update` rewrites them like the [other goldens](#golden-init-output). Scripts named `rbt_*.txtar` in `test/shelltest/testdata/script` cover profile injection, links, records, post capture, search, doctor, export and import through the shipped binaries, using the fake rbt's argument log.
 
@@ -373,9 +377,12 @@ These variables steer the fake rbt:
 | `MW_FAKE_RBT_RR` | `post` succeeds and reports this review request number. Without it, `post` prints nothing. |
 | `MW_FAKE_RBT_URL` | The server address in the lines `post` prints. The default is `https://rb.test`. |
 | `MW_FAKE_RBT_OUT` | Set to `garbage`, `post` prints only `ok`, for output that the wrapper cannot read. |
-| `MW_FAKE_RBT_PROMPT` | Set to `1`, the fake asks `Username: ` on stderr and reads one line from stdin. With `MW_FAKE_TTY_LOG` it records `stdin-is-tty` or `stdin-not-tty`. |
+| `MW_FAKE_RBT_PROMPT` | Set to `1`, the fake asks `Username: ` on stderr and reads one line from stdin. Set to `auth`, it first prints the login message that RBTools 0.6 prints on stdout, and then asks the same way. With `MW_FAKE_TTY_LOG` it records `stdin-is-tty` or `stdin-not-tty`. |
+| `MW_FAKE_STDOUT_LOG` | The fake appends one line when it starts, and one more after `MW_FAKE_RBT_SLEEP`: `stdout-is-tty ROWS COLS` when its stdout is a terminal, else `stdout-not-tty`. |
 | `MW_FAKE_ENV_LOG` | The fake appends the values of `PYTHONUNBUFFERED`, `PYTHONIOENCODING` and `MW_RBT_WRAP_ACTIVE` that it was started with. |
 | `MW_FAKE_RBT_SLEEP` | Seconds to wait before answering, for slow output and signal tests. |
+
+The login message is pinned to real output too. `test/fixtures/rbt06-real/auth-banner-*.txt` holds what real RBTools 0.6 and 0.6.3 print on stdout when `rbt post` has no login cookie. `TestRealRbt06AuthBanner` reads every release, and `TestFakeMatchesRealRbt06` compares the fake's `auth` mode with it byte for byte.
 
 In a txtar script, `argvlog FILE` prints the records the fake wrote, one line each, with every argument in its own brackets, like `rbt [post] [--summary] [a b]`. A space inside an argument stays visible and an empty argument shows as `[]`. A log that does not exist prints `no such log` and fails, so `! argvlog FILE` asserts that the fake never ran. Set `MW_FAKE_LOG` to a file under `$WORK` first, as `rbt_inject.txtar` does.
 

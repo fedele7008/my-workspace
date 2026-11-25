@@ -20,7 +20,7 @@ Go를 쓰고, 최소 버전은 Go 1.26이에요(`go.mod`의 `go 1.26.0`). 대상
 | `github.com/sahilm/fuzzy` | [퍼지 매칭(fuzzy matching)](../../site/ko/glossary.html#fuzzy-match). 반드시 `internal/matcher`를 거쳐요. |
 | `github.com/gofrs/flock` | `fsutil.UpdateFile` 뒤에 있는 권고(advisory) 잠금 |
 | `github.com/charmbracelet/colorprofile`, `x/ansi` | 터미널이 지원하는 색 수 감지, 그리고 피커를 위한 문자 폭 기준 자르기 |
-| `github.com/creack/pty`, `github.com/rogpeppe/go-internal` | 대화형 테스트용 의사 터미널과 `testscript`. 테스트에서만 써요. |
+| `github.com/creack/pty`, `github.com/rogpeppe/go-internal` | 대화형 테스트용 의사 터미널과 `testscript`예요. 테스트에서만 쓰지만, `creack/pty`는 Linux에서 rbt가 출력을 쓰는 의사 터미널을 여는 데도 `internal/rbtaddon`에서 써요. |
 
 ## 쓰지 말아야 할 것
 

@@ -606,7 +606,7 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 <p>리뷰 요청 번호는 잊어버리기 쉬워요. 애드온은 내 리뷰 요청을 작게 기록해 두어서, 다시 찾고 이름으로 게시할 수 있게 해 줘요. 리뷰 서버에 있는 것은 아무것도 바꾸지 않아요.</p>
 <h3 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">리뷰 요청 저장하기</a></h3>
 <p><code>rbt post</code>가 성공해서 애드온이 처음 보는 리뷰 요청이 생기면, 애드온이 짧은 이름인 별칭(alias)으로 저장할지 물어봐요. 새 요청뿐 아니라 저장한 적 없는 번호를 준 <code>rbt post -r NUMBER</code>도 해당돼요.</p>
-<p>이미 저장한 번호는 다시 묻지 않아요. 이 질문은 rbt가 끝난 뒤에 나오고, rbt 자신의 출력과 종료 상태는 절대 바뀌지 않아요.</p>
+<p>이미 저장한 번호는 다시 묻지 않아요. 이 질문은 rbt가 끝난 뒤에 나오고, rbt 자신의 출력과 종료 상태는 절대 바뀌지 않아요. 애드온은 rbt의 출력이 터미널로 가는 길에 읽고, 터미널에서는 rbt가 여전히 터미널에 쓰기 때문에, 로그인 안내와 <code>Username:</code> 프롬프트가 애드온 없이 쓸 때와 같은 순서로 나타나요.</p>
 <p>터미널에서는 <code>save review request #5001 (https://rb.example.com)</code> 같은 제목의 작은 양식이 열려요.</p>
 <ul>
 <li>bugs: 전에 저장한 버그를 고르거나 새 버그를 입력해요. 비워 둬도 돼요.</li>
