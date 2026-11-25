@@ -341,6 +341,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <li>테스트를 밀폐된 상태로 유지하세요. 테스트 홈 아래 경로만 쓰고, 네트워크를 쓰지 않고, 실제 rc 파일이나 저장소는 절대 건드리지 마세요.</li>
 <li>맞는 곳에서 돌리세요. 단위 테스트는 <code>make test</code>, 셸 테스트는 <code>make test-docker LANES=latest SHELLTEST_RUN=TestName</code>으로 돌려요. 커밋하기 전에는 전체 <code>make test-docker</code>를 돌리세요.</li>
 <li>새 애드온은 <code>confAddons</code>에 행 하나를 추가하는 것으로 공통 도움말·완성 검사에 들어가요(<a href="#add-on-conformance">애드온 적합성 검사</a>).</li>
+<li>감싼 명령이 받은 낱말을 봐야 하는 스크립트는 인자를 기록하는 가짜를 써요. <code>MW_FAKE_LOG</code>를 정하고, 명령을 실행하고, <code>argvlog</code>로 확인해요(<a href="#the-fake-rbt-and-the-rbtools-oracle">가짜 rbt와 RBTools 오라클</a>).</li>
 </ol>
 <p>이 단계에서 쓰는 도우미는 아래 '자세한 내용' 절에서 설명해요.</p>
 <h2 id="details-test-helpers"><a class="anchor" href="#details-test-helpers">자세한 내용: 테스트 도우미</a></h2>
@@ -598,7 +599,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
 <h3 id="add-on-conformance"><a class="anchor" href="#add-on-conformance">애드온 적합성 검사</a></h3>
 <p>저장소에 있는 모든 애드온은 도움말과 완성에 같은 규칙을 따라야 해서, 테스트 하나가 전부를 증명해요. <code>conformance_help_test.go</code>의 <code>TestAddonConformanceHelp</code>가 <code>confAddons</code> 표를 돌면서, 애드온 바이너리를 <code>/opt/mw/addons</code>에서 직접 실행해요. 프로토콜 환경이 있고, 터미널은 없고, stdin은 비어 있어요. 명령 id마다 id 앞에 <code>x</code>를 붙인 사용자 이름을 정해 주기 때문에, 사용자 이름 대신 기본 명령 이름을 말하는 메시지는 실패로 드러나요.</p>
-<p><code>confAddons</code>의 행은 <code>Name</code>, <code>Commands</code>, <code>ConfigBody</code> 세 필드로 되어 있어요. <code>Commands</code>는 명령 id를 그 하위 명령에 대응시키고, 빈 문자열은 명령 자체를 뜻해요. 그래서 <code>"repo": {"", "add"}</code>는 <code>repo</code>와 <code>repo add</code>를 검사해요. <code>ConfigBody</code>는 실행 전에 써 두는, 그 애드온의 올바른 설정 파일이에요. 지금은 <code>example</code>과 <code>repo</code>가 있어요. Phase 4에서 6까지의 rbt, kube, env 애드온이 각각 행을 하나씩 더하면 되고, 다른 테스트 코드는 필요 없어요.</p>
+<p><code>confAddons</code>의 행은 <code>Name</code>, <code>Commands</code>, <code>ConfigBody</code> 필드와 선택 필드 <code>PassThrough</code>로 되어 있어요. <code>Commands</code>는 명령 id를 그 하위 명령에 대응시키고, 빈 문자열은 명령 자체를 뜻해요. 그래서 <code>"repo": {"", "add"}</code>는 <code>repo</code>와 <code>repo add</code>를 검사해요. <code>ConfigBody</code>는 실행 전에 써 두는, 그 애드온의 올바른 설정 파일이에요. 지금은 <code>example</code>, <code>repo</code>, <code>rbt</code>가 있어요. Phase 5와 6의 kube, env 애드온이 각각 행을 하나씩 더하면 되고, 다른 테스트 코드는 필요 없어요. <code>PassThrough</code>는 자기가 모르는 낱말을 감싸는 프로그램에 넘기는 명령 id를 적어요. 그래서 잘못된 플래그는 사용법 오류가 아니라 그 프로그램이 판단할 일이에요. <code>rbt</code> 행은 <code>rbt</code>에 이것을 설정해요. 사용법 오류 검사는 맨 <code>rbt</code>에서만 건너뛰고, 도움말 검사와 하위 명령마다의 잘못된 플래그 검사는 그대로 돌아요.</p>
 <p>모든 행에 대해 테스트가 증명하는 것은 아래와 같아요.</p>
 <div class="table-wrap">
 <table>
@@ -632,6 +633,115 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tbody>
 </table>
 </div>
+<h3 id="the-rbt-wrapper"><a class="anchor" href="#the-rbt-wrapper">rbt 래퍼</a></h3>
+<p>rbt 애드온은 <code>PATH</code>에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세션에서 검증해요(<a href="#the-fake-rbt-and-the-rbtools-oracle">가짜 rbt</a>는 바로 다음에 설명해요). 테스트는 <code>test/shelltest</code>의 <code>wrap_test.go</code>와 <code>rbt_*_test.go</code> 파일에 있고, 하나하나가 레인의 모든 셸에서 돌아요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>테스트</th>
+<th>증명하는 것</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestWrapOverride</code></td>
+<td>기본인 덮어쓰기 방식에서 <code>rbt</code>는 래퍼 함수이고 <code>rbt-ordinary</code>는 가짜 rbt에 바로 닿아요. 가짜 rbt는 입력한 낱말을 그대로 받고, rbt의 종료 상태가 돌아오고, 셸이 시작될 때는 rbt를 실행하지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestWrapSideBySide</code></td>
+<td><code>wraps.rbt.mode</code>를 <code>side-by-side</code>로 하면 <code>rbt</code>는 그대로이고, <code>rbt-enhanced</code>가 래퍼이며, 탈출구는 없어요.</td>
+</tr>
+<tr>
+<td><code>TestWrapNames</code></td>
+<td><code>commands.rbt</code>는 래퍼 이름을, <code>wraps.rbt.original</code>은 탈출구 이름을 바꿔요.</td>
+</tr>
+<tr>
+<td><code>TestWrapFallback</code></td>
+<td>꺼진 애드온, 지워진 애드온 바이너리, 파싱할 수 없는 <code>config.yaml</code>일 때도 같은 인자로 진짜 rbt를 실행하고 stderr에 한 줄을 출력해요. rbt 자신의 0이 아닌 종료 상태도 돌아와요.</td>
+</tr>
+<tr>
+<td><code>TestWrapStatusAndTTY</code></td>
+<td>rbt가 터미널을 그대로 가져요. 가짜 rbt가 프롬프트를 띄우고 한 줄을 읽는데, 래퍼를 거쳐도 탈출구를 거쳐도 그 stdin은 터미널이에요. 둘 다 rbt의 종료 상태가 돌아와요.</td>
+</tr>
+<tr>
+<td><code>TestWrapCoreGone</code></td>
+<td>셸이 시작된 뒤 코어 바이너리를 지우면 <code>rbt</code>는 코어를 찾을 수 없다고 말하고 진짜 rbt를 실행하고, <code>rbt-ordinary</code>는 아무 말 없이 실행해요.</td>
+</tr>
+<tr>
+<td><code>TestWrapHostile</code></td>
+<td>적대적인 rc에서, 그리고 init 줄을 두 번 더 source한 뒤에도, 호출은 가짜 rbt에 정확히 한 번 닿고 별칭은 실행되지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestWrapPostCapture</code>, <code>TestWrapPostRepeat</code></td>
+<td>래퍼를 거친 <code>rbt post</code>는 rbt 자신의 출력을 보여 준 다음, repo와 브랜치로 만든 별칭으로 새 리뷰 요청을 저장하는 작은 폼을 제안해요. <code>review update ALIAS</code>는 폼 없이 다시 올리고 <code>rbt.reviews.yaml</code>을 그대로 두며, 실패했거나 중단된 post는 아무것도 저장하지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestRbtProfileSwitch</code></td>
+<td><code>review profile use</code>는 디렉티브 채널로 터미널 하나만 바꾸고, 두 번째 터미널은 계속 기본값을 따라요.</td>
+</tr>
+<tr>
+<td><code>TestRbtComplete</code></td>
+<td>Tab이 rbt 자신의 동사와 래퍼의 동사, <code>--profile</code> 뒤의 프로필 이름, 리뷰 별칭을 완성해요.</td>
+</tr>
+<tr>
+<td><code>TestRbtSearch</code></td>
+<td><code>review search</code>는 저장된 리뷰 요청 위에 미리 걸러 둔 피커를 열어요. Enter는 <code>review update "$(review search fix)"</code>로 이어 쓸 수 있는, 탭으로 나눈 한 줄을 출력하고, Esc는 아무것도 출력하지 않고 130으로 끝나요.</td>
+</tr>
+<tr>
+<td><code>TestRbtProfileForm</code>, <code>TestRbtLinkOffer</code></td>
+<td>프로필 폼은 프로필과 링크를 만들고 고쳐요. 링크되지 않은 repo에서 성공한 래퍼 호출 뒤에 링크 제안은 한 번만 묻고, 거절은 <code>state.json</code>에 기억하고, 실패한 호출 뒤에는 묻지 않아요.</td>
+</tr>
+<tr>
+<td><code>TestEnableRbtGuided</code></td>
+<td>터미널에서 <code>addons enable rbt</code>는 덮어쓰기가 무슨 일을 하는지 알려 주고 물은 뒤, 진짜 rbt를 가리는 일을 일부러 하는 것이라고 말하는 질문 하나로 보여 줘요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>test/shelltest/testdata/golden</code>의 <code>wrap-bash.golden</code>, <code>wrap-zsh.golden</code>, <code>wrap-fish.golden</code>은 렌더링된 래퍼 함수를 고정해요. <code>TestRenderGolden</code>이 비교하고 <code>TestRenderSyntax</code>가 각 셸의 문법 검사 전용 모드로 돌려 보며, <code>-update</code>로 다시 쓰는 방법은 <a href="#golden-init-output">다른 골든</a>과 같아요. <code>test/shelltest/testdata/script</code>의 <code>rbt_*.txtar</code> 스크립트는 배포되는 바이너리로 프로필 주입, 링크, 기록, post 캡처, 검색, doctor, export, import를 다루고, 가짜 rbt의 인자 기록을 써요.</p>
+<h3 id="the-fake-rbt-and-the-rbtools-oracle"><a class="anchor" href="#the-fake-rbt-and-the-rbtools-oracle">가짜 rbt와 RBTools 오라클</a></h3>
+<p>어떤 테스트도 진짜 rbt를 실행하지 않아요. 진짜 rbt는 Python 2 코드이고 서버가 필요해요. <code>test/fixtures/bin/mw-fake-argv</code>를 한 번 설치하고 <code>kubectl</code>, <code>rbt</code>, <code>git</code>라는 이름으로 링크해요. 호출마다 <code>MW_FAKE_LOG</code>가 가리키는 파일에 기록 하나(이름과 인자마다 뒤에 NUL 바이트)를 덧붙이고 <code>MW_FAKE_RC</code>로 종료해요. <code>rbt</code>라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요. <code>--version</code>은 stderr에 <code>RBTools 0.6.3</code>을 출력하고, <code>help</code>는 <code>test/fixtures/rbt-help.txt</code>를 바이트 그대로 출력하고, <code>post</code>는 진짜 post의 네 줄을 출력해요. <code>TestFakeRbt06</code>과 <code>TestFakeRbt06Knobs</code>가 이를 고정해요.</p>
+<p>가짜 rbt는 아래 변수로 조종해요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>변수</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MW_FAKE_RBT_RR</code></td>
+<td><code>post</code>가 성공하고 이 리뷰 요청 번호를 알려 줘요. 없으면 <code>post</code>는 아무것도 출력하지 않아요.</td>
+</tr>
+<tr>
+<td><code>MW_FAKE_RBT_URL</code></td>
+<td><code>post</code>가 출력하는 줄의 서버 주소예요. 기본값은 <code>https://rb.test</code>예요.</td>
+</tr>
+<tr>
+<td><code>MW_FAKE_RBT_OUT</code></td>
+<td><code>garbage</code>로 두면 <code>post</code>가 <code>ok</code>만 출력해요. 래퍼가 읽을 수 없는 출력을 시험할 때 써요.</td>
+</tr>
+<tr>
+<td><code>MW_FAKE_RBT_PROMPT</code></td>
+<td><code>1</code>로 두면 가짜 rbt가 stderr에 <code>Username: </code>을 묻고 stdin에서 한 줄을 읽어요. <code>MW_FAKE_TTY_LOG</code>와 함께 쓰면 <code>stdin-is-tty</code> 또는 <code>stdin-not-tty</code>를 기록해요.</td>
+</tr>
+<tr>
+<td><code>MW_FAKE_ENV_LOG</code></td>
+<td>가짜 rbt가 시작될 때 받은 <code>PYTHONUNBUFFERED</code>, <code>PYTHONIOENCODING</code>, <code>MW_RBT_WRAP_ACTIVE</code>의 값을 덧붙여요.</td>
+</tr>
+<tr>
+<td><code>MW_FAKE_RBT_SLEEP</code></td>
+<td>답하기 전에 기다릴 초예요. 느린 출력과 시그널 테스트에 써요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>txtar 스크립트에서 <code>argvlog FILE</code>은 가짜 rbt가 쓴 기록을 한 줄씩 출력해요. 인자마다 자기 대괄호 안에 넣어서 <code>rbt [post] [--summary] [a b]</code>처럼 보여요. 인자 안의 공백이 그대로 보이고, 빈 인자는 <code>[]</code>로 보여요. 없는 로그는 <code>no such log</code>를 출력하고 실패하므로, <code>! argvlog FILE</code>로 가짜 rbt가 실행되지 않았음을 확인할 수 있어요. <code>rbt_inject.txtar</code>처럼 먼저 <code>MW_FAKE_LOG</code>를 <code>$WORK</code> 아래 파일로 정하세요.</p>
+<p>래퍼는 Python 2.7 argparse가 허용하는 모든 표기로 rbt 0.6이 받는 옵션을 알아야 해요. 이 지식은 진짜 릴리스에서 생성하고 손으로 쓰지 않아요. <code>make gen-rbt-oracle</code>은 RBTools 0.6, 0.6.1, 0.6.2, 0.6.3을 내려받고, sha256이 고정된 값과 다른 tarball은 거부해요. 그런 다음 <code>python:2.7-slim</code> 컨테이너(네트워크 없음, capability 없음, 읽기 전용 루트, 호스트 마운트 없음)에서 오프라인으로 설치하고, 진짜 argparse 파서를 읽어서 <code>internal/rbtaddon/optable_gen.go</code>, <code>internal/rbtaddon/testdata/oracle/optable.json</code>, <code>internal/rbtaddon/testdata/oracle/argparse-corpus.json</code>, <code>test/fixtures/rbt-help.txt</code>를 써요. 네트워크가 한 번 필요해요. 끝나면 <code>python:2.7-slim</code> 이미지를 지우고, 이미 있던 이미지이거나 <code>KEEP_IMAGES=1</code>이면 지우지 않으며, 다른 이미지는 건드리지 않아요. 일부러 실행하고 결과를 커밋하세요.</p>
+<p><code>TestOracleDrift</code>는 읽기 전용 게이트예요. <code>optable_gen.go</code>와 <code>optable.json</code>이 다르면 실패하므로 둘 다 손으로 고칠 수 없어요. <code>TestOracleCorpus</code>는 진짜 argparse가 답한 모든 사례를 애드온의 매처로 다시 돌려요. 할당된 옵션, 남은 자유 인자, 낸 오류를 비교해요. 둘 다 <code>internal/rbtaddon</code>의 단위 테스트예요. Docker가 필요 없고 <code>make test</code>가 돌려요.</p>
 <h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">워크스페이스 옮기기와 점검하기</a></h3>
 <p>export, import, 셸 훅, <code>doctor</code>는 사용자 홈의 파일을 바꾸기 때문에, 이들의 테스트는 쓰고 버리는 홈의 실제 파일을 써요. 대부분 txtar 스크립트이고, 스크립트마다 답할 질문이 하나씩 있어요. export나 import를 하는 스크립트는 환경 변수로 비밀번호를 정하고, <code>grep</code>과 <code>cmp</code>로 결과를 확인해요.</p>
 <pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery

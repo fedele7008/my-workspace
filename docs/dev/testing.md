@@ -194,6 +194,7 @@ Pick the layer first, because it decides both where the file goes and which comm
 3. Keep tests hermetic: only paths under the test home, no network, and never your real rc files or repositories.
 4. Run it where it belongs: `make test` for unit tests, and `make test-docker LANES=latest SHELLTEST_RUN=TestName` for a shell test. Run the full `make test-docker` before you commit.
 5. A new add-on joins the shared help and completion checks by adding one row to `confAddons` ([Add-on conformance](#add-on-conformance)).
+6. A script that must see the words a wrapped command received uses the argv-logging fakes: set `MW_FAKE_LOG`, run the command and assert with `argvlog` ([The fake rbt and the RBTools oracle](#the-fake-rbt-and-the-rbtools-oracle)).
 
 The helpers these steps use are described in the Details sections below.
 
@@ -327,7 +328,7 @@ go test ./test/shelltest -run '^TestRenderGolden$' -update
 
 Every add-on in the repository has to follow the same rules for help and completion, so one test proves them for all of them. `TestAddonConformanceHelp` in `conformance_help_test.go` loops over the `confAddons` table. It runs each add-on binary directly from `/opt/mw/addons`, with the protocol environment, no terminal and an empty stdin. Every command id gets a user name made of the id with an `x` in front, so a message that names a default command instead shows up as a failure.
 
-A row of `confAddons` has three fields: `Name`, `Commands` and `ConfigBody`. `Commands` maps a command id to its sub-commands, where the empty string is the command itself, so `"repo": {"", "add"}` checks `repo` and `repo add`. `ConfigBody` is a valid config file for the add-on, written before the run. The rows today are `example` and `repo`. The rbt, kube and env add-ons of Phases 4 to 6 each add a row, and no other test code is needed.
+A row of `confAddons` has the fields `Name`, `Commands` and `ConfigBody`, and an optional `PassThrough`. `Commands` maps a command id to its sub-commands, where the empty string is the command itself, so `"repo": {"", "add"}` checks `repo` and `repo add`. `ConfigBody` is a valid config file for the add-on, written before the run. The rows today are `example`, `repo` and `rbt`. The kube and env add-ons of Phases 5 and 6 each add a row, and no other test code is needed. `PassThrough` lists the command ids whose bare command hands words it does not know to the program it wraps, so a bad flag is that program's to judge and not a usage error. The `rbt` row sets it for `rbt`: the usage-error check is skipped for the bare `rbt` only, and its help checks and every sub-command's bad-flag check still run.
 
 For every row the test proves:
 
@@ -338,6 +339,49 @@ For every row the test proves:
 | Usage error | A bad flag gives exactly three stderr lines and exit 2, with an empty stdout. The second line starts with `usage: ` and the user's name, and the third is `run '<name> -h' for help`. |
 | Completion | `__complete` answers exactly one JSON object whose candidates include every sub-command. |
 | Validation | When the manifest declares `validate`, it also declares files, and `__validate` accepts the valid file. |
+
+### The rbt wrapper
+
+The rbt add-on is proven in live bash, zsh and fish sessions with a fake rbt on `PATH` ([the fake rbt](#the-fake-rbt-and-the-rbtools-oracle) is described next). The tests are in `wrap_test.go` and the `rbt_*_test.go` files of `test/shelltest`, and each one runs in every shell of the lane.
+
+| Test | What it proves |
+| --- | --- |
+| `TestWrapOverride` | In the default override mode `rbt` is the wrapper function and `rbt-ordinary` reaches the fake rbt directly. The fake gets exactly the words typed, rbt's exit status comes back, and nothing runs rbt at shell start. |
+| `TestWrapSideBySide` | With `wraps.rbt.mode` set to `side-by-side`, `rbt` is left alone, `rbt-enhanced` is the wrapper and there is no escape hatch. |
+| `TestWrapNames` | `commands.rbt` renames the wrapper and `wraps.rbt.original` renames the escape hatch. |
+| `TestWrapFallback` | A disabled add-on, a removed add-on binary and an unparsable `config.yaml` each still run the real rbt with the same arguments and print one line on stderr. rbt's own non-zero status comes back. |
+| `TestWrapStatusAndTTY` | rbt keeps the terminal: the fake prompts and reads a line, and its stdin is a terminal through the wrapper and through the escape hatch. rbt's status comes back from both. |
+| `TestWrapCoreGone` | With the core binary deleted after the shell started, `rbt` says the core is not found and runs the real rbt, and `rbt-ordinary` runs it without a word. |
+| `TestWrapHostile` | Under the hostile rc, and after sourcing the init line two more times, each call reaches the fake rbt exactly once and no alias runs. |
+| `TestWrapPostCapture`, `TestWrapPostRepeat` | `rbt post` through the wrapper shows rbt's own output, then offers a small form that saves the new review request under an alias made of the repo and the branch. `review update ALIAS` posts again without the form and leaves `rbt.reviews.yaml` as it was, and a failed or interrupted post saves nothing. |
+| `TestRbtProfileSwitch` | `review profile use` switches one terminal through the directive channel, and a second terminal keeps following the default. |
+| `TestRbtComplete` | Tab completes rbt's own verbs and the wrapper's, the profile names after `--profile` and the review aliases. |
+| `TestRbtSearch` | `review search` opens the picker over the saved review requests, pre-filtered. Enter prints one tab-separated line that composes into `review update "$(review search fix)"`, and Esc prints nothing and exits 130. |
+| `TestRbtProfileForm`, `TestRbtLinkOffer` | The profile form creates and edits a profile and its links. After a wrapped call that worked in an unlinked repo, the link offer asks once, remembers a no in `state.json` and asks nothing after a failed call. |
+| `TestEnableRbtGuided` | `addons enable rbt` on a terminal says what the override does, asks, and puts the shadow of the real rbt as one question that says it is on purpose. |
+
+`wrap-bash.golden`, `wrap-zsh.golden` and `wrap-fish.golden` in `test/shelltest/testdata/golden` pin the rendered wrapper functions. `TestRenderGolden` compares them and `TestRenderSyntax` runs them through each shell's syntax-only mode, and `-update` rewrites them like the [other goldens](#golden-init-output). Scripts named `rbt_*.txtar` in `test/shelltest/testdata/script` cover profile injection, links, records, post capture, search, doctor, export and import through the shipped binaries, using the fake rbt's argument log.
+
+### The fake rbt and the RBTools oracle
+
+No test runs the real rbt, which is Python 2 code and needs a server. `test/fixtures/bin/mw-fake-argv` is installed once and linked under the names `kubectl`, `rbt` and `git`. Each call appends one record to the file named by `MW_FAKE_LOG` (the name and every argument, each followed by a NUL byte) and exits with `MW_FAKE_RC`. Called as `rbt`, it also answers the way RBTools 0.6.3 does: `--version` prints `RBTools 0.6.3` on stderr, `help` prints `test/fixtures/rbt-help.txt` byte for byte and `post` prints the four lines of a real post. `TestFakeRbt06` and `TestFakeRbt06Knobs` pin this.
+
+These variables steer the fake rbt:
+
+| Variable | What it does |
+| --- | --- |
+| `MW_FAKE_RBT_RR` | `post` succeeds and reports this review request number. Without it, `post` prints nothing. |
+| `MW_FAKE_RBT_URL` | The server address in the lines `post` prints. The default is `https://rb.test`. |
+| `MW_FAKE_RBT_OUT` | Set to `garbage`, `post` prints only `ok`, for output that the wrapper cannot read. |
+| `MW_FAKE_RBT_PROMPT` | Set to `1`, the fake asks `Username: ` on stderr and reads one line from stdin. With `MW_FAKE_TTY_LOG` it records `stdin-is-tty` or `stdin-not-tty`. |
+| `MW_FAKE_ENV_LOG` | The fake appends the values of `PYTHONUNBUFFERED`, `PYTHONIOENCODING` and `MW_RBT_WRAP_ACTIVE` that it was started with. |
+| `MW_FAKE_RBT_SLEEP` | Seconds to wait before answering, for slow output and signal tests. |
+
+In a txtar script, `argvlog FILE` prints the records the fake wrote, one line each, with every argument in its own brackets, like `rbt [post] [--summary] [a b]`. A space inside an argument stays visible and an empty argument shows as `[]`. A log that does not exist prints `no such log` and fails, so `! argvlog FILE` asserts that the fake never ran. Set `MW_FAKE_LOG` to a file under `$WORK` first, as `rbt_inject.txtar` does.
+
+The wrapper must know which options rbt 0.6 accepts, in every spelling that Python 2.7's argparse allows. That knowledge is generated from the real releases, never written by hand. `make gen-rbt-oracle` downloads RBTools 0.6, 0.6.1, 0.6.2 and 0.6.3 and refuses any tarball whose sha256 differs from the pinned value. It then installs them offline in a `python:2.7-slim` container (no network, no capabilities, a read-only root and no host mount), reads the real argparse parsers and writes `internal/rbtaddon/optable_gen.go`, `internal/rbtaddon/testdata/oracle/optable.json`, `internal/rbtaddon/testdata/oracle/argparse-corpus.json` and `test/fixtures/rbt-help.txt`. It needs the network once. Afterwards it removes the `python:2.7-slim` image, unless that image was already there or `KEEP_IMAGES=1`, and it touches no other image. Run it on purpose and commit the result.
+
+`TestOracleDrift` is the read-only gate. It fails when `optable_gen.go` and `optable.json` disagree, so neither can be edited by hand. `TestOracleCorpus` replays every case that the real argparse answered through the add-on's matcher: the options assigned, the free arguments left and the error it gave. Both are unit tests in `internal/rbtaddon`. They need no Docker, and `make test` runs them.
 
 ### Moving a workspace and checking it
 
