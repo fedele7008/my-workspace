@@ -127,6 +127,10 @@ func newRunCmd() *cobra.Command {
 // manifest check applies to a wrap.
 var wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
+// execWrapped replaces the process with the real command of a wrap fallback. It is
+// syscall.Exec, a variable only so the tests can see what would have been exec'd.
+var execWrapped = syscall.Exec
+
 // runAddon runs command cmdID of add-on name. wrap is the real command the call
 // wraps ("" for a plain add-on function); this plan only carries it, the fallback
 // to the real command when the add-on cannot start is Plan 04-06.

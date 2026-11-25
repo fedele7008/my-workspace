@@ -390,3 +390,220 @@ func TestChildEnv(t *testing.T) {
 		t.Errorf("core-set names/ui lost: %v", got)
 	}
 }
+
+// wrapExec records what the fallback would have exec'd: the file, the argument
+// vector and the environment. It stands in for syscall.Exec, which never returns.
+type wrapExec struct {
+	calls int
+	path  string
+	argv  []string
+	env   []string
+	err   error // what the stand-in returns (nil: pretend the exec took over)
+}
+
+func stubExecWrapped(t *testing.T) *wrapExec {
+	t.Helper()
+	rec := &wrapExec{}
+	old := execWrapped
+	execWrapped = func(path string, argv, env []string) error {
+		rec.calls++
+		rec.path, rec.argv, rec.env = path, argv, env
+		return rec.err
+	}
+	t.Cleanup(func() { execWrapped = old })
+	return rec
+}
+
+// wrapSetup isolates the environment, puts a fake `rbt` on PATH and writes the
+// given config.yaml (an empty string writes none). It returns the PATH dir and a
+// directory standing in for the shell wrapper's temp directory, whose
+// MW_DIRECTIVE_FILE is set so the fallback has something to leave behind.
+func wrapSetup(t *testing.T, configYAML string) (pathDir, tmpDir string) {
+	t.Helper()
+	isolateEnv(t)
+	home := os.Getenv("HOME")
+	pathDir = filepath.Join(home, "pathbin")
+	writeExe(t, pathDir, "rbt", "#!/bin/sh\nexit 0\n")
+	tmpDir = filepath.Join(home, "wraptmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if configYAML != "" {
+		cfgDir := os.Getenv("MW_CONFIG_DIR")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(configYAML), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", pathDir+":/usr/bin:/bin")
+	t.Setenv("MW_SHELL", "bash")
+	t.Setenv(protocol.EnvDirectiveFile, filepath.Join(tmpDir, "mw.directive"))
+	return pathDir, tmpDir
+}
+
+// wantFallback checks one fallback: the single stderr line, the real rbt exec'd
+// with the original arguments, the environment without the directive file, and
+// nothing left in the temp directory.
+func wantFallback(t *testing.T, rc int, stderr string, rec *wrapExec, pathDir, tmpDir, reason string, args ...string) {
+	t.Helper()
+	if rc != 0 {
+		t.Errorf("rc = %d, want 0 (the stand-in exec returned nil)", rc)
+	}
+	line := "my-workspace: rbt: " + reason + "; running the original rbt\n"
+	if stderr != line {
+		t.Errorf("stderr = %q, want exactly %q", stderr, line)
+	}
+	if rec.calls != 1 {
+		t.Fatalf("exec'd %d times, want 1", rec.calls)
+	}
+	if want := filepath.Join(pathDir, "rbt"); rec.path != want {
+		t.Errorf("exec'd %q, want the PATH rbt %q", rec.path, want)
+	}
+	if got, want := strings.Join(rec.argv, "\x00"), strings.Join(append([]string{"rbt"}, args...), "\x00"); got != want {
+		t.Errorf("argv = %q, want %q", rec.argv, append([]string{"rbt"}, args...))
+	}
+	for _, kv := range rec.env {
+		if strings.HasPrefix(kv, protocol.EnvDirectiveFile+"=") {
+			t.Errorf("the real rbt would see %s", kv)
+		}
+	}
+	left, _ := os.ReadDir(tmpDir)
+	if len(left) != 0 {
+		t.Errorf("fallback left %d file(s) in the temp directory, want none", len(left))
+	}
+}
+
+// TestRunWrapFallback (WRAP-03, D-29, T-04-13..15): with --wrap set, each way the
+// add-on can fail before it starts ends in the real command with the arguments
+// unchanged, one stderr line, and nothing left behind.
+func TestRunWrapFallback(t *testing.T) {
+	enabled := "schema: 1\naddons:\n  rbt:\n    enabled: true\n"
+	t.Run("not enabled", func(t *testing.T) {
+		pathDir, tmpDir := wrapSetup(t, "schema: 1\naddons:\n  rbt:\n    enabled: false\n")
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"status", "--all"})
+		wantFallback(t, rc, errb.String(), rec, pathDir, tmpDir, "add-on rbt is not enabled", "status", "--all")
+	})
+	t.Run("not found", func(t *testing.T) {
+		pathDir, tmpDir := wrapSetup(t, enabled)
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"post", "-r", "42"})
+		wantFallback(t, rc, errb.String(), rec, pathDir, tmpDir, "add-on rbt not found", "post", "-r", "42")
+	})
+	t.Run("config unusable", func(t *testing.T) {
+		pathDir, tmpDir := wrapSetup(t, "schema: 1\naddons: [this is: not: valid\n")
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"status"})
+		wantFallback(t, rc, errb.String(), rec, pathDir, tmpDir, "config.yaml unusable", "status")
+	})
+	t.Run("could not start", func(t *testing.T) {
+		pathDir, tmpDir := wrapSetup(t, enabled)
+		// Executable bit but no interpreter line and not an object file: exec says
+		// ENOEXEC, which is a Start error, after the directive file was made.
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-rbt", "\x00\x01 not a program\n")
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"status"})
+		wantFallback(t, rc, errb.String(), rec, pathDir, tmpDir, "add-on rbt could not start", "status")
+	})
+	t.Run("through run --wrap", func(t *testing.T) {
+		pathDir, tmpDir := wrapSetup(t, "schema: 1\naddons:\n  rbt:\n    enabled: false\n")
+		rec := stubExecWrapped(t)
+		var out, errb bytes.Buffer
+		rc := Run([]string{"run", "--wrap", "rbt", "rbt", "rbt", "--", "diff", "--", "-x"}, &out, &errb)
+		wantFallback(t, rc, errb.String(), rec, pathDir, tmpDir, "add-on rbt is not enabled", "diff", "--", "-x")
+	})
+}
+
+// TestRunWrapNoRealCommand: the fallback needs a real command to run; one that is
+// not on PATH (or only as a relative PATH entry) is 127 and nothing is exec'd.
+func TestRunWrapNoRealCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path func(pathDir string) string
+	}{
+		{"absent", func(string) string { return "/usr/bin:/bin" }},
+		{"relative entry only", func(string) string { return ".:/usr/bin:/bin" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pathDir, _ := wrapSetup(t, "schema: 1\naddons:\n  rbt:\n    enabled: false\n")
+			if tc.name == "relative entry only" {
+				// rbt exists in the working directory, which a "." entry would pick.
+				t.Chdir(pathDir)
+			}
+			t.Setenv("PATH", tc.path(pathDir))
+			rec := stubExecWrapped(t)
+			var errb bytes.Buffer
+			rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"status"})
+			if rc != 127 {
+				t.Errorf("rc = %d, want 127", rc)
+			}
+			if rec.calls != 0 {
+				t.Errorf("exec'd %d times, want 0", rec.calls)
+			}
+			if want := "my-workspace: rbt: rbt not found on PATH\n"; errb.String() != want {
+				t.Errorf("stderr = %q, want %q", errb.String(), want)
+			}
+		})
+	}
+}
+
+// TestRunWrapExecFails: an exec that returns (permission lost between lookup and
+// exec) is reported and is 126, not a silent success.
+func TestRunWrapExecFails(t *testing.T) {
+	wrapSetup(t, "schema: 1\naddons:\n  rbt:\n    enabled: false\n")
+	rec := stubExecWrapped(t)
+	rec.err = syscall.EACCES
+	var errb bytes.Buffer
+	if rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"status"}); rc != 126 {
+		t.Errorf("rc = %d, want 126; stderr %q", rc, errb.String())
+	}
+	if !strings.Contains(errb.String(), "cannot run the original rbt") {
+		t.Errorf("stderr = %q, want it to say the original rbt could not run", errb.String())
+	}
+}
+
+// TestRunWrapUnchanged: without --wrap every existing exit code is as before and
+// nothing is exec'd; with --wrap an add-on that started and failed on its own is
+// not a reason to fall back.
+func TestRunWrapUnchanged(t *testing.T) {
+	t.Run("not enabled is 127 without wrap", func(t *testing.T) {
+		wrapSetup(t, "schema: 1\naddons:\n  rbt:\n    enabled: false\n")
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		if rc := runAddon(&errb, "rbt", "rbt", "", []string{"status"}); rc != 127 {
+			t.Errorf("rc = %d, want 127", rc)
+		}
+		if rec.calls != 0 {
+			t.Errorf("exec'd %d times without --wrap", rec.calls)
+		}
+	})
+	t.Run("broken config is 78 without wrap", func(t *testing.T) {
+		wrapSetup(t, "schema: 1\naddons: [this is: not: valid\n")
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		if rc := runAddon(&errb, "rbt", "rbt", "", []string{"status"}); rc != 78 {
+			t.Errorf("rc = %d, want 78; stderr %q", rc, errb.String())
+		}
+		if rec.calls != 0 {
+			t.Errorf("exec'd %d times without --wrap", rec.calls)
+		}
+	})
+	t.Run("the add-on's own status wins with wrap", func(t *testing.T) {
+		wrapSetup(t, "schema: 1\naddons:\n  rbt:\n    enabled: true\n")
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-rbt", "#!/bin/sh\nexit 5\n")
+		rec := stubExecWrapped(t)
+		var errb bytes.Buffer
+		if rc := runAddon(&errb, "rbt", "rbt", "rbt", []string{"status"}); rc != 5 {
+			t.Errorf("rc = %d, want 5 (the add-on's own status)", rc)
+		}
+		if rec.calls != 0 {
+			t.Errorf("exec'd %d times after the add-on started", rec.calls)
+		}
+	})
+}
