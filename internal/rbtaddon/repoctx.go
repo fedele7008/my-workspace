@@ -20,7 +20,19 @@ const noteRepoOff = "the repo add-on is not enabled"
 // when the directory is simply not inside a registered repo, noteRepoOff when
 // there is nobody to ask, and `repo.resolve failed: ...` for any other failure.
 // An answer is context only; a caller never fails because of it.
+//
+// The answer is memoised on the App: the profile selection, the link offer and
+// the verbs may each want it, and one call asks the core once.
 func (a *App) currentRepo() (repo *protocol.RepoProfile, note string) {
+	if !a.repoAsked {
+		a.repo, a.repoNote = a.askRepo()
+		a.repoAsked = true
+	}
+	return a.repo, a.repoNote
+}
+
+// askRepo is the uncached repo.resolve query behind currentRepo.
+func (a *App) askRepo() (repo *protocol.RepoProfile, note string) {
 	if a.Ctx.Core == "" {
 		return nil, noteRepoOff
 	}

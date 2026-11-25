@@ -12,7 +12,7 @@ import (
 // form (D-19, D-15) and the link offer (D-16). The repo add-on is enabled with two
 // repos so the form's linked-repos field has something to offer.
 
-// formsHome is a home with the repo and rbt add-ons enabled and repos p72 and p73
+// formsHome is a home with the repo and rbt add-ons enabled and repos p72, p73 and p74
 // registered (in that order), whose directories need not exist: the forms only
 // list them.
 func formsHome(t *testing.T) *Home {
@@ -36,6 +36,14 @@ profiles:
     version: "7.3"
     remote: git@example.com:team/prod.git
     ref: release/7.3
+    ref_type: branch
+  - alias: p74
+    parent: ~/work
+    dir: prod-7.4
+    project: prod
+    version: "7.4"
+    remote: git@example.com:team/prod.git
+    ref: release/7.4
     ref_type: branch
 `)
 	return h
@@ -168,6 +176,131 @@ func TestRbtProfileForm(t *testing.T) {
 		}
 		if got := rbtYAML(h); strings.Contains(got, "tmp") {
 			t.Errorf("rbt.yaml has tmp:\n%s", got)
+		}
+	})
+}
+
+// linkOfferHome is formsHome with the three repo directories made and a PATH whose
+// only fake is rbt, which logs each call to fake.log.
+func linkOfferHome(t *testing.T) (h *Home, path string) {
+	t.Helper()
+	h = formsHome(t)
+	for _, d := range []string{"prod-7.2", "prod-7.3", "prod-7.4"} {
+		if err := os.MkdirAll(h.Path("work/"+d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := h.Path("fakebin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fixturesBin+"/mw-fake-argv", bin+"/rbt"); err != nil {
+		t.Fatal(err)
+	}
+	return h, "PATH=" + bin + ":/opt/mw/bin:/usr/local/bin:/usr/bin:/bin"
+}
+
+// fakeCalls is how many times the fake rbt was called.
+func fakeCalls(t *testing.T, h *Home) int {
+	t.Helper()
+	b, err := os.ReadFile(h.Path("fake.log"))
+	if err != nil {
+		return 0
+	}
+	return strings.Count(string(b), "\n")
+}
+
+// TestRbtLinkOffer (D-16, T-04-33; RBT-02): after a wrapped rbt call that succeeded in
+// an unlinked repo with a profile chosen by hand (--profile here), the wrapper asks
+// once on the terminal `link repo p72 to rbt profile work? [y/N]`. y links the repo;
+// anything else is remembered in state.json and that repo is never asked again. A
+// failed rbt call gets no question and its status. The question is on the
+// terminal, so each answer is typed after it shows.
+func TestRbtLinkOffer(t *testing.T) {
+	RequireContainer(t)
+	sh := Bash
+	t.Run(Lane()+"/"+string(sh), func(t *testing.T) {
+		h, path := linkOfferHome(t)
+		s := Start(t, h, sh, Interactive, StartOpts{ExtraEnv: []string{path, "MW_FAKE_LOG=" + h.Path("fake.log")}})
+		if r := s.Run("review profile add work --server https://rb.test"); r.RC != 0 {
+			t.Fatalf("profile add rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		const asked = "to rbt profile work? [y/N] "
+
+		// p72: rbt runs, then the question; y links the repo.
+		if r := s.Run("cd ~/work/prod-7.2"); r.RC != 0 {
+			t.Fatalf("cd rc = %d", r.RC)
+		}
+		mark := len(s.Transcript())
+		r := s.RunKeys("rbt --profile work status", Key{asked, "y\r"})
+		if r.RC != 0 {
+			t.Fatalf("rbt --profile work status rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		if tr := s.Transcript()[mark:]; !strings.Contains(tr, "link repo p72 "+asked) || !strings.Contains(tr, "linked p72 -> work") {
+			t.Errorf("the question or the answer is missing\ntranscript:\n%s", tr)
+		}
+		if fakeCalls(t, h) != 1 {
+			t.Errorf("rbt was called %d times, want 1", fakeCalls(t, h))
+		}
+		if got := rbtYAML(h); !strings.Contains(got, "repo: p72") || !strings.Contains(got, "profile: work") {
+			t.Errorf("rbt.yaml has no link p72 -> work:\n%s", got)
+		}
+		// A second call there is linked now: nothing is asked (a question would
+		// wait for a key and time the step out).
+		mark = len(s.Transcript())
+		if r := s.Run("rbt --profile work status"); r.RC != 0 {
+			t.Fatalf("second call rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		if tr := s.Transcript()[mark:]; strings.Contains(tr, "link repo") {
+			t.Errorf("a linked repo was asked again\ntranscript:\n%s", tr)
+		}
+
+		// p73: n is remembered in state.json; a further call asks nothing.
+		if r := s.Run("cd ~/work/prod-7.3"); r.RC != 0 {
+			t.Fatalf("cd rc = %d", r.RC)
+		}
+		r = s.RunKeys("rbt --profile work status", Key{"link repo p73 " + asked, "n\r"})
+		if r.RC != 0 {
+			t.Fatalf("p73 call rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		stateFile := h.Path(".local/state/my-workspace/rbt/state.json")
+		if b, err := os.ReadFile(stateFile); err != nil || !strings.Contains(string(b), `"p73"`) || strings.Contains(string(b), `"p72"`) {
+			t.Errorf("state.json = %q, %v, want p73 declined and not p72", b, err)
+		}
+		if got := rbtYAML(h); strings.Contains(got, "repo: p73") {
+			t.Errorf("a no linked p73:\n%s", got)
+		}
+		mark = len(s.Transcript())
+		if r := s.Run("rbt --profile work status"); r.RC != 0 {
+			t.Fatalf("p73 second call rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		if tr := s.Transcript()[mark:]; strings.Contains(tr, "link repo") {
+			t.Errorf("a declined repo was asked again\ntranscript:\n%s", tr)
+		}
+		if tr := s.Transcript(); !strings.Contains(tr, "not asking again for p73; review link p73 work links it later") {
+			t.Errorf("the decline was not explained\ntranscript:\n%s", tr)
+		}
+
+		// p74: rbt fails (status 2): no question, the status is rbt's.
+		if r := s.Run("cd ~/work/prod-7.4"); r.RC != 0 {
+			t.Fatalf("cd rc = %d", r.RC)
+		}
+		if r := s.Run(exportCmd(sh, "MW_FAKE_RC", "2")); r.RC != 0 {
+			t.Fatalf("export rc = %d", r.RC)
+		}
+		mark = len(s.Transcript())
+		before := fakeCalls(t, h)
+		if r := s.Run("rbt --profile work status"); r.RC != 2 {
+			t.Fatalf("a failed rbt call rc = %d, want rbt's 2\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		if fakeCalls(t, h) != before+1 {
+			t.Errorf("the fake rbt was not called once for the failed call")
+		}
+		if tr := s.Transcript()[mark:]; strings.Contains(tr, "link repo") {
+			t.Errorf("a failed call was asked\ntranscript:\n%s", tr)
+		}
+		if got := rbtYAML(h); strings.Contains(got, "repo: p74") {
+			t.Errorf("p74 was linked:\n%s", got)
 		}
 	})
 }

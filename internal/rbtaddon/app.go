@@ -11,6 +11,7 @@ import (
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 // App is one invocation of the add-on: the protocol context, the output streams
@@ -24,6 +25,10 @@ type App struct {
 	// launched is set once real rbt has been started (or its start was attempted),
 	// so a fault afterwards never starts it a second time.
 	launched bool
+	// repoAsked, repo and repoNote memoise currentRepo for the one call this App is.
+	repoAsked bool
+	repo      *protocol.RepoProfile
+	repoNote  string
 }
 
 // subcommand is one verb of `review <verb> ...`, which the rbt wrapper mirrors.

@@ -81,9 +81,9 @@ func newLinkWorld(t *testing.T, repoBody string, tty bool) *linkWorld {
 }
 
 func (w *linkWorld) plan(why string, profile string) Plan {
-	p, _ := mustFind(w.store, profile)
+	p, ok := mustFind(w.store, profile)
 	var sel Selection
-	if p != nil {
+	if ok {
 		sel = Selection{Profile: p, Why: why}
 	}
 	return buildPlan("status", nil, sel)
