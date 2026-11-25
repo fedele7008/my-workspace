@@ -44,23 +44,66 @@ func claimants(cfg config.Config, addons []loadedAddon) []claimant {
 	}}
 	for _, a := range addons {
 		for _, c := range a.Manifest.Commands {
-			out = append(out, commandClaimant(cfg, a.Name, c))
+			out = append(out, commandClaimant(cfg, a.Name, c, a.Manifest.Wraps))
+			if w, ok := wrapOf(a.Manifest.Wraps, c.ID); ok {
+				out = append(out, originalClaimant(cfg, a.Name, c.ID, w.Command))
+			}
 		}
 	}
 	return out
 }
 
+// wrapOf finds the manifest wrap whose command is id: a manifest command whose
+// id equals a wrapped command's name is that command's wrapper.
+func wrapOf(wraps []protocol.Wrap, id string) (protocol.Wrap, bool) {
+	for _, w := range wraps {
+		if w.Command == id {
+			return w, true
+		}
+	}
+	return protocol.Wrap{}, false
+}
+
+// originalSuffix turns a wrapped command's name into the default name of its
+// escape hatch in override mode (D-28): rbt becomes rbt-ordinary.
+const originalSuffix = "-ordinary"
+
+// originalClaimant builds the claim of the escape-hatch function of the wrap of
+// command cmd, whose wrapper is command id of addon. This plan has only override
+// mode, so the name is always the default (the wraps config is Plan 04-23).
+func originalClaimant(cfg config.Config, addon, id, cmd string) claimant {
+	return claimant{
+		name:      cmd + originalSuffix,
+		cfgPath:   fmt.Sprintf("addons.%s.wraps.%s.original", addon, cmd),
+		source:    "addons." + addon,
+		path:      fmt.Sprintf("wraps.%s.original (default)", cmd),
+		isDefault: true,
+		spec: dialect.FunctionSpec{
+			Name: cmd + originalSuffix, Addon: addon, CommandID: id,
+			Wrap: cmd, Kind: dialect.KindOriginal,
+		},
+	}
+}
+
 // commandClaimant builds the claim of one manifest command: the override when
 // the addons.<addon>.commands.<id> key is present, the manifest default otherwise.
-func commandClaimant(cfg config.Config, addon string, c protocol.Command) claimant {
+// A command whose id equals a manifest wrap's command is that command's wrapper:
+// its default name is the wrapped command (override mode) and it renders as a
+// wrapper function.
+func commandClaimant(cfg config.Config, addon string, c protocol.Command, wraps []protocol.Wrap) claimant {
 	cfgPath := fmt.Sprintf("addons.%s.commands.%s", addon, c.ID)
 	cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{Addon: addon, CommandID: c.ID}}
+	defName := c.DefaultName
+	if w, ok := wrapOf(wraps, c.ID); ok {
+		cl.spec.Wrap, cl.spec.Kind = w.Command, dialect.KindWrap
+		defName = w.Command
+	}
 	// D-03: the key being present is an override, even with an empty value.
 	// An empty override is invalid; it is not read as "use the default".
 	if name, ok := cfg.Addons[addon].Commands[c.ID]; ok {
 		cl.name, cl.source, cl.path = name, "config.yaml", cfgPath
 	} else {
-		cl.name, cl.isDefault = c.DefaultName, true
+		cl.name, cl.isDefault = defName, true
 		cl.source, cl.path = "addons."+addon, fmt.Sprintf("commands.%s (manifest default)", c.ID)
 	}
 	cl.spec.Name = cl.name
@@ -79,12 +122,60 @@ func commandClaimant(cfg config.Config, addon string, c protocol.Command) claima
 func ResolvedNames(cfg config.Config, addon string, m protocol.Manifest, sh dialect.Shell) map[string]string {
 	out := make(map[string]string, len(m.Commands))
 	for _, c := range m.Commands {
-		cl := commandClaimant(cfg, addon, c)
+		cl := commandClaimant(cfg, addon, c, m.Wraps)
 		if cl.check(sh) == "" {
 			out[c.ID] = cl.name
 		}
 	}
 	return out
+}
+
+// WrapName is the resolved names of one wrap of an add-on: the wrapped Command,
+// its Mode, the function Wrapper that replaces it and the escape-hatch function
+// Original that still reaches the real command, each with the config.yaml key
+// that decides it. Plans for doctor, the enable flow and the wraps config read
+// it; it is the one place that says what a wrap is called.
+type WrapName struct {
+	Command, Mode, Wrapper, Original string
+	WrapperPath, OriginalPath        string
+}
+
+// WrapModeOverride is the only mode so far: the wrapper takes the wrapped
+// command's own name and the real command stays reachable through Original.
+const WrapModeOverride = "override"
+
+// WrapNames returns, for each of the add-on's manifest wraps that has a wrapper
+// command (a command whose id equals the wrapped command), the names of the
+// wrapper and of the escape hatch. The wrapper is the user's override when
+// addons.<addon>.commands.<id> is present, else the wrapped command's name; the
+// escape hatch is the wrapped command plus "-ordinary". A wrap with no command of
+// that id is left out (resolveNames warns about it). Mode is always override in
+// this plan. It reads neither PATH nor any other add-on and is pure.
+func WrapNames(cfg config.Config, addon string, m protocol.Manifest) []WrapName {
+	var out []WrapName
+	for _, c := range m.Commands {
+		w, ok := wrapOf(m.Wraps, c.ID)
+		if !ok {
+			continue
+		}
+		wr := commandClaimant(cfg, addon, c, m.Wraps)
+		or := originalClaimant(cfg, addon, c.ID, w.Command)
+		out = append(out, WrapName{
+			Command: w.Command, Mode: WrapModeOverride,
+			Wrapper: wr.name, Original: or.name,
+			WrapperPath: wr.cfgPath, OriginalPath: or.cfgPath,
+		})
+	}
+	return out
+}
+
+func hasCommand(cmds []protocol.Command, id string) bool {
+	for _, c := range cmds {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // isInternalName reports a name reserved for my-workspace itself: the binary's
@@ -169,6 +260,11 @@ func CheckName(cfg config.Config, others []LoadedAddon, addon, id, name string, 
 				return fmt.Sprintf("%q is already a function of add-on %s (command %s)", name, o.Name, c.ID)
 			}
 		}
+		for _, w := range WrapNames(cfg, o.Name, o.Manifest) {
+			if w.Original == name {
+				return fmt.Sprintf("%q is already the escape hatch of add-on %s (wrap %s)", name, o.Name, w.Command)
+			}
+		}
 	}
 	ids := make([]string, 0, len(cfg.Addons[addon].Commands))
 	for other := range cfg.Addons[addon].Commands {
@@ -209,6 +305,18 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 		specs  []dialect.FunctionSpec
 		entry  string
 	)
+
+	for _, a := range addons {
+		for _, w := range a.Manifest.Wraps {
+			if !hasCommand(a.Manifest.Commands, w.Command) {
+				warns = append(warns, diag.Warning{
+					Source: "addons." + a.Name,
+					Path:   "wraps." + w.Command,
+					Msg:    fmt.Sprintf("wraps %s names no command with that id; not wrapped", w.Command),
+				})
+			}
+		}
+	}
 
 	byName := map[string][]int{}
 	for i, c := range claims {

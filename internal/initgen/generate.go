@@ -397,24 +397,39 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		}
 	}
 	for _, spec := range specs {
-		fn, ferr := o.Shell.RenderFunction(o.CorePath, spec)
+		// A wrapper is the plain function plus the fallback to the real command; the
+		// escape hatch is a function that never involves the core, so it has no
+		// completer. A shell without the wrap templates skips both with a warning
+		// and still defines the add-on's other functions.
+		var fn string
+		var ferr error
+		wpath := "commands." + spec.CommandID
+		switch spec.Kind {
+		case dialect.KindWrap:
+			fn, ferr = o.Shell.RenderWrap(o.CorePath, spec)
+		case dialect.KindOriginal:
+			fn, ferr = o.Shell.RenderWrapOriginal(spec)
+			wpath = "wraps." + spec.Wrap + ".original"
+		default:
+			fn, ferr = o.Shell.RenderFunction(o.CorePath, spec)
+		}
 		if ferr != nil {
 			ws.tail = append(ws.tail, diag.Warning{
 				Source: "addons." + spec.Addon,
-				Path:   "commands." + spec.CommandID,
+				Path:   wpath,
 				Msg:    fmt.Sprintf("cannot render function %q: %v; function skipped", spec.Name, ferr),
 			})
 			continue
 		}
 		script.WriteString(fn)
-		if !withCompletion {
+		if !withCompletion || spec.Kind == dialect.KindOriginal {
 			continue
 		}
 		comp, cerr := o.Shell.RenderComplete(o.CorePath, spec)
 		if cerr != nil {
 			ws.tail = append(ws.tail, diag.Warning{
 				Source: "addons." + spec.Addon,
-				Path:   "commands." + spec.CommandID,
+				Path:   wpath,
 				Msg:    fmt.Sprintf("cannot render the completer of %q: %v; no completion for it", spec.Name, cerr),
 			})
 			continue

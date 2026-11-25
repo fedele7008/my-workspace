@@ -110,9 +110,30 @@ func (s Shell) RenderEntry(corePath, name string) (string, error) {
 	return s.render("entry", struct{ Name, CorePath string }{name, q})
 }
 
+// FuncKind says which function a FunctionSpec describes.
+type FuncKind int
+
+// The kinds of generated add-on function.
+const (
+	// KindFunction is the plain add-on function (RenderFunction).
+	KindFunction FuncKind = iota
+	// KindWrap is the wrapper of a command the add-on wraps (RenderWrap): it falls
+	// back to the real command when the core or the add-on cannot run.
+	KindWrap
+	// KindOriginal is the escape hatch that reaches the real wrapped command
+	// without the core (RenderWrapOriginal).
+	KindOriginal
+)
+
 // FunctionSpec names one generated add-on function: the shell function Name
-// that runs command CommandID of add-on Addon through the core.
-type FunctionSpec struct{ Name, Addon, CommandID string }
+// that runs command CommandID of add-on Addon through the core. Wrap is the
+// command the function wraps ("" for a plain function) and Kind says which
+// template renders it; the zero Kind is a plain function.
+type FunctionSpec struct {
+	Name, Addon, CommandID string
+	Wrap                   string
+	Kind                   FuncKind
+}
 
 // RenderFunction renders the add-on function Name: it creates a private
 // directive temp file, runs `corePath run <addon> <cmd-id> -- args` with
@@ -143,6 +164,83 @@ func (s Shell) RenderFunction(corePath string, f FunctionSpec) (string, error) {
 	return s.render("function", struct{ Name, CorePath, Addon, CommandID, Description string }{
 		f.Name, core, addon, cmdID, desc,
 	})
+}
+
+// wrapCommandPattern is the charset of a wrapped command name, the same one the
+// manifest check applies; a wrapped command is quoted when spliced, so this tier
+// is about refusing what could never name a program (T-04-01).
+var wrapCommandPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// validWrapCommand refuses a wrapped command name that is not a plain program
+// name. A leading dash is refused too: `command -x` would read it as an option.
+func validWrapCommand(cmd string) error {
+	if !wrapCommandPattern.MatchString(cmd) || strings.HasPrefix(cmd, "-") {
+		return fmt.Errorf("invalid wrapped command %q: must match %s and not start with a dash", cmd, wrapCommandPattern)
+	}
+	return nil
+}
+
+// hasWrap reports whether the shell has the wrap templates.
+func (s Shell) hasWrap() bool { return s == Bash }
+
+// RenderWrap renders the wrapper function f.Name of the command f.Wrap: the
+// add-on function of RenderFunction plus two fallbacks (D-29). When the core
+// binary is not executable, or no directive temp file can be made, it prints one
+// line to stderr and runs the real command with the arguments unchanged; the
+// call is `corePath run --wrap <cmd> <addon> <cmd-id> -- args`. The name is
+// checked against the anchored charset before it is spliced bare; the core path,
+// add-on name, command id and the wrapped command always go through the quoter.
+// Only bash has the template so far; another shell returns an error.
+func (s Shell) RenderWrap(corePath string, f FunctionSpec) (string, error) {
+	if err := validName(f.Name); err != nil {
+		return "", err
+	}
+	if err := validWrapCommand(f.Wrap); err != nil {
+		return "", err
+	}
+	if !s.hasWrap() {
+		return "", fmt.Errorf("no wrap template for %q", string(s))
+	}
+	core, err := s.Quote(corePath)
+	if err != nil {
+		return "", fmt.Errorf("core path: %w", err)
+	}
+	addon, err := s.Quote(f.Addon)
+	if err != nil {
+		return "", fmt.Errorf("add-on name: %w", err)
+	}
+	cmdID, err := s.Quote(f.CommandID)
+	if err != nil {
+		return "", fmt.Errorf("command id: %w", err)
+	}
+	cmd, err := s.Quote(f.Wrap)
+	if err != nil {
+		return "", fmt.Errorf("wrapped command: %w", err)
+	}
+	return s.render("wrap", struct{ Name, CorePath, Addon, CommandID, Command string }{
+		f.Name, core, addon, cmdID, cmd,
+	})
+}
+
+// RenderWrapOriginal renders the escape-hatch function f.Name: it runs the real
+// command f.Wrap, resolved when it is called, and never involves the core, so it
+// works when the core binary is broken (WRAP-03). Both names are validated before
+// they are spliced; the wrapped command goes through the quoter.
+func (s Shell) RenderWrapOriginal(f FunctionSpec) (string, error) {
+	if err := validName(f.Name); err != nil {
+		return "", err
+	}
+	if err := validWrapCommand(f.Wrap); err != nil {
+		return "", err
+	}
+	if !s.hasWrap() {
+		return "", fmt.Errorf("no wrap template for %q", string(s))
+	}
+	cmd, err := s.Quote(f.Wrap)
+	if err != nil {
+		return "", fmt.Errorf("wrapped command: %w", err)
+	}
+	return s.render("wrap-original", struct{ Name, Command string }{f.Name, cmd})
 }
 
 // HasCompletion reports whether the shell has completer templates. bash does

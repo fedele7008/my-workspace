@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -96,23 +97,41 @@ func settingsWarnings(ws []diag.Warning) []diag.Warning {
 // 01-06); the add-on's terminal output is never read by the core. Protocol
 // calls (__manifest, __init) are the ones that carry a timeout and an output cap.
 func newRunCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:                "run <addon> <cmd-id> -- [args...]",
+	var wrap string
+	cmd := &cobra.Command{
+		Use:                "run [--wrap <cmd>] <addon> <cmd-id> -- [args...]",
 		Short:              "Run an enabled add-on command (called by the generated shell functions)",
 		Hidden:             true,
 		DisableFlagParsing: false,
 		Args:               cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			code := runAddon(cmd.ErrOrStderr(), args[0], args[1], args[2:])
+			if cmd.Flags().Changed("wrap") && !wrapCommandRule.MatchString(wrap) {
+				return usageErrorf("--wrap %q: the wrapped command must match %s", wrap, wrapCommandRule)
+			}
+			code := runAddon(cmd.ErrOrStderr(), args[0], args[1], wrap, args[2:])
 			if code != 0 {
 				return &exitError{code: code}
 			}
 			return nil
 		},
 	}
+	// --wrap is an internal interface between the generated wrapper functions and
+	// the core (both regenerate on every shell start), so it is hidden and not a
+	// protocol change. It names the real command the add-on wraps.
+	cmd.Flags().StringVar(&wrap, "wrap", "", "the command the add-on command wraps (set by generated wrapper functions)")
+	_ = cmd.Flags().MarkHidden("wrap")
+	return cmd
 }
 
-func runAddon(stderr io.Writer, name, cmdID string, rest []string) int {
+// wrapCommandRule is the charset of a wrapped command's name, the one the
+// manifest check applies to a wrap.
+var wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// runAddon runs command cmdID of add-on name. wrap is the real command the call
+// wraps ("" for a plain add-on function); this plan only carries it, the fallback
+// to the real command when the add-on cannot start is Plan 04-06.
+func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
+	_ = wrap
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "my-workspace: "+format+"\n", a...)
 		return code
