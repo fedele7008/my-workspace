@@ -680,3 +680,150 @@ func TestLsRmMessagesUseNames(t *testing.T) {
 		t.Errorf("rm with several matches: rc %d, stderr %q", code, errb.String())
 	}
 }
+
+// recordingCore writes a stand-in for `my-workspace notify` that appends one
+// record per call to the returned log: the argv line, the request on stdin, and a
+// "--" line. It exits with code. Nothing here touches the developer's
+// environment: the script lives in a temp dir.
+func recordingCore(t *testing.T, code int) (core, log string) {
+	t.Helper()
+	dir := t.TempDir()
+	core, log = filepath.Join(dir, "core"), filepath.Join(dir, "calls.log")
+	script := fmt.Sprintf("#!/bin/sh\n{ printf '%%s\\n' \"$*\"; cat; printf '\\n--\\n'; } >> '%s'\nexit %d\n", log, code)
+	if err := os.WriteFile(core, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return core, log
+}
+
+// calls reads the records recordingCore wrote: one string per notify call, "<argv>\n<stdin>".
+func calls(t *testing.T, log string) []string {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, rec := range strings.Split(string(b), "\n--\n") {
+		if rec != "" {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+const notToldWarning = "warning: other add-ons were not told about the rename"
+
+// TestRenameNotifies (D-17): every way a repo's effective name changes tells the
+// listening add-ons once, after the change is stored; a change that leaves the
+// name alone tells nobody; and a notify that fails never costs the user the change.
+func TestRenameNotifies(t *testing.T) {
+	plain := Profile{Parent: "~/work", Dir: "prod-7.2", Project: "prod", Remote: "git@h:t/p.git", Ref: "main"}
+	aliased := plain
+	aliased.Alias = "p72"
+
+	t.Run("a cleared alias sends the directory name as new", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, "", "work/prod-7.2")
+		addProfiles(t, a, aliased)
+		var log string
+		a.Ctx.Core, log = recordingCore(t, 0)
+		if code := runEdit(a, []string{"p72", "--alias", ""}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		got := calls(t, log)
+		if len(got) != 1 || got[0] != "notify repo.renamed\n{\"old\":\"p72\",\"new\":\"prod-7.2\"}" {
+			t.Errorf("notify calls = %q", got)
+		}
+		if strings.Contains(errb.String(), notToldWarning) {
+			t.Errorf("a notify that worked printed the warning: %q", errb.String())
+		}
+	})
+
+	t.Run("an edit that leaves the name alone sends nothing", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, "", "work/prod-7.2")
+		addProfiles(t, a, aliased)
+		var log string
+		a.Ctx.Core, log = recordingCore(t, 0)
+		if code := runEdit(a, []string{"p72", "--project", "other"}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		if got := calls(t, log); len(got) != 0 {
+			t.Errorf("notify calls = %q, want none", got)
+		}
+	})
+
+	t.Run("repo mv of a profile without an alias sends old and new directory names once", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, "", "work/prod-7.2")
+		addProfiles(t, a, plain)
+		var log string
+		a.Ctx.Core, log = recordingCore(t, 0)
+		if code := runMv(a, []string{"prod-7.2", "prod-old"}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		got := calls(t, log)
+		if len(got) != 1 || got[0] != "notify repo.renamed\n{\"old\":\"prod-7.2\",\"new\":\"prod-old\"}" {
+			t.Errorf("notify calls = %q", got)
+		}
+		if strings.Contains(errb.String(), notToldWarning) {
+			t.Errorf("a notify that worked printed the warning: %q", errb.String())
+		}
+	})
+
+	t.Run("repo mv of an aliased profile sends nothing", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, "", "work/prod-7.2")
+		addProfiles(t, a, aliased)
+		var log string
+		a.Ctx.Core, log = recordingCore(t, 0)
+		if code := runMv(a, []string{"p72", "prod-old"}); code != 0 {
+			t.Fatalf("rc = %d, stderr %q", code, errb.String())
+		}
+		if got := calls(t, log); len(got) != 0 {
+			t.Errorf("notify calls = %q, want none (the alias is still the name)", got)
+		}
+	})
+
+	t.Run("a failing or missing core never costs the change", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			core func(t *testing.T) string
+		}{
+			{"core exits 1", func(t *testing.T) string { c, _ := recordingCore(t, 1); return c }},
+			{"no core", func(t *testing.T) string { return "" }},
+		} {
+			t.Run(tc.name+", edit", func(t *testing.T) {
+				a, _, errb, file := manageApp(t, "", "work/prod-7.2")
+				addProfiles(t, a, aliased)
+				a.Ctx.Core = tc.core(t)
+				if code := runEdit(a, []string{"p72", "--alias", ""}); code != 0 {
+					t.Fatalf("rc = %d, want 0; stderr %q", code, errb.String())
+				}
+				if n := strings.Count(errb.String(), notToldWarning); n != 1 {
+					t.Errorf("the warning appeared %d times, want once: %q", n, errb.String())
+				}
+				if y := fileText(t, file); strings.Contains(y, "alias: p72") {
+					t.Errorf("the edit was not kept:\n%s", y)
+				}
+			})
+			t.Run(tc.name+", mv", func(t *testing.T) {
+				a, _, errb, file := manageApp(t, "", "work/prod-7.2")
+				addProfiles(t, a, plain)
+				a.Ctx.Core = tc.core(t)
+				if code := runMv(a, []string{"prod-7.2", "prod-old"}); code != 0 {
+					t.Fatalf("rc = %d, want 0; stderr %q", code, errb.String())
+				}
+				if n := strings.Count(errb.String(), notToldWarning); n != 1 {
+					t.Errorf("the warning appeared %d times, want once: %q", n, errb.String())
+				}
+				if !exists(filepath.Join(a.Home, "work", "prod-old")) || exists(filepath.Join(a.Home, "work", "prod-7.2")) {
+					t.Error("the folder was not left moved")
+				}
+				if y := fileText(t, file); !strings.Contains(y, "dir: prod-old") {
+					t.Errorf("the move was not kept:\n%s", y)
+				}
+			})
+		}
+	})
+}
