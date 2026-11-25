@@ -1,0 +1,52 @@
+# RBT-01, RBT-04, D-09, D-20 through the shipped binaries: a profile the user
+# creates and makes the default rides along on every rbt call that accepts its
+# options, as single --opt=value tokens placed right after the verb, and never over
+# an option the user typed. The fake rbt (argv logger) stands in for rbt 0.6.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:$PATH
+
+exec my-workspace run rbt review -- profile add work --server https://rb.example.com --repository core --target-groups core
+stderr 'added rbt profile work'
+exec my-workspace run rbt review -- profile use work --global
+exec my-workspace run rbt review -- profile ls
+stdout '^work  https://rb.example.com  \(default\)$'
+
+# post gets all three options, right after the verb and before the user's words;
+# the profile line comes first on stderr.
+env MW_FAKE_LOG=$WORK/post.log
+exec my-workspace run rbt rbt -- post HEAD
+stderr '^→ rbt profile work \(default\)$'
+argvlog post.log
+stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--repository=core\] \[--target-groups=core\] \[HEAD\]$'
+
+# status accepts --server and --repository but not --target-groups (post only in 0.6)
+env MW_FAKE_LOG=$WORK/status.log
+exec my-workspace run rbt rbt -- status
+argvlog status.log
+stdout '^rbt \[status\] \[--server=https://rb.example.com\] \[--repository=core\]$'
+! stdout 'target-groups'
+
+# an option the user already typed, in any spelling, is not injected again: a unique
+# prefix (--target-gr) counts, and so does --server given as two words
+env MW_FAKE_LOG=$WORK/prefix.log
+exec my-workspace run rbt rbt -- post --target-gr=x HEAD
+argvlog prefix.log
+stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--repository=core\] \[--target-gr=x\] \[HEAD\]$'
+! stdout 'target-groups=core'
+env MW_FAKE_LOG=$WORK/server.log
+exec my-workspace run rbt rbt -- post --server https://other.example.com HEAD
+argvlog server.log
+stdout '^rbt \[post\] \[--repository=core\] \[--target-groups=core\] \[--server\] \[https://other.example.com\] \[HEAD\]$'
+
+# a --profile that does not exist stops the call before rbt runs, never falling
+# back to the default
+env MW_FAKE_LOG=$WORK/nosuch.log
+! exec my-workspace run rbt rbt -- --profile nosuch post HEAD
+stderr 'rbt profile nosuch does not exist \(from --profile\)'
+! argvlog nosuch.log
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true

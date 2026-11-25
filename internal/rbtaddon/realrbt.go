@@ -52,8 +52,8 @@ func (a *App) passthrough(args []string) int {
 	return 0
 }
 
-// safeWrap is the wrapper command: it runs a registered verb or passes the call
-// to real rbt. A nested call (MW_RBT_WRAP_ACTIVE set) passes straight through. A
+// safeWrap is the wrapper command: it hands the call to wrap (a registered verb,
+// or real rbt with the profile applied). A nested call (MW_RBT_WRAP_ACTIVE set) passes straight through. A
 // panic before rbt has been launched ends in passthrough with the original
 // arguments, so a bug in the wrapper never costs the user their rbt call; a panic
 // after the launch never starts rbt a second time.
@@ -74,12 +74,7 @@ func (a *App) safeWrap(args []string) (code int) {
 		return a.passthrough(args)
 	}
 	fault("before")
-	if len(args) > 0 {
-		if sc, ok := findSubcommand(args[0]); ok {
-			return sc.run(a, args[1:])
-		}
-	}
-	code = a.passthrough(args)
+	code = a.wrap(args)
 	fault("after")
 	return code
 }

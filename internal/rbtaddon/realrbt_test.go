@@ -186,7 +186,9 @@ func TestSafeWrapRbtNotFound(t *testing.T) {
 	if len(w.execs) != 0 {
 		t.Errorf("execRbt was called %d times with no rbt on PATH", len(w.execs))
 	}
-	if got, want := w.stderr.String(), "rbt: rbt not found on PATH\n"; got != want {
+	// The call is a status, so the profile note (D-14) comes first; the D-30 line
+	// is the last thing printed.
+	if got, want := w.stderr.String(), "no rbt profile applies here\nrbt: rbt not found on PATH\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 }
