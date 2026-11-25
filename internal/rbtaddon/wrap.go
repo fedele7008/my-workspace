@@ -300,7 +300,8 @@ func QuoteWord(w string) string {
 	return shellarg.Quote(w)
 }
 
-// runChildFn is runChild; a test replaces it so no real rbt is started.
+// runChildFn is runChild(path, argv, env, tee); a test replaces it so no real rbt
+// is started.
 var runChildFn = runChild
 
 // runPlan runs the plan's argv with real rbt. A call that has nothing to do
