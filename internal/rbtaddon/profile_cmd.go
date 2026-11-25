@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -15,7 +17,7 @@ import (
 func init() {
 	register(subcommand{
 		names:   []string{"profile"},
-		summary: "rbt profiles: add, ls, use; alone it shows the one in use",
+		summary: "rbt profiles: add, ls, use, edit, rm; alone it shows the one in use",
 		run:     runProfile,
 	})
 }
@@ -41,7 +43,7 @@ func (a *App) profileFailure(sub string, err error) int {
 	return 1
 }
 
-// runProfile is `review profile <add|ls|use> ...` (and `rbt profile ...`);
+// runProfile is `review profile <add|ls|use|edit|rm> ...` (and `rbt profile ...`);
 // without a sub-verb it shows which profile applies and why.
 func runProfile(a *App, args []string) int {
 	name := a.name(a.cmdID())
@@ -58,13 +60,17 @@ func runProfile(a *App, args []string) int {
 		return runProfileLs(a, args[1:])
 	case "use":
 		return runProfileUse(a, args[1:])
+	case "edit":
+		return runProfileEdit(a, args[1:])
+	case "rm":
+		return runProfileRm(a, args[1:])
 	}
 	fmt.Fprintf(a.Stderr, "%s profile %s: unknown sub-verb; run '%s profile -h' for the list\n", name, matcher.Sanitize(args[0]), name)
 	return 2
 }
 
 func printProfileOverview(w io.Writer, name string) {
-	fmt.Fprintf(w, "usage: %s profile [add|ls|use] [args]\n\n", name)
+	fmt.Fprintf(w, "usage: %s profile [add|ls|use|edit|rm] [args]\n\n", name)
 	fmt.Fprintln(w, "sub-verbs:")
 	fmt.Fprintf(w, "  %s profile                                  show the profile in use and why\n", name)
 	fmt.Fprintf(w, "  %s profile add <name> [--server URL ...]    create a profile of rbt options\n", name)
@@ -73,6 +79,8 @@ func printProfileOverview(w io.Writer, name string) {
 	fmt.Fprintf(w, "  %s profile use --auto                       this terminal follows links and the default again\n", name)
 	fmt.Fprintf(w, "  %s profile use <name> --global              make a profile the default\n", name)
 	fmt.Fprintf(w, "  %s profile use --auto --global              remove the default\n", name)
+	fmt.Fprintf(w, "  %s profile edit <name> [--server URL ...]   change the options given\n", name)
+	fmt.Fprintf(w, "  %s profile rm <name>                        remove a profile\n", name)
 }
 
 // addOptions holds the values of `profile add`'s flags.
@@ -311,5 +319,126 @@ func runProfileUse(a *App, args []string) int {
 		return 1
 	}
 	fmt.Fprintf(a.Stderr, "this terminal now uses rbt profile %s\n", rest[0])
+	return 0
+}
+
+// editSpec is the one definition of `profile edit`: the add flags plus --no-extra.
+func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
+	fs := pflag.NewFlagSet("profile edit", pflag.ContinueOnError)
+	fs.SetInterspersed(true)
+	bindProfileFlags(fs, o)
+	fs.StringArrayVar(&o.extra, "extra", nil, "replace the other rbt options with these, as --option=value; repeat for more")
+	fs.BoolVar(noExtra, "no-extra", false, "remove every other rbt option")
+	return addonsdk.CommandSpec{
+		Sub:     "profile edit",
+		Summary: "change the options given and leave the others (an empty value clears an option)",
+		Usage:   "profile edit <name> [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--extra --option=value ... | --no-extra]",
+		Examples: []string{
+			"profile edit work --server https://rb2.example.com",
+			"profile edit work --publish=false --no-extra",
+			`profile edit work --target-groups ""`,
+		},
+		Flags:   fs,
+		MinArgs: 1,
+		MaxArgs: 1,
+	}
+}
+
+// runProfileEdit is `profile edit <name> [flags]`: only the flags given change
+// (pflag's Changed, so an untouched field is never rewritten), through the same
+// validation as add. Without a flag on a terminal the form opens (a later plan);
+// without a terminal it is a usage error.
+func runProfileEdit(a *App, args []string) int {
+	var o addOptions
+	var noExtra bool
+	spec := editSpec(&o, &noExtra)
+	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
+	if done {
+		return code
+	}
+	fs := spec.Flags
+	if fs.NFlag() == 0 {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one field flag; on a terminal it opens the form"))
+	}
+	if fs.Changed("extra") && noExtra {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--extra and --no-extra cannot be combined"))
+	}
+	given := o.profile("")
+	changed := false
+	p, err := a.profileStore().Update(rest[0], func(p *Profile) error {
+		before := *p
+		for _, f := range profileFields {
+			if !fs.Changed(strings.TrimPrefix(f.flag, "--")) {
+				continue
+			}
+			if f.boolean {
+				*p.boolField(f.key) = *given.boolField(f.key)
+			} else {
+				*p.strField(f.key) = *given.strField(f.key)
+			}
+		}
+		switch {
+		case noExtra:
+			p.Extra = nil
+		case fs.Changed("extra"):
+			p.Extra = o.extra
+		}
+		changed = !sameProfile(before, *p)
+		return nil
+	})
+	if err != nil {
+		return a.profileFailure("edit", a.missingHint(err))
+	}
+	if !changed {
+		fmt.Fprintf(a.Stderr, "rbt profile %s is already as given\n", p.Name)
+		return 0
+	}
+	fmt.Fprintf(a.Stderr, "updated rbt profile %s\n", p.Name)
+	if fs.Changed("extra") {
+		a.warnSecretExtras(p.Extra)
+	}
+	return 0
+}
+
+// sameProfile reports whether two profiles hold the same options (an empty extras
+// list and none are the same).
+func sameProfile(x, y Profile) bool {
+	xe, ye := x.Extra, y.Extra
+	x.Extra, y.Extra = nil, nil
+	return slices.Equal(xe, ye) && reflect.DeepEqual(x, y)
+}
+
+// runProfileRm is `profile rm <name>`: it removes the profile, and clears the
+// default when it was the default (it says so). Links that name it are Plan
+// 04-11's.
+func runProfileRm(a *App, args []string) int {
+	spec := addonsdk.CommandSpec{
+		Sub:      "profile rm",
+		Summary:  "remove a profile; if it was the default there is no default afterwards",
+		Usage:    "profile rm <name>",
+		Examples: []string{"profile rm work"},
+		Flags:    pflag.NewFlagSet("profile rm", pflag.ContinueOnError),
+		MinArgs:  1,
+		MaxArgs:  1,
+	}
+	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
+	if done {
+		return code
+	}
+	name := rest[0]
+	store := a.profileStore()
+	if _, err := store.Remove(name); err != nil {
+		return a.profileFailure("rm", a.missingHint(err))
+	}
+	fmt.Fprintf(a.Stderr, "removed rbt profile %s\n", name)
+	if file, _, err := store.Load(); err == nil && file.Default == name {
+		if err := store.ClearDefault(); err != nil {
+			return a.profileFailure("rm", err)
+		}
+		fmt.Fprintf(a.Stderr, "rbt profile %s was the default; there is no default now\n", name)
+	}
+	if a.Getenv(envTerminal) == name {
+		fmt.Fprintf(a.Stderr, "this terminal still uses rbt profile %s; run %s profile use --auto\n", matcher.Sanitize(name), a.name("review"))
+	}
 	return 0
 }

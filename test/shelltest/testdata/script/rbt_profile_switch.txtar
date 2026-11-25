@@ -92,6 +92,48 @@ stderr 'no default rbt profile'
 exec my-workspace run rbt review -- profile
 stdout '^none$'
 
+# RBT-01: edit changes only the flags given; --extra replaces the list, --no-extra
+# clears it, an empty value clears a field
+exec my-workspace run rbt review -- profile add w --server https://w.example.com --repository core --extra --bugs-closed=7
+exec my-workspace run rbt review -- profile edit w --server https://w2.example.com
+stderr 'updated rbt profile w'
+env MW_RBT_PROFILE=w
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://w2.example.com --repository=core --bugs-closed=7\n$'
+exec my-workspace run rbt review -- profile edit w --extra --bugs-closed=8 --extra --debug
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://w2.example.com --repository=core --bugs-closed=8 --debug\n$'
+exec my-workspace run rbt review -- profile edit w --no-extra --repository ''
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://w2.example.com\n$'
+env MW_RBT_PROFILE=
+cp xdg/config/my-workspace/rbt.yaml before-bad-edit.yaml
+! exec my-workspace run rbt review -- profile edit w
+stderr 'edit needs at least one field flag'
+! exec my-workspace run rbt review -- profile edit nosuch --server https://x.example.com
+stderr 'rbt profile nosuch does not exist'
+! exec my-workspace run rbt review -- profile edit w --extra --nosuch=1
+stderr 'extra option --nosuch is not an rbt 0.6 option'
+cmp xdg/config/my-workspace/rbt.yaml before-bad-edit.yaml
+
+# rm removes a profile; removing the default clears it and says so
+exec my-workspace run rbt review -- profile use w --global
+exec my-workspace run rbt review -- profile rm w
+stderr 'removed rbt profile w'
+stderr 'rbt profile w was the default; there is no default now'
+exec my-workspace run rbt review -- profile ls
+! stdout '^w '
+exec my-workspace run rbt review -- profile
+stdout '^none$'
+! exec my-workspace run rbt review -- profile rm w
+stderr 'rbt profile w does not exist'
+
+# D-01: the verbs are the same under both function names
+exec my-workspace run rbt review -- profile ls
+cp stdout ls-review.txt
+exec my-workspace run rbt rbt -- profile ls
+cmp stdout ls-review.txt
+
 -- df-use --
 -- df-missing --
 -- df-auto --
