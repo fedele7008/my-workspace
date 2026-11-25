@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -117,46 +116,23 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 
 // review runs the verbs command: no verb prints the overview and exits 2, a
 // registered verb runs, a help word prints the overview and exits 0, anything
-// else is a usage error naming the word.
+// else (an unknown word or flag) is the three-line usage error.
 func (a *App) review(args []string) int {
-	name := a.name("review")
 	if len(args) == 0 {
-		a.printOverview(a.Stderr)
+		a.reviewOverview(a.Stderr)
 		return 2
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
-		a.printOverview(a.Stdout)
+		a.reviewOverview(a.Stdout)
 		return 0
 	}
 	if sc, ok := findSubcommand(args[0]); ok {
 		return sc.run(a, args[1:])
 	}
-	fmt.Fprintf(a.Stderr, "%s %s: unknown verb; run '%s' for the list\n", name, matcher.Sanitize(args[0]), name)
-	return 2
-}
-
-// printOverview writes the verbs under the user's name for the command, each with
-// its one-line summary.
-func (a *App) printOverview(w io.Writer) {
-	review := a.name("review")
-	scs := slices.Clone(subcommands)
-	slices.SortFunc(scs, func(x, y subcommand) int { return strings.Compare(x.names[0], y.names[0]) })
-	fmt.Fprintf(w, "usage: %s <verb> [args]\n\n", review)
-	fmt.Fprintln(w, "verbs:")
-	width := 0
-	words := make([]string, len(scs))
-	for i, sc := range scs {
-		words[i] = review + " " + sc.names[0]
-		width = max(width, len(words[i]))
+	word := fmt.Sprintf("unknown verb %q", args[0])
+	if strings.HasPrefix(args[0], "-") {
+		word = fmt.Sprintf("unknown flag %q", args[0])
 	}
-	for i, sc := range scs {
-		line := fmt.Sprintf("  %-*s  %s", width, words[i], sc.summaryText())
-		if len(sc.names) > 1 {
-			line += " (also: " + strings.Join(sc.names[1:], ", ") + ")"
-		}
-		fmt.Fprintln(w, line)
-	}
-	fmt.Fprintln(w)
-	fmt.Fprintf(w, "every verb also works under the %s command\n", a.name("rbt"))
+	return reviewSpec().UsageError(a.Stderr, a.Ctx, "review", errors.New(word))
 }

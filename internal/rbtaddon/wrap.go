@@ -210,6 +210,17 @@ func hasProfileOption(verb string) bool {
 // flags are split off, a wrapper verb runs, and everything else goes to real rbt
 // with the selected profile's options added (D-01..D-04, D-07..D-10, D-14).
 func (a *App) wrap(args []string) int {
+	// The help words alone are the wrapper's to answer: real rbt's help plus what
+	// the wrapper adds (D-01). `help <own verb>` is that verb's own help (D-02);
+	// `help <rbt verb>` is real rbt's and goes through below.
+	if len(args) == 1 && isHelpWord(args[0]) {
+		return a.wrapperHelp(args[0])
+	}
+	if len(args) == 2 && args[0] == "help" {
+		if sc, ok := findSubcommand(args[1]); ok {
+			return sc.run(a, []string{"-h"})
+		}
+	}
 	own, rest, err := splitOwnFlags(args)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "%s: %v\n", a.name("rbt"), err)

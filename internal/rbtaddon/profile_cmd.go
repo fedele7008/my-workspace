@@ -70,8 +70,7 @@ func runProfile(a *App, args []string) int {
 	case "rm":
 		return runProfileRm(a, args[1:])
 	}
-	fmt.Fprintf(a.Stderr, "%s profile %s: unknown sub-verb; run '%s profile -h' for the list\n", name, matcher.Sanitize(args[0]), name)
-	return 2
+	return a.groupUsage("profile", args[0])
 }
 
 func printProfileOverview(w io.Writer, name string) {

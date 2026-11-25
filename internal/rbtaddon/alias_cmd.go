@@ -119,8 +119,7 @@ func runAlias(a *App, args []string) int {
 	case "rm":
 		return runAliasRm(a, args[1:])
 	}
-	fmt.Fprintf(a.Stderr, "%s alias %s: unknown sub-verb; run '%s alias -h' for the list\n", name, matcher.Sanitize(args[0]), name)
-	return 2
+	return a.groupUsage("alias", args[0])
 }
 
 func printAliasOverview(w io.Writer, name string) {

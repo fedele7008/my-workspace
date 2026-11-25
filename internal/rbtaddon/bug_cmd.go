@@ -41,8 +41,7 @@ func runBug(a *App, args []string) int {
 	case "rm":
 		return runBugRm(a, args[1:])
 	}
-	fmt.Fprintf(a.Stderr, "%s bug %s: unknown sub-verb; run '%s bug -h' for the list\n", name, matcher.Sanitize(args[0]), name)
-	return 2
+	return a.groupUsage("bug", args[0])
 }
 
 func printBugOverview(w io.Writer, name string) {
