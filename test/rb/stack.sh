@@ -197,7 +197,7 @@ remove_stack() {
 }
 
 # bring_up: start (or restart) the stack and wait for it. Any failure names the cause and the
-# variable to change, stops the stack (data kept) and exits 1: nothing is left half-up and silent.
+# variable to change, takes the containers down (data kept) and exits 1: nothing is left half-up and silent.
 bring_up() {
   uout=$(mktemp)
   if compose up -d --wait --wait-timeout "$RB_WAIT" >"$uout" 2>&1; then
@@ -212,7 +212,10 @@ bring_up() {
     compose logs --tail 40 reviewboard >&2 || true
   fi
   rm -f "$uout"
-  compose stop >/dev/null 2>&1 || true
+  # `down` without -v: the containers go, the volumes (the data) and the network stay. A plain
+  # `stop` would keep an nginx container whose start failed on a taken port, and Docker then
+  # starts it later without publishing the port (observed with Docker 29).
+  compose down >/dev/null 2>&1 || true
   [ "$verb" != up ] || say "stopped the stack (data kept); make rb-up tries again, make rb-clean starts over"
   exit 1
 }
