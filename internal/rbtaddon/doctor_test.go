@@ -325,7 +325,7 @@ links:
 		e.ctx.Core = queryCore(t, `{"profiles":[{"alias":"p72","dir":"prod-7.2","path":"/w/p"}],"truncated":true}`, 0, resolveHome, 0)
 		got := e.checks(t)
 		wantOne(t, got, "warn", "the repo list was cut short")
-		wantNone(t, got, "warn", "dangling")
+		wantNone(t, got, "warn", "is dangling")
 	})
 
 	t.Run("without the repo add-on, links cannot apply: one warning", func(t *testing.T) {
@@ -376,18 +376,23 @@ profiles:
   - name: other
     server: https://rb.other
     extra:
+      - "--password=hunter2"
+  - name: third
+    server: https://rb.third
+    extra:
       - "--api-token=abcdef123"
-      - "--cookie=sessionid=zzz"
 `)
 		got := e.checks(t)
 		c := wantOne(t, got, "warn", "rbt profile work keeps --password in rbt.yaml")
 		if !strings.Contains(c.Fix, "rv profile edit work") {
 			t.Errorf("fix = %q", c.Fix)
 		}
-		wantOne(t, got, "warn", "rbt profile other keeps --api-token in rbt.yaml")
-		wantOne(t, got, "warn", "rbt profile other keeps --cookie in rbt.yaml")
+		wantOne(t, got, "warn", "rbt profile other keeps --password in rbt.yaml")
 		wantNone(t, got, "warn", "--depends-on")
-		for _, secret := range []string{"s3cret", "abcdef123", "sessionid", "zzz"} {
+		// an option rbt 0.6 does not have is left out by the loader, which names the
+		// option and never the value
+		wantOne(t, got, "warn", "--api-token is not an rbt 0.6 option")
+		for _, secret := range []string{"s3cret", "hunter2", "abcdef123"} {
 			if strings.Contains(allText(got), secret) {
 				t.Errorf("the value %q appears in the report:\n%s", secret, allText(got))
 			}

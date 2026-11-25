@@ -1,0 +1,104 @@
+# D-02, D-14, D-30 and the rbt half of DOC-02 through the shipped binaries:
+# `my-workspace doctor` shows an rbt section. The fake rbt (a small script that
+# answers --version and help like RBTools 0.6.3, with no environment of its own,
+# since doctor starts add-ons with an explicit environment) is on PATH.
+#
+# Prohibitions covered here:
+#  - doctor MUST NOT print the value of an extra option that looks secret: the
+#    profile keeps `--password=s3cret`, the report names the profile and
+#    `--password` and `s3cret` appears nowhere in it.
+#  - doctor MUST NOT change rbt.yaml (it only looks): the file is byte-identical
+#    after every run.
+env PATH=$WORK/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+chmod 755 bin/rbt
+mkdir home
+cp xdg/config/my-workspace/rbt.yaml before.yaml
+
+# (a) the healthy parts: rbt with its version, nothing shadowed, the repo add-on
+# answering, and the three problems this setup has: a link to a repo that is not
+# registered, and a password kept in plain text
+exec sh -c 'my-workspace doctor > out.txt 2>&1; true'
+grep 'rbt /.*/bin/rbt \(RBTools 0\.6\.3\)' out.txt
+grep 'no rbt command is shadowed' out.txt
+grep 'repo\.resolve is available' out.txt
+grep '! rbt profile link nosuch -> work is dangling: no repo nosuch is registered' out.txt
+grep 'fix: .*unlink nosuch' out.txt
+grep '! rbt profile work keeps --password in rbt.yaml in plain text' out.txt
+! grep 's3cret' out.txt
+cmp xdg/config/my-workspace/rbt.yaml before.yaml
+
+# (b) D-02: when real rbt lists a verb the wrapper also answers, the report names
+# both ways in (a future rbt that grows an `update` command)
+exec sh -c 'touch home/shadow'
+exec sh -c 'my-workspace doctor > out-shadow.txt 2>&1; true'
+grep '! rbt update is also a wrapper command' out-shadow.txt
+! grep 'no rbt command is shadowed' out-shadow.txt
+! grep 's3cret' out-shadow.txt
+exec sh -c 'rm home/shadow'
+
+# (c) D-30: with rbt gone the report says so with the fix, and the offline checks
+# (the dangling link) still run
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+exec sh -c 'my-workspace doctor > out-gone.txt 2>&1; true'
+grep '✗ rbt is not on PATH; the rbt wrapper cannot run rbt' out-gone.txt
+grep 'fix: install RBTools, or run: my-workspace addons disable rbt' out-gone.txt
+grep 'is dangling' out-gone.txt
+! grep 'RBTools 0' out-gone.txt
+cmp xdg/config/my-workspace/rbt.yaml before.yaml
+
+# (d) an rbt.yaml that does not parse is an error naming the line, with the way to
+# edit it; the other checks still run
+env PATH=$WORK/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+cp cfg/rbt-broken.yaml xdg/config/my-workspace/rbt.yaml
+exec sh -c 'my-workspace doctor > out-broken.txt 2>&1; true'
+grep '✗ rbt\.yaml line [0-9]+:' out-broken.txt
+grep 'fix: my-workspace config edit rbt' out-broken.txt
+grep 'rbt /.*/bin/rbt \(RBTools 0\.6\.3\)' out-broken.txt
+
+-- bin/rbt --
+#!/bin/sh
+case ${1:-} in
+--version) echo "RBTools 0.6.3" >&2 ;;
+help)
+	while IFS= read -r line; do
+		echo "$line"
+		if [ -e "$HOME/shadow" ] && [ "$line" = "  status" ]; then
+			echo "  update"
+		fi
+	done < /opt/mw/fixtures/rbt-help.txt
+	;;
+esac
+-- cfg/rbt-broken.yaml --
+schema: 1
+profiles: [work
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  repo:
+    enabled: true
+  rbt:
+    enabled: true
+-- xdg/config/my-workspace/repo.yaml --
+schema: 1
+profiles:
+  - alias: p72
+    parent: ~/work
+    dir: prod-7.2
+    project: prod
+    version: "7.2"
+    remote: git@example.com:team/prod.git
+    ref: release/7.2
+-- xdg/config/my-workspace/rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.work
+    extra:
+      - --password=s3cret
+links:
+  - repo: p72
+    profile: work
+  - repo: nosuch
+    profile: work
