@@ -154,11 +154,16 @@ const reservedAddon = "config"
 // MaxFileBytes caps how much of config.yaml is read.
 const MaxFileBytes = 1 << 20
 
-// Declared key sets (D-04). wraps is reserved for Phase 4 and ignored here.
+// wrapCommandRule is the charset of a wraps key: the wrapped command's name, the
+// same rule the add-on manifest check applies to a wrap's command.
+var wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// Declared key sets (D-04).
 var (
 	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true, "ui": true}
 	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true}
 	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true, "settings": true}
+	wrapKeys  = map[string]bool{"mode": true, "original": true}
 )
 
 // Load reads config.yaml from dir. A missing, 0-byte or comment-only file yields
@@ -238,6 +243,7 @@ func Load(dir string) (Config, []diag.Warning, error) {
 		}
 	}
 
+	dropInvalidWraps(&cfg)
 	normaliseSettings(&cfg, w)
 
 	def := Default()
@@ -259,6 +265,22 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	}
 	sort.SliceStable(w.warns, func(i, j int) bool { return w.warns[i].Line < w.warns[j].Line })
 	return cfg, w.warns, nil
+}
+
+// dropInvalidWraps removes the wraps whose key is not a valid command name; the
+// walker has already warned about each of them.
+func dropInvalidWraps(cfg *Config) {
+	for name, a := range cfg.Addons {
+		for cmd := range a.Wraps {
+			if !wrapCommandRule.MatchString(cmd) {
+				delete(a.Wraps, cmd)
+			}
+		}
+		if len(a.Wraps) == 0 {
+			a.Wraps = nil
+			cfg.Addons[name] = a
+		}
+	}
 }
 
 // normaliseSettings makes every add-on's settings a value the core can hand on
@@ -418,10 +440,6 @@ func (w *walker) section(n *yamlio.Node, path string, known map[string]bool, chi
 			w.warn(k.Line, p, "unknown key, ignored")
 			continue
 		}
-		if k.Value == "wraps" { // only addonKeys declares it
-			w.warn(k.Line, p, "reserved for wrap modes (Phase 4), ignored")
-			continue
-		}
 		if child != nil {
 			if berr := child(k.Value, k, v); berr != nil {
 				return berr
@@ -462,6 +480,30 @@ func (w *walker) addons(n *yamlio.Node) *BrokenError {
 				w.settingsLine[name] = sk.Line
 			case "commands":
 				return w.section(cv, path+".commands", nil, nil)
+			case "wraps":
+				return w.wraps(cv, path+".wraps")
+			}
+			return nil
+		})
+	})
+}
+
+// wraps walks addons.<name>.wraps: a mapping of wrapped command to its Wrap. A key
+// that is not a valid command name, an unknown key under a wrap and a mode that is
+// neither override nor side-by-side each warn at their own key path and line; the
+// value is never echoed. Load drops the invalid command names after decoding, and
+// names skips a wrap whose mode is unknown (D-28).
+func (w *walker) wraps(n *yamlio.Node, path string) *BrokenError {
+	return w.section(n, path, nil, func(cmd string, ck, wv *yamlio.Node) *BrokenError {
+		wp := join(path, cmd)
+		if !wrapCommandRule.MatchString(cmd) {
+			w.warn(ck.Line, wp, "not a valid command name, ignored")
+			return nil
+		}
+		return w.section(wv, wp, wrapKeys, func(key string, k, v *yamlio.Node) *BrokenError {
+			if key == "mode" && v.Kind == yamlio.ScalarNode && v.Tag != "!!null" &&
+				v.Value != WrapOverride && v.Value != WrapSideBySide {
+				w.warn(k.Line, join(wp, key), "must be "+WrapOverride+" or "+WrapSideBySide+"; this wrap is skipped")
 			}
 			return nil
 		})

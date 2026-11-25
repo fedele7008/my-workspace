@@ -32,7 +32,10 @@ type claimant struct {
 	source, path string
 	entry        bool
 	isDefault    bool
-	spec         dialect.FunctionSpec
+	// skip marks the wrapper of a wrap whose mode is unknown: the whole wrap is
+	// skipped (config.yaml already warned) and the claim is never made.
+	skip bool
+	spec dialect.FunctionSpec
 }
 
 // claimants lists every claim on a function name. The entry claim comes first and
@@ -44,9 +47,15 @@ func claimants(cfg config.Config, addons []loadedAddon) []claimant {
 	}}
 	for _, a := range addons {
 		for _, c := range a.Manifest.Commands {
-			out = append(out, commandClaimant(cfg, a.Name, c, a.Manifest.Wraps))
+			cl := commandClaimant(cfg, a.Name, c, a.Manifest.Wraps)
+			if cl.skip {
+				continue
+			}
+			out = append(out, cl)
 			if w, ok := wrapOf(a.Manifest.Wraps, c.ID); ok {
-				out = append(out, originalClaimant(cfg, a.Name, c.ID, w.Command))
+				if mode, _ := wrapMode(cfg, a.Name, w.Command); mode == config.WrapOverride {
+					out = append(out, originalClaimant(cfg, a.Name, c.ID, w.Command))
+				}
 			}
 		}
 	}
@@ -68,35 +77,66 @@ func wrapOf(wraps []protocol.Wrap, id string) (protocol.Wrap, bool) {
 // escape hatch in override mode (D-28): rbt becomes rbt-ordinary.
 const originalSuffix = "-ordinary"
 
-// originalClaimant builds the claim of the escape-hatch function of the wrap of
-// command cmd, whose wrapper is command id of addon. This plan has only override
-// mode, so the name is always the default (the wraps config is Plan 04-23).
-func originalClaimant(cfg config.Config, addon, id, cmd string) claimant {
-	return claimant{
-		name:      cmd + originalSuffix,
-		cfgPath:   fmt.Sprintf("addons.%s.wraps.%s.original", addon, cmd),
-		source:    "addons." + addon,
-		path:      fmt.Sprintf("wraps.%s.original (default)", cmd),
-		isDefault: true,
-		spec: dialect.FunctionSpec{
-			Name: cmd + originalSuffix, Addon: addon, CommandID: id,
-			Wrap: cmd, Kind: dialect.KindOriginal,
-		},
+// enhancedSuffix turns a wrapped command's name into the default name of its
+// wrapper in side-by-side mode (D-28): rbt becomes rbt-enhanced.
+const enhancedSuffix = "-enhanced"
+
+// wrapMode reads the mode of the wrap of command cmd of addon from config: absent
+// is override, and any value other than override or side-by-side (the empty string
+// included) comes back with ok false, which skips the whole wrap. It is the one
+// rule the claimants, ResolvedNames and WrapNames share.
+func wrapMode(cfg config.Config, addon, cmd string) (mode string, ok bool) {
+	w, has := cfg.Addons[addon].Wraps[cmd]
+	if !has || w.Mode == nil {
+		return config.WrapOverride, true
 	}
+	switch *w.Mode {
+	case config.WrapOverride, config.WrapSideBySide:
+		return *w.Mode, true
+	}
+	return *w.Mode, false
+}
+
+// originalClaimant builds the claim of the escape-hatch function of the wrap of
+// command cmd, whose wrapper is command id of addon (override mode only): the
+// addons.<addon>.wraps.<cmd>.original override when that key is present, even with
+// an empty value (D-03), else <cmd>-ordinary.
+func originalClaimant(cfg config.Config, addon, id, cmd string) claimant {
+	cfgPath := fmt.Sprintf("addons.%s.wraps.%s.original", addon, cmd)
+	cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{
+		Addon: addon, CommandID: id, Wrap: cmd, Kind: dialect.KindOriginal,
+	}}
+	if o := cfg.Addons[addon].Wraps[cmd].Original; o != nil {
+		cl.name, cl.source, cl.path = *o, "config.yaml", cfgPath
+	} else {
+		cl.name, cl.isDefault = cmd+originalSuffix, true
+		cl.source, cl.path = "addons."+addon, fmt.Sprintf("wraps.%s.original (default)", cmd)
+	}
+	cl.spec.Name = cl.name
+	return cl
 }
 
 // commandClaimant builds the claim of one manifest command: the override when
 // the addons.<addon>.commands.<id> key is present, the manifest default otherwise.
 // A command whose id equals a manifest wrap's command is that command's wrapper:
-// its default name is the wrapped command (override mode) and it renders as a
-// wrapper function.
+// its default name is the wrapped command in override mode and <command>-enhanced
+// in side-by-side mode, and it renders as a wrapper function. A wrap whose mode is
+// unknown comes back with skip set.
 func commandClaimant(cfg config.Config, addon string, c protocol.Command, wraps []protocol.Wrap) claimant {
 	cfgPath := fmt.Sprintf("addons.%s.commands.%s", addon, c.ID)
 	cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{Addon: addon, CommandID: c.ID}}
 	defName := c.DefaultName
 	if w, ok := wrapOf(wraps, c.ID); ok {
+		mode, valid := wrapMode(cfg, addon, w.Command)
+		if !valid {
+			cl.skip = true
+			return cl
+		}
 		cl.spec.Wrap, cl.spec.Kind = w.Command, dialect.KindWrap
 		defName = w.Command
+		if mode == config.WrapSideBySide {
+			defName += enhancedSuffix
+		}
 	}
 	// D-03: the key being present is an override, even with an empty value.
 	// An empty override is invalid; it is not read as "use the default".
@@ -123,7 +163,7 @@ func ResolvedNames(cfg config.Config, addon string, m protocol.Manifest, sh dial
 	out := make(map[string]string, len(m.Commands))
 	for _, c := range m.Commands {
 		cl := commandClaimant(cfg, addon, c, m.Wraps)
-		if cl.check(sh) == "" {
+		if !cl.skip && cl.check(sh) == "" {
 			out[c.ID] = cl.name
 		}
 	}
@@ -140,17 +180,22 @@ type WrapName struct {
 	WrapperPath, OriginalPath        string
 }
 
-// WrapModeOverride is the only mode so far: the wrapper takes the wrapped
-// command's own name and the real command stays reachable through Original.
-const WrapModeOverride = "override"
+// WrapModeOverride and WrapModeSideBySide are the two modes WrapName reports.
+const (
+	WrapModeOverride   = config.WrapOverride
+	WrapModeSideBySide = config.WrapSideBySide
+)
 
 // WrapNames returns, for each of the add-on's manifest wraps that has a wrapper
-// command (a command whose id equals the wrapped command), the names of the
-// wrapper and of the escape hatch. The wrapper is the user's override when
-// addons.<addon>.commands.<id> is present, else the wrapped command's name; the
-// escape hatch is the wrapped command plus "-ordinary". A wrap with no command of
-// that id is left out (resolveNames warns about it). Mode is always override in
-// this plan. It reads neither PATH nor any other add-on and is pure.
+// command (a command whose id equals the wrapped command), the mode from config
+// and the names of the wrapper and of the escape hatch. The wrapper is the user's
+// override when addons.<addon>.commands.<id> is present, else the wrapped command's
+// name (override) or that name plus "-enhanced" (side-by-side). The escape hatch
+// is the addons.<addon>.wraps.<cmd>.original override when present, else the
+// wrapped command plus "-ordinary"; side-by-side defines none, so Original and
+// OriginalPath are empty. A wrap with no command of that id, and a wrap whose mode
+// is unknown (config.yaml warned), is left out. It reads neither PATH nor any other
+// add-on and is pure.
 func WrapNames(cfg config.Config, addon string, m protocol.Manifest) []WrapName {
 	var out []WrapName
 	for _, c := range m.Commands {
@@ -158,13 +203,17 @@ func WrapNames(cfg config.Config, addon string, m protocol.Manifest) []WrapName 
 		if !ok {
 			continue
 		}
+		mode, valid := wrapMode(cfg, addon, w.Command)
+		if !valid {
+			continue
+		}
 		wr := commandClaimant(cfg, addon, c, m.Wraps)
-		or := originalClaimant(cfg, addon, c.ID, w.Command)
-		out = append(out, WrapName{
-			Command: w.Command, Mode: WrapModeOverride,
-			Wrapper: wr.name, Original: or.name,
-			WrapperPath: wr.cfgPath, OriginalPath: or.cfgPath,
-		})
+		n := WrapName{Command: w.Command, Mode: mode, Wrapper: wr.name, WrapperPath: wr.cfgPath}
+		if mode == config.WrapOverride {
+			or := originalClaimant(cfg, addon, c.ID, w.Command)
+			n.Original, n.OriginalPath = or.name, or.cfgPath
+		}
+		out = append(out, n)
 	}
 	return out
 }
@@ -320,6 +369,9 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 
 	byName := map[string][]int{}
 	for i, c := range claims {
+		if c.name == "" {
+			continue // an empty name is its own "empty name" warning, not a duplicate
+		}
 		byName[c.name] = append(byName[c.name], i)
 	}
 	dropped := make([]bool, len(claims))

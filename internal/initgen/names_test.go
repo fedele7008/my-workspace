@@ -568,7 +568,7 @@ func TestWrapClaimsCollide(t *testing.T) {
 			cfg:        cfgWrap(nil, nil),
 			addons:     []loadedAddon{rbtLike(), other("rbt-ordinary")},
 			wantFuncs:  map[string]dialect.FuncKind{"rbt": dialect.KindWrap, "review": dialect.KindFunction},
-			wantPaths:  []string{"addons.rbt.wraps.rbt.original (default)", "commands.x (manifest default)"},
+			wantPaths:  []string{"wraps.rbt.original (default)", "commands.x (manifest default)"},
 			wantInMsgs: []string{"addons.rbt.wraps.rbt.original", "addons.other.commands.x"},
 		},
 		{
