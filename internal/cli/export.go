@@ -63,10 +63,7 @@ func newExportCmd() *cobra.Command {
 			if len(args) == 1 {
 				out = args[0]
 			}
-			var extras []string
-			if withRbtCookies {
-				extras = append(extras, protocol.ExportExtraRbtCookies)
-			}
+			extras := exportExtras(cmd)
 			var trees *portable.TreeSelection
 			if cmd.Flags().Changed("with-trees") {
 				var err error
@@ -122,6 +119,16 @@ func newExportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&withTrees, "with-trees", "", "also pack repo working trees byte for byte: all of them, or only the aliases in --with-trees=a,b (use =)")
 	cmd.Flags().Lookup("with-trees").NoOptDefVal = "*"
 	return cmd
+}
+
+// exportExtras is the list of protocol extras the export flags ask the add-ons
+// for (ExportRequest.Extras).
+func exportExtras(cmd *cobra.Command) []string {
+	var extras []string
+	if on, _ := cmd.Flags().GetBool("with-rbt-cookies"); on {
+		extras = append(extras, protocol.ExportExtraRbtCookies)
+	}
+	return extras
 }
 
 // parseTreeSelection reads the value of --with-trees: "*" (the bare flag) is every

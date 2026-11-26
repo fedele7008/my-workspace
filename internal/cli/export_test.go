@@ -5,8 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"my-workspace/pkg/protocol"
 )
 
 // isolate points every directory the core reads at a fresh temp home and clears
@@ -90,5 +93,42 @@ func TestExportCommandRefusals(t *testing.T) {
 	stderr.Reset()
 	if rc := Run([]string{"export", "a", "b"}, &stdout, &stderr); rc != 2 {
 		t.Errorf("two files: rc = %d, want 2 (usage)", rc)
+	}
+}
+
+// TestExportFlags: each --with-rbt-* flag adds its protocol extra and nothing
+// else does; the help names --with-rbt-tokens and says where the token goes.
+func TestExportFlags(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		want []string
+	}{
+		"no flag":          {nil, nil},
+		"cookies":          {[]string{"--with-rbt-cookies"}, []string{protocol.ExportExtraRbtCookies}},
+		"tokens":           {[]string{"--with-rbt-tokens"}, []string{protocol.ExportExtraRbtTokens}},
+		"tokens and more":  {[]string{"--with-rbt-tokens", "--with-rbt-cookies", "--force"}, []string{protocol.ExportExtraRbtCookies, protocol.ExportExtraRbtTokens}},
+		"other flags only": {[]string{"--force", "--with-binaries"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := newExportCmd()
+			if err := cmd.ParseFlags(tc.args); err != nil {
+				t.Fatalf("parse %q: %v", tc.args, err)
+			}
+			if got := exportExtras(cmd); !slices.Equal(got, tc.want) {
+				t.Errorf("extras for %q = %q, want %q", tc.args, got, tc.want)
+			}
+		})
+	}
+
+	cmd := newExportCmd()
+	if !strings.Contains(cmd.Use, "--with-rbt-tokens") {
+		t.Errorf("usage %q does not name --with-rbt-tokens", cmd.Use)
+	}
+	if !strings.Contains(cmd.Long, "--with-rbt-tokens") || !strings.Contains(cmd.Long, "api_token") {
+		t.Errorf("help does not explain --with-rbt-tokens:\n%s", cmd.Long)
+	}
+	f := cmd.Flags().Lookup("with-rbt-tokens")
+	if f == nil || !strings.Contains(f.Usage, "encrypted bundle") {
+		t.Fatalf("flag --with-rbt-tokens = %+v, want one saying the token travels inside the encrypted bundle", f)
 	}
 }

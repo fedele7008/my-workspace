@@ -1,0 +1,109 @@
+# D-28, RBT-25, T-04.4-30 through the shipped binaries: an rbt profile's api_token
+# leaves the machine only with `my-workspace export --with-rbt-tokens`. Without
+# the flag the bundled rbt.yaml carries the token as "", the export warns once per
+# profile and the bundle holds no token anywhere. With the flag rbt.yaml travels
+# as stored inside the encrypted bundle, the export's secret report and inspect
+# name the token (never its value), and an import into a fresh home restores it in
+# a private rbt.yaml. A blanked token in a bundle never clears the token a home
+# already has.
+#
+# Prohibitions covered here (D-28): no token travels without the flag, and no
+# token value reaches stdout, stderr or the export report.
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/bin:/bin
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+
+# Home A: the rbt add-on enabled, one profile with a token and one without.
+mkdir home
+mkdir xdg/config/my-workspace
+cp cfg/config.yaml xdg/config/my-workspace/config.yaml
+cp cfg/a-rbt.yaml xdg/config/my-workspace/rbt.yaml
+
+# Without the flag: the token is left out, said once, and found nowhere.
+exec my-workspace export $WORK/plain.mwbundle
+stderr 'api_token of rbt profile work left out; export --with-rbt-tokens to include it'
+! stderr 'profile other left out'
+stderr 'bundle contains no secrets'
+! stderr s3cret
+! stdout s3cret
+! grep s3cret plain.mwbundle
+exec my-workspace inspect --show-secrets $WORK/plain.mwbundle
+stdout 'work +https://rb\.example\.com +.*api token left out'
+! stdout s3cret
+! stdout 'rbt api_token'
+exec my-workspace inspect --extract $WORK/xp $WORK/plain.mwbundle
+grep 'api_token: ""' xp/addons/rbt/rbt.yaml
+grep 'server: https://rb2\.example\.com' xp/addons/rbt/rbt.yaml
+! grep s3cret xp/addons/rbt/rbt.yaml
+# The local file is untouched by the export.
+cmp xdg/config/my-workspace/rbt.yaml cfg/a-rbt.yaml
+
+# With the flag: the report names the token, never its value.
+exec my-workspace export $WORK/t.mwbundle --with-rbt-tokens
+stderr 'bundle contains 1 secrets? \(rbt: rbt api_token \(profile work\)\)'
+stderr 'token in rbt/rbt\.yaml line 6 \(rbt api_token \(profile work\)\)'
+! stderr 'left out'
+! stderr s3cret
+! stdout s3cret
+! grep s3cret t.mwbundle
+
+# inspect names the token and masks it; the bundled file is the file as stored.
+exec my-workspace inspect $WORK/t.mwbundle
+stdout 'secrets: +1 token \(rbt: rbt api_token \(profile work\)\)'
+stdout 'work +https://rb\.example\.com +.*api token'
+! stdout 'left out'
+! stdout s3cret
+! stderr s3cret
+exec my-workspace inspect --extract $WORK/xt $WORK/t.mwbundle
+cmp xt/addons/rbt/rbt.yaml cfg/a-rbt.yaml
+
+# Home B is fresh: the import restores the token in a private rbt.yaml.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+mkdir b/.config/my-workspace
+exec my-workspace import $WORK/t.mwbundle --yes
+! stdout s3cret
+! stderr s3cret
+grep 'api_token: s3cret' b/.config/my-workspace/rbt.yaml
+exec sh -c 'stat -c %a "$WORK/b/.config/my-workspace/rbt.yaml"'
+stdout '^600$'
+
+# Home C has its own token: a bundle without tokens leaves it alone.
+env HOME=$WORK/c
+env XDG_CONFIG_HOME=$WORK/c/.config
+env XDG_STATE_HOME=$WORK/c/.local/state
+env XDG_CACHE_HOME=$WORK/c/.cache
+mkdir c/.config/my-workspace
+cp cfg/config.yaml c/.config/my-workspace/config.yaml
+cp cfg/c-rbt.yaml c/.config/my-workspace/rbt.yaml
+exec my-workspace import $WORK/plain.mwbundle --yes
+! stderr 'differs in api_token'
+grep 'api_token: mine-0001' c/.config/my-workspace/rbt.yaml
+cmp c/.config/my-workspace/rbt.yaml cfg/c-rbt.yaml
+
+-- cfg/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+-- cfg/a-rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.example.com
+    api_token: s3cret
+
+  - name: other
+    server: https://rb2.example.com
+-- cfg/c-rbt.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.example.com
+    api_token: mine-0001
+  - name: other
+    server: https://rb2.example.com
