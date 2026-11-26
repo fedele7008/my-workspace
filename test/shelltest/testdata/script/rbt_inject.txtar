@@ -176,6 +176,72 @@ cmp proj/.reviewboardrc proj/rc.orig
 cmp home/.reviewboardrc home/rc.orig
 ! exists xdg/config/my-workspace/.reviewboardrc
 
+# D-27, D-28 (RBT-24, RBT-25): a profile's api_token reaches rbt only when rbt itself
+# says it takes --api-token (the wrapper asks `rbt post --help`), as one token right
+# after --server, and it is never printed. The default fake plays rbt 0.6.3, which
+# has no such option; MW_FAKE_RBT_API_TOKEN=1 makes it play a later rbt that has.
+# The fake prints its post help with cat and awk, so this part keeps /usr/bin and
+# /bin on PATH (after the fakes, so rbt and git are still the fakes).
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/bin:/bin
+env XDG_CONFIG_HOME=$WORK/xdg3/config
+env XDG_CACHE_HOME=$WORK/cache3
+chmod 600 xdg3/config/my-workspace/rbt.yaml
+env MW_FAKE_RBT_API_TOKEN=
+env MW_FAKE_LOG=$WORK/tok06.log
+exec my-workspace run rbt rbt -- post HEAD
+stderr '^→ rbt profile tok \(default\)$'
+stderr '^api_token of rbt profile tok not sent: this rbt does not accept --api-token$'
+! stderr s3cret
+! stdout s3cret
+argvlog tok06.log
+stdout '^rbt \[post\] \[--help\]$'
+stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[HEAD\]$'
+! stdout 'api-token'
+exists cache3/my-workspace/rbt-caps.json
+# the answer is cached for this rbt: the next call does not ask again
+env MW_FAKE_LOG=$WORK/tok06b.log
+exec my-workspace run rbt rbt -- status
+stderr '^api_token of rbt profile tok not sent: this rbt does not accept --api-token$'
+argvlog tok06b.log
+stdout '^rbt \[status\] \[--server=https://rb.example.com\]$'
+! stdout 'help|api-token'
+
+# a later rbt (the switch on, the cached answer removed) gets the token right after
+# --server, and the wrapper prints it nowhere
+rm cache3/my-workspace/rbt-caps.json
+env MW_FAKE_RBT_API_TOKEN=1
+env MW_FAKE_LOG=$WORK/tok07.log
+exec my-workspace run rbt rbt -- post HEAD
+stderr '^→ rbt profile tok \(default\)$'
+! stderr 'not sent'
+! stderr s3cret
+! stdout s3cret
+argvlog tok07.log
+stdout '^rbt \[post\] \[--help\]$'
+stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--api-token=s3cret\] \[HEAD\]$'
+
+# --dry-run shows the token masked on both streams and runs nothing (the answer is
+# cached, so not even the probe runs)
+env MW_FAKE_LOG=$WORK/tokdry.log
+exec my-workspace run rbt rbt -- --dry-run post HEAD
+stdout '^rbt post --server=https://rb.example.com --api-token=\*\*\*\* HEAD\n$'
+stderr '^injected: --api-token=\*\*\*\* \(profile tok\)$'
+! stdout s3cret
+! stderr s3cret
+! argvlog tokdry.log
+
+# a --api-token the user typed goes through as typed, with no second token
+env MW_FAKE_LOG=$WORK/toktyped.log
+exec my-workspace run rbt rbt -- post --api-token typed HEAD
+! stderr s3cret
+argvlog toktyped.log
+stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--api-token\] \[typed\] \[HEAD\]$'
+! stdout s3cret
+env MW_FAKE_RBT_API_TOKEN=
+env XDG_CONFIG_HOME=$WORK/xdg/config
+env XDG_CACHE_HOME=$WORK/xdg/cache
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin
+
 -- proj/.reviewboardrc --
 REVIEWBOARD_URL = "https://from-the-project.example.com"
 -- proj/rc.orig --
@@ -185,6 +251,19 @@ TARGET_GROUPS = "from-home"
 -- home/rc.orig --
 TARGET_GROUPS = "from-home"
 -- xdg2/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
+
+-- xdg3/config/my-workspace/rbt.yaml --
+schema: 1
+default: tok
+profiles:
+  - name: tok
+    server: https://rb.example.com
+    api_token: s3cret
+-- xdg3/config/my-workspace/config.yaml --
 schema: 1
 addons:
   rbt:

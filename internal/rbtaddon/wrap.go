@@ -197,8 +197,11 @@ func takesNext(p *verbParser, c classified, next string) bool {
 type Injection struct{ Token, Source string }
 
 // Plan is everything one rbt call is: the argv real rbt gets (Argv[0] is "rbt"),
-// the verb, what was injected and the profile selection. The runner, the dry-run
-// printer and the tests all read it.
+// the verb, what was injected and the profile selection. Notes are stderr lines
+// the wrapper prints with the profile line (an api_token that was not sent).
+// Secret is the api_token when it was injected: it is in Argv for rbt and nowhere
+// else, and every print of the plan shows it masked (D-28). The runner, the
+// dry-run printer and the tests all read it.
 type Plan struct {
 	Argv     []string
 	Verb     string
@@ -206,6 +209,16 @@ type Plan struct {
 	Sel      Selection
 	Notes    []string
 	Secret   string
+}
+
+// mask is s with every occurrence of the plan's secret replaced by maskToken's
+// "****". Over-masking a user's word that happens to hold the token is the safe
+// direction.
+func (p Plan) mask(s string) string {
+	if p.Secret == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, p.Secret, maskToken(p.Secret))
 }
 
 // buildPlan builds the argv for verb with the words the user typed after it
@@ -225,6 +238,13 @@ func buildPlan(verb string, rest []string, sel Selection) Plan {
 // extras, so an extra --bugs-closed is seen as already passed and never doubles up
 // (rbt keeps only the last --bugs-closed). It is recorded in Plan.Injected like
 // every added token, so the user's part of the argv is still Argv[2+len(Injected):].
+//
+// The profile's api_token (a gated field) never goes through the generic loop: rbt
+// 0.6 has no --api-token, and a later rbt accepts it. It is sent as one
+// `--api-token=TOKEN` token right after the --server token, and only when the verb
+// takes --server in 0.6, the user did not type --api-token in any spelling, and
+// the installed rbt says it accepts the option (rbtAcceptsAPIToken, asked only
+// then, D-27). When rbt does not accept it, nothing is sent and Plan.Notes says so.
 func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Plan {
 	pl := Plan{Verb: verb, Sel: sel}
 	var tokens []string
@@ -237,20 +257,27 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 	if profile {
 		p = *sel.Profile
 		add := func(tok string) { addInjection(Injection{Token: tok, Source: "profile " + p.Name}) }
-		for _, f := range profileFields {
+		field := func(f fieldFlag) {
 			// A wrapper-only field (bug_from_branch, bug_url) never reaches rbt, even
-			// if a later rbt gains an option of the same name.
-			if f.own || !p.isSet(f) {
-				continue
+			// if a later rbt gains an option of the same name; a gated one (api_token)
+			// has its own step, addToken.
+			if f.own || f.gated || !p.isSet(f) {
+				return
 			}
 			spec, ok := optionByLong(verb, f.flag)
 			if !ok || spec.Since != "0.6" || passed(verb, rest, spec.Dest) {
-				continue
+				return
 			}
 			if f.boolean {
 				add(f.flag)
 			} else {
 				add(f.flag + "=" + *p.strField(f.key))
+			}
+		}
+		for _, f := range profileFields {
+			field(f)
+			if f.key == "server" {
+				pl.addToken(p, verb, rest, addInjection)
 			}
 		}
 	}
@@ -269,6 +296,25 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 	}
 	pl.Argv = slices.Concat([]string{"rbt", verb}, tokens, rest)
 	return pl
+}
+
+// addToken is the api_token step of buildPlanWith (D-27): the token goes in through
+// add when the profile has one, the verb takes --server in rbt 0.6, the user did
+// not type --api-token and rbt accepts the option; when rbt does not, a note says
+// it was not sent. A user without a token never makes rbt be asked.
+func (pl *Plan) addToken(p Profile, verb string, rest []string, add func(Injection)) {
+	if p.APIToken == "" || userPassedAPIToken(rest) {
+		return
+	}
+	if spec, ok := optionByLong(verb, "--server"); !ok || spec.Since != "0.6" {
+		return
+	}
+	if !rbtAcceptsAPIToken() {
+		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: this rbt does not accept --api-token", matcher.Sanitize(p.Name)))
+		return
+	}
+	add(Injection{Token: "--api-token=" + p.APIToken, Source: "profile " + p.Name})
+	pl.Secret = p.APIToken
 }
 
 // hasProfileOption reports whether the verb's rbt 0.6 table has at least one
@@ -383,8 +429,9 @@ func (a *App) branchBugSource(sel Selection, own ownFlags, words []string) (id, 
 }
 
 // announce prints the one stderr line that says which profile the call uses
-// (D-09), or that none does (D-14, D-08). A verb that has no profile option, a
-// flags-only call and a word rbt does not know print nothing.
+// (D-09), or that none does (D-14, D-08), then the plan's notes (an api_token that
+// was not sent). A verb that has no profile option, a flags-only call and a word
+// rbt does not know print nothing.
 func (a *App) announce(p Plan) {
 	if !hasProfileOption(p.Verb) {
 		return
@@ -397,22 +444,33 @@ func (a *App) announce(p Plan) {
 	default:
 		fmt.Fprintln(a.Stderr, "no rbt profile applies here")
 	}
+	for _, n := range p.Notes {
+		fmt.Fprintln(a.Stderr, p.mask(n))
+	}
 }
 
 // printDryRun shows the call and does not run it (WRAP-05, D-10): the profile
 // line, then on stdout the exact command line as one copy-pasteable line (every
 // word through shellarg.Quote, valid in bash, zsh and fish), then on stderr one
-// `injected:` line per injected token. It never looks for rbt, so it works
-// without rbt installed, and it exits 0.
+// `injected:` line per injected token. It runs nothing and works without rbt
+// installed, and it exits 0; only a profile with an api_token asks rbt (once a
+// day, cached) whether it takes --api-token, so the line shows what would be sent.
+// The token is shown as `--api-token=****` on both streams, never as itself
+// (D-28): the masked word is printed as it is, not quoted, because it is a
+// placeholder and not something to paste.
 func (a *App) printDryRun(p Plan) int {
 	a.announce(p)
 	words := make([]string, len(p.Argv))
 	for i, w := range p.Argv {
-		words[i] = QuoteWord(w)
+		if p.Secret != "" && w == "--api-token="+p.Secret {
+			words[i] = p.mask(w)
+			continue
+		}
+		words[i] = QuoteWord(p.mask(w))
 	}
 	fmt.Fprintln(a.Stdout, strings.Join(words, " "))
 	for _, in := range p.Injected {
-		fmt.Fprintf(a.Stderr, "injected: %s (%s)\n", in.Token, in.Source)
+		fmt.Fprintf(a.Stderr, "injected: %s (%s)\n", p.mask(in.Token), in.Source)
 	}
 	return 0
 }
@@ -463,7 +521,7 @@ func (a *App) runPlan(p Plan) int {
 	a.launched = true
 	code, tail, err := runChildFn(path, p.Argv, append(os.Environ(), envWrapActive+"=1"), tee)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "%s: cannot run rbt: %v\n", a.name("rbt"), err)
+		fmt.Fprintf(a.Stderr, "%s: cannot run rbt: %s\n", a.name("rbt"), p.mask(err.Error()))
 		return 126
 	}
 	if code != 0 {
