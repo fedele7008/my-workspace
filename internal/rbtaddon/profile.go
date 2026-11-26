@@ -51,8 +51,10 @@ type Profile struct {
 	Publish        bool
 	Open           bool
 	DisableProxy   bool
-	BugFromBranch  string
-	BugURL         string
+	// BugFromBranch and BugURL are wrapper-only: kept in rbt.yaml, never given to
+	// rbt, unset by default (D-14, D-15, D-16).
+	BugFromBranch string
+	BugURL        string
 	// Extra holds further `--option=value` tokens, injected for every verb whose
 	// rbt 0.6 table lists the option.
 	Extra []string
@@ -63,6 +65,10 @@ type Profile struct {
 type fieldFlag struct {
 	key, flag string
 	boolean   bool
+	// own marks a field of the wrapper itself: it is stored and shown like the
+	// others but never becomes an rbt option, so it does not count as an option
+	// the profile injects.
+	own bool
 }
 
 // profileFields is the order the keys are written to rbt.yaml and the order the
@@ -82,6 +88,8 @@ var profileFields = []fieldFlag{
 	{key: "publish", flag: "--publish", boolean: true},
 	{key: "open", flag: "--open", boolean: true},
 	{key: "disable_proxy", flag: "--disable-proxy", boolean: true},
+	{key: "bug_from_branch", flag: "--bug-from-branch", own: true},
+	{key: "bug_url", flag: "--bug-url", own: true},
 }
 
 // strField is the string field behind a non-boolean key (nil for any other key).
@@ -107,6 +115,10 @@ func (p *Profile) strField(key string) *string {
 		return &p.TrackingBranch
 	case "parent":
 		return &p.Parent
+	case "bug_from_branch":
+		return &p.BugFromBranch
+	case "bug_url":
+		return &p.BugURL
 	}
 	return nil
 }
@@ -137,7 +149,7 @@ func (p Profile) isSet(f fieldFlag) bool {
 // hasOptions reports whether the profile would inject anything at all.
 func (p Profile) hasOptions() bool {
 	for _, f := range profileFields {
-		if p.isSet(f) {
+		if !f.own && p.isSet(f) {
 			return true
 		}
 	}
@@ -705,6 +717,9 @@ func (s *ProfileStore) Add(p Profile) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
+	if err := checkBugFields(p, Profile{}); err != nil {
+		return err
+	}
 	return s.mutate(func(m *model) (bool, error) {
 		if m.find(p.Name) >= 0 {
 			return false, refuse("rbt profile %s already exists", p.Name)
@@ -732,6 +747,9 @@ func (s *ProfileStore) Update(name string, mutate func(*Profile) error) (Profile
 		}
 		p.Name = orig.Name
 		if err := p.validate(); err != nil {
+			return false, err
+		}
+		if err := checkBugFields(p, orig); err != nil {
 			return false, err
 		}
 		out = p
