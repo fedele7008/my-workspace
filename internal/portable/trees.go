@@ -578,7 +578,9 @@ func chooseTrees(tty *os.File, decls []declared, sizes []int64, marker string) (
 		Value(&chosen)
 	fit := func(width int) { field.Height(len(opts) + checklistTitleLines(theme, width) + 1) }
 	fit(0)
-	form := huh.NewForm(huh.NewGroup(field)).WithTheme(theme)
+	// The wrapper's footer names the keys that act (D-03) and its filter is off;
+	// fit keeps sizing the same underlying field.
+	form := huh.NewForm(huh.NewGroup(formrun.NewChecklist(field, "export"))).WithTheme(theme)
 	if err := formrun.RunForm(tty, form, fit); err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/pflag"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 )
@@ -217,7 +218,9 @@ func checklistForm(title string, rows []scanRow, home string, chosen *[]string) 
 	field := huh.NewMultiSelect[string]().Title(title).Options(opts...).Value(chosen)
 	fit := func(width int) { field.Height(len(opts) + titleLines(title, width)) }
 	fit(0)
-	return huh.NewForm(huh.NewGroup(field)).WithTheme(cloneSelectTheme), fit
+	// The wrapper's footer names the keys that act (D-03) and its filter is off;
+	// fit keeps sizing the same underlying field.
+	return huh.NewForm(huh.NewGroup(formrun.NewChecklist(field, "register"))).WithTheme(cloneSelectTheme), fit
 }
 
 // selectClones asks on tty which of the new clones to register (D-21): a

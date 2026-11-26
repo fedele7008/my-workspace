@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // cloneFixture clones release/7.2 of the fixture remote into ~/work/prod-7.2
@@ -354,7 +356,7 @@ func TestRepoScanSelectCancel(t *testing.T) {
 // walk order (tagged) is waited for before Enter, so a viewport one row short
 // (huh v2.0.3 sized it options minus title lines) times out instead of passing.
 // A Ctrl-Z typed before Enter is ignored (UAT G-02-1): the form stays open and
-// Enter still submits.
+// Enter still submits. The footer is formrun's checklist hint (D-03), not huh's.
 func TestRepoScanSelectFullScreen(t *testing.T) {
 	for _, sh := range []Shell{Bash} {
 		t.Run(string(sh), func(t *testing.T) {
@@ -383,6 +385,19 @@ func TestRepoScanSelectFullScreen(t *testing.T) {
 			for _, w := range []string{"~/work/detached", "~/work/prod/7.10", "~/work/prod-7.2", "~/work/tagged"} {
 				if !strings.Contains(drawn, w) {
 					t.Errorf("the multi-select never drew %q:\n%s", w, drawn)
+				}
+			}
+			// The footer names the keys that act (D-03): huh's own would say
+			// "/ filter" and "enter confirm".
+			plain := strings.Join(strings.Fields(ansi.Strip(drawn)), " ")
+			for _, w := range []string{"space pick", "ctrl+a all/none", "enter register", "esc cancel"} {
+				if !strings.Contains(plain, w) {
+					t.Errorf("the checklist footer lacks %q:\n%s", w, plain)
+				}
+			}
+			for _, w := range []string{"/ filter", "enter confirm"} {
+				if strings.Contains(plain, w) {
+					t.Errorf("the checklist footer still shows huh's %q:\n%s", w, plain)
 				}
 			}
 			wantYAML(t, h, "dir: detached", "dir: prod-7.2", "dir: tagged", "7.10")
