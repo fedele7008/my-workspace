@@ -13,7 +13,8 @@
 #   RB_WAIT              seconds to wait for the stack to become healthy (default 240)
 #   RB_NET               internal network of the stack (default mw-rb-net)
 #   RB_SMOKE_IMAGE       sandbox image the smoke post runs from (smoke only)
-# up pulls, starts, seeds (git repos, users, group, two review requests), adds the second
+# up pulls the images missing locally (none when all four are present, so a restart works
+# offline), starts, seeds (git repos, users, group, two review requests), adds the second
 # hostname rb2.test, verifies the seed through the API and only then prints the summary.
 # clean removes the stack, its volumes, its network and the four pulled images (never by force,
 # so an image still used by a container is kept and reported); smoke removes only the images
@@ -309,10 +310,18 @@ curl_host() {
 # start_stack: pull, start, seed, verify. Sets SEED_DEV and SEED_ALICE (the seeded request ids).
 start_stack() {
   ensure_net
-  compose pull --quiet || {
-    say "cannot pull the Review Board images, Docker Hub is needed once"
-    exit 1
-  }
+  # Pull only what is missing locally: `compose pull` contacts the registry even for an image
+  # that is already here, which would break an offline rb-down / rb-up restart.
+  need_pull=0
+  for ref in $(image_refs); do
+    dk image inspect "$ref" >/dev/null 2>&1 || need_pull=1
+  done
+  if [ "$need_pull" = 1 ]; then
+    compose pull --quiet || {
+      say "cannot pull the Review Board images, Docker Hub is needed once (the first rb-up)"
+      exit 1
+    }
+  fi
   bring_up
   # The repos volume is created root-owned; the repos must be made by the reviewboard user
   # (uid 1001), or git's ownership check refuses them when Review Board and the daemon read them.

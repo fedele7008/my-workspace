@@ -136,3 +136,19 @@ func TestStackCleanRefusesForeignContainers(t *testing.T) {
 		})
 	}
 }
+
+// WR-01: images that are all present locally are not pulled again, so rb-up restarts
+// offline; a missing image triggers the pull.
+func TestStackPullsOnlyMissingImages(t *testing.T) {
+	_, log, _ := runStack(t, "up", "STUB_IMAGES=present", "STUB_UP_FAIL=1")
+	if strings.Contains(log, " pull") {
+		t.Errorf("compose pull ran although every image is present:\n%s", log)
+	}
+	if !strings.Contains(log, " up -d") {
+		t.Errorf("compose up did not run:\n%s", log)
+	}
+	_, log, _ = runStack(t, "up", "STUB_UP_FAIL=1")
+	if !strings.Contains(log, " pull --quiet") {
+		t.Errorf("compose pull did not run although the images are missing:\n%s", log)
+	}
+}
