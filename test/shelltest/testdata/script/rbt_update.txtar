@@ -77,6 +77,24 @@ stdout '^rc=75$'
 grep '^no review request alias or bug nosuch$' err.txt
 ! argvlog refused.log
 
+# D-04: update with no name opens the sectioned picker over every request and bug;
+# without a terminal that exits 75 (no longer a usage error), lists both sections on
+# stderr, and rbt does not run; the same through the wrapper and with --dry-run
+exec sh -c 'my-workspace run rbt review -- update > out.txt 2> err.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review requests' err.txt
+grep '^ +p72-fix ' err.txt
+grep '^ +JIRA-1 ' err.txt
+! grep 'usage' err.txt
+! grep . out.txt
+exec sh -c 'my-workspace run rbt rbt -- update > out.txt 2> err.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '^ +p72-fix ' err.txt
+exec sh -c 'my-workspace run rbt review -- update --dry-run > out.txt 2> err.txt; echo rc=$?'
+stdout '^rc=75$'
+! grep . out.txt
+! argvlog refused.log
+
 # T-04-23: another profile's server is refused, naming both servers, the alias and
 # the id, and rbt does not run
 ! exec my-workspace run rbt review -- update p72-fix --profile other

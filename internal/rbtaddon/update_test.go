@@ -339,9 +339,8 @@ func TestUpdate(t *testing.T) {
 		if !strings.Contains(e.stderr.String(), "no review request alias or bug nosuch") || len(*asked) != 1 || (*asked)[0].Query != "nosuch" {
 			t.Errorf("stderr = %q, asked %+v", e.stderr, *asked)
 		}
-		if rc := e.a.runUpdate(nil); rc != 2 {
-			t.Errorf("no alias: rc = %d, want 2", rc)
-		}
+		// no name at all now picks (TestUpdateNoArg); an option where the name
+		// goes is still a usage error
 		if rc := e.a.runUpdate([]string{"--summary", "x"}); rc != 2 {
 			t.Errorf("an option where the alias goes: rc = %d, want 2", rc)
 		}

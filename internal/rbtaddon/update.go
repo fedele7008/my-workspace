@@ -1,11 +1,9 @@
 package rbtaddon
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -29,15 +27,17 @@ func updateSpec() addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub: "update",
 		Summary: "post new changes to the review request an alias or bug names, refused on any other server; " +
-			"a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)",
-		Usage: "update <alias or bug> [--bug ID]... [--no-bugs] [--dry-run] [--no-profile] [--profile NAME] [rbt post options] [revisions]",
+			"no name, or one that names nothing or both kinds, picks it; " +
+			"alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)",
+		Usage: "update [<alias or bug>] [--bug ID]... [--no-bugs] [--dry-run] [--no-profile] [--profile NAME] [rbt post options] [revisions]",
 		Examples: []string{
 			"update p72-fix",
 			"update JIRA-1234",
+			"update bug:JIRA-1234",
 			"update p72-fix --bug JIRA-1240 --dry-run",
 		},
 		Flags:   pflag.NewFlagSet("update", pflag.ContinueOnError),
-		MinArgs: 1,
+		MinArgs: 0,
 		MaxArgs: -1,
 	}
 }
@@ -81,10 +81,11 @@ func mergeOwn(into *ownFlags, o ownFlags) {
 	into.NoBugs = into.NoBugs || o.NoBugs
 }
 
-// runUpdate is `update <alias> [rbt post options]`: it posts new changes to the
-// review request the alias names, as `rbt post -r <id>` with the active profile's
-// options. It never uses -u (that would let rbt guess which request), and it
-// refuses before rbt runs when the alias belongs to another server than the call
+// runUpdate is `update [<alias or bug>] [rbt post options]`: it posts new changes
+// to the review request the name resolves to (resolveUpdateTarget), as
+// `rbt post -r <id>` with the active profile's options. With no name the picker
+// chooses (D-04). It never uses -u (that would let rbt guess which request), and it
+// refuses before rbt runs when the request belongs to another server than the call
 // would reach, or when that server cannot be told (RBT-07, D-26, T-04-23).
 func (a *App) runUpdate(args []string) int {
 	spec := updateSpec()
@@ -111,16 +112,18 @@ func (a *App) runUpdate(args []string) int {
 		}
 		i += n
 	}
-	if i >= len(args) {
-		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("missing <alias>"))
+	// The first other word is the name; none left means the picker chooses (D-04).
+	var target string
+	var after []string
+	if i < len(args) {
+		target, after = args[i], args[i+1:]
+		if x := aliasArg(target); len(x) > 0 && x[0] == '-' {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), fmt.Errorf("%q is not an alias or bug; the name comes first", matcher.Sanitize(x)))
+		}
 	}
-	alias := aliasArg(args[i])
-	if len(alias) > 0 && alias[0] == '-' {
-		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), fmt.Errorf("%q is not an alias; the alias comes first", matcher.Sanitize(alias)))
-	}
-	// The words after the alias are rbt post's: its own flags are found the way the
+	// The words after the name are rbt post's: its own flags are found the way the
 	// wrapper finds them after the verb post.
-	later, tail, err := splitOwnFlags(slices.Concat([]string{"post"}, args[i+1:]))
+	later, tail, err := splitOwnFlags(slices.Concat([]string{"post"}, after))
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "%s update: %v\n", name, err)
 		return 2
@@ -132,75 +135,166 @@ func (a *App) runUpdate(args []string) int {
 	if !ok {
 		return code
 	}
-	rec, code, ok := a.resolveUpdateTarget(recs, args[i])
+	rec, code, ok := a.resolveUpdateTarget(recs, target)
 	if !ok {
 		return code
 	}
 	return a.updateRecord(rec, own, rest)
 }
 
-// resolveUpdateTarget finds the review request arg names (D-11): the request, or
-// the exit code to end with. An exact alias is the request it names; an exact bug ID
-// is the requests filed under it. One request is the answer; several (an alias and a
-// bug of one name, or a bug with several requests) are asked about with the core
-// picker, and so is a name that matches nothing, pre-filtered with it. Without a
-// terminal the picker exits 75 and nothing runs. A whole search result line is
-// reduced to its alias first (aliasArg).
+// updateHits are the distinct requests a typed name names exactly, in this order:
+// the request of the alias of that name (unless kind forces a bug), then the
+// requests filed under the bug of that name (unless kind forces an alias).
+func updateHits(recs Records, x, kind string) []Request {
+	var hits []Request
+	if kind != kindBug {
+		if q, found := recs.byAlias(x); found {
+			hits = append(hits, q)
+		}
+	}
+	if kind != kindAlias {
+		for _, q := range recs.under(x) {
+			if !slices.ContainsFunc(hits, func(c Request) bool { return c.Alias == q.Alias }) {
+				hits = append(hits, q)
+			}
+		}
+	}
+	return hits
+}
+
+// updateSections are the two sections of the update picker over cands (D-12): the
+// requests under "review requests", the bugs under "bugs". keep names the kind a
+// prefix forced ("" for both); only that section is sent.
+func updateSections(cands []candidate, keep string) []protocol.PickSection {
+	reqs := protocol.PickSection{Title: "review requests", Header: requestSectionHeader}
+	bugs := protocol.PickSection{Title: "bugs", Header: bugSectionHeader}
+	for _, c := range cands {
+		if c.Kind == kindAlias {
+			reqs.Items = append(reqs.Items, c.Row)
+		} else {
+			bugs.Items = append(bugs.Items, c.Row)
+		}
+	}
+	switch keep {
+	case kindAlias:
+		return []protocol.PickSection{reqs}
+	case kindBug:
+		return []protocol.PickSection{bugs}
+	}
+	return []protocol.PickSection{reqs, bugs}
+}
+
+// resolveUpdateTarget finds the review request arg names (D-04, D-11, D-12, D-15):
+// the request, or the exit code to end with. arg is read by nameArg, so a whole
+// search line counts as its first field and an alias: or bug: prefix forces the
+// kind. One distinct request (an alias, or a bug with one request) runs at once;
+// a bug with several requests asks which of them in a flat picker. A name that is
+// both an alias and a bug opens the picker with two sections, the alias's request
+// under "review requests" and the bug under "bugs" (this replaces the flat list of
+// 04.3). No name, or one that matches nothing, opens the picker over every request
+// and bug, pre-filtered with the name; a forced kind keeps only its section. A
+// picked bug then resolves its requests the same way. Without a terminal the
+// picker exits 75 and nothing runs; with no requests at all the hint points at
+// alias add (exit 1, as every pick with nothing to pick from).
 func (a *App) resolveUpdateTarget(recs Records, arg string) (Request, int, bool) {
 	name := a.name(a.cmdID())
-	x := aliasArg(arg)
-	var cands []Request
-	if q, found := recs.byAlias(x); found {
-		cands = append(cands, q)
+	typed, kind, err := a.nameArg("update", arg, kindAlias, kindBug)
+	if err != nil { // cannot happen: both kinds are accepted
+		fmt.Fprintf(a.Stderr, "%s update: %s\n", name, err)
+		return Request{}, 2, false
 	}
-	for _, q := range recs.under(x) {
-		if !slices.ContainsFunc(cands, func(c Request) bool { return c.Alias == q.Alias }) {
-			cands = append(cands, q)
+	sp := pickSpec{Verb: "update", Empty: fmt.Sprintf("no review request aliases yet; see %s alias add", name)}
+	if typed != "" {
+		hits := updateHits(recs, typed, kind)
+		_, isAlias := recs.byAlias(typed)
+		isAlias = isAlias && kind != kindBug
+		switch {
+		case len(hits) == 1:
+			return hits[0], 0, true
+		case len(hits) > 1 && isAlias:
+			// An alias and a bug of one name, holding different requests (D-12).
+			q, _ := recs.byAlias(typed)
+			bug, found := recs.bug(typed)
+			if !found {
+				bug = Bug{ID: typed}
+			}
+			sp.Cands = []candidate{aliasCand(q), bugCand(recs, bug)}
+			sp.Sections = updateSections(sp.Cands, "")
+			sp.Title = fmt.Sprintf("%s update: %s is an alias and a bug", name, matcher.Sanitize(typed))
+			return a.pickUpdate(recs, sp, "")
+		case len(hits) > 1:
+			return a.updateBug(recs, typed)
+		}
+		if _, isBug := recs.bug(typed); isBug && kind != kindAlias {
+			return a.updateBug(recs, typed)
 		}
 	}
-	if len(cands) == 1 {
-		return cands[0], 0, true
+	switch kind {
+	case kindAlias:
+		sp.Noun, sp.Title = "review request alias", name+" update: which review request?"
+	case kindBug:
+		sp.Noun, sp.Title = "bug", name+" update: which bug?"
+	default:
+		sp.Noun, sp.Title = "review request alias or bug", name+" update: which review request or bug?"
 	}
-	query := ""
-	if len(cands) == 0 {
-		if _, isBug := recs.bug(x); isBug {
-			return Request{}, a.recFailure("update", refuse("bug %s has no review requests; see %s bug show %s", matcher.Sanitize(x), name, matcher.Sanitize(x))), false
+	// With no request saved no bug has one either: nothing to pick from.
+	if len(recs.Requests) > 0 {
+		if kind != kindBug {
+			for _, q := range recs.Requests {
+				sp.Cands = append(sp.Cands, aliasCand(q))
+			}
 		}
-		if len(recs.Requests) == 0 {
-			return Request{}, a.recFailure("update", refuse("no review request aliases yet; see %s alias add", name)), false
+		if kind != kindAlias {
+			for _, b := range recs.Bugs {
+				sp.Cands = append(sp.Cands, bugCand(recs, b))
+			}
 		}
-		fmt.Fprintf(a.Stderr, "no review request alias or bug %s\n", matcher.Sanitize(x))
-		cands, query = recs.Requests, x
-	}
-	rows := make([]protocol.PickItem, 0, len(cands))
-	seen := map[string]bool{}
-	for _, q := range cands {
-		if row := requestRow(q); !seen[row.ID] {
-			seen[row.ID] = true
-			rows = append(rows, row)
+		if kind == kindBug && len(sp.Cands) == 0 {
+			sp.Empty = fmt.Sprintf("no bugs yet; see %s bug add", name)
 		}
 	}
-	if len(rows) > protocol.PickMaxItems {
-		fmt.Fprintf(a.Stderr, "%s update: showing the first %d of %d review requests\n", name, protocol.PickMaxItems, len(rows))
-		rows = rows[:protocol.PickMaxItems]
-	}
-	id, code, ok := a.pickIn("update", protocol.PickRequest{
-		Title:  name + " update: which review request?",
-		Header: searchHeader,
-		Items:  rows,
-		Query:  query,
-		Prompt: "> ",
-	})
+	sp.Sections = updateSections(sp.Cands, kind)
+	return a.pickUpdate(recs, sp, typed)
+}
+
+// pickUpdate asks the update picker sp, pre-filtered with typed, and resolves the
+// answer: a request is the answer, a bug resolves its requests (updateBug).
+func (a *App) pickUpdate(recs Records, sp pickSpec, typed string) (Request, int, bool) {
+	noExact := func(string) (candidate, bool) { return candidate{}, false }
+	c, _, code, ok := a.resolveName(sp, typed, noExact)
 	if !ok {
 		return Request{}, code, false
 	}
-	if alias, isReq := strings.CutPrefix(id, "r:"); isReq {
-		if q, found := recs.byAlias(alias); found {
-			return q, 0, true
-		}
+	if c.Kind == kindBug {
+		return a.updateBug(recs, c.Key)
 	}
-	fmt.Fprintf(a.Stderr, "%s update: the picker returned an unknown choice\n", name)
+	if q, found := recs.byAlias(c.Key); found {
+		return q, 0, true
+	}
+	fmt.Fprintf(a.Stderr, "%s update: the picker returned an unknown choice\n", a.name(a.cmdID()))
 	return Request{}, 1, false
+}
+
+// updateBug resolves the requests filed under bugID: none is refused (exit 2), one
+// is the answer, several are asked about in a flat picker titled "<ID> requests".
+func (a *App) updateBug(recs Records, bugID string) (Request, int, bool) {
+	name := a.name(a.cmdID())
+	reqs := recs.under(bugID)
+	switch len(reqs) {
+	case 0:
+		return Request{}, a.recFailure("update", refuse("bug %s has no review requests; see %s bug show %s", matcher.Sanitize(bugID), name, matcher.Sanitize(bugID))), false
+	case 1:
+		return reqs[0], 0, true
+	}
+	sp := pickSpec{
+		Verb:   "update",
+		Title:  matcher.Sanitize(bugID) + " requests",
+		Header: requestSectionHeader,
+	}
+	for _, q := range reqs {
+		sp.Cands = append(sp.Cands, aliasCand(q))
+	}
+	return a.pickUpdate(recs, sp, "")
 }
 
 // updateRecord posts new changes to rec: the server rule, the plan, then a dry run

@@ -91,6 +91,57 @@ exec my-workspace run rbt review -- update p72-fix
 ! stderr 'created bug'
 cmp xdg/config/my-workspace/rbt.reviews.yaml records2.yaml
 
+# case 10 (D-15): bug: uses only the bug, alias: only the alias (the fake rbt no
+# longer answers as request 4567, so each post's answer names its own request)
+env MW_FAKE_RBT_RR=
+env MW_FAKE_LOG=$WORK/prefix.log
+exec my-workspace run rbt review -- update bug:JIRA-1
+stderr '^→ updating review request 4567 on https://rb.test \(p72-fix\)$'
+exec my-workspace run rbt review -- update alias:p73-ui
+stderr '^→ updating review request 4570 on https://rb.test \(p73-ui\)$'
+argvlog prefix.log
+stdout '\[-r\] \[4567\]$'
+stdout '\[-r\] \[4570\]$'
+# ...a bug: with several requests needs the picker over exactly those: exit 75
+env MW_FAKE_LOG=$WORK/prefix2.log
+exec sh -c 'my-workspace run rbt review -- update bug:JIRA-2 > out10.txt 2> err10.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '^JIRA-2 requests' err10.txt
+grep 'p73-ui' err10.txt
+grep 'p73-api' err10.txt
+! grep 'p72-fix' err10.txt
+# ...and a prefixed name that matches nothing lists only that kind's section
+exec sh -c 'my-workspace run rbt review -- update alias:nosuch > out11.txt 2> err11.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '^no review request alias nosuch$' err11.txt
+grep 'review requests' err11.txt
+! grep '── bugs' err11.txt
+exec sh -c 'my-workspace run rbt review -- update bug:nosuch > out12.txt 2> err12.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '^no bug nosuch$' err12.txt
+grep '── bugs' err12.txt
+! grep 'review requests' err12.txt
+! argvlog prefix2.log
+
+# case 11 (D-12): a name that is an alias and a bug lists two sections, the alias's
+# request and the bug; alias: and bug: each pick one without asking
+exec my-workspace run rbt review -- alias add 4580 JIRA-2
+stderr 'JIRA-2 is also a bug ID'
+env MW_FAKE_LOG=$WORK/clash.log
+exec sh -c 'my-workspace run rbt review -- update JIRA-2 > out13.txt 2> err13.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '── review requests' err13.txt
+grep '^ +JIRA-2 +#4580' err13.txt
+grep '── bugs' err13.txt
+grep '^ +JIRA-2 +2' err13.txt
+! grep 'p73-ui' err13.txt
+! grep '^no review request' err13.txt
+! argvlog clash.log
+exec my-workspace run rbt review -- update alias:JIRA-2
+stderr '^→ updating review request 4580 on https://rb.test \(JIRA-2\)$'
+argvlog clash.log
+stdout '\[-r\] \[4580\]$'
+
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:
