@@ -472,7 +472,12 @@ profiles:
 		wantNone(t, got, "warn", "--depends-on")
 		// an option rbt 0.6 does not have is left out by the loader, which names the
 		// option and never the value
-		wantOne(t, got, "warn", "--api-token is not an rbt 0.6 option")
+		wantOne(t, got, "warn", "--api-token is not an rbt 0.6 option; put an API token in api_token instead")
+		// D-28: the plain-text warning points to the api_token field
+		c = wantOne(t, got, "warn", "rbt profile other keeps --password in rbt.yaml in plain text; put an API token in api_token instead: rv profile edit other --api-token=...")
+		if !strings.Contains(c.Fix, "rv profile edit other --no-extra") {
+			t.Errorf("fix = %q", c.Fix)
+		}
 		for _, secret := range []string{"s3cret", "hunter2", "abcdef123"} {
 			if strings.Contains(allText(got), secret) {
 				t.Errorf("the value %q appears in the report:\n%s", secret, allText(got))
@@ -629,4 +634,131 @@ func TestDoctorClashes(t *testing.T) {
 		writeReviews(t, e, "schema: 1\nbugs:\n  - id: JIRA-1\nrequests:\n  - alias: fix1\n    server: https://rb.work\n    id: 12\n    bugs:\n      - JIRA-1\n")
 		wantNone(t, e.checks(t), "warn", "is both a review request alias and a bug ID")
 	})
+}
+
+// TestDoctorBugPatterns (D-22, D-23): doctor checks every profile's stored bug
+// patterns, which loading never compiles: each compiles, a template uses only the
+// groups its regex has, at most 16 entries. The old bug_from_branch and bug_detect
+// are still checked.
+func TestDoctorBugPatterns(t *testing.T) {
+	profile := func(body string) string {
+		return "schema: 1\nprofiles:\n  - name: w\n    server: https://rb.w\n" + body
+	}
+	t.Run("a pattern that does not compile is named by its entry", func(t *testing.T) {
+		e := newDoctorEnv(t, profile("    bug_patterns:\n      - 'ok-([0-9]+)'\n      - '('\n"))
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt profile w: bug_patterns entry 2 is not a valid regular expression")
+		if !strings.Contains(c.Message, "new posts skip it") || c.Fix != "my-workspace config edit rbt" {
+			t.Errorf("check = %+v", c)
+		}
+		wantNone(t, got, "warn", "bug_patterns entry 1")
+	})
+	t.Run("entry 1 that does not compile", func(t *testing.T) {
+		e := newDoctorEnv(t, profile("    bug_patterns:\n      - '('\n"))
+		wantOne(t, e.checks(t), "warn", "rbt profile w: bug_patterns entry 1 is not a valid regular expression")
+	})
+	t.Run("a template group the regex lacks names the entry and the group", func(t *testing.T) {
+		e := newDoctorEnv(t, profile("    bug_patterns:\n      - match: 'bug-([0-9]+)'\n        id: 'B{3}'\n"))
+		c := wantOne(t, e.checks(t), "warn", "rbt profile w: bug_patterns entry 1")
+		if !strings.Contains(c.Message, "{3}") || !strings.Contains(c.Message, "1 group") {
+			t.Errorf("message = %q", c.Message)
+		}
+	})
+	t.Run("more than 16 entries warns about the cap", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("    bug_patterns:\n")
+		for i := 0; i < 17; i++ {
+			fmt.Fprintf(&b, "      - 'p%d-([0-9]+)'\n", i)
+		}
+		e := newDoctorEnv(t, profile(b.String()))
+		wantOne(t, e.checks(t), "warn", "rbt profile w: bug_patterns has 17 entries; only the first 16 are used")
+	})
+	t.Run("a bad bug_from_branch still warns", func(t *testing.T) {
+		e := newDoctorEnv(t, profile("    bug_from_branch: '('\n"))
+		wantOne(t, e.checks(t), "warn", "rbt profile w: bug_from_branch is not a valid regular expression")
+	})
+	t.Run("a bug_detect that is not on or off warns once", func(t *testing.T) {
+		e := newDoctorEnv(t, profile("    bug_detect: maybe\n"))
+		wantOne(t, e.checks(t), "warn", "bug_detect")
+	})
+	t.Run("valid patterns, a template and bug_detect add no warning", func(t *testing.T) {
+		e := newDoctorEnv(t, profile("    bug_detect: off\n    bug_patterns:\n      - '[Bb]ug[ _-]?([0-9]+)'\n      - match: '(JIRA)-?([0-9]+)'\n        id: '{1}-{2}'\n"))
+		got := e.checks(t)
+		wantNone(t, got, "warn", "bug_patterns")
+		wantNone(t, got, "warn", "bug_detect")
+		wantOne(t, got, "ok", "rbt.yaml: 1 profile")
+	})
+}
+
+// TestDoctorAPITokenUnused (D-27): doctor says when a profile's api_token is not
+// used because the installed rbt does not accept --api-token, and that it travels
+// on rbt's command line when it is; the probe is asked once, and only when some
+// profile has a token.
+func TestDoctorAPITokenUnused(t *testing.T) {
+	const two = "schema: 1\nprofiles:\n  - name: w\n    server: https://rb.w\n    api_token: s3cret\n  - name: v\n    server: https://rb.v\n    api_token: other-s3cret\n  - name: none\n    server: https://rb.n\n"
+	t.Run("not accepted: a warning per profile with a token", func(t *testing.T) {
+		e := newDoctorEnv(t, two)
+		calls := stubAccepts(t, false)
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt profile w: api_token is not used: this rbt does not accept --api-token (RBTools 0.6 has none)")
+		if !strings.Contains(c.Fix, "docs") || !strings.Contains(c.Fix, "rv profile edit w --api-token=-") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantOne(t, got, "warn", "rbt profile v: api_token is not used")
+		wantNone(t, got, "warn", "rbt profile none: api_token")
+		if *calls != 1 {
+			t.Errorf("the probe was asked %d times, want 1", *calls)
+		}
+	})
+	t.Run("accepted: an ok line that says where the token travels", func(t *testing.T) {
+		e := newDoctorEnv(t, two)
+		calls := stubAccepts(t, true)
+		got := e.checks(t)
+		c := wantOne(t, got, "ok", "rbt profile w: api_token is sent as --api-token")
+		if !strings.Contains(c.Message, "rbt's command line") {
+			t.Errorf("message = %q", c.Message)
+		}
+		wantNone(t, got, "warn", "api_token is not used")
+		if *calls != 1 {
+			t.Errorf("the probe was asked %d times, want 1", *calls)
+		}
+	})
+	t.Run("no token: the probe is never asked", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		calls := stubAccepts(t, true)
+		got := e.checks(t)
+		wantNone(t, got, "ok", "api_token")
+		wantNone(t, got, "warn", "api_token")
+		if *calls != 0 {
+			t.Errorf("the probe was asked %d times, want 0", *calls)
+		}
+	})
+	t.Run("rbt not on PATH: no token check and no probe", func(t *testing.T) {
+		e := newDoctorEnv(t, two)
+		lookRbt = func() (string, error) { return "", errors.New("not found") }
+		calls := stubAccepts(t, true)
+		got := e.checks(t)
+		wantNone(t, got, "warn", "api_token")
+		wantNone(t, got, "ok", "api_token")
+		if *calls != 0 {
+			t.Errorf("the probe was asked %d times, want 0", *calls)
+		}
+	})
+}
+
+// TestDoctorNeverPrintsToken (D-28): with a token in rbt.yaml, no doctor message or
+// fix contains it, whatever the probe answers and whatever else is wrong.
+func TestDoctorNeverPrintsToken(t *testing.T) {
+	const yamlText = "schema: 1\ndefault: ghost\nprofiles:\n  - name: w\n    server: https://rb.w\n    api_token: s3cret\n    bug_patterns:\n      - '('\n    extra:\n      - --password=s3cret\n  - name: bad\n    api_token: \"s3cret\\x01\"\n"
+	for _, accepted := range []bool{false, true} {
+		e := newDoctorEnv(t, yamlText)
+		stubAccepts(t, accepted)
+		got := e.checks(t)
+		if strings.Contains(allText(got), "s3cret") {
+			t.Errorf("accepted=%v: the token appears in the report:\n%s", accepted, allText(got))
+		}
+		if _, n := findCheck(got, map[bool]string{false: "warn", true: "ok"}[accepted], "rbt profile w: api_token"); n != 1 {
+			t.Errorf("accepted=%v: no token check:\n%s", accepted, allText(got))
+		}
+	}
 }
