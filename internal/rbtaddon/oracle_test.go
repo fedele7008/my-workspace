@@ -189,6 +189,9 @@ type corpusCase struct {
 	Rest       []string `json:"rest"`
 	Error      string   `json:"error"`
 	ErrorIndex int      `json:"error_index"`
+	// Values holds, per dest, the string argparse kept (the last one when an
+	// option is repeated). Corpora written before this field existed have none.
+	Values map[string]string `json:"values"`
 }
 
 // TestOracleCorpus replays every case that real Python 2.7 argparse (RBTools
@@ -286,5 +289,86 @@ func TestOracleCorpus(t *testing.T) {
 		if classes[class] == 0 {
 			t.Errorf("corpus has no %q case", class)
 		}
+	}
+}
+
+// TestOracleCorpusValues replays the value real argparse kept for --bugs-closed.
+// Real RBTools 0.6 keeps the last value when the option is repeated and accepts
+// --bug, --bugs and --bugs-closed (and their =value forms) as one option, so the
+// wrapper's reading of the user's IDs (userBugValues, last value) must equal it
+// on every post case, and a post line that never reached bugs_closed must give
+// no value at all (D-03, D-09).
+func TestOracleCorpusValues(t *testing.T) {
+	data, err := os.ReadFile("testdata/oracle/argparse-corpus.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Cases []corpusCase `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &corpus); err != nil {
+		t.Fatal(err)
+	}
+	var bugExact, repeated, replayed, silent int
+	failures := 0
+	fail := func(c corpusCase, format string, args ...any) {
+		failures++
+		if failures <= 25 {
+			t.Errorf("post %q: "+format, append([]any{c.Args}, args...)...)
+		}
+	}
+	for _, c := range corpus.Cases {
+		if c.Verb != "post" {
+			continue
+		}
+		if slices.Contains(c.Args, "--bug") && c.Error == "" {
+			bugExact++
+		}
+		n := 0
+		for _, a := range c.Args {
+			if a == "--bugs-closed" {
+				n++
+			}
+		}
+		if n >= 2 && c.Error == "" {
+			repeated++
+		}
+		if c.Error != "" {
+			continue
+		}
+		got, _ := userBugValues(c.Args)
+		want, has := c.Values["bugs_closed"]
+		switch {
+		case has:
+			replayed++
+			if len(got) == 0 || got[len(got)-1] != want {
+				fail(c, "wrapper reads %q, argparse kept %q", got, want)
+			}
+		case !slices.Contains(c.Dests, "bugs_closed"):
+			silent++
+			if len(got) != 0 {
+				fail(c, "wrapper reads %q, argparse assigned no bugs_closed", got)
+			}
+		default:
+			fail(c, "bugs_closed assigned but the corpus has no value for it")
+		}
+		// the explicit cases of the generator, by name
+		if slices.Equal(c.Args, []string{"--bug", "val"}) {
+			if !slices.Equal(c.Dests, []string{"bugs_closed"}) || want != "val" {
+				fail(c, "--bug val: dests %v, value %q, want [bugs_closed] and val", c.Dests, want)
+			}
+		}
+	}
+	if failures > 0 {
+		t.Fatalf("%d post cases disagree with the value real argparse kept", failures)
+	}
+	if bugExact == 0 {
+		t.Error("corpus has no post case with exactly --bug")
+	}
+	if repeated == 0 {
+		t.Error("corpus has no post case with --bugs-closed twice")
+	}
+	if replayed < 10 || silent < 10 {
+		t.Errorf("corpus replays %d valued and %d silent post cases, want at least 10 of each", replayed, silent)
 	}
 }
