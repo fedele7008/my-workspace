@@ -108,13 +108,79 @@ type bugSources struct {
 	BranchName  string
 }
 
-// userBugValues returns every bugs_closed value rbt would read in rest, in order,
-// and the indices of the option and value tokens that carry them.
+// userBugValues returns every bugs_closed value rbt would read in rest (a post's
+// words), in order, and the indices of the option and value tokens that carry them.
+// It reads the line as rbt does: only up to the first free argument, in any spelling
+// rbt 0.6 accepts. An option with no value after it is left alone, so rbt still
+// refuses the line the way it does without the wrapper.
 func userBugValues(rest []string) (values []string, drop []int) {
-	return nil, nil
+	p := parserFor("post")
+	pending := -1 // index of a --bugs-closed option still waiting for its value
+	for _, t := range scan("post", rest) {
+		if t.Dest != "bugs_closed" {
+			continue
+		}
+		switch t.Kind {
+		case tokOption:
+			pending = -1
+			if c := p.classify(rest[t.Index]); c.explicit != nil {
+				values = append(values, *c.explicit)
+				drop = append(drop, t.Index)
+			} else {
+				pending = t.Index
+			}
+		case tokValue:
+			values = append(values, rest[t.Index])
+			if pending >= 0 {
+				drop = append(drop, pending)
+			}
+			drop = append(drop, t.Index)
+			pending = -1
+		}
+	}
+	return values, drop
 }
 
-// planBugs merges every source into the one --bugs-closed token.
+// planBugs merges every source of bug IDs into the one --bugs-closed token rbt
+// gets (D-09). With no wrapper source (Own, Record and Branch all empty) the user's
+// line comes back untouched and there is no Injection, so a call that never asks for
+// the wrapper's help stays byte-identical and rbt's last-wins applies as ever (D-03,
+// D-16). Otherwise the user's own bug tokens are removed from the line, because rbt
+// keeps only the last one, and their values join the others: record IDs first, then
+// the user's --bugs-closed values, then --bug, then the branch ID. Every other word
+// keeps its order and content (T-04.3-05). rest is never changed.
 func planBugs(rest []string, src bugSources) (out []string, inj *Injection) {
-	return rest, nil
+	if len(src.Own) == 0 && len(src.Record) == 0 && src.Branch == "" {
+		return rest, nil
+	}
+	values, drop := userBugValues(rest)
+	var user []string
+	for _, v := range values {
+		user = append(user, splitBugIDs(v)...)
+	}
+	var branch []string
+	if src.Branch != "" {
+		branch = []string{src.Branch}
+	}
+	ids := mergeBugs(src.Record, user, src.Own, branch)
+	out = make([]string, 0, len(rest))
+	for i, w := range rest {
+		if !slices.Contains(drop, i) {
+			out = append(out, w)
+		}
+	}
+	var labels []string
+	if len(src.Record) > 0 {
+		labels = append(labels, "record "+matcher.Sanitize(src.RecordAlias))
+	}
+	if len(user) > 0 {
+		labels = append(labels, "--bugs-closed")
+	}
+	if len(src.Own) > 0 {
+		labels = append(labels, "--bug")
+	}
+	if src.Branch != "" {
+		labels = append(labels, "branch "+matcher.Sanitize(src.BranchName))
+	}
+	return out, &Injection{Token: bugsClosedToken(ids), Source: strings.Join(labels, " + ")}
 }

@@ -312,11 +312,11 @@ func (a *App) wrap(args []string) int {
 			return selectExit(err)
 		}
 	}
-	var bug *Injection
-	if verb == "post" && len(own.Bugs) > 0 {
-		bug = &Injection{Token: bugsClosedToken(mergeBugs(own.Bugs)), Source: "--bug"}
+	words, bug := rest[1:], (*Injection)(nil)
+	if verb == "post" {
+		words, bug = planBugs(words, bugSources{Own: own.Bugs})
 	}
-	plan := buildPlanWith(verb, rest[1:], sel, bug)
+	plan := buildPlanWith(verb, words, sel, bug)
 	if own.DryRun {
 		return a.printDryRun(plan)
 	}
