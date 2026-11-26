@@ -205,3 +205,63 @@ func TestEnableRbtGuided(t *testing.T) {
 		}
 	})
 }
+
+// TestAddonsEnablePickTTY (D-11, UX-03): with no name, `addons enable` opens the
+// core picker over the installed add-ons that are not enabled and `addons
+// disable` over the enabled ones; the pick then goes through the same steps as a
+// typed name (enable's y/N and names form).
+func TestAddonsEnablePickTTY(t *testing.T) {
+	RequireContainer(t)
+
+	t.Run("enable picks", func(t *testing.T) {
+		h := NewHome(t) // nothing enabled: example, rbt and repo are offered
+		res := ptyRunFull(t, h, enableFormEnv, []string{"addons", "enable"}, []Key{
+			{WaitFor: "which add-on to enable?", Send: ""},
+			{WaitFor: "3/3", Send: "exa"},
+			{WaitFor: "1/3", Send: "\r"},
+			{WaitFor: "enable add-on example? [y/N]", Send: "y\r"},
+			// The form has one input, focused: x appends to the prefilled bm and
+			// Enter submits.
+			{WaitFor: "(command go)", Send: "x\r"},
+		})
+		if res.Code != 0 {
+			t.Fatalf("rc = %d\n%s", res.Code, res.Transcript)
+		}
+		cfg := enableConfig(t, h)
+		if !regexp.MustCompile(`(?m)^  example:\n    enabled: true$`).MatchString(cfg) {
+			t.Errorf("config.yaml does not enable example:\n%s", cfg)
+		}
+		if !strings.Contains(cfg, "go: bmx") {
+			t.Errorf("config.yaml lacks the name typed in the form:\n%s", cfg)
+		}
+		if regexp.MustCompile(`(?m)^  (rbt|repo):`).MatchString(cfg) {
+			t.Errorf("config.yaml carries an add-on that was not picked:\n%s", cfg)
+		}
+	})
+
+	t.Run("disable picks", func(t *testing.T) {
+		h := NewHome(t)
+		h.WriteConfig("schema: 1\naddons:\n  example:\n    enabled: true\n    commands:\n      go: bmx\n  repo:\n    enabled: true\n")
+		res := ptyRunFull(t, h, enableFormEnv, []string{"addons", "disable"}, []Key{
+			{WaitFor: "which add-on to disable?", Send: ""},
+			{WaitFor: "2/2", Send: "exa"},
+			{WaitFor: "1/2", Send: "\r"},
+		})
+		if res.Code != 0 {
+			t.Fatalf("rc = %d\n%s", res.Code, res.Transcript)
+		}
+		if !strings.Contains(res.Transcript, "add-on example disabled") {
+			t.Errorf("transcript lacks the disabled message:\n%s", res.Transcript)
+		}
+		cfg := enableConfig(t, h)
+		if !regexp.MustCompile(`(?m)^  example:\n    enabled: false$`).MatchString(cfg) {
+			t.Errorf("config.yaml does not disable example:\n%s", cfg)
+		}
+		if !strings.Contains(cfg, "go: bmx") {
+			t.Errorf("config.yaml lost example's commands:\n%s", cfg)
+		}
+		if !regexp.MustCompile(`(?m)^  repo:\n    enabled: true$`).MatchString(cfg) {
+			t.Errorf("config.yaml changed repo, which was not picked:\n%s", cfg)
+		}
+	})
+}
