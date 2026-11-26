@@ -155,6 +155,63 @@ func TestCompleteRbt(t *testing.T) {
 	t.Run("a word that is no verb completes nothing", func(t *testing.T) {
 		mustEqual(t, complete(t, ctx, "rbt", "frobnicate", ""))
 	})
+	t.Run("the bug flags are offered after post only (D-17, D-09)", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "rbt", "-"), "--dry-run", "--no-profile", "--profile", "-P")
+		mustNotContain(t, complete(t, ctx, "rbt", "--dry-run", "-"), "--bug", "--no-bugs")
+		got := complete(t, ctx, "rbt", "post", "-")
+		mustContain(t, got, "--bug", "--no-bugs", "--server", "--profile")
+		mustContain(t, complete(t, ctx, "rbt", "post", "--bu"), "--bug", "--bugs-closed")
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--no-b"), "--no-bugs")
+		for _, verb := range []string{"status", "close", "diff", "publish"} {
+			mustNotContain(t, complete(t, ctx, "rbt", verb, "-"), "--bug", "--no-bugs")
+			mustNotContain(t, complete(t, ctx, "rbt", verb, "--bu"), "--bug", "--no-bugs")
+		}
+	})
+	t.Run("the value of --bug is a recorded bug id", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", ""), "JIRA-1", "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", "JI"), "JIRA-1", "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", "JIRA-2"), "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", "zz"))
+		mustEqual(t, complete(t, ctx, "rbt", "--dry-run", "post", "--bug", "JIRA-2"), "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "status", "--bug", ""))
+	})
+	t.Run("update completes aliases and bug ids, each once", func(t *testing.T) {
+		got := complete(t, ctx, "rbt", "update", "")
+		mustContain(t, got, "p72-fix", "p73-other", "hotfix", "JIRA-1", "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "JI"), "JIRA-1", "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "p7"), "p72-fix", "p73-other")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "zz"))
+	})
+	t.Run("an alias that is also a bug id is offered once", func(t *testing.T) {
+		ctx := completeCtx(t)
+		rs := &RecordStore{Path: filepath.Join(ctx.ConfigDir, recordsFile)}
+		if err := rs.AddRequest(Request{Alias: "JIRA-22", ID: 4600, Server: "https://work.example.com", Created: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		got := complete(t, ctx, "rbt", "update", "JIRA-2")
+		mustEqual(t, got, "JIRA-22")
+		ans, _ := Complete(ctx, "rbt", []string{"update", "JIRA-2"})
+		if len(ans.Candidates) != 1 || !strings.HasPrefix(ans.Candidates[0].Description, "#4600") {
+			t.Errorf("candidates = %+v, want the alias's one entry first", ans.Candidates)
+		}
+	})
+	t.Run("update's flags: the bug pair and post's options, not -r and -u", func(t *testing.T) {
+		got := complete(t, ctx, "rbt", "update", "p72-fix", "-")
+		mustContain(t, got, "--bug", "--no-bugs", "--dry-run", "--server", "--summary")
+		mustNotContain(t, got, "-r", "-u", "--review-request-id", "--update")
+		mustContain(t, complete(t, ctx, "rbt", "update", "-"), "--bug", "--no-bugs", "--profile")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--no-b"), "--no-bugs")
+	})
+	t.Run("update's --bug takes a bug id before the target and after it", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--bug", ""), "JIRA-1", "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--bug", "JIRA-2"), "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "p72-fix", "--bug", "JIRA-2"), "JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "p72-fix", "--bug", ""), "JIRA-1", "JIRA-22")
+		// The words --bug and --no-bugs take do not hide the target that follows.
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--bug", "JIRA-1", "p7"), "p72-fix", "p73-other")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--bug=JIRA-1", "--no-bugs", "p7"), "p72-fix", "p73-other")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--bug", "JIRA-1", "--profile", ""), "other", "work")
+	})
 }
 
 // TestCompleteReview: the verbs command completes its verbs and, per verb, the
@@ -170,6 +227,11 @@ func TestCompleteReview(t *testing.T) {
 	t.Run("update takes an alias", func(t *testing.T) {
 		mustEqual(t, complete(t, ctx, "review", "update", "p7"), "p72-fix", "p73-other")
 		mustEqual(t, complete(t, ctx, "review", "update", "zz"))
+	})
+	t.Run("update also takes a bug id and the bug flags", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "update", "JI"), "JIRA-1", "JIRA-22")
+		mustContain(t, complete(t, ctx, "review", "update", "p72-fix", "-"), "--bug", "--no-bugs")
+		mustEqual(t, complete(t, ctx, "review", "update", "p72-fix", "--bug", "JIRA-2"), "JIRA-22")
 	})
 	t.Run("profile sub-verbs and profile names", func(t *testing.T) {
 		mustContain(t, complete(t, ctx, "review", "profile", ""), "add", "ls", "use", "edit", "rm")
