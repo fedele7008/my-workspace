@@ -1,6 +1,8 @@
 package rbtaddon
 
 import (
+	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -164,3 +166,26 @@ func usableBugID(id string) bool {
 	parts := splitBugIDs(id)
 	return len(parts) == 1 && parts[0] == id
 }
+
+// RED stub for Task 2: the git scan and the labelled result.
+
+type commitText struct{ Short, Subject, Body string }
+
+type gitScan struct {
+	Branch  string
+	Commits []commitText
+	Base    string
+}
+
+var runGit = func(ctx context.Context, args ...string) ([]byte, error) { return nil, errors.New("stub") }
+
+func scanGitForBugs(trackingBranch string) gitScan { return gitScan{} }
+
+type detected struct {
+	ID, Source            string
+	FromBranch, ByProfile bool
+}
+
+func detectBugs(ps []BugPattern, scan gitScan) []detected { return nil }
+
+func lastCommitSubject() string { return "" }

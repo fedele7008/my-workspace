@@ -1,7 +1,10 @@
 package rbtaddon
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -126,4 +129,233 @@ func TestNewBugIDPrefix(t *testing.T) {
 			t.Errorf("newBugID(%q) = %v, want nil", id, err)
 		}
 	}
+}
+
+// subjects lists the subjects of a scan's commits, in scan order.
+func subjects(cs []commitText) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Subject)
+	}
+	return out
+}
+
+func TestGitScan(t *testing.T) {
+	// feature builds main <- bug-77-fix with two commits and checks it out.
+	feature := func(t *testing.T) *gitRepo {
+		r := newGitRepo(t)
+		r.branch("bug-77-fix")
+		r.commit("first change", "body one\n\nmore")
+		r.commit("second change", "body two")
+		r.chdir()
+		return r
+	}
+	t.Run("no_upstream_falls_back_to_main", func(t *testing.T) {
+		feature(t)
+		s := scanGitForBugs("")
+		if s.Branch != "bug-77-fix" || s.Base != "main" {
+			t.Fatalf("scan = %+v, want branch bug-77-fix and base main", s)
+		}
+		if got := subjects(s.Commits); !slices.Equal(got, []string{"second change", "first change"}) {
+			t.Fatalf("subjects = %q, want newest first", got)
+		}
+		if s.Commits[0].Body != "body two" || s.Commits[1].Body != "body one\n\nmore" || s.Commits[0].Short == "" {
+			t.Errorf("commits = %+v, want the bodies and short hashes", s.Commits)
+		}
+	})
+	t.Run("upstream_is_the_base", func(t *testing.T) {
+		r := newGitRepo(t)
+		r.branch("bug-77-fix")
+		r.commit("pushed change", "")
+		r.remoteTracking("bug-77-fix")
+		r.commit("local change", "")
+		r.chdir()
+		s := scanGitForBugs("")
+		if s.Base != "origin/bug-77-fix" || !slices.Equal(subjects(s.Commits), []string{"local change"}) {
+			t.Fatalf("scan = %+v, want base origin/bug-77-fix and only the local change", s)
+		}
+	})
+	t.Run("tracking_branch_first", func(t *testing.T) {
+		r := newGitRepo(t)
+		r.git("branch", "release")
+		r.branch("bug-77-fix")
+		r.commit("on release", "")
+		r.remoteTracking("bug-77-fix")
+		r.chdir()
+		s := scanGitForBugs("release")
+		if s.Base != "release" || !slices.Equal(subjects(s.Commits), []string{"on release"}) {
+			t.Fatalf("scan = %+v, want base release and one commit", s)
+		}
+	})
+	t.Run("tracking_branch_option_refused", func(t *testing.T) {
+		feature(t)
+		var calls [][]string
+		old := runGit
+		t.Cleanup(func() { runGit = old })
+		runGit = func(ctx context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, args)
+			return old(ctx, args...)
+		}
+		s := scanGitForBugs("-x")
+		for _, c := range calls {
+			for _, a := range c {
+				if strings.HasPrefix(a, "-x") {
+					t.Errorf("git was given %q in %q", a, c)
+				}
+			}
+		}
+		if s.Base != "main" || len(s.Commits) != 2 {
+			t.Fatalf("scan = %+v, want the next candidate (main) and two commits", s)
+		}
+	})
+	t.Run("detached_head", func(t *testing.T) {
+		r := feature(t)
+		r.checkout(r.git("rev-parse", "HEAD"))
+		s := scanGitForBugs("")
+		if s.Branch != "" || s.Base != "main" || len(s.Commits) != 2 {
+			t.Fatalf("scan = %+v, want no branch, base main and two commits", s)
+		}
+	})
+	t.Run("no_base_reads_branch_only", func(t *testing.T) {
+		r := newGitRepo(t)
+		r.git("checkout", "-q", "--orphan", "lonely-JIRA-4")
+		r.commit("alone JIRA-5", "")
+		r.chdir()
+		s := scanGitForBugs("")
+		if s.Branch != "lonely-JIRA-4" || s.Base != "" || len(s.Commits) != 0 {
+			t.Fatalf("scan = %+v, want the branch only, no base and no commits", s)
+		}
+	})
+	t.Run("not_a_repository", func(t *testing.T) {
+		isolateGit(t)
+		t.Chdir(t.TempDir())
+		if s := scanGitForBugs(""); s.Branch != "" || s.Base != "" || len(s.Commits) != 0 {
+			t.Fatalf("scan = %+v, want nothing", s)
+		}
+		if got := lastCommitSubject(); got != "" {
+			t.Errorf("lastCommitSubject = %q, want empty outside a repository", got)
+		}
+	})
+	t.Run("at_most_50_commits", func(t *testing.T) {
+		r := newGitRepo(t)
+		r.branch("many")
+		for i := 1; i <= 60; i++ {
+			r.commit(fmt.Sprintf("c%d", i), "")
+		}
+		r.chdir()
+		s := scanGitForBugs("")
+		if len(s.Commits) != 50 || s.Commits[0].Subject != "c60" || s.Commits[49].Subject != "c11" {
+			t.Fatalf("got %d commits (%q...), want 50 from c60 down to c11", len(s.Commits), subjects(s.Commits))
+		}
+	})
+	t.Run("message_capped_at_4KiB", func(t *testing.T) {
+		r := newGitRepo(t)
+		r.branch("big")
+		body := strings.Repeat("b", 10<<10)
+		r.commit("big", body)
+		r.chdir()
+		s := scanGitForBugs("")
+		if len(s.Commits) != 1 {
+			t.Fatalf("commits = %d, want 1", len(s.Commits))
+		}
+		c := s.Commits[0]
+		if n := len(c.Subject) + len(c.Body); n > 4<<10 || n < 4<<10-8 || !strings.HasPrefix(body, c.Body) {
+			t.Errorf("subject+body = %d bytes, want the message cut to 4 KiB", n)
+		}
+	})
+	t.Run("escape_raw_in_scan_sanitised_in_label", func(t *testing.T) {
+		r := newGitRepo(t)
+		r.branch("esc")
+		r.commit("fix \x1b[31mred JIRA-5", "")
+		r.chdir()
+		s := scanGitForBugs("")
+		if len(s.Commits) != 1 || !strings.Contains(s.Commits[0].Subject, "\x1b") {
+			t.Fatalf("commits = %+v, want the raw subject with its ESC", s.Commits)
+		}
+		got := detectBugs(nil, s)
+		if len(got) != 1 || got[0].ID != "JIRA-5" || strings.ContainsRune(got[0].Source, 0x1b) || !strings.Contains(got[0].Source, "red JIRA-5") {
+			t.Fatalf("detected = %+v, want JIRA-5 with a sanitised label", got)
+		}
+	})
+	t.Run("last_commit_subject", func(t *testing.T) {
+		feature(t)
+		if got := lastCommitSubject(); got != "second change" {
+			t.Errorf("lastCommitSubject = %q, want %q", got, "second change")
+		}
+	})
+	t.Run("stdout_capped_at_1MiB", func(t *testing.T) {
+		r := newGitRepo(t)
+		msg := filepath.Join(t.TempDir(), "msg")
+		if err := os.WriteFile(msg, []byte("huge\n\n"+strings.Repeat("y", 3<<19)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r.git("commit", "-q", "--allow-empty", "-F", msg)
+		r.chdir()
+		out, err := runGit(context.Background(), "log", "-1", "--format=%B")
+		if err != nil || len(out) != 1<<20 {
+			t.Fatalf("runGit = %d bytes, err %v; want exactly 1 MiB kept", len(out), err)
+		}
+	})
+}
+
+func TestDetectBugs(t *testing.T) {
+	t.Run("builtin_branch_then_commits", func(t *testing.T) {
+		scan := gitScan{Branch: "JIRA-12-fix", Base: "main", Commits: []commitText{
+			{Short: "aaa1111", Subject: "fix null deref", Body: "JIRA-15"},
+			{Short: "bbb2222", Subject: "JIRA-12 again"},
+		}}
+		want := []detected{
+			{ID: "JIRA-12", Source: "branch JIRA-12-fix", FromBranch: true},
+			{ID: "JIRA-15", Source: "commit aaa1111: fix null deref"},
+		}
+		if got := detectBugs(nil, scan); !slices.Equal(got, want) {
+			t.Fatalf("detectBugs = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("profile_pattern_replaces_builtin", func(t *testing.T) {
+		scan := gitScan{Branch: "bug-123456-fix", Base: "main", Commits: []commitText{
+			{Short: "ccc3333", Subject: "JIRA-9 cleanup", Body: "see Bug 77"},
+		}}
+		want := []detected{
+			{ID: "123456", Source: "branch bug-123456-fix", FromBranch: true, ByProfile: true},
+			{ID: "77", Source: "commit ccc3333: JIRA-9 cleanup", ByProfile: true},
+		}
+		if got := detectBugs([]BugPattern{{Match: `[Bb]ug[ _-]?([0-9]+)`}}, scan); !slices.Equal(got, want) {
+			t.Fatalf("detectBugs = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("subject_cut_to_60", func(t *testing.T) {
+		subject := strings.Repeat("s", 80) + " JIRA-1 tail"
+		got := detectBugs(nil, gitScan{Commits: []commitText{{Short: "ddd4444", Subject: subject}}})
+		if len(got) != 1 || got[0].Source != "commit ddd4444: "+strings.Repeat("s", 60) {
+			t.Fatalf("detectBugs = %+v, want the subject cut to 60 characters", got)
+		}
+	})
+	t.Run("order_of_appearance_across_patterns", func(t *testing.T) {
+		ps := []BugPattern{{Match: `B-([0-9]+)`}, {Match: `(A-[0-9]+)`}}
+		got := detectBugs(ps, gitScan{Branch: "A-1-B-2"})
+		if len(got) != 2 || got[0].ID != "A-1" || got[1].ID != "2" {
+			t.Fatalf("detectBugs = %+v, want A-1 then 2", got)
+		}
+	})
+	t.Run("bad_profile_entry_skipped_builtin_not_used", func(t *testing.T) {
+		got := detectBugs([]BugPattern{{Match: "("}, {Match: `X-([0-9]+)`}}, gitScan{Branch: "X-5-JIRA-1"})
+		if len(got) != 1 || got[0].ID != "5" || !got[0].ByProfile {
+			t.Fatalf("detectBugs = %+v, want only 5 from the good profile entry", got)
+		}
+		if got := detectBugs([]BugPattern{{Match: "("}}, gitScan{Branch: "JIRA-1"}); len(got) != 0 {
+			t.Fatalf("detectBugs with only a bad entry = %+v, want nothing (the built-in is not used)", got)
+		}
+	})
+	t.Run("branch_label_sanitised", func(t *testing.T) {
+		got := detectBugs(nil, gitScan{Branch: "JIRA-3-\x1b[2Jx"})
+		if len(got) != 1 || got[0].ID != "JIRA-3" || strings.ContainsRune(got[0].Source, 0x1b) {
+			t.Fatalf("detectBugs = %+v, want JIRA-3 with a sanitised label", got)
+		}
+	})
+	t.Run("nothing", func(t *testing.T) {
+		if got := detectBugs(nil, gitScan{}); len(got) != 0 {
+			t.Fatalf("detectBugs on an empty scan = %+v, want nothing", got)
+		}
+	})
 }
