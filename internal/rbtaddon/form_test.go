@@ -278,7 +278,7 @@ func TestProfileFormPieces(t *testing.T) {
 	t.Run("every text field has a title, and the bug lines come after parent", func(t *testing.T) {
 		var keys []string
 		for _, f := range profileFields {
-			if f.boolean {
+			if !formText(f) {
 				continue
 			}
 			keys = append(keys, f.key)

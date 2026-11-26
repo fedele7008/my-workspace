@@ -572,7 +572,7 @@ func TestProfileStoreNewFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = readFile(t, s)
-		if !strings.Contains(got, "bug_detect: off") || !strings.Contains(got, "api_token: new") {
+		if !strings.Contains(got, "bug_detect: off") || !strings.Contains(got, `api_token: "new"`) {
 			t.Errorf("rbt.yaml after setting both:\n%s", got)
 		}
 	})

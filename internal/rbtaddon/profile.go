@@ -51,10 +51,21 @@ type Profile struct {
 	Publish        bool
 	Open           bool
 	DisableProxy   bool
+	// APIToken is a secret. It is meant for --api-token, sent only to an rbt that
+	// accepts that option (D-27), so the generic option loop never injects it
+	// (fieldFlag.gated). Show it only through maskToken and never log it (D-28).
+	APIToken string
 	// BugFromBranch and BugURL are wrapper-only: kept in rbt.yaml, never given to
 	// rbt, unset by default (D-14, D-15, D-16).
 	BugFromBranch string
 	BugURL        string
+	// BugDetect turns bug detection for new posts on or off: "" (unset) and "on"
+	// mean on, "off" means off; any spelling parseOnOff knows is accepted
+	// (detectOn). Wrapper-only (D-22).
+	BugDetect string
+	// BugPatterns are the profile's own bug patterns. When set they supersede
+	// BugFromBranch (effectivePatterns). Wrapper-only (D-22, D-23).
+	BugPatterns []BugPattern
 	// Extra holds further `--option=value` tokens, injected for every verb whose
 	// rbt 0.6 table lists the option.
 	Extra []string
@@ -69,6 +80,10 @@ type fieldFlag struct {
 	// others but never becomes an rbt option, so it does not count as an option
 	// the profile injects.
 	own bool
+	// gated marks an rbt option that is injected only after checking that the
+	// installed rbt accepts it (api_token, D-27), never by the generic option
+	// loop. It counts as an option the profile injects.
+	gated bool
 }
 
 // profileFields is the order the keys are written to rbt.yaml and the order the
@@ -88,9 +103,15 @@ var profileFields = []fieldFlag{
 	{key: "publish", flag: "--publish", boolean: true},
 	{key: "open", flag: "--open", boolean: true},
 	{key: "disable_proxy", flag: "--disable-proxy", boolean: true},
+	{key: "api_token", flag: "--api-token", gated: true},
 	{key: "bug_from_branch", flag: "--bug-from-branch", own: true},
 	{key: "bug_url", flag: "--bug-url", own: true},
+	{key: "bug_detect", flag: "--bug-detect", own: true},
 }
+
+// bug_patterns is a list, not one value, so it is not in profileFields: it is
+// read by readBugPatterns, written by setBugPatterns after bug_detect and before
+// extra, and never given to rbt.
 
 // strField is the string field behind a non-boolean key (nil for any other key).
 func (p *Profile) strField(key string) *string {
@@ -115,10 +136,14 @@ func (p *Profile) strField(key string) *string {
 		return &p.TrackingBranch
 	case "parent":
 		return &p.Parent
+	case "api_token":
+		return &p.APIToken
 	case "bug_from_branch":
 		return &p.BugFromBranch
 	case "bug_url":
 		return &p.BugURL
+	case "bug_detect":
+		return &p.BugDetect
 	}
 	return nil
 }
@@ -146,7 +171,50 @@ func (p Profile) isSet(f fieldFlag) bool {
 	return *p.strField(f.key) != ""
 }
 
-// hasOptions reports whether the profile would inject anything at all.
+// maskToken is how an api_token is shown anywhere (ls, show, --dry-run, doctor,
+// messages): "****" for any token, whatever its length, and "" for none. It is
+// the one helper every output site uses (D-28).
+func maskToken(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "****"
+}
+
+// parseOnOff reads a bug_detect spelling: on, true and yes mean on; off, false
+// and no mean off; any case. ok is false for anything else, "" included.
+func parseOnOff(s string) (on, ok bool) {
+	switch strings.ToLower(s) {
+	case "on", "true", "yes":
+		return true, true
+	case "off", "false", "no":
+		return false, true
+	}
+	return false, false
+}
+
+// detectOn reports whether bug detection runs for this profile: only an off
+// spelling turns it off; unset is on (D-22).
+func (p Profile) detectOn() bool {
+	on, ok := parseOnOff(p.BugDetect)
+	return on || !ok
+}
+
+// effectivePatterns are the bug patterns the profile sets: bug_patterns when it
+// has any, else the old bug_from_branch as one plain pattern, else none (and the
+// built-in default applies, D-22).
+func (p Profile) effectivePatterns() []BugPattern {
+	switch {
+	case len(p.BugPatterns) > 0:
+		return p.BugPatterns
+	case p.BugFromBranch != "":
+		return []BugPattern{{Match: p.BugFromBranch}}
+	}
+	return nil
+}
+
+// hasOptions reports whether the profile would inject anything at all. A gated
+// option (api_token) counts: it is an rbt option where rbt accepts it.
 func (p Profile) hasOptions() bool {
 	for _, f := range profileFields {
 		if !f.own && p.isSet(f) {
@@ -262,6 +330,16 @@ func secretLooking(extra string) bool {
 	return false
 }
 
+// checkPatternText refuses a bug pattern whose match or id is not one line of
+// text (checkValue). n counts from 1. Whether the match compiles is not checked
+// here: loading never compiles (checkBugPatterns does, at save time).
+func checkPatternText(n int, bp BugPattern) error {
+	if err := checkValue(fmt.Sprintf("bug pattern %d", n), bp.Match); err != nil {
+		return err
+	}
+	return checkValue(fmt.Sprintf("bug pattern %d id", n), bp.ID)
+}
+
 // validate checks every field of p.
 func (p Profile) validate() error {
 	if !validProfileName(p.Name) {
@@ -272,6 +350,11 @@ func (p Profile) validate() error {
 			continue
 		}
 		if err := checkValue(strings.ReplaceAll(f.key, "_", "-"), *p.strField(f.key)); err != nil {
+			return err
+		}
+	}
+	for i, bp := range p.BugPatterns {
+		if err := checkPatternText(i+1, bp); err != nil {
 			return err
 		}
 	}
@@ -426,7 +509,7 @@ func buildModel(root *yamlio.Node) (*model, error) {
 
 // knownKey reports whether key is one an entry may hold.
 func knownKey(key string) bool {
-	if key == "name" || key == "extra" {
+	if key == "name" || key == "extra" || key == "bug_patterns" {
 		return true
 	}
 	for _, f := range profileFields {
@@ -467,7 +550,11 @@ func (m *model) readEntries() {
 				continue
 			}
 			seen[k.Value] = true
-			if msg := e.p.setFromNode(k.Value, v); msg != "" {
+			key := k.Value
+			warn := func(n *yamlio.Node, path, msg string) {
+				m.warns = append(m.warns, lineWarn(n, "profiles[%d].%s%s: %s", i, key, path, msg))
+			}
+			if msg := e.p.setFromNode(k.Value, v, warn); msg != "" {
 				m.warns = append(m.warns, lineWarn(k, "profiles[%d].%s: %s, entry ignored", i, k.Value, msg))
 				bad = true
 			}
@@ -496,9 +583,41 @@ func (m *model) readEntries() {
 }
 
 // setFromNode stores the value of one key into p; the result is a reason when the
-// value cannot be used.
-func (p *Profile) setFromNode(key string, v *yamlio.Node) string {
+// value cannot be used, which leaves the whole entry out. warn reports a problem
+// that leaves out only the value (or one list entry) and keeps the profile: a bad
+// api_token, bug_detect or bug_patterns entry (path is "" or "[N]" for a list
+// entry). A warning never quotes the token.
+func (p *Profile) setFromNode(key string, v *yamlio.Node, warn func(n *yamlio.Node, path, msg string)) string {
 	switch {
+	case key == "api_token":
+		text, ok := scalarOf(v)
+		if !ok {
+			warn(v, "", "not a plain value, left out")
+			return ""
+		}
+		if err := checkValue("the token", text); err != nil {
+			warn(v, "", err.Error()+", left out")
+			return ""
+		}
+		p.APIToken = text
+	case key == "bug_detect":
+		// The node text, never a decoded boolean: YAML 1.1 readers turn a bare
+		// on or off into true or false (research Pitfall 10).
+		text, ok := scalarOf(v)
+		if ok && text == "" {
+			return ""
+		}
+		on, known := parseOnOff(text)
+		switch {
+		case !ok || !known:
+			warn(v, "", "not on or off, read as on")
+		case on:
+			p.BugDetect = "on"
+		default:
+			p.BugDetect = "off"
+		}
+	case key == "bug_patterns":
+		p.BugPatterns = readBugPatterns(v, warn)
 	case key == "name":
 		text, ok := scalarOf(v)
 		if !ok {
@@ -539,6 +658,78 @@ func (p *Profile) setFromNode(key string, v *yamlio.Node) string {
 		*p.strField(key) = text
 	}
 	return ""
+}
+
+// readBugPatterns decodes a bug_patterns list strictly, entry by entry: an entry
+// is a string (a plain pattern) or a mapping with exactly the keys match and id,
+// both strings, match not empty. Any other entry, an entry holding a control
+// character, and a value that is not a list are warned about and left out; the
+// rest are kept. Patterns are not compiled here (checkBugPatterns does, at save
+// time; detectBugs skips an entry that does not compile).
+func readBugPatterns(v *yamlio.Node, warn func(n *yamlio.Node, path, msg string)) []BugPattern {
+	if v.Kind == yamlio.ScalarNode && v.Tag == "!!null" {
+		return nil
+	}
+	if v.Kind != yamlio.SequenceNode {
+		warn(v, "", "not a list, left out")
+		return nil
+	}
+	var out []BugPattern
+	for j, it := range v.Content {
+		path := fmt.Sprintf("[%d]", j)
+		bp, why := decodeBugPattern(it)
+		if why == "" {
+			if err := checkPatternText(j+1, bp); err != nil {
+				why = err.Error()
+			}
+		}
+		if why != "" {
+			warn(it, path, why+", skipped")
+			continue
+		}
+		out = append(out, bp)
+	}
+	return out
+}
+
+// isText reports whether n is a string scalar.
+func isText(n *yamlio.Node) bool { return n.Kind == yamlio.ScalarNode && n.Tag == "!!str" }
+
+// decodeBugPattern reads one bug_patterns entry; why says what is wrong with it.
+func decodeBugPattern(n *yamlio.Node) (bp BugPattern, why string) {
+	switch n.Kind {
+	case yamlio.ScalarNode:
+		if !isText(n) {
+			return bp, "not a string"
+		}
+		bp.Match = n.Value
+	case yamlio.MappingNode:
+		seen := map[string]bool{}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, val := n.Content[i], n.Content[i+1]
+			if k.Value != "match" && k.Value != "id" {
+				return bp, fmt.Sprintf("key %s is not match or id", matcher.Sanitize(k.Value))
+			}
+			if seen[k.Value] {
+				return bp, fmt.Sprintf("key %s appears twice", k.Value)
+			}
+			seen[k.Value] = true
+			if !isText(val) {
+				return bp, k.Value + " is not a string"
+			}
+			if k.Value == "match" {
+				bp.Match = val.Value
+			} else {
+				bp.ID = val.Value
+			}
+		}
+	default:
+		return bp, "not a pattern or a match/id mapping"
+	}
+	if bp.Match == "" {
+		return bp, "the match is empty"
+	}
+	return bp, ""
 }
 
 // readLinks decodes the links section leniently: a link is a mapping with repo
@@ -653,6 +844,7 @@ func profileNode(p Profile) *yamlio.Node {
 	for _, f := range profileFields {
 		setField(n, p, f)
 	}
+	setBugPatterns(n, p.BugPatterns)
 	setExtra(n, p.Extra)
 	return n
 }
@@ -701,6 +893,50 @@ func setExtra(n *yamlio.Node, extra []string) bool {
 	return true
 }
 
+// setBugPatterns writes the bug_patterns list into the entry node as a block
+// list (a string for a plain pattern, a match/id mapping for one with a
+// template), or removes the key for none, and reports a change. The caller writes
+// only a changed list.
+func setBugPatterns(n *yamlio.Node, ps []BugPattern) bool {
+	_, v, idx := yamlio.MapLookup(n, "bug_patterns")
+	if len(ps) == 0 {
+		return idx >= 0 && yamlio.MapDelete(n, "bug_patterns")
+	}
+	seq := &yamlio.Node{Kind: yamlio.SequenceNode, Tag: "!!seq"}
+	for _, bp := range ps {
+		if bp.ID == "" {
+			seq.Content = append(seq.Content, yamlio.NewScalar(bp.Match))
+		} else {
+			seq.Content = append(seq.Content, yamlio.NewMapping("match", bp.Match, "id", bp.ID))
+		}
+	}
+	if idx >= 0 {
+		*v = *seq
+		return true
+	}
+	n.Content = append(n.Content, yamlio.NewScalar("bug_patterns"), seq)
+	return true
+}
+
+// keptAsRead lists the fields whose loaded value can differ from the file:
+// Load leaves out a bad api_token and reads a bug_detect spelling as on or off.
+// Update rewrites them only when they changed, so an unrelated save keeps the
+// hand-written text.
+func keptAsRead(key string) bool { return key == "api_token" || key == "bug_detect" }
+
+// keepPrivate makes rbt.yaml readable by its owner only once it holds a token: a
+// file the store created is 0600 already, a hand-made one may not be (D-28).
+func (s *ProfileStore) keepPrivate() error {
+	fi, err := os.Stat(s.Path)
+	if err != nil || fi.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	if err := os.Chmod(s.Path, fi.Mode().Perm()&^0o077); err != nil {
+		return fmt.Errorf("rbt.yaml holds an api_token but could not be made private: %w", err)
+	}
+	return nil
+}
+
 // find returns the index of the usable entry with this name, or -1.
 func (m *model) find(name string) int {
 	for i, e := range m.entries {
@@ -720,7 +956,7 @@ func (s *ProfileStore) Add(p Profile) error {
 	if err := checkBugFields(p, Profile{}); err != nil {
 		return err
 	}
-	return s.mutate(func(m *model) (bool, error) {
+	err := s.mutate(func(m *model) (bool, error) {
 		if m.find(p.Name) >= 0 {
 			return false, refuse("rbt profile %s already exists", p.Name)
 		}
@@ -728,6 +964,10 @@ func (s *ProfileStore) Add(p Profile) error {
 		yamlio.SeqAppend(m.seq, profileNode(p))
 		return true, nil
 	})
+	if err == nil && p.APIToken != "" {
+		err = s.keepPrivate()
+	}
+	return err
 }
 
 // Update applies mutate to the profile called name and writes back only the
@@ -742,6 +982,7 @@ func (s *ProfileStore) Update(name string, mutate func(*Profile) error) (Profile
 		orig := m.entries[i].p
 		p := orig
 		p.Extra = slices.Clone(orig.Extra)
+		p.BugPatterns = slices.Clone(orig.BugPatterns)
 		if err := mutate(&p); err != nil {
 			return false, err
 		}
@@ -755,13 +996,22 @@ func (s *ProfileStore) Update(name string, mutate func(*Profile) error) (Profile
 		out = p
 		changed := false
 		for _, f := range profileFields {
+			if keptAsRead(f.key) && *p.strField(f.key) == *orig.strField(f.key) {
+				continue
+			}
 			changed = setField(m.entries[i].node, p, f) || changed
+		}
+		if !slices.Equal(p.BugPatterns, orig.BugPatterns) {
+			changed = setBugPatterns(m.entries[i].node, p.BugPatterns) || changed
 		}
 		if !slices.Equal(p.Extra, orig.Extra) {
 			changed = setExtra(m.entries[i].node, p.Extra) || changed
 		}
 		return changed, nil
 	})
+	if err == nil && out.APIToken != "" {
+		err = s.keepPrivate()
+	}
 	return out, err
 }
 

@@ -62,6 +62,14 @@ var fieldTitles = map[string]string{
 	"bug_url":         "bug link (URL with {id}, optional)",
 }
 
+// formText reports whether a profile field is one of the form's text lines.
+// api_token and bug_detect are not: the token needs a hidden input that is never
+// prefilled (D-29) and bug_detect an on/off choice (D-26); until the form has
+// those, it leaves both fields as they are.
+func formText(f fieldFlag) bool {
+	return !f.boolean && f.key != "api_token" && f.key != "bug_detect"
+}
+
 // profileFieldRule is the check a text line of the profile form applies to what
 // was typed: the two bug lines have their own rules (an empty line is fine for
 // both), every other line is a plain value.
@@ -187,7 +195,7 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 	opts := repoOptions(repos)
 	total := 0
 	for _, f := range profileFields {
-		if !f.boolean {
+		if formText(f) {
 			total++
 		}
 	}
@@ -207,7 +215,7 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 
 	values := map[string]*string{}
 	for _, f := range profileFields {
-		if f.boolean {
+		if !formText(f) {
 			continue
 		}
 		v := *p.strField(f.key)
@@ -284,7 +292,7 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 		switch {
 		case f.boolean:
 			*p.boolField(f.key) = slices.Contains(onOff, f.key)
-		default:
+		case formText(f):
 			*p.strField(f.key) = strings.TrimSpace(*values[f.key])
 		}
 	}
