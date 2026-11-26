@@ -265,7 +265,7 @@ func TestCompleteReview(t *testing.T) {
 	t.Run("link still offers profiles when the repo add-on is not there", func(t *testing.T) {
 		ctx := ctx
 		ctx.Core = ""
-		mustEqual(t, complete(t, ctx, "review", "link", ""), "other", "work")
+		mustEqual(t, complete(t, ctx, "review", "link", ""), "ls", "other", "work")
 	})
 	t.Run("unlink offers the keys that are linked", func(t *testing.T) {
 		mustEqual(t, complete(t, ctx, "review", "unlink", ""), "p7*", "p72")

@@ -172,7 +172,7 @@ func (a *App) completeRbtVerb(verb string, words []string, skip []string) protoc
 		return answer(a.profileNames(cur))
 	}
 	if verb == "post" && len(words) >= 2 && words[len(words)-2] == "--bug" {
-		return answer(a.bugIDs(cur))
+		return answer(a.plainBugIDs(cur))
 	}
 	if !strings.HasPrefix(cur, "-") || strings.Contains(cur, "=") {
 		return answer(nil)
@@ -237,8 +237,12 @@ func (a *App) completeVerb(sc subcommand, words []string) protocol.CompleteAnswe
 			Positional: func(index int, prefix string) []protocol.CompleteCandidate {
 				switch index {
 				case 0:
-					return slices.Concat(a.repoKeys(prefix), a.profileNames(prefix))
+					ls := withPrefix([]protocol.CompleteCandidate{cand("ls", "list the links")}, prefix)
+					return slices.Concat(ls, a.repoKeys(prefix), a.profileNames(prefix))
 				case 1:
+					if firstArg(words) == "ls" { // link ls takes nothing more (D-10)
+						return nil
+					}
 					return a.profileNames(prefix)
 				}
 				return nil
@@ -277,7 +281,7 @@ func (a *App) completeUpdate(words []string) protocol.CompleteAnswer {
 			value = a.profileNames
 		case w == "--bug":
 			i += 2
-			value = a.bugIDs
+			value = a.plainBugIDs
 		case strings.HasPrefix(w, "--profile=") || (strings.HasPrefix(w, "-P") && len(w) > 2) || strings.HasPrefix(w, "--bug="):
 			i++
 		default:
@@ -291,6 +295,16 @@ func (a *App) completeUpdate(words []string) protocol.CompleteAnswer {
 		return answer(withPrefix(slices.Concat(ownFlagCandidates(), bugFlagCandidates()), cur))
 	}
 	return answer(dedupe(slices.Concat(a.aliasNames(cur), a.bugIDs(cur))))
+}
+
+// firstArg is the first word before the cursor that is not a flag, "" when none.
+func firstArg(words []string) string {
+	for _, w := range words[:len(words)-1] {
+		if !strings.HasPrefix(w, "-") {
+			return w
+		}
+	}
+	return ""
 }
 
 // dedupe keeps the first candidate of each value, so an alias that is also a bug id
@@ -405,8 +419,31 @@ func (a *App) linkKeys(prefix string) []protocol.CompleteCandidate {
 	return withPrefix(cs, prefix)
 }
 
+// Kind prefixes a name may carry to force what it names (D-15).
+const (
+	aliasPrefix = "alias:"
+	bugPrefix   = "bug:"
+)
+
+// withKind is the plain candidates starting with cur and, when cur starts with
+// the kind prefix or is a non-empty start of it, the prefixed forms too. An empty
+// word gets the plain names only, so the usual list stays short (D-15). The
+// prefixed values go through the same tidy as the plain ones.
+func withKind(cs []protocol.CompleteCandidate, kind, cur string) []protocol.CompleteCandidate {
+	out := withPrefix(cs, cur)
+	if cur == "" || (!strings.HasPrefix(cur, kind) && !strings.HasPrefix(kind, cur)) {
+		return out
+	}
+	for _, c := range cs {
+		if v := kind + c.Value; strings.HasPrefix(v, cur) {
+			out = append(out, cand(v, c.Description))
+		}
+	}
+	return out
+}
+
 // aliasNames are the review request aliases starting with prefix, each described
-// by the request's id and server.
+// by the request's id and server, with the alias: forms by withKind's rule.
 func (a *App) aliasNames(prefix string) []protocol.CompleteCandidate {
 	recs, _, err := a.recordStore().Load()
 	if err != nil {
@@ -416,11 +453,25 @@ func (a *App) aliasNames(prefix string) []protocol.CompleteCandidate {
 	for _, q := range recs.Requests {
 		cs = append(cs, cand(q.Alias, "#"+strconv.Itoa(q.ID)+" "+q.Server))
 	}
-	return withPrefix(cs, prefix)
+	return withKind(cs, aliasPrefix, prefix)
 }
 
-// bugIDs are the bug ids starting with prefix, each described by its title.
+// bugIDs are the bug ids starting with prefix, each described by its title, with
+// the bug: forms by withKind's rule.
 func (a *App) bugIDs(prefix string) []protocol.CompleteCandidate {
+	return withKind(a.recordedBugs(), bugPrefix, prefix)
+}
+
+// plainBugIDs are the bug ids starting with prefix without the bug: forms: the
+// value of the wrapper's own --bug, which rbt gets as it is and where a prefixed
+// ID is refused (newBugID).
+func (a *App) plainBugIDs(prefix string) []protocol.CompleteCandidate {
+	return withPrefix(a.recordedBugs(), prefix)
+}
+
+// recordedBugs are every recorded bug id, each described by its title. A file
+// that cannot be read gives none.
+func (a *App) recordedBugs() []protocol.CompleteCandidate {
 	recs, _, err := a.recordStore().Load()
 	if err != nil {
 		return nil
@@ -429,7 +480,7 @@ func (a *App) bugIDs(prefix string) []protocol.CompleteCandidate {
 	for _, b := range recs.Bugs {
 		cs = append(cs, cand(b.ID, b.Title))
 	}
-	return withPrefix(cs, prefix)
+	return cs
 }
 
 // repoKeys are the registered repos' effective names (alias, else directory)
