@@ -1078,3 +1078,6 @@ func (s *ProfileStore) ClearDefault() error {
 		return yamlio.MapDelete(root, "default"), nil
 	})
 }
+
+// Fill is not written yet.
+func (s *ProfileStore) Fill() (bool, error) { return false, nil }

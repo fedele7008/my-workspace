@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func newStore(t *testing.T) *ProfileStore {
@@ -493,7 +497,7 @@ func TestProfileStoreNewFields(t *testing.T) {
 		for name, want := range map[string]struct {
 			stored string
 			on     bool
-		}{"a": {"on", true}, "b": {"on", true}, "c": {"off", false}, "d": {"", true}, "e": {"off", false}, "f": {"", true}} {
+		}{"a": {"", true}, "b": {"", true}, "c": {"off", false}, "d": {"", true}, "e": {"off", false}, "f": {"", true}} {
 			p, _ := f.find(name)
 			if p.BugDetect != want.stored || p.detectOn() != want.on {
 				t.Errorf("%s: BugDetect = %q, detectOn = %v; want %q, %v", name, p.BugDetect, p.detectOn(), want.stored, want.on)
@@ -815,4 +819,276 @@ func TestProfileCommands(t *testing.T) {
 			t.Errorf("rbt.yaml changed: %q", data)
 		}
 	})
+}
+
+// filledBody is every key of a profile entry after `name`, blank, each with its
+// comment, in the order the tool writes them (D-30, D-31).
+const filledBody = `    server: "" # Review Board server URL
+    repository: "" # repository name on the server
+    repository_type: "" # repository type, e.g. git
+    repository_url: "" # repository URL for diffs outside a checkout
+    target_groups: "" # default reviewer groups
+    target_people: "" # default reviewers
+    submit_as: "" # user name to post as
+    branch: "" # branch the change lands on
+    tracking_branch: "" # remote branch to diff against
+    parent: "" # parent branch to diff against
+    markdown: false # text fields are Markdown: true/false
+    publish: false # publish right away: true/false
+    open: false # open the review in a browser: true/false
+    disable_proxy: false # bypass the HTTP proxy: true/false
+    api_token: "" # sent only if rbt accepts --api-token
+    bug_from_branch: "" # old bug regex; bug_patterns wins
+    bug_url: "" # tracker link, {id} = bug ID
+    bug_detect: on # find bug IDs on new posts: on/off
+    bug_patterns: [] # regexes; first group = bug ID
+    extra: [] # more rbt options, e.g. --depends-on=12
+`
+
+// filledDefault is the top-level default line of a file with no default.
+const filledDefault = `default: "" # profile used when no link applies` + "\n"
+
+// filledEntry is the filled entry called name with the lines in set replacing
+// the blank ones of the same key.
+func filledEntry(name string, set ...string) string {
+	body := filledBody
+	for _, line := range set {
+		key, _, _ := strings.Cut(strings.TrimSpace(line), ":")
+		var out []string
+		for _, l := range strings.SplitAfter(body, "\n") {
+			if strings.HasPrefix(l, "    "+key+":") {
+				l = line + "\n"
+			}
+			out = append(out, l)
+		}
+		body = strings.Join(out, "")
+	}
+	return "  - name: " + name + "\n" + body
+}
+
+// TestProfileStoreFillsKeys: every save writes every key of every usable entry,
+// blank when unset, each with a comment, plus a blank default; the user's values,
+// comments, unknown keys and the entries Load skips stay as they are (D-30, D-31).
+func TestProfileStoreFillsKeys(t *testing.T) {
+	t.Run("add writes every key with its comment", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "w", Server: "https://rb.test"}); err != nil {
+			t.Fatal(err)
+		}
+		want := "schema: 1\n" + filledDefault + "profiles:\n" +
+			filledEntry("w", "    server: https://rb.test # Review Board server URL")
+		if got := readFile(t, s); got != want {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, want)
+		}
+	})
+	t.Run("a save fills older entries and keeps what it does not own", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n"+
+			"  - name: old\n    server: https://old.test # the work one\n    publish: true\n    foo: 1\n"+
+			"  - name: Bad Name\n    server: x\n"+
+			"  - just a string\n")
+		if err := s.Add(Profile{Name: "w", Server: "https://rb.test"}); err != nil {
+			t.Fatal(err)
+		}
+		want := "schema: 1\n" + filledDefault + "profiles:\n" +
+			strings.Replace(filledEntry("old",
+				"    server: https://old.test # the work one",
+				"    publish: true # publish right away: true/false"),
+				"    extra: [] # more rbt options, e.g. --depends-on=12\n",
+				"    extra: [] # more rbt options, e.g. --depends-on=12\n    foo: 1\n", 1) +
+			"  - name: Bad Name\n    server: x\n" +
+			"  - just a string\n" +
+			filledEntry("w", "    server: https://rb.test # Review Board server URL")
+		if got := readFile(t, s); got != want {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, want)
+		}
+		if strings.Count(readFile(t, s), "# the work one") != 1 || strings.Contains(readFile(t, s), "old.test # Review") {
+			t.Error("the user's comment on server must stay and get no second comment")
+		}
+	})
+	t.Run("values set and cleared through Update", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "w", Server: "https://rb.test", Publish: true, Extra: []string{"--debug"},
+			BugDetect: "off", BugPatterns: []BugPattern{{Match: `Bug ([0-9]+)`}}}); err != nil {
+			t.Fatal(err)
+		}
+		want := "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("w",
+			"    server: https://rb.test # Review Board server URL",
+			"    publish: true # publish right away: true/false",
+			"    bug_detect: \"off\" # find bug IDs on new posts: on/off",
+			"    bug_patterns: # regexes; first group = bug ID\n      - Bug ([0-9]+)",
+			"    extra: # more rbt options, e.g. --depends-on=12\n      - --debug")
+		if got := readFile(t, s); got != want {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, want)
+		}
+		if _, err := s.Update("w", func(p *Profile) error {
+			p.Server, p.Publish, p.Extra, p.BugDetect, p.BugPatterns = "", false, nil, "", nil
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want = "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("w")
+		if got := readFile(t, s); got != want {
+			t.Errorf("after clearing, rbt.yaml =\n%s\nwant\n%s", got, want)
+		}
+	})
+	t.Run("default set and cleared keeps the key", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "w"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetDefault("w"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, s); !strings.HasPrefix(got, "schema: 1\ndefault: w # profile used when no link applies\nprofiles:\n") {
+			t.Errorf("rbt.yaml =\n%s", got)
+		}
+		if err := s.ClearDefault(); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, s); got != "schema: 1\n"+filledDefault+"profiles:\n"+filledEntry("w") {
+			t.Errorf("after clearing the default, rbt.yaml =\n%s", got)
+		}
+		f, _, _ := s.Load()
+		if f.Default != "" {
+			t.Errorf("Default = %q, want none", f.Default)
+		}
+	})
+	t.Run("a comment on a null key moves with the value", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n    server: # mine\n")
+		if _, err := s.Update("w", func(p *Profile) error { p.Server = "https://rb.test"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		want := "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("w", "    server: https://rb.test # mine")
+		if got := readFile(t, s); got != want {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, want)
+		}
+	})
+}
+
+// TestProfileStoreBlankIsUnset: a blank key loads exactly like an absent one, so a
+// filled file means what the same file without the blanks means, and the wrapper
+// injects exactly the same options (D-30).
+func TestProfileStoreBlankIsUnset(t *testing.T) {
+	filled, bare := newStore(t), newStore(t)
+	writeFile(t, filled, "schema: 1\n"+filledDefault+"profiles:\n"+
+		filledEntry("w", "    server: https://rb.test # Review Board server URL", "    publish: true # publish right away: true/false")+
+		filledEntry("t", "    api_token: s3cret # sent only if rbt accepts --api-token"))
+	writeFile(t, bare, "schema: 1\nprofiles:\n"+
+		"  - name: w\n    server: https://rb.test\n    publish: true\n"+
+		"  - name: t\n    api_token: s3cret\n")
+	ff, fw, ferr := filled.Load()
+	bf, bw, berr := bare.Load()
+	if ferr != nil || berr != nil || len(fw) != 0 || len(bw) != 0 {
+		t.Fatalf("Load: %v %q / %v %q", ferr, fw, berr, bw)
+	}
+	if !reflect.DeepEqual(ff, bf) {
+		t.Errorf("filled loads as %+v\nbare loads as %+v", ff, bf)
+	}
+	for _, name := range []string{"w", "t"} {
+		fp, _ := ff.find(name)
+		bp, _ := bf.find(name)
+		for _, verb := range []string{"post", "status", "diff", "patch"} {
+			if got, want := buildPlan(verb, nil, selected(fp)).Argv, buildPlan(verb, nil, selected(bp)).Argv; !slices.Equal(got, want) {
+				t.Errorf("%s %s: filled injects %q, bare %q", name, verb, got, want)
+			}
+		}
+	}
+}
+
+// TestProfileStoreFillIdempotent: a save with nothing to change, and a second
+// Fill, leave the bytes alone (D-32).
+func TestProfileStoreFillIdempotent(t *testing.T) {
+	s := newStore(t)
+	writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n    server: https://rb.test\n")
+	changed, err := s.Fill()
+	if err != nil || !changed {
+		t.Fatalf("Fill = %v, %v; want a change", changed, err)
+	}
+	want := "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("w", "    server: https://rb.test # Review Board server URL")
+	if got := readFile(t, s); got != want {
+		t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, want)
+	}
+	if changed, err := s.Fill(); err != nil || changed {
+		t.Errorf("second Fill = %v, %v; want no change", changed, err)
+	}
+	if _, err := s.Update("w", func(*Profile) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, s); got != want {
+		t.Errorf("a no-op Update changed rbt.yaml:\n%s", got)
+	}
+	a := &App{Ctx: addonsdk.Context{AddonConfig: s.Path, CommandID: "review"},
+		Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Getenv: func(string) string { return "" }}
+	if rc := runProfile(a, []string{"edit", "w", "--server", "https://rb.test"}); rc != 0 ||
+		!strings.Contains(a.Stderr.(*bytes.Buffer).String(), "already as given") {
+		t.Errorf("edit with the same value: rc = %d, stderr = %q", rc, a.Stderr)
+	}
+	if got := readFile(t, s); got != want {
+		t.Errorf("an edit that changes nothing changed rbt.yaml:\n%s", got)
+	}
+	t.Run("a missing or empty file is no change", func(t *testing.T) {
+		missing := newStore(t)
+		if changed, err := missing.Fill(); err != nil || changed {
+			t.Errorf("Fill on a missing file = %v, %v", changed, err)
+		}
+		if _, err := os.Stat(missing.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Fill created rbt.yaml: %v", err)
+		}
+		empty := newStore(t)
+		writeFile(t, empty, "# nothing yet\n")
+		if changed, err := empty.Fill(); err != nil || changed || readFile(t, empty) != "# nothing yet\n" {
+			t.Errorf("Fill on a comment-only file = %v, %v, %q", changed, err, readFile(t, empty))
+		}
+	})
+	t.Run("a broken file is the error and stays", func(t *testing.T) {
+		b := newStore(t)
+		writeFile(t, b, "schema: 9\n")
+		if _, err := b.Fill(); err == nil || readFile(t, b) != "schema: 9\n" {
+			t.Errorf("Fill on a newer schema = %v, %q", err, readFile(t, b))
+		}
+	})
+}
+
+// TestProfileStoreReadNeverWrites: reading rbt.yaml (Load, __validate, doctor, a
+// dry-run wrapped call) never writes it, however old its format (D-32).
+func TestProfileStoreReadNeverWrites(t *testing.T) {
+	const old = "schema: 1\ndefault: w\nprofiles:\n  - name: w\n    server: https://rb.example.com\n    repository: core\n"
+	e := newDoctorEnv(t, old)
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(e.ctx.AddonConfig, past, past); err != nil {
+		t.Fatal(err)
+	}
+	same := func(what string) {
+		t.Helper()
+		data, err := os.ReadFile(e.ctx.AddonConfig)
+		fi, serr := os.Stat(e.ctx.AddonConfig)
+		if err != nil || serr != nil || string(data) != old || !fi.ModTime().Equal(past) {
+			t.Errorf("%s wrote rbt.yaml (%v %v): %q", what, err, serr, data)
+		}
+	}
+	s := &ProfileStore{Path: e.ctx.AddonConfig}
+	if _, _, err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	same("Load")
+	if _, err := Validate(e.ctx, protocol.ValidateRequest{File: profilesFileID, Path: e.ctx.AddonConfig}); err != nil {
+		t.Fatal(err)
+	}
+	same("__validate")
+	e.checks(t)
+	same("doctor")
+	w := newWrapEnv(t, nil, errors.New("rbt is not installed"), nil)
+	w.a.Ctx.AddonConfig = e.ctx.AddonConfig
+	if rc := w.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+		t.Fatalf("dry run: rc = %d\n%s", rc, w.stderr)
+	}
+	same("a dry-run wrapped call")
+	a := &App{Ctx: addonsdk.Context{AddonConfig: e.ctx.AddonConfig, CommandID: "review"},
+		Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Getenv: func(string) string { return "" }}
+	if rc := runProfile(a, []string{"ls"}); rc != 0 {
+		t.Fatalf("profile ls: rc = %d", rc)
+	}
+	same("profile ls")
 }
