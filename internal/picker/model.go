@@ -114,6 +114,10 @@ type line struct {
 // Model is the Bubble Tea v2 model of the picker. It is a value type: Update
 // returns the next Model, and no slice is shared between a Model and its
 // successor in a way that a later Update mutates.
+//
+// The query is a plain string without a cursor of its own (research C1): Left
+// and Right never moved inside it, so they are free to jump between sections
+// together with Tab and Shift-Tab (D-13).
 type Model struct {
 	req       protocol.PickRequest
 	sections  []protocol.PickSection // Normalize(req): one untitled section for a flat request
@@ -250,6 +254,36 @@ func (m Model) visibleRows() int {
 	return n
 }
 
+// sectionStarts are the rows of m.shown where a drawn section begins; a flat
+// request (or a sectioned one with a single visible section) has just [0].
+func (m Model) sectionStarts() []int {
+	var out []int
+	for i, h := range m.shown {
+		if i == 0 || m.sectionOf[h.index] != m.sectionOf[m.shown[i-1].index] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// jumpSection moves the cursor to the first row of the next (dir +1) or previous
+// (dir -1) visible section, wrapping around. With fewer than two visible
+// sections it does nothing (D-13).
+func (m Model) jumpSection(dir int) Model {
+	starts := m.sectionStarts()
+	if len(starts) < 2 {
+		return m
+	}
+	cur := 0
+	for i, st := range starts {
+		if st <= m.cursor {
+			cur = i
+		}
+	}
+	m.cursor = starts[(cur+dir+len(starts))%len(starts)]
+	return m.scroll()
+}
+
 func (m Model) move(delta int) Model {
 	if len(m.shown) == 0 {
 		return m
@@ -304,7 +338,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // key handles the D-14 keys (amended in Phase 03.1, FB-12): Enter selects, Esc
 // and Ctrl-C cancel, Up/Ctrl-P/Ctrl-K move up, Down/Ctrl-N/Ctrl-J move down,
-// Backspace and printable text edit the filter. Ctrl-C arrives as a key, not
+// Backspace and printable text edit the filter. Tab and Right jump to the next
+// section, Shift-Tab and Left to the previous one (Phase 04.4, D-13). Ctrl-C arrives as a key, not
 // SIGINT, because the terminal is in raw mode. Ctrl-J moves down (this amends
 // 02-14, where it selected). An Enter typed ahead while the terminal was still
 // cooked can be queued as LF (zsh's line editor keeps ICRNL on at the prompt);
@@ -335,6 +370,10 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.move(-1), nil
 	case "down", "ctrl+n", "ctrl+j":
 		return m.move(1), nil
+	case "tab", "right":
+		return m.jumpSection(+1), nil
+	case "shift+tab", "left":
+		return m.jumpSection(-1), nil
 	case "backspace":
 		if m.query == "" {
 			return m, nil
@@ -405,7 +444,13 @@ func (m Model) View() tea.View {
 			out = append(out, m.row(ln.row))
 		}
 	}
-	out = append(out, lead+m.st.faint.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.items))))
+	// The footer counts the rows, and names the section keys only while more than
+	// one section is visible (D-13).
+	foot := fmt.Sprintf("%d/%d", len(m.shown), len(m.items))
+	if len(m.sectionStarts()) > 1 {
+		foot += "  tab/←→ section"
+	}
+	out = append(out, lead+m.st.faint.Render(foot))
 	if m.opts.PromptBottom {
 		out = append(out, promptLine)
 	}
