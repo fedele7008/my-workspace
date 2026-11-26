@@ -490,7 +490,7 @@ func (a *App) editRequest(recs Records, q Request) int {
 		return used
 	}
 	ans := offerAnswer{Bugs: slices.Clone(q.Bugs), Alias: q.Alias, Note: q.Note, Taken: taken}
-	if err := runOfferForm(tty, "edit "+matcher.Sanitize(q.Alias), recs.Bugs, &ans); err != nil {
+	if err := runOfferForm(tty, "edit "+matcher.Sanitize(q.Alias), recentBugs(recs), &ans); err != nil {
 		var interrupted *formrun.InterruptedError
 		if errors.Is(err, formrun.ErrFormCancelled) || errors.As(err, &interrupted) {
 			fmt.Fprintln(a.Stderr, "nothing changed")

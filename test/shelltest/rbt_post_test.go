@@ -193,7 +193,9 @@ func TestWrapPostCapture(t *testing.T) {
 // request under it (the bug is created by the save); a post of an already saved
 // request that lists a bug its record lacks asks Append / Replace / Skip: Enter
 // (the default, Append) files the request under the new bug, Esc is Skip and leaves
-// the record alone. rbt's own status is 0 in every case.
+// the record alone. With recorded bugs the form asks for the new bug first and
+// Ctrl-J reaches the existing-bugs list, most recently used first (D-19, D-02).
+// rbt's own status is 0 in every case.
 func TestWrapPostBugs(t *testing.T) {
 	RequireContainer(t)
 	sh := postShell()

@@ -282,7 +282,7 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	}
 	ans.NewBug = strings.Join(typed, ", ")
 	title := fmt.Sprintf("save review request #%d (%s)", id, matcher.Sanitize(servers[0]))
-	if err := runOfferForm(tty, title, recs.Bugs, &ans); err != nil {
+	if err := runOfferForm(tty, title, recentBugs(recs), &ans); err != nil {
 		var interrupted *formrun.InterruptedError
 		if errors.Is(err, formrun.ErrFormCancelled) || errors.As(err, &interrupted) {
 			return // Esc, Ctrl-C or a signal: nothing is saved
@@ -478,7 +478,9 @@ func validNewBugs(s string) error {
 	return nil
 }
 
-// offerFieldSet is a scaffold (RED).
+// offerFieldSet is the save form's fields in the order they are asked, with what
+// FieldsFilter needs (a check and a list flag per field), each field's title, and
+// the existing-bugs list (nil without recorded bugs) with its options in order.
 type offerFieldSet struct {
 	fields  []huh.Field
 	titles  []string
@@ -488,29 +490,21 @@ type offerFieldSet struct {
 	options []Bug
 }
 
-// offerFields is a scaffold (RED).
-func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet { return offerFieldSet{} }
-
-// offerForm asks on tty which existing bugs the review request is filed under
-// (omitted when there are none), an optional new bug, the alias and an optional
-// note, prefilled from a, and stores the answers in a. Enter saves from any field
-// once every field is valid, Esc and Ctrl-C cancel (formrun.ErrFormCancelled);
-// an interrupting signal is a cancellation too, since the form runs after rbt has
-// finished and there is nothing left to end.
-func offerForm(tty *os.File, title string, bugs []Bug, a *offerAnswer) error {
+// offerFields builds the save form's fields in the D-19 order: the new-bug input
+// first (focused when the form starts, prefilled with the IDs typed or detected
+// for the post), then, when there are recorded bugs, the existing-bugs list
+// (orderBugOptions: the ticked bugs first, then bugs in the order given), then
+// the alias and the optional note. The list has the shared list footer and keys
+// (formrun.NewHintedList, D-02, D-03); every input keeps its check.
+func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet {
 	accessible := formrun.IsAccessible()
-	var (
-		fields []huh.Field
-		checks []func() error
-		list   []bool
-	)
 	type input struct {
 		title    string
 		value    *string
 		validate func(string) error
 	}
-	inputs := []input{
-		{"new bug (optional)", &a.NewBug, validNewBugs},
+	newBug := input{"new bug (optional)", &a.NewBug, validNewBugs}
+	rest := []input{
 		{"alias", &a.Alias, func(s string) error {
 			s = strings.TrimSpace(s)
 			if err := validAlias(s); err != nil {
@@ -523,21 +517,12 @@ func offerForm(tty *os.File, title string, bugs []Bug, a *offerAnswer) error {
 		}},
 		{"note (optional)", &a.Note, func(s string) error { return checkValue("note", s) }},
 	}
-	total := len(inputs)
+	total := 1 + len(rest)
 	if len(bugs) > 0 {
 		total++
-		opts := make([]huh.Option[string], len(bugs))
-		for i, b := range bugs {
-			opts[i] = huh.NewOption(strings.TrimSpace(matcher.Sanitize(b.ID+" "+b.Title)), b.ID)
-		}
-		// The height is explicit, as in the scan checklist: huh v2.0.3 subtracts the
-		// title from an options-only height and would draw one row too few.
-		sel := huh.NewMultiSelect[string]().Title("existing bugs (space picks)").Options(opts...).Value(&a.Bugs).
-			Height(min(len(opts), 8) + 1)
-		fields, checks, list = append(fields, sel), append(checks, nil), append(list, true)
 	}
-	for _, in := range inputs {
-		in := in
+	var set offerFieldSet
+	addInput := func(in input) {
 		validate := in.validate
 		if accessible {
 			// huh's line mode checks the raw line before an empty one becomes the
@@ -550,16 +535,50 @@ func offerForm(tty *os.File, title string, bugs []Bug, a *offerAnswer) error {
 			}
 		}
 		field := formrun.NewHintedInput(huh.NewInput().Title(in.title).Value(in.value).Validate(validate), total)
-		fields = append(fields, field)
-		checks = append(checks, func() error { return in.validate(*in.value) })
-		list = append(list, false)
+		set.fields = append(set.fields, field)
+		set.titles = append(set.titles, in.title)
+		set.checks = append(set.checks, func() error { return in.validate(*in.value) })
+		set.list = append(set.list, false)
 	}
-	if accessible {
+	addInput(newBug)
+	if len(bugs) > 0 {
+		set.options = orderBugOptions(bugs, a.Bugs)
+		opts := make([]huh.Option[string], len(set.options))
+		for i, b := range set.options {
+			opts[i] = huh.NewOption(strings.TrimSpace(matcher.Sanitize(b.ID+" "+b.Title)), b.ID)
+		}
+		const title = "existing bugs (space picks)"
+		// The height is explicit, as in the scan checklist: huh v2.0.3 subtracts the
+		// title from an options-only height and would draw one row too few.
+		sel := huh.NewMultiSelect[string]().Title(title).Options(opts...).Value(&a.Bugs).
+			Height(min(len(opts), 8) + 1)
+		set.bugList = formrun.NewHintedList(sel, total)
+		set.fields = append(set.fields, set.bugList)
+		set.titles = append(set.titles, title)
+		set.checks = append(set.checks, nil)
+		set.list = append(set.list, true)
+	}
+	for _, in := range rest {
+		addInput(in)
+	}
+	return set
+}
+
+// offerForm asks on tty, in the D-19 order (offerFields), for an optional new bug,
+// the existing bugs the review request is filed under (omitted when there are
+// none; bugs comes most recently used first, recentBugs), the alias and an
+// optional note, prefilled from a, and stores the answers in a. Enter saves from
+// any field once every field is valid, Esc and Ctrl-C cancel
+// (formrun.ErrFormCancelled); an interrupting signal is a cancellation too, since
+// the form runs after rbt has finished and there is nothing left to end.
+func offerForm(tty *os.File, title string, bugs []Bug, a *offerAnswer) error {
+	set := offerFields(bugs, a)
+	if formrun.IsAccessible() {
 		// Accessible mode draws no group title; say what the form is for.
 		fmt.Fprintln(tty, title)
 	}
-	form := huh.NewForm(huh.NewGroup(fields...).Title(title))
-	err := formrun.RunFormWith(tty, form, formrun.FieldsFilter(form, fields, checks, list))
+	form := huh.NewForm(huh.NewGroup(set.fields...).Title(title))
+	err := formrun.RunFormWith(tty, form, formrun.FieldsFilter(form, set.fields, set.checks, set.list))
 	var interrupted *formrun.InterruptedError
 	if errors.As(err, &interrupted) {
 		return formrun.ErrFormCancelled
