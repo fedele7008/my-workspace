@@ -763,3 +763,124 @@ func TestBranchBugPost(t *testing.T) {
 		}
 	})
 }
+
+// TestPostInertWithoutBugs: for a user who passes no bug ID and whose profile has
+// no bug fields, or has only fields that find nothing, every wrapped call is what
+// Phase 4 made it: the argv rbt gets, the injected list, the announce line and the
+// dry-run output are equal for both profiles and equal to the literals below
+// (RBT-17, D-16). The expectations are written out; nothing is computed by the
+// code under test.
+func TestPostInertWithoutBugs(t *testing.T) {
+	const (
+		announce = "→ rbt profile work (default)\n"
+		injected = "injected: --server=https://rb.test (profile work)\n" +
+			"injected: --repository=core (profile work)\n"
+		unread = "could not read the new review request id\n"
+	)
+	profileA := profileOn("work", "https://rb.test")
+	profileB := profileA
+	profileB.BugURL = "https://jira.test/browse/{id}"
+	profileB.BugFromBranch = `[A-Z]+-[0-9]+`
+	const branch = "main-work" // the rule above finds nothing in it
+
+	cases := []struct {
+		name   string
+		args   []string
+		argv   []string
+		wantB  int // gitBranch calls for profile B (A never asks)
+		isPost bool
+	}{
+		{"post", []string{"post"}, []string{"rbt", "post", "--server=https://rb.test", "--repository=core"}, 1, true},
+		{"post -r", []string{"post", "-r", "5"}, []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "-r", "5"}, 0, true},
+		{"post with words", []string{"post", "--summary", "x", "HEAD"}, []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--summary", "x", "HEAD"}, 1, true},
+		{"post --bugs-closed", []string{"post", "--bugs-closed=X"}, []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--bugs-closed=X"}, 0, true},
+		{"dry-run post", []string{"--dry-run", "post"}, []string{"rbt", "post", "--server=https://rb.test", "--repository=core"}, 1, true},
+		{"status", []string{"status"}, []string{"rbt", "status", "--server=https://rb.test", "--repository=core"}, 0, false},
+		{"close", []string{"close", "5"}, []string{"rbt", "close", "--server=https://rb.test", "--repository=core", "5"}, 0, false},
+		{"diff", []string{"diff"}, []string{"rbt", "diff", "--server=https://rb.test", "--repository=core"}, 0, false},
+	}
+	for _, p := range []struct {
+		name string
+		prof Profile
+		asks bool
+	}{{"A", profileA, false}, {"B", profileB, true}} {
+		for _, tc := range cases {
+			t.Run(p.name+"/"+tc.name, func(t *testing.T) {
+				e := newBranchEnv(t, branch, p.prof)
+				if rc := e.a.safeWrap(tc.args); rc != 0 {
+					t.Fatalf("rc = %d\n%s", rc, e.stderr)
+				}
+				dry := tc.args[0] == "--dry-run"
+				if dry {
+					if got, want := e.stdout(), strings.Join(tc.argv, " ")+"\n"; got != want {
+						t.Errorf("stdout = %q, want %q", got, want)
+					}
+					if got, want := e.stderr.String(), announce+injected; got != want {
+						t.Errorf("stderr = %q, want %q", got, want)
+					}
+					if len(e.execs) != 0 {
+						t.Errorf("a dry run started rbt: %+v", e.execs)
+					}
+				} else {
+					if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, tc.argv) {
+						t.Errorf("execs = %+v, want one call with %q", e.execs, tc.argv)
+					}
+					want := announce
+					if tc.isPost {
+						want += unread
+					}
+					if got := e.stderr.String(); got != want {
+						t.Errorf("stderr = %q, want %q", got, want)
+					}
+				}
+				wantAsks := 0
+				if p.asks {
+					wantAsks = tc.wantB
+				}
+				if e.asked != wantAsks {
+					t.Errorf("gitBranch asked %d times, want %d", e.asked, wantAsks)
+				}
+			})
+			if tc.args[0] == "--dry-run" {
+				continue
+			}
+			t.Run(p.name+"/"+tc.name+" (dry run)", func(t *testing.T) {
+				e := newBranchEnv(t, branch, p.prof)
+				if rc := e.a.safeWrap(slices.Concat([]string{"--dry-run"}, tc.args)); rc != 0 {
+					t.Fatalf("rc = %d\n%s", rc, e.stderr)
+				}
+				if got, want := e.stdout(), strings.Join(tc.argv, " ")+"\n"; got != want {
+					t.Errorf("stdout = %q, want %q", got, want)
+				}
+				if got, want := e.stderr.String(), announce+injected; got != want {
+					t.Errorf("stderr = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+	t.Run("a profile with only bug_url injects nothing", func(t *testing.T) {
+		only := Profile{Name: "work", BugURL: "https://jira.test/browse/{id}"}
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--dry-run", "post"}, "rbt post\n"},
+			{[]string{"--dry-run", "post", "--summary", "x"}, "rbt post --summary x\n"},
+			{[]string{"--dry-run", "status"}, "rbt status\n"},
+		} {
+			e := newBranchEnv(t, branch, only)
+			if rc := e.a.safeWrap(tc.args); rc != 0 {
+				t.Fatalf("%q: rc = %d\n%s", tc.args, rc, e.stderr)
+			}
+			if got := e.stdout(); got != tc.want {
+				t.Errorf("%q: stdout = %q, want %q", tc.args, got, tc.want)
+			}
+			if got := e.stderr.String(); got != announce {
+				t.Errorf("%q: stderr = %q, want just %q", tc.args, got, announce)
+			}
+			if e.asked != 0 {
+				t.Errorf("%q: gitBranch asked %d times, want 0 (no bug_from_branch)", tc.args, e.asked)
+			}
+		}
+	})
+}

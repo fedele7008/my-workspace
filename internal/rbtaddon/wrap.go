@@ -230,7 +230,9 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 		p = *sel.Profile
 		add := func(tok string) { addInjection(Injection{Token: tok, Source: "profile " + p.Name}) }
 		for _, f := range profileFields {
-			if !p.isSet(f) {
+			// A wrapper-only field (bug_from_branch, bug_url) never reaches rbt, even
+			// if a later rbt gains an option of the same name.
+			if f.own || !p.isSet(f) {
 				continue
 			}
 			spec, ok := optionByLong(verb, f.flag)
@@ -268,6 +270,9 @@ func hasProfileOption(verb string) bool {
 		return false
 	}
 	for _, f := range profileFields {
+		if f.own {
+			continue
+		}
 		if spec, ok := optionByLong(verb, f.flag); ok && spec.Since == "0.6" {
 			return true
 		}
