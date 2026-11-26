@@ -101,3 +101,8 @@ func (h *HintedList) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
 	}
 	return h, cmd
 }
+
+// RED scaffold (replaced in the GREEN commit).
+func ShortListKeys(int) []key.Binding { return nil }
+
+func HintWidth([]key.Binding) int { return 0 }

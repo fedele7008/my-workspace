@@ -159,3 +159,55 @@ func TestHintedListNoFilter(t *testing.T) {
 		}
 	}
 }
+
+// TestHintedListNarrow: on a terminal too narrow for the full list hint (80
+// columns), a list in a multi-field form shows ShortListKeys, which still ends
+// with `enter save` and `esc cancel` instead of losing them to huh's ellipsis;
+// on a wide terminal it shows the full ListKeys.
+func TestHintedListNarrow(t *testing.T) {
+	short := ShortListKeys(4)
+	if w := HintWidth(short); w == 0 || w > 78 {
+		t.Errorf("ShortListKeys(4) is %d columns wide, want 1..78", w)
+	}
+	if w := HintWidth(ListKeys(4)); w <= 80 {
+		t.Errorf("ListKeys(4) is %d columns wide; the test assumes it does not fit 80", w)
+	}
+	got := helps(short)
+	for _, want := range []helpPair{{"space", "pick"}, {"tab/ctrl+j", "next"}, {"shift+tab/ctrl+k", "prev"}, {"enter", "save"}, {"esc", "cancel"}} {
+		if !slices.Contains(got, want) {
+			t.Errorf("ShortListKeys(4) = %v, lacks %v", got, want)
+		}
+	}
+	full := helps(ListKeys(4))
+	// Every key the short hint names is a key the full hint binds to the same act.
+	for _, b := range short {
+		var bound bool
+		for _, f := range ListKeys(4) {
+			if slices.Equal(f.Keys(), b.Keys()) {
+				bound = true
+			}
+		}
+		if !bound {
+			t.Errorf("short entry %v binds %v, which no ListKeys entry binds", b.Help(), b.Keys())
+		}
+	}
+	if one := helps(ShortListKeys(1)); !slices.Equal(one, helps(ListKeys(1))) {
+		t.Errorf("ShortListKeys(1) = %v, want ListKeys(1) (it fits)", one)
+	}
+
+	for _, c := range []struct {
+		width int
+		want  []helpPair
+	}{{80, got}, {200, full}} {
+		var v []string
+		var s string
+		ms := huh.NewMultiSelect[string]().Title("t").Options(huh.NewOption("a", "a")).Value(&v)
+		w := NewHintedList(ms, 4)
+		f := huh.NewForm(huh.NewGroup(w, huh.NewInput().Title("i").Value(&s)))
+		f.Init()
+		f.Update(tea.WindowSizeMsg{Width: c.width, Height: 40})
+		if h := helps(w.KeyBinds()); !slices.Equal(h, c.want) {
+			t.Errorf("width %d: KeyBinds = %v, want %v", c.width, h, c.want)
+		}
+	}
+}
