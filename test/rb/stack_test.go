@@ -152,3 +152,48 @@ func TestStackPullsOnlyMissingImages(t *testing.T) {
 		t.Errorf("compose pull did not run although the images are missing:\n%s", log)
 	}
 }
+
+// nonCommentLines returns the trimmed, non-empty lines of a file under test/rb that do not
+// start with #.
+func nonCommentLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var lines []string
+	for _, l := range strings.Split(string(data), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		lines = append(lines, l)
+	}
+	return lines
+}
+
+// Django's CSRF Origin check compares the browser's Origin (http://127.0.0.1:18088) with the
+// request host. nginx's $host drops the port, so every browser login failed with 403. The
+// template must forward the Host header as host:port ($http_host).
+func TestNginxForwardsHostWithPort(t *testing.T) {
+	const path = "nginx_templates/default.conf.template"
+	var hostLines, portLines int
+	for _, l := range nonCommentLines(t, path) {
+		f := strings.Fields(l)
+		if len(f) == 3 && f[0] == "proxy_set_header" && f[1] == "Host" {
+			if f[2] != "$http_host;" {
+				t.Errorf("%s: the Host header is forwarded as %q; Django's CSRF Origin check needs host:port, so it must be $http_host;", path, f[2])
+			}
+			hostLines++
+		}
+		if strings.Join(f, " ") == "proxy_set_header X-Forwarded-Port $server_port;" {
+			portLines++
+		}
+	}
+	if hostLines != 1 {
+		t.Errorf("%s: want exactly one `proxy_set_header Host $http_host;` line (Django's CSRF Origin check needs host:port), found %d Host directives", path, hostLines)
+	}
+	if portLines != 1 {
+		t.Errorf("%s: the `proxy_set_header X-Forwarded-Port $server_port;` line must stay, found %d", path, portLines)
+	}
+}
