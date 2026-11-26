@@ -2,6 +2,7 @@ package repoaddon
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,181 @@ import (
 	"time"
 
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
+
+// stubPick answers the core picker with answer and records every request it got.
+func stubPick(t *testing.T, answer func(protocol.PickRequest) (string, error)) *[]protocol.PickRequest {
+	t.Helper()
+	var reqs []protocol.PickRequest
+	old := pickFn
+	pickFn = func(_ *App, req protocol.PickRequest) (string, error) {
+		reqs = append(reqs, req)
+		return answer(req)
+	}
+	t.Cleanup(func() { pickFn = old })
+	return &reqs
+}
+
+// pickNoTTY makes the core picker answer "no terminal", as it does in a script.
+func pickNoTTY(t *testing.T) *[]protocol.PickRequest {
+	t.Helper()
+	return stubPick(t, func(protocol.PickRequest) (string, error) { return "", addonsdk.ErrNoTTY })
+}
+
+// itemIDs are the IDs of a pick request's items, in order.
+func itemIDs(req protocol.PickRequest) []string {
+	ids := make([]string, len(req.Items))
+	for i, it := range req.Items {
+		ids[i] = it.ID
+	}
+	return ids
+}
+
+// TestResolveOnePick (D-05, D-04, D-09): a verb that changes one profile asks the
+// core picker when the target is missing, matches nothing, matches several or only
+// matches approximately, and uses the profile whose ID comes back. An exact target
+// never asks; a subpath is still refused.
+func TestResolveOnePick(t *testing.T) {
+	answer := func(id string) func(protocol.PickRequest) (string, error) {
+		return func(protocol.PickRequest) (string, error) { return id, nil }
+	}
+	t.Run("no target asks over every profile", func(t *testing.T) {
+		a, _, _, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		other := filepath.Join(a.Home, "work", "other")
+		reqs := stubPick(t, answer(other))
+		p, code := resolveOne(a, "edit", nil)
+		if code != 0 || p.Path(a.Home) != other {
+			t.Fatalf("resolveOne = %v, %d; want the picked profile other", p.Name(), code)
+		}
+		if len(*reqs) != 1 {
+			t.Fatalf("picker asked %d times, want 1", len(*reqs))
+		}
+		req := (*reqs)[0]
+		if req.Query != "" || len(req.Items) != 2 {
+			t.Errorf("request Query %q items %v; want an empty query over both profiles", req.Query, itemIDs(req))
+		}
+		if !strings.Contains(req.Title, "edit: which profile?") {
+			t.Errorf("Title = %q, want the verb and the question", req.Title)
+		}
+		if strings.Join(req.Header, " ") != strings.Join(Header, " ") {
+			t.Errorf("Header = %v, want the jump picker's columns %v", req.Header, Header)
+		}
+	})
+	t.Run("no match says so and asks over every profile", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		q72 := filepath.Join(a.Home, "work", "prod-7.2")
+		reqs := stubPick(t, answer(q72))
+		p, code := resolveOne(a, "rm", []string{"nomatch"})
+		if code != 0 || p.Alias != "q72" {
+			t.Fatalf("resolveOne = %v, %d; want q72", p.Name(), code)
+		}
+		if !strings.Contains(errb.String(), `no profile matches "nomatch"`) {
+			t.Errorf("stderr = %q, want the no-match line first", errb.String())
+		}
+		if len(*reqs) != 1 || (*reqs)[0].Query != "nomatch" || len((*reqs)[0].Items) != 2 {
+			t.Errorf("requests = %+v, want one over both profiles with the typed query", *reqs)
+		}
+	})
+	t.Run("several matches ask over those only", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, adjacentYAML, "work/prod", "work2/prod")
+		second := filepath.Join(a.Home, "work2", "prod")
+		reqs := stubPick(t, answer(second))
+		p, code := resolveOne(a, "rm", []string{"prod"})
+		if code != 0 || p.Version != "2" {
+			t.Fatalf("resolveOne = %+v, %d; want the second prod", p, code)
+		}
+		if len(*reqs) != 1 || (*reqs)[0].Query != "prod" || len((*reqs)[0].Items) != 2 {
+			t.Fatalf("requests = %+v, want one over the two candidates with Query prod", *reqs)
+		}
+		if strings.Contains(errb.String(), "matches several") {
+			t.Errorf("the add-on printed its own table:\n%s", errb.String())
+		}
+	})
+	t.Run("a fuzzy-only hit asks with that hit", func(t *testing.T) {
+		a, _, _, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		q72 := filepath.Join(a.Home, "work", "prod-7.2")
+		reqs := stubPick(t, answer(q72))
+		p, code := resolveOne(a, "edit", []string{"pr72"})
+		if code != 0 || p.Alias != "q72" {
+			t.Fatalf("resolveOne = %v, %d; want q72", p.Name(), code)
+		}
+		if len(*reqs) != 1 || (*reqs)[0].Query != "pr72" || strings.Join(itemIDs((*reqs)[0]), " ") != q72 {
+			t.Errorf("requests = %+v, want one over q72 with Query pr72", *reqs)
+		}
+	})
+	t.Run("an unknown answer exits 1", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		stubPick(t, answer("/not/offered"))
+		if _, code := resolveOne(a, "edit", nil); code != 1 {
+			t.Errorf("rc = %d, want 1", code)
+		}
+		if !strings.Contains(errb.String(), "the picker returned an unknown choice") {
+			t.Errorf("stderr = %q", errb.String())
+		}
+	})
+	t.Run("no terminal exits 75 and changes nothing", func(t *testing.T) {
+		a, _, _, file := manageApp(t, adjacentYAML, "work/prod", "work2/prod")
+		before := fileText(t, file)
+		reqs := pickNoTTY(t)
+		if code := runRm(a, []string{"prod"}); code != protocol.PickExitNoTTY {
+			t.Errorf("rm rc = %d, want %d", code, protocol.PickExitNoTTY)
+		}
+		if len(*reqs) != 1 {
+			t.Errorf("picker asked %d times, want 1", len(*reqs))
+		}
+		if fileText(t, file) != before {
+			t.Error("repo.yaml changed")
+		}
+	})
+	t.Run("a cancelled picker exits 130", func(t *testing.T) {
+		a, _, _, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		stubPick(t, func(protocol.PickRequest) (string, error) { return "", addonsdk.ErrCancelled })
+		if _, code := resolveOne(a, "edit", nil); code != protocol.PickExitCancelled {
+			t.Errorf("rc = %d, want %d", code, protocol.PickExitCancelled)
+		}
+	})
+	t.Run("another picker error exits 1", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		stubPick(t, func(protocol.PickRequest) (string, error) { return "", errors.New("boom") })
+		if _, code := resolveOne(a, "edit", nil); code != 1 || !strings.Contains(errb.String(), "boom") {
+			t.Errorf("rc = %d, stderr %q; want 1 and the error", code, errb.String())
+		}
+	})
+	t.Run("an exact alias never asks", func(t *testing.T) {
+		a, _, _, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		reqs := pickNoTTY(t)
+		if p, code := resolveOne(a, "rm", []string{"q72"}); code != 0 || p.Alias != "q72" {
+			t.Errorf("resolveOne = %v, %d; want q72", p.Name(), code)
+		}
+		if len(*reqs) != 0 {
+			t.Errorf("an exact alias asked the picker: %+v", *reqs)
+		}
+	})
+	t.Run("a subpath is still refused", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		reqs := pickNoTTY(t)
+		if _, code := resolveOne(a, "edit", []string{"q72/src"}); code != 2 || !strings.Contains(errb.String(), "not a directory inside it") {
+			t.Errorf("rc = %d, stderr %q; want 2 and the subpath refusal", code, errb.String())
+		}
+		if len(*reqs) != 0 {
+			t.Errorf("a subpath asked the picker: %+v", *reqs)
+		}
+	})
+	t.Run("nothing registered never asks", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, "")
+		reqs := pickNoTTY(t)
+		if _, code := resolveOne(a, "rm", []string{"q72"}); code != 1 || !strings.Contains(errb.String(), "no profile matches") {
+			t.Errorf("rc = %d, stderr %q; want 1 and the no-match line", code, errb.String())
+		}
+		if _, code := resolveOne(a, "rm", nil); code != 1 {
+			t.Errorf("no target on an empty store rc = %d, want 1", code)
+		}
+		if len(*reqs) != 0 {
+			t.Errorf("an empty store asked the picker: %+v", *reqs)
+		}
+	})
+}
 
 const manageYAML = `# head
 schema: 1
@@ -206,8 +381,10 @@ func TestRmTwice(t *testing.T) {
 		t.Fatalf("first rm rc = %d, stderr %q", code, errb.String())
 	}
 	errb.Reset()
-	if code := runRm(a, []string{"q72"}); code != 1 {
-		t.Errorf("second rm rc = %d, want 1", code)
+	// D-05: the profile that is left is offered; without a terminal that is exit 75.
+	pickNoTTY(t)
+	if code := runRm(a, []string{"q72"}); code != protocol.PickExitNoTTY {
+		t.Errorf("second rm rc = %d, want %d", code, protocol.PickExitNoTTY)
 	}
 	if !strings.Contains(errb.String(), `no profile matches "q72"`) {
 		t.Errorf("stderr = %q, want a no-match message", errb.String())
@@ -238,6 +415,7 @@ profiles:
 func TestEditAmbiguous(t *testing.T) {
 	a, out, errb, file := manageApp(t, adjacentYAML, "work/prod", "work2/prod")
 	before := fileText(t, file)
+	reqs := pickNoTTY(t)
 
 	// Both are listed by ls.
 	if code := runLs(a, nil); code != 0 || !strings.Contains(out.String(), "~/work/prod") || !strings.Contains(out.String(), "~/work2/prod") {
@@ -253,12 +431,20 @@ func TestEditAmbiguous(t *testing.T) {
 		{"rm", runRm, []string{"prod"}},
 	} {
 		errb.Reset()
-		if code := tc.run(a, tc.args); code != 2 {
-			t.Errorf("%s rc = %d, want 2", tc.verb, code)
+		*reqs = nil
+		// D-05: both candidates go to the core picker, which lists them itself when
+		// there is no terminal (exit 75).
+		if code := tc.run(a, tc.args); code != protocol.PickExitNoTTY {
+			t.Errorf("%s rc = %d, want %d", tc.verb, code, protocol.PickExitNoTTY)
 		}
-		for _, want := range []string{"~/work/prod", "~/work2/prod", "matches several profiles"} {
-			if !strings.Contains(errb.String(), want) {
-				t.Errorf("%s stderr lacks %q:\n%s", tc.verb, want, errb.String())
+		if len(*reqs) != 1 || len((*reqs)[0].Items) != 2 || (*reqs)[0].Query != "prod" {
+			t.Errorf("%s requests = %+v, want one over both candidates", tc.verb, *reqs)
+		} else {
+			cells := fmt.Sprint((*reqs)[0].Items[0].Cells, (*reqs)[0].Items[1].Cells)
+			for _, want := range []string{"~/work/prod", "~/work2/prod"} {
+				if !strings.Contains(cells, want) {
+					t.Errorf("%s candidates lack %q: %s", tc.verb, want, cells)
+				}
 			}
 		}
 		if after := fileText(t, file); after != before {
@@ -497,19 +683,24 @@ func TestEditFormFolder(t *testing.T) {
 func TestEditRefusesGuesses(t *testing.T) {
 	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
 	before := fileText(t, file)
-	for _, args := range [][]string{
-		{"edit", "pr72", "--alias", "x"}, // fuzzy only
-		{"rm", "pr72"},
-		{"edit", "q72/src", "--alias", "x"}, // a subpath is not a profile
-		{"rm", "q72/src"},
+	pickNoTTY(t)
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"edit", "pr72", "--alias", "x"}, protocol.PickExitNoTTY}, // fuzzy only: offered, never used
+		{[]string{"rm", "pr72"}, protocol.PickExitNoTTY},
+		{[]string{"edit", "q72/src", "--alias", "x"}, 2}, // a subpath is not a profile
+		{[]string{"rm", "q72/src"}, 2},
 	} {
+		args := tc.args
 		errb.Reset()
 		run := runEdit
 		if args[0] == "rm" {
 			run = runRm
 		}
-		if code := run(a, args[1:]); code != 2 {
-			t.Errorf("%v: rc = %d, want 2; stderr %q", args, code, errb.String())
+		if code := run(a, args[1:]); code != tc.code {
+			t.Errorf("%v: rc = %d, want %d; stderr %q", args, code, tc.code, errb.String())
 		}
 		if fileText(t, file) != before {
 			t.Errorf("%v: repo.yaml changed", args)
@@ -533,7 +724,7 @@ func TestEditHelpAndUsageErrors(t *testing.T) {
 				if code := runEdit(a, []string{arg}); code != 0 {
 					t.Fatalf("edit %s rc = %d, want 0", arg, code)
 				}
-				for _, want := range []string{"usage: " + tc.cmd + " edit <target>", "--ref-type", "examples:", tc.cmd + " edit p72 --editor"} {
+				for _, want := range []string{"usage: " + tc.cmd + " edit [<target>]", "--ref-type", "examples:", tc.cmd + " edit p72 --editor"} {
 					if !strings.Contains(out.String(), want) {
 						t.Errorf("edit %s: stdout lacks %q:\n%s", arg, want, out.String())
 					}
@@ -549,7 +740,9 @@ func TestEditHelpAndUsageErrors(t *testing.T) {
 				t.Errorf("edit --nope rc = %d, stderr %q", code, errb.String())
 			}
 			errb.Reset()
-			if code := runEdit(a, []string{"--alias", "x"}); code != 2 || !strings.HasPrefix(errb.String(), tc.cmd+" edit: missing <target>\n") {
+			// D-05: no target is not a usage error any more; it asks the picker.
+			pickNoTTY(t)
+			if code := runEdit(a, []string{"--alias", "x"}); code != protocol.PickExitNoTTY || strings.Contains(errb.String(), "missing <target>") {
 				t.Errorf("edit without a target rc = %d, stderr %q", code, errb.String())
 			}
 			errb.Reset()
@@ -577,7 +770,8 @@ func TestEditMessagesUseNames(t *testing.T) {
 		t.Errorf("no flags rc = %d, stderr %q", code, errb.String())
 	}
 	errb.Reset()
-	if code := runEdit(a, []string{"nosuch", "--alias", "z"}); code != 1 || !strings.Contains(errb.String(), "rp: no profile matches") {
+	pickNoTTY(t)
+	if code := runEdit(a, []string{"nosuch", "--alias", "z"}); code != protocol.PickExitNoTTY || !strings.Contains(errb.String(), "rp: no profile matches") {
 		t.Errorf("no match rc = %d, stderr %q", code, errb.String())
 	}
 	errb.Reset()
@@ -608,7 +802,7 @@ func TestLsRmHelpAndUsageErrors(t *testing.T) {
 	}
 	for _, c := range []tc{
 		{"ls", "ls", "usage: %s ls", "%s ls", runLs, []string{"extra"}, "takes at most 0 arguments, received 1"},
-		{"rm", "rm", "usage: %s rm <target>", "%s rm p72", runRm, nil, "missing <target>"},
+		{"rm", "rm", "usage: %s rm [<target>]", "%s rm p72", runRm, []string{"--nope"}, "unknown flag: --nope"},
 	} {
 		for _, names := range []struct{ name, cmd string }{{"default", "repo"}, {"renamed", "rp"}} {
 			t.Run(c.name+"/"+names.name, func(t *testing.T) {

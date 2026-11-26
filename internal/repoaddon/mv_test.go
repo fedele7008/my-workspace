@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"my-workspace/pkg/protocol"
 )
 
 // mvEnv is a manageApp over manageYAML (profile q72 at ~/work/prod-7.2, profile
@@ -168,7 +170,7 @@ func TestMvRefusals(t *testing.T) {
 		{"invalid bare name", nil, []string{"q72", ".."}, "invalid directory name", 2},
 		{"empty name", nil, []string{"q72", ""}, "directory name is empty", 2},
 		{"NUL in name", nil, []string{"q72", "a\x00b"}, "NUL", 2},
-		{"unknown target", nil, []string{"nope", "x"}, `no profile matches "nope"`, 1},
+		{"unknown target", nil, []string{"nope", "x"}, `no profile matches "nope"`, protocol.PickExitNoTTY}, // D-05: offered, no terminal
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -176,6 +178,7 @@ func TestMvRefusals(t *testing.T) {
 			if c.setup != nil {
 				c.setup(t, home)
 			}
+			pickNoTTY(t)
 			before := readFile(t, file)
 			if code := runMv(a, c.args); code != c.code {
 				t.Fatalf("rc = %d, want %d (stderr %q)", code, c.code, errb.String())

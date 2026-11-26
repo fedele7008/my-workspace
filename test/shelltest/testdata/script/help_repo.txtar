@@ -79,20 +79,20 @@ stderr 'rp clone: missing <url>'
 stderr 'rp clone: takes at most 2 arguments, received 3'
 ! stdout .
 
-# edit: help three ways, a usage mistake and a missing target.
+# edit: help three ways, a usage mistake, and a missing target that asks the picker.
 exec my-workspace run repo repo -- edit -h
-stdout 'usage: rp edit <target>'
+stdout 'usage: rp edit \[<target>\]'
 stdout '--ref-type'
 stdout 'examples:'
 stdout 'rp edit p72 --editor'
 ! stderr .
 
 exec my-workspace run repo repo -- edit --help
-stdout 'usage: rp edit <target>'
+stdout 'usage: rp edit \[<target>\]'
 ! stderr .
 
 exec my-workspace run repo repo -- edit help
-stdout 'usage: rp edit <target>'
+stdout 'usage: rp edit \[<target>\]'
 stdout 'examples:'
 ! stderr .
 ! stdout 'repo edit'
@@ -102,15 +102,18 @@ stderr -count=1 'rp edit: unknown flag: --nope'
 stderr -count=1 'run ''rp edit -h'' for help'
 ! stdout .
 
-! exec my-workspace run repo repo -- edit
-stderr 'rp edit: missing <target>'
-stderr 'usage: rp edit <target>'
-! stdout .
+# D-05: no target is not a usage error. The core picker is asked; without a
+# terminal it lists the profiles and the status is 75, with no usage text.
+exec sh -c 'my-workspace run repo repo -- edit 2> edit-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'p72' edit-none.txt
+! grep 'missing <target>' edit-none.txt
 
 # A refusal after the arguments parsed names the user's commands too.
 ! exec my-workspace run repo repo -- edit nosuch --alias z
 stderr 'rp: no profile matches "nosuch"'
 ! stderr 'repo:'
+grep 'alias: p72' xdg/config/my-workspace/repo.yaml
 
 # jump: the jump function explains itself in its own name (go2), three ways.
 exec my-workspace run repo jump -- --help
@@ -181,22 +184,30 @@ stderr -count=1 'run ''rp ls -h'' for help'
 ! stdout .
 
 exec my-workspace run repo repo -- rm -h
-stdout 'usage: rp rm <target>'
+stdout 'usage: rp rm \[<target>\]'
 stdout 'rp rm p72'
 ! stderr .
 exec my-workspace run repo repo -- rm --help
-stdout 'usage: rp rm <target>'
+stdout 'usage: rp rm \[<target>\]'
 ! stderr .
 exec my-workspace run repo repo -- rm help
-stdout 'usage: rp rm <target>'
+stdout 'usage: rp rm \[<target>\]'
 ! stderr .
 ! stdout 'repo rm'
 
-! exec my-workspace run repo repo -- rm
-stderr 'rp rm: missing <target>'
-stderr 'usage: rp rm <target>'
+! exec my-workspace run repo repo -- rm p72 --nope
+stderr -count=1 'rp rm: unknown flag: --nope'
+stderr 'usage: rp rm \[<target>\]'
 stderr -count=1 'run ''rp rm -h'' for help'
 ! stdout .
+
+# D-05: rm with no target asks the picker too; without a terminal: exit 75.
+exec sh -c 'my-workspace run repo repo -- rm 2> rm-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'p72' rm-none.txt
+! grep 'missing <target>' rm-none.txt
+exists xdg/config/my-workspace/repo.yaml
+grep 'alias: p72' xdg/config/my-workspace/repo.yaml
 
 exec my-workspace run repo repo -- scan -h
 stdout 'usage: rp scan \[DIR\] \[--depth N\] \[--yes\]'

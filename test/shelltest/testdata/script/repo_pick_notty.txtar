@@ -37,6 +37,31 @@ stderr 'alias +project +version +ref +path'
 ! stdout .
 ! grep . df3
 
+# D-05: a repo command that changes one profile never guesses. rm with a target
+# matching two profiles asks the core picker over those two; without a terminal
+# the core lists them (header and both rows) on stderr, the status is 75 (D-04,
+# not the usage status 2) and repo.yaml is unchanged.
+env MW_DIRECTIVE_FILE=$WORK/df4
+cp xdg/config/my-workspace/repo.yaml repo.before
+exec sh -c 'my-workspace run repo repo -- rm p7 2> rm-p7.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'alias +project +version +ref +path' rm-p7.txt
+grep 'p710 +prod +7\.10' rm-p7.txt
+grep 'p72 +prod +7\.2' rm-p7.txt
+! grep 'p69' rm-p7.txt
+! grep 'matches several' rm-p7.txt
+! grep '\x1b' rm-p7.txt
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
+# edit with no target lists every profile the same way.
+exec sh -c 'my-workspace run repo repo -- edit 2> edit-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'alias +project +version +ref +path' edit-none.txt
+grep 'p710' edit-none.txt
+grep 'p72' edit-none.txt
+grep 'p69' edit-none.txt
+cmp xdg/config/my-workspace/repo.yaml repo.before
+
 # `pick` itself: both rows on stderr, nothing on stdout, exit 75.
 stdin req.json
 ! exec my-workspace pick
@@ -64,6 +89,7 @@ stderr 'f\[31mirst'
 -- df1 --
 -- df2 --
 -- df3 --
+-- df4 --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:

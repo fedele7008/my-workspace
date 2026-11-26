@@ -72,9 +72,15 @@ exists home/work/prod-7.2/.git
 cmp home/work/prod-7.2/keep.txt keep.expected
 ! grep 'prod-7.2' xdg/config/my-workspace/repo.yaml
 
-# Idempotency: a second rm finds nothing.
-! exec my-workspace run repo repo -- rm q72
-stderr 'no profile matches "q72"'
+# Idempotency: a second rm finds nothing. D-05: the profiles that are left are
+# offered through the core picker; without a terminal it lists them and the
+# status is 75, with nothing removed.
+cp xdg/config/my-workspace/repo.yaml repo.before2
+exec sh -c 'my-workspace run repo repo -- rm q72 2> rm-again.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no profile matches "q72"' rm-again.txt
+grep 'gone-dir' rm-again.txt
+cmp xdg/config/my-workspace/repo.yaml repo.before2
 
 # REPO-07 empty input: a store without profiles says how to add one, on stderr,
 # with nothing on stdout and exit 0.

@@ -174,6 +174,10 @@ func (a *App) target(p Profile, sub string) (string, int) {
 	return deepest, 0
 }
 
+// pickFn asks the core picker for one of req's items and returns the chosen ID. It
+// is a variable so host tests can answer without a core or a terminal.
+var pickFn = func(a *App, req protocol.PickRequest) (string, error) { return a.Ctx.Pick(req) }
+
 // pickAndJump asks the core to draw the picker over res.Candidates (D-12 order,
 // ids are absolute paths) with res.Query as the initial filter, and jumps to the
 // chosen profile through the same path as a typed target: the D-09 missing check,
