@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -137,15 +139,67 @@ func (a *App) runUpdate(args []string) int {
 }
 
 // resolveUpdateTarget finds the review request arg names (D-11): the request, or
-// the exit code to end with.
+// the exit code to end with. An exact alias is the request it names; an exact bug ID
+// is the requests filed under it. One request is the answer; several (an alias and a
+// bug of one name, or a bug with several requests) are asked about with the core
+// picker, and so is a name that matches nothing, pre-filtered with it. Without a
+// terminal the picker exits 75 and nothing runs. A whole search result line is
+// reduced to its alias first (aliasArg).
 func (a *App) resolveUpdateTarget(recs Records, arg string) (Request, int, bool) {
 	name := a.name(a.cmdID())
-	alias := aliasArg(arg)
-	rec, found := recs.byAlias(alias)
-	if !found {
-		return Request{}, a.recFailure("update", refuse("no review request alias %s; see %s alias ls", matcher.Sanitize(alias), name)), false
+	x := aliasArg(arg)
+	var cands []Request
+	if q, found := recs.byAlias(x); found {
+		cands = append(cands, q)
 	}
-	return rec, 0, true
+	for _, q := range recs.under(x) {
+		if !slices.ContainsFunc(cands, func(c Request) bool { return c.Alias == q.Alias }) {
+			cands = append(cands, q)
+		}
+	}
+	if len(cands) == 1 {
+		return cands[0], 0, true
+	}
+	query := ""
+	if len(cands) == 0 {
+		if _, isBug := recs.bug(x); isBug {
+			return Request{}, a.recFailure("update", refuse("bug %s has no review requests; see %s bug show %s", matcher.Sanitize(x), name, matcher.Sanitize(x))), false
+		}
+		if len(recs.Requests) == 0 {
+			return Request{}, a.recFailure("update", refuse("no review request aliases yet; see %s alias add", name)), false
+		}
+		fmt.Fprintf(a.Stderr, "no review request alias or bug %s\n", matcher.Sanitize(x))
+		cands, query = recs.Requests, x
+	}
+	rows := make([]protocol.PickItem, 0, len(cands))
+	seen := map[string]bool{}
+	for _, q := range cands {
+		if row := requestRow(q); !seen[row.ID] {
+			seen[row.ID] = true
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) > protocol.PickMaxItems {
+		fmt.Fprintf(a.Stderr, "%s update: showing the first %d of %d review requests\n", name, protocol.PickMaxItems, len(rows))
+		rows = rows[:protocol.PickMaxItems]
+	}
+	id, code, ok := a.pickIn("update", protocol.PickRequest{
+		Title:  name + " update: which review request?",
+		Header: searchHeader,
+		Items:  rows,
+		Query:  query,
+		Prompt: "> ",
+	})
+	if !ok {
+		return Request{}, code, false
+	}
+	if alias, isReq := strings.CutPrefix(id, "r:"); isReq {
+		if q, found := recs.byAlias(alias); found {
+			return q, 0, true
+		}
+	}
+	fmt.Fprintf(a.Stderr, "%s update: the picker returned an unknown choice\n", name)
+	return Request{}, 1, false
 }
 
 // updateRecord posts new changes to rec: the server rule, the plan, then a dry run

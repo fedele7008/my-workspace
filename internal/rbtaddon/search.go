@@ -297,7 +297,7 @@ func (a *App) requestMenu(recs Records, q Request) int {
 	}
 	switch id {
 	case "update":
-		return a.runUpdate([]string{q.Alias})
+		return a.updateRecord(q, ownFlags{}, nil)
 	case "url":
 		fmt.Fprintln(a.Stdout, matcher.Sanitize(reviewURL(q.Server, q.ID)))
 		return 0
