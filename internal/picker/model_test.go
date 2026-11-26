@@ -1094,3 +1094,144 @@ func TestSectionsView(t *testing.T) {
 		t.Errorf("Enter chose %q, want r:p72-fix", got)
 	}
 }
+
+// cursorLine is the one line of the stripped view that starts with
+// the cursor glyph; it fails the test unless there is exactly one.
+func cursorLine(t *testing.T, m Model) string {
+	t.Helper()
+	var found []string
+	for _, l := range lines(m) {
+		if strings.HasPrefix(l, "▸") {
+			found = append(found, l)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want exactly one cursor line, got %d in:\n%s", len(found), strings.Join(lines(m), "\n"))
+	}
+	return found[0]
+}
+
+// indexOf is the index of the first stripped view line that, without its gutter,
+// starts with prefix, or -1.
+func indexOf(m Model, prefix string) int {
+	for i, l := range lines(m) {
+		if strings.HasPrefix(strings.TrimLeft(l, " ▸"), prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestSectionsFilterHidesEmpty (D-14): a section the filter leaves without a row
+// is hidden with its title and header; rows keep the matcher's rank inside a
+// section and sections keep the request order.
+func TestSectionsFilterHidesEmpty(t *testing.T) {
+	m := send(t, New(twoSections()), resize(120, 40))
+	onlyBugs := send(t, m, typed("login")...)
+	if indexOf(onlyBugs, "── review requests ──") >= 0 || indexOf(onlyBugs, "alias") >= 0 {
+		t.Errorf("a query only a bug matches still draws the request section:\n%s", strings.Join(lines(onlyBugs), "\n"))
+	}
+	if indexOf(onlyBugs, "── bugs ──") < 0 || indexOf(onlyBugs, "bug     requests  title") < 0 || !strings.Contains(cursorLine(t, onlyBugs), "JIRA-1") {
+		t.Errorf("the bug section is not drawn with its row under the cursor:\n%s", strings.Join(lines(onlyBugs), "\n"))
+	}
+	cleared := onlyBugs
+	for range len("login") {
+		cleared = send(t, cleared, keyBksp)
+	}
+	if indexOf(cleared, "── review requests ──") < 0 || indexOf(cleared, "── bugs ──") < 0 {
+		t.Errorf("clearing the query did not bring the section back:\n%s", strings.Join(lines(cleared), "\n"))
+	}
+
+	// JIRA-1 ranks the bug above p72-fix (whose haystack ends with JIRA-1), but the
+	// sections keep the request order: requests first, and the cursor on its row.
+	both := send(t, m, typed("JIRA-1")...)
+	req, bugs := indexOf(both, "── review requests ──"), indexOf(both, "── bugs ──")
+	if req < 0 || bugs < 0 || req > bugs || strings.Count(strings.Join(lines(both), "\n"), "──") != 4 {
+		t.Errorf("sections out of request order, or drawn twice:\n%s", strings.Join(lines(both), "\n"))
+	}
+	if !strings.Contains(cursorLine(t, both), "p72-fix") {
+		t.Errorf("cursor line = %q, want the first row drawn (p72-fix)", cursorLine(t, both))
+	}
+
+	// Inside a section the matcher's rank decides the order.
+	ranked := protocol.PickRequest{Sections: []protocol.PickSection{
+		{Title: "a", Header: []string{"name"}, Items: []protocol.PickItem{
+			{ID: "1", Cells: []string{"zz-ab"}, Search: []string{"zz-ab"}},
+			{ID: "2", Cells: []string{"ab"}, Search: []string{"ab"}},
+		}},
+		{Title: "b", Header: []string{"name"}, Items: []protocol.PickItem{
+			{ID: "3", Cells: []string{"cd"}, Search: []string{"cd"}},
+		}},
+	}}
+	r := send(t, New(ranked), resize(80, 40))
+	r = send(t, r, typed("ab")...)
+	if l := lines(r); indexOf(r, "ab") < 0 || indexOf(r, "ab") > indexOf(r, "zz-ab") || indexOf(r, "── b ──") >= 0 {
+		t.Errorf("want ab above zz-ab and section b hidden:\n%s", strings.Join(l, "\n"))
+	}
+}
+
+// fiveAndFive is two sections of five one-column rows each.
+func fiveAndFive() protocol.PickRequest {
+	sec := func(title, head, prefix string) protocol.PickSection {
+		s := protocol.PickSection{Title: title, Header: []string{head}}
+		for i := range 5 {
+			id := fmt.Sprint(prefix, i)
+			s.Items = append(s.Items, protocol.PickItem{ID: id, Cells: []string{id}, Search: []string{id}})
+		}
+		return s
+	}
+	return protocol.PickRequest{Sections: []protocol.PickSection{sec("review requests", "alias", "r"), sec("bugs", "bug", "b")}}
+}
+
+// TestSectionsScroll (research Pitfall 2): the window scrolls by drawn lines, so
+// section titles and headers never push the cursor row off screen, and landing on
+// the first row of a section brings its title and header into view.
+func TestSectionsScroll(t *testing.T) {
+	m := NewWith(fiveAndFive(), Options{MaxRows: 6})
+	if got := len(lines(m)); got != 8 {
+		t.Fatalf("%d lines with max_rows 6, want 8 (prompt, six window lines, footer):\n%s", got, strings.Join(lines(m), "\n"))
+	}
+	if indexOf(m, "── review requests ──") != 1 || indexOf(m, "alias") != 2 || !strings.Contains(cursorLine(t, m), "r0") {
+		t.Errorf("first frame:\n%s", strings.Join(lines(m), "\n"))
+	}
+	for i := range 4 {
+		m = send(t, m, keyDown)
+		if !strings.Contains(cursorLine(t, m), fmt.Sprint("r", i+1)) || len(lines(m)) != 8 {
+			t.Fatalf("after %d downs:\n%s", i+1, strings.Join(lines(m), "\n"))
+		}
+	}
+	m = send(t, m, keyDown)
+	title, head, cur := indexOf(m, "── bugs ──"), indexOf(m, "bug"), indexOf(m, "b0")
+	if title < 0 || head != title+1 || cur != head+1 || !strings.Contains(cursorLine(t, m), "b0") || len(lines(m)) != 8 {
+		t.Errorf("on the first bug the title and header are not drawn above it:\n%s", strings.Join(lines(m), "\n"))
+	}
+	m = send(t, m, keyUp)
+	if !strings.Contains(cursorLine(t, m), "r4") {
+		t.Errorf("back up: cursor line = %q, want r4", cursorLine(t, m))
+	}
+	for range 4 {
+		m = send(t, m, keyUp)
+	}
+	if indexOf(m, "── review requests ──") != 1 || !strings.Contains(cursorLine(t, m), "r0") {
+		t.Errorf("back on the first request its title is not drawn:\n%s", strings.Join(lines(m), "\n"))
+	}
+
+	// A 6-row terminal (and a 3-row one) never draws the cursor off screen or more
+	// lines than it has.
+	for _, height := range []int{6, 3} {
+		s := send(t, New(fiveAndFive()), resize(80, height))
+		for step := range 10 {
+			if got := len(lines(s)); got > height {
+				t.Fatalf("height %d, step %d: %d lines:\n%s", height, step, got, strings.Join(lines(s), "\n"))
+			}
+			want := fmt.Sprint("r", step)
+			if step >= 5 {
+				want = fmt.Sprint("b", step-5)
+			}
+			if !strings.Contains(cursorLine(t, s), want) {
+				t.Fatalf("height %d, step %d: cursor line %q, want %s", height, step, cursorLine(t, s), want)
+			}
+			s = send(t, s, keyDown)
+		}
+	}
+}
