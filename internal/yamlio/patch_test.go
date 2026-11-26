@@ -465,3 +465,159 @@ func TestEnsurePath(t *testing.T) {
 		t.Error("a scalar parent was accepted")
 	}
 }
+
+// TestEnsureKeyComment: a key can be added with a one-line comment on its own
+// line (`key: "" # text`, D-30) and nothing else moves; a present key is never
+// touched, whatever comment is asked for.
+func TestEnsureKeyComment(t *testing.T) {
+	tests := []struct {
+		name, src string
+		path      []string
+		literal   string
+		comment   string
+		want      string
+	}{
+		{
+			name: "a key under an existing mapping gets the comment on its line",
+			src:  "# mine\nschema: 1\n\nui:\n  # symbols\n  symbols: ascii\n", path: []string{"ui", "theme"}, literal: `""`, comment: "colour theme",
+			want: "# mine\nschema: 1\n\nui:\n  # symbols\n  symbols: ascii\n  theme: \"\" # colour theme\n",
+		},
+		{
+			name: "absent parents: only the inserted key's line carries the comment",
+			src:  "schema: 1\n", path: []string{"ui", "colors", "accent"}, literal: `""`, comment: "accent colour",
+			want: "schema: 1\nui:\n  colors:\n    accent: \"\" # accent colour\n",
+		},
+		{
+			name: "an empty flow parent is expanded, its own comment kept",
+			src:  "addons:\n  repo:\n    settings: {}  # none\n", path: []string{"addons", "repo", "settings", "columns"}, literal: "[]", comment: "columns of ls",
+			want: "addons:\n  repo:\n    settings:  # none\n      columns: [] # columns of ls\n",
+		},
+		{
+			name: "false and {} take a comment too",
+			src:  "addons:\n  repo:\n    enabled: true\n", path: []string{"addons", "repo", "commands"}, literal: "{}", comment: "rename commands",
+			want: "addons:\n  repo:\n    enabled: true\n    commands: {} # rename commands\n",
+		},
+		{
+			name: "a present key stays byte-identical",
+			src:  "ui:\n  theme: mono  # mine\n", path: []string{"ui", "theme"}, literal: `""`, comment: "colour theme",
+			want: "ui:\n  theme: mono  # mine\n",
+		},
+		{
+			name: "a present blank key keeps having no comment",
+			src:  "ui:\n  theme: \"\"\n", path: []string{"ui", "theme"}, literal: `""`, comment: "colour theme",
+			want: "ui:\n  theme: \"\"\n",
+		},
+		{
+			name: "an empty comment adds no #",
+			src:  "ui:\n  symbols: ascii\n", path: []string{"ui", "theme"}, literal: `""`, comment: "",
+			want: "ui:\n  symbols: ascii\n  theme: \"\"\n",
+		},
+		{
+			name: "a comment with a # and quotes is kept as written",
+			src:  "ui: {}\n", path: []string{"ui", "colors", "accent"}, literal: `""`, comment: `ANSI 0-255 or "#rrggbb"`,
+			want: "ui:\n  colors:\n    accent: \"\" # ANSI 0-255 or \"#rrggbb\"\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EnsureKeyComment([]byte(tc.src), tc.path, tc.literal, tc.comment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("output:\n%q\nwant:\n%q", got, tc.want)
+			}
+			// Ensuring the same key again, with any comment, changes nothing.
+			again, err := EnsureKeyComment(got, tc.path, tc.literal, "another comment")
+			if err != nil || string(again) != string(got) {
+				t.Errorf("second run: %q, %v", again, err)
+			}
+			// The file still means what the plain EnsureKey would have written.
+			plain, err := EnsureKey([]byte(tc.src), tc.path, tc.literal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var a, b Node
+			if Unmarshal(plain, &a) != nil || Unmarshal(got, &b) != nil || !sameTree(&a, &b) {
+				t.Errorf("the comment changed the tree:\n%s\nvs\n%s", got, plain)
+			}
+		})
+	}
+
+	t.Run("EnsureKey is EnsureKeyComment with no comment", func(t *testing.T) {
+		for _, tc := range []struct {
+			src     string
+			path    []string
+			literal string
+		}{
+			{"", []string{"addons", "repo", "commands"}, "{}"},
+			{"schema: 1\naddons: {}\n", []string{"addons", "repo", "settings", "work_root"}, `""`},
+			{"addons:\n  repo:\n    settings:\n", []string{"addons", "repo", "settings", "quiet"}, "false"},
+		} {
+			a, errA := EnsureKey([]byte(tc.src), tc.path, tc.literal)
+			b, errB := EnsureKeyComment([]byte(tc.src), tc.path, tc.literal, "")
+			if errA != nil || errB != nil || string(a) != string(b) {
+				t.Errorf("%v: %q (%v) vs %q (%v)", tc.path, a, errA, b, errB)
+			}
+		}
+	})
+
+	t.Run("a comment that could break the line is refused", func(t *testing.T) {
+		src := []byte("ui: {}\n")
+		for _, c := range []string{"a\nb", "a\rb", "tab\there", "nul\x00", "esc \x1b[31m", "nel\u0085", "ls\u2028", "ps\u2029", "bom\ufeff", "bad \xff utf8"} {
+			if out, err := EnsureKeyComment(src, []string{"ui", "theme"}, `""`, c); err == nil {
+				t.Errorf("comment %q accepted: %q", c, out)
+			}
+			if _, err := EnsurePathComment(nil, []string{"ui", "theme"}, `""`, c); err == nil {
+				t.Errorf("EnsurePathComment comment %q accepted", c)
+			}
+		}
+		// The literal and key rules still apply.
+		if _, err := EnsureKeyComment(src, []string{"ui", "theme"}, "x", "ok"); err == nil {
+			t.Error("a literal outside the allowed set was accepted")
+		}
+		if _, err := EnsureKeyComment(src, []string{"ui", "a b"}, `""`, "ok"); err == nil {
+			t.Error("an unsafe key was accepted")
+		}
+	})
+
+	t.Run("EnsurePathComment sets the line comment of the inserted key", func(t *testing.T) {
+		root, err := UnmarshalNode([]byte("# head\nschema: 1\nui:\n  symbols: ascii\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if root, err = EnsurePathComment(root, []string{"ui", "theme"}, `""`, "colour theme"); err != nil {
+			t.Fatal(err)
+		}
+		if root, err = EnsurePathComment(root, []string{"ui", "picker", "max_rows"}, `""`, "rows shown at once"); err != nil {
+			t.Fatal(err)
+		}
+		// A present key keeps its (absent) comment.
+		if root, err = EnsurePathComment(root, []string{"ui", "symbols"}, `""`, "ignored"); err != nil {
+			t.Fatal(err)
+		}
+		_, ui, _ := MapLookup(root.Content[0], "ui")
+		_, theme, _ := MapLookup(ui, "theme")
+		if theme == nil || theme.LineComment != "# colour theme" {
+			t.Fatalf("theme node = %+v", theme)
+		}
+		out, err := Encode(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "# head\nschema: 1\nui:\n  symbols: ascii\n  theme: \"\" # colour theme\n  picker:\n    max_rows: \"\" # rows shown at once\n"
+		if string(out) != want {
+			t.Errorf("output %q, want %q", out, want)
+		}
+		// EnsurePath is EnsurePathComment with no comment.
+		r1, _ := UnmarshalNode([]byte("ui: {}\n"))
+		r2, _ := UnmarshalNode([]byte("ui: {}\n"))
+		r1, _ = EnsurePath(r1, []string{"ui", "theme"}, `""`)
+		r2, _ = EnsurePathComment(r2, []string{"ui", "theme"}, `""`, "")
+		o1, _ := Encode(r1)
+		o2, _ := Encode(r2)
+		if string(o1) != string(o2) || strings.Contains(string(o2), "#") {
+			t.Errorf("EnsurePath %q vs EnsurePathComment %q", o1, o2)
+		}
+	})
+}

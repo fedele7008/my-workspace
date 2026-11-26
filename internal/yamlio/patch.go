@@ -643,6 +643,16 @@ func EnsurePath(root *Node, path []string, literal string) (*Node, error) {
 	return root, nil
 }
 
+// EnsureKeyComment is not implemented yet: it ignores the comment.
+func EnsureKeyComment(src []byte, path []string, literal, comment string) ([]byte, error) {
+	return EnsureKey(src, path, literal)
+}
+
+// EnsurePathComment is not implemented yet: it ignores the comment.
+func EnsurePathComment(root *Node, path []string, literal, comment string) (*Node, error) {
+	return EnsurePath(root, path, literal)
+}
+
 // literalNode builds the node of one of the ensureLiterals.
 func literalNode(literal string) *Node {
 	switch literal {

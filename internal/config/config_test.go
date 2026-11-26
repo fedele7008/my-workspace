@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"my-workspace/internal/diag"
+	"my-workspace/internal/yamlio"
 )
 
 // load writes content (when not nil) as config.yaml in a fresh dir and loads it.
@@ -631,4 +634,142 @@ func TestLoadGuardsTheFile(t *testing.T) {
 			t.Errorf("cfg.Core.EntryName = %q, err = %v, want mine", cfg.Core.EntryName, err)
 		}
 	})
+}
+
+// starterLeaves is every leaf key path of StarterYAML outside addons: a scalar,
+// or an empty mapping or list.
+func starterLeaves(t *testing.T) []string {
+	t.Helper()
+	root, err := yamlio.UnmarshalNode([]byte(StarterYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	var walk func(n *yamlio.Node, prefix string)
+	walk = func(n *yamlio.Node, prefix string) {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			p := join(prefix, k.Value)
+			if p == "addons" {
+				continue
+			}
+			if v.Kind == yamlio.MappingNode && len(v.Content) > 0 {
+				walk(v, p)
+				continue
+			}
+			out = append(out, p)
+		}
+	}
+	walk(root.Content[0], "")
+	sort.Strings(out)
+	return out
+}
+
+// TestKnownKeysMatchStarter keeps the one table of config.yaml's keys and the
+// starter in step (D-30, D-31): every KnownKeys path is in StarterYAML and every
+// leaf of StarterYAML outside addons is in KnownKeys. Each entry has an allowed
+// blank literal and a one-line comment, and the line a fill would write fits an
+// 80-column terminal.
+func TestKnownKeysMatchStarter(t *testing.T) {
+	if len(KnownKeys) == 0 {
+		t.Fatal("KnownKeys is empty")
+	}
+	var known []string
+	seen := map[string]bool{}
+	for _, k := range KnownKeys {
+		p := strings.Join(k.Path, ".")
+		if seen[p] {
+			t.Errorf("%s listed twice", p)
+		}
+		seen[p] = true
+		known = append(known, p)
+		switch k.Literal {
+		case `""`, "false", "[]", "{}":
+		default:
+			t.Errorf("%s: literal %q is not one EnsureKey writes", p, k.Literal)
+		}
+		if k.Comment == "" || strings.ContainsAny(k.Comment, "\n\r\t") || k.Comment != strings.TrimSpace(k.Comment) {
+			t.Errorf("%s: comment %q is not one trimmed line", p, k.Comment)
+		}
+		line := strings.Repeat("  ", len(k.Path)-1) + k.Path[len(k.Path)-1] + ": " + k.Literal + " # " + k.Comment
+		if n := utf8.RuneCountInString(line); n > 80 {
+			t.Errorf("%s: filled line is %d columns: %q", p, n, line)
+		}
+	}
+	sort.Strings(known)
+	if leaves := starterLeaves(t); !reflect.DeepEqual(known, leaves) {
+		t.Errorf("KnownKeys and StarterYAML differ:\nKnownKeys:  %v\nStarterYAML: %v", known, leaves)
+	}
+}
+
+// loadBytes writes data as config.yaml in a fresh dir and loads it.
+func loadBytes(t *testing.T, data []byte) (Config, []string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warns, err := Load(dir)
+	var ws []string
+	for _, w := range warns {
+		ws = append(ws, w.Path+": "+w.Msg)
+	}
+	return cfg, ws, err
+}
+
+// TestKnownKeysFillKeepsMeaning: filling a file never changes what it means
+// (D-30 "empty means unset"). Every fillable key added blank to a file with only
+// `schema: 1` loads exactly like the original, and Fill is true for a key if and
+// only if its blank loads as the default (research Open Question 7).
+func TestKnownKeysFillKeepsMeaning(t *testing.T) {
+	if len(KnownKeys) == 0 {
+		t.Fatal("KnownKeys is empty")
+	}
+	orig := []byte("schema: 1\n")
+	wantCfg, wantWarns, err := loadBytes(t, orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filled := orig
+	for _, k := range KnownKeys {
+		if !k.Fill {
+			continue
+		}
+		out, err := yamlio.EnsureKeyComment(filled, k.Path, k.Literal, k.Comment)
+		if err != nil {
+			t.Fatalf("fill %v: %v", k.Path, err)
+		}
+		filled = out
+	}
+	gotCfg, gotWarns, err := loadBytes(t, filled)
+	if err != nil {
+		t.Fatalf("filled file does not load: %v\n%s", err, filled)
+	}
+	if !reflect.DeepEqual(gotCfg, wantCfg) || !reflect.DeepEqual(gotWarns, wantWarns) {
+		t.Errorf("filling changed the meaning:\n%s\ngot  %+v %v\nwant %+v %v", filled, gotCfg, gotWarns, wantCfg, wantWarns)
+	}
+	for _, k := range KnownKeys {
+		line := k.Path[len(k.Path)-1] + ": " + k.Literal + " # " + k.Comment + "\n"
+		if k.Fill != strings.Contains(string(filled), line) {
+			t.Errorf("%v: fill %v, line %q present %v", k.Path, k.Fill, line, !k.Fill)
+		}
+	}
+
+	// Each key on its own: Fill says exactly whether its blank loads as unset.
+	for _, k := range KnownKeys {
+		base := []byte("schema: 1\n")
+		if strings.Join(k.Path, ".") == "schema" {
+			base = []byte("core: {}\n")
+		}
+		baseCfg, baseWarns, baseErr := loadBytes(t, base)
+		one, err := yamlio.EnsureKeyComment(base, k.Path, k.Literal, k.Comment)
+		if err != nil {
+			t.Fatalf("%v: %v", k.Path, err)
+		}
+		cfg, warns, err := loadBytes(t, one)
+		same := err == nil && baseErr == nil && reflect.DeepEqual(cfg, baseCfg) && reflect.DeepEqual(warns, baseWarns)
+		if same != k.Fill {
+			t.Errorf("%v: Fill = %v, but a blank loads as unset = %v (err %v, warns %v)", k.Path, k.Fill, same, err, warns)
+		}
+	}
 }
