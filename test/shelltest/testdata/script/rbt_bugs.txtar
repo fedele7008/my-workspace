@@ -80,6 +80,135 @@ stdout '^rbt post --server=https://rb.test --bugs-closed=A-1\n$'
 ! stdout 'bugs-closed=7'
 exec my-workspace run rbt review -- profile rm w --force
 
+# case 8 (D-06, D-08): a post to a saved request with a new ID files it under that
+# bug without a prompt and says so; the same post again says nothing and leaves the
+# records file byte for byte as it was
+exec my-workspace run rbt review -- alias add 81 saved-one --server https://rb.test
+env MW_FAKE_LOG=$WORK/saved.log
+env MW_FAKE_RBT_RR=81
+exec my-workspace run rbt rbt -- post -r 81 --bug A-5
+cmp stdout post81.want
+stderr '^created bug A-5 \(see rbt bug edit\)$'
+stderr '^saved-one: filed under A-5$'
+exec my-workspace run rbt review -- alias ls
+stdout '^saved-one  #81  https://rb.test  A-5$'
+cp xdg/config/my-workspace/rbt.reviews.yaml records81.yaml
+exec my-workspace run rbt rbt -- post -r 81 --bug A-5
+cmp stdout post81.want
+! stderr 'filed under'
+! stderr 'created bug'
+! stderr 'saved review request'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records81.yaml
+
+# case 9 (D-03, D-04): a profile --bugs-closed extra is a source of bug IDs, so with
+# no terminal the new request is saved by itself under that bug
+exec my-workspace run rbt review -- profile add x --server https://rb.test --extra --bugs-closed=7
+exec my-workspace run rbt review -- profile use x --global
+env MW_FAKE_LOG=$WORK/extra.log
+env MW_FAKE_RBT_RR=82
+exec my-workspace run rbt rbt -- post
+cmp stdout post82.want
+stderr 'saved review request 82 as rr82 \(bug 7\)'
+! stderr 'save with'
+argvlog extra.log
+stdout '\[--bugs-closed=7\]'
+exec my-workspace run rbt review -- profile rm x --force
+
+# case 10 (D-14): in a real git checkout on branch JIRA-77-fix with a profile
+# bug_from_branch, a post sends the matching bug and, with no terminal, is saved
+# filed under it. The lane's own git answers the branch; only rbt is the fake.
+env PATH=$WORK/fb:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+exec mkdir -p $WORK/fb
+exec ln -s /opt/mw/fixtures/bin/mw-fake-argv $WORK/fb/rbt
+exec git init -q $WORK/repo
+exec git -C $WORK/repo symbolic-ref HEAD refs/heads/JIRA-77-fix
+cd $WORK/repo
+exec my-workspace run rbt review -- profile add b --server https://rb.test --bug-from-branch '[A-Z]+-[0-9]+'
+exec my-workspace run rbt review -- profile use b --global
+exec my-workspace run rbt rbt -- --dry-run post
+stderr '^injected: --bugs-closed=JIRA-77 \(branch JIRA-77-fix\)$'
+env MW_FAKE_LOG=$WORK/branch.log
+env MW_FAKE_RBT_RR=83
+exec my-workspace run rbt rbt -- post
+cmp stdout $WORK/post83.want
+stderr '^created bug JIRA-77 \(see rbt bug edit\)$'
+stderr '^saved review request 83 as JIRA-77-fix \(bug JIRA-77\)$'
+argvlog $WORK/branch.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--bugs-closed=JIRA-77\]$'
+exec my-workspace run rbt review -- alias ls
+stdout '^JIRA-77-fix  #83  https://rb.test  JIRA-77$'
+# --no-bugs turns the branch rule off for one post: no bug option, the Phase 4 hint,
+# nothing saved
+cp $WORK/xdg/config/my-workspace/rbt.reviews.yaml $WORK/records83.yaml
+env MW_FAKE_LOG=$WORK/branch-no.log
+env MW_FAKE_RBT_RR=84
+exec my-workspace run rbt rbt -- post --no-bugs
+cmp stdout $WORK/post84.want
+stderr '^review request 84 created — save with: review alias add 84 <alias> --bug …$'
+! stderr 'saved review request'
+argvlog $WORK/branch-no.log
+stdout '^rbt \[post\] \[--server=https://rb.test\]$'
+cmp $WORK/xdg/config/my-workspace/rbt.reviews.yaml $WORK/records83.yaml
+exec my-workspace run rbt review -- profile rm b --force
+cd $WORK
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+
+# case 11 (D-16): users without bugs see Phase 4 and nothing else. With no profile a
+# post without IDs prints the one hint line and saves nothing ...
+cp xdg/config/my-workspace/rbt.reviews.yaml records84.yaml
+env MW_FAKE_LOG=$WORK/none.log
+env MW_FAKE_RBT_RR=85
+exec my-workspace run rbt rbt -- post
+cmp stdout post85.want
+stderr '^review request 85 created — save with: review alias add 85 <alias> --bug …$'
+! stderr 'injected:'
+! stderr 'saved review request'
+argvlog none.log
+stdout '^rbt \[post\]$'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records84.yaml
+# ... and so does a profile that only has a bug_url: it injects nothing
+exec my-workspace run rbt review -- profile add u --server https://rb.test --bug-url https://jira.example/browse/{id}
+exec my-workspace run rbt review -- profile use u --global
+env MW_FAKE_RBT_RR=86
+exec my-workspace run rbt rbt -- post
+cmp stdout post86.want
+stderr '^review request 86 created — save with: review alias add 86 <alias> --bug …$'
+! stderr 'injected:'
+! stderr 'saved review request'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records84.yaml
+exec my-workspace run rbt review -- profile ls
+stdout '(^|\s)u(\s|$)'
+
+-- post81.want --
+Review request #81 posted.
+
+https://rb.test/r/81/
+https://rb.test/r/81/diff/
+-- post82.want --
+Review request #82 posted.
+
+https://rb.test/r/82/
+https://rb.test/r/82/diff/
+-- post83.want --
+Review request #83 posted.
+
+https://rb.test/r/83/
+https://rb.test/r/83/diff/
+-- post84.want --
+Review request #84 posted.
+
+https://rb.test/r/84/
+https://rb.test/r/84/diff/
+-- post85.want --
+Review request #85 posted.
+
+https://rb.test/r/85/
+https://rb.test/r/85/diff/
+-- post86.want --
+Review request #86 posted.
+
+https://rb.test/r/86/
+https://rb.test/r/86/diff/
 -- post.want --
 Review request #77 posted.
 
