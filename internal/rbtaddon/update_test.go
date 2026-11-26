@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -383,6 +384,32 @@ func TestUpdate(t *testing.T) {
 			t.Errorf("argv = %q, want %q", got, want)
 		}
 	})
+	t.Run("the server rule refuses a request on another server whichever way it was chosen", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			args    []string
+			answers []pickAnswer
+		}{
+			{"typed alias", []string{"p80-x"}, nil},
+			{"alias: prefix", []string{"alias:p80-x"}, nil},
+			{"picked with no name", nil, []pickAnswer{{id: "r:p80-x"}}},
+			{"picked bug, then its request", nil, []pickAnswer{{id: "b:JIRA-5"}, {id: "r:p80-x"}}},
+			{"bug: prefix, then its request", []string{"bug:JIRA-5"}, []pickAnswer{{id: "r:p80-x"}}},
+		} {
+			e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+			e.seedReq(t, Request{Alias: "p80-x", Server: "https://rb.b", ID: 4600, Bugs: []string{"JIRA-5"}})
+			e.seedReq(t, Request{Alias: "p80-y", Server: "https://rb.a", ID: 4601, Bugs: []string{"JIRA-5"}})
+			if tc.answers != nil {
+				e.pickAnswers(t, tc.answers...)
+			}
+			if rc := e.a.runUpdate(tc.args); rc != 2 {
+				t.Errorf("%s: rc = %d, want 2 (%s)", tc.name, rc, e.stderr)
+			}
+			if !strings.Contains(e.stderr.String(), "p80-x belongs to https://rb.b (review request 4600)") || len(e.execs) != 0 {
+				t.Errorf("%s: stderr = %q, execs %+v", tc.name, e.stderr, e.execs)
+			}
+		}
+	})
 	t.Run("help is the update spec's help", func(t *testing.T) {
 		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
 		for _, args := range [][]string{{"-h"}, {"--help"}, {"help"}} {
@@ -392,7 +419,7 @@ func TestUpdate(t *testing.T) {
 			}
 			out := e.a.Stdout.(interface{ String() string }).String()
 			for _, want := range []string{
-				"usage: review update <alias or bug> [--bug ID]... [--no-bugs]",
+				"usage: review update [<alias or bug>] [--bug ID]... [--no-bugs]",
 				"update JIRA-1234",
 				"update p72-fix --bug JIRA-1240 --dry-run",
 				"--bugs-closed",
@@ -404,6 +431,169 @@ func TestUpdate(t *testing.T) {
 		}
 		if len(e.execs) != 0 {
 			t.Errorf("rbt ran: %+v", e.execs)
+		}
+	})
+}
+
+// sectionTitles are the titles of a sectioned picker request, in order.
+func sectionTitles(req protocol.PickRequest) []string {
+	var out []string
+	for _, s := range req.Sections {
+		out = append(out, s.Title)
+	}
+	return out
+}
+
+// sectionIDs are the item ids of each section of a picker request.
+func sectionIDs(req protocol.PickRequest) [][]string {
+	var out [][]string
+	for _, s := range req.Sections {
+		var ids []string
+		for _, it := range s.Items {
+			ids = append(ids, it.ID)
+		}
+		out = append(out, ids)
+	}
+	return out
+}
+
+// TestUpdateNoArg (D-04): `update` with no name opens the sectioned picker over
+// every saved review request and bug; a picked bug resolves its requests (one
+// runs, several open a flat second picker); without a terminal it exits 75 and
+// runs nothing.
+func TestUpdateNoArg(t *testing.T) {
+	// p72-fix (4567, unfiled), p73-ui (4570) under JIRA-1, p73-api (4571) and
+	// p74 (4572) under JIRA-2.
+	seeded := func(t *testing.T) *updEnv {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "p73-ui", Server: "https://rb.a", ID: 4570, Bugs: []string{"JIRA-1"}})
+		e.seedReq(t, Request{Alias: "p73-api", Server: "https://rb.a", ID: 4571, Bugs: []string{"JIRA-2"}})
+		e.seedReq(t, Request{Alias: "p74", Server: "https://rb.a", ID: 4572, Bugs: []string{"JIRA-2"}})
+		return e
+	}
+	tail := func(t *testing.T, e *updEnv) []string {
+		t.Helper()
+		argv := e.argv(t)
+		return argv[len(argv)-2:]
+	}
+
+	t.Run("the picker shows both sections with an empty query; a request runs", func(t *testing.T) {
+		e := seeded(t)
+		asked := e.pickAnswers(t, pickAnswer{id: "r:p72-fix"})
+		if rc := e.a.runUpdate(nil); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("the picker was asked %d times, want once", len(*asked))
+		}
+		req := (*asked)[0]
+		if got, want := sectionTitles(req), []string{"review requests", "bugs"}; !slices.Equal(got, want) {
+			t.Fatalf("sections = %v, want %v", got, want)
+		}
+		want := [][]string{{"r:p72-fix", "r:p73-ui", "r:p73-api", "r:p74"}, {"b:JIRA-1", "b:JIRA-2"}}
+		if got := sectionIDs(req); !reflect.DeepEqual(got, want) {
+			t.Errorf("section rows = %v, want %v", got, want)
+		}
+		if req.Query != "" || req.Prompt != "> " || len(req.Items) != 0 || req.Header != nil {
+			t.Errorf("request = %+v", req)
+		}
+		if strings.Contains(e.stderr.String(), "no review request alias") {
+			t.Errorf("stderr = %q, want no no-match line without a name", e.stderr)
+		}
+		if got := tail(t, e); !slices.Equal(got, []string{"-r", "4567"}) {
+			t.Errorf("argv tail = %q, want -r 4567", got)
+		}
+	})
+
+	t.Run("a picked bug with one request runs it", func(t *testing.T) {
+		e := seeded(t)
+		asked := e.pickAnswers(t, pickAnswer{id: "b:JIRA-1"})
+		if rc := e.a.runUpdate(nil); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("the picker was asked %d times, want once", len(*asked))
+		}
+		if got := tail(t, e); !slices.Equal(got, []string{"-r", "4570"}) {
+			t.Errorf("argv tail = %q, want -r 4570", got)
+		}
+	})
+
+	t.Run("a picked bug with two requests asks a flat second picker over those two", func(t *testing.T) {
+		e := seeded(t)
+		asked := e.pickAnswers(t, pickAnswer{id: "b:JIRA-2"}, pickAnswer{id: "r:p74"})
+		if rc := e.a.runUpdate(nil); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 2 {
+			t.Fatalf("the picker was asked %d times, want twice", len(*asked))
+		}
+		second := (*asked)[1]
+		var ids []string
+		for _, it := range second.Items {
+			ids = append(ids, it.ID)
+		}
+		if !slices.Equal(ids, []string{"r:p73-api", "r:p74"}) || second.Title != "JIRA-2 requests" ||
+			!slices.Equal(second.Header, requestSectionHeader) || len(second.Sections) != 0 || second.Query != "" {
+			t.Errorf("second picker = %+v", second)
+		}
+		if got := tail(t, e); !slices.Equal(got, []string{"-r", "4572"}) {
+			t.Errorf("argv tail = %q, want -r 4572", got)
+		}
+	})
+
+	t.Run("a picked bug with no requests is refused", func(t *testing.T) {
+		e := seeded(t)
+		if err := (&RecordStore{Path: e.records}).AddBug(Bug{ID: "JIRA-4"}); err != nil {
+			t.Fatal(err)
+		}
+		e.pickAnswers(t, pickAnswer{id: "b:JIRA-4"})
+		if rc := e.a.runUpdate(nil); rc != 2 {
+			t.Fatalf("rc = %d, want 2", rc)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "bug JIRA-4 has no review requests; see review bug show JIRA-4") || len(e.execs) != 0 {
+			t.Errorf("stderr = %q, execs %+v", got, e.execs)
+		}
+	})
+
+	t.Run("without a terminal it exits 75 and runs nothing; a cancel exits 130", func(t *testing.T) {
+		for _, tc := range []struct {
+			err  error
+			want int
+		}{{addonsdk.ErrNoTTY, 75}, {addonsdk.ErrCancelled, 130}} {
+			e := seeded(t)
+			e.pickAnswers(t, pickAnswer{err: tc.err})
+			if rc := e.a.runUpdate(nil); rc != tc.want {
+				t.Errorf("rc = %d, want %d", rc, tc.want)
+			}
+			if len(e.execs) != 0 {
+				t.Errorf("rbt ran: %+v", e.execs)
+			}
+		}
+	})
+
+	t.Run("--dry-run with no name picks, then prints the dry run", func(t *testing.T) {
+		e := seeded(t)
+		e.pickAnswers(t, pickAnswer{id: "r:p72-fix"})
+		if rc := e.a.runUpdate([]string{"--dry-run"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		out := e.a.Stdout.(interface{ String() string }).String()
+		if want := "rbt post --server=https://rb.a --repository=core -r 4567\n"; out != want || len(e.execs) != 0 {
+			t.Errorf("stdout = %q (want %q), execs %+v", out, want, e.execs)
+		}
+	})
+
+	t.Run("an empty store points at alias add without a picker, exit 1", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		if err := os.Remove(e.records); err != nil {
+			t.Fatal(err)
+		}
+		if rc := e.a.runUpdate(nil); rc != 1 {
+			t.Fatalf("rc = %d, want 1", rc)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "review update: no review request aliases yet; see review alias add") {
+			t.Errorf("stderr = %q", got)
 		}
 	})
 }
@@ -450,7 +640,8 @@ func TestUpdateResolve(t *testing.T) {
 		if got, want := idsOfReq(req), []string{"r:p73-ui", "r:p73-api"}; !slices.Equal(got, want) {
 			t.Errorf("rows = %v, want %v", got, want)
 		}
-		if req.Query != "" || req.Title != "review update: which review request?" || req.Prompt != "> " {
+		if req.Query != "" || req.Title != "JIRA-2 requests" || req.Prompt != "> " || len(req.Sections) != 0 ||
+			!slices.Equal(req.Header, requestSectionHeader) {
 			t.Errorf("request = %+v", req)
 		}
 		argv := e.argv(t)
@@ -459,10 +650,22 @@ func TestUpdateResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("a name that is an alias and a bug shows both requests once each", func(t *testing.T) {
+	// clash is a name that is both an alias (JIRA-3, request 4580) and a bug
+	// (JIRA-3, holding p74 = request 4581).
+	clash := func(t *testing.T) *updEnv {
 		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
 		e.seedReq(t, Request{Alias: "JIRA-3", Server: "https://rb.a", ID: 4580})
 		e.seedReq(t, Request{Alias: "p74", Server: "https://rb.a", ID: 4581, Bugs: []string{"JIRA-3"}})
+		return e
+	}
+	lastTwo := func(t *testing.T, e *updEnv) []string {
+		t.Helper()
+		argv := e.argv(t)
+		return argv[len(argv)-2:]
+	}
+
+	t.Run("a name that is an alias and a bug shows two sections: the alias's request and the bug (D-12)", func(t *testing.T) {
+		e := clash(t)
 		asked := e.pickAnswers(t, pickAnswer{id: "r:JIRA-3"})
 		if rc := e.a.runUpdate([]string{"JIRA-3"}); rc != 0 {
 			t.Fatalf("rc = %d: %s", rc, e.stderr)
@@ -470,12 +673,117 @@ func TestUpdateResolve(t *testing.T) {
 		if len(*asked) != 1 {
 			t.Fatalf("the picker was asked %d times, want once", len(*asked))
 		}
-		if got, want := idsOfReq((*asked)[0]), []string{"r:JIRA-3", "r:p74"}; !slices.Equal(got, want) {
-			t.Errorf("rows = %v, want %v", got, want)
+		req := (*asked)[0]
+		if got, want := sectionTitles(req), []string{"review requests", "bugs"}; !slices.Equal(got, want) {
+			t.Fatalf("sections = %v, want %v", got, want)
 		}
-		argv := e.argv(t)
-		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4580"}) {
-			t.Errorf("argv = %q", argv)
+		if got, want := sectionIDs(req), [][]string{{"r:JIRA-3"}, {"b:JIRA-3"}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("section rows = %v, want %v", got, want)
+		}
+		if !slices.Equal(req.Sections[0].Header, requestSectionHeader) || !slices.Equal(req.Sections[1].Header, bugSectionHeader) {
+			t.Errorf("headers = %q / %q", req.Sections[0].Header, req.Sections[1].Header)
+		}
+		if req.Query != "" || len(req.Items) != 0 {
+			t.Errorf("query %q, flat items %v", req.Query, req.Items)
+		}
+		if strings.Contains(e.stderr.String(), "no review request alias") {
+			t.Errorf("stderr = %q, want no no-match line for a clash", e.stderr)
+		}
+		if got := lastTwo(t, e); !slices.Equal(got, []string{"-r", "4580"}) {
+			t.Errorf("argv tail = %q, want -r 4580", got)
+		}
+	})
+
+	t.Run("picking the bug in a clash runs its one request", func(t *testing.T) {
+		e := clash(t)
+		asked := e.pickAnswers(t, pickAnswer{id: "b:JIRA-3"})
+		if rc := e.a.runUpdate([]string{"JIRA-3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("the picker was asked %d times, want once", len(*asked))
+		}
+		if got := lastTwo(t, e); !slices.Equal(got, []string{"-r", "4581"}) {
+			t.Errorf("argv tail = %q, want -r 4581", got)
+		}
+	})
+
+	t.Run("picking the bug in a clash with several requests opens a flat second picker", func(t *testing.T) {
+		e := clash(t)
+		e.seedReq(t, Request{Alias: "p75", Server: "https://rb.a", ID: 4582, Bugs: []string{"JIRA-3"}})
+		asked := e.pickAnswers(t, pickAnswer{id: "b:JIRA-3"}, pickAnswer{id: "r:p75"})
+		if rc := e.a.runUpdate([]string{"JIRA-3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 2 {
+			t.Fatalf("the picker was asked %d times, want twice", len(*asked))
+		}
+		second := (*asked)[1]
+		if got, want := idsOfReq(second), []string{"r:p74", "r:p75"}; !slices.Equal(got, want) || second.Title != "JIRA-3 requests" || len(second.Sections) != 0 {
+			t.Errorf("second picker = %+v", second)
+		}
+		if got := lastTwo(t, e); !slices.Equal(got, []string{"-r", "4582"}) {
+			t.Errorf("argv tail = %q, want -r 4582", got)
+		}
+	})
+
+	t.Run("alias: uses only the alias, without a picker (D-15)", func(t *testing.T) {
+		e := clash(t)
+		if rc := e.a.runUpdate([]string{"alias:JIRA-3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got := lastTwo(t, e); !slices.Equal(got, []string{"-r", "4580"}) {
+			t.Errorf("argv tail = %q, want -r 4580", got)
+		}
+	})
+
+	t.Run("bug: uses only the bug (D-15)", func(t *testing.T) {
+		e := clash(t)
+		if rc := e.a.runUpdate([]string{"bug:JIRA-3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got := lastTwo(t, e); !slices.Equal(got, []string{"-r", "4581"}) {
+			t.Errorf("argv tail = %q, want -r 4581", got)
+		}
+	})
+
+	t.Run("a search line for a bug resolves the bug", func(t *testing.T) {
+		e := clash(t)
+		if rc := e.a.runUpdate([]string{"bug:JIRA-3\tfix the login crash"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got := lastTwo(t, e); !slices.Equal(got, []string{"-r", "4581"}) {
+			t.Errorf("argv tail = %q, want -r 4581", got)
+		}
+	})
+
+	t.Run("alias: or bug: with no such name opens only that section, pre-filtered", func(t *testing.T) {
+		for _, tc := range []struct {
+			arg, line, title, query string
+		}{
+			{"alias:nope", "no review request alias nope\n", "review requests", "nope"},
+			{"bug:nope", "no bug nope\n", "bugs", "nope"},
+			{"alias:JIRA-2", "no review request alias JIRA-2\n", "review requests", "JIRA-2"},
+		} {
+			e := two(t)
+			asked := e.pickAnswers(t, pickAnswer{err: addonsdk.ErrNoTTY})
+			if rc := e.a.runUpdate([]string{tc.arg}); rc != 75 {
+				t.Errorf("%s: rc = %d, want 75", tc.arg, rc)
+			}
+			if !strings.Contains(e.stderr.String(), tc.line) {
+				t.Errorf("%s: stderr = %q, want %q", tc.arg, e.stderr, tc.line)
+			}
+			if len(*asked) != 1 {
+				t.Errorf("%s: the picker was asked %d times, want once", tc.arg, len(*asked))
+				continue
+			}
+			req := (*asked)[0]
+			if got := sectionTitles(req); !slices.Equal(got, []string{tc.title}) || req.Query != tc.query {
+				t.Errorf("%s: sections %v query %q, want [%s] %q", tc.arg, got, req.Query, tc.title, tc.query)
+			}
+			if len(e.execs) != 0 {
+				t.Errorf("%s: rbt ran", tc.arg)
+			}
 		}
 	})
 
@@ -500,8 +808,8 @@ func TestUpdateResolve(t *testing.T) {
 			t.Fatalf("the picker was asked %d times, want once", len(*asked))
 		}
 		req := (*asked)[0]
-		if req.Query != "fix" || !slices.Equal(idsOfReq(req), []string{"r:p72-fix", "r:p73-ui", "r:p73-api"}) {
-			t.Errorf("query %q rows %v", req.Query, idsOfReq(req))
+		if got, want := sectionIDs(req), [][]string{{"r:p72-fix", "r:p73-ui", "r:p73-api"}, {"b:JIRA-2"}}; req.Query != "fix" || !reflect.DeepEqual(got, want) {
+			t.Errorf("query %q section rows %v, want %v", req.Query, got, want)
 		}
 		argv := e.argv(t)
 		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4567"}) {
@@ -509,13 +817,13 @@ func TestUpdateResolve(t *testing.T) {
 		}
 	})
 
-	t.Run("no requests at all is a refusal pointing at alias add", func(t *testing.T) {
+	t.Run("no requests at all points at alias add, exit 1 like every other empty pick", func(t *testing.T) {
 		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
 		if err := os.Remove(e.records); err != nil {
 			t.Fatal(err)
 		}
-		if rc := e.a.runUpdate([]string{"anything"}); rc != 2 {
-			t.Fatalf("rc = %d, want 2", rc)
+		if rc := e.a.runUpdate([]string{"anything"}); rc != 1 {
+			t.Fatalf("rc = %d, want 1", rc)
 		}
 		if got := e.stderr.String(); !strings.Contains(got, "no review request aliases yet; see review alias add") {
 			t.Errorf("stderr = %q", got)

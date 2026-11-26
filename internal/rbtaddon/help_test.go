@@ -139,7 +139,7 @@ func TestWrapperHelp(t *testing.T) {
 			if rc := a.safeWrap(args); rc != 0 {
 				t.Fatalf("%v: rc = %d (stderr %q)", args, rc, errb)
 			}
-			if !strings.Contains(out.String(), "usage: xr update <alias or bug>") || errb.Len() != 0 {
+			if !strings.Contains(out.String(), "usage: xr update [<alias or bug>]") || errb.Len() != 0 {
 				t.Errorf("%v: stdout %q stderr %q", args, out, errb)
 			}
 		}
