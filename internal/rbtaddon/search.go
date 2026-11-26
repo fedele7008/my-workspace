@@ -109,11 +109,12 @@ func requestLine(q Request) string {
 	return strings.Join([]string{matcher.Sanitize(q.Alias), server, strconv.Itoa(q.ID), reviewURL(server, q.ID)}, "\t")
 }
 
-// bugLine is what a picked bug prints (D-17): bug:<ID>, a tab and its title, so
-// `update "$(search ...)"` reads the bug through its prefix (nameArg) and a script
-// can cut the title. Both fields are sanitised, so the line holds exactly one tab.
+// bugLine is what a picked bug prints (D-17): the prefix "bug:" (bugPrefix) and
+// the ID, a tab and its title, so `update "$(search ...)"` reads the bug through
+// its prefix (nameArg) and a script can cut the title. Both fields are sanitised,
+// so the line holds exactly one tab.
 func bugLine(b Bug) string {
-	return kindBug + ":" + matcher.Sanitize(b.ID) + "\t" + matcher.Sanitize(b.Title)
+	return bugPrefix + matcher.Sanitize(b.ID) + "\t" + matcher.Sanitize(b.Title)
 }
 
 // serverHost is how a server is shown in a row: the host (and port) when the server
