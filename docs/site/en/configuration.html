@@ -92,7 +92,7 @@ addons:
   repo:
     enabled: true</code></pre>
 <p>Then open a new shell, because the config is read when a shell starts. The new shell has the functions <code>repo</code> and <code>rj</code>. Without a config file, or with an empty one, you get the built-in defaults: no add-ons at all.</p>
-<p>When the tool writes an entry, it writes every key it knows. <code>my-workspace addons enable repo</code> writes <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every setting of the add-on, each one empty, see <a href="#cmd-addons-enable">addons enable</a>. An older file gets the missing keys the next time the tool writes that entry. Reading a file never changes it, and your comments, unknown keys and spelling stay.</p>
+<p>When the tool writes an entry, it writes every key it knows. <code>my-workspace addons enable repo</code> writes <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every setting of the add-on, each one empty, see <a href="#cmd-addons-enable">addons enable</a>. An older file gets the missing keys the next time the tool writes that entry, or all at once when you open it with <code>my-workspace config edit</code>: every key the core knows comes in blank, with a short comment, see <a href="#cmd-config-edit">config edit</a>. A value that is there is never changed, and reading a file never changes it. Your comments, unknown keys and spelling stay.</p>
 <h3 id="a-fuller-example"><a class="anchor" href="#a-fuller-example">A fuller example</a></h3>
 <p>Once the basics work, you may want a different entry name, a renamed function or your own clone folder. This file does all three:</p>
 <pre><code class="language-yaml">schema: 1
@@ -580,6 +580,46 @@ my-workspace: config edit needs a terminal; edit /home/you/.config/my-workspace/
 <pre><code>config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
 <figcaption>Enter means edit again. Restore puts the copy from before your edit back. Keep leaves the file as you saved it, still broken.</figcaption>
 </figure>
+<p>Before the editor opens, the command completes the file. Take an older <code>config.yaml</code> that holds only this:</p>
+<pre><code class="language-yaml">schema: 1
+addons:
+  repo:
+    enabled: true   # my repos
+    settings:
+      work_root: ~/src</code></pre>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw config edit
+<span class="e">config.yaml: added 17 missing keys (each with a comment)</span></code></pre>
+<figcaption>The line comes before the editor opens. Leaving the editor without a change then says no changes.</figcaption>
+</figure>
+<p>The editor then shows the file with every missing key added. Your own value, <code>~/src</code>, and your comment stay as they were:</p>
+<pre><code class="language-yaml">schema: 1
+addons:
+  repo:
+    enabled: true   # my repos
+    settings:
+      work_root: ~/src
+      dir_template: ""
+      version_regex: ""
+      quiet_jump: false
+      single_branch: false
+      columns: []
+    commands: {}
+core:
+  entry_name: "" # name of the entry function: mw &lt;command&gt;
+ui:
+  theme: "" # colour theme: default, mono or high-contrast
+  symbols: "" # message symbols: auto, unicode or ascii
+  colors:
+    accent: "" # accent colour: ANSI 0-255 or "#rrggbb"
+    match: "" # matched letters: ANSI 0-255 or "#rrggbb"
+    selected: "" # current row: ANSI 0-255 or "#rrggbb"
+  picker:
+    max_rows: "" # rows shown at once, 1 to 50
+    layout: "" # inline (below the prompt) or fullscreen
+    prompt: "" # where the query line sits: top or bottom
+    cursor: "" # one character for the current row
+    marker: "" # one character for the marked rows</code></pre>
 <p><strong>Notes</strong></p>
 <ul>
 <li>With several files, <code>mw config edit repo</code> opens the picker, the same list you know from <code>rj</code>. Its title is <code>which file of add-on repo?</code>. The repo add-on has two files, so the picker shows two rows, each with its id and what it is.</li>
@@ -587,6 +627,9 @@ my-workspace: config edit needs a terminal; edit /home/you/.config/my-workspace/
 <li>Esc or Ctrl-C in the picker opens nothing. The command says <code>no file chosen; use --file &lt;id&gt; to pick one (ids: settings, profiles)</code> and exits with 1.</li>
 <li>Without a terminal, for example in a script, the command lists the choices as in the second example, names the file to edit by hand and exits with 1. It never starts an editor and writes nothing. A wrong <code>--file</code> id is a usage error that lists the ids, and it exits with 2.</li>
 <li>Without an add-on name, the command opens the core's <code>config.yaml</code>. If it does not exist yet, the starter file is written first.</li>
+<li>Before the editor opens, a <code>config.yaml</code> that loads is completed, as in the example. Every key the core knows that is missing is added blank, with a one-line comment, and so is every setting of each enabled add-on, from what the add-on last told the core about itself. The add-on is not run for this. A setting gets a comment when the add-on gives it a short summary, and the repo add-on's settings have none. A blank value means the default, so nothing behaves differently. The command says how many keys it added.</li>
+<li>Filling never changes a value that is there, and never removes a key or a comment. A file that is already complete stays byte for byte as it is, and a broken file is opened as it is. If filling fails, you get one warning and the editor still opens.</li>
+<li>With an add-on name, the add-on is asked to fill its own file the same way before the editor opens, when it can. The repo add-on fills <code>repo.yaml</code>, see <a href="addon-repo.html#profiles">The profile file</a>, and the rbt add-on fills <code>rbt.yaml</code>. The command then says <code>filled missing keys in repo.yaml</code>, or nothing when the file was complete. A problem is one warning, and the editor still opens. An add-on that cannot fill files is not asked.</li>
 <li>An rbt file that is changed is checked by the rbt add-on, which reports a problem with its line number. A file that does not exist yet counts as fine.</li>
 <li>The editor is the first one that is set of <code>$VISUAL</code>, <code>$EDITOR</code> and <code>vi</code>. It runs directly in your terminal, never through a shell.</li>
 <li>Before the editor opens, the file is copied into a <a href="glossary.html#backup-folder">backup folder</a> under your state directory. If you leave without a change, the command says <code>no changes</code> and removes that copy.</li>
@@ -615,7 +658,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 <h3 id="cmd-addons-enable"><a class="anchor" href="#cmd-addons-enable">addons enable</a></h3>
 <p>Turns an add-on on. It shows the functions the add-on adds, asks, and then writes the add-on's entry into <code>config.yaml</code>. Your comments, key order and blank lines stay.</p>
 <p><strong>Usage</strong></p>
-<pre><code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code></pre>
+<pre><code>my-workspace addons enable [&lt;name&gt;] [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code></pre>
 <p><strong>Options</strong></p>
 <div class="table-wrap">
 <table>
@@ -630,7 +673,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 <tr>
 <td><code>&lt;name&gt;</code></td>
 <td>The add-on to turn on, as <code>addons</code> lists it.</td>
-<td>required</td>
+<td>none: the picker opens</td>
 </tr>
 <tr>
 <td><code>--yes</code></td>
@@ -659,6 +702,14 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
 <figcaption>Without --yes, a terminal asks for a y/N after the list.</figcaption>
 </figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable &lt;/dev/null
+<span class="e">which add-on to enable?</span>
+<span class="e">   add-on  path</span>
+<span class="e">   rbt     ~/.local/lib/my-workspace/addons/my-workspace-rbt</span>
+<span class="e">my-workspace: no terminal to pick on; name the add-on: addons enable &lt;name&gt;</span></code></pre>
+<figcaption>No name and no terminal: the add-ons that are not on yet are listed on stderr, and the command exits with 75 without writing.</figcaption>
+</figure>
 <p>The add-on's entry in <code>config.yaml</code> now reads like this:</p>
 <pre><code class="language-yaml">addons:
   repo:
@@ -677,6 +728,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <li>An entry written by an older version gets the missing keys the next time the tool writes it: <code>addons enable</code>, <code>addons rename</code> and <code>addons disable</code>. Opening or loading the file never changes it.</li>
 <li>On a terminal, after you answer <code>y</code>, a small form shows one line per function with its default name. Enter keeps a name and Esc cancels, and then nothing changes. If there is no <code>config.yaml</code> yet, the starter file is written first.</li>
 <li>Without a terminal and without <code>--yes</code>, the command says <code>run again with --yes to enable without a terminal</code>, exits with 1 and writes nothing.</li>
+<li>With no name, a terminal opens the <a href="glossary.html#picker">picker</a> over the installed add-ons that are not on yet, titled <code>which add-on to enable?</code>, with the path of each. The one you pick goes through the same steps: the list, the y/N and the names. Esc or Ctrl-C says <code>no add-on chosen; nothing changed</code> and exits with 130. Without a terminal the add-ons are listed on stderr, as in the second example, and the command exits with 75. When every installed add-on is on already, it says <code>every installed add-on is already enabled</code> and exits with 1.</li>
 <li>Names are checked before anything is written. A shell builtin is always refused. A name that hides a command on your <code>PATH</code> or an alias is refused unless you accept it on purpose. <a href="#function-names">Function names</a> lists every rule.</li>
 <li>An add-on that wraps a command needs that command. <code>my-workspace addons enable rbt</code> looks for <code>rbt</code> on your <code>PATH</code> first, and without it says <code>cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</code> and exits with 1. Install the command, then run the enable command again.</li>
 <li>In <code>override</code> mode the wrapper takes the name of the command it wraps, so the listing says so and the shadow question is part of enabling: on a terminal one y/N, in a script <code>--yes --allow-shadow rbt</code>. With <code>--yes</code> alone the command refuses, names <code>--allow-shadow rbt</code> and writes nothing. The real command stays reachable under the name of the escape hatch, <code>rbt-ordinary</code> by default. See <a href="#wrapping-a-command">Wrapping a command</a> and the <a href="addon-rbt.html#quick-start">rbt add-on guide</a>.</li>
@@ -684,7 +736,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <h3 id="cmd-addons-disable"><a class="anchor" href="#cmd-addons-disable">addons disable</a></h3>
 <p>Turns an add-on off. Your function names and settings stay in the file, so enabling the add-on later brings it back as it was.</p>
 <p><strong>Usage</strong></p>
-<pre><code>my-workspace addons disable &lt;name&gt;</code></pre>
+<pre><code>my-workspace addons disable [&lt;name&gt;]</code></pre>
 <p><strong>Options</strong></p>
 <div class="table-wrap">
 <table>
@@ -699,7 +751,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <tr>
 <td><code>&lt;name&gt;</code></td>
 <td>The add-on to turn off.</td>
-<td>required</td>
+<td>none: the picker opens</td>
 </tr>
 </tbody>
 </table>
@@ -715,6 +767,7 @@ functions stay defined in open shells until you open a new one</code></pre>
 <ul>
 <li>The command only sets <code>enabled: false</code>. If the entry lacks keys, such as <code>commands</code> or some settings, it adds them empty. It never changes a value that is already there.</li>
 <li>Disabling never fails because the add-on cannot be read. Shells that are already open keep their functions until you open a new one.</li>
+<li>With no name, a terminal opens the picker over the add-ons that are on, titled <code>which add-on to disable?</code>. Esc or Ctrl-C changes nothing and exits with 130. Without a terminal they are listed on stderr and the command exits with 75. With no add-on on, it says <code>no add-on is enabled</code> and exits with 1.</li>
 <li>To turn the add-on on again, see <a href="#cmd-addons-enable">addons enable</a>.</li>
 </ul>
 <h3 id="cmd-addons-rename"><a class="anchor" href="#cmd-addons-rename">addons rename</a></h3>
@@ -831,7 +884,7 @@ repo
 <h3 id="cmd-export"><a class="anchor" href="#cmd-export">export</a></h3>
 <p>Writes your <code>config.yaml</code> and the state of every enabled add-on into one encrypted <a href="glossary.html#bundle">bundle</a>, so you can move to a new machine.</p>
 <p><strong>Usage</strong></p>
-<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-rbt-cookies] [--with-trees[=a,b]]</code></pre>
+<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-rbt-cookies] [--with-rbt-tokens] [--with-trees[=a,b]]</code></pre>
 <p><strong>Options</strong></p>
 <div class="table-wrap">
 <table>
@@ -864,6 +917,11 @@ repo
 <td>off</td>
 </tr>
 <tr>
+<td><code>--with-rbt-tokens</code></td>
+<td>Also packs the API token, <code>api_token</code>, of each rbt profile inside the encrypted bundle. The report names each token among the secrets without showing it. Without it every token is left out, with one line per profile, and the profile travels without its token. Import never replaces a token the new machine already has.</td>
+<td>off</td>
+</tr>
+<tr>
 <td><code>--with-trees[=a,b]</code></td>
 <td>Also packs repo working trees byte for byte. Bare <code>--with-trees</code> packs every repo. <code>--with-trees=a,b</code> packs only those aliases. Write the <code>=</code>.</td>
 <td>off</td>
@@ -888,7 +946,7 @@ Repeat password:
 <li>On a terminal, a bare <code>--with-trees</code> first shows a checklist with every repo ticked and its size. Without a terminal it packs every repo. There is no size limit, and Ctrl-C stops the export, removes everything it wrote and exits with 130.</li>
 <li>The report lists the secrets inside the bundle and never prints their values. Export, inspect and import share the exit codes 0, 1, 75, 78 and 130, see <a href="install.html#export-and-import-exit-codes">Exit codes</a>.</li>
 <li>The whole move is in <a href="install.html#export-your-workspace">Export your workspace</a>. What the repo add-on adds is in <a href="addon-repo.html#moving-and-checking-your-repos">Moving and checking your repos</a>.</li>
-<li>With the rbt add-on on, the bundle carries your rbt profiles, links, review request aliases and bugs. Your rbt login is a secret, so it stays out unless you pass <code>--with-rbt-cookies</code>. <a href="addon-rbt.html#moving-to-another-machine">Moving to another machine</a> in the rbt guide shows both bundles.</li>
+<li>With the rbt add-on on, the bundle carries your rbt profiles, links, review request aliases and bugs. Your rbt login and your API tokens are secrets, so they stay out unless you pass <code>--with-rbt-cookies</code> and <code>--with-rbt-tokens</code>. <a href="addon-rbt.html#moving-to-another-machine">Moving to another machine</a> in the rbt guide shows both bundles.</li>
 </ul>
 <h3 id="cmd-import"><a class="anchor" href="#cmd-import">import</a></h3>
 <p>Restores a bundle written by <code>export</code> on this machine: it writes <code>config.yaml</code> when there is none, lets every enabled add-on take its part, clones missing repositories and puts the shell hook back.</p>

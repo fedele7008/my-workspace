@@ -350,7 +350,7 @@ addons:
 <h3 id="repo-edit"><a class="anchor" href="#repo-edit">repo edit</a></h3>
 <p>프로필에 짧은 <a href="glossary.html#alias">별칭(alias)</a>을 붙이거나, 체크아웃을 옮긴 뒤 값을 고쳐요. 프로필 이름을 먼저 쓰고, 바꿀 항목을 이어서 써요. 지정한 항목만 바뀌어요.</p>
 <p><strong>사용법</strong></p>
-<pre><code>repo edit &lt;target&gt; [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]</code></pre>
+<pre><code>repo edit [&lt;target&gt;] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]</code></pre>
 <p><strong>옵션</strong></p>
 <div class="table-wrap">
 <table>
@@ -364,8 +364,8 @@ addons:
 <tbody>
 <tr>
 <td><code>&lt;target&gt;</code></td>
-<td>바꿀 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 정확히 한 프로필을 가리켜야 해요.</td>
-<td>필수</td>
+<td>바꿀 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 써요. 정확히 맞지 않는 이름이면 피커가 열려요. 참고를 보세요.</td>
+<td>없음: 피커가 열려요</td>
 </tr>
 <tr>
 <td><code>--alias A</code></td>
@@ -418,11 +418,20 @@ addons:
 <span class="e">updated prod-7.2</span></code></pre>
 <figcaption>두 번째 명령은 별칭을 다시 지워요. 그래서 프로필은 폴더 이름으로 불려요.</figcaption>
 </figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo edit prod --alias p73 &lt;/dev/null
+<span class="e">repo edit: which profile?</span>
+<span class="e">   alias  project  version  ref  path</span>
+<span class="e">          prod     7.3      7.3  ~/work/prod-7.3</span>
+<span class="e">   p72    prod     7.2      7.2  ~/work/prod-7.2</span></code></pre>
+<figcaption>prod는 두 프로필과 맞아요. 터미널이 없으면 두 프로필을 stderr에 보여 주고, 종료 코드 75로 끝나며 아무것도 바뀌지 않아요. 터미널에서는 prod가 입력된 채로 피커가 열려요.</figcaption>
+</figure>
 <p><strong>참고</strong></p>
 <ul>
-<li>이제 <code>rj p72</code>로 그곳에 이동할 수 있어요. 옵션을 하나도 주지 않으면 터미널에서는 저장된 값이 채워진 폼이 열려요. <a href="#forms-and-the-editor">폼과 편집기</a>를 보세요. 터미널이 없으면 종료 코드 2로 끝나고 옵션을 달라고 해요.</li>
+<li>이제 <code>rj p72</code>로 그곳에 이동할 수 있어요. 프로필만 주고 옵션을 하나도 주지 않으면 터미널에서는 저장된 값이 채워진 폼이 열려요. <a href="#forms-and-the-editor">폼과 편집기</a>를 보세요. 터미널이 없으면 종료 코드 2로 끝나고 옵션을 달라고 해요.</li>
 <li>지워도 키는 남아요. <code>alias: ""</code>는 별칭이 없는 프로필과 똑같이 읽히므로 다른 것은 바뀌지 않아요. 리모트가 없는 체크아웃이라면 폼의 Remote URL 칸은 비워 둬도 돼요.</li>
-<li>퍼지 매칭으로만 맞는 이름은 "only matches X approximately; use its alias or exact name"이라며 거부해요. 맞는 것이 여러 개면 후보를 보여 주고 종료 코드 2로 끝나요. 폼에서 Esc나 Ctrl-C를 누르면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</li>
+<li>대상을 빼먹었을 때, 아무것과도 맞지 않을 때, 여러 프로필과 맞을 때, 퍼지 매칭으로만 맞을 때는 <a href="#the-picker">피커</a>가 열려요. 짐작으로 프로필을 바꾸는 일은 절대 없어요. 아무것과도 맞지 않는 이름이면 먼저 <code>repo: no profile matches "nope"</code>를 보여 주고, 입력한 이름을 필터로 둔 채 모든 프로필을 피커에 보여 줘요. 퍼지 매칭으로만 맞으면 그 프로필 하나만 보여 주므로 Enter로 확인하면 돼요. 제목에는 명령이 나와요: <code>repo edit: which profile?</code>.</li>
+<li>터미널이 없으면 피커를 열 수 없어요. 두 번째 예시처럼 후보를 stderr에 보여 주고, 종료 코드 <strong>75</strong>로 끝나며 아무것도 바뀌지 않아요. 프로필이 하나도 없으면 그렇게 알려 주고 종료 코드 1로 끝나요. <code>p72/src</code>처럼 하위 경로가 붙은 대상은 종료 코드 2로 거부해요. 체크아웃 안의 폴더는 프로필이 아니기 때문이에요. 피커나 폼에서 Esc나 Ctrl-C를 누르면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</li>
 <li>도구가 항목을 쓸 때는 항목에 빠진 여덟 개 키도 빈 값으로 채워 넣어요. 주석, 모르는 키, <code>7.10</code> 같은 값의 표기는 그대로 남아요. <a href="#profiles">프로필 파일</a>을 보세요. <code>--path</code>는 이미 옮긴 폴더를 프로필이 가리키게 할 뿐이고, 폴더 자체의 이름을 바꾸거나 옮기는 것은 <a href="#repo-mv">repo mv</a>예요.</li>
 <li>폼의 마지막 칸 <code>Folder</code>는 체크아웃의 경로예요. 이름을 바꾸거나 옮긴 클론을 프로필이 가리키게 하려면 이 칸을 바꾸세요. 새 폴더가 있어야 하고 <code>.git</code>이 들어 있어야 해요. 그대로 두면 예전 폴더가 없어도 경로는 바뀌지 않아요. <code>--path DIR</code>은 폼 없이 같은 일을 하고, <code>--editor</code>에는 폴더 키가 없어요.</li>
 </ul>
@@ -443,7 +452,7 @@ addons:
 <tbody>
 <tr>
 <td><code>&lt;target&gt;</code></td>
-<td>폴더를 옮길 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 정확히 한 프로필을 가리켜야 해요.</td>
+<td>폴더를 옮길 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 써요. 정확히 맞지 않는 이름이면 <a href="#repo-edit">repo edit</a>처럼 피커가 열려요.</td>
 <td>필수</td>
 </tr>
 <tr>
@@ -467,6 +476,7 @@ addons:
 <li>연결된 워크트리나 서브모듈(<code>.git</code>이 파일인 경우)과, 연결된 워크트리가 있는 체크아웃도 거부해요. 단순한 이름 변경은 그 연결을 끊기 때문이에요. <code>git worktree move</code>를 쓰거나, git으로 옮긴 뒤 <code>git worktree repair</code>를 실행하세요.</li>
 <li>폴더 이름을 바꾼 뒤 프로필을 저장하지 못하면 폴더를 원래 이름으로 되돌리고 종료 코드 1로 끝나요. 되돌리는 것마저 실패하면, 메시지가 폴더의 현재 위치와 프로필을 그곳으로 가리키게 하는 <code>repo edit</code> 명령을 알려 줘요.</li>
 <li>셸이 그 폴더 안에 있었다면, 예전 경로가 사라졌으므로 새 폴더 아래의 같은 위치로 옮겨 가요. 폴더 밖에 있던 셸은 그대로 있어요.</li>
+<li>두 인자는 모두 필요해요. <code>repo mv</code>만 쓰면 사용법 오류로 종료 코드 2로 끝나요. 대상이 정확히 맞지 않으면 먼저 <code>repo mv: which profile?</code>라는 제목으로 피커가 열려요. 터미널이 없으면 <a href="#repo-edit">repo edit</a>처럼 후보를 stderr에 보여 주고, 종료 코드 75로 끝나며 아무것도 옮기지 않아요.</li>
 <li>직접 이름을 바꾼 폴더를 프로필이 가리키게 하려면 <code>repo edit --path</code>를 쓰세요. <a href="#repo-edit">repo edit</a>를 보세요. 상위 폴더 전체의 이름을 바꿨다면 <a href="#repo-relocate">repo relocate</a>를 보세요.</li>
 </ul>
 <h3 id="repo-relocate"><a class="anchor" href="#repo-relocate">repo relocate</a></h3>
@@ -532,7 +542,7 @@ addons:
 <h3 id="repo-rm"><a class="anchor" href="#repo-rm">repo rm</a></h3>
 <p>더 이상 목록에 두고 싶지 않은 프로필을 지워요. 프로필만 지우고, 파일은 디스크에 그대로 남아요. <code>repo remove</code>로도 쓸 수 있어요.</p>
 <p><strong>사용법</strong></p>
-<pre><code>repo rm &lt;target&gt;</code></pre>
+<pre><code>repo rm [&lt;target&gt;]</code></pre>
 <p><strong>옵션</strong></p>
 <div class="table-wrap">
 <table>
@@ -546,8 +556,8 @@ addons:
 <tbody>
 <tr>
 <td><code>&lt;target&gt;</code></td>
-<td>지울 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 정확히 한 프로필을 가리켜야 해요.</td>
-<td>필수</td>
+<td>지울 프로필이에요. 별칭, 폴더 이름, 또는 프로젝트와 버전으로 써요. 정확히 맞지 않는 이름이면 <a href="#repo-edit">repo edit</a>처럼 피커가 열려요.</td>
+<td>없음: 피커가 열려요</td>
 </tr>
 </tbody>
 </table>
@@ -555,12 +565,18 @@ addons:
 <p><strong>예시</strong></p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo rm tools-main
-<span class="e">removed tools-main (~/work/tools-main); the directory was not touched</span></code></pre>
+remove tools-main (~/work/tools-main)? the folder is not touched [y/N] y
+<span class="e">removed tools-main (~/work/tools-main); the directory was not touched</span>
+<span class="p">$ </span>repo rm prod
+remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N] n
+<span class="e">repo rm: nothing removed</span></code></pre>
+<figcaption>터미널에서 실행한 모습이에요. 첫 번째 답은 프로필을 지워요. 두 번째에서는 두 prod 프로필 중 prod-7.3을 피커에서 골랐고, n이라고 답해서 그대로 남았어요.</figcaption>
 </figure>
 <p><strong>참고</strong></p>
 <ul>
-<li>이 명령은 그 프로필을 마지막으로 쓴 시각도 함께 지워요. 디렉터리는 절대 건드리지 않아요.</li>
-<li>퍼지 매칭으로만 맞는 이름은 거부하고, 맞는 것이 여러 개면 후보를 보여 주고 종료 코드 2로 끝나요. <a href="#repo-edit">repo edit</a>과 같아요.</li>
+<li>터미널에서는 이름을 직접 입력했든 피커에서 골랐든 항상 먼저 물어봐요. <code>y</code>나 <code>yes</code>일 때만 지워요. 그 밖의 답은, Enter만 누른 경우도 포함해서, <code>repo rm: nothing removed</code>를 보여 주고 종료 코드 0으로 끝나요. 질문은 터미널에서 직접 묻고, stdin에서는 절대 읽지 않아요.</li>
+<li>터미널이 없으면 정확히 맞는 이름은 묻지 않고 지워요. 그래서 스크립트는 그대로 동작해요. 이름이 없거나, 모르는 이름이거나, 여러 개와 맞거나, 퍼지 매칭으로만 맞으면 <a href="#repo-edit">repo edit</a>처럼 후보를 stderr에 보여 주고 종료 코드 75로 끝나며, 아무것도 지우지 않아요.</li>
+<li>이 명령은 그 프로필을 마지막으로 쓴 시각도 함께 지워요. 어떻게 답하든 디렉터리는 절대 건드리지 않아요.</li>
 </ul>
 <h3 id="repo-jump"><a class="anchor" href="#repo-jump">jump: rj and repo TARGET</a></h3>
 <p>셸을 체크아웃으로 옮겨요. 프로필 이름을 말하면 셸이 그곳으로 가요. <code>rj</code>와 <code>repo</code> 모두 이름을 받아요. 다만 <code>repo</code>에서는 <code>ls</code> 같은 명령 단어가 항상 먼저라서, 명령과 이름이 같은 프로필에는 <code>rj</code>를 쓰세요.</p>
@@ -644,7 +660,7 @@ run 'repo &lt;sub-command&gt; -h' for its options</code></pre>
 </figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rp rm -h
-usage: rp rm &lt;target&gt;
+usage: rp rm [&lt;target&gt;]
 unregister a profile; the folder is never touched
 
 flags:
@@ -674,7 +690,10 @@ examples:
 <li>Enter: 어느 칸에서든 저장해요. 오류가 있는 칸이 있으면 저장하지 않고, 오류가 있는 첫 칸으로 이동해서 메시지를 보여 줘요</li>
 <li>Esc나 Ctrl-C: 취소해요. 아무것도 쓰지 않고 종료 코드 130으로 끝나요. Ctrl-Z는 무시해요</li>
 </ul>
-<p><code>repo scan</code>의 체크 목록과 다른 체크 목록은 자기만의 키를 보여 줘요. <code>TERM=dumb</code>일 때 쓰는 한 줄씩 묻는 폼에는 키 줄이 없고, 터미널에 <code>^Z</code>가 보일 수는 있지만 답에는 들어가지 않아요.</p>
+<p><code>repo scan</code>의 체크 목록은 대신 자기만의 키를 보여 줘요.</p>
+<pre><code>space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter register • esc cancel</code></pre>
+<p>Space는 커서가 있는 클론을 체크하거나 해제하고, Up, Down, Ctrl-N, Ctrl-P는 목록 안에서 움직여요. Ctrl-A는 모든 클론을 체크하고, 모두 체크되어 있으면 모두 해제해요. Enter는 체크한 클론을 등록하고, Esc나 Ctrl-C는 취소해요. <code>export --with-trees</code>의 체크 목록도 똑같이 동작하고, 거기서는 <code>enter export</code>라고 나와요. repo 폼에는 목록 칸이 없어요. rbt 애드온처럼 목록 칸이 있는 다른 애드온의 폼에서는 Ctrl-J와 Ctrl-K로 목록을 벗어나 다음 칸이나 이전 칸으로 가요. <a href="addon-rbt.html#form-keys">양식의 키</a>를 보세요.</p>
+<p><code>TERM=dumb</code>일 때 쓰는 한 줄씩 묻는 폼에는 키 줄이 없고, 터미널에 <code>^Z</code>가 보일 수는 있지만 답에는 들어가지 않아요.</p>
 <p>폼이 나타나기 전에 입력한 Enter나 다른 키는 어느 셸에서든 무시해요. 그래서 폼이 내가 보지 못한 값을 저장하는 일은 없어요. 폼이 화면에 뜰 때까지 기다린 다음 Enter를 누르세요. 피커는 일부러 반대로 동작해요. 피커가 나타나기 전에 입력한 Enter는 강조된 프로필을 그대로 골라요. Ctrl-J와 Ctrl-K는 커서만 움직여요.</p>
 <p><code>--editor</code>는 항목을 <code>$VISUAL</code>, 없으면 <code>$EDITOR</code>에서 YAML로 열어요. 그 값은 따옴표 처리 없이, 셸을 거치지 않고 공백으로 나눠요. 아무것도 바꾸지 않고 나가면 저장하지 않아요.</p>
 <h2 id="jumping"><a class="anchor" href="#jumping">이동하기</a></h2>
@@ -745,7 +764,7 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <p>리모트가 없는 프로필은 다시 받아 올 곳이 없어서, 대신 이렇게 알려 줘요.</p>
 <pre><code>profile tools: ~/src/tools missing — it has no remote to re-clone from; copy the folder back, or remove it with: repo rm tools</code></pre>
 <h2 id="the-picker"><a class="anchor" href="#the-picker">피커</a></h2>
-<p>이름이 여러 체크아웃과 맞으면 짐작하는 대신 <a href="glossary.html#picker">피커(picker)</a>에서 직접 고를 수 있어요. 이름 없이 <code>rj</code>만 실행하면 모든 프로필 중에서 고르게 돼요. 여러 개와 맞는 이름을 주면 그 이름이 필터에 미리 입력된 채로 피커가 열려요.</p>
+<p>이름이 여러 체크아웃과 맞으면 짐작하는 대신 <a href="glossary.html#picker">피커(picker)</a>에서 직접 고를 수 있어요. 이름 없이 <code>rj</code>만 실행하면 모든 프로필 중에서 고르게 돼요. 여러 개와 맞는 이름을 주면 그 이름이 필터에 미리 입력된 채로 피커가 열려요. <a href="#repo-edit">repo edit</a>, <a href="#repo-rm">repo rm</a>, <a href="#repo-mv">repo mv</a>가 정확히 맞지 않는 이름을 받을 때도 같은 피커가 열리고, 제목에 <code>repo rm: which profile?</code>처럼 명령이 나와요.</p>
 <p>칸은 별칭, 프로젝트, 버전, ref, 경로 순이에요. 다른 칸을 쓰고 싶으면 <code>columns</code> <a href="#settings">설정 항목</a>으로 고르세요. 최근에 쓴 프로필이 먼저 나오고, 디렉터리가 없는 프로필은 흐리게 <code>✗</code> 표시와 함께 나와요. 아래쪽 숫자는 지금 맞는 프로필이 몇 개인지 보여 줘요.</p>
 <div class="table-wrap">
 <table>
@@ -770,7 +789,11 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 </tr>
 <tr>
 <td>Enter</td>
-<td>강조된 프로필로 이동</td>
+<td>강조된 프로필로 이동. <code>repo edit</code>, <code>repo rm</code>, <code>repo mv</code>에서는 그 프로필을 고름</td>
+</tr>
+<tr>
+<td>Tab, Shift-Tab, Right, Left</td>
+<td>여기서는 아무 일도 없음(repo 피커는 목록이 하나뿐). rbt 애드온의 search처럼 섹션이 두 개인 피커에서는 섹션 바꾸기</td>
 </tr>
 <tr>
 <td>Esc, Ctrl-C</td>
@@ -789,25 +812,26 @@ repo: warning: no "src" in prod-7.3; stopped at the project root</code></pre>
 <p><code>repo.yaml</code>을 열어 볼 일은 드물지만, 프로필을 손으로 고칠 때는 알아 두면 좋아요. 설정 디렉터리에 있고, 프로필 하나는 이렇게 생겼어요.</p>
 <pre><code class="language-yaml">schema: 1
 profiles:
-  - alias: p73
-    parent: ~/work
-    dir: prod-7.3
-    project: prod
-    version: "7.3"
-    remote: ssh://git@example.com/acme/prod.git
-    ref: "7.3"
-    ref_type: branch</code></pre>
-<p>애드온이 이 파일을 쓸 때는 꼭 필요한 부분만 바꿔요. 직접 단 주석, <code>7.10</code> 같은 값의 표기, 애드온이 모르는 키는 모두 그대로 남아요.</p>
-<p>애드온이 쓰는 항목에는 여덟 개 키가 모두 들어 있고, 정해지지 않은 값은 <code>""</code>로 써요. 아래는 별칭, 버전, 리모트가 없는 체크아웃의 두 번째 프로필이에요.</p>
-<pre><code class="language-yaml">  - alias: ""
-    parent: ~/src
-    dir: tools
-    project: tools
-    version: ""
-    remote: ""
-    ref: main
-    ref_type: branch</code></pre>
-<p>빈 값은 없는 키와 똑같이 읽혀요. 그래서 이 항목은 그 키들이 없는 항목과 똑같이 동작하고 경고도 없어요. <code>repo edit</code>으로 항목을 지우면 키는 남고 값만 비어요. 이전 버전의 항목은 애드온이 그 항목을 다시 쓸 때, 예를 들어 <a href="#repo-edit">repo edit</a>을 실행할 때 빠진 키를 채워 줘요. 파일을 읽는 것만으로는 아무것도 바뀌지 않아요.</p>
+  - alias: p73 # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: prod-7.3 # checkout folder name
+    project: prod # project name
+    version: "7.3" # project version
+    remote: ssh://git@example.com/acme/prod.git # git remote URL
+    ref: "7.3" # branch, tag or commit to check out
+    ref_type: branch # kind of ref: branch, tag or commit</code></pre>
+<p>애드온이 이 파일을 쓸 때는 꼭 필요한 부분만 바꿔요. 직접 단 주석, <code>7.10</code> 같은 값의 표기, 애드온이 모르는 키는 모두 그대로 남아요. 다만 애드온이 다시 쓰는 줄에서는 빈 줄과 주석 앞의 공백이 유지되지 않아요.</p>
+<p>애드온이 쓰는 항목에는 여덟 개 키가 모두 들어 있고, 키마다 무엇인지 알려 주는 짧은 주석이 뒤에 붙어요. 정해지지 않은 값은 <code>""</code>로 써요. 이미 자기 주석이 있는 키는 그 주석을 그대로 두고, 주석을 더 붙이지 않아요. 아래는 별칭, 버전, 리모트가 없는 체크아웃의 두 번째 프로필이에요.</p>
+<pre><code class="language-yaml">  - alias: "" # short name you jump with
+    parent: ~/src # folder that holds the checkout
+    dir: tools # checkout folder name
+    project: tools # project name
+    version: "" # project version
+    remote: "" # git remote URL
+    ref: main # branch, tag or commit to check out
+    ref_type: branch # kind of ref: branch, tag or commit</code></pre>
+<p>빈 값은 없는 키와 똑같이 읽혀요. 그래서 이 항목은 그 키들이 없는 항목과 똑같이 동작하고 경고도 없어요. <code>repo edit</code>으로 항목을 지우면 키는 남고 값만 비어요.</p>
+<p>이전 버전의 항목은 애드온이 그 항목을 다시 쓸 때, 예를 들어 <a href="#repo-edit">repo edit</a>을 실행할 때 빠진 키와 주석을 채워 줘요. 파일 전체를 한 번에 채우려면 <code>my-workspace config edit repo --file profiles</code>로 여세요. 편집기가 열리기 전에 애드온이 모든 항목에 빠진 것을 채우고 <code>filled missing keys in repo.yaml</code>을 보여 줘요. 값은 절대 바꾸지 않아요. 파일을 읽는 것만으로는 아무것도 바뀌지 않아요. <code>repo ls</code>, 이동, Tab, doctor는 파일을 한 바이트도 바꾸지 않아요.</p>
 <div class="table-wrap">
 <table>
 <thead>

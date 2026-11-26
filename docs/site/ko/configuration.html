@@ -92,7 +92,7 @@ addons:
   repo:
     enabled: true</code></pre>
 <p>그다음 새 셸을 여세요. 설정은 셸이 시작할 때 읽기 때문이에요. 새 셸에는 <code>repo</code>와 <code>rj</code> 함수가 생겨 있어요. 설정 파일이 없거나 비어 있으면 내장 기본값을 쓰고, 이때는 애드온이 하나도 켜지지 않아요.</p>
-<p>도구가 항목을 쓸 때는 아는 키를 모두 써요. <code>my-workspace addons enable repo</code>는 <code>enabled</code>, <code>commands</code>, 그리고 애드온의 모든 설정이 빈 값으로 들어간 <code>settings</code> 블록을 써요. <a href="#cmd-addons-enable">addons enable</a>을 보세요. 이전 버전의 파일은 도구가 그 항목을 다시 쓸 때 빠진 키를 채워 줘요. 파일을 읽는 것만으로는 아무것도 바뀌지 않고, 주석, 모르는 키, 값의 표기는 그대로 남아요.</p>
+<p>도구가 항목을 쓸 때는 아는 키를 모두 써요. <code>my-workspace addons enable repo</code>는 <code>enabled</code>, <code>commands</code>, 그리고 애드온의 모든 설정이 빈 값으로 들어간 <code>settings</code> 블록을 써요. <a href="#cmd-addons-enable">addons enable</a>을 보세요. 이전 버전의 파일은 도구가 그 항목을 다시 쓸 때 빠진 키를 채워 줘요. <code>my-workspace config edit</code>로 열면 한 번에 채워져요. 코어가 아는 키가 모두 짧은 주석과 함께 빈 값으로 들어가요. <a href="#cmd-config-edit">config edit</a>을 보세요. 이미 있는 값은 절대 바뀌지 않고, 파일을 읽는 것만으로는 아무것도 바뀌지 않아요. 주석, 모르는 키, 값의 표기는 그대로 남아요.</p>
 <h3 id="a-fuller-example"><a class="anchor" href="#a-fuller-example">조금 더 채운 예시</a></h3>
 <p>기본이 잘 동작하면 진입 이름을 바꾸거나, 함수 이름을 바꾸거나, 클론할 폴더를 정하고 싶어질 수 있어요. 아래 파일은 세 가지를 모두 해요.</p>
 <pre><code class="language-yaml">schema: 1
@@ -580,6 +580,46 @@ my-workspace: config edit needs a terminal; edit /home/you/.config/my-workspace/
 <pre><code>config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [e]</code></pre>
 <figcaption>Enter는 다시 편집이에요. 복원하면 편집 전의 복사본을 되돌려 놔요. 유지하면 저장한 그대로, 깨진 채로 둬요.</figcaption>
 </figure>
+<p>편집기가 열리기 전에 명령이 파일을 채워요. 다음 내용만 든 이전 버전의 <code>config.yaml</code>이 있다고 해 볼게요.</p>
+<pre><code class="language-yaml">schema: 1
+addons:
+  repo:
+    enabled: true   # my repos
+    settings:
+      work_root: ~/src</code></pre>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw config edit
+<span class="e">config.yaml: added 17 missing keys (each with a comment)</span></code></pre>
+<figcaption>이 줄은 편집기가 열리기 전에 나와요. 그다음 아무것도 바꾸지 않고 편집기를 나가면 no changes라고 나와요.</figcaption>
+</figure>
+<p>그러면 편집기에는 빠진 키가 모두 들어간 파일이 보여요. 직접 넣은 값 <code>~/src</code>와 주석은 그대로예요.</p>
+<pre><code class="language-yaml">schema: 1
+addons:
+  repo:
+    enabled: true   # my repos
+    settings:
+      work_root: ~/src
+      dir_template: ""
+      version_regex: ""
+      quiet_jump: false
+      single_branch: false
+      columns: []
+    commands: {}
+core:
+  entry_name: "" # name of the entry function: mw &lt;command&gt;
+ui:
+  theme: "" # colour theme: default, mono or high-contrast
+  symbols: "" # message symbols: auto, unicode or ascii
+  colors:
+    accent: "" # accent colour: ANSI 0-255 or "#rrggbb"
+    match: "" # matched letters: ANSI 0-255 or "#rrggbb"
+    selected: "" # current row: ANSI 0-255 or "#rrggbb"
+  picker:
+    max_rows: "" # rows shown at once, 1 to 50
+    layout: "" # inline (below the prompt) or fullscreen
+    prompt: "" # where the query line sits: top or bottom
+    cursor: "" # one character for the current row
+    marker: "" # one character for the marked rows</code></pre>
 <p><strong>참고</strong></p>
 <ul>
 <li>파일이 여러 개이면 <code>mw config edit repo</code>가 피커를 열어요. <code>rj</code>에서 보던 것과 같은 목록이에요. 제목은 <code>which file of add-on repo?</code>예요. repo 애드온은 파일이 두 개라서 id와 설명이 적힌 행이 두 줄 나와요.</li>
@@ -587,6 +627,9 @@ my-workspace: config edit needs a terminal; edit /home/you/.config/my-workspace/
 <li>피커에서 Esc나 Ctrl-C를 누르면 아무것도 열지 않아요. <code>no file chosen; use --file &lt;id&gt; to pick one (ids: settings, profiles)</code>라고 알리고 종료 코드 1로 끝나요.</li>
 <li>스크립트처럼 터미널이 없으면 두 번째 예시처럼 선택지를 나열하고, 직접 고쳐야 할 파일의 이름을 알려 준 뒤 종료 코드 1로 끝나요. 편집기를 열지 않고 아무것도 쓰지 않아요. 없는 <code>--file</code> id는 가능한 id를 알려 주는 사용법 오류이고, 종료 코드 2로 끝나요.</li>
 <li>애드온 이름이 없으면 코어의 <code>config.yaml</code>을 열어요. 아직 없으면 시작용 파일을 먼저 만들어요.</li>
+<li>편집기가 열리기 전에, 읽을 수 있는 <code>config.yaml</code>은 예시처럼 채워져요. 코어가 아는 키 중 빠진 것은 한 줄 주석과 함께 빈 값으로 들어가고, 켜 둔 애드온의 설정도 애드온이 마지막으로 코어에 알려 준 내용을 바탕으로 똑같이 들어가요. 이 일을 위해 애드온을 실행하지는 않아요. 애드온이 설정에 짧은 설명을 주면 그 설정에 주석이 붙고, repo 애드온의 설정에는 설명이 없어요. 빈 값은 기본값이라서 동작은 달라지지 않아요. 명령은 몇 개의 키를 채웠는지 알려 줘요.</li>
+<li>채우는 동안 이미 있는 값은 절대 바뀌지 않고, 키나 주석이 사라지지도 않아요. 이미 빠진 것이 없는 파일은 한 바이트도 바뀌지 않고, 깨진 파일은 있는 그대로 열어요. 채우기에 실패하면 경고 한 줄이 나오고 편집기는 그래도 열려요.</li>
+<li>애드온 이름을 주면, 그 애드온이 할 수 있을 때 편집기가 열리기 전에 자기 파일을 똑같이 채워 달라고 요청해요. repo 애드온은 <code>repo.yaml</code>을 채우고(<a href="addon-repo.html#profiles">프로필 파일</a> 참고), rbt 애드온은 <code>rbt.yaml</code>을 채워요. 그러면 명령이 <code>filled missing keys in repo.yaml</code>이라고 알려 주고, 빠진 것이 없었으면 아무 말도 하지 않아요. 문제가 생기면 경고 한 줄이 나오고 편집기는 그래도 열려요. 파일을 채울 수 없는 애드온에는 요청하지 않아요.</li>
 <li>바꾼 rbt 파일은 rbt 애드온이 검사하고, 문제가 있으면 줄 번호와 함께 알려 줘요. 아직 없는 파일은 정상으로 봐요.</li>
 <li>편집기는 <code>$VISUAL</code>, <code>$EDITOR</code>, <code>vi</code> 중 값이 있는 첫 번째예요. 셸을 거치지 않고 터미널에서 바로 실행돼요.</li>
 <li>편집기를 열기 전에 파일을 상태 디렉터리 아래의 <a href="glossary.html#backup-folder">백업 폴더(backup folder)</a>에 복사해 둬요. 아무것도 바꾸지 않고 닫으면 <code>no changes</code>라고 알리고 그 복사본을 지워요.</li>
@@ -615,7 +658,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 <h3 id="cmd-addons-enable"><a class="anchor" href="#cmd-addons-enable">addons enable</a></h3>
 <p>애드온을 켜요. 애드온이 추가하는 함수를 보여 주고, 확인을 받은 뒤 <code>config.yaml</code>에 애드온 항목을 써 줘요. 주석, 키 순서, 빈 줄은 그대로 남아요.</p>
 <p><strong>사용법</strong></p>
-<pre><code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code></pre>
+<pre><code>my-workspace addons enable [&lt;name&gt;] [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code></pre>
 <p><strong>옵션</strong></p>
 <div class="table-wrap">
 <table>
@@ -630,7 +673,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 <tr>
 <td><code>&lt;name&gt;</code></td>
 <td>켤 애드온의 이름이에요. <code>addons</code>가 보여 주는 이름이에요.</td>
-<td>필수</td>
+<td>없음: 피커가 열려요</td>
 </tr>
 <tr>
 <td><code>--yes</code></td>
@@ -659,6 +702,14 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
 <figcaption><code>--yes</code>가 없으면 터미널에서 목록 뒤에 y/N을 물어봐요.</figcaption>
 </figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons enable &lt;/dev/null
+<span class="e">which add-on to enable?</span>
+<span class="e">   add-on  path</span>
+<span class="e">   rbt     ~/.local/lib/my-workspace/addons/my-workspace-rbt</span>
+<span class="e">my-workspace: no terminal to pick on; name the add-on: addons enable &lt;name&gt;</span></code></pre>
+<figcaption>이름도 터미널도 없으면 아직 켜지 않은 애드온을 stderr에 보여 주고, 아무것도 쓰지 않은 채 종료 코드 75로 끝나요.</figcaption>
+</figure>
 <p>이제 <code>config.yaml</code>의 애드온 항목은 이렇게 돼요.</p>
 <pre><code class="language-yaml">addons:
   repo:
@@ -677,6 +728,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <li>이전 버전이 쓴 항목은 도구가 그 항목을 다시 쓸 때, 즉 <code>addons enable</code>, <code>addons rename</code>, <code>addons disable</code>을 실행할 때 빠진 키를 채워 줘요. 파일을 열거나 읽는 것만으로는 바뀌지 않아요.</li>
 <li>터미널에서 <code>y</code>라고 답하면 함수마다 기본 이름이 채워진 짧은 폼이 열려요. Enter는 이름을 그대로 두고, Esc는 취소예요. 취소하면 아무것도 바뀌지 않아요. <code>config.yaml</code>이 아직 없으면 시작용 파일을 먼저 만들어요.</li>
 <li>터미널이 없고 <code>--yes</code>도 없으면 <code>run again with --yes to enable without a terminal</code>이라고 알리고, 종료 코드 1로 끝나며, 아무것도 쓰지 않아요.</li>
+<li>이름이 없으면 터미널에서 설치되어 있지만 아직 켜지 않은 애드온을 담은 <a href="glossary.html#picker">피커</a>가 <code>which add-on to enable?</code>라는 제목으로 열리고, 애드온마다 경로가 나와요. 고른 애드온은 같은 단계를 거쳐요. 목록, y/N, 이름이에요. Esc나 Ctrl-C를 누르면 <code>no add-on chosen; nothing changed</code>라고 알리고 종료 코드 130으로 끝나요. 터미널이 없으면 두 번째 예시처럼 애드온을 stderr에 보여 주고 종료 코드 75로 끝나요. 설치된 애드온이 모두 이미 켜져 있으면 <code>every installed add-on is already enabled</code>라고 알리고 종료 코드 1로 끝나요.</li>
 <li>이름은 아무것도 쓰기 전에 검사해요. 셸 내장 명령은 늘 거부해요. <code>PATH</code>에 있는 명령이나 alias를 가리는 이름은 일부러 받아들이지 않는 한 거부해요. 모든 규칙은 <a href="#function-names">함수 이름</a>에 있어요.</li>
 <li>명령을 감싸는 애드온에는 그 명령이 필요해요. <code>my-workspace addons enable rbt</code>는 먼저 <code>PATH</code>에서 <code>rbt</code>를 찾고, 없으면 <code>cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</code>이라고 알린 뒤 종료 코드 1로 끝나요. 명령을 설치한 다음 enable 명령을 다시 실행하세요.</li>
 <li><code>override</code> 방식에서는 래퍼가 감싸는 명령의 이름을 가져가요. 그래서 목록에 그 사실이 나오고, 켜는 과정에 가리기 질문이 들어 있어요. 터미널에서는 y/N 한 번이고, 스크립트에서는 <code>--yes --allow-shadow rbt</code>예요. <code>--yes</code>만 쓰면 명령은 거부하고, <code>--allow-shadow rbt</code>를 알려 주고, 아무것도 쓰지 않아요. 진짜 명령은 탈출구 이름으로 계속 쓸 수 있고, 기본값은 <code>rbt-ordinary</code>예요. <a href="#wrapping-a-command">명령 감싸기</a>와 <a href="addon-rbt.html#quick-start">rbt 애드온 가이드</a>를 보세요.</li>
@@ -684,7 +736,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <h3 id="cmd-addons-disable"><a class="anchor" href="#cmd-addons-disable">addons disable</a></h3>
 <p>애드온을 꺼요. 함수 이름과 설정은 파일에 그대로 남으므로, 나중에 다시 켜면 예전 그대로 돌아와요.</p>
 <p><strong>사용법</strong></p>
-<pre><code>my-workspace addons disable &lt;name&gt;</code></pre>
+<pre><code>my-workspace addons disable [&lt;name&gt;]</code></pre>
 <p><strong>옵션</strong></p>
 <div class="table-wrap">
 <table>
@@ -699,7 +751,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <tr>
 <td><code>&lt;name&gt;</code></td>
 <td>끌 애드온의 이름이에요.</td>
-<td>필수</td>
+<td>없음: 피커가 열려요</td>
 </tr>
 </tbody>
 </table>
@@ -715,6 +767,7 @@ functions stay defined in open shells until you open a new one</code></pre>
 <ul>
 <li>이 명령은 <code>enabled: false</code>만 바꿔요. 항목에 <code>commands</code>나 일부 설정 같은 키가 빠져 있으면 빈 값으로 채워 넣어요. 이미 있는 값은 절대 바꾸지 않아요.</li>
 <li>애드온을 읽을 수 없다는 이유로 끄기가 실패하는 일은 없어요. 이미 열려 있는 셸은 새 셸을 열기 전까지 함수를 그대로 가지고 있어요.</li>
+<li>이름이 없으면 터미널에서 켜져 있는 애드온을 담은 피커가 <code>which add-on to disable?</code>라는 제목으로 열려요. Esc나 Ctrl-C를 누르면 아무것도 바꾸지 않고 종료 코드 130으로 끝나요. 터미널이 없으면 그 애드온들을 stderr에 보여 주고 종료 코드 75로 끝나요. 켜진 애드온이 하나도 없으면 <code>no add-on is enabled</code>라고 알리고 종료 코드 1로 끝나요.</li>
 <li>애드온을 다시 켜려면 <a href="#cmd-addons-enable">addons enable</a>을 보세요.</li>
 </ul>
 <h3 id="cmd-addons-rename"><a class="anchor" href="#cmd-addons-rename">addons rename</a></h3>
@@ -831,7 +884,7 @@ repo
 <h3 id="cmd-export"><a class="anchor" href="#cmd-export">export</a></h3>
 <p><code>config.yaml</code>과 켜져 있는 모든 애드온의 상태를 암호화된 <a href="glossary.html#bundle">번들(bundle)</a> 하나에 담아요. 새 컴퓨터로 옮길 때 써요.</p>
 <p><strong>사용법</strong></p>
-<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-rbt-cookies] [--with-trees[=a,b]]</code></pre>
+<pre><code>my-workspace export [FILE] [--force] [--with-binaries] [--with-rbt-cookies] [--with-rbt-tokens] [--with-trees[=a,b]]</code></pre>
 <p><strong>옵션</strong></p>
 <div class="table-wrap">
 <table>
@@ -864,6 +917,11 @@ repo
 <td>꺼짐</td>
 </tr>
 <tr>
+<td><code>--with-rbt-tokens</code></td>
+<td>rbt 프로필마다 있는 API 토큰 <code>api_token</code>도 암호화된 번들 안에 담아요. 보고서에는 토큰마다 값을 보여 주지 않고 비밀 값으로 이름만 나와요. 쓰지 않으면 토큰은 모두 빠지고, 프로필마다 한 줄씩 알려 주며, 프로필은 토큰 없이 옮겨져요. 가져오기는 새 컴퓨터에 이미 있는 토큰을 절대 바꾸지 않아요.</td>
+<td>꺼짐</td>
+</tr>
+<tr>
 <td><code>--with-trees[=a,b]</code></td>
 <td>repo 작업 트리를 바이트 단위로 그대로 함께 담아요. <code>--with-trees</code>만 쓰면 모든 repo를 담고, <code>--with-trees=a,b</code>는 그 별칭만 담아요. <code>=</code>를 꼭 쓰세요.</td>
 <td>꺼짐</td>
@@ -888,7 +946,7 @@ Repeat password:
 <li>터미널에서 <code>--with-trees</code>만 쓰면 모든 repo가 체크되고 크기가 적힌 체크 목록이 먼저 나와요. 터미널이 없으면 모든 repo를 담아요. 크기 제한은 없고, Ctrl-C를 누르면 내보내기를 멈추고, 쓴 것을 모두 지우고, 종료 코드 130으로 끝나요.</li>
 <li>점검 보고서는 번들 안의 비밀 값이 어디 있는지 알려 주고, 값 자체는 출력하지 않아요. 내보내기, 검사, 가져오기는 종료 코드 0, 1, 75, 78, 130을 함께 써요. <a href="install.html#export-and-import-exit-codes">종료 코드</a>를 보세요.</li>
 <li>옮기는 전체 과정은 <a href="install.html#export-your-workspace">워크스페이스 내보내기</a>에 있어요. repo 애드온이 더하는 내용은 <a href="addon-repo.html#moving-and-checking-your-repos">저장소 옮기기와 점검하기</a>에 있어요.</li>
-<li>rbt 애드온을 켜 두면 번들에 rbt 프로필, 연결, 리뷰 요청 별칭, 버그가 들어가요. rbt 로그인은 비밀 값이라서 <code>--with-rbt-cookies</code>를 쓰지 않으면 빠져요. rbt 가이드의 <a href="addon-rbt.html#moving-to-another-machine">다른 컴퓨터로 옮기기</a>에서 두 가지 번들을 볼 수 있어요.</li>
+<li>rbt 애드온을 켜 두면 번들에 rbt 프로필, 연결, 리뷰 요청 별칭, 버그가 들어가요. rbt 로그인과 API 토큰은 비밀 값이라서 각각 <code>--with-rbt-cookies</code>와 <code>--with-rbt-tokens</code>를 쓰지 않으면 빠져요. rbt 가이드의 <a href="addon-rbt.html#moving-to-another-machine">다른 컴퓨터로 옮기기</a>에서 두 가지 번들을 볼 수 있어요.</li>
 </ul>
 <h3 id="cmd-import"><a class="anchor" href="#cmd-import">import</a></h3>
 <p><code>export</code>가 만든 번들을 이 컴퓨터에 복원해요. <code>config.yaml</code>이 없으면 만들고, 켜져 있는 애드온마다 자기 몫을 가져가게 하고, 없는 저장소는 다시 클론하고, 셸 훅도 되돌려 놔요.</p>

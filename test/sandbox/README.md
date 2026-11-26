@@ -455,7 +455,9 @@ HOME=$OLD/newhome rbt-ordinary api-get --server http://reviewboard.test /session
 The answer holds `"authenticated": true` and no `Username:` prompt appeared. Run this from
 inside a clone: outside one, rbt says `The current directory does not contain a checkout
 from a supported source code repository`. Without `--with-rbt-cookies` the export says
-`bundle contains no secrets` and the login stays behind. Remove what you made:
+`bundle contains no secrets` and the login stays behind. API tokens have their own flag: a
+profile's `api_token` goes into the bundle only with `--with-rbt-tokens`, and without it the
+export prints one line for each profile whose token it left out. Remove what you made:
 
 ```sh
 cd ~ && rm -rf ~/newhome ~/w.mwbundle
