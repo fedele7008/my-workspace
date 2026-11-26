@@ -14,7 +14,7 @@ import (
 )
 
 // WR-03: seed-rr.sh (which seeds) and verify-seed.py (which checks) recognise a seeded review
-// request by the same stable marker, extra_data.mw_seed, set when the draft is published, so
+// request by the same stable marker, extra_data.mw_seed, set on the request after it is published, so
 // an edited summary or a request posted by hand changes neither the skip rule nor the check.
 // A failed lookup stops the seeding instead of creating duplicates. The Review Board API is a
 // small fake; SEED_API and SEED_REPOS point the scripts at it.
@@ -77,8 +77,13 @@ func (f *fakeRB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		rr.Summary = r.Form.Get("summary")
 		rr.Public = r.Form.Get("public") == "1"
+		// Like the real server, a draft's extra_data.* is not copied to the request on publish.
+		fmt.Fprint(w, "{}")
+	case r.Method == http.MethodPut && strings.Count(strings.Trim(p, "/"), "/") == 1 && strings.HasPrefix(p, "/review-requests/"):
+		id, _ := strconv.Atoi(strings.Split(strings.Trim(p, "/"), "/")[1])
+		_ = r.ParseForm()
 		if v := r.Form.Get("extra_data.mw_seed"); v != "" {
-			rr.ExtraData["mw_seed"] = v
+			f.byID[id].ExtraData["mw_seed"] = v
 		}
 		fmt.Fprint(w, "{}")
 	case r.Method == http.MethodGet && (strings.HasPrefix(p, "/users/") || p == "/groups/core/"):

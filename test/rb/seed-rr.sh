@@ -8,9 +8,11 @@
 #
 # Idempotent: an owner who already has a seeded review request is skipped, so a second
 # `make rb-up` changes nothing. "Seeded" is decided by a stable marker, extra_data.mw_seed,
-# that the publishing PUT sets (it survives edits of the summary, which rbt post --update or
-# the web UI can make); a summary starting with "Seeded:" also counts, for stacks seeded
-# before the marker existed. verify-seed.py applies the same rule. A request posted by hand
+# that is set on the review request itself right after it is published (it survives edits of
+# the summary, which rbt post --update or the web UI can make; a draft's extra_data is NOT
+# copied to the request on publish, so the draft is not the place for it). A summary starting
+# with "Seeded:" also counts: it covers a run that died between publishing and setting the
+# marker, and stacks seeded before the marker existed. verify-seed.py applies the same rule. A request posted by hand
 # never counts. If a run dies between creating a request and publishing it, the unpublished
 # request stays (a private draft of the seed user) and the next run seeds a fresh one. A
 # failed lookup stops the script; it never falls through to creating duplicates. Basic auth
@@ -89,9 +91,12 @@ seed() {
   curl -fsS -u "$owner:$owner" -X PUT \
     --data-urlencode "summary=$summary" \
     --data-urlencode "description=Seeded by make rb-up for the manual rbt sandbox." \
-    -d target_groups=core -d extra_data.mw_seed=1 -d public=1 \
+    -d target_groups=core -d public=1 \
     "$api/review-requests/$id/draft/" >/dev/null ||
     die "PUT /api/review-requests/$id/draft/ as $owner failed"
+
+  curl -fsS -u "$owner:$owner" -X PUT -d extra_data.mw_seed=1 "$api/review-requests/$id/" >/dev/null ||
+    die "PUT /api/review-requests/$id/ (the seed marker) as $owner failed"
 
   echo "seed-rr: $owner review request #$id published"
   rm -rf "$tmp"
