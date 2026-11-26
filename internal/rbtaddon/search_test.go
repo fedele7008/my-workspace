@@ -732,8 +732,8 @@ func TestSearchAction(t *testing.T) {
 		if code := e.a.runSearch([]string{"--action"}); code != 2 {
 			t.Fatalf("code = %d, want 2", code)
 		}
-		if readFileOrEmpty(e.records) != before || !strings.Contains(e.stderr.String(), "p73-ui") {
-			t.Errorf("records changed: %v; stderr %q", readFileOrEmpty(e.records) != before, e.stderr)
+		if readFileOrEmpty(e.records) != before || !strings.Contains(e.stderr.String(), "search: review request alias p73-ui is already used") {
+			t.Errorf("records changed: %v; stderr %q (want the refusal under search)", readFileOrEmpty(e.records) != before, e.stderr)
 		}
 	})
 
@@ -744,7 +744,7 @@ func TestSearchAction(t *testing.T) {
 		if code := e.a.runSearch([]string{"--action"}); code != 1 {
 			t.Fatalf("code = %d, want 1", code)
 		}
-		if readFileOrEmpty(e.records) != before || !strings.Contains(e.stderr.String(), "terminal") {
+		if readFileOrEmpty(e.records) != before || !strings.Contains(e.stderr.String(), "search: editing needs a terminal") {
 			t.Errorf("records changed: %v; stderr %q", readFileOrEmpty(e.records) != before, e.stderr)
 		}
 	})

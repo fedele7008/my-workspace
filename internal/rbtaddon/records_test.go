@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
 )
 
@@ -1394,6 +1395,183 @@ func TestAddBugUnder(t *testing.T) {
 		}
 		if q, _ := mustLoad(t, s).byAlias("p72-fix"); !slices.Equal(q.Bugs, []string{"B-11"}) {
 			t.Errorf("p72-fix bugs = %v, want [B-11]", q.Bugs)
+		}
+	})
+}
+
+// offerEditCall is what the stubbed save/edit form was asked.
+type offerEditCall struct {
+	title string
+	bugs  []Bug
+	asked offerAnswer
+}
+
+// stubOfferEdit makes a terminal available and the save/edit form answer with
+// fill (nil answers like Enter on the prefilled values), remembering each call.
+func stubOfferEdit(t *testing.T, fill func(*offerAnswer) error) *[]offerEditCall {
+	t.Helper()
+	withTerminal(t)
+	var calls []offerEditCall
+	old := runOfferForm
+	t.Cleanup(func() { runOfferForm = old })
+	runOfferForm = func(_ *os.File, title string, bugs []Bug, a *offerAnswer) error {
+		asked := *a
+		asked.Bugs = slices.Clone(a.Bugs)
+		calls = append(calls, offerEditCall{title: title, bugs: slices.Clone(bugs), asked: asked})
+		if fill != nil {
+			return fill(a)
+		}
+		return nil
+	}
+	return &calls
+}
+
+// TestAliasEditForm (D-07, D-19): `alias edit` with no change flags opens the edit
+// form of `search --action` on a terminal, after the alias is typed or picked, and
+// saves it the same way; its messages name alias edit. With flags no form opens;
+// without a terminal and without flags it is still the usage error.
+func TestAliasEditForm(t *testing.T) {
+	t.Run("a typed alias opens the form prefilled and saves the answer", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		calls := stubOfferEdit(t, func(a *offerAnswer) error {
+			a.Alias, a.NewBug, a.Note = "p72-login", "JIRA-9", "second try"
+			return nil
+		})
+		e.must(t, "alias", "edit", "p72-fix")
+		if len(*calls) != 1 {
+			t.Fatalf("form calls = %d, want 1", len(*calls))
+		}
+		c := (*calls)[0]
+		if c.title != "edit p72-fix" {
+			t.Errorf("title = %q, want %q", c.title, "edit p72-fix")
+		}
+		if c.asked.Alias != "p72-fix" || !slices.Equal(c.asked.Bugs, []string{"JIRA-1", "JIRA-2"}) || c.asked.Note != "" {
+			t.Errorf("prefill = %+v, want alias p72-fix, bugs [JIRA-1 JIRA-2], no note", c.asked)
+		}
+		if c.asked.Taken == nil || c.asked.Taken("p72-fix") || !c.asked.Taken("p72-more") {
+			t.Error("Taken must accept the request's own alias and refuse another's")
+		}
+		recs := mustLoad(t, e.store)
+		if got, want := bugIDList(c.bugs), bugIDList(recentBugs(recs)); !slices.Equal(got, want) {
+			t.Errorf("offered bugs %v, want recentBugs order %v", got, want)
+		}
+		q, ok := recs.byAlias("p72-login")
+		if !ok || q.ID != 4567 || q.Note != "second try" || !slices.Equal(q.Bugs, []string{"JIRA-1", "JIRA-2", "JIRA-9"}) {
+			t.Errorf("edited request = %+v (found %v)", q, ok)
+		}
+		if _, old := recs.byAlias("p72-fix"); old {
+			t.Error("the old alias is still recorded")
+		}
+		if s := e.errb.String(); !strings.Contains(s, "created bug JIRA-9") || !strings.Contains(s, "updated review request alias p72-login") {
+			t.Errorf("stderr = %q", s)
+		}
+	})
+
+	t.Run("an alias: prefix and a whole search line name the alias", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		calls := stubOfferEdit(t, nil)
+		e.must(t, "alias", "edit", "alias:loose")
+		e.must(t, "alias", "edit", "p72-more\t#4568\thttps://rb.example.com")
+		if len(*calls) != 2 || (*calls)[0].title != "edit loose" || (*calls)[1].title != "edit p72-more" {
+			t.Errorf("calls = %+v, want edit loose then edit p72-more", *calls)
+		}
+	})
+
+	t.Run("no name picks the alias, then opens the form", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		asked := stubPicks(t, pickAnswer{id: "r:loose"})
+		calls := stubOfferEdit(t, nil)
+		before := recRead(t, e.store)
+		e.must(t, "alias", "edit")
+		if len(*asked) != 1 || len(*calls) != 1 || (*calls)[0].title != "edit loose" {
+			t.Fatalf("picks %d, form calls %+v; want one pick and the form for loose", len(*asked), *calls)
+		}
+		if recRead(t, e.store) != before || !strings.Contains(e.errb.String(), "review request alias loose is already as given") {
+			t.Errorf("an unchanged answer: file changed %v, stderr %q", recRead(t, e.store) != before, e.errb)
+		}
+	})
+
+	t.Run("an unknown alias picks with it as the query", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		asked := stubPicks(t, pickAnswer{err: addonsdk.ErrCancelled})
+		calls := stubOfferEdit(t, nil)
+		if rc := e.run("alias", "edit", "nope"); rc != 130 {
+			t.Errorf("rc = %d, want 130 after the cancelled pick", rc)
+		}
+		if len(*asked) != 1 || (*asked)[0].Query != "nope" || len(*calls) != 0 {
+			t.Errorf("asked %+v, form calls %d; want one pick with query nope and no form", *asked, len(*calls))
+		}
+	})
+
+	t.Run("cancel prints nothing changed and exits 130", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		stubOfferEdit(t, func(a *offerAnswer) error { a.Note = "x"; return formrun.ErrFormCancelled })
+		before := recRead(t, e.store)
+		if rc := e.run("alias", "edit", "p72-fix"); rc != 130 {
+			t.Errorf("rc = %d, want 130", rc)
+		}
+		if recRead(t, e.store) != before || !strings.Contains(e.errb.String(), "nothing changed") {
+			t.Errorf("file changed %v, stderr %q", recRead(t, e.store) != before, e.errb)
+		}
+	})
+
+	t.Run("messages say alias edit, not search", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		stubOfferEdit(t, func(a *offerAnswer) error { a.Alias = "p72-more"; return nil })
+		before := recRead(t, e.store)
+		if rc := e.run("alias", "edit", "p72-fix"); rc != 2 {
+			t.Errorf("rc = %d, want 2 for a taken alias", rc)
+		}
+		if s := e.errb.String(); !strings.Contains(s, "review alias edit: review request alias p72-more is already used") || strings.Contains(s, "search") {
+			t.Errorf("stderr = %q, want the refusal under alias edit", s)
+		}
+		if recRead(t, e.store) != before {
+			t.Error("the file changed")
+		}
+		stubOfferEdit(t, func(*offerAnswer) error { return errors.New("boom") })
+		if rc := e.run("alias", "edit", "p72-fix"); rc != 1 {
+			t.Errorf("rc = %d, want 1 for a form error", rc)
+		}
+		if s := e.errb.String(); s != "review alias edit: boom\n" {
+			t.Errorf("stderr = %q, want %q", s, "review alias edit: boom\n")
+		}
+	})
+
+	t.Run("with flags no form opens", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		calls := stubOfferEdit(t, func(*offerAnswer) error {
+			t.Error("the form opened")
+			return nil
+		})
+		e.must(t, "alias", "edit", "p72-fix", "--note", "flagged")
+		if q, _ := mustLoad(t, e.store).byAlias("p72-fix"); q.Note != "flagged" || len(*calls) != 0 {
+			t.Errorf("note %q, form calls %d; want the flag applied and no form", q.Note, len(*calls))
+		}
+	})
+
+	t.Run("without a terminal and without flags it is the usage error", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		old := runOfferForm
+		t.Cleanup(func() { runOfferForm = old })
+		runOfferForm = func(*os.File, string, []Bug, *offerAnswer) error {
+			t.Error("the form opened without a terminal")
+			return nil
+		}
+		for _, args := range [][]string{{"alias", "edit", "p72-fix"}, {"alias", "edit"}} {
+			if rc := e.run(args...); rc != 2 {
+				t.Errorf("%v: rc = %d, want 2", args, rc)
+			}
+			if s := e.errb.String(); !strings.Contains(s, "edit needs at least one of --alias, --bug, --drop-bug, --no-bug, --note; on a terminal it opens the edit form") {
+				t.Errorf("%v: stderr = %q, want the usage error naming the form", args, s)
+			}
 		}
 	})
 }
