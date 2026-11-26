@@ -45,10 +45,37 @@ var (
 // bugChoice is one answer of the prompt about a saved request's new bugs.
 type bugChoice struct{ Label, Value string }
 
-// bugPrompt shows title and the choices on tty and returns the chosen value; a
-// cancel is "skip".
+// bugPrompt shows title and the choices on tty and returns the chosen value, the
+// first choice when the user just presses Enter. It runs through formrun.RunFormWith,
+// so keys typed ahead while rbt ran are discarded and never answer it, and Ctrl-Z
+// is dropped. Esc, Ctrl-C and an interrupting signal are a cancel, which is "skip"
+// (nothing changes); they never end the process, because rbt has already finished.
 func bugPrompt(tty *os.File, title string, choices []bugChoice) (string, error) {
-	return "skip", nil
+	if len(choices) == 0 {
+		return "skip", nil
+	}
+	opts := make([]huh.Option[string], len(choices))
+	for i, c := range choices {
+		opts[i] = huh.NewOption(matcher.Sanitize(c.Label), c.Value)
+	}
+	value := choices[0].Value
+	// The height is explicit, as in offerForm's checklist: huh v2.0.3 would size an
+	// options-only select by its option count alone.
+	sel := huh.NewSelect[string]().Options(opts...).Value(&value).Height(len(opts) + 1)
+	if formrun.IsAccessible() {
+		// Accessible mode draws no group title; say what the prompt is for.
+		fmt.Fprintln(tty, title)
+	}
+	form := huh.NewForm(huh.NewGroup(sel).Title(title))
+	err := formrun.RunFormWith(tty, form, formrun.FormFilter(nil))
+	var interrupted *formrun.InterruptedError
+	if errors.Is(err, formrun.ErrFormCancelled) || errors.As(err, &interrupted) {
+		return "skip", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return value, nil
 }
 
 // offerAnswer is what the save form collects: the existing bugs picked, an
@@ -188,8 +215,11 @@ func (a *App) afterPost(p Plan, tail []byte) {
 		fmt.Fprintf(a.Stderr, "review request %d created, not saved: %s\n", id, matcher.Sanitize(err.Error()))
 		return
 	}
+	ids, invalid := listedBugs(p.Argv)
 	for _, s := range append(slices.Clone(servers), derived) {
-		if _, found := recs.byID(s, id); found {
+		if rec, found := recs.byID(s, id); found {
+			a.reportInvalidBugs(invalid)
+			a.bugsOnSaved(store, rec, ids)
 			return
 		}
 	}
@@ -197,10 +227,7 @@ func (a *App) afterPost(p Plan, tail []byte) {
 		a.postHint(id) // no server it could be recorded on
 		return
 	}
-	ids, invalid := listedBugs(p.Argv)
-	for _, bad := range invalid {
-		fmt.Fprintf(a.Stderr, "not recording bug ID: %s\n", validBugID(bad))
-	}
+	a.reportInvalidBugs(invalid)
 	tty, err := openTTY()
 	if err != nil {
 		if len(ids) > 0 {
@@ -252,6 +279,90 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	}
 	a.noteCreatedBugs(created)
 	fmt.Fprintf(a.Stderr, "saved review request %d as %s\n", id, q.Alias)
+}
+
+// reportInvalidBugs says which listed bug IDs are refused; they are never recorded
+// and never change what rbt was sent.
+func (a *App) reportInvalidBugs(invalid []string) {
+	for _, bad := range invalid {
+		fmt.Fprintf(a.Stderr, "not recording bug ID: %s\n", validBugID(bad))
+	}
+}
+
+// joinBugIDs is ids as one sanitised line text, "A-1, A-2".
+func joinBugIDs(ids []string) string {
+	clean := make([]string, len(ids))
+	for i, id := range ids {
+		clean[i] = matcher.Sanitize(id)
+	}
+	return strings.Join(clean, ", ")
+}
+
+// bugsOnSaved handles the bug IDs of a post of a review request that is already
+// saved (a plain `post -r <id>`, or the plan `review update` builds): only the IDs
+// the record lacks matter (exact compare, D-07, D-08), and none means nothing is
+// asked, printed or written. With a terminal the user picks Append, Replace or Skip
+// (D-06); without one the new IDs are appended and one line says so. The record is
+// shortened by an explicit Replace only; nothing else here removes a bug.
+func (a *App) bugsOnSaved(store *RecordStore, rec Request, ids []string) {
+	var fresh []string
+	for _, b := range ids {
+		if !slices.Contains(rec.Bugs, b) {
+			fresh = append(fresh, b)
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	tty, err := openTTY()
+	if err != nil {
+		a.fileUnder(store, rec, fresh, false)
+		return
+	}
+	defer tty.Close()
+	alias := matcher.Sanitize(rec.Alias)
+	title := fmt.Sprintf("review request %d (%s) lists %s, which its record does not have", rec.ID, alias, bugsLabel(fresh))
+	choices := []bugChoice{
+		{Label: fmt.Sprintf("append: file %s under %s too", alias, joinBugIDs(fresh)), Value: "append"},
+		{Label: fmt.Sprintf("replace: file %s under exactly %s, here only; Review Board still lists the old bugs because rbt can only add", alias, joinBugIDs(ids)), Value: "replace"},
+		{Label: fmt.Sprintf("skip: leave %s as it is", alias), Value: "skip"},
+	}
+	choice, err := runBugPrompt(tty, title, choices)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s: bugs not filed: %s\n", alias, matcher.Sanitize(err.Error()))
+		return
+	}
+	switch choice {
+	case "append":
+		a.fileUnder(store, rec, fresh, false)
+	case "replace":
+		a.fileUnder(store, rec, ids, true)
+	}
+}
+
+// fileUnder files a saved request under ids: added to its bugs, or, with replace,
+// as exactly its bugs (the only place a request's bug list is shortened). A bug
+// that has no record yet is created in the same locked edit, with no title (D-02).
+func (a *App) fileUnder(store *RecordStore, rec Request, ids []string, replace bool) {
+	_, created, err := store.updateRequest(rec.Alias, func(r *Request) error {
+		if replace {
+			r.Bugs = mergeBugs(ids)
+		} else {
+			r.Bugs = mergeBugs(r.Bugs, ids)
+		}
+		return nil
+	})
+	alias := matcher.Sanitize(rec.Alias)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s: bugs not filed: %s\n", alias, matcher.Sanitize(err.Error()))
+		return
+	}
+	a.noteCreatedBugs(created)
+	if replace {
+		fmt.Fprintf(a.Stderr, "%s: filed under %s only (Review Board still lists the old bugs)\n", alias, joinBugIDs(ids))
+		return
+	}
+	fmt.Fprintf(a.Stderr, "%s: filed under %s\n", alias, joinBugIDs(ids))
 }
 
 // autoSavePost saves a new review request without asking, which is what a post that
