@@ -94,10 +94,10 @@ const (
 )
 
 // toLinkedRepos is the keys that leave the server field for the linked-repos list:
-// ten text fields (Ctrl-N), then Tab out of the options list and out of the extra
-// options.
+// twelve text fields (Ctrl-N: the ten rbt options and the two bug lines), then Tab
+// out of the options list and out of the extra options.
 func toLinkedRepos() []string {
-	return []string{strings.Repeat(keyNext, 10), keyTab, keyTab}
+	return []string{strings.Repeat(keyNext, 12), keyTab, keyTab}
 }
 
 // TestRbtProfileForm (D-19, D-15; RBT-01, RBT-02): on a terminal `review profile

@@ -57,11 +57,21 @@ var fieldTitles = map[string]string{
 	"branch":          "branch (shown on the review)",
 	"tracking_branch": "tracking branch",
 	"parent":          "parent (branch or revision)",
+	// The two bug lines are the wrapper's own and optional: Enter skips them.
+	"bug_from_branch": "bug from branch (regex, optional)",
+	"bug_url":         "bug link (URL with {id}, optional)",
 }
 
 // profileFieldRule is the check a text line of the profile form applies to what
-// was typed. (RED stub: every line is checked as a plain value.)
+// was typed: the two bug lines have their own rules (an empty line is fine for
+// both), every other line is a plain value.
 func profileFieldRule(key string) func(string) error {
+	switch key {
+	case "bug_from_branch":
+		return checkBugFromBranch
+	case "bug_url":
+		return checkBugURL
+	}
 	name := strings.ReplaceAll(key, "_", "-")
 	return func(s string) error { return checkValue(name, s) }
 }
@@ -202,8 +212,6 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 		}
 		v := *p.strField(f.key)
 		values[f.key] = &v
-		name := strings.ReplaceAll(f.key, "_", "-")
-		_ = name
 		rule := profileFieldRule(f.key)
 		validate := rule
 		if accessible {

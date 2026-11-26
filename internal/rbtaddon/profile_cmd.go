@@ -92,6 +92,7 @@ type addOptions struct {
 	server, repository, repositoryType, repositoryURL string
 	targetGroups, targetPeople, submitAs, branch      string
 	trackingBranch, parent                            string
+	bugFromBranch, bugURL                             string
 	markdown, publish, open, disableProxy             bool
 	extra                                             []string
 }
@@ -103,6 +104,7 @@ func (o *addOptions) profile(name string) Profile {
 		RepositoryURL: o.repositoryURL, TargetGroups: o.targetGroups, TargetPeople: o.targetPeople,
 		SubmitAs: o.submitAs, Branch: o.branch, TrackingBranch: o.trackingBranch, Parent: o.parent,
 		Markdown: o.markdown, Publish: o.publish, Open: o.open, DisableProxy: o.disableProxy,
+		BugFromBranch: o.bugFromBranch, BugURL: o.bugURL,
 		Extra: o.extra,
 	}
 }
@@ -123,6 +125,9 @@ func bindProfileFlags(fs *pflag.FlagSet, o *addOptions) {
 	fs.BoolVar(&o.publish, "publish", false, "publish on every post")
 	fs.BoolVar(&o.open, "open", false, "open the review in a browser on every post")
 	fs.BoolVar(&o.disableProxy, "disable-proxy", false, "do not use a proxy")
+	// The two bug fields belong to the wrapper: they are never given to rbt.
+	fs.StringVar(&o.bugFromBranch, "bug-from-branch", "", "regular expression that finds the bug ID in the branch name on a new post, for example '[A-Z]+-[0-9]+' (wrapper only)")
+	fs.StringVar(&o.bugURL, "bug-url", "", "link to a bug in your tracker, with {id} where the ID goes, for example https://jira.example/browse/{id} (wrapper only)")
 }
 
 // addSpec is the one definition of `profile add`: its flag set bound to o and the
@@ -135,10 +140,11 @@ func addSpec(o *addOptions) addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:     "profile add",
 		Summary: "create a profile: rbt options added to every rbt call that accepts them",
-		Usage:   "profile add <name> [--server URL] [--repository NAME] [--target-groups G] [--target-people P] [--publish] [--extra --option=value ...]",
+		Usage:   "profile add <name> [--server URL] [--repository NAME] [--target-groups G] [--target-people P] [--publish] [--bug-url URL] [--bug-from-branch REGEX] [--extra --option=value ...]",
 		Examples: []string{
 			"profile add work --server https://rb.example.com --repository core --target-groups core",
 			"profile add draft --server https://rb.example.com --extra --depends-on=12",
+			"profile add jira --server https://rb.example.com --bug-url https://jira.example/browse/{id} --bug-from-branch '[A-Z]+-[0-9]+'",
 		},
 		Flags:   fs,
 		MinArgs: 1,
@@ -347,7 +353,7 @@ func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:     "profile edit",
 		Summary: "change the options given and leave the others (an empty value clears an option)",
-		Usage:   "profile edit <name> [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--extra --option=value ... | --no-extra]",
+		Usage:   "profile edit <name> [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--bug-url URL] [--bug-from-branch REGEX] [--extra --option=value ... | --no-extra]",
 		Examples: []string{
 			"profile edit work --server https://rb2.example.com",
 			"profile edit work --publish=false --no-extra",
