@@ -161,6 +161,7 @@ func exitStatus(ps *os.ProcessState) int {
 // While the child runs the add-on only has to outlive it: SIGINT and SIGQUIT come
 // from the terminal to rbt as well, so the add-on catches them and goes on waiting
 // (the same rule as core run), and SIGTERM and SIGHUP are forwarded to the child.
+// SIGPIPE is caught too, so a stdout that nobody reads cannot kill the add-on mid-call.
 // In pty mode SIGWINCH makes the pseudo-terminal take the user's new window size.
 // err is not nil only when the child could not be started.
 func runChild(path string, argv, env []string, tee bool) (code int, tail []byte, err error) {
@@ -215,6 +216,16 @@ func runChild(path string, argv, env []string, tee bool) (code int, tail []byte,
 	}
 	signal.Notify(sigs, notify...)
 	defer signal.Stop(sigs)
+
+	// A write to a broken pipe on fd 1 or 2 kills a Go program with SIGPIPE unless it has asked
+	// for the signal. With the signal caught, copyTail's write just fails with EPIPE, so
+	// `rbt post | head -0` cannot take the add-on down before rbt has finished and its status
+	// is returned. The channel is never read: Notify is only here to disarm the default
+	// action. (Notify, not Ignore: a caught signal goes back to the default in the child, so
+	// rbt itself still dies of SIGPIPE the way it would without the add-on.)
+	pipeSigs := make(chan os.Signal, 1)
+	signal.Notify(pipeSigs, syscall.SIGPIPE)
+	defer signal.Stop(pipeSigs)
 
 	if err = cmd.Start(); err != nil {
 		if tee {
