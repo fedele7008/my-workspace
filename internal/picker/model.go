@@ -1,7 +1,9 @@
 package picker
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -94,6 +96,21 @@ type hit struct {
 	positions []int
 }
 
+// Kinds of drawn line in the scrolling window.
+const (
+	lineItem   = iota // one row of m.shown
+	lineTitle         // a section's `── title ──` line
+	lineHeader        // a section's own header
+)
+
+// line is one drawn line of the scrolling window: an item row (row indexes
+// m.shown), or a section's title or header line.
+type line struct {
+	kind    int
+	section int
+	row     int
+}
+
 // Model is the Bubble Tea v2 model of the picker. It is a value type: Update
 // returns the next Model, and no slice is shared between a Model and its
 // successor in a way that a later Update mutates.
@@ -107,10 +124,12 @@ type Model struct {
 	widths    [][]int                // per section, per column: widest of the header and every item
 	query     string
 	shown     []hit
-	cursor    int // index into shown
-	offset    int // first visible row of shown
-	width     int // terminal width in cells, 0 until known
-	height    int // terminal height in rows, 0 until known
+	lines     []line // the scrolling window's lines for shown (see layout)
+	lineOf    []int  // per row of shown: its index in lines
+	cursor    int    // index into shown
+	offset    int    // first drawn line of lines
+	width     int    // terminal width in cells, 0 until known
+	height    int    // terminal height in rows, 0 until known
 	opts      Options
 	st        styles
 
@@ -168,24 +187,61 @@ func (m Model) Result() (id string, cancelled bool) { return m.chosen, m.cancell
 // refilter recomputes the visible rows for the current query and resets the
 // cursor and window. A blank query shows every item in request order (D-12: the
 // add-on's recency order); otherwise the matcher ranks, and equal scores keep the
-// request order because matcher.Find is stable.
+// request order because matcher.Find is stable. In a sectioned request the hits
+// are then grouped by section, rank order kept inside a section and sections in
+// request order, and a section with no hit is not drawn at all (D-14).
 func (m Model) refilter() Model {
 	found := matcher.Find(m.query, m.hays)
+	if m.sectioned {
+		slices.SortStableFunc(found, func(a, b matcher.Match) int {
+			return cmp.Compare(m.sectionOf[a.Index], m.sectionOf[b.Index])
+		})
+	}
 	m.shown = make([]hit, len(found))
 	for i, f := range found {
 		m.shown[i] = hit{index: f.Index, positions: f.Positions}
 	}
+	m.lines, m.lineOf = m.layout()
 	m.cursor, m.offset = 0, 0
-	return m
+	return m.scroll()
 }
 
-// visibleRows is how many item rows one frame draws: at most Options.MaxRows,
-// fewer on a short terminal (the prompt, the header and the footer take three
-// lines, and the title a fourth when the request has one), never fewer than one.
+// layout lays out the scrolling window for m.shown. A flat request has one line
+// per row (its header stays above the window, as before sections existed); a
+// sectioned one has, for each section with a hit, its title line (when it has a
+// title), its header, then its rows. lineOf maps a row of m.shown to its line.
+func (m Model) layout() (lines []line, lineOf []int) {
+	lines = make([]line, 0, len(m.shown)+2*len(m.sections))
+	lineOf = make([]int, len(m.shown))
+	prev := -1
+	for row, h := range m.shown {
+		s := m.sectionOf[h.index]
+		if m.sectioned && s != prev {
+			if m.sections[s].Title != "" {
+				lines = append(lines, line{kind: lineTitle, section: s})
+			}
+			lines = append(lines, line{kind: lineHeader, section: s})
+			prev = s
+		}
+		lineOf[row] = len(lines)
+		lines = append(lines, line{kind: lineItem, section: s, row: row})
+	}
+	return lines, lineOf
+}
+
+// visibleRows is how many lines of the scrolling window one frame draws: at most
+// Options.MaxRows, fewer on a short terminal, never fewer than one. For a flat
+// request these are item rows, and the prompt, the header and the footer take
+// three lines of the terminal (the title a fourth when the request has one). For
+// a sectioned request the section titles and headers are lines of the window
+// themselves, so only the prompt and the footer (and the title) are chrome.
 func (m Model) visibleRows() int {
 	n := m.opts.MaxRows
 	if m.height > 0 {
 		chrome := 3
+		if m.sectioned {
+			chrome = 2
+		}
 		if m.req.Title != "" {
 			chrome++
 		}
@@ -202,14 +258,27 @@ func (m Model) move(delta int) Model {
 	return m.scroll()
 }
 
-// scroll keeps the cursor inside the visible window.
+// scroll keeps the cursor row inside the visible window, counting drawn lines
+// (research Pitfall 2). When the cursor is on the first row of a section, the
+// window starts no lower than that section's title line, so its title and header
+// come into view with it, as far as the window is tall enough: the cursor row
+// itself always wins.
 func (m Model) scroll() Model {
-	vis := m.visibleRows()
-	if m.cursor < m.offset {
-		m.offset = m.cursor
+	if len(m.shown) == 0 {
+		m.offset = 0
+		return m
 	}
-	if m.cursor >= m.offset+vis {
-		m.offset = m.cursor - vis + 1
+	vis := m.visibleRows()
+	cur := m.lineOf[m.cursor]
+	top := cur
+	for top > 0 && m.lines[top-1].kind != lineItem {
+		top--
+	}
+	if top < m.offset {
+		m.offset = max(top, cur-vis+1)
+	}
+	if cur >= m.offset+vis {
+		m.offset = cur - vis + 1
 	}
 	m.offset = max(m.offset, 0)
 	return m
@@ -323,19 +392,18 @@ func (m Model) View() tea.View {
 		out = append(out, head(0))
 	}
 
-	end := min(m.offset+m.visibleRows(), len(m.shown))
-	prev := -1
-	for row := m.offset; row < end; row++ {
-		// A sectioned request draws a section's title line and its own header
-		// before the section's first row (D-12).
-		if s := m.sectionOf[m.shown[row].index]; m.sectioned && s != prev {
-			if t := m.sections[s].Title; t != "" {
-				out = append(out, m.st.title.Render(sectionLine(t)))
-			}
-			out = append(out, head(s))
-			prev = s
+	// The window: item rows and, in a sectioned request, each visible section's
+	// title line and its own header before its rows (D-12).
+	end := min(m.offset+m.visibleRows(), len(m.lines))
+	for _, ln := range m.lines[min(m.offset, end):end] {
+		switch ln.kind {
+		case lineTitle:
+			out = append(out, m.st.title.Render(sectionLine(m.sections[ln.section].Title)))
+		case lineHeader:
+			out = append(out, head(ln.section))
+		default:
+			out = append(out, m.row(ln.row))
 		}
-		out = append(out, m.row(row))
 	}
 	out = append(out, lead+m.st.faint.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.items))))
 	if m.opts.PromptBottom {
