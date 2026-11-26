@@ -390,8 +390,16 @@ func TestUpdate(t *testing.T) {
 			if rc := e.a.runUpdate(args); rc != 0 {
 				t.Errorf("%q: rc = %d", args, rc)
 			}
-			if out := e.a.Stdout.(interface{ String() string }).String(); !strings.Contains(out, "usage: review update <alias>") {
-				t.Errorf("%q: stdout = %q", args, out)
+			out := e.a.Stdout.(interface{ String() string }).String()
+			for _, want := range []string{
+				"usage: review update <alias or bug> [--bug ID]... [--no-bugs]",
+				"update JIRA-1234",
+				"update p72-fix --bug JIRA-1240 --dry-run",
+				"--bugs-closed",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%q: stdout lacks %q: %s", args, want, out)
+				}
 			}
 		}
 		if len(e.execs) != 0 {

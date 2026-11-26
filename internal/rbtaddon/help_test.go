@@ -87,6 +87,32 @@ func TestWrapperHelp(t *testing.T) {
 			if !strings.Contains(out.String(), "the original rbt: rbt-ordinary") {
 				t.Errorf("stdout does not name the escape hatch:\n%s", out)
 			}
+			// D-17: the bug flags are always listed, after --dry-run, in the same column.
+			lines := strings.Split(out.String(), "\n")
+			col := func(prefix string) int {
+				for _, l := range lines {
+					if rest, ok := strings.CutPrefix(l, "  "+prefix); ok {
+						return len(l) - len(strings.TrimLeft(rest, " "))
+					}
+				}
+				return -1
+			}
+			dry := col("--dry-run")
+			for _, flag := range []string{"--bug ID", "--no-bugs"} {
+				if !strings.Contains(out.String(), "  "+flag+" ") {
+					t.Errorf("stdout does not describe %s:\n%s", flag, out)
+				}
+				if got := col(flag); got != dry {
+					t.Errorf("%s description starts at column %d, --dry-run's at %d:\n%s", flag, got, dry, out)
+				}
+			}
+			flags := out.String()[strings.Index(out.String(), "wrapper flags"):]
+			if strings.Index(flags, "--no-bugs") < strings.Index(flags, "--dry-run") || strings.Index(flags, "--bug ID") < strings.Index(flags, "--dry-run") {
+				t.Errorf("the bug flags must come after --dry-run:\n%s", out)
+			}
+			if strings.Count(out.String(), "usage: xr ") != 1 || strings.Contains(strings.SplitN(out.String(), "\n", 2)[0], "--bug") {
+				t.Errorf("the usage line must stay as it was:\n%s", out)
+			}
 		})
 	}
 	t.Run("real rbt's help comes first, its failing status is ignored", func(t *testing.T) {
@@ -113,7 +139,7 @@ func TestWrapperHelp(t *testing.T) {
 			if rc := a.safeWrap(args); rc != 0 {
 				t.Fatalf("%v: rc = %d (stderr %q)", args, rc, errb)
 			}
-			if !strings.Contains(out.String(), "usage: xr update <alias>") || errb.Len() != 0 {
+			if !strings.Contains(out.String(), "usage: xr update <alias or bug>") || errb.Len() != 0 {
 				t.Errorf("%v: stdout %q stderr %q", args, out, errb)
 			}
 		}
@@ -140,7 +166,7 @@ func TestReviewOverview(t *testing.T) {
 		if rc := a.review([]string{word}); rc != 0 {
 			t.Fatalf("%s: rc = %d", word, rc)
 		}
-		for _, want := range []string{"usage: xv <verb> [args]", "xv update", "these also work as xr <verb>"} {
+		for _, want := range []string{"usage: xv <verb> [args]", "xv update", "these also work as xr <verb>", "post new changes to the review request an alias or bug names"} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("%s: stdout lacks %q:\n%s", word, want, out)
 			}
