@@ -1,6 +1,7 @@
 package rbtaddon
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 // updEnv is one `update` call over rbt profiles and one recorded request, with the
@@ -39,7 +41,47 @@ func newUpdEnv(t *testing.T, recorded string, ps ...Profile) *updEnv {
 		t.Fatal(err)
 	}
 	e.a.Ctx = addonsdk.Context{AddonConfig: profiles.Path, ConfigDir: dir, CommandID: "review"}
+	// No update test may reach the developer's terminal or open a prompt unasked.
+	oldTTY, oldPrompt, oldPick := openTTY, runBugPrompt, pickStub
+	t.Cleanup(func() { openTTY, runBugPrompt, pickStub = oldTTY, oldPrompt, oldPick })
+	openTTY = func() (*os.File, error) { return nil, errors.New("no controlling terminal") }
+	runBugPrompt = func(*os.File, string, []bugChoice) (string, error) {
+		t.Error("the bug prompt opened, want it not to")
+		return "skip", nil
+	}
+	pickStub = func(req protocol.PickRequest) (string, error) {
+		t.Errorf("the picker opened (%q), want it not to", req.Title)
+		return "", addonsdk.ErrCancelled
+	}
 	return e
+}
+
+// seedReq adds a request to the records file.
+func (e *updEnv) seedReq(t *testing.T, q Request) {
+	t.Helper()
+	if q.ServerSource == "" {
+		q.ServerSource = sourceProfile
+	}
+	if err := (&RecordStore{Path: e.records}).AddRequest(q); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pickAnswers makes the picker answer in turn and returns what it was asked.
+func (e *updEnv) pickAnswers(t *testing.T, answers ...pickAnswer) *[]protocol.PickRequest {
+	t.Helper()
+	var asked []protocol.PickRequest
+	pickStub = func(req protocol.PickRequest) (string, error) {
+		asked = append(asked, req)
+		if len(answers) == 0 {
+			t.Errorf("the picker was asked %d times, want fewer", len(asked))
+			return "", addonsdk.ErrCancelled
+		}
+		a := answers[0]
+		answers = answers[1:]
+		return a.id, a.err
+	}
+	return &asked
 }
 
 func (e *updEnv) recordBytes(t *testing.T) string {
@@ -287,10 +329,14 @@ func TestUpdate(t *testing.T) {
 			t.Error("update wrote the records")
 		}
 	})
-	t.Run("an unknown alias is refused", func(t *testing.T) {
+	t.Run("no exact match opens the picker pre-filtered, and a usage error is still a usage error", func(t *testing.T) {
 		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
-		if rc := e.a.runUpdate([]string{"nosuch"}); rc != 2 || !strings.Contains(e.stderr.String(), "no review request alias nosuch") {
-			t.Errorf("rc = %d, stderr = %q", rc, e.stderr)
+		asked := e.pickAnswers(t, pickAnswer{err: addonsdk.ErrCancelled})
+		if rc := e.a.runUpdate([]string{"nosuch"}); rc != 130 {
+			t.Errorf("rc = %d, want 130 (the picker was cancelled)", rc)
+		}
+		if !strings.Contains(e.stderr.String(), "no review request alias or bug nosuch") || len(*asked) != 1 || (*asked)[0].Query != "nosuch" {
+			t.Errorf("stderr = %q, asked %+v", e.stderr, *asked)
 		}
 		if rc := e.a.runUpdate(nil); rc != 2 {
 			t.Errorf("no alias: rc = %d, want 2", rc)
@@ -350,6 +396,196 @@ func TestUpdate(t *testing.T) {
 		}
 		if len(e.execs) != 0 {
 			t.Errorf("rbt ran: %+v", e.execs)
+		}
+	})
+}
+
+// TestUpdateResolve: `update X` finds the request by alias, then by bug ID, and
+// asks the core picker when that does not name exactly one request (D-11).
+func TestUpdateResolve(t *testing.T) {
+	two := func(t *testing.T) *updEnv {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "p73-ui", Server: "https://rb.a", ID: 4570, Bugs: []string{"JIRA-2"}})
+		e.seedReq(t, Request{Alias: "p73-api", Server: "https://rb.a", ID: 4571, Bugs: []string{"JIRA-2"}})
+		return e
+	}
+	idsOfReq := func(req protocol.PickRequest) []string {
+		var ids []string
+		for _, it := range req.Items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+
+	t.Run("a unique bug updates its request without asking", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "p73-ui", Server: "https://rb.a", ID: 4570, Bugs: []string{"JIRA-1"}})
+		if rc := e.a.runUpdate([]string{"JIRA-1"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		argv := e.argv(t)
+		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4570"}) {
+			t.Errorf("argv = %q, want -r 4570", argv)
+		}
+	})
+
+	t.Run("a bug with several requests opens the picker on exactly those", func(t *testing.T) {
+		e := two(t)
+		asked := e.pickAnswers(t, pickAnswer{id: "r:p73-api"})
+		if rc := e.a.runUpdate([]string{"JIRA-2"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("the picker was asked %d times, want once", len(*asked))
+		}
+		req := (*asked)[0]
+		if got, want := idsOfReq(req), []string{"r:p73-ui", "r:p73-api"}; !slices.Equal(got, want) {
+			t.Errorf("rows = %v, want %v", got, want)
+		}
+		if req.Query != "" || req.Title != "review update: which review request?" || req.Prompt != "> " {
+			t.Errorf("request = %+v", req)
+		}
+		argv := e.argv(t)
+		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4571"}) {
+			t.Errorf("argv = %q, want -r 4571", argv)
+		}
+	})
+
+	t.Run("a name that is an alias and a bug shows both requests once each", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "JIRA-3", Server: "https://rb.a", ID: 4580})
+		e.seedReq(t, Request{Alias: "p74", Server: "https://rb.a", ID: 4581, Bugs: []string{"JIRA-3"}})
+		asked := e.pickAnswers(t, pickAnswer{id: "r:JIRA-3"})
+		if rc := e.a.runUpdate([]string{"JIRA-3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("the picker was asked %d times, want once", len(*asked))
+		}
+		if got, want := idsOfReq((*asked)[0]), []string{"r:JIRA-3", "r:p74"}; !slices.Equal(got, want) {
+			t.Errorf("rows = %v, want %v", got, want)
+		}
+		argv := e.argv(t)
+		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4580"}) {
+			t.Errorf("argv = %q", argv)
+		}
+	})
+
+	t.Run("an alias that is also the bug of its own request needs no question", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "JIRA-3", Server: "https://rb.a", ID: 4580, Bugs: []string{"JIRA-3"}})
+		if rc := e.a.runUpdate([]string{"JIRA-3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+	})
+
+	t.Run("no exact match says so and opens the picker over every request with the text as the query", func(t *testing.T) {
+		e := two(t)
+		asked := e.pickAnswers(t, pickAnswer{id: "r:p72-fix"})
+		if rc := e.a.runUpdate([]string{"fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if !strings.Contains(e.stderr.String(), "no review request alias or bug fix\n") {
+			t.Errorf("stderr = %q", e.stderr)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("the picker was asked %d times, want once", len(*asked))
+		}
+		req := (*asked)[0]
+		if req.Query != "fix" || !slices.Equal(idsOfReq(req), []string{"r:p72-fix", "r:p73-ui", "r:p73-api"}) {
+			t.Errorf("query %q rows %v", req.Query, idsOfReq(req))
+		}
+		argv := e.argv(t)
+		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4567"}) {
+			t.Errorf("argv = %q", argv)
+		}
+	})
+
+	t.Run("no requests at all is a refusal pointing at alias add", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		if err := os.Remove(e.records); err != nil {
+			t.Fatal(err)
+		}
+		if rc := e.a.runUpdate([]string{"anything"}); rc != 2 {
+			t.Fatalf("rc = %d, want 2", rc)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "no review request aliases yet; see review alias add") {
+			t.Errorf("stderr = %q", got)
+		}
+	})
+
+	t.Run("a bug with no requests is refused", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		if err := (&RecordStore{Path: e.records}).AddBug(Bug{ID: "JIRA-4"}); err != nil {
+			t.Fatal(err)
+		}
+		if rc := e.a.runUpdate([]string{"JIRA-4"}); rc != 2 {
+			t.Fatalf("rc = %d, want 2", rc)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "bug JIRA-4 has no review requests; see review bug show JIRA-4") {
+			t.Errorf("stderr = %q", got)
+		}
+		if len(e.execs) != 0 {
+			t.Errorf("rbt ran: %+v", e.execs)
+		}
+	})
+
+	t.Run("without a terminal every picker case exits 75 and rbt does not run; a cancel exits 130", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, arg string
+			err       error
+			want      int
+		}{
+			{"several requests", "JIRA-2", addonsdk.ErrNoTTY, 75},
+			{"no match", "zzz", addonsdk.ErrNoTTY, 75},
+			{"cancel", "JIRA-2", addonsdk.ErrCancelled, 130},
+		} {
+			e := two(t)
+			e.pickAnswers(t, pickAnswer{err: tc.err})
+			if rc := e.a.runUpdate([]string{tc.arg}); rc != tc.want {
+				t.Errorf("%s: rc = %d, want %d", tc.name, rc, tc.want)
+			}
+			if len(e.execs) != 0 {
+				t.Errorf("%s: rbt ran: %+v", tc.name, e.execs)
+			}
+		}
+	})
+
+	t.Run("an unknown picker answer is exit 1", func(t *testing.T) {
+		e := two(t)
+		e.pickAnswers(t, pickAnswer{id: "r:ghost"})
+		if rc := e.a.runUpdate([]string{"JIRA-2"}); rc != 1 {
+			t.Fatalf("rc = %d, want 1", rc)
+		}
+		if !strings.Contains(e.stderr.String(), "review update: the picker returned an unknown choice") || len(e.execs) != 0 {
+			t.Errorf("stderr = %q, execs %+v", e.stderr, e.execs)
+		}
+	})
+
+	t.Run("the server rule applies to the chosen request", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "p80-x", Server: "https://rb.b", ID: 4600, Bugs: []string{"JIRA-5"}})
+		e.seedReq(t, Request{Alias: "p80-y", Server: "https://rb.a", ID: 4601, Bugs: []string{"JIRA-5"}})
+		e.pickAnswers(t, pickAnswer{id: "r:p80-x"})
+		if rc := e.a.runUpdate([]string{"JIRA-5"}); rc != 2 {
+			t.Fatalf("rc = %d, want 2", rc)
+		}
+		got := e.stderr.String()
+		for _, want := range []string{"p80-x", "https://rb.b", "(review request 4600)", "https://rb.a"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("stderr = %q, want %q", got, want)
+			}
+		}
+		if len(e.execs) != 0 {
+			t.Errorf("rbt ran: %+v", e.execs)
+		}
+	})
+
+	t.Run("a unique bug on another server is refused too", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "p80-x", Server: "https://rb.b", ID: 4600, Bugs: []string{"JIRA-5"}})
+		if rc := e.a.runUpdate([]string{"JIRA-5"}); rc != 2 || len(e.execs) != 0 {
+			t.Fatalf("rc = %d, execs %+v", rc, e.execs)
 		}
 	})
 }

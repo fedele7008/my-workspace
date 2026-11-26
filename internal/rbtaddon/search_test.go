@@ -493,6 +493,23 @@ func TestSearchAction(t *testing.T) {
 		}
 	})
 
+	t.Run("menu update uses the held request, not a second resolution", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.seedReq(t, Request{Alias: "JIRA-1", Server: "https://rb.a", ID: 4700})
+		e.seedReq(t, Request{Alias: "p90", Server: "https://rb.a", ID: 4701, Bugs: []string{"JIRA-1"}})
+		asked := e.pickAnswers(t, pickAnswer{id: "r:JIRA-1"}, pickAnswer{id: "update"})
+		if code := e.a.runSearch([]string{"--action", "JIRA-1"}); code != 0 {
+			t.Fatalf("code = %d: %s", code, e.stderr)
+		}
+		if len(*asked) != 2 {
+			t.Fatalf("the picker was asked %d times (%v), want 2 (search, menu)", len(*asked), *asked)
+		}
+		argv := e.argv(t)
+		if got := argv[len(argv)-2:]; !slices.Equal(got, []string{"-r", "4700"}) {
+			t.Errorf("argv = %q, want the held request 4700", argv)
+		}
+	})
+
 	t.Run("update's refusal is the exit status", func(t *testing.T) {
 		e := newSearchEnv(t, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "update"})
 		e.seedSearch(t)

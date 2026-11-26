@@ -168,8 +168,8 @@ func searchRows(r Records) []protocol.PickItem {
 
 // pickIn asks the picker and returns its answer, or the exit code to end with: 130
 // for a cancel and 75 for no terminal (the core has already listed the candidates),
-// 1 for any other failure.
-func (a *App) pickIn(req protocol.PickRequest) (id string, code int, ok bool) {
+// 1 for any other failure. verb names the command in that failure's line.
+func (a *App) pickIn(verb string, req protocol.PickRequest) (id string, code int, ok bool) {
 	id, err := a.askPicker(req)
 	switch {
 	case errors.Is(err, addonsdk.ErrCancelled):
@@ -177,7 +177,7 @@ func (a *App) pickIn(req protocol.PickRequest) (id string, code int, ok bool) {
 	case errors.Is(err, addonsdk.ErrNoTTY):
 		return "", protocol.PickExitNoTTY, false
 	case err != nil:
-		fmt.Fprintf(a.Stderr, "%s search: %s\n", a.name("review"), matcher.Sanitize(err.Error()))
+		fmt.Fprintf(a.Stderr, "%s %s: %s\n", a.name("review"), verb, matcher.Sanitize(err.Error()))
 		return "", 1, false
 	}
 	return id, 0, true
@@ -210,7 +210,7 @@ func (a *App) runSearch(args []string) int {
 		fmt.Fprintf(a.Stderr, "%s search: showing the first %d of %d entries\n", a.name("review"), protocol.PickMaxItems, len(rows))
 		rows = rows[:protocol.PickMaxItems]
 	}
-	id, code, ok := a.pickIn(protocol.PickRequest{
+	id, code, ok := a.pickIn("search", protocol.PickRequest{
 		Title:  a.name("review") + " search",
 		Header: searchHeader,
 		Items:  rows,
@@ -257,7 +257,7 @@ func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	for i, q := range reqs {
 		rows[i] = requestRow(q)
 	}
-	id, code, ok := a.pickIn(protocol.PickRequest{
+	id, code, ok := a.pickIn("search", protocol.PickRequest{
 		Title:  matcher.Sanitize(bugID) + " requests",
 		Header: searchHeader,
 		Items:  rows,
@@ -286,7 +286,7 @@ var menuItems = []protocol.PickItem{
 // requestMenu asks which action to take on q and runs it. The menu's title names
 // the request.
 func (a *App) requestMenu(recs Records, q Request) int {
-	id, code, ok := a.pickIn(protocol.PickRequest{
+	id, code, ok := a.pickIn("search", protocol.PickRequest{
 		Title:  matcher.Sanitize(fmt.Sprintf("%s (#%d on %s)", q.Alias, q.ID, q.Server)),
 		Header: []string{"action", "what it does"},
 		Items:  menuItems,

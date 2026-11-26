@@ -129,10 +129,30 @@ func (a *App) runUpdate(args []string) int {
 	if !ok {
 		return code
 	}
+	rec, code, ok := a.resolveUpdateTarget(recs, args[i])
+	if !ok {
+		return code
+	}
+	return a.updateRecord(rec, own, rest)
+}
+
+// resolveUpdateTarget finds the review request arg names (D-11): the request, or
+// the exit code to end with.
+func (a *App) resolveUpdateTarget(recs Records, arg string) (Request, int, bool) {
+	name := a.name(a.cmdID())
+	alias := aliasArg(arg)
 	rec, found := recs.byAlias(alias)
 	if !found {
-		return a.recFailure("update", refuse("no review request alias %s; see %s alias ls", matcher.Sanitize(alias), name))
+		return Request{}, a.recFailure("update", refuse("no review request alias %s; see %s alias ls", matcher.Sanitize(alias), name)), false
 	}
+	return rec, 0, true
+}
+
+// updateRecord posts new changes to rec: the server rule, the plan, then a dry run
+// or the run. Whichever way rec was chosen, the server rule runs here (T-04.3-17).
+func (a *App) updateRecord(rec Request, own ownFlags, rest []string) int {
+	name := a.name(a.cmdID())
+	alias := rec.Alias
 	if passed("post", rest, "rid") || passed("post", rest, "update") {
 		return a.recFailure("update", refuse("update sets -r itself; remove -r/-u from the arguments"))
 	}
