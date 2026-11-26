@@ -202,6 +202,18 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	key := repoKey(repo)
 	taken := func(alias string) bool { _, used := recs.byAlias(alias); return used }
 	ans := offerAnswer{Alias: suggestAlias(key, gitBranch(), id, taken), Taken: taken}
+	// The IDs the post carried open the form filled in (D-01, D-05): a bug that has a
+	// record is ticked in the list, since the list offers only recorded bugs, and the
+	// others are typed into the new-bug field. No IDs, no change (D-16).
+	var typed []string
+	for _, b := range ids {
+		if _, known := recs.bug(b); known {
+			ans.Bugs = append(ans.Bugs, b)
+		} else {
+			typed = append(typed, b)
+		}
+	}
+	ans.NewBug = strings.Join(typed, ", ")
 	title := fmt.Sprintf("save review request #%d (%s)", id, matcher.Sanitize(servers[0]))
 	if err := runOfferForm(tty, title, recs.Bugs, &ans); err != nil {
 		var interrupted *formrun.InterruptedError
@@ -212,24 +224,17 @@ func (a *App) afterPost(p Plan, tail []byte) {
 		return
 	}
 
-	bugs := slices.Clone(ans.Bugs)
-	if nb := strings.TrimSpace(ans.NewBug); nb != "" && !slices.Contains(bugs, nb) {
-		bugs = append(bugs, nb)
-	}
+	// Every ID of the new-bug field is filed under, as rbt splits the list.
+	bugs := mergeBugs(ans.Bugs, splitBugIDs(ans.NewBug))
 	q := Request{
 		Alias: strings.TrimSpace(ans.Alias), Server: servers[0], ID: id, ServerSource: sources[0],
 		Repo: key, Note: strings.TrimSpace(ans.Note), Bugs: bugs, Created: time.Now().UTC(),
 	}
-	if err := store.AddRequest(q); err != nil {
+	created, err := store.addRequest(q)
+	if err != nil {
 		fmt.Fprintf(a.Stderr, "review request %d created, not saved: %s\n", id, matcher.Sanitize(err.Error()))
 		a.postHint(id)
 		return
-	}
-	var created []string
-	for _, b := range q.Bugs {
-		if _, exists := recs.bug(b); !exists {
-			created = append(created, b)
-		}
 	}
 	a.noteCreatedBugs(created)
 	fmt.Fprintf(a.Stderr, "saved review request %d as %s\n", id, q.Alias)
@@ -260,7 +265,14 @@ func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, sou
 
 // validNewBugs checks the new-bug field: empty, or a list (comma and space, as rbt
 // splits it) whose every element is a valid bug ID.
-func validNewBugs(s string) error { return nil }
+func validNewBugs(s string) error {
+	for _, id := range splitBugIDs(strings.TrimSpace(s)) {
+		if err := validBugID(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // offerForm asks on tty which existing bugs the review request is filed under
 // (omitted when there are none), an optional new bug, the alias and an optional
@@ -281,12 +293,7 @@ func offerForm(tty *os.File, title string, bugs []Bug, a *offerAnswer) error {
 		validate func(string) error
 	}
 	inputs := []input{
-		{"new bug (optional)", &a.NewBug, func(s string) error {
-			if s = strings.TrimSpace(s); s == "" {
-				return nil
-			}
-			return validBugID(s)
-		}},
+		{"new bug (optional)", &a.NewBug, validNewBugs},
 		{"alias", &a.Alias, func(s string) error {
 			s = strings.TrimSpace(s)
 			if err := validAlias(s); err != nil {

@@ -361,7 +361,7 @@ func TestAfterPost(t *testing.T) {
 		if !ok || !slices.Equal(q.Bugs, []string{"A-1", "A-2", "A-3"}) {
 			t.Fatalf("record = %+v (found %v), want it under A-1, A-2, A-3\nstderr: %s", q, ok, e.stderr)
 		}
-		for _, line := range []string{"created bug A-2 (see rv bug edit)\n", "created bug A-3 (see rv bug edit)\n", "saved review request 77 as rr77\n"} {
+		for _, line := range []string{"created bug A-2 (see rbt bug edit)\n", "created bug A-3 (see rbt bug edit)\n", "saved review request 77 as rr77\n"} {
 			if !strings.Contains(e.stderr.String(), line) {
 				t.Errorf("stderr %q lacks %q", e.stderr, line)
 			}

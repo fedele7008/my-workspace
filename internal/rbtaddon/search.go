@@ -351,8 +351,10 @@ func (a *App) editRequest(recs Records, q Request) int {
 			bugs = append(bugs, b)
 		}
 	}
-	if nb := strings.TrimSpace(ans.NewBug); nb != "" && !slices.Contains(bugs, nb) {
-		bugs = append(bugs, nb)
+	for _, nb := range splitBugIDs(ans.NewBug) {
+		if !slices.Contains(bugs, nb) {
+			bugs = append(bugs, nb)
+		}
 	}
 	changed := false
 	nq, created, err := a.recordStore().updateRequest(q.Alias, func(r *Request) error {
