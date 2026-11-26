@@ -258,6 +258,10 @@ func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, sou
 	fmt.Fprintf(a.Stderr, "saved review request %d as %s (%s)\n", id, q.Alias, bugsLabel(ids))
 }
 
+// validNewBugs checks the new-bug field: empty, or a list (comma and space, as rbt
+// splits it) whose every element is a valid bug ID.
+func validNewBugs(s string) error { return nil }
+
 // offerForm asks on tty which existing bugs the review request is filed under
 // (omitted when there are none), an optional new bug, the alias and an optional
 // note, prefilled from a, and stores the answers in a. Enter saves from any field

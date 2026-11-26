@@ -344,6 +344,86 @@ func TestAfterPost(t *testing.T) {
 			t.Errorf("records = %+v, want only the first request", recs.Requests)
 		}
 	})
+	t.Run("bug IDs pre-fill the form: recorded ones ticked, the others typed in", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		if err := e.store().AddBug(Bug{ID: "A-1", Title: "known"}); err != nil {
+			t.Fatal(err)
+		}
+		e.withTTY(t, nil)
+		e.a.afterPost(planOf("https://rb.test", 0, "--bugs-closed=A-1,A-2,A-3"), post("77", "https://rb.test"))
+		if !slices.Equal(e.asked.Bugs, []string{"A-1"}) || e.asked.NewBug != "A-2, A-3" {
+			t.Errorf("the form was prefilled with bugs %q and new bug %q, want [A-1] and %q", e.asked.Bugs, e.asked.NewBug, "A-2, A-3")
+		}
+		if e.asked.Alias != "rr77" || !strings.Contains(e.title, "77") {
+			t.Errorf("alias %q, title %q: the rest of the form must be as before", e.asked.Alias, e.title)
+		}
+		q, ok := e.loaded(t).byID("https://rb.test", 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"A-1", "A-2", "A-3"}) {
+			t.Fatalf("record = %+v (found %v), want it under A-1, A-2, A-3\nstderr: %s", q, ok, e.stderr)
+		}
+		for _, line := range []string{"created bug A-2 (see rv bug edit)\n", "created bug A-3 (see rv bug edit)\n", "saved review request 77 as rr77\n"} {
+			if !strings.Contains(e.stderr.String(), line) {
+				t.Errorf("stderr %q lacks %q", e.stderr, line)
+			}
+		}
+		if strings.Contains(e.stderr.String(), "created bug A-1") {
+			t.Errorf("stderr %q says A-1 was created, it existed", e.stderr)
+		}
+	})
+	t.Run("Esc with prefilled bug IDs creates nothing", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		if err := e.store().AddBug(Bug{ID: "A-1"}); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(e.records)
+		e.withTTY(t, func(*offerAnswer) error { return formrun.ErrFormCancelled })
+		e.a.afterPost(planOf("https://rb.test", 0, "--bugs-closed=A-1,A-2"), post("77", "https://rb.test"))
+		if after, _ := os.ReadFile(e.records); !bytes.Equal(before, after) {
+			t.Errorf("rbt.reviews.yaml changed:\n%s\nwas:\n%s", after, before)
+		}
+		if strings.Contains(e.stderr.String(), "created bug") || strings.Contains(e.stderr.String(), "saved review request") {
+			t.Errorf("stderr = %q, want nothing created or saved", e.stderr)
+		}
+	})
+	t.Run("post -r of an unsaved id: only the IDs on the line are pre-selected", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		e.withTTY(t, nil)
+		e.a.afterPost(planOf("https://rb.test", 0, "-r", "9", "--bugs-closed=B-1"), post("9", "https://rb.test"))
+		if len(e.asked.Bugs) != 0 || e.asked.NewBug != "B-1" {
+			t.Errorf("prefill = bugs %q, new bug %q, want none and B-1", e.asked.Bugs, e.asked.NewBug)
+		}
+		if q, ok := e.loaded(t).byID("https://rb.test", 9); !ok || !slices.Equal(q.Bugs, []string{"B-1"}) {
+			t.Errorf("record = %+v (found %v)", q, ok)
+		}
+	})
+	t.Run("no bug IDs: the form is exactly Phase 4's", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		e.withTTY(t, nil)
+		e.a.afterPost(planOf("https://rb.test", 0), post("77", "https://rb.test"))
+		if e.asked.Bugs != nil || e.asked.NewBug != "" {
+			t.Errorf("prefill = bugs %q, new bug %q, want nothing", e.asked.Bugs, e.asked.NewBug)
+		}
+		if e.title != "save review request #77 (https://rb.test)" {
+			t.Errorf("title = %q", e.title)
+		}
+	})
+	t.Run("several new bugs typed in the field are all filed and created", func(t *testing.T) {
+		for _, typed := range []string{"X-1 X-2", "X-1,X-2", "X-1, X-2", " X-1 ,, X-2 "} {
+			e := newOfferEnv(t, "")
+			e.withTTY(t, func(a *offerAnswer) error { a.NewBug = typed; return nil })
+			e.a.afterPost(planOf("https://rb.test", 0), post("77", "https://rb.test"))
+			recs := e.loaded(t)
+			q, ok := recs.byID("https://rb.test", 77)
+			if !ok || !slices.Equal(q.Bugs, []string{"X-1", "X-2"}) {
+				t.Errorf("%q: record = %+v (found %v), want X-1, X-2\nstderr: %s", typed, q, ok, e.stderr)
+			}
+			for _, id := range []string{"X-1", "X-2"} {
+				if _, known := recs.bug(id); !known {
+					t.Errorf("%q: bug %s was not created", typed, id)
+				}
+			}
+		}
+	})
 	t.Run("an unusable records file is reported and rbt's result is untouched", func(t *testing.T) {
 		e := newOfferEnv(t, "")
 		if err := os.WriteFile(e.records, []byte("schema: 9\n"), 0o600); err != nil {
@@ -358,6 +438,21 @@ func TestAfterPost(t *testing.T) {
 			t.Errorf("the file was rewritten: %q", b)
 		}
 	})
+}
+
+// TestValidNewBugs: the new-bug field is empty, or a list split like rbt splits it
+// (comma and space) whose every element is a valid bug ID; a tab is refused.
+func TestValidNewBugs(t *testing.T) {
+	for _, ok := range []string{"", "  ", "A-1", "A-1, A-2", "A-1 A-2", "A-1,A-2", ",", " A-1 ,, A-2 "} {
+		if err := validNewBugs(ok); err != nil {
+			t.Errorf("validNewBugs(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"A-1,\tB", "A\tB", "A-1 \x1b[31m", strings.Repeat("x", 65), "A-1, " + strings.Repeat("y", 65)} {
+		if err := validNewBugs(bad); err == nil {
+			t.Errorf("validNewBugs(%q) = nil, want a refusal", bad)
+		}
+	}
 }
 
 // TestAfterPostServer: the server a saved request gets is the one rbt was told (a

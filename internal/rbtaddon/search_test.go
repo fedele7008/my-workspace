@@ -399,6 +399,25 @@ func TestSearchAction(t *testing.T) {
 		}
 	})
 
+	t.Run("edit takes several new bugs in one field", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "edit"})
+		e.seedSearch(t)
+		e.withTTY(t, func(ans *offerAnswer) error { ans.NewBug = "N-1, N-2"; return nil })
+		if code := e.a.runSearch([]string{"--action"}); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		recs := e.loaded(t)
+		q, ok := recs.byAlias("p72-fix")
+		if !ok || !reflect.DeepEqual(q.Bugs, []string{"JIRA-1", "N-1", "N-2"}) {
+			t.Errorf("edited request = %+v (found %v), want it under JIRA-1, N-1, N-2", q, ok)
+		}
+		for _, id := range []string{"N-1", "N-2"} {
+			if _, known := recs.bug(id); !known {
+				t.Errorf("bug %s was not created", id)
+			}
+		}
+	})
+
 	t.Run("edit's form refuses another request's alias but accepts its own", func(t *testing.T) {
 		e := newSearchEnv(t, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "edit"})
 		e.seedSearch(t)
