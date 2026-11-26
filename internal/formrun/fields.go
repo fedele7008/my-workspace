@@ -18,6 +18,15 @@ var (
 	CancelKeys = []string{"esc", "ctrl+c"}
 )
 
+// The keys that leave a list field (a multi-select) for the previous or next
+// field. They are the part of PrevKeys and NextKeys that does not also move the
+// list's own cursor: inside a list, Up/Down and Ctrl-P/Ctrl-N move its cursor,
+// so only Ctrl-K and Ctrl-J (with Shift-Tab and Tab) move between fields (D-02).
+var (
+	ListPrevKeys = []string{"ctrl+k"}
+	ListNextKeys = []string{"ctrl+j"}
+)
+
 // FieldKeys is the hint line under a multi-field form: move (only when there is
 // more than one field), save and cancel. huh's own footer would say "enter next"
 // and "shift+tab back", which are not what these forms do.
@@ -75,9 +84,10 @@ type Redrawn struct{}
 //   - Enter submits from any field, but only when every field passes its rule;
 //     otherwise focus goes to the first invalid field and its error is shown, and
 //     nothing is submitted.
-//   - While a list field (list[i] true: a multi-select) is focused, the movement
-//     keys belong to its own cursor and reach it unchanged; Tab and Shift-Tab
-//     still move between fields.
+//   - Inside a list field (list[i] true: a multi-select) Up/Down and Ctrl-N/P
+//     move its own cursor and reach it unchanged, and Space toggles. Ctrl-J/K
+//     (ListNextKeys, ListPrevKeys), Tab and Shift-Tab move between fields, with
+//     the same edge and check rules as above (D-02).
 //
 // Esc and Ctrl-C are huh's Quit binding (see runBody). fields are the inputs of f
 // in order; checks[i] returns field i's current validation error (a nil func, or
@@ -111,7 +121,7 @@ func FieldsFilter(f *huh.Form, fields []huh.Field, checks []func() error, list [
 		switch name := k.String(); {
 		case slices.Contains(PrevKeys, name):
 			cur := focused()
-			if isList(cur) {
+			if isList(cur) && !slices.Contains(ListPrevKeys, name) {
 				return msg
 			}
 			if cur == 0 {
@@ -123,7 +133,7 @@ func FieldsFilter(f *huh.Form, fields []huh.Field, checks []func() error, list [
 			return moveFocus(f.PrevField)
 		case slices.Contains(NextKeys, name):
 			cur := focused()
-			if isList(cur) {
+			if isList(cur) && !slices.Contains(ListNextKeys, name) {
 				return msg
 			}
 			if cur == len(fields)-1 {
