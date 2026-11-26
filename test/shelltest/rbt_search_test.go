@@ -166,8 +166,8 @@ func TestRbtSearch(t *testing.T) {
 			if r.RC != 0 {
 				t.Fatalf("review search + Tab Enter rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
 			}
-			// Tab jumped to the first bug, JIRA-1, which prints its requests' lines.
-			if got, want := readOut(t, h, "pick"), "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"; got != want {
+			// Tab jumped to the first bug, JIRA-1, which prints its bug line (D-17).
+			if got, want := readOut(t, h, "pick"), "bug:JIRA-1\tlogin is slow\n"; got != want {
 				t.Errorf("stdout = %q, want %q (the bug JIRA-1)\ntranscript:\n%s", got, want, s.Transcript())
 			}
 			if !strings.Contains(s.Transcript(), "tab/←→ section") {

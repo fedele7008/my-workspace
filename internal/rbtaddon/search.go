@@ -40,12 +40,15 @@ func searchSpec(o *searchOptions) addonsdk.CommandSpec {
 	fs.SetInterspersed(true)
 	fs.BoolVar(&o.action, "action", false, "after the pick, offer a menu: update, show the URL, edit or remove the alias")
 	return addonsdk.CommandSpec{
-		Sub:     "search",
-		Summary: "pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL",
-		Usage:   "search [query...] [--action]",
+		Sub: "search",
+		Summary: "pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, " +
+			"a bug as bug:<ID> and its title, and either line works as update's name; " +
+			"alias: or bug: before the query keeps only that kind",
+		Usage: "search [alias:|bug:][query...] [--action]",
 		Examples: []string{
 			"search fix",
-			`update "$(review search fix)"`,
+			"search bug:JIRA",
+			`update "$(review search login)"`,
 			"search --action login",
 		},
 		Flags:   fs,
@@ -100,10 +103,17 @@ func reviewURL(server string, id int) string {
 // requestLine is what a picked request prints: alias, server, id and review URL,
 // separated by tabs, so `update "$(search ...)"` finds the alias before the first
 // tab (aliasArg) while a script can still cut the other fields. Every field is
-// plain text; none can hold a tab.
+// plain text; none can hold a tab. A picked bug prints bugLine instead.
 func requestLine(q Request) string {
 	server := matcher.Sanitize(q.Server)
 	return strings.Join([]string{matcher.Sanitize(q.Alias), server, strconv.Itoa(q.ID), reviewURL(server, q.ID)}, "\t")
+}
+
+// bugLine is what a picked bug prints (D-17): bug:<ID>, a tab and its title, so
+// `update "$(search ...)"` reads the bug through its prefix (nameArg) and a script
+// can cut the title. Both fields are sanitised, so the line holds exactly one tab.
+func bugLine(b Bug) string {
+	return kindBug + ":" + matcher.Sanitize(b.ID) + "\t" + matcher.Sanitize(b.Title)
 }
 
 // serverHost is how a server is shown in a row: the host (and port) when the server
@@ -114,11 +124,6 @@ func serverHost(server string) string {
 	}
 	return server
 }
-
-// searchHeader names the columns of the flat request pickers that still mix
-// requests and bugs under one header (update, the bug request picker); search
-// itself sends sections (searchSections).
-var searchHeader = []string{"alias or bug", "id", "server", "bugs"}
 
 // requestRow is the picker row of one request.
 func requestRow(q Request) protocol.PickItem {
@@ -245,11 +250,12 @@ func (a *App) pickIn(verb string, req protocol.PickRequest) (id string, code int
 
 // runSearch is `search [query...] [--action]`: it opens the core picker over every
 // saved review request and bug, pre-filtered with the query words, and prints what
-// was picked. A request prints its requestLine, a bug prints one for each request
-// filed under it. With --action the pick is followed by a menu instead (a bug first
-// by a second pick over its requests). Cancelling prints nothing and exits 130;
-// with no terminal the core lists the candidates on stderr and the exit status is
-// 75.
+// was picked. A request prints its requestLine, a bug its bugLine (D-17). An alias:
+// or bug: prefix on the first query word keeps only that kind's section, and the
+// rest of the word stays in the query (D-15). With --action the pick is followed by
+// a menu instead (a bug first by a second pick over its requests). Cancelling
+// prints nothing and exits 130; with no terminal the core lists the candidates on
+// stderr and the exit status is 75.
 func (a *App) runSearch(args []string) int {
 	var o searchOptions
 	spec := searchSpec(&o)
@@ -265,7 +271,32 @@ func (a *App) runSearch(args []string) int {
 		fmt.Fprintln(a.Stderr, "no bugs or review request aliases yet")
 		return 1
 	}
-	sections, total := capSections(searchSections(recs), protocol.PickMaxItems)
+	all := searchSections(recs)
+	var keep string
+	if len(rest) > 0 {
+		var word string
+		if word, keep = parseKindPrefix(rest[0]); keep != "" {
+			rest = slices.Concat([]string{word}, rest[1:])
+			if word == "" {
+				rest = rest[1:]
+			}
+		}
+	}
+	switch keep {
+	case kindAlias:
+		all = all[:1]
+	case kindBug:
+		all = all[1:]
+	}
+	if keep != "" && len(all[0].Items) == 0 {
+		if keep == kindBug {
+			fmt.Fprintln(a.Stderr, "no bugs yet")
+		} else {
+			fmt.Fprintln(a.Stderr, "no review request aliases yet")
+		}
+		return 1
+	}
+	sections, total := capSections(all, protocol.PickMaxItems)
 	if total > protocol.PickMaxItems {
 		fmt.Fprintf(a.Stderr, "%s search: showing the first %d of %d entries\n", a.name("review"), protocol.PickMaxItems, total)
 	}
@@ -296,21 +327,21 @@ func (a *App) runSearch(args []string) int {
 	return 1
 }
 
-// pickedBug handles a picked bug: its requests' lines, or with action a second pick
-// over those requests followed by the menu. A bug with no requests says so and
-// fails, unless action is set and the bug has a tracker link to open.
+// pickedBug handles a picked bug: without action its bugLine (D-17), which
+// `update "$(review search ...)"` resolves through the bug: prefix; with action a
+// second pick over its requests followed by the menu. With action a bug with no
+// requests says so and fails, unless it has a tracker link to open.
 //
 // When the bug has a link (bug_url, D-15) it is shown: on stderr after a plain pick,
-// because stdout must stay the request lines that `update "$(review search ...)"`
-// reads; with action, as a first menu row that opens it. The templates are looked
-// at only for a picked bug, and only a user with a bug_url pays for it.
+// because stdout must stay the one line that update reads; with action, as a first
+// menu row that opens it. The templates are looked at only for a picked bug, and
+// only a user with a bug_url pays for it.
 func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	reqs := recs.under(bugID)
+	bug, _ := recs.bug(bugID)
 	var link string
 	if linker := a.bugLinker(); linker != nil {
-		if bug, found := recs.bug(bugID); found {
-			link = linker(bug)
-		}
+		link = linker(bug)
 	}
 	if link != "" && action {
 		return a.bugMenu(recs, bugID, link, reqs)
@@ -318,15 +349,13 @@ func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	if link != "" {
 		fmt.Fprintf(a.Stderr, "bug %s: %s\n", matcher.Sanitize(bugID), matcher.Sanitize(link))
 	}
+	if !action {
+		fmt.Fprintln(a.Stdout, bugLine(bug))
+		return 0
+	}
 	if len(reqs) == 0 {
 		fmt.Fprintf(a.Stderr, "bug %s has no review requests\n", matcher.Sanitize(bugID))
 		return 1
-	}
-	if !action {
-		for _, q := range reqs {
-			fmt.Fprintln(a.Stdout, requestLine(q))
-		}
-		return 0
 	}
 	return a.pickBugRequest(recs, bugID, reqs)
 }
@@ -340,7 +369,7 @@ func (a *App) pickBugRequest(recs Records, bugID string, reqs []Request) int {
 	}
 	id, code, ok := a.pickIn("search", protocol.PickRequest{
 		Title:  matcher.Sanitize(bugID) + " requests",
-		Header: searchHeader,
+		Header: requestSectionHeader,
 		Items:  rows,
 		Prompt: "> ",
 	})

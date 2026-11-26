@@ -954,3 +954,13 @@ func TestSearchPrefixQuery(t *testing.T) {
 		}
 	})
 }
+
+// TestBugLine (T-04.4-23): a bug's pick line is bug:<ID>, one tab and the title,
+// both sanitised, so a hand-edited title can neither add a field nor reach the
+// terminal as a control sequence.
+func TestBugLine(t *testing.T) {
+	got := bugLine(Bug{ID: "JIRA-1", Title: "login\tis\x1b[31m slow\n"})
+	if strings.Count(got, "\t") != 1 || strings.ContainsAny(got, "\x1b\n") || !strings.HasPrefix(got, "bug:JIRA-1\t") {
+		t.Errorf("bugLine = %q, want bug:JIRA-1, one tab and a plain title", got)
+	}
+}
