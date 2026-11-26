@@ -185,7 +185,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </table>
 </div>
 <p>Four verbs are short calls: <code>__manifest</code>, <code>__init</code>, <code>__query</code> and <code>__complete</code>. The first three must answer within <code>core.addon_timeout</code>, 2 seconds by default. <code>__complete</code> has a shorter deadline, 500 ms, because the user is waiting at a Tab. The verb <code>run</code> is the interactive one: your add-on owns the terminal, Ctrl-C reaches it, and there is no time limit. How the short calls are isolated is in <a href="#how-the-short-calls-run">Details</a>.</p>
-<p>Four more verbs are optional: <code>__export</code>, <code>__import</code>, <code>__doctor</code> and <code>__validate</code>. The first three let your add-on move with the workspace and report its health. <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a> explains them. <code>__validate</code> checks a file your add-on owns, and <a href="#editable-files-and-validation">Editable files and validation</a> explains it.</p>
+<p>Five more verbs are optional: <code>__export</code>, <code>__import</code>, <code>__doctor</code>, <code>__validate</code> and <code>__fill</code>. The first three let your add-on move with the workspace and report its health. <a href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a> explains them. <code>__validate</code> checks a file your add-on owns and <code>__fill</code> adds the keys it is missing, and <a href="#editable-files-and-validation">Editable files and validation</a> explains both.</p>
 <p>One more verb, <code>__event</code>, is optional too. The core sends it when another add-on announces an event that your manifest lists under <code>events</code>. <a href="#listening-for-an-event">Listening for an event</a> explains it.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">The manifest</a></h3>
 <p>The manifest is how the core learns your add-on's name and commands, so every add-on needs one. Your program prints it as JSON when the core runs <code>__manifest</code>. Here is the repo add-on's manifest:</p>
@@ -239,7 +239,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>features</code></td>
-<td>Optional. What the add-on implements: <code>help</code>, <code>complete</code> and <code>validate</code>. You declare <code>help</code>, and the SDK adds the other two when you set their handlers. <code>my-workspace doctor</code> warns when <code>help</code> or <code>complete</code> is missing. See <a href="#help-and-completion">Help and completion</a>.</td>
+<td>Optional. What the add-on implements: <code>help</code>, <code>complete</code>, <code>validate</code> and <code>fill</code>. You declare <code>help</code>, and the SDK adds the other three when you set their handlers. <code>my-workspace doctor</code> warns when <code>help</code> or <code>complete</code> is missing. See <a href="#help-and-completion">Help and completion</a>.</td>
 </tr>
 <tr>
 <td><code>files</code></td>
@@ -247,7 +247,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>settings</code></td>
-<td>Optional. The keys of your add-on's own settings, each with a <code>key</code> and a <code>type</code> of <code>string</code>, <code>bool</code> or <code>list</code>, at most 64 in all. When the core writes your add-on's entry in <code>config.yaml</code>, it also writes every key under <code>settings</code> with an empty value, <code>""</code>, <code>false</code> or <code>[]</code>, and never changes a value that is already there. The list is a hint: an entry with an invalid key or an unknown type is skipped, and the rest of your manifest still works. An older core ignores the field. See <a href="dev-addon-protocol.html#manifest-handshake-and-cache">Add-on protocol and SDK</a>.</td>
+<td>Optional. The keys of your add-on's own settings, each with a <code>key</code> and a <code>type</code> of <code>string</code>, <code>bool</code> or <code>list</code>, at most 64 in all. When the core writes your add-on's entry in <code>config.yaml</code>, it also writes every key under <code>settings</code> with an empty value, <code>""</code>, <code>false</code> or <code>[]</code>, and never changes a value that is already there. Each entry may also have a <code>summary</code>, one short line that says what the setting does, shown below. The list is a hint: an entry with an invalid key or an unknown type is skipped, and the rest of your manifest still works. An older core ignores the field. See <a href="dev-addon-protocol.html#manifest-handshake-and-cache">Add-on protocol and SDK</a>.</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>
@@ -260,6 +260,16 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
+<p>A setting's <code>summary</code> becomes the comment of its line when the core adds the key, so the user can read in <code>config.yaml</code> what each setting is for. With these settings:</p>
+<pre><code class="language-json">"settings": [
+  {"key": "label", "type": "string", "summary": "text shown before each bookmark"},
+  {"key": "quiet", "type": "bool"}
+]</code></pre>
+<p><code>my-workspace addons enable</code> and <code>my-workspace config edit</code> write your entry's settings like this:</p>
+<pre><code class="language-yaml">    settings:
+      label: "" # text shown before each bookmark
+      quiet: false</code></pre>
+<p>A summary is plain text of at most 80 characters. The core drops one that is longer or holds a control character, and keeps the setting without a comment. A setting without a summary gets no comment. A value the user wrote is never changed, and a key that is already there gets no comment added.</p>
 <p>The core ignores fields it does not know, so manifests can grow without breaking older versions. A rejected manifest is remembered until your file changes, as <a href="#the-manifest-cache">Details</a> explains.</p>
 <h2 id="environment"><a class="anchor" href="#environment">Environment</a></h2>
 <p>The core tells your add-on where things are through environment variables, so you never hard-code a path. Every call carries these:</p>
@@ -309,7 +319,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </div>
 <p>For <code>run</code>, the core adds <code>MW_COMMAND_ID</code>, the command id, and <code>MW_DIRECTIVES</code>, the file to append directives to. It also passes on the user's whole environment. The short calls get a much smaller environment, listed in <a href="#the-environment-of-short-calls">Details</a>.</p>
 <p>An <code>__import</code> call also carries <code>MW_REQUEST_FD</code> and <code>MW_RESULT_FD</code>, the numbers of the file descriptors for its request and result.</p>
-<p>Two more variables carry the user's own choices. <code>MW_COMMAND_NAMES</code> holds the names the user gave your functions, and the core sets it on <code>run</code>, <code>__complete</code>, <code>__doctor</code> and <code>__validate</code>. <code>MW_UI</code> holds the message symbols, and the core sets it on <code>run</code>. <a href="#your-users-names">Your user's names</a> explains both.</p>
+<p>Two more variables carry the user's own choices. <code>MW_COMMAND_NAMES</code> holds the names the user gave your functions, and the core sets it on <code>run</code>, <code>__complete</code>, <code>__doctor</code>, <code>__validate</code> and <code>__fill</code>. <code>MW_UI</code> holds the message symbols, and the core sets it on <code>run</code>. <a href="#your-users-names">Your user's names</a> explains both.</p>
 <h2 id="directives"><a class="anchor" href="#directives">Directives</a></h2>
 <p>Directives are the only way your add-on can change the user's shell. Each one is a JSON object, such as a request to change directory. In <code>run</code>, append them one per line to the file named by <code>MW_DIRECTIVES</code>. Blank lines are ignored, and unknown fields are an error.</p>
 <div class="table-wrap">
@@ -464,8 +474,41 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
-<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P/Ctrl-K move up, Down/Ctrl-N/Ctrl-J move down, Enter chooses, and Esc or Ctrl-C cancels. Ctrl-J moves down and never chooses, but an Enter the user typed before the picker appeared still chooses.</p>
+<p>The picker is drawn on <code>/dev/tty</code>, never on stdout, so it works even when your stdout is captured. Up to 10 rows show at once. The keys are fixed: typing filters, Up/Ctrl-P/Ctrl-K move up, Down/Ctrl-N/Ctrl-J move down, Tab/Right and Shift-Tab/Left switch sections (see below), Enter chooses, and Esc or Ctrl-C cancels. Ctrl-J moves down and never chooses, but an Enter the user typed before the picker appeared still chooses.</p>
 <p>Ctrl-Z is ignored, because a suspended picker could not hand its choice back to the function waiting for it. The exit codes are 0 chosen, <strong>75</strong> no terminal, <strong>130</strong> cancelled, and 1 for an invalid request or an empty list. With no terminal, the matching items are listed as plain columns on stderr.</p>
+<h3 id="picker-sections"><a class="anchor" href="#picker-sections">Picker sections</a></h3>
+<p>When one list holds two kinds of things, such as bookmarks and recent folders, give each kind a block of its own, with its own columns. Put the blocks in <code>sections</code> instead of <code>header</code> and <code>items</code>:</p>
+<pre><code>{"title": "bm open: which one?",
+ "query": "web",
+ "sections": [
+   {"title": "bookmarks", "header": ["name", "path"],
+    "items": [{"id": "b:web", "cells": ["web", "~/web"], "search": ["web", "~/web"]}]},
+   {"title": "recent", "header": ["path", "when"],
+    "items": [{"id": "r:/home/you/web/app", "cells": ["~/web/app", "today"], "search": ["~/web/app"]},
+              {"id": "r:/home/you/notes", "cells": ["~/notes", "monday"], "search": ["~/notes"]}]}
+ ]}</code></pre>
+<p>Each section has a <code>title</code>, a <code>header</code> of 1 to 8 columns and its <code>items</code>. An item has one cell per column of its own section, and its other fields work as above. These rules apply:</p>
+<ul>
+<li>With <code>sections</code>, the top-level <code>header</code> and <code>items</code> are ignored, so leave them out. <code>title</code>, <code>query</code> and <code>prompt</code> stay at the top.</li>
+<li>IDs are unique across all sections, not just inside one, because the answer is only the ID. A prefix such as <code>b:</code> and <code>r:</code> keeps them apart. The limit of 10000 items counts the items of every section.</li>
+<li>The core checks a request section by section, and an error names the section and the item, such as <code>pick request section 1 item 0 repeats an id</code>. It exits with 1 and draws nothing.</li>
+<li>A request without <code>sections</code> works exactly as before.</li>
+</ul>
+<p>The filter runs over every section at once. Rows keep their rank inside a section, the sections keep your order, and a section with no match is hidden. Each visible section starts with a line <code>── title ──</code> and its own header. While two or more sections are visible, the counter at the bottom adds <code>tab/←→ section</code>: Tab or Right jumps to the first row of the next section, and Shift-Tab or Left to the previous one, wrapping around. With one visible section these keys do nothing.</p>
+<p>Without a terminal, the listing on stderr has the same title lines, headers and rows, and the exit code is 75:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace pick &lt;request.json
+<span class="e">bm open: which one?</span>
+<span class="e">── bookmarks ──</span>
+<span class="e">   name  path</span>
+<span class="e">   web   ~/web</span>
+<span class="e">── recent ──</span>
+<span class="e">   path       when</span>
+<span class="e">   ~/web/app  today</span></code></pre>
+<figcaption>The query web leaves one row in each section. ~/notes does not match, so it is not listed.</figcaption>
+</figure>
+<p>In Go, fill <code>PickRequest.Sections</code> with <code>protocol.PickSection</code> values and call <code>ctx.Pick</code> as before. It returns the ID, <code>ErrCancelled</code> or <code>ErrNoTTY</code> the same way.</p>
+<p>Sections need a core that knows them. The core and the add-ons of this project ship in one release. An older core reads a sectioned request as one without a header and refuses it with exit code 1, so the sections are never dropped without a word. Ship your add-on together with a core that has sections.</p>
 <h2 id="help-and-completion"><a class="anchor" href="#help-and-completion">Help and completion</a></h2>
 <p>Users type your add-on's functions many times a day, so two things must work after any of them: asking for help and pressing Tab. Both are <strong>required</strong>. An add-on that skips them still runs, but its users get no usage text and no <a href="glossary.html#tab-completion">tab completion</a>, and <code>my-workspace doctor</code> warns about it.</p>
 <ul>
@@ -519,7 +562,7 @@ func main() {
 	}, addonsdk.Handlers{Run: run, Complete: complete}))
 }</code></pre>
 <p>An add-on with several sub-commands picks the spec from the first word, as the example add-on does. Its code in <code>cmd/my-workspace-example/main.go</code> is the reference.</p>
-<p>The manifest field <code>features</code> tells the core what you implement: <code>help</code>, <code>complete</code> and <code>validate</code>. You declare <code>help</code> yourself. The SDK adds <code>complete</code> and <code>validate</code> to the printed manifest as soon as you set the matching handler.</p>
+<p>The manifest field <code>features</code> tells the core what you implement: <code>help</code>, <code>complete</code>, <code>validate</code> and <code>fill</code>. You declare <code>help</code> yourself. The SDK adds <code>complete</code>, <code>validate</code> and <code>fill</code> to the printed manifest as soon as you set the matching handler.</p>
 <p>Keep these rules in mind when you answer <code>__complete</code>:</p>
 <ul>
 <li><strong>The answer is data.</strong> Never print shell code or quoting. The core strips control characters, drops a value that is empty, longer than 200 characters or holds a tab or a newline, keeps at most 1000 candidates, cuts each description at 200 characters, and quotes every value for the user's shell itself. This is the same rule as for directives: add-ons never emit shell text.</li>
@@ -529,7 +572,7 @@ func main() {
 <p>Two checks keep this requirement honest. When a user runs <code>my-workspace doctor</code>, an enabled add-on whose manifest declares neither <code>help</code> nor <code>complete</code>, or only one of them, gets a warning (exit code 1): <code>NAME does not declare complete; -h or Tab may not work for its functions</code>. The warning never stops the add-on. The project's conformance suite, <code>TestAddonConformanceHelp</code>, runs every add-on that ships in this repository through <code>-h</code>, <code>--help</code>, <code>help</code>, a bad flag and <code>__complete</code>, with renamed commands, and fails when one of them does not explain itself. A new add-on in this repository adds a row to its <code>confAddons</code> table.</p>
 <h2 id="your-users-names"><a class="anchor" href="#your-users-names">Your user's names</a></h2>
 <p>Users may rename every function you define, in <code>config.yaml</code>. Your default <code>bm</code> may be <code>j</code> on someone's machine, and a message that says "run bm list" would send that user to a command that does not exist. So the rule is: <strong>never print your default names</strong>. Print the names the user chose, in help, usage errors, hints, doctor fix lines and picker titles.</p>
-<p>The core tells you in <code>MW_COMMAND_NAMES</code>, a compact JSON object from command id to the name of the shell function, such as <code>{"go":"j"}</code>. It sets the variable on <code>run</code>, <code>__complete</code>, <code>__doctor</code> and <code>__validate</code>, and not on <code>__manifest</code>, because the manifest cache does not know the user's config. Only the core sets it. A value in the user's own environment never reaches your add-on, and a directive cannot export or unset it.</p>
+<p>The core tells you in <code>MW_COMMAND_NAMES</code>, a compact JSON object from command id to the name of the shell function, such as <code>{"go":"j"}</code>. It sets the variable on <code>run</code>, <code>__complete</code>, <code>__doctor</code>, <code>__validate</code> and <code>__fill</code>, and not on <code>__manifest</code>, because the manifest cache does not know the user's config. Only the core sets it. A value in the user's own environment never reaches your add-on, and a directive cannot export or unset it.</p>
 <p>With the Go SDK, call <code>ctx.CommandName(id)</code>. It returns the user's name, else the default name from your manifest, else the id itself, so your add-on still prints sensible text when you run it by hand or under an older core:</p>
 <pre><code class="language-go">fmt.Fprintf(os.Stderr, "%s: no bookmark named %q; see: %s list\n",
 	ctx.CommandName("go"), name, ctx.CommandName("go"))</code></pre>
@@ -558,6 +601,33 @@ fmt.Fprintf(os.Stderr, "%s %s\n", sym.Arrow, dest)</code></pre>
 	return protocol.ValidateAnswer{OK: len(problems) == 0, Problems: problems}, nil
 }</code></pre>
 <p>A <code>line</code> counts from 1, and 0 means the problem has no line. An answer with <code>ok</code> false marks a broken file, and the user is offered the way back. An answer with <code>ok</code> true may still list problems, which the user sees as warnings. Only read the file: a check never changes it. The core cuts each message at 500 characters and shows at most 50 problems, and the request and the answer have 4 KiB and 64 KiB. Like every short call, it must finish within <code>core.addon_timeout</code>. An add-on without <code>validate</code> is fine: the user just sees that the file was not validated.</p>
+<h3 id="filling-your-files"><a class="anchor" href="#filling-your-files">Filling your files</a></h3>
+<p>A file is easier to find your way around when every key is there with a short comment, even the keys you never set. The verb <code>__fill</code> lets your add-on do that for its own files. Right before <code>my-workspace config edit NAME</code> opens one of the files you declared, the core asks your add-on to add the keys that file is missing. It asks only when your manifest lists the feature <code>fill</code>. Your settings block in <code>config.yaml</code> is not part of this: the core fills it itself, from your <code>settings</code>.</p>
+<p>The request is one JSON value on stdin, shaped like the request of <code>__validate</code>, and the answer says whether the file changed:</p>
+<pre><code>{"schema": 1, "file": "profiles", "path": "/home/alice/.config/my-workspace/repo.yaml"}</code></pre>
+<pre><code>{"changed": true}</code></pre>
+<p>Follow these rules, because the user's file is at stake:</p>
+<ul>
+<li>Add every key you know that is missing, with a blank value and a one-line comment that says what it does. Your add-on must read a blank value as unset, so nothing behaves differently.</li>
+<li>Never change a value that is there. Keep the user's comments, key order and unknown keys. A key that already has a comment of its own keeps it.</li>
+<li>Write only when something is missing. For a complete file, answer <code>"changed": false</code> and leave it byte for byte as it is. A file that does not exist yet is no change, so do not create it.</li>
+<li>Hold your add-on's own file lock and write atomically, as for every other write, because another terminal may be writing the same file.</li>
+<li>Leave a file you cannot read or parse as it is, and say why in <code>problems</code>, a list of short strings, such as <code>{"changed": false, "problems": ["unknown file nope"]}</code>. The core shows each one as a warning.</li>
+<li>Never write on a read. A listing, a jump or a check leaves the file alone. Fill the keys of an entry you are writing anyway, and leave the rest of the file to <code>__fill</code>.</li>
+</ul>
+<p>When the answer says <code>changed</code>, the user sees <code>filled missing keys in repo.yaml</code>, with the name of your file. A failure costs the user one warning that says <code>missing keys not filled</code>, and the editor still opens. Like every short call, <code>__fill</code> must finish within <code>core.addon_timeout</code>, and the request and the answer have 4 KiB and 64 KiB.</p>
+<p>With the Go SDK, set <code>Handlers.Fill</code>. The SDK reads the request, calls your function and writes the answer, and it adds the <code>fill</code> feature to your manifest for you:</p>
+<pre><code class="language-go">func fill(ctx addonsdk.Context, req protocol.FillRequest) (protocol.FillAnswer, error) {
+	if req.File != "profiles" {
+		return protocol.FillAnswer{Problems: []string{"unknown file " + req.File}}, nil
+	}
+	changed, err := addMissingKeys(req.Path) // under your lock; never changes a value
+	if err != nil {
+		return protocol.FillAnswer{Problems: []string{err.Error() + "; left as it is"}}, nil
+	}
+	return protocol.FillAnswer{Changed: changed}, nil
+}</code></pre>
+<p>The repo add-on's <code>Fill</code>, in <code>internal/repoaddon/fill.go</code>, is a complete example.</p>
 <h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">Moving and checking your add-on's state</a></h2>
 <p>Users move to new machines, and your add-on's data should come along. The core's <code>export</code> and <code>import</code> commands carry a whole workspace in one encrypted <a href="glossary.html#bundle">bundle</a>. Three optional <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> let your add-on take part: <code>__export</code>, <code>__import</code> and <code>__doctor</code>.</p>
 <p>One rule shapes all three: your add-on owns its data format. The core never reads inside your files. It stores your bytes, checks their sizes, and hands them back to you on the new machine.</p>
@@ -821,8 +891,8 @@ if err != nil {
 <td>Serve the lifecycle verbs. List the same verbs in <code>Lifecycle</code> in the manifest, or the core never calls them.</td>
 </tr>
 <tr>
-<td><code>addonsdk.Handlers{Complete, Validate}</code></td>
-<td>Serve <code>__complete</code> and <code>__validate</code>. The SDK adds the <code>complete</code> and <code>validate</code> features to your manifest for you.</td>
+<td><code>addonsdk.Handlers{Complete, Validate, Fill}</code></td>
+<td>Serve <code>__complete</code>, <code>__validate</code> and <code>__fill</code>. The SDK adds the <code>complete</code>, <code>validate</code> and <code>fill</code> features to your manifest for you.</td>
 </tr>
 <tr>
 <td><code>addonsdk.CommandSpec</code>, <code>addonsdk.CompleteArgs</code></td>
@@ -893,7 +963,7 @@ if err != nil {
 <li>the locale variables <code>LANG</code>, <code>LANGUAGE</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LC_MESSAGES</code> and <code>LC_COLLATE</code></li>
 <li>the XDG directory variables, when they are set</li>
 </ul>
-<p>A <code>__complete</code> or <code>__validate</code> call gets the same environment as a manifest call, plus <code>MW_COMMAND_NAMES</code>. The <code>__complete</code> call also gets <code>MW_COMMAND_ID</code>. A query provider also gets <code>MW_QUERY_DEPTH=1</code>. Don't let your manifest depend on <code>MW_ADDON_SETTINGS</code>, because the manifest cache ignores settings.</p>
+<p>A <code>__complete</code>, <code>__validate</code> or <code>__fill</code> call gets the same environment as a manifest call, plus <code>MW_COMMAND_NAMES</code>. The <code>__complete</code> call also gets <code>MW_COMMAND_ID</code>. A query provider also gets <code>MW_QUERY_DEPTH=1</code>. Don't let your manifest depend on <code>MW_ADDON_SETTINGS</code>, because the manifest cache ignores settings.</p>
 <h3 id="refused-variable-names"><a class="anchor" href="#refused-variable-names">Variable names a directive may not touch</a></h3>
 <p>An <code>export</code> or <code>unset</code> directive is refused for every variable that controls the shell or that the shell owns:</p>
 <ul>

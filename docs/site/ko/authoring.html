@@ -185,7 +185,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </table>
 </div>
 <p>그중 <code>__manifest</code>, <code>__init</code>, <code>__query</code>, <code>__complete</code> 네 가지는 짧은 호출이에요. 앞의 세 가지는 <code>core.addon_timeout</code>(기본 2초) 안에 답해야 해요. <code>__complete</code>는 기한이 더 짧은 500 ms예요. 사용자가 Tab 앞에서 기다리고 있기 때문이에요. <code>run</code>은 사용자와 주고받는 호출이라서 터미널을 애드온이 쓰고, Ctrl-C도 애드온에 전달되며, 시간 제한이 없어요. 짧은 호출을 어떻게 격리하는지는 <a href="#how-the-short-calls-run">자세한 내용</a>에 있어요.</p>
-<p>동사 네 가지는 선택 사항이에요. <code>__export</code>, <code>__import</code>, <code>__doctor</code>, <code>__validate</code>예요. 앞의 세 가지는 애드온이 워크스페이스와 함께 옮겨 가고 자기 상태를 점검해 알리게 해 줘요. 자세한 설명은 <a href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a>에 있어요. <code>__validate</code>는 애드온이 가진 파일을 검사하는 동사이고, <a href="#editable-files-and-validation">편집할 수 있는 파일과 검증</a>에서 설명해요.</p>
+<p>동사 다섯 가지는 선택 사항이에요. <code>__export</code>, <code>__import</code>, <code>__doctor</code>, <code>__validate</code>, <code>__fill</code>이에요. 앞의 세 가지는 애드온이 워크스페이스와 함께 옮겨 가고 자기 상태를 점검해 알리게 해 줘요. 자세한 설명은 <a href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a>에 있어요. <code>__validate</code>는 애드온이 가진 파일을 검사하고 <code>__fill</code>은 그 파일에 빠진 키를 채우는 동사예요. 둘 다 <a href="#editable-files-and-validation">편집할 수 있는 파일과 검증</a>에서 설명해요.</p>
 <p>동사 하나, <code>__event</code>도 선택 사항이에요. 다른 애드온이 알린 이벤트가 매니페스트의 <code>events</code>에 있으면 코어가 이 동사를 보내요. 자세한 설명은 <a href="#listening-for-an-event">이벤트 듣기</a>에 있어요.</p>
 <h3 id="the-manifest"><a class="anchor" href="#the-manifest">매니페스트</a></h3>
 <p>코어는 매니페스트를 보고 애드온의 이름과 명령을 알아내요. 그래서 모든 애드온에 꼭 있어야 해요. 코어가 <code>__manifest</code>로 실행하면 프로그램이 매니페스트를 JSON으로 출력해요. 아래는 repo 애드온의 매니페스트예요.</p>
@@ -239,7 +239,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>features</code></td>
-<td>선택. 애드온이 구현한 것으로, <code>help</code>, <code>complete</code>, <code>validate</code> 중에서 적음. <code>help</code>는 직접 선언하고, 나머지 둘은 핸들러를 설정하면 SDK가 넣어 줌. <code>help</code>나 <code>complete</code>가 없으면 <code>my-workspace doctor</code>가 경고함. <a href="#help-and-completion">도움말과 탭 완성</a>을 보세요</td>
+<td>선택. 애드온이 구현한 것으로, <code>help</code>, <code>complete</code>, <code>validate</code>, <code>fill</code> 중에서 적음. <code>help</code>는 직접 선언하고, 나머지 셋은 핸들러를 설정하면 SDK가 넣어 줌. <code>help</code>나 <code>complete</code>가 없으면 <code>my-workspace doctor</code>가 경고함. <a href="#help-and-completion">도움말과 탭 완성</a>을 보세요</td>
 </tr>
 <tr>
 <td><code>files</code></td>
@@ -247,7 +247,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>settings</code></td>
-<td>선택. 애드온 자신의 설정 키 목록으로, 항목마다 <code>key</code>와 <code>string</code>, <code>bool</code>, <code>list</code> 중 하나인 <code>type</code>이 있고 모두 합쳐 최대 64개예요. 코어가 <code>config.yaml</code>에 애드온 항목을 쓸 때 선언된 키를 모두 <code>settings</code> 아래에 <code>""</code>, <code>false</code>, <code>[]</code> 같은 빈 값으로 함께 쓰고, 이미 있는 값은 절대 바꾸지 않아요. 이 목록은 힌트라서, 올바르지 않은 키나 모르는 타입을 가진 항목은 건너뛰고 매니페스트의 나머지는 그대로 동작해요. 예전 코어는 이 필드를 무시해요. <a href="dev-addon-protocol.html#manifest-handshake-and-cache">애드온 프로토콜과 SDK</a>를 보세요</td>
+<td>선택. 애드온 자신의 설정 키 목록으로, 항목마다 <code>key</code>와 <code>string</code>, <code>bool</code>, <code>list</code> 중 하나인 <code>type</code>이 있고 모두 합쳐 최대 64개예요. 코어가 <code>config.yaml</code>에 애드온 항목을 쓸 때 선언된 키를 모두 <code>settings</code> 아래에 <code>""</code>, <code>false</code>, <code>[]</code> 같은 빈 값으로 함께 쓰고, 이미 있는 값은 절대 바꾸지 않아요. 항목마다 설정이 하는 일을 한 줄로 적은 <code>summary</code>를 더할 수도 있어요. 아래에서 설명해요. 이 목록은 힌트라서, 올바르지 않은 키나 모르는 타입을 가진 항목은 건너뛰고 매니페스트의 나머지는 그대로 동작해요. 예전 코어는 이 필드를 무시해요. <a href="dev-addon-protocol.html#manifest-handshake-and-cache">애드온 프로토콜과 SDK</a>를 보세요</td>
 </tr>
 <tr>
 <td><code>wraps</code></td>
@@ -260,6 +260,16 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
+<p>설정의 <code>summary</code>는 코어가 그 키를 채워 넣을 때 그 줄의 주석이 돼요. 그래서 사용자는 <code>config.yaml</code>에서 설정마다 무엇을 위한 것인지 읽을 수 있어요. 설정이 이렇다면</p>
+<pre><code class="language-json">"settings": [
+  {"key": "label", "type": "string", "summary": "text shown before each bookmark"},
+  {"key": "quiet", "type": "bool"}
+]</code></pre>
+<p><code>my-workspace addons enable</code>과 <code>my-workspace config edit</code>은 애드온 항목의 설정을 이렇게 써요.</p>
+<pre><code class="language-yaml">    settings:
+      label: "" # text shown before each bookmark
+      quiet: false</code></pre>
+<p>설명은 80자 이하의 평범한 글이어야 해요. 그보다 길거나 제어 문자가 들어 있으면 코어가 설명만 버리고 설정은 주석 없이 남겨요. 설명이 없는 설정에는 주석이 붙지 않아요. 사용자가 쓴 값은 절대 바뀌지 않고, 이미 있는 키에는 주석을 더하지 않아요.</p>
 <p>코어는 모르는 필드를 무시해요. 그래서 매니페스트에 필드가 늘어나도 예전 버전이 깨지지 않아요. 거부된 매니페스트는 파일이 바뀔 때까지 기억되는데, 자세한 건 <a href="#the-manifest-cache">자세한 내용</a>에 있어요.</p>
 <h2 id="environment"><a class="anchor" href="#environment">환경 변수</a></h2>
 <p>코어는 필요한 위치를 환경 변수로 알려 줘요. 덕분에 애드온 코드에 경로를 박아 둘 필요가 없어요. 모든 호출에 아래 변수가 들어가요.</p>
@@ -309,7 +319,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </div>
 <p><code>run</code>을 호출할 때는 명령 id인 <code>MW_COMMAND_ID</code>와, 디렉티브를 덧붙일 파일인 <code>MW_DIRECTIVES</code>가 더해져요. 사용자의 환경 변수도 전부 그대로 넘겨요. 짧은 호출은 훨씬 적은 변수만 받는데, 목록은 <a href="#the-environment-of-short-calls">자세한 내용</a>에 있어요.</p>
 <p><code>__import</code> 호출에는 <code>MW_REQUEST_FD</code>와 <code>MW_RESULT_FD</code>도 있어요. 요청과 결과를 주고받는 파일 디스크립터의 번호예요.</p>
-<p>변수 두 개가 더 있어서 사용자가 고른 것을 전해 줘요. <code>MW_COMMAND_NAMES</code>는 사용자가 함수에 붙인 이름이고, 코어가 <code>run</code>, <code>__complete</code>, <code>__doctor</code>, <code>__validate</code>에 설정해요. <code>MW_UI</code>는 메시지 기호이고, 코어가 <code>run</code>에 설정해요. 둘 다 <a href="#your-users-names">사용자가 정한 이름</a>에서 설명해요.</p>
+<p>변수 두 개가 더 있어서 사용자가 고른 것을 전해 줘요. <code>MW_COMMAND_NAMES</code>는 사용자가 함수에 붙인 이름이고, 코어가 <code>run</code>, <code>__complete</code>, <code>__doctor</code>, <code>__validate</code>, <code>__fill</code>에 설정해요. <code>MW_UI</code>는 메시지 기호이고, 코어가 <code>run</code>에 설정해요. 둘 다 <a href="#your-users-names">사용자가 정한 이름</a>에서 설명해요.</p>
 <h2 id="directives"><a class="anchor" href="#directives">디렉티브</a></h2>
 <p>애드온이 사용자의 셸을 바꿀 수 있는 방법은 디렉티브뿐이에요. 디렉티브 하나는 디렉터리 이동 요청 같은 JSON 객체 하나예요. <code>run</code>에서는 <code>MW_DIRECTIVES</code>가 가리키는 파일에 한 줄에 하나씩 덧붙이세요. 빈 줄은 무시하고, 모르는 필드는 오류로 처리해요.</p>
 <div class="table-wrap">
@@ -464,8 +474,41 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tbody>
 </table>
 </div>
-<p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려져요. 그래서 애드온의 stdout이 캡처되고 있어도 동작해요. 한 번에 최대 10줄이 보여요. 키는 정해져 있어요. 글자를 치면 필터링하고, Up/Ctrl-P/Ctrl-K로 위로, Down/Ctrl-N/Ctrl-J로 아래로 움직이고, Enter로 고르고, Esc나 Ctrl-C로 취소해요. Ctrl-J는 아래로 움직일 뿐 고르지 않아요. 다만 피커가 뜨기 전에 사용자가 미리 눌러 둔 Enter는 그대로 고르기로 처리해요.</p>
+<p>피커는 stdout이 아니라 <code>/dev/tty</code>에 그려져요. 그래서 애드온의 stdout이 캡처되고 있어도 동작해요. 한 번에 최대 10줄이 보여요. 키는 정해져 있어요. 글자를 치면 필터링하고, Up/Ctrl-P/Ctrl-K로 위로, Down/Ctrl-N/Ctrl-J로 아래로 움직이고, Tab/Right와 Shift-Tab/Left로 섹션을 바꾸고(아래 참고), Enter로 고르고, Esc나 Ctrl-C로 취소해요. Ctrl-J는 아래로 움직일 뿐 고르지 않아요. 다만 피커가 뜨기 전에 사용자가 미리 눌러 둔 Enter는 그대로 고르기로 처리해요.</p>
 <p>Ctrl-Z는 무시해요. 일시 중지된 피커는 기다리고 있는 함수에 선택을 넘겨줄 수 없기 때문이에요. 종료 코드는 0 선택, <strong>75</strong> 터미널 없음, <strong>130</strong> 취소이고, 잘못된 요청이나 빈 목록이면 1이에요. 터미널이 없을 때는 맞는 항목을 stderr에 평범한 열로 나열해요.</p>
+<h3 id="picker-sections"><a class="anchor" href="#picker-sections">피커 섹션</a></h3>
+<p>한 목록에 북마크와 최근 폴더처럼 두 종류가 섞여 있다면, 종류마다 자기 열을 가진 블록을 따로 주세요. <code>header</code>와 <code>items</code> 대신 <code>sections</code>에 블록을 넣으면 돼요.</p>
+<pre><code>{"title": "bm open: which one?",
+ "query": "web",
+ "sections": [
+   {"title": "bookmarks", "header": ["name", "path"],
+    "items": [{"id": "b:web", "cells": ["web", "~/web"], "search": ["web", "~/web"]}]},
+   {"title": "recent", "header": ["path", "when"],
+    "items": [{"id": "r:/home/you/web/app", "cells": ["~/web/app", "today"], "search": ["~/web/app"]},
+              {"id": "r:/home/you/notes", "cells": ["~/notes", "monday"], "search": ["~/notes"]}]}
+ ]}</code></pre>
+<p>섹션마다 <code>title</code>, 1~8개 열의 <code>header</code>, 그리고 <code>items</code>가 있어요. 항목은 자기 섹션의 열마다 칸이 하나씩 있고, 나머지 필드는 위와 같아요. 규칙은 이래요.</p>
+<ul>
+<li><code>sections</code>가 있으면 맨 위의 <code>header</code>와 <code>items</code>는 무시하므로 빼 두세요. <code>title</code>, <code>query</code>, <code>prompt</code>는 맨 위에 그대로 둬요.</li>
+<li>답은 ID뿐이므로 ID는 한 섹션 안에서가 아니라 모든 섹션을 통틀어 겹치지 않아야 해요. <code>b:</code>, <code>r:</code> 같은 접두사를 붙이면 구분돼요. 항목 10000개 한도는 모든 섹션의 항목을 합쳐서 세요.</li>
+<li>코어는 요청을 섹션별로 검사하고, 오류에는 <code>pick request section 1 item 0 repeats an id</code>처럼 섹션과 항목 번호가 나와요. 이때는 아무것도 그리지 않고 종료 코드 1로 끝나요.</li>
+<li><code>sections</code>가 없는 요청은 예전과 똑같이 동작해요.</li>
+</ul>
+<p>필터는 모든 섹션에 한꺼번에 적용돼요. 섹션 안에서는 순위가 유지되고, 섹션은 주신 순서를 지키며, 맞는 항목이 없는 섹션은 숨겨져요. 보이는 섹션은 <code>── title ──</code> 줄과 자기 헤더로 시작해요. 섹션이 두 개 이상 보이는 동안에는 아래쪽 숫자 옆에 <code>tab/←→ section</code>이 붙어요. Tab이나 Right는 다음 섹션의 첫 줄로, Shift-Tab이나 Left는 이전 섹션으로 가고, 끝에서는 처음으로 돌아가요. 보이는 섹션이 하나뿐이면 이 키들은 아무 일도 하지 않아요.</p>
+<p>터미널이 없으면 stderr에 나오는 목록에도 같은 제목 줄, 헤더, 줄이 나오고, 종료 코드는 75예요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace pick &lt;request.json
+<span class="e">bm open: which one?</span>
+<span class="e">── bookmarks ──</span>
+<span class="e">   name  path</span>
+<span class="e">   web   ~/web</span>
+<span class="e">── recent ──</span>
+<span class="e">   path       when</span>
+<span class="e">   ~/web/app  today</span></code></pre>
+<figcaption>query web 때문에 섹션마다 한 줄씩 남아요. ~/notes는 맞지 않아서 나오지 않아요.</figcaption>
+</figure>
+<p>Go에서는 <code>PickRequest.Sections</code>에 <code>protocol.PickSection</code> 값을 채우고 예전처럼 <code>ctx.Pick</code>을 부르세요. ID, <code>ErrCancelled</code>, <code>ErrNoTTY</code>를 똑같이 돌려줘요.</p>
+<p>섹션을 쓰려면 섹션을 아는 코어가 필요해요. 이 프로젝트의 코어와 애드온은 한 릴리스로 함께 나와요. 예전 코어는 섹션이 있는 요청을 헤더가 없는 요청으로 읽고 종료 코드 1로 거부해요. 그래서 섹션이 말없이 사라지는 일은 없어요. 애드온은 섹션을 아는 코어와 함께 내놓으세요.</p>
 <h2 id="help-and-completion"><a class="anchor" href="#help-and-completion">도움말과 탭 완성</a></h2>
 <p>사용자는 애드온이 만든 함수를 하루에도 여러 번 입력해요. 그래서 어떤 함수 뒤에서든 두 가지가 동작해야 해요. 도움말을 요청하는 것과 Tab을 누르는 것이에요. 둘 다 <strong>필수</strong>예요. 이 둘을 빼먹은 애드온도 실행은 되지만, 사용자는 사용법 안내와 <a href="glossary.html#tab-completion">탭 완성</a>을 받지 못하고, <code>my-workspace doctor</code>가 경고해요.</p>
 <ul>
@@ -519,7 +562,7 @@ func main() {
 	}, addonsdk.Handlers{Run: run, Complete: complete}))
 }</code></pre>
 <p>하위 명령이 여럿인 애드온은 예제 애드온처럼 첫 단어로 정의를 골라요. <code>cmd/my-workspace-example/main.go</code>의 코드가 기준이에요.</p>
-<p>매니페스트 필드 <code>features</code>는 무엇을 구현했는지 코어에 알려 줘요. <code>help</code>, <code>complete</code>, <code>validate</code>가 있어요. <code>help</code>는 직접 선언하세요. <code>complete</code>와 <code>validate</code>는 맞는 핸들러를 설정하는 즉시 SDK가 출력하는 매니페스트에 넣어 줘요.</p>
+<p>매니페스트 필드 <code>features</code>는 무엇을 구현했는지 코어에 알려 줘요. <code>help</code>, <code>complete</code>, <code>validate</code>, <code>fill</code>이 있어요. <code>help</code>는 직접 선언하세요. <code>complete</code>, <code>validate</code>, <code>fill</code>은 맞는 핸들러를 설정하는 즉시 SDK가 출력하는 매니페스트에 넣어 줘요.</p>
 <p><code>__complete</code>에 답할 때는 다음 규칙을 기억하세요.</p>
 <ul>
 <li><strong>응답은 데이터예요.</strong> 셸 코드나 인용 문자는 절대 출력하지 마세요. 코어는 제어 문자를 지우고, 값이 비었거나 200자보다 길거나 탭이나 줄바꿈이 들어 있으면 그 후보를 버리고, 후보를 최대 1000개만 남기고, 설명은 200자에서 자르고, 모든 값은 사용자의 셸에 맞게 코어가 직접 인용해요. 디렉티브와 같은 규칙이에요. 애드온은 셸 텍스트를 내보내지 않아요.</li>
@@ -529,7 +572,7 @@ func main() {
 <p>확인 장치 두 가지가 이 요구 사항을 지켜 줘요. 사용자가 <code>my-workspace doctor</code>를 실행하면, 켜진 애드온의 매니페스트가 <code>help</code>와 <code>complete</code> 둘 다 선언하지 않았거나 하나만 선언했을 때 경고(종료 코드 1)가 나와요. <code>NAME does not declare complete; -h or Tab may not work for its functions</code>처럼요. 이 경고는 애드온을 막지 않아요. 프로젝트의 적합성 테스트 <code>TestAddonConformanceHelp</code>는 이 저장소에 들어 있는 모든 애드온을 <code>-h</code>, <code>--help</code>, <code>help</code>, 잘못된 플래그, <code>__complete</code>로 이름을 바꾼 명령에서 돌려 보고, 스스로를 설명하지 못하는 애드온이 있으면 실패해요. 이 저장소에 새 애드온을 넣으면 <code>confAddons</code> 표에 한 줄을 추가해요.</p>
 <h2 id="your-users-names"><a class="anchor" href="#your-users-names">사용자가 정한 이름</a></h2>
 <p>사용자는 <code>config.yaml</code>에서 애드온이 만든 함수 이름을 모두 바꿀 수 있어요. 기본값인 <code>bm</code>이 누군가의 컴퓨터에서는 <code>j</code>일 수 있고, "run bm list"라는 메시지는 그 사용자를 없는 명령으로 보내요. 그래서 규칙은 이래요. <strong>기본 이름을 절대 출력하지 마세요.</strong> 도움말, 사용법 오류, 힌트, doctor의 해결 방법 줄, 피커 제목에는 사용자가 고른 이름을 쓰세요.</p>
-<p>코어는 <code>MW_COMMAND_NAMES</code>로 알려 줘요. 명령 id에서 셸 함수 이름으로 가는 압축 JSON 객체이고, <code>{"go":"j"}</code> 같은 모양이에요. 코어는 이 변수를 <code>run</code>, <code>__complete</code>, <code>__doctor</code>, <code>__validate</code>에 설정하고 <code>__manifest</code>에는 설정하지 않아요. 매니페스트 캐시는 사용자 설정을 모르기 때문이에요. 이 변수는 코어만 설정해요. 사용자 자신의 환경에 있는 값은 애드온에 닿지 않고, 디렉티브로 export하거나 지울 수도 없어요.</p>
+<p>코어는 <code>MW_COMMAND_NAMES</code>로 알려 줘요. 명령 id에서 셸 함수 이름으로 가는 압축 JSON 객체이고, <code>{"go":"j"}</code> 같은 모양이에요. 코어는 이 변수를 <code>run</code>, <code>__complete</code>, <code>__doctor</code>, <code>__validate</code>, <code>__fill</code>에 설정하고 <code>__manifest</code>에는 설정하지 않아요. 매니페스트 캐시는 사용자 설정을 모르기 때문이에요. 이 변수는 코어만 설정해요. 사용자 자신의 환경에 있는 값은 애드온에 닿지 않고, 디렉티브로 export하거나 지울 수도 없어요.</p>
 <p>Go SDK에서는 <code>ctx.CommandName(id)</code>를 부르세요. 사용자의 이름을 돌려주고, 없으면 매니페스트의 기본 이름, 그것도 없으면 id 자체를 돌려줘요. 그래서 애드온을 손으로 실행하거나 예전 코어에서 실행해도 알맞은 글이 나와요.</p>
 <pre><code class="language-go">fmt.Fprintf(os.Stderr, "%s: no bookmark named %q; see: %s list\n",
 	ctx.CommandName("go"), name, ctx.CommandName("go"))</code></pre>
@@ -558,6 +601,33 @@ fmt.Fprintf(os.Stderr, "%s %s\n", sym.Arrow, dest)</code></pre>
 	return protocol.ValidateAnswer{OK: len(problems) == 0, Problems: problems}, nil
 }</code></pre>
 <p><code>line</code>은 1부터 세고, 0은 그 문제에 줄이 없다는 뜻이에요. <code>ok</code>가 false인 응답은 깨진 파일이라는 뜻이고, 사용자에게 되돌아갈 길을 제시해요. <code>ok</code>가 true인 응답도 문제를 담을 수 있고, 사용자는 그것을 경고로 봐요. 파일은 읽기만 하세요. 검사가 파일을 바꾸면 안 돼요. 코어는 메시지를 500자에서 자르고 문제를 최대 50개까지 보여 주며, 요청과 응답의 한도는 4 KiB와 64 KiB예요. 다른 짧은 호출처럼 <code>core.addon_timeout</code> 안에 끝나야 해요. <code>validate</code>가 없는 애드온도 괜찮아요. 사용자는 파일이 검증되지 않았다는 안내만 봐요.</p>
+<h3 id="filling-your-files"><a class="anchor" href="#filling-your-files">파일 채우기</a></h3>
+<p>한 번도 설정하지 않은 키까지 모두 짧은 주석과 함께 들어 있으면 파일을 훨씬 쉽게 읽을 수 있어요. <code>__fill</code> 동사로 애드온이 자기 파일을 그렇게 만들 수 있어요. <code>my-workspace config edit NAME</code>이 선언된 파일 하나를 열기 바로 전에, 코어는 애드온에게 그 파일에 빠진 키를 채워 달라고 요청해요. 매니페스트에 <code>fill</code> 기능이 있을 때만 요청해요. <code>config.yaml</code>에 있는 애드온의 설정 블록은 여기에 들어가지 않아요. 그 블록은 코어가 <code>settings</code>를 보고 직접 채워요.</p>
+<p>요청은 stdin으로 오는 JSON 값 하나로, <code>__validate</code>의 요청과 모양이 같아요. 응답은 파일이 바뀌었는지 알려 줘요.</p>
+<pre><code>{"schema": 1, "file": "profiles", "path": "/home/alice/.config/my-workspace/repo.yaml"}</code></pre>
+<pre><code>{"changed": true}</code></pre>
+<p>사용자의 파일이 걸린 일이니 다음 규칙을 지키세요.</p>
+<ul>
+<li>알고 있는 키 중 빠진 것을 모두 빈 값으로, 무슨 일을 하는지 알려 주는 한 줄 주석과 함께 넣으세요. 애드온은 빈 값을 설정되지 않은 것으로 읽어야 해요. 그래야 동작이 달라지지 않아요.</li>
+<li>이미 있는 값은 절대 바꾸지 마세요. 사용자의 주석, 키 순서, 모르는 키도 그대로 두세요. 이미 자기 주석이 있는 키는 그 주석을 그대로 둬요.</li>
+<li>빠진 것이 있을 때만 쓰세요. 빠진 것이 없는 파일에는 <code>"changed": false</code>로 답하고 한 바이트도 바꾸지 마세요. 아직 없는 파일은 바뀐 것이 없는 것이니 만들지 마세요.</li>
+<li>다른 쓰기와 마찬가지로 애드온 자신의 파일 잠금을 잡고 원자적으로 쓰세요. 다른 터미널이 같은 파일을 쓰고 있을 수 있어요.</li>
+<li>읽거나 해석할 수 없는 파일은 그대로 두고, 그 이유를 짧은 문자열 목록인 <code>problems</code>에 적으세요. <code>{"changed": false, "problems": ["unknown file nope"]}</code> 같은 모양이에요. 코어는 하나하나를 경고로 보여 줘요.</li>
+<li>읽을 때는 절대 쓰지 마세요. 목록 보기, 이동, 검사는 파일을 건드리지 않아요. 어차피 쓰고 있는 항목의 키는 채워도 되지만, 파일의 나머지는 <code>__fill</code>에 맡기세요.</li>
+</ul>
+<p>응답이 <code>changed</code>라고 하면 사용자는 <code>filled missing keys in repo.yaml</code>처럼 파일 이름이 들어간 안내를 봐요. 실패해도 사용자에게는 <code>missing keys not filled</code>라는 경고 한 줄만 나오고, 편집기는 그래도 열려요. 다른 짧은 호출처럼 <code>__fill</code>도 <code>core.addon_timeout</code> 안에 끝나야 하고, 요청과 응답의 한도는 4 KiB와 64 KiB예요.</p>
+<p>Go SDK에서는 <code>Handlers.Fill</code>을 설정하세요. SDK가 요청을 읽고, 함수를 부르고, 응답을 쓰며, 매니페스트에 <code>fill</code> 기능도 알아서 넣어 줘요.</p>
+<pre><code class="language-go">func fill(ctx addonsdk.Context, req protocol.FillRequest) (protocol.FillAnswer, error) {
+	if req.File != "profiles" {
+		return protocol.FillAnswer{Problems: []string{"unknown file " + req.File}}, nil
+	}
+	changed, err := addMissingKeys(req.Path) // under your lock; never changes a value
+	if err != nil {
+		return protocol.FillAnswer{Problems: []string{err.Error() + "; left as it is"}}, nil
+	}
+	return protocol.FillAnswer{Changed: changed}, nil
+}</code></pre>
+<p><code>internal/repoaddon/fill.go</code>에 있는 repo 애드온의 <code>Fill</code>이 완전한 예시예요.</p>
 <h2 id="moving-and-checking-your-add-ons-state"><a class="anchor" href="#moving-and-checking-your-add-ons-state">애드온의 상태 옮기기와 점검하기</a></h2>
 <p>사용자는 새 컴퓨터로 옮겨 가고, 애드온의 데이터도 함께 따라가야 해요. 코어의 <code>export</code>와 <code>import</code> 명령은 워크스페이스 전체를 암호화된 <a href="glossary.html#bundle">번들(bundle)</a> 하나에 담아 옮겨요. 선택 사항인 <a href="glossary.html#lifecycle-verbs">생명주기 동사(lifecycle verbs)</a> 세 가지로 애드온도 여기에 참여할 수 있어요. <code>__export</code>, <code>__import</code>, <code>__doctor</code>예요.</p>
 <p>세 동사를 관통하는 규칙이 하나 있어요. 데이터 형식은 애드온이 소유해요. 코어는 파일 안을 절대 읽지 않아요. 바이트를 그대로 보관하고, 크기만 검사하고, 새 컴퓨터에서 그대로 돌려줘요.</p>
@@ -821,8 +891,8 @@ if err != nil {
 <td>생명주기 동사에 응답. 매니페스트의 <code>Lifecycle</code>에도 같은 동사를 적어야 하고, 그렇지 않으면 코어가 호출하지 않음</td>
 </tr>
 <tr>
-<td><code>addonsdk.Handlers{Complete, Validate}</code></td>
-<td><code>__complete</code>와 <code>__validate</code>에 답해요. SDK가 매니페스트에 <code>complete</code>와 <code>validate</code> 기능을 알아서 넣어 줘요.</td>
+<td><code>addonsdk.Handlers{Complete, Validate, Fill}</code></td>
+<td><code>__complete</code>, <code>__validate</code>, <code>__fill</code>에 답해요. SDK가 매니페스트에 <code>complete</code>, <code>validate</code>, <code>fill</code> 기능을 알아서 넣어 줘요.</td>
 </tr>
 <tr>
 <td><code>addonsdk.CommandSpec</code>, <code>addonsdk.CompleteArgs</code></td>
@@ -893,7 +963,7 @@ if err != nil {
 <li>로캘 변수 <code>LANG</code>, <code>LANGUAGE</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LC_MESSAGES</code>, <code>LC_COLLATE</code></li>
 <li>설정돼 있을 때의 XDG 디렉터리 변수</li>
 </ul>
-<p><code>__complete</code>나 <code>__validate</code> 호출은 매니페스트 호출과 같은 환경에 <code>MW_COMMAND_NAMES</code>를 더해 받아요. <code>__complete</code> 호출은 <code>MW_COMMAND_ID</code>도 받아요. 질의 제공자는 <code>MW_QUERY_DEPTH=1</code>도 받아요. 매니페스트 캐시는 설정을 보지 않으므로 매니페스트가 <code>MW_ADDON_SETTINGS</code>에 기대면 안 돼요.</p>
+<p><code>__complete</code>, <code>__validate</code>, <code>__fill</code> 호출은 매니페스트 호출과 같은 환경에 <code>MW_COMMAND_NAMES</code>를 더해 받아요. <code>__complete</code> 호출은 <code>MW_COMMAND_ID</code>도 받아요. 질의 제공자는 <code>MW_QUERY_DEPTH=1</code>도 받아요. 매니페스트 캐시는 설정을 보지 않으므로 매니페스트가 <code>MW_ADDON_SETTINGS</code>에 기대면 안 돼요.</p>
 <h3 id="refused-variable-names"><a class="anchor" href="#refused-variable-names">디렉티브가 건드릴 수 없는 변수 이름</a></h3>
 <p>셸을 제어하거나 셸이 직접 관리하는 변수에는 <code>export</code>나 <code>unset</code> 디렉티브를 쓸 수 없어요.</p>
 <ul>
