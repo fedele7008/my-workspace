@@ -52,19 +52,20 @@ func editSpec(o *editOptions) addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:     "edit",
 		Summary: "change fields of a profile (an empty --alias or --version clears it)",
-		Usage:   "edit <target> [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]",
+		Usage:   "edit [<target>] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type T] [--path DIR] [--editor]",
 		Examples: []string{
 			"edit p72 --ref release/7.2.1",
 			`edit p72 --alias ""`,
 			"edit p72 --editor",
 		},
 		Flags:   fs,
-		MinArgs: 1,
+		MinArgs: 0, // no target opens the picker (D-05)
 		MaxArgs: 1,
 	}
 }
 
-// runEdit is `repo edit <target> [flags]` (REPO-07).
+// runEdit is `repo edit [<target>] [flags]` (REPO-07); without a target, or with
+// one that is not exact, the profile is picked (D-05).
 func runEdit(a *App, args []string) int {
 	var o editOptions
 	spec := editSpec(&o)
@@ -261,11 +262,17 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 	}, edited.Remote != target.Remote)
 }
 
-// resolveOne resolves the target of a verb that changes one profile (edit, rm).
-// It returns the profile, or a non-zero exit code after printing why not: no
-// target is a usage error (2), several matches list the candidates (2), none is 1.
-// A subpath and a fuzzy-only hit are refused, since these verbs change the
-// registration and must not act on a guess.
+// resolveOne resolves the target of a verb that changes one profile (edit, rm,
+// mv). An exact target (alias, directory name, or project and version) is used
+// directly. Otherwise the user picks the profile in the core picker (D-05, D-04),
+// one at a time (D-09): no target asks over every profile with an empty filter; a
+// target that matches nothing says so and asks over every profile pre-filtered
+// with what was typed; several matches ask over those only; a fuzzy-only hit asks
+// over that one hit, since these verbs change the registration and must never act
+// on a guess. Without a terminal the core lists the candidates on stderr and the
+// exit code is protocol.PickExitNoTTY; nothing changes. With no profile at all
+// there is nothing to pick: exit 1. A subpath is refused (2): a directory inside
+// a profile is never a profile.
 func resolveOne(a *App, verb string, args []string) (Profile, int) {
 	ps, err := a.load()
 	if err != nil {
@@ -277,43 +284,49 @@ func resolveOne(a *App, verb string, args []string) (Profile, int) {
 		a.errf("%s: %v\n", a.prefix(verb), err)
 		return Profile{}, 2
 	}
-	query := matcher.Sanitize(res.Query)
 	switch res.Kind {
 	case KindAll:
-		a.errf("%s: give the profile to change: an alias, a directory name, or project and version\n", a.prefix(verb))
-		return Profile{}, 2
+		if len(ps) == 0 {
+			fmt.Fprintln(a.Stderr, a.noProfilesMsg())
+			return Profile{}, 1
+		}
+		return a.pickProfile(verb, ps, "")
 	case KindNone:
+		query := res.Query
 		if len(args) > 0 && query == "" {
-			query = matcher.Sanitize(args[0])
+			query = args[0]
 		}
-		a.errRepo("no profile matches %q\n", query)
-		return Profile{}, 1
-	case KindMany:
-		rec, rerr := LoadRecent(a.Ctx.StateDir)
-		if rerr != nil {
-			a.errRepo("warning: recent.json unreadable, ignoring it\n")
+		a.errRepo("no profile matches %q\n", matcher.Sanitize(query))
+		if len(ps) == 0 {
+			return Profile{}, 1
 		}
-		ordered := Order(res.Candidates, rec, a.Home)
-		rows := make([][]string, len(ordered))
-		marks := make([]string, len(ordered))
-		for i, p := range ordered {
-			rows[i] = Cells(p, a.Home)
-			if Missing(p, a.Home) {
-				marks[i] = a.Ctx.Symbols().Error
-			}
-		}
-		WriteTable(a.Stderr, Header, rows, marks)
-		a.errRepo("%s: %q matches several profiles; use an alias or a more exact name\n", verb, query)
-		return Profile{}, 2
+		return a.pickProfile(verb, ps, query)
 	}
 	if res.Subpath != "" {
 		a.errf("%s: the target is a profile, not a directory inside it (%q)\n", a.prefix(verb), matcher.Sanitize(res.Subpath))
 		return Profile{}, 2
 	}
-	if res.Fuzzy {
-		a.errRepo("%s: %q only matches %s approximately; use its alias or exact name\n",
-			verb, query, res.Profile.Name())
-		return Profile{}, 2
+	switch {
+	case res.Kind == KindMany:
+		return a.pickProfile(verb, res.Candidates, res.Query)
+	case res.Fuzzy:
+		return a.pickProfile(verb, []Profile{res.Profile}, res.Query)
 	}
 	return res.Profile, 0
+}
+
+// pickProfile asks the core picker which of cands verb should change, pre-filtered
+// with query, in the jump picker's order (recent use) and columns. The answer is
+// looked up by its ID in the request's own map, never used raw.
+func (a *App) pickProfile(verb string, cands []Profile, query string) (Profile, int) {
+	rec, rerr := LoadRecent(a.Ctx.StateDir)
+	if rerr != nil {
+		a.errRepo("warning: recent.json unreadable, ignoring it\n")
+	}
+	st, warns := LoadSettings(a.Ctx, a.Home)
+	for _, w := range warns {
+		a.errRepo("%s\n", w)
+	}
+	req, byID := a.repoPickRequest(a.invoked()+" "+verb+": which profile?", cands, query, rec, st.Columns)
+	return a.askPick(req, byID)
 }

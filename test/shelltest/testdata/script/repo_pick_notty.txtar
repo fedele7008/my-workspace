@@ -43,7 +43,7 @@ stderr 'alias +project +version +ref +path'
 # not the usage status 2) and repo.yaml is unchanged.
 env MW_DIRECTIVE_FILE=$WORK/df4
 cp xdg/config/my-workspace/repo.yaml repo.before
-exec sh -c 'my-workspace run repo repo -- rm p7 2> rm-p7.txt; echo rc=$?'
+exec /bin/sh -c 'my-workspace run repo repo -- rm p7 2> rm-p7.txt; echo rc=$?'
 stdout '^rc=75$'
 grep 'alias +project +version +ref +path' rm-p7.txt
 grep 'p710 +prod +7\.10' rm-p7.txt
@@ -54,7 +54,7 @@ grep 'p72 +prod +7\.2' rm-p7.txt
 cmp xdg/config/my-workspace/repo.yaml repo.before
 
 # edit with no target lists every profile the same way.
-exec sh -c 'my-workspace run repo repo -- edit 2> edit-none.txt; echo rc=$?'
+exec /bin/sh -c 'my-workspace run repo repo -- edit 2> edit-none.txt; echo rc=$?'
 stdout '^rc=75$'
 grep 'alias +project +version +ref +path' edit-none.txt
 grep 'p710' edit-none.txt

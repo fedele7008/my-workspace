@@ -57,13 +57,14 @@ cmp xdg/config/my-workspace/repo.yaml repo.before
 stderr 'invalid directory name'
 cmp xdg/config/my-workspace/repo.yaml repo.before
 
-# D-05: an unknown source is offered through the core picker; without a terminal
-# the core lists the profiles and the status is 75. Nothing moves.
-exec sh -c 'my-workspace run repo repo -- mv nope x 2> mv-nope.txt; echo rc=$?'
+# D-05: an unknown source goes to the core picker, pre-filtered with what was
+# typed (D-04); without a terminal the core lists what that filter matches (only
+# the header here) and the status is 75. Nothing moves.
+exec /bin/sh -c 'my-workspace run repo repo -- mv nope x 2> mv-nope.txt; echo rc=$?'
 stdout '^rc=75$'
 grep 'no profile matches "nope"' mv-nope.txt
+grep 'repo mv: which profile\?' mv-nope.txt
 grep 'alias +project +version +ref +path' mv-nope.txt
-grep 'p72' mv-nope.txt
 cmp xdg/config/my-workspace/repo.yaml repo.before
 exists home/work/prod-old/.git
 ! exists home/work/x

@@ -18,15 +18,16 @@ func init() {
 }
 
 // rmSpec is the one definition of `repo rm`: the text of its help and usage
-// errors (D-01, D-02). It takes exactly one target and no flag.
+// errors (D-01, D-02). It takes at most one target and no flag; without one the
+// profile is picked (D-05).
 func rmSpec() addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:      "rm",
 		Summary:  "unregister a profile; the folder is never touched",
-		Usage:    "rm <target>",
+		Usage:    "rm [<target>]",
 		Examples: []string{"rm p72"},
 		Flags:    pflag.NewFlagSet("rm", pflag.ContinueOnError),
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 }

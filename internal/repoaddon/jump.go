@@ -178,20 +178,19 @@ func (a *App) target(p Profile, sub string) (string, int) {
 // is a variable so host tests can answer without a core or a terminal.
 var pickFn = func(a *App, req protocol.PickRequest) (string, error) { return a.Ctx.Pick(req) }
 
-// pickAndJump asks the core to draw the picker over res.Candidates (D-12 order,
-// ids are absolute paths) with res.Query as the initial filter, and jumps to the
-// chosen profile through the same path as a typed target: the D-09 missing check,
-// then res.Subpath with the D-10 containment rules, the cd directive and the
-// recent record. A cancelled picker exits 130 and no terminal exits
-// protocol.PickExitNoTTY (the core has already printed the list), both without a
-// directive. cols are the columns the user chose (D-22); the search haystack
-// does not depend on them, so a hidden column still matches.
-func (a *App) pickAndJump(res Resolution, rec Recent, cols []Column) int {
+// repoPickRequest builds the core picker request over cands: ordered by recent
+// use (D-12), one item per profile keyed by its absolute path (with "#i" added
+// when two profiles share a path), the cells of the user's columns cols (D-22)
+// and the search haystack, which does not depend on them, so a hidden column
+// still matches. A missing checkout is dimmed and marked. It also returns the
+// ID-to-profile map every answer must be looked up in: an ID that is not in it
+// was never offered.
+func (a *App) repoPickRequest(title string, cands []Profile, query string, rec Recent, cols []Column) (protocol.PickRequest, map[string]Profile) {
 	if len(cols) == 0 {
 		cols = AllColumns
 	}
-	ordered := Order(res.Candidates, rec, a.Home)
-	req := protocol.PickRequest{Title: a.invoked() + ": choose a repo", Header: HeaderFor(cols), Query: res.Query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
+	ordered := Order(cands, rec, a.Home)
+	req := protocol.PickRequest{Title: title, Header: HeaderFor(cols), Query: query, Prompt: "> ", Items: make([]protocol.PickItem, len(ordered))}
 	byID := make(map[string]Profile, len(ordered))
 	for i, p := range ordered {
 		id := p.Path(a.Home)
@@ -205,20 +204,44 @@ func (a *App) pickAndJump(res Resolution, rec Recent, cols []Column) int {
 		}
 		req.Items[i] = it
 	}
-	id, err := a.Ctx.Pick(req)
+	return req, byID
+}
+
+// askPick asks the core picker req and returns the chosen profile from byID, or a
+// non-zero exit code: 130 when the picker was cancelled, protocol.PickExitNoTTY
+// without a terminal (the core has already listed the candidates on stderr), 1
+// for any other failure or an answer that was never offered.
+func (a *App) askPick(req protocol.PickRequest, byID map[string]Profile) (Profile, int) {
+	id, err := pickFn(a, req)
 	switch {
 	case errors.Is(err, addonsdk.ErrCancelled):
-		return protocol.PickExitCancelled
+		return Profile{}, protocol.PickExitCancelled
 	case errors.Is(err, addonsdk.ErrNoTTY):
-		return protocol.PickExitNoTTY
+		return Profile{}, protocol.PickExitNoTTY
 	case err != nil:
 		a.errRepo("%v\n", err)
-		return 1
+		return Profile{}, 1
 	}
 	p, ok := byID[id]
 	if !ok {
 		a.errRepo("the picker returned an unknown choice\n")
-		return 1
+		return Profile{}, 1
+	}
+	return p, 0
+}
+
+// pickAndJump asks the core to draw the picker over res.Candidates with
+// res.Query as the initial filter (repoPickRequest), and jumps to the chosen
+// profile through the same path as a typed target: the D-09 missing check, then
+// res.Subpath with the D-10 containment rules, the cd directive and the recent
+// record. A cancelled picker exits 130 and no terminal exits
+// protocol.PickExitNoTTY (the core has already printed the list), both without a
+// directive. cols are the columns the user chose (D-22).
+func (a *App) pickAndJump(res Resolution, rec Recent, cols []Column) int {
+	req, byID := a.repoPickRequest(a.invoked()+": choose a repo", res.Candidates, res.Query, rec, cols)
+	p, code := a.askPick(req, byID)
+	if code != 0 {
+		return code
 	}
 	return a.jumpTo(Resolution{Kind: KindOne, Profile: p, Subpath: res.Subpath})
 }

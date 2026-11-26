@@ -521,14 +521,18 @@ func TestEditNoFlags(t *testing.T) {
 	if fileText(t, file) != before {
 		t.Error("edit with no flags changed repo.yaml")
 	}
-	// No target: usage error.
+	// No target: the picker is asked (D-05); without a terminal that is exit 75.
+	pickNoTTY(t)
 	errb.Reset()
-	if code := runEdit(a, []string{"--alias", "x"}); code != 2 {
-		t.Errorf("edit without a target rc = %d, want 2; stderr %q", code, errb.String())
+	if code := runEdit(a, []string{"--alias", "x"}); code != protocol.PickExitNoTTY {
+		t.Errorf("edit without a target rc = %d, want %d; stderr %q", code, protocol.PickExitNoTTY, errb.String())
 	}
 	errb.Reset()
-	if code := runRm(a, nil); code != 2 {
-		t.Errorf("rm without a target rc = %d, want 2; stderr %q", code, errb.String())
+	if code := runRm(a, nil); code != protocol.PickExitNoTTY {
+		t.Errorf("rm without a target rc = %d, want %d; stderr %q", code, protocol.PickExitNoTTY, errb.String())
+	}
+	if fileText(t, file) != before {
+		t.Error("edit or rm without a target changed repo.yaml")
 	}
 }
 
@@ -870,8 +874,12 @@ func TestLsRmMessagesUseNames(t *testing.T) {
 
 	a, _, errb, _ = manageApp(t, adjacentYAML, "work/prod", "work2/prod")
 	renameCtx(t, a)
-	if code := runRm(a, []string{"prod"}); code != 2 || !strings.Contains(errb.String(), "rp: rm: ") {
+	reqs := pickNoTTY(t)
+	if code := runRm(a, []string{"prod"}); code != protocol.PickExitNoTTY || errb.Len() != 0 {
 		t.Errorf("rm with several matches: rc %d, stderr %q", code, errb.String())
+	}
+	if len(*reqs) != 1 || (*reqs)[0].Title != "rp rm: which profile?" {
+		t.Errorf("rm with several matches asked %+v, want the picker titled in rp", *reqs)
 	}
 }
 

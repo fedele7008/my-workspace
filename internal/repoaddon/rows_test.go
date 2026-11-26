@@ -187,10 +187,24 @@ func TestEditListSymbols(t *testing.T) {
 		Profile{Alias: "p1", Parent: "~/work", Dir: "prod-1", Project: "prod", Version: "1", Remote: "r", Ref: "main"},
 		Profile{Alias: "p2", Parent: "~/work", Dir: "prod-2", Project: "prod", Version: "2", Remote: "r", Ref: "main"},
 	)
-	if code := runEdit(a, []string{"prod", "--alias", "x"}); code != 2 {
+	reqs := pickNoTTY(t)
+	if code := runEdit(a, []string{"prod", "--alias", "x"}); code != protocol.PickExitNoTTY {
 		t.Fatalf("edit rc = %d, stderr %q", code, errb.String())
 	}
-	if !strings.Contains(errb.String(), "\nx ") || strings.Contains(errb.String(), "✗") {
-		t.Errorf("edit's list wants the ascii mark:\n%s", errb.String())
+	// D-05: the candidates go to the core picker; the missing one carries the ascii mark.
+	if len(*reqs) != 1 || len((*reqs)[0].Items) != 2 {
+		t.Fatalf("requests = %+v, want one over both profiles", *reqs)
+	}
+	marks := 0
+	for _, it := range (*reqs)[0].Items {
+		if it.Mark == "✗" {
+			t.Errorf("ascii UI sent the ✗ mark: %+v", it)
+		}
+		if it.Mark == "x" && it.Dim && it.ID == filepath.Join(a.Home, "work", "prod-2") {
+			marks++
+		}
+	}
+	if marks != 1 {
+		t.Errorf("want only the missing profile marked x: %+v", (*reqs)[0].Items)
 	}
 }
