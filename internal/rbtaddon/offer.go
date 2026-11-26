@@ -208,6 +208,11 @@ func (a *App) postHint(id int, ids []string) {
 //     under those bugs, with one stderr line saying so; a post without IDs only
 //     gets the hint on how to save it by hand.
 //
+// The form is pre-filled with the IDs rbt was sent and then every ID detection
+// found for the post (Plan.Detected), sent or not (D-24). Without a terminal only
+// the IDs rbt was sent are filed: a detected-only ID needs the user's save
+// (T-04.4-39).
+//
 // It never fails the call: whatever happens here, the status stays rbt's.
 func (a *App) afterPost(p Plan, tail []byte) {
 	if helpAsked(p.Argv) {
@@ -269,11 +274,13 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	key := repoKey(repo)
 	taken := func(alias string) bool { _, used := recs.byAlias(alias); return used }
 	ans := offerAnswer{Alias: suggestAlias(key, gitBranch(), id, taken), Taken: taken}
-	// The IDs the post carried open the form filled in (D-01, D-05): a bug that has a
-	// record is ticked in the list, since the list offers only recorded bugs, and the
-	// others are typed into the new-bug field. No IDs, no change (D-16).
+	// The IDs the post carried open the form filled in (D-01, D-05), followed by every
+	// ID detection found for it, ticked in the checklist or not (D-19, D-24): a bug
+	// that has a record is ticked in the list, since the list offers only recorded
+	// bugs, and the others are typed into the new-bug field, each ID once. No IDs, no
+	// change (D-16).
 	var typed []string
-	for _, b := range ids {
+	for _, b := range mergeBugs(ids, detectedBugIDs(p.Detected)) {
 		if _, known := recs.bug(b); known {
 			ans.Bugs = append(ans.Bugs, b)
 		} else {
@@ -305,6 +312,19 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	}
 	a.noteCreatedBugs(created)
 	fmt.Fprintf(a.Stderr, "saved review request %d as %s\n", id, q.Alias)
+}
+
+// detectedBugIDs is the IDs of ds in their order, each one that newBugID accepts
+// (detectBugs already drops the others; this keeps the form's pre-fill valid even
+// if a caller does not).
+func detectedBugIDs(ds []detected) []string {
+	var out []string
+	for _, d := range ds {
+		if newBugID(d.ID) == nil {
+			out = append(out, d.ID)
+		}
+	}
+	return out
 }
 
 // reportInvalidBugs says which listed bug IDs are refused; they are never recorded
