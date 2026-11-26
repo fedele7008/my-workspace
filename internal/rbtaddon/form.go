@@ -3,6 +3,7 @@ package rbtaddon
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -309,3 +310,30 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 // interruptName is the user's name for the command that is running; the verbs set
 // it before a form can open, so the interrupted line names what the user typed.
 var interruptName = "review"
+
+// RED scaffold (replaced in the GREEN commit): the names the tests use, with no
+// behaviour.
+type profileFormState struct {
+	fields   []huh.Field
+	checks   []func() error
+	list     []bool
+	values   map[string]*string
+	onOff    []string
+	patterns string
+}
+
+var sampleSources = func() (branch, subject string) { return "", "" }
+
+func buildProfileForm(_ io.Writer, _ string, _ *Profile, _ []protocol.RepoListEntry, _ map[string]bool) *profileFormState {
+	return &profileFormState{values: map[string]*string{}}
+}
+
+func (s *profileFormState) apply(*Profile) (map[string]bool, error) { return nil, nil }
+
+func parsePatternLine(string) (BugPattern, error) { return BugPattern{}, nil }
+
+func parsePatternLines(string) ([]BugPattern, error) { return nil, nil }
+
+func formatPatternLines([]BugPattern) string { return "" }
+
+func patternSample(_, _, _ string) string { return "" }

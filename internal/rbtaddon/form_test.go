@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/key"
+
 	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -291,24 +293,21 @@ func TestProfileFormPieces(t *testing.T) {
 				t.Errorf("field %s has no form title", f.key)
 			}
 		}
-		if len(keys) != 12 {
-			t.Errorf("the form has %d text fields (%v), want 12", len(keys), keys)
+		if len(keys) != 11 {
+			t.Errorf("the form has %d text fields (%v), want 11", len(keys), keys)
 		}
-		if n := len(keys); n >= 2 && (keys[n-2] != "bug_from_branch" || keys[n-1] != "bug_url" || keys[n-3] != "parent") {
-			t.Errorf("text field order = %v, want the bug lines last, after parent", keys)
+		if n := len(keys); n >= 2 && (keys[n-1] != "bug_url" || keys[n-2] != "parent") {
+			t.Errorf("text field order = %v, want the bug link last, after parent", keys)
 		}
-		if !strings.Contains(fieldTitles["bug_from_branch"], "optional") || !strings.Contains(fieldTitles["bug_url"], "optional") {
-			t.Errorf("the bug lines must say they are optional: %q, %q", fieldTitles["bug_from_branch"], fieldTitles["bug_url"])
+		if !strings.Contains(fieldTitles["bug_url"], "optional") {
+			t.Errorf("the bug link must say it is optional: %q", fieldTitles["bug_url"])
 		}
 	})
-	t.Run("the bug lines are checked by their own rules, Enter on empty skips them", func(t *testing.T) {
-		if err := profileFieldRule("bug_from_branch")("("); err == nil || !strings.Contains(err.Error(), "bug-from-branch") {
-			t.Errorf("an invalid regex: err = %v", err)
-		}
+	t.Run("the bug link is checked by its own rule, Enter on empty skips it", func(t *testing.T) {
 		if err := profileFieldRule("bug_url")("https://x/"); err == nil || !strings.Contains(err.Error(), "bug-url") {
 			t.Errorf("a link without {id}: err = %v", err)
 		}
-		for _, key := range []string{"bug_from_branch", "bug_url", "server"} {
+		for _, key := range []string{"bug_url", "server"} {
 			if err := profileFieldRule(key)(""); err != nil {
 				t.Errorf("%s: an empty line is refused: %v", key, err)
 			}
@@ -354,10 +353,237 @@ func TestProfileFormPieces(t *testing.T) {
 			t.Errorf("label = %q", opts[0].label)
 		}
 	})
+	t.Run("both lists use the shared list hint and ignore /", func(t *testing.T) {
+		st, _ := builtForm(t, named("work"), []protocol.RepoListEntry{{Alias: "p72", Dir: "d"}, {Alias: "p73", Dir: "e"}})
+		var lists []*formrun.HintedList
+		for i, f := range st.fields {
+			if hl, ok := f.(*formrun.HintedList); ok {
+				lists = append(lists, hl)
+				if !st.list[i] {
+					t.Errorf("field %d is a list but not marked as one for FieldsFilter", i)
+				}
+			}
+		}
+		if len(lists) != 2 {
+			t.Fatalf("the form has %d wrapped lists, want 2 (options, linked repos)", len(lists))
+		}
+		want := helpTexts(formrun.ListKeys(len(st.fields)))
+		for _, hl := range lists {
+			if got := helpTexts(hl.KeyBinds()); !slices.Equal(got, want) {
+				t.Errorf("list hint = %v, want %v", got, want)
+			}
+			for _, b := range hl.MultiSelect.KeyBinds() {
+				if b.Enabled() && slices.Contains(b.Keys(), "/") {
+					t.Errorf("the list keeps %v enabled: the hidden filter", b.Keys())
+				}
+			}
+		}
+	})
 	t.Run("exactLinksOf skips patterns and repos the list does not show", func(t *testing.T) {
 		got := exactLinksOf([]Link{{"p72", "w"}, {"p7*", "w"}, {"gone", "w"}, {"p73", "x"}}, "w", []protocol.RepoListEntry{{Alias: "p72", Dir: "d"}, {Alias: "p73", Dir: "e"}})
 		if len(got) != 1 || !got["p72"] {
 			t.Errorf("exactLinksOf = %v", got)
 		}
 	})
+}
+
+// stubSamples makes the form's sample check read branch and subject instead of
+// asking git.
+func stubSamples(t *testing.T, branch, subject string) {
+	t.Helper()
+	old := sampleSources
+	t.Cleanup(func() { sampleSources = old })
+	sampleSources = func() (string, string) { return branch, subject }
+}
+
+// builtForm builds the profile form for p without running it; out collects what
+// the form writes to the terminal before it opens.
+func builtForm(t *testing.T, p Profile, repos []protocol.RepoListEntry) (*profileFormState, *strings.Builder) {
+	t.Helper()
+	stubSamples(t, "bug-123456-fix", "JIRA-15 fix null deref")
+	var out strings.Builder
+	return buildProfileForm(&out, "edit rbt profile "+p.Name, &p, repos, nil), &out
+}
+
+// TestPatternLines (D-22, D-23): the bug patterns text is one pattern per line,
+// `REGEX` or `REGEX => TEMPLATE`, split on the last ` => `.
+func TestPatternLines(t *testing.T) {
+	cases := []struct {
+		line string
+		want BugPattern
+	}{
+		{`[Bb]ug[ _-]?([0-9]+)`, BugPattern{Match: `[Bb]ug[ _-]?([0-9]+)`}},
+		{`(JIRA)-?([0-9]+) => {1}-{2}`, BugPattern{Match: `(JIRA)-?([0-9]+)`, ID: `{1}-{2}`}},
+		{`a => b => {1}`, BugPattern{Match: `a => b`, ID: `{1}`}},
+		{`  x([0-9]+)  `, BugPattern{Match: `x([0-9]+)`}},
+	}
+	for _, c := range cases {
+		got, err := parsePatternLine(c.line)
+		if err != nil || got != c.want {
+			t.Errorf("parsePatternLine(%q) = %+v, %v; want %+v", c.line, got, err, c.want)
+		}
+	}
+	if _, err := parsePatternLine("   "); err == nil {
+		t.Error("an empty line is accepted as a pattern")
+	}
+
+	text := "\n[Bb]ug[ _-]?([0-9]+)\n\n  \n(JIRA)-?([0-9]+) => {1}-{2}\n"
+	ps, err := parsePatternLines(text)
+	want := []BugPattern{{Match: `[Bb]ug[ _-]?([0-9]+)`}, {Match: `(JIRA)-?([0-9]+)`, ID: `{1}-{2}`}}
+	if err != nil || !slices.Equal(ps, want) {
+		t.Fatalf("parsePatternLines = %+v, %v; want %+v", ps, err, want)
+	}
+	if got := formatPatternLines(ps); got != "[Bb]ug[ _-]?([0-9]+)\n(JIRA)-?([0-9]+) => {1}-{2}" {
+		t.Errorf("formatPatternLines = %q", got)
+	}
+	if back, err := parsePatternLines(formatPatternLines(ps)); err != nil || !slices.Equal(back, ps) {
+		t.Errorf("round trip = %+v, %v", back, err)
+	}
+	if ps, err := parsePatternLines(" \n\n"); err != nil || len(ps) != 0 {
+		t.Errorf("blank text = %+v, %v; want no patterns", ps, err)
+	}
+	if _, err := parsePatternLines("ok([0-9]+)\n(unclosed"); err == nil || !strings.Contains(err.Error(), "bug pattern 2") {
+		t.Errorf("an invalid regex: err = %v, want it to name bug pattern 2", err)
+	}
+	if _, err := parsePatternLines("x([0-9]+) => {3}"); err == nil || !strings.Contains(err.Error(), "{3}") {
+		t.Errorf("a template group the match lacks: err = %v", err)
+	}
+}
+
+// TestProfileFormPatterns (D-26): the patterns field shows what each pattern
+// finds in the current branch and the last commit subject.
+func TestProfileFormPatterns(t *testing.T) {
+	const branch, subject = "bug-123456-fix", "JIRA-15 fix null deref"
+	got := patternSample(`[Bb]ug[ _-]?([0-9]+)`, branch, subject)
+	for _, w := range []string{"branch bug-123456-fix → 123456", `commit "JIRA-15 fix null deref" → nothing`} {
+		if !strings.Contains(got, w) {
+			t.Errorf("sample lacks %q:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "built-in") {
+		t.Errorf("a profile pattern is labelled built-in:\n%s", got)
+	}
+	got = patternSample("", branch, subject)
+	for _, w := range []string{"built-in", "branch bug-123456-fix → BUG-123456", `commit "JIRA-15 fix null deref" → JIRA-15`} {
+		if !strings.Contains(got, w) {
+			t.Errorf("built-in sample lacks %q:\n%s", w, got)
+		}
+	}
+	if got := patternSample(`x([0-9]+) => {2}`, branch, subject); !strings.Contains(got, "{2}") || strings.Contains(got, "→") {
+		t.Errorf("a bad template: sample = %q, want its error", got)
+	}
+	if got := patternSample(`([0-9]+)`, "fix-\x1b[31m-77", "x\x1b]0;t\x07 9"); strings.ContainsAny(got, "\x1b\x07") {
+		t.Errorf("the sample draws a control character: %q", got)
+	}
+	if got := patternSample(`([0-9]+)`, "", ""); got == "" || strings.Contains(got, "→") {
+		t.Errorf("no branch and no commit: sample = %q, want a note", got)
+	}
+}
+
+// TestProfileFormFields: the built form's fields, prefills and how its answers are
+// stored (D-26, D-22).
+func TestProfileFormFields(t *testing.T) {
+	t.Run("the generic text lines leave out the gated and own non-text keys", func(t *testing.T) {
+		st, _ := builtForm(t, named("work"), nil)
+		var keys []string
+		for _, f := range profileFields {
+			if _, ok := st.values[f.key]; ok {
+				keys = append(keys, f.key)
+			}
+		}
+		want := []string{"server", "repository", "repository_type", "repository_url", "target_groups", "target_people",
+			"submit_as", "branch", "tracking_branch", "parent", "bug_url"}
+		if !slices.Equal(keys, want) {
+			t.Errorf("text lines = %v, want %v", keys, want)
+		}
+	})
+	t.Run("bug_from_branch opens as the first pattern line and is saved as bug_patterns", func(t *testing.T) {
+		p := named("work")
+		p.BugFromBranch = "[A-Z]+-[0-9]+"
+		st, _ := builtForm(t, p, nil)
+		if st.patterns != "[A-Z]+-[0-9]+" {
+			t.Fatalf("patterns field = %q, want the old bug_from_branch", st.patterns)
+		}
+		if _, err := st.apply(&p); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(p.BugPatterns, []BugPattern{{Match: "[A-Z]+-[0-9]+"}}) || p.BugFromBranch != "" {
+			t.Errorf("saved BugPatterns = %+v, BugFromBranch = %q", p.BugPatterns, p.BugFromBranch)
+		}
+	})
+	t.Run("bug_patterns open as lines and are saved back", func(t *testing.T) {
+		p := named("work")
+		p.BugPatterns = []BugPattern{{Match: "(JIRA)-?([0-9]+)", ID: "{1}-{2}"}}
+		st, _ := builtForm(t, p, nil)
+		if st.patterns != "(JIRA)-?([0-9]+) => {1}-{2}" {
+			t.Fatalf("patterns field = %q", st.patterns)
+		}
+		st.patterns += "\nbug([0-9]+)"
+		if _, err := st.apply(&p); err != nil {
+			t.Fatal(err)
+		}
+		if want := []BugPattern{{Match: "(JIRA)-?([0-9]+)", ID: "{1}-{2}"}, {Match: "bug([0-9]+)"}}; !slices.Equal(p.BugPatterns, want) {
+			t.Errorf("saved %+v, want %+v", p.BugPatterns, want)
+		}
+	})
+	t.Run("the bug_detect option: ticked when on, unticking saves off, ticking saves on", func(t *testing.T) {
+		p := named("work")
+		st, _ := builtForm(t, p, nil)
+		if !slices.Contains(st.onOff, "bug_detect") {
+			t.Fatalf("options %v: bug_detect is not ticked for a profile with detection on", st.onOff)
+		}
+		st.onOff = slices.DeleteFunc(st.onOff, func(k string) bool { return k == "bug_detect" })
+		if _, err := st.apply(&p); err != nil {
+			t.Fatal(err)
+		}
+		if p.BugDetect != "off" {
+			t.Fatalf("unticked: BugDetect = %q, want off", p.BugDetect)
+		}
+		st, _ = builtForm(t, p, nil)
+		if slices.Contains(st.onOff, "bug_detect") {
+			t.Fatalf("options %v: bug_detect ticked for a profile with detection off", st.onOff)
+		}
+		st.onOff = append(st.onOff, "bug_detect")
+		if _, err := st.apply(&p); err != nil {
+			t.Fatal(err)
+		}
+		if !p.detectOn() {
+			t.Errorf("ticked again: BugDetect = %q, want detection on", p.BugDetect)
+		}
+	})
+	t.Run("an unchanged form changes nothing", func(t *testing.T) {
+		p := named("work")
+		p.BugDetect, p.Publish, p.Extra = "on", true, []string{"--depends-on=12"}
+		p.BugPatterns = []BugPattern{{Match: "bug([0-9]+)"}}
+		before := p
+		st, _ := builtForm(t, p, nil)
+		if _, err := st.apply(&p); err != nil {
+			t.Fatal(err)
+		}
+		if !sameProfile(p, before) || p.BugDetect != "on" {
+			t.Errorf("after an unchanged form %+v, was %+v", p, before)
+		}
+	})
+	t.Run("the patterns field refuses what does not compile", func(t *testing.T) {
+		st, _ := builtForm(t, named("work"), nil)
+		st.patterns = "(unclosed"
+		var bad bool
+		for _, c := range st.checks {
+			if c != nil && c() != nil {
+				bad = true
+			}
+		}
+		if !bad {
+			t.Error("no field check refuses an invalid pattern")
+		}
+	})
+}
+
+// helpTexts is each binding's help as "key desc".
+func helpTexts(bs []key.Binding) []string {
+	out := make([]string, len(bs))
+	for i, b := range bs {
+		out[i] = b.Help().Key + " " + b.Help().Desc
+	}
+	return out
 }
