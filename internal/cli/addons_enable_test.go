@@ -1630,7 +1630,7 @@ func TestAddonsEnablePick(t *testing.T) {
 		if rc != 75 || out != "" {
 			t.Errorf("rc = %d, stdout = %q", rc, out)
 		}
-		for _, want := range []string{"add-on  path", "alpha  ~/bin/my-workspace-alpha", "repo   ~/bin/my-workspace-repo"} {
+		for _, want := range []string{"add-on  path", "alpha   ~/bin/my-workspace-alpha", "repo    ~/bin/my-workspace-repo"} {
 			if !strings.Contains(errb, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, errb)
 			}

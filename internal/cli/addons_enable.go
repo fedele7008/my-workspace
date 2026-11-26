@@ -26,8 +26,10 @@ import (
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/namecheck"
 	"my-workspace/internal/paths"
+	"my-workspace/internal/picker"
 	"my-workspace/internal/ttyio"
 	"my-workspace/internal/yamlio"
+	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
 
@@ -45,9 +47,11 @@ var confirmShadow = ttyio.Confirm
 // developer's terminal.
 var openEnableTTY = func() (*os.File, error) { return openTTY() }
 
-// chooseAddon asks which add-on with the core's picker on the terminal (stub).
-var chooseAddon = func(_ *os.File, _ protocol.PickRequest) (string, error) {
-	return "", errors.New("not implemented")
+// chooseAddon asks which add-on with the core's picker on tty and returns the
+// picked item's ID. It returns addonsdk.ErrCancelled for Esc or Ctrl-C and any
+// other picker error unchanged. req is already Sanitized. Tests replace it.
+var chooseAddon = func(tty *os.File, req protocol.PickRequest) (string, error) {
+	return picker.RunWith(req, tty, os.Environ(), pickerOptions(loadPickUI(), os.Getenv))
 }
 
 // runEnableForm is enableForm behind a seam: tests replace it with scripted names.
@@ -114,14 +118,120 @@ func fillEdits(name string, m *protocol.Manifest) []configEdit {
 	return edits
 }
 
-// newAddonsEnableCmd is `addons enable <name>`: show what the add-on adds, ask,
+// atMostOneArg is cobra.MaximumNArgs(1) with the failure classified as a usage
+// error, worded like exactArgs.
+func atMostOneArg(cmd *cobra.Command, args []string) error {
+	if len(args) > 1 {
+		return usageErrorf("%s: accepts at most 1 arg(s), received %d", cmd.CommandPath(), len(args))
+	}
+	return nil
+}
+
+// addonChoice is one add-on the enable/disable picker offers: its name and the
+// executable discovery found ("" when none was).
+type addonChoice struct{ Name, Path string }
+
+// addonPickRequest is the picker request over choices, in their order: the name
+// and the path (in ~ form, "not installed" when there is none) as cells, the name
+// as the search text and the ID.
+func addonPickRequest(title string, choices []addonChoice) protocol.PickRequest {
+	home, _ := os.UserHomeDir()
+	req := protocol.PickRequest{Title: title, Header: []string{"add-on", "path"}}
+	for _, c := range choices {
+		where := "not installed"
+		if c.Path != "" {
+			where = tildePath(c.Path, home)
+		}
+		req.Items = append(req.Items, protocol.PickItem{
+			ID:     c.Name,
+			Cells:  []string{c.Name, where},
+			Search: []string{c.Name},
+		})
+	}
+	return req
+}
+
+// addonChoices are the add-ons a bare enable (installed, not enabled) or disable
+// (enabled in config.yaml) can act on, sorted by name. Discovery only reads
+// directory entries: no add-on runs while the list is built (T-04.4-12).
+func (s *addonSession) addonChoices(enable bool) []addonChoice {
+	found := map[string]string{}
+	for _, f := range addon.Discover(s.dirs, os.Getenv("PATH")) {
+		found[f.Name] = f.Path
+	}
+	var out []addonChoice
+	if enable {
+		for n, p := range found {
+			if !s.cfg.Addons[n].Enabled {
+				out = append(out, addonChoice{n, p})
+			}
+		}
+	} else {
+		for n, a := range s.cfg.Addons {
+			if a.Enabled && config.ValidAddonName(n) {
+				out = append(out, addonChoice{n, found[n]})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// pickAddon is the name a bare `addons enable` / `addons disable` acts on (D-11):
+// the add-on picked on the terminal from the ones that verb can change. With
+// nothing to choose from it fails with 1; without a terminal it lists the choices
+// on stderr in the picker's plain format and fails with 75; Esc or Ctrl-C is 130.
+// Nothing is written on any of these paths.
+func pickAddon(cmd *cobra.Command, enable bool) (string, error) {
+	s, err := openAddonSession(cmd)
+	if err != nil {
+		return "", err
+	}
+	verb := "disable"
+	if enable {
+		verb = "enable"
+	}
+	choices := s.addonChoices(enable)
+	if len(choices) == 0 {
+		switch {
+		case !enable:
+			return "", s.fail(1, "no add-on is enabled")
+		case len(addon.Discover(s.dirs, os.Getenv("PATH"))) == 0:
+			return "", s.fail(1, "no add-on is installed (looked in %s and PATH)", s.dirs.Addon)
+		default:
+			return "", s.fail(1, "every installed add-on is already enabled")
+		}
+	}
+	req := picker.Sanitized(addonPickRequest("which add-on to "+verb+"?", choices))
+	tty, err := openEnableTTY()
+	if err != nil || tty == nil {
+		picker.WritePlain(cmd.ErrOrStderr(), req)
+		return "", s.fail(exitNoTerminal, "no terminal to pick on; name the add-on: addons %s <name>", verb)
+	}
+	id, err := chooseAddon(tty, req)
+	tty.Close()
+	if errors.Is(err, addonsdk.ErrCancelled) {
+		return "", s.fail(exitInterrupted, "no add-on chosen; nothing changed")
+	}
+	if err != nil {
+		return "", s.fail(1, "%v", err)
+	}
+	for _, c := range choices {
+		if c.Name == id {
+			return c.Name, nil
+		}
+	}
+	return "", s.fail(1, "picker answered %q, which is not one of the add-ons", id)
+}
+
+// newAddonsEnableCmd is `addons enable [<name>]`: show what the add-on adds, ask,
 // then set addons.<name>.enabled to true without disturbing the rest of
-// config.yaml (D-11, D-14).
+// config.yaml (D-11, D-14). With no name the add-on is picked first.
 func newAddonsEnableCmd() *cobra.Command {
 	var yes bool
 	var renames, shadows []string
 	cmd := &cobra.Command{
-		Use:   "enable <name> [--yes] [--name <id>=<new>]... [--allow-shadow <id>]...",
+		Use:   "enable [<name>] [--yes] [--name <id>=<new>]... [--allow-shadow <id>]...",
 		Short: "Enable an add-on with its default function names",
 		Long: "Enable an add-on found by `addons`: show the shell functions it adds with their\n" +
 			"default names, ask for a y/N on the terminal (or take --yes), then set\n" +
@@ -132,10 +242,23 @@ func newAddonsEnableCmd() *cobra.Command {
 			"A name that bash, zsh or fish owns (a builtin or keyword), the entry function\n" +
 			"name or another add-on's function is always refused. A name that is already a\n" +
 			"command on PATH or an alias in your rc files is refused too, unless you pass\n" +
-			"--allow-shadow <command id> to hide it on purpose.",
-		Args: exactArgs(1),
+			"--allow-shadow <command id> to hide it on purpose.\n\n" +
+			"With no name, a picker on the terminal lists the installed add-ons that are\n" +
+			"not enabled; the pick then goes through the same steps. Without a terminal\n" +
+			"they are listed on stderr and the command exits 75.",
+		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAddonsEnable(cmd, args[0], yes, renames, shadows)
+			name := ""
+			if len(args) == 1 {
+				name = args[0]
+			} else {
+				picked, err := pickAddon(cmd, true)
+				if err != nil {
+					return err
+				}
+				name = picked
+			}
+			return runAddonsEnable(cmd, name, yes, renames, shadows)
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "enable without asking (needed when there is no terminal)")
@@ -144,17 +267,27 @@ func newAddonsEnableCmd() *cobra.Command {
 	return cmd
 }
 
-// newAddonsDisableCmd is `addons disable <name>`: set enabled to false and keep
+// newAddonsDisableCmd is `addons disable [<name>]`: set enabled to false and keep
 // everything else the user wrote, so a later enable restores the add-on as it was.
+// With no name the add-on is picked from the enabled ones first.
 func newAddonsDisableCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "disable <name>",
+		Use:   "disable [<name>]",
 		Short: "Disable an add-on, keeping its settings and command names",
 		Long: "Set addons.<name>.enabled: false in config.yaml. The add-on's commands and\n" +
-			"settings stay in the file, so enabling it again restores them.",
-		Args: exactArgs(1),
+			"settings stay in the file, so enabling it again restores them.\n\n" +
+			"With no name, a picker on the terminal lists the enabled add-ons. Without a\n" +
+			"terminal they are listed on stderr and the command exits 75.",
+		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAddonsDisable(cmd, args[0])
+			if len(args) == 1 {
+				return runAddonsDisable(cmd, args[0])
+			}
+			name, err := pickAddon(cmd, false)
+			if err != nil {
+				return err
+			}
+			return runAddonsDisable(cmd, name)
 		},
 	}
 }

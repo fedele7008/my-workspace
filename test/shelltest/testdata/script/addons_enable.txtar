@@ -71,6 +71,22 @@ exec my-workspace addons disable repo
 stderr '--yes'
 grep '^    enabled: false$' xdg/config/my-workspace/config.yaml
 
+# Without a name and without a terminal, enable lists the installed add-ons it
+# could enable on stderr, in the picker's plain format, and exits 75 (D-11);
+# nothing is written. disable with nothing enabled says so and exits 1.
+cp xdg/config/my-workspace/config.yaml before-pick.yaml
+exec /bin/sh -c 'my-workspace addons enable 2> pick.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'which add-on to enable\?' pick.txt
+grep '^   add-on +path$' pick.txt
+grep '^   example +/opt/mw/addons/my-workspace-example$' pick.txt
+grep '^   repo +/opt/mw/addons/my-workspace-repo$' pick.txt
+grep 'name the add-on: addons enable <name>' pick.txt
+cmp xdg/config/my-workspace/config.yaml before-pick.yaml
+! exec my-workspace addons disable
+stderr 'no add-on is enabled'
+cmp xdg/config/my-workspace/config.yaml before-pick.yaml
+
 # Names that would not work are refused before anything is asked or written (D-12):
 # "r" is a zsh builtin, whatever shell the user is in now. No flag overrides it.
 rm xdg/config/my-workspace/config.yaml
