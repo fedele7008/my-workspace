@@ -197,3 +197,26 @@ func TestNginxForwardsHostWithPort(t *testing.T) {
 		t.Errorf("%s: the `proxy_set_header X-Forwarded-Port $server_port;` line must stay, found %d", path, portLines)
 	}
 }
+
+// check-stack.sh must run the browser-style login after its restart step, and that login
+// check must keep sending what a browser sends, so it cannot quietly pass again while
+// browser logins fail.
+func TestCheckStackRunsBrowserLogin(t *testing.T) {
+	contains := func(lines []string, sub string) bool {
+		for _, l := range lines {
+			if strings.Contains(l, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	if !contains(nonCommentLines(t, "check-stack.sh"), "sh test/rb/check-login.sh") {
+		t.Error("check-stack.sh no longer runs `sh test/rb/check-login.sh` (a browser login after the restart)")
+	}
+	login := nonCommentLines(t, "check-login.sh")
+	for _, want := range []string{"Origin: ", "csrfmiddlewaretoken", "/dashboard/"} {
+		if !contains(login, want) {
+			t.Errorf("check-login.sh no longer contains %q in a non-comment line", want)
+		}
+	}
+}

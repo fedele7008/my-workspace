@@ -1,8 +1,8 @@
 #!/bin/sh
 # Integration check of the persistent local Review Board stack (test/rb), for contributors
 # who change test/rb. It drives the make targets through the whole lifecycle: rb-up twice,
-# rb-down, rb-up again, refused overrides, a taken port, a readiness timeout, rb-smoke, and
-# finally rb-clean. It is slow (minutes) and DESTRUCTIVE: it ends with rb-clean, which deletes
+# rb-down, rb-up again, a browser login, refused overrides, a taken port, a readiness timeout,
+# rb-smoke, and finally rb-clean. It is slow (minutes) and DESTRUCTIVE: it ends with rb-clean, which deletes
 # the stack's volumes (every review request in them) and the four pulled images.
 #
 #   sh test/rb/check-stack.sh --destructive
@@ -90,7 +90,10 @@ make rb-up >"$LOG" 2>&1 || fail "make rb-up after rb-down failed"
 curl -fsS -o /dev/null -u admin:admin -H 'Host: reviewboard.test' \
   "http://127.0.0.1:$PORT/api/review-requests/$DEV_ID/" || fail "seeded request #$DEV_ID of dev does not answer"
 
-step "5 refused overrides leave the stack alone"
+step "5 a browser login works"
+sh test/rb/check-login.sh >"$LOG" 2>&1 || fail "the browser-style login failed"
+
+step "6 refused overrides leave the stack alone"
 before=$(running)
 [ -n "$before" ] || fail "the stack is not running"
 refused RB_PORT RB_PORT=80
@@ -98,7 +101,7 @@ refused RB_WAIT RB_WAIT=abc
 refused RB_IMAGE RB_IMAGE=beanbag/reviewboard:8.1
 [ "$(running)" = "$before" ] || fail "a refused override changed the running containers"
 
-step "6 a taken port fails loudly"
+step "7 a taken port fails loudly"
 make rb-down >"$LOG" 2>&1 || fail "make rb-down failed"
 docker run -d --name mw-rb-portcheck --label "$LABEL" -p "127.0.0.1:$PORT:80" "$RB_NGINX_IMAGE" >"$LOG" 2>&1 ||
   fail "cannot start the port-holding container (is 127.0.0.1:$PORT free?)"
@@ -107,14 +110,14 @@ grep -q 'RB_PORT' "$LOG" || fail "the failure did not name RB_PORT"
 [ -z "$(running)" ] || fail "a container of project mw-rb is still running"
 docker rm -f mw-rb-portcheck >/dev/null 2>&1
 
-step "7 a readiness timeout fails loudly"
+step "8 a readiness timeout fails loudly"
 if make rb-up RB_WAIT=1 >"$LOG" 2>&1; then fail "make rb-up RB_WAIT=1 succeeded"; fi
 grep -q 'did not become ready within 1 s' "$LOG" || fail "no 'did not become ready within 1 s' line"
 [ -z "$(running)" ] || fail "a container of project mw-rb is still running after the timeout"
 make rb-up >"$LOG" 2>&1 || fail "make rb-up after the timeout failed"
 [ "$(count)" = "$C1" ] || fail "request count is $(count), expected $C1"
 
-step "8 rb-smoke keeps the images"
+step "9 rb-smoke keeps the images"
 make rb-down >"$LOG" 2>&1 || fail "make rb-down failed"
 make rb-smoke >"$LOG" 2>&1 || fail "make rb-smoke failed"
 grep -q '^rb-smoke: OK' "$LOG" || fail "no 'rb-smoke: OK' line"
@@ -122,7 +125,7 @@ for ref in "$RB_IMAGE" "$RB_DB_IMAGE" "$RB_MEMCACHED_IMAGE" "$RB_NGINX_IMAGE"; d
   docker image inspect "$ref" >/dev/null 2>&1 || fail "rb-smoke removed the image $ref it did not pull"
 done
 
-step "9 rb-clean removes everything"
+step "10 rb-clean removes everything"
 make rb-clean >"$LOG" 2>&1 || fail "make rb-clean failed"
 [ -z "$(anycontainer)" ] || fail "containers of project mw-rb remain"
 [ -z "$(docker volume ls -q --filter "label=$PROJECT")" ] || fail "volumes of project mw-rb remain"
