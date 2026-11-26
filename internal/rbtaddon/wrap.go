@@ -22,7 +22,10 @@ import (
 // the removed words in the order they were found, for a wrapper verb that wants to
 // see them. Bugs are the IDs of the repeatable --bug flag (D-09), which only the
 // verb post takes: rbt 0.6 reads --bug as a prefix of its own --bugs-closed, so the
-// wrapper takes the word first and sends one merged --bugs-closed instead.
+// wrapper takes the word first and sends one merged --bugs-closed instead. NoBugs is
+// --no-bugs (D-10), also post's only: it asks the wrapper not to fill bug IDs in by
+// itself (from a record or the branch). IDs the user passes explicitly always go
+// through, and rbt never sees the word.
 type ownFlags struct {
 	DryRun, NoProfile bool
 	Profile           string
@@ -60,8 +63,8 @@ func (o *ownFlags) take(args []string, i int) (int, error) {
 	return n, nil
 }
 
-// takeBug recognises the wrapper's --bug ID (two words) or --bug=ID (one word) at
-// args[i] and returns how many tokens it used (0 when args[i] is not one). The value
+// takeBug recognises the wrapper's --bug ID (two words), --bug=ID (one word) or
+// --no-bugs at args[i] and returns how many tokens it used (0 when args[i] is not one). The value
 // may be a comma or space list. A --bug without a usable ID is an error, shaped like
 // the --profile refusal: the space form needs a next word that is not empty and does
 // not start with "-" (use --bug=ID for an ID that does).
@@ -70,6 +73,10 @@ func (o *ownFlags) takeBug(args []string, i int) (int, error) {
 	var value string
 	n := 0
 	switch {
+	case tok == "--no-bugs":
+		o.NoBugs = true
+		o.Tokens = append(o.Tokens, tok)
+		return 1, nil
 	case tok == "--bug":
 		if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
 			return 0, errors.New("--bug needs a bug ID")

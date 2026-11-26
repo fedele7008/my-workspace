@@ -49,6 +49,37 @@ argvlog free.log
 stdout '^rbt \[post\] \[HEAD\] \[--bug\] \[A-9\]$'
 cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
 
+# case 5 (D-09): --bug merges with the user's own --bugs-closed in any spelling into
+# ONE token, the user's tokens are gone, and dry-run names both sources on stderr
+exec my-workspace run rbt rbt -- --dry-run post --bug A-1 --bu X
+stdout '^rbt post --bugs-closed=X,A-1\n$'
+stderr '^injected: --bugs-closed=X,A-1 \(--bugs-closed \+ --bug\)$'
+# without --bug the user's own --bugs-closed is not rewritten and not announced
+exec my-workspace run rbt rbt -- --dry-run post --bugs-closed=X
+stdout '^rbt post --bugs-closed=X\n$'
+! stderr 'injected:'
+
+# case 6 (D-10): --no-bugs is the wrapper's: it never reaches rbt, and the IDs the
+# user passes explicitly still go through
+env MW_FAKE_LOG=$WORK/nobugs.log
+env MW_FAKE_RBT_RR=80
+exec my-workspace run rbt rbt -- post --no-bugs --bug A-3
+argvlog nobugs.log
+stdout '^rbt \[post\] \[--bugs-closed=A-3\]$'
+! stdout 'no-bugs'
+
+# case 7 (D-03): a profile --bugs-closed extra is a default. It is injected when
+# nothing else supplies IDs and is not injected next to --bug, so rbt gets one bug
+# option and no ID is lost to its last-wins
+exec my-workspace run rbt review -- profile add w --server https://rb.test --extra --bugs-closed=7
+exec my-workspace run rbt review -- profile use w --global
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://rb.test --bugs-closed=7\n$'
+exec my-workspace run rbt rbt -- --dry-run post --bug A-1
+stdout '^rbt post --server=https://rb.test --bugs-closed=A-1\n$'
+! stdout 'bugs-closed=7'
+exec my-workspace run rbt review -- profile rm w --force
+
 -- post.want --
 Review request #77 posted.
 

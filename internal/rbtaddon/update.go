@@ -75,6 +75,7 @@ func mergeOwn(into *ownFlags, o ownFlags) {
 	}
 	into.Tokens = append(into.Tokens, o.Tokens...)
 	into.Bugs = append(into.Bugs, o.Bugs...)
+	into.NoBugs = into.NoBugs || o.NoBugs
 }
 
 // runUpdate is `update <alias> [rbt post options]`: it posts new changes to the
@@ -95,6 +96,9 @@ func (a *App) runUpdate(args []string) int {
 	i := 0
 	for i < len(args) {
 		n, err := own.take(args, i)
+		if err == nil && n == 0 {
+			n, err = own.takeBug(args, i)
+		}
 		if err != nil {
 			fmt.Fprintf(a.Stderr, "%s update: %v\n", name, err)
 			return 2
@@ -159,13 +163,11 @@ func (a *App) runUpdate(args []string) int {
 			matcher.Sanitize(alias), matcher.Sanitize(rec.Server), rec.ID, from, matcher.Sanitize(effective)))
 	}
 
-	// A --bug on the line was taken by splitOwnFlags above: it goes to rbt as the one
-	// merged --bugs-closed, exactly as on a plain post, and is never dropped here.
-	var bug *Injection
-	if len(own.Bugs) > 0 {
-		bug = &Injection{Token: bugsClosedToken(mergeBugs(own.Bugs)), Source: "--bug"}
-	}
-	plan := buildPlanWith("post", slices.Concat([]string{"-r", strconv.Itoa(rec.ID)}, rest), sel, bug)
+	// A --bug on the line was taken above, before or after the alias: it goes to rbt
+	// as the one merged --bugs-closed, exactly as on a plain post, and is never
+	// dropped here. Record and branch IDs are not filled in by this plan.
+	words, bug := planBugs(slices.Concat([]string{"-r", strconv.Itoa(rec.ID)}, rest), bugSources{Own: own.Bugs})
+	plan := buildPlanWith("post", words, sel, bug)
 	if own.DryRun {
 		return a.printDryRun(plan)
 	}
