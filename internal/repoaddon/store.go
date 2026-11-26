@@ -24,6 +24,12 @@ const schemaVersion = 1
 // them. Anything else in an entry is kept and warned about.
 var profileKeys = []string{"alias", "parent", "dir", "project", "version", "remote", "ref", "ref_type"}
 
+// profileKeyComments (RED stub).
+var profileKeyComments = map[string]string{}
+
+// Fill (RED stub).
+func (s *Store) Fill() (bool, error) { return false, nil }
+
 // Store is repo.yaml: the registered profiles. Path is MW_ADDON_CONFIG
 // (<config>/repo.yaml) and Home the user's home directory for "~/" expansion.
 //

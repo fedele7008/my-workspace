@@ -1,11 +1,18 @@
 package repoaddon
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"my-workspace/pkg/protocol"
 )
 
 // handWritten has no blank lines (they do not survive a machine edit; see the
@@ -794,4 +801,273 @@ func TestUpdateEachBrokenFile(t *testing.T) {
 	if got := fileText(t, file); got != "profiles: [\n" {
 		t.Errorf("file = %q", got)
 	}
+}
+
+// commentedEntry is the block a save writes for a profile with only alias,
+// parent, dir and project set: every key, the unset ones blank, each with its
+// comment (D-30).
+const commentedEntry = `  - alias: a # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: d # checkout folder name
+    project: p # project name
+    version: "" # project version
+    remote: "" # git remote URL
+    ref: "" # branch, tag or commit to check out
+    ref_type: "" # kind of ref: branch, tag or commit
+`
+
+// TestStoreKeyComments (D-30, D-31): every key the store writes carries a
+// one-line comment; a key with its own line comment keeps it and gets no second
+// one, and the user's head comments stay.
+func TestStoreKeyComments(t *testing.T) {
+	for _, key := range profileKeys {
+		if strings.TrimSpace(profileKeyComments[key]) == "" {
+			t.Errorf("profileKeyComments has no comment for %s", key)
+		}
+	}
+	if len(profileKeyComments) != len(profileKeys) {
+		t.Errorf("profileKeyComments has %d entries, profileKeys %d", len(profileKeyComments), len(profileKeys))
+	}
+
+	s, file := newStore(t, "")
+	if _, err := s.Add([]Profile{{Alias: "a", Parent: "~/work", Dir: "d", Project: "p"}}, AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fileText(t, file), "schema: 1\nprofiles:\n"+commentedEntry; got != want {
+		t.Errorf("Add wrote:\n%s\nwant:\n%s", got, want)
+	}
+	for _, line := range strings.Split(fileText(t, file), "\n") {
+		if len(line) > 80 {
+			t.Errorf("line longer than 80 columns: %q", line)
+		}
+	}
+	// A save with nothing to change leaves the bytes alone (D-32).
+	before := fileText(t, file)
+	if _, err := s.Update(func(Profile) bool { return true }, func(*Profile) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileText(t, file); got != before {
+		t.Errorf("a no-op Update changed the file:\n%s", got)
+	}
+
+	const own = `# my repos
+schema: 1
+profiles:
+  # the mirror checkout
+  - alias: m
+    parent: ~/work
+    dir: m
+    project: p
+    remote: git@h:m.git # mirror
+    ref: # later
+`
+	s, file = newStore(t, own)
+	if _, err := s.Update(func(p Profile) bool { return p.Alias == "m" }, func(p *Profile) error {
+		p.Version = "1"
+		p.Remote = "git@h:m2.git"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const wantOwn = `# my repos
+schema: 1
+profiles:
+  # the mirror checkout
+  - alias: m # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: m # checkout folder name
+    project: p # project name
+    version: "1" # project version
+    remote: git@h:m2.git # mirror
+    ref: # later
+    ref_type: "" # kind of ref: branch, tag or commit
+`
+	if got := fileText(t, file); got != wantOwn {
+		t.Errorf("Update wrote:\n%s\nwant:\n%s", got, wantOwn)
+	}
+	ps, warns, err := s.Load()
+	if err != nil || len(warns) != 0 || len(ps) != 1 || ps[0].Remote != "git@h:m2.git" || ps[0].Ref != "" || ps[0].Version != "1" {
+		t.Errorf("Load = %+v, %v, %v", ps, warns, err)
+	}
+}
+
+// oldFormat is repo.yaml as an earlier version wrote it: no comments, keys
+// missing, a flow entry, plus an entry Load skips, one that is not a mapping and
+// an unknown key.
+const oldFormat = `# my repos
+schema: 1
+profiles:
+  - alias: keep
+    parent: ~/work
+    dir: keep
+    project: prod
+    version: 7.10
+    notes: keep me
+  - just a string
+  - alias: nodir
+    parent: ~/work
+  - {alias: flow, parent: ~/work, dir: flow, project: prod, ref: main}
+`
+
+const oldFormatFilled = `# my repos
+schema: 1
+profiles:
+  - alias: keep # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: keep # checkout folder name
+    project: prod # project name
+    version: 7.10 # project version
+    remote: "" # git remote URL
+    ref: "" # branch, tag or commit to check out
+    ref_type: "" # kind of ref: branch, tag or commit
+    notes: keep me
+  - just a string
+  - alias: nodir
+    parent: ~/work
+  - alias: flow # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: flow # checkout folder name
+    project: prod # project name
+    version: "" # project version
+    remote: "" # git remote URL
+    ref: main # branch, tag or commit to check out
+    ref_type: "" # kind of ref: branch, tag or commit
+`
+
+// setOldMtime moves file's mtime an hour back and returns it, so a rewrite
+// within the test is visible even on a coarse clock.
+func setOldMtime(t *testing.T, file string) time.Time {
+	t.Helper()
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	return old
+}
+
+func wantUnchanged(t *testing.T, label, file, content string, mtime time.Time) {
+	t.Helper()
+	if got := fileText(t, file); got != content {
+		t.Errorf("%s changed the file:\n%s", label, got)
+	}
+	if fi, err := os.Stat(file); err != nil || !fi.ModTime().Equal(mtime) {
+		t.Errorf("%s: mtime %v, want %v (err %v)", label, fi.ModTime(), mtime, err)
+	}
+}
+
+// TestStoreFillIdempotent (D-32): Fill adds the missing keys and comments of
+// every usable entry, once; entries Load skips and unknown keys are untouched, a
+// complete file is not rewritten, and a missing or broken file is left alone.
+func TestStoreFillIdempotent(t *testing.T) {
+	s, file := newStore(t, oldFormat)
+	wantPs, wantWarns, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.Fill()
+	if err != nil || !changed {
+		t.Fatalf("Fill = %v, %v; want true, nil", changed, err)
+	}
+	if got := fileText(t, file); got != oldFormatFilled {
+		t.Errorf("Fill wrote:\n%s\nwant:\n%s", got, oldFormatFilled)
+	}
+	ps, warns, err := s.Load()
+	if err != nil || !reflect.DeepEqual(stripLines(ps), stripLines(wantPs)) || len(warns) != len(wantWarns) {
+		t.Errorf("Load after Fill = %+v, %v, %v; want %+v, %v", ps, warns, err, wantPs, wantWarns)
+	}
+
+	mtime := setOldMtime(t, file)
+	changed, err = s.Fill()
+	if err != nil || changed {
+		t.Errorf("second Fill = %v, %v; want false, nil", changed, err)
+	}
+	wantUnchanged(t, "second Fill", file, oldFormatFilled, mtime)
+
+	t.Run("missing file", func(t *testing.T) {
+		s, file := newStore(t, "")
+		changed, err := s.Fill()
+		if err != nil || changed {
+			t.Errorf("Fill = %v, %v; want false, nil", changed, err)
+		}
+		if _, err := os.Stat(filepath.Dir(file)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Fill created %s (err %v)", filepath.Dir(file), err)
+		}
+	})
+	for name, content := range map[string]string{
+		"broken":       "schema: 1\nprofiles: [\n",
+		"newer schema": "schema: 2\nprofiles:\n  - parent: ~/w\n    dir: d\n    project: p\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, file := newStore(t, content)
+			mtime := setOldMtime(t, file)
+			if changed, err := s.Fill(); err == nil || changed {
+				t.Errorf("Fill = %v, %v; want false and an error", changed, err)
+			} else if !strings.Contains(err.Error(), "repo.yaml") {
+				t.Errorf("error %q does not name repo.yaml", err)
+			}
+			wantUnchanged(t, "Fill", file, content, mtime)
+		})
+	}
+	for name, content := range map[string]string{
+		"comment only":   "# nothing yet\n",
+		"no profiles":    "schema: 1\n",
+		"complete":       "schema: 1\nprofiles:\n" + commentedEntry,
+		"nothing usable": "schema: 1\nprofiles:\n  - alias: nodir\n    parent: ~/w\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, file := newStore(t, content)
+			mtime := setOldMtime(t, file)
+			if changed, err := s.Fill(); err != nil || changed {
+				t.Errorf("Fill = %v, %v; want false, nil", changed, err)
+			}
+			wantUnchanged(t, "Fill", file, content, mtime)
+		})
+	}
+}
+
+// stripLines drops the Line field, which moves when Fill converts a flow entry.
+func stripLines(ps []Profile) []Profile {
+	out := make([]Profile, len(ps))
+	for i, p := range ps {
+		p.Line = 0
+		out[i] = p
+	}
+	return out
+}
+
+// TestStoreReadNeverWrites (D-32): Load, jump, ls, the repo.list query, doctor
+// and validate read an old-format repo.yaml without filling it.
+func TestStoreReadNeverWrites(t *testing.T) {
+	ctx, _, _ := jumpEnv(t, "one", "two")
+	ctx.Settings = json.RawMessage("{}")
+	file := ctx.AddonConfig
+	content := fileText(t, file)
+	mtime := setOldMtime(t, file)
+	stubFacts(t, func(context.Context, string, Profile) gitFacts { return quietFacts() })
+
+	if _, _, err := (&Store{Path: file, Home: os.Getenv("HOME")}).Load(); err != nil {
+		t.Fatal(err)
+	}
+	wantUnchanged(t, "Load", file, content, mtime)
+	var out, errb bytes.Buffer
+	if code := run(ctx, "jump", []string{"one"}, &out, &errb); code != 0 {
+		t.Fatalf("jump rc = %d: %s", code, errb.String())
+	}
+	wantUnchanged(t, "jump", file, content, mtime)
+	if code := run(ctx, "repo", []string{"ls"}, &out, &errb); code != 0 {
+		t.Fatalf("ls rc = %d: %s", code, errb.String())
+	}
+	wantUnchanged(t, "ls", file, content, mtime)
+	if _, err := Query(ctx, protocol.CapRepoList, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	wantUnchanged(t, "repo.list", file, content, mtime)
+	if _, err := Doctor(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantUnchanged(t, "doctor", file, content, mtime)
+	if _, err := Validate(ctx, protocol.ValidateRequest{File: profilesFileID, Path: file}); err != nil {
+		t.Fatal(err)
+	}
+	wantUnchanged(t, "validate", file, content, mtime)
 }
