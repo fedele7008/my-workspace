@@ -629,7 +629,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <pre><code><span class="e">could not read the new review request id</span></code></pre>
 </figure>
 <p><strong>원인:</strong> 게시한 뒤에 애드온은 새 리뷰 요청을 짧은 이름으로 저장하겠냐고 물어요. 번호는 RBTools 0.6이 출력하는 <code>Review request #N posted.</code> 줄과, 따로 한 줄에 나오는 <code>https://rb.example.com/r/4567/</code> 같은 리뷰 주소에서 찾아요. 이번에는 둘 중 하나가 출력에 없었어요. rbt 주위의 래퍼 스크립트나 파이프가 출력을 바꿨을 때가 그 예예요. 게시 자체는 문제없어요. 애드온은 rbt의 출력이나 종료 상태를 절대 바꾸지 않고, 번호가 없으면 아무것도 저장하지 않아요.</p>
-<p><strong>해결:</strong> 리뷰 주소에서 번호를 적어 두고 직접 저장하세요. <code>review alias add NUMBER NAME</code>이에요. <a href="addon-rbt.html#saving-review-requests">리뷰 요청 저장하기</a>를 보세요. 터미널이 없으면 애드온은 저장 폼을 절대 열지 않고, 대신 <code>review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</code>를 출력해요. 이것은 문제가 아니라 안내예요.</p>
+<p><strong>해결:</strong> 리뷰 주소에서 번호를 적어 두고 직접 저장하세요. <code>review alias add NUMBER NAME</code>이에요. <a href="addon-rbt.html#saving-review-requests">리뷰 요청 저장하기</a>를 보세요. 터미널이 없으면 애드온은 저장 폼을 절대 열지 않아요. 버그 ID를 붙인 게시물은 저절로 저장되고, 그 밖의 게시물은 대신 <code>review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</code>를 출력해요. 이것은 문제가 아니라 안내예요.</p>
 <h3 id="update-refused-for-another-server"><a class="anchor" href="#update-refused-for-another-server">review update가 다른 서버를 거부할 때</a></h3>
 <p><strong>증상:</strong> 종료 코드 2로 끝나고 rbt는 시작하지 않아요.</p>
 <figure class="term" data-ui>
@@ -643,12 +643,11 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <p><strong>증상:</strong> 종료 코드 2로 끝나고 rbt는 시작하지 않아요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span>
-<span class="e">review update: cannot check the server for p72-fix: no rbt profile applies here; pass --server URL</span>
-<span class="e">review update: no review request alias nope; see review alias ls</span></code></pre>
-<figcaption>처음 두 줄은 한 문제의 두 가지 원인이에요. 마지막 줄은 저장되지 않은 별칭이에요.</figcaption>
+<span class="e">review update: cannot check the server for p72-fix: no rbt profile applies here; pass --server URL</span></code></pre>
+<figcaption>두 줄은 한 문제의 두 가지 원인이에요.</figcaption>
 </figure>
-<p><strong>원인:</strong> 애드온은 호출이 어느 서버로 게시될지 알아야 하고, 그건 <code>--server</code>나 적용되는 프로필에서 알아내요. 프로필에 <code>server</code>가 없거나 이 폴더에 적용되는 프로필이 없으면 별칭과 비교할 것이 없어요. 짐작으로 하면 엉뚱한 리뷰를 업데이트할 수 있어요. 마지막 줄은 그 이름의 별칭이 없다는 뜻이에요.</p>
-<p><strong>해결:</strong> <code>review profile edit work --server https://rb.example.com</code>으로 프로필에 서버를 넣거나, <code>--server URL</code>을 한 번 주세요. <code>review link</code>로 저장소를 프로필에 연결하면 이 폴더에서 프로필이 적용돼요. 마지막 줄이라면 <code>review alias ls</code>를 실행해서 목록에 있는 이름을 쓰세요. 별칭 뒤의 <code>-r</code>과 <code>-u</code>도 거부해요. <code>update</code>가 <code>-r</code>을 직접 붙이기 때문이에요. <a href="addon-rbt.html#updating-a-review">리뷰 업데이트하기</a>를 보세요.</p>
+<p><strong>원인:</strong> 애드온은 호출이 어느 서버로 게시될지 알아야 하고, 그건 <code>--server</code>나 적용되는 프로필에서 알아내요. 프로필에 <code>server</code>가 없거나 이 폴더에 적용되는 프로필이 없으면 별칭과 비교할 것이 없어요. 짐작으로 하면 엉뚱한 리뷰를 업데이트할 수 있어요.</p>
+<p><strong>해결:</strong> <code>review profile edit work --server https://rb.example.com</code>으로 프로필에 서버를 넣거나, <code>--server URL</code>을 한 번 주세요. <code>review link</code>로 저장소를 프로필에 연결하면 이 폴더에서 프로필이 적용돼요. 별칭 뒤의 <code>-r</code>과 <code>-u</code>도 거부해요. <code>update</code>가 <code>-r</code>을 직접 붙이기 때문이에요. <a href="addon-rbt.html#updating-a-review">리뷰 업데이트하기</a>를 보세요.</p>
 <h3 id="other-add-ons-were-not-told"><a class="anchor" href="#other-add-ons-were-not-told">다른 애드온이 알림을 받지 못했어요</a></h3>
 <p><strong>증상:</strong> <code>repo edit</code>이나 <code>repo mv</code>로 저장소 이름을 바꾸면 경고가 나오고, rbt 연결에는 옛 이름이 남아 있어요.</p>
 <figure class="term" data-ui>

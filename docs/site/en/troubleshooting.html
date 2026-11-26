@@ -629,7 +629,7 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <pre><code><span class="e">could not read the new review request id</span></code></pre>
 </figure>
 <p><strong>Why:</strong> after a post, the add-on offers to save the new review request under a short name. It finds the number in the line <code>Review request #N posted.</code> that RBTools 0.6 prints, together with the review address on a line of its own, such as <code>https://rb.example.com/r/4567/</code>. This time one of the two was not in the output, for example because a wrapper script or a pipe around rbt changed what it printed. Your post is fine. The add-on never changes rbt's output or exit status, and it saves nothing without the number.</p>
-<p><strong>Fix:</strong> note the number from the review address, then save it by hand: <code>review alias add NUMBER NAME</code>. See <a href="addon-rbt.html#saving-review-requests">Saving review requests</a>. Without a terminal the add-on never opens the save form, and prints <code>review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</code> instead, which is a hint and not a problem.</p>
+<p><strong>Fix:</strong> note the number from the review address, then save it by hand: <code>review alias add NUMBER NAME</code>. See <a href="addon-rbt.html#saving-review-requests">Saving review requests</a>. Without a terminal the add-on never opens the save form. A post with bug IDs is saved by itself, and any other post prints <code>review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</code> instead, which is a hint and not a problem.</p>
 <h3 id="update-refused-for-another-server"><a class="anchor" href="#update-refused-for-another-server">review update refuses another server</a></h3>
 <p><strong>You see:</strong> exit 2, and rbt does not start:</p>
 <figure class="term" data-ui>
@@ -643,12 +643,11 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <p><strong>You see:</strong> exit 2, and rbt does not start:</p>
 <figure class="term" data-ui>
 <pre><code><span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span>
-<span class="e">review update: cannot check the server for p72-fix: no rbt profile applies here; pass --server URL</span>
-<span class="e">review update: no review request alias nope; see review alias ls</span></code></pre>
-<figcaption>The first two lines are two causes of one problem. The last line is an alias that is not saved.</figcaption>
+<span class="e">review update: cannot check the server for p72-fix: no rbt profile applies here; pass --server URL</span></code></pre>
+<figcaption>The two lines are two causes of one problem.</figcaption>
 </figure>
-<p><strong>Why:</strong> the add-on has to know which server the call would post to, and it works that out from <code>--server</code> or from the profile that applies. Your profile has no <code>server</code>, or no profile applies in this folder, so there is nothing to compare with the alias. Guessing could update the wrong review. In the last line, no alias has that name.</p>
-<p><strong>Fix:</strong> add the server to the profile with <code>review profile edit work --server https://rb.example.com</code>, or pass <code>--server URL</code> once. Link the repo to a profile with <code>review link</code> so one applies here. For the last line, run <code>review alias ls</code> and use a name from the list. <code>-r</code> and <code>-u</code> after the alias are refused too, because <code>update</code> sets <code>-r</code> itself. See <a href="addon-rbt.html#updating-a-review">Updating a review</a>.</p>
+<p><strong>Why:</strong> the add-on has to know which server the call would post to, and it works that out from <code>--server</code> or from the profile that applies. Your profile has no <code>server</code>, or no profile applies in this folder, so there is nothing to compare with the alias. Guessing could update the wrong review.</p>
+<p><strong>Fix:</strong> add the server to the profile with <code>review profile edit work --server https://rb.example.com</code>, or pass <code>--server URL</code> once. Link the repo to a profile with <code>review link</code> so one applies here. <code>-r</code> and <code>-u</code> after the alias are refused too, because <code>update</code> sets <code>-r</code> itself. See <a href="addon-rbt.html#updating-a-review">Updating a review</a>.</p>
 <h3 id="other-add-ons-were-not-told"><a class="anchor" href="#other-add-ons-were-not-told">Other add-ons were not told</a></h3>
 <p><strong>You see:</strong> after you rename a repo with <code>repo edit</code> or <code>repo mv</code>, a warning, and your rbt link keeps the old name:</p>
 <figure class="term" data-ui>
