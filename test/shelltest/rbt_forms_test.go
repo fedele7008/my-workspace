@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // The forms tests run the rbt add-on's own forms in a live bash on a pty: the profile
@@ -89,16 +91,26 @@ func runForm(s *Session, cmdline, waitFor string, pieces ...string) Result {
 }
 
 const (
-	keyNext = "\x0e" // Ctrl-N: next field (the cursor, inside a list)
-	keyTab  = "\t"   // Tab: next field, also out of a list
+	keyNext         = "\x0e" // Ctrl-N: next field (the cursor, inside a list)
+	keyTab          = "\t"   // Tab: next field, also out of a list
+	keyCtrlJ        = "\n"   // Ctrl-J: next field, also out of a list (D-02)
+	fieldsToOptions = 13     // server, api token, nine more rbt options, bug link, bug patterns
 )
 
+// toOptions is the keys that leave the server field for the options list:
+// Ctrl-N through the server, the api token, the nine other rbt options, the bug
+// link and the bug patterns.
+func toOptions() string { return strings.Repeat(keyNext, fieldsToOptions) }
+
 // toLinkedRepos is the keys that leave the server field for the linked-repos list:
-// twelve text fields (Ctrl-N: the ten rbt options and the two bug lines), then Tab
-// out of the options list and out of the extra options.
+// to the options list, then Tab out of it and out of the extra options.
 func toLinkedRepos() []string {
-	return []string{strings.Repeat(keyNext, 12), keyTab, keyTab}
+	return []string{toOptions(), keyTab, keyTab}
 }
+
+// plainText is drawn terminal output without its escape sequences, every run of
+// white space made one space.
+func plainText(s string) string { return strings.Join(strings.Fields(ansi.Strip(s)), " ") }
 
 // TestRbtProfileForm (D-19, D-15; RBT-01, RBT-02): on a terminal `review profile
 // add work` opens one form for the profile and the repos it applies to. The server
@@ -167,6 +179,53 @@ func TestRbtProfileForm(t *testing.T) {
 		}
 		if got := rbtYAML(h); strings.Contains(got, "tmp") || strings.Contains(got, "never.test") {
 			t.Errorf("Esc wrote a profile:\n%s", got)
+		}
+
+		// The api token (D-29): typed into the hidden field it is never drawn, and
+		// rbt.yaml then holds it.
+		mark = len(s.Transcript())
+		r = runForm(s, fullScreenCmd(sh, "review profile edit work"), "server (URL)", keyNext, "s3cret", "\r")
+		if r.RC != 0 {
+			t.Fatalf("token edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+		}
+		if tr := s.Transcript()[mark:]; strings.Contains(tr, "s3cret") {
+			t.Errorf("the typed token is on screen\ntranscript:\n%s", tr)
+		}
+		if tr := s.Transcript()[mark:]; !strings.Contains(tr, "api token (hidden") {
+			t.Errorf("the token field was not shown\ntranscript:\n%s", tr)
+		}
+		if got := rbtYAML(h); !strings.Contains(got, "api_token: s3cret") {
+			t.Errorf("rbt.yaml lacks the token:\n%s", got)
+		}
+
+		// Ctrl-J on the options list moves to the next field (the extra options),
+		// and the list's hint names it while the list is focused.
+		mark = len(s.Transcript())
+		r = runForm(s, fullScreenCmd(sh, "review profile edit work"), "server (URL)", toOptions(), keyCtrlJ, "--depends-on=12", "\r")
+		if r.RC != 0 {
+			t.Fatalf("ctrl+j edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+		}
+		if got := rbtYAML(h); !strings.Contains(got, "--depends-on=12") || !strings.Contains(got, "api_token: s3cret") {
+			t.Errorf("after Ctrl-J out of the options list rbt.yaml is:\n%s\ntranscript:\n%s", got, s.Transcript()[mark:])
+		}
+		if tr := plainText(s.Transcript()[mark:]); !strings.Contains(tr, "tab/ctrl+j next field") {
+			t.Errorf("no list hint with tab/ctrl+j next field\ntranscript:\n%s", tr)
+		}
+
+		// On an 80-column terminal the list hint still ends with save and cancel.
+		if r := s.Run("stty cols 80"); r.RC != 0 {
+			t.Fatalf("stty cols 80 rc = %d", r.RC)
+		}
+		mark = len(s.Transcript())
+		r = runForm(s, fullScreenCmd(sh, "review profile edit work"), "server (URL)", toOptions(), "\x1b")
+		if r.RC != 130 {
+			t.Fatalf("80 columns: Esc rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+		}
+		if tr := plainText(s.Transcript()[mark:]); !strings.Contains(tr, "shift+tab/ctrl+k prev • enter save • esc cancel") || strings.Contains(tr, "tab/ctrl+j next field") {
+			t.Errorf("80 columns: the list hint lost its end\ntranscript:\n%s", tr)
+		}
+		if r := s.Run("stty cols 200"); r.RC != 0 {
+			t.Fatalf("stty cols 200 rc = %d", r.RC)
 		}
 
 		// Ctrl-Z while the form is open does nothing: the form is still there for Esc.

@@ -2,12 +2,15 @@ package rbtaddon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 
 	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
@@ -586,4 +589,113 @@ func helpTexts(bs []key.Binding) []string {
 		out[i] = b.Help().Key + " " + b.Help().Desc
 	}
 	return out
+}
+
+// TestProfileFormToken (D-29, D-28): the api token input is hidden, never
+// prefilled, blank keeps the stored token, `-` clears it; the typed text is never
+// drawn or quoted.
+func TestProfileFormToken(t *testing.T) {
+	for _, c := range []struct{ stored, typed, want string }{
+		{"old", "", "old"}, {"old", "-", ""}, {"old", "new", "new"}, {"", "", ""}, {"", "-", ""},
+	} {
+		if got := applyTokenInput(c.stored, c.typed); got != c.want {
+			t.Errorf("applyTokenInput(%q, %q) = %q, want %q", c.stored, c.typed, got, c.want)
+		}
+	}
+
+	const secret = "s3cret-value"
+	p := named("work")
+	p.APIToken = secret
+	st, _ := builtForm(t, p, nil)
+	if st.tokenField == nil {
+		t.Fatal("the form has no api token field")
+	}
+	if st.token != "" {
+		t.Fatalf("the token input starts as %q, want it empty", st.token)
+	}
+	if i := slices.IndexFunc(st.fields, func(f huh.Field) bool { return f == huh.Field(st.tokenField) }); i != 1 {
+		t.Errorf("the token field is field %d, want 1 (right after the server)", i)
+	}
+	st.form.Init()
+	if v := st.form.View(); strings.Contains(v, secret) {
+		t.Errorf("the form draws the stored token:\n%s", v)
+	}
+	got := p
+	if _, err := st.apply(&got); err != nil || got.APIToken != secret {
+		t.Errorf("blank input: token = %q (err %v), want it kept", got.APIToken, err)
+	}
+
+	// Typed text is masked on screen and stored on save.
+	st.tokenField.Focus()
+	for _, r := range "s3cret" {
+		st.tokenField.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if st.token != "s3cret" {
+		t.Fatalf("typed token = %q, want s3cret", st.token)
+	}
+	if v := st.tokenField.View(); strings.Contains(v, "s3cret") {
+		t.Errorf("the token field draws what was typed:\n%s", v)
+	}
+	if v := st.form.View(); strings.Contains(v, "s3cret") {
+		t.Errorf("the form draws what was typed:\n%s", v)
+	}
+	got = p
+	if _, err := st.apply(&got); err != nil || got.APIToken != "s3cret" {
+		t.Errorf("typed s3cret: token = %q (err %v)", got.APIToken, err)
+	}
+	st.token = " - "
+	got = p
+	if _, err := st.apply(&got); err != nil || got.APIToken != "" {
+		t.Errorf("typed -: token = %q (err %v), want it cleared", got.APIToken, err)
+	}
+
+	// No check quotes what was typed.
+	for _, bad := range []string{"s3cret\x01x", "s3cret" + strings.Repeat("x", 5000)} {
+		st.token = bad
+		var refused bool
+		for _, c := range st.checks {
+			if c == nil {
+				continue
+			}
+			if err := c(); err != nil {
+				refused = true
+				if strings.Contains(err.Error(), "s3cret") {
+					t.Errorf("a check quotes the token: %v", err)
+				}
+			}
+		}
+		if !refused {
+			t.Errorf("token %q is accepted", bad[:8])
+		}
+	}
+	if strings.Contains(fmt.Sprint(st.tokenField.Input.GetKey(), st.tokenField.KeyBinds()), "s3cret") {
+		t.Error("the token shows in the field's key or hint")
+	}
+}
+
+// TestProfileFormAccessibleToken (research C8): huh's line mode cannot ask for a
+// hidden value without a terminal file, so with TERM=dumb the token field is left
+// out and one line says how to set the token; the rest of the form still saves.
+func TestProfileFormAccessibleToken(t *testing.T) {
+	t.Setenv("TERM", "dumb")
+	p := named("work")
+	p.APIToken = "keep-me"
+	st, out := builtForm(t, p, nil)
+	if st.tokenField != nil {
+		t.Error("accessible mode has a token field")
+	}
+	if want := "api token: set it with review profile edit work --api-token=..."; !strings.Contains(out.String(), want) {
+		t.Errorf("tty output %q lacks %q", out, want)
+	}
+	if strings.Contains(out.String(), "keep-me") {
+		t.Errorf("the tty output shows the token: %q", out)
+	}
+	if n := len(st.fields); n != 14 {
+		t.Errorf("accessible form has %d fields, want 14 (11 text lines, patterns, options, extra)", n)
+	}
+	*st.values["server"] = "https://rb2.test"
+	got := p
+	if _, err := st.apply(&got); err != nil || got.Server != "https://rb2.test" || got.APIToken != "keep-me" {
+		t.Errorf("saved %+v (err %v), want the new server and the token kept", got, err)
+	}
 }

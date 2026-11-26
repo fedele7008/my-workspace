@@ -277,7 +277,13 @@ type profileFormState struct {
 	extra    string             // the extra options, one per line
 	opts     []repoOption       // the repos offered (none: no linked-repos field)
 	picks    []string           // the repos ticked
+
+	// RED scaffold (replaced in the GREEN commit).
+	token      string
+	tokenField *formrun.HintedInput
 }
+
+func applyTokenInput(stored, _ string) string { return stored }
 
 // buildProfileForm builds the form for p (prefilled with its values) and, when
 // repos is not empty, the repos it applies to (linked holds the names that start
