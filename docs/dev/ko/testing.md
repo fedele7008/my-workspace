@@ -547,7 +547,7 @@ RBTools 0.6은 post 뒤에 버그에 대해 아무것도 출력하지 않아요.
 
 래퍼는 Python 2.7 argparse가 허용하는 모든 표기로 rbt 0.6이 받는 옵션을 알아야 해요. 이 지식은 진짜 릴리스에서 생성하고 손으로 쓰지 않아요. `make gen-rbt-oracle`은 RBTools 0.6, 0.6.1, 0.6.2, 0.6.3을 내려받고, sha256이 고정된 값과 다른 tarball은 거부해요. 그런 다음 `python:2.7-slim` 컨테이너(네트워크 없음, capability 없음, 읽기 전용 루트, 호스트 마운트 없음)에서 오프라인으로 설치하고, 진짜 argparse 파서를 읽어서 `internal/rbtaddon/optable_gen.go`, `internal/rbtaddon/testdata/oracle/optable.json`, `internal/rbtaddon/testdata/oracle/argparse-corpus.json`, `test/fixtures/rbt-help.txt`를 써요. 네트워크가 한 번 필요해요. 끝나면 `python:2.7-slim` 이미지를 지우고, 이미 있던 이미지이거나 `KEEP_IMAGES=1`이면 지우지 않으며, 다른 이미지는 건드리지 않아요. 일부러 실행하고 결과를 커밋하세요.
 
-`TestOracleDrift`는 읽기 전용 게이트예요. `optable_gen.go`와 `optable.json`이 다르면 실패하므로 둘 다 손으로 고칠 수 없어요. `TestOracleCorpus`는 진짜 argparse가 답한 모든 사례를 애드온의 매처로 다시 돌려요. 할당된 옵션, 남은 자유 인자, 낸 오류를 비교해요. 둘 다 `internal/rbtaddon`의 단위 테스트예요. Docker가 필요 없고 `make test`가 돌려요.
+`TestOracleDrift`는 읽기 전용 게이트예요. `optable_gen.go`와 `optable.json`이 다르면 실패하므로 둘 다 손으로 고칠 수 없어요. `TestOracleCorpus`는 진짜 argparse가 답한 모든 사례를 애드온의 매처로 다시 돌려요. 할당된 옵션, 남은 자유 인자, 낸 오류를 비교해요. 코퍼스에는 문자열 옵션마다 argparse가 남긴 값(`values`)도 기록돼요. `TestOracleCorpusValues`는 모든 `post` 사례에서 이 값을 다시 돌려요. 래퍼가 여러분의 `--bugs-closed`에서 읽은 버그 ID가 rbt가 남긴 값과 같아야 해요. 그래서 진짜 파서로 두 가지 사실이 고정돼요. `--bug`는 `--bugs-closed`의 줄임말로 받아들여지고, 옵션을 되풀이하면 마지막 값만 남아요. 래퍼가 여러분의 ID를 여러 낱말로 넘기지 않고 `--bugs-closed` 낱말 하나로 합치는 이유가 이거예요. 셋 다 `internal/rbtaddon`의 단위 테스트예요. Docker가 필요 없고 `make test`가 돌려요. 새 테스트만 돌리려면 `go test ./internal/rbtaddon -run TestOracleCorpusValues`를 쓰세요.
 
 ### 워크스페이스 옮기기와 점검하기
 
