@@ -166,7 +166,6 @@ func TestFieldsFilterListField(t *testing.T) {
 	focus(1)
 	for _, k := range []tea.KeyPressMsg{
 		{Code: tea.KeyDown}, {Code: tea.KeyUp},
-		{Code: 'j', Mod: tea.ModCtrl}, {Code: 'k', Mod: tea.ModCtrl},
 		{Code: 'n', Mod: tea.ModCtrl}, {Code: 'p', Mod: tea.ModCtrl},
 	} {
 		if got := filter(nil, k); got != tea.Msg(k) {
@@ -194,4 +193,105 @@ func TestFieldsFilterListField(t *testing.T) {
 	if f.State != huh.StateCompleted {
 		t.Errorf("form state = %v, want completed", f.State)
 	}
+}
+
+// TestFieldsFilterListKeys: inside a list field Ctrl-J and Ctrl-K leave the list
+// like Tab and Shift-Tab (D-02), with the same edge and check rules as the other
+// fields; the arrows and Ctrl-N/P stay with the list's own cursor.
+func TestFieldsFilterListKeys(t *testing.T) {
+	ctrlJ := tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl}
+	ctrlK := tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
+	// build makes a form whose fields are inputs except a list at position at;
+	// listBad makes the list's check fail.
+	build := func(n, at int, listBad bool) (*huh.Form, []huh.Field, func(int), func(tea.Model, tea.Msg) tea.Msg) {
+		values := make([]string, n)
+		var picked []string
+		var fields []huh.Field
+		checks := make([]func() error, n)
+		list := make([]bool, n)
+		for i := range n {
+			if i == at {
+				fields = append(fields, huh.NewMultiSelect[string]().Title("pick").
+					Options(huh.NewOption("a", "a"), huh.NewOption("b", "b")).Value(&picked))
+				list[i] = true
+				checks[i] = func() error {
+					if listBad {
+						return errInvalid
+					}
+					return nil
+				}
+				continue
+			}
+			fields = append(fields, huh.NewInput().Title("f").Value(&values[i]))
+		}
+		f, focus := fieldsForm(t, fields...)
+		return f, fields, focus, FieldsFilter(f, fields, checks, list)
+	}
+
+	t.Run("ctrl+j leaves the list for the next field", func(t *testing.T) {
+		f, fields, focus, filter := build(3, 1, false)
+		focus(1)
+		if _, ok := filter(nil, ctrlJ).(tea.BatchMsg); !ok {
+			t.Errorf("ctrl+j on the list did not return the move batch")
+		}
+		if got := indexOfField(fields, f.GetFocusedField()); got != 2 {
+			t.Errorf("focus = field %d, want 2", got)
+		}
+	})
+	t.Run("ctrl+k leaves the list for the previous field", func(t *testing.T) {
+		f, fields, focus, filter := build(3, 1, false)
+		focus(1)
+		if _, ok := filter(nil, ctrlK).(tea.BatchMsg); !ok {
+			t.Errorf("ctrl+k on the list did not return the move batch")
+		}
+		if got := indexOfField(fields, f.GetFocusedField()); got != 0 {
+			t.Errorf("focus = field %d, want 0", got)
+		}
+	})
+	t.Run("arrows and ctrl+n/p stay in the list", func(t *testing.T) {
+		f, fields, focus, filter := build(3, 1, false)
+		focus(1)
+		for _, k := range []tea.KeyPressMsg{
+			{Code: tea.KeyDown}, {Code: 'n', Mod: tea.ModCtrl},
+			{Code: tea.KeyUp}, {Code: 'p', Mod: tea.ModCtrl},
+		} {
+			if got := filter(nil, k); got != tea.Msg(k) {
+				t.Errorf("%s on the list returned %v, want it unchanged", k.String(), got)
+			}
+		}
+		if got := indexOfField(fields, f.GetFocusedField()); got != 1 {
+			t.Errorf("focus = field %d, want it kept on the list", got)
+		}
+	})
+	t.Run("ctrl+k on a first-field list is dropped", func(t *testing.T) {
+		f, fields, focus, filter := build(3, 0, false)
+		focus(0)
+		if msg := filter(nil, ctrlK); msg != nil {
+			t.Errorf("ctrl+k on the first field returned %v, want it dropped", msg)
+		}
+		if got := indexOfField(fields, f.GetFocusedField()); got != 0 {
+			t.Errorf("focus = field %d, want 0", got)
+		}
+	})
+	t.Run("ctrl+j on a last-field list is dropped", func(t *testing.T) {
+		f, fields, focus, filter := build(3, 2, false)
+		focus(2)
+		if msg := filter(nil, ctrlJ); msg != nil {
+			t.Errorf("ctrl+j on the last field returned %v, want it dropped", msg)
+		}
+		if got := indexOfField(fields, f.GetFocusedField()); got != 2 || f.State != huh.StateNormal {
+			t.Errorf("focus = field %d, state %v; want field 2, normal", got, f.State)
+		}
+	})
+	t.Run("ctrl+j from an invalid list becomes a Tab", func(t *testing.T) {
+		f, fields, focus, filter := build(3, 1, true)
+		focus(1)
+		msg, ok := filter(nil, ctrlJ).(tea.KeyPressMsg)
+		if !ok || msg.String() != "tab" {
+			t.Fatalf("ctrl+j returned %v, want a Tab for huh to validate", msg)
+		}
+		if got := indexOfField(fields, f.GetFocusedField()); got != 1 {
+			t.Errorf("focus = field %d, want it kept on 1", got)
+		}
+	})
 }
