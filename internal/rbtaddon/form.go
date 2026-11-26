@@ -46,7 +46,7 @@ var exitForSignal = func(name string, sig os.Signal) {
 // exitCancelled is the exit status of a form the user abandoned (Esc, Ctrl-C).
 const exitCancelled = 130
 
-// fieldTitles are the words the form uses for each text field of a profile.
+// fieldTitles are the words the form uses for each text line of a profile.
 var fieldTitles = map[string]string{
 	"server":          "server (URL)",
 	"repository":      "repository",
@@ -58,39 +58,39 @@ var fieldTitles = map[string]string{
 	"branch":          "branch (shown on the review)",
 	"tracking_branch": "tracking branch",
 	"parent":          "parent (branch or revision)",
-	// The two bug lines are the wrapper's own and optional: Enter skips them.
-	"bug_from_branch": "bug from branch (regex, optional)",
-	"bug_url":         "bug link (URL with {id}, optional)",
+	// The bug link is the wrapper's own and optional: Enter skips it.
+	"bug_url": "bug link (URL with {id}, optional)",
 }
 
-// formText reports whether a profile field is one of the form's text lines.
-// api_token and bug_detect are not: the token needs a hidden input that is never
-// prefilled (D-29) and bug_detect an on/off choice (D-26); until the form has
-// those, it leaves both fields as they are.
+// formText reports whether a profile field is one of the form's plain text lines.
+// The booleans are ticked in the options list, bug_detect is an option there too
+// (D-26), api_token has its own hidden input that is never prefilled (D-29), and
+// bug_from_branch is shown as the first line of the bug patterns field (D-22).
 func formText(f fieldFlag) bool {
-	return !f.boolean && f.key != "api_token" && f.key != "bug_detect"
+	return !f.boolean && f.key != "api_token" && f.key != "bug_detect" && f.key != "bug_from_branch"
 }
 
 // profileFieldRule is the check a text line of the profile form applies to what
-// was typed: the two bug lines have their own rules (an empty line is fine for
-// both), every other line is a plain value.
+// was typed: the bug link has its own rule (an empty line is fine), every other
+// line is a plain value.
 func profileFieldRule(key string) func(string) error {
-	switch key {
-	case "bug_from_branch":
-		return checkBugFromBranch
-	case "bug_url":
+	if key == "bug_url" {
 		return checkBugURL
 	}
 	name := strings.ReplaceAll(key, "_", "-")
 	return func(s string) error { return checkValue(name, s) }
 }
 
-// optionTitles are the words for the four on/off options, in profileFields order.
+// bugDetectKey is the options-list entry for bug_detect.
+const bugDetectKey = "bug_detect"
+
+// optionTitles are the words for the on/off options, in profileFields order.
 var optionTitles = map[string]string{
 	"markdown":      "markdown (post text as Markdown)",
 	"publish":       "publish (on every post)",
 	"open":          "open (the review in a browser on every post)",
 	"disable_proxy": "disable proxy",
+	bugDetectKey:    "find bug IDs on new posts (bug_detect)",
 }
 
 // extraLines splits the extra-options text into its options: one per line, blanks
@@ -113,6 +113,109 @@ func checkExtraLines(text string) error {
 		}
 	}
 	return nil
+}
+
+// patternArrow separates a bug pattern's regex from its ID template on one line.
+const patternArrow = " => "
+
+// parsePatternLine reads one bug pattern written as `REGEX` or `REGEX =>
+// TEMPLATE`, split on the last ` => ` (so a regex may itself hold ` => ` when a
+// template follows). A line ending in ` =>` has no template. Whether the regex
+// compiles is checked by checkBugPatterns (parsePatternLines runs it).
+func parsePatternLine(s string) (BugPattern, error) {
+	s = strings.TrimSpace(s)
+	var bp BugPattern
+	switch i := strings.LastIndex(s, patternArrow); {
+	case i >= 0:
+		bp = BugPattern{Match: strings.TrimSpace(s[:i]), ID: strings.TrimSpace(s[i+len(patternArrow):])}
+	case strings.HasSuffix(s, " =>"):
+		bp = BugPattern{Match: strings.TrimSpace(strings.TrimSuffix(s, " =>"))}
+	default:
+		bp = BugPattern{Match: s}
+	}
+	if bp.Match == "" {
+		return BugPattern{}, refuse("a bug pattern needs a regular expression (REGEX or REGEX => TEMPLATE)")
+	}
+	return bp, nil
+}
+
+// parsePatternLines reads the bug patterns field: one pattern per non-blank line
+// through parsePatternLine, then the save-time checks (checkBugPatterns), whose
+// errors name the pattern by its place among the patterns, from 1.
+func parsePatternLines(text string) ([]BugPattern, error) {
+	var ps []BugPattern
+	for _, l := range strings.Split(text, "\n") {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		bp, err := parsePatternLine(l)
+		if err != nil {
+			return nil, fmt.Errorf("bug pattern %d: %w", len(ps)+1, err)
+		}
+		ps = append(ps, bp)
+	}
+	if err := checkBugPatterns(ps); err != nil {
+		return nil, err
+	}
+	return ps, nil
+}
+
+// formatPatternLines writes bug patterns as the field shows them, one per line.
+func formatPatternLines(ps []BugPattern) string {
+	lines := make([]string, len(ps))
+	for i, bp := range ps {
+		lines[i] = bp.Match
+		if bp.ID != "" {
+			lines[i] += patternArrow + bp.ID
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// sampleSources gives the branch name and the last commit subject the patterns
+// field tries its patterns on; a variable so host tests never ask git.
+var sampleSources = func() (branch, subject string) { return gitBranch(), lastCommitSubject() }
+
+// patternSample is the live check under the patterns field: what the patterns in
+// text find in branch and in the commit subject, one line per source, the way a
+// new post would detect them (detectBugs; with no patterns the built-in default,
+// labelled as such). Patterns that do not compile give the error instead. Every
+// text from the repository is sanitised before it is drawn.
+func patternSample(text, branch, subject string) string {
+	ps, err := parsePatternLines(text)
+	if err != nil {
+		return matcher.Sanitize(err.Error())
+	}
+	if branch == "" && subject == "" {
+		return "no git branch or commit here to try the patterns on"
+	}
+	label := ""
+	if len(ps) == 0 {
+		label = "built-in: "
+	}
+	found := func(scan gitScan) string {
+		var ids []string
+		for _, d := range detectBugs(ps, scan) {
+			ids = append(ids, matcher.Sanitize(d.ID))
+		}
+		if len(ids) == 0 {
+			return "nothing"
+		}
+		return strings.Join(ids, ", ")
+	}
+	var lines []string
+	if branch == "" {
+		lines = append(lines, label+"branch: none checked out")
+	} else {
+		lines = append(lines, label+"branch "+cutRunes(matcher.Sanitize(branch), maxSourceSubject)+" → "+found(gitScan{Branch: branch}))
+	}
+	if subject == "" {
+		lines = append(lines, label+"commit: none yet")
+	} else {
+		lines = append(lines, label+`commit "`+cutRunes(matcher.Sanitize(subject), maxSourceSubject)+`" → `+
+			found(gitScan{Commits: []commitText{{Subject: subject}}}))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // repoOption is one repo of the linked-repos field.
@@ -139,31 +242,6 @@ func repoOptions(repos []protocol.RepoListEntry) []repoOption {
 	return out
 }
 
-// listHint is the footer of a multi-select field: its own keys, then the form's.
-func listHint() []key.Binding {
-	return []key.Binding{
-		key.NewBinding(key.WithKeys("space", "x"), key.WithHelp("space", "pick")),
-		key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move in the list")),
-		key.NewBinding(key.WithKeys("tab", "shift+tab"), key.WithHelp("tab", "next field")),
-		key.NewBinding(key.WithKeys(formrun.SubmitKeys...), key.WithHelp("enter", "save")),
-		key.NewBinding(key.WithKeys(formrun.CancelKeys...), key.WithHelp("esc", "cancel")),
-	}
-}
-
-// hintedList is a huh multi-select whose footer says what the form's keys really
-// do (inside a list the arrows move its cursor; Tab leaves it).
-type hintedList struct{ *huh.MultiSelect[string] }
-
-func (h *hintedList) KeyBinds() []key.Binding { return listHint() }
-
-func (h *hintedList) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
-	m, cmd := h.MultiSelect.Update(msg)
-	if ms, ok := m.(*huh.MultiSelect[string]); ok {
-		h.MultiSelect = ms
-	}
-	return h, cmd
-}
-
 // hintedText is a huh text area whose footer is the form's keys plus the key that
 // starts a new line (Enter saves the form here, as in every field).
 type hintedText struct {
@@ -184,6 +262,163 @@ func (h *hintedText) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
 	return h, cmd
 }
 
+// profileFormState is the profile form built but not yet run: its fields with
+// their checks and list marks for formrun.FieldsFilter, and the answers they edit.
+// apply stores the answers in a profile once the form was saved.
+type profileFormState struct {
+	form   *huh.Form
+	fields []huh.Field
+	checks []func() error
+	list   []bool
+
+	values   map[string]*string // the plain text lines, by profileFields key
+	onOff    []string           // the ticked options: true booleans and bug_detect
+	patterns string             // the bug patterns, one per line
+	extra    string             // the extra options, one per line
+	opts     []repoOption       // the repos offered (none: no linked-repos field)
+	picks    []string           // the repos ticked
+}
+
+// buildProfileForm builds the form for p (prefilled with its values) and, when
+// repos is not empty, the repos it applies to (linked holds the names that start
+// ticked). In accessible mode the title, which huh's line mode does not draw, is
+// written to out first.
+func buildProfileForm(out io.Writer, title string, p *Profile, repos []protocol.RepoListEntry, linked map[string]bool) *profileFormState {
+	accessible := formrun.IsAccessible()
+	s := &profileFormState{values: map[string]*string{}, opts: repoOptions(repos)}
+	total := 0
+	for _, f := range profileFields {
+		if formText(f) {
+			total++
+		}
+	}
+	total += 3 // the bug patterns, the options and the extra options
+	if len(s.opts) > 0 {
+		total++
+	}
+	add := func(f huh.Field, check func() error, isList bool) {
+		s.fields, s.checks, s.list = append(s.fields, f), append(s.checks, check), append(s.list, isList)
+	}
+	// lineMode makes a check judge an empty answer as the prefilled value it
+	// becomes: huh's line mode checks the raw line before that happens.
+	lineMode := func(rule func(string) error, prefill *string) func(string) error {
+		if !accessible {
+			return rule
+		}
+		return func(v string) error {
+			if v == "" {
+				v = *prefill
+			}
+			return rule(v)
+		}
+	}
+
+	for _, f := range profileFields {
+		if !formText(f) {
+			continue
+		}
+		v := *p.strField(f.key)
+		s.values[f.key] = &v
+		rule := profileFieldRule(f.key)
+		field := formrun.NewHintedInput(huh.NewInput().Title(fieldTitles[f.key]).Value(&v).Validate(lineMode(rule, &v)), total)
+		add(field, func() error { return rule(v) }, false)
+	}
+
+	// The bug patterns (D-26): the old bug_from_branch shows as the first line
+	// (D-22). The description is the live sample check against the branch and
+	// the last commit subject, read once when the form opens.
+	s.patterns = formatPatternLines(p.effectivePatterns())
+	prefilled := s.patterns
+	branch, subject := sampleSources()
+	patternRule := func(text string) error { _, err := parsePatternLines(text); return err }
+	patternField := huh.NewText().Title("bug patterns (one per line; REGEX or REGEX => TEMPLATE)").
+		Value(&s.patterns).Lines(3).CharLimit(8192).ExternalEditor(false).Validate(lineMode(patternRule, &prefilled)).
+		DescriptionFunc(func() string { return patternSample(s.patterns, branch, subject) }, &s.patterns)
+	add(&hintedText{patternField, total}, func() error { return patternRule(s.patterns) }, false)
+
+	// The on/off options: one multi-select; the ticked ones are the true booleans,
+	// and bug_detect is ticked while detection is on.
+	var onOffOpts []huh.Option[string]
+	for _, f := range profileFields {
+		if f.boolean {
+			onOffOpts = append(onOffOpts, huh.NewOption(optionTitles[f.key], f.key))
+			if *p.boolField(f.key) {
+				s.onOff = append(s.onOff, f.key)
+			}
+		}
+	}
+	onOffOpts = append(onOffOpts, huh.NewOption(optionTitles[bugDetectKey], bugDetectKey))
+	if p.detectOn() {
+		s.onOff = append(s.onOff, bugDetectKey)
+	}
+	// The height is explicit, as in the scan checklist: huh v2.0.3 subtracts the
+	// title from an options-only height and would draw one row too few.
+	optSel := huh.NewMultiSelect[string]().Title("options (space picks)").Options(onOffOpts...).Value(&s.onOff).
+		Height(len(onOffOpts) + 1)
+	add(formrun.NewHintedList(optSel, total), nil, true)
+
+	s.extra = strings.Join(p.Extra, "\n")
+	extraField := huh.NewText().Title("extra options (one per line, alt+enter adds a line)").
+		Value(&s.extra).Lines(3).CharLimit(8192).ExternalEditor(false).Validate(checkExtraLines)
+	add(&hintedText{extraField, total}, func() error { return checkExtraLines(s.extra) }, false)
+
+	if len(s.opts) > 0 {
+		var ro []huh.Option[string]
+		for _, o := range s.opts {
+			ro = append(ro, huh.NewOption(o.label, o.key))
+			if linked[o.key] {
+				s.picks = append(s.picks, o.key)
+			}
+		}
+		sel := huh.NewMultiSelect[string]().Title("linked repos (space picks)").Options(ro...).Value(&s.picks).
+			Height(min(len(ro), 8) + 1)
+		add(formrun.NewHintedList(sel, total), nil, true)
+	}
+
+	if accessible {
+		// Accessible mode draws no group title; say what the form is for.
+		fmt.Fprintln(out, title)
+	}
+	s.form = huh.NewForm(huh.NewGroup(s.fields...).Title(title))
+	return s
+}
+
+// apply stores the answers in p and returns the set of repo names ticked (nil
+// when no repos were offered). The bug patterns are stored as bug_patterns and
+// the old bug_from_branch is cleared (D-22). bug_detect changes only when its
+// tick differs from the profile's state: unticked stores off, ticked clears an
+// off (unset is on), so a hand-written spelling survives an unchanged form.
+func (s *profileFormState) apply(p *Profile) (map[string]bool, error) {
+	ps, err := parsePatternLines(s.patterns)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range profileFields {
+		switch {
+		case f.boolean:
+			*p.boolField(f.key) = slices.Contains(s.onOff, f.key)
+		case formText(f):
+			*p.strField(f.key) = strings.TrimSpace(*s.values[f.key])
+		}
+	}
+	if on := slices.Contains(s.onOff, bugDetectKey); on != p.detectOn() {
+		p.BugDetect = "off"
+		if on {
+			p.BugDetect = ""
+		}
+	}
+	p.BugPatterns, p.BugFromBranch = ps, ""
+	p.Extra = extraLines(s.extra)
+	if len(s.opts) == 0 {
+		return nil, nil
+	}
+	picked := map[string]bool{}
+	for _, k := range s.picks {
+		picked[k] = true
+	}
+	return picked, nil
+}
+
 // profileForm asks for every field of p on tty, prefilled with its current values,
 // and the repos the profile applies to when repos is not empty (linked holds the
 // repo names that start ticked). The answers are stored in p only when the form is
@@ -192,94 +427,8 @@ func (h *hintedText) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
 // cancel (formrun.ErrFormCancelled); a signal ends the process (exitForSignal).
 // title heads the form. The name of p is not asked: it was given on the command line.
 func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoListEntry, linked map[string]bool) (picked map[string]bool, err error) {
-	accessible := formrun.IsAccessible()
-	opts := repoOptions(repos)
-	total := 0
-	for _, f := range profileFields {
-		if formText(f) {
-			total++
-		}
-	}
-	total += 2 // the on/off options and the extra options
-	if len(opts) > 0 {
-		total++
-	}
-
-	var (
-		fields []huh.Field
-		checks []func() error
-		list   []bool
-	)
-	add := func(f huh.Field, check func() error, isList bool) {
-		fields, checks, list = append(fields, f), append(checks, check), append(list, isList)
-	}
-
-	values := map[string]*string{}
-	for _, f := range profileFields {
-		if !formText(f) {
-			continue
-		}
-		v := *p.strField(f.key)
-		values[f.key] = &v
-		rule := profileFieldRule(f.key)
-		validate := rule
-		if accessible {
-			// huh's line mode checks the raw line before an empty one becomes the
-			// prefilled value, so an empty answer is judged as the value it becomes.
-			validate = func(s string) error {
-				if s == "" {
-					s = v
-				}
-				return rule(s)
-			}
-		}
-		field := formrun.NewHintedInput(huh.NewInput().Title(fieldTitles[f.key]).Value(&v).Validate(validate), total)
-		add(field, func() error { return rule(v) }, false)
-	}
-
-	// The on/off options: one multi-select, the ticked ones are the true booleans.
-	var onOff []string
-	var onOffOpts []huh.Option[string]
-	for _, f := range profileFields {
-		if f.boolean {
-			onOffOpts = append(onOffOpts, huh.NewOption(optionTitles[f.key], f.key))
-			if *p.boolField(f.key) {
-				onOff = append(onOff, f.key)
-			}
-		}
-	}
-	// The height is explicit, as in the scan checklist: huh v2.0.3 subtracts the
-	// title from an options-only height and would draw one row too few.
-	optSel := huh.NewMultiSelect[string]().Title("options (space picks)").Options(onOffOpts...).Value(&onOff).
-		Height(len(onOffOpts) + 1)
-	add(&hintedList{optSel}, nil, true)
-
-	extra := strings.Join(p.Extra, "\n")
-	extraRule := checkExtraLines
-	extraField := huh.NewText().Title("extra options (one per line, alt+enter adds a line)").
-		Value(&extra).Lines(3).CharLimit(8192).ExternalEditor(false).Validate(extraRule)
-	add(&hintedText{extraField, total}, func() error { return extraRule(extra) }, false)
-
-	var picks []string
-	if len(opts) > 0 {
-		var ro []huh.Option[string]
-		for _, o := range opts {
-			ro = append(ro, huh.NewOption(o.label, o.key))
-			if linked[o.key] {
-				picks = append(picks, o.key)
-			}
-		}
-		sel := huh.NewMultiSelect[string]().Title("linked repos (space picks)").Options(ro...).Value(&picks).
-			Height(min(len(ro), 8) + 1)
-		add(&hintedList{sel}, nil, true)
-	}
-
-	if accessible {
-		// Accessible mode draws no group title; say what the form is for.
-		fmt.Fprintln(tty, title)
-	}
-	form := huh.NewForm(huh.NewGroup(fields...).Title(title))
-	err = formrun.RunFormWith(tty, form, formrun.FieldsFilter(form, fields, checks, list))
+	s := buildProfileForm(tty, title, p, repos, linked)
+	err = formrun.RunFormWith(tty, s.form, formrun.FieldsFilter(s.form, s.fields, s.checks, s.list))
 	var interrupted *formrun.InterruptedError
 	if errors.As(err, &interrupted) {
 		exitForSignal(interruptName, interrupted.Signal)
@@ -288,52 +437,9 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 	if err != nil {
 		return nil, err
 	}
-
-	for _, f := range profileFields {
-		switch {
-		case f.boolean:
-			*p.boolField(f.key) = slices.Contains(onOff, f.key)
-		case formText(f):
-			*p.strField(f.key) = strings.TrimSpace(*values[f.key])
-		}
-	}
-	p.Extra = extraLines(extra)
-	if len(opts) > 0 {
-		picked = map[string]bool{}
-		for _, k := range picks {
-			picked[k] = true
-		}
-	}
-	return picked, nil
+	return s.apply(p)
 }
 
 // interruptName is the user's name for the command that is running; the verbs set
 // it before a form can open, so the interrupted line names what the user typed.
 var interruptName = "review"
-
-// RED scaffold (replaced in the GREEN commit): the names the tests use, with no
-// behaviour.
-type profileFormState struct {
-	fields   []huh.Field
-	checks   []func() error
-	list     []bool
-	values   map[string]*string
-	onOff    []string
-	patterns string
-}
-
-var sampleSources = func() (branch, subject string) { return "", "" }
-
-func buildProfileForm(_ io.Writer, _ string, _ *Profile, _ []protocol.RepoListEntry, _ map[string]bool) *profileFormState {
-	return &profileFormState{values: map[string]*string{}}
-}
-
-func (s *profileFormState) apply(*Profile) (map[string]bool, error) { return nil, nil }
-
-func parsePatternLine(string) (BugPattern, error) { return BugPattern{}, nil }
-
-func parsePatternLines(string) ([]BugPattern, error) { return nil, nil }
-
-func formatPatternLines([]BugPattern) string { return "" }
-
-func patternSample(_, _, _ string) string { return "" }
