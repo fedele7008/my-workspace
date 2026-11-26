@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
 )
 
@@ -687,7 +689,8 @@ func TestBranchBugPost(t *testing.T) {
 		want := "→ rbt profile work (default)\n" +
 			"injected: --server=https://rb.test (profile work)\n" +
 			"injected: --repository=core (profile work)\n" +
-			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n"
+			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n" +
+			"detected: JIRA-1234 (branch JIRA-1234-fix-login)\n"
 		if got := e.stderr.String(); got != want {
 			t.Errorf("stderr = %q, want %q", got, want)
 		}
@@ -1085,6 +1088,16 @@ func TestDryRunMasksToken(t *testing.T) {
 	})
 }
 
+// execArgvs is the argv of each recorded call, for a failure message that must
+// not print the environment the call carried.
+func execArgvs(cs []execCall) [][]string {
+	out := make([][]string, len(cs))
+	for i, c := range cs {
+		out[i] = c.argv
+	}
+	return out
+}
+
 // stubScan makes scanForPost answer scan, records the tracking branch it was given
 // and counts its calls.
 func stubScan(t *testing.T, scan gitScan) (calls *int, tracking *[]string) {
@@ -1262,7 +1275,7 @@ func TestPostDetectNoTTY(t *testing.T) {
 		}
 		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core"}
 		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
-			t.Fatalf("execs = %+v, want one call with %q", e.execs, want)
+			t.Fatalf("execs = %q, want one call with %q", execArgvs(e.execs), want)
 		}
 		if got, want := e.stderr.String(), "→ rbt profile work (default)\ncould not read the new review request id\n"; got != want {
 			t.Errorf("stderr = %q, want %q", got, want)
@@ -1283,7 +1296,7 @@ func TestPostDetectNoTTY(t *testing.T) {
 		}
 		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--bugs-closed=123456"}
 		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
-			t.Fatalf("execs = %+v, want one call with %q", e.execs, want)
+			t.Fatalf("execs = %q, want one call with %q", execArgvs(e.execs), want)
 		}
 		if got := detectedIDs(plan.Detected); !slices.Equal(got, []string{"123456", "2"}) {
 			t.Errorf("Plan.Detected = %q, want [123456 2]", got)
@@ -1329,4 +1342,184 @@ func TestTakeBugPrefix(t *testing.T) {
 	if _, _, err := splitOwnFlags([]string{"post", "--bug", "bug:"}); err == nil {
 		t.Error("--bug bug: (an empty ID) was accepted")
 	}
+}
+
+// promptCall is one call of the stubbed pre-post checklist.
+type promptCall struct {
+	title string
+	items []detectItem
+}
+
+// stubDetectPrompt gives the wrapper a terminal and a checklist that answers with
+// answer (and err); it returns the calls the checklist saw.
+func stubDetectPrompt(t *testing.T, answer []string, err error) *[]promptCall {
+	t.Helper()
+	oldTTY, oldPrompt := openTTY, runDetectPrompt
+	t.Cleanup(func() { openTTY, runDetectPrompt = oldTTY, oldPrompt })
+	openTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+	var calls []promptCall
+	runDetectPrompt = func(_ *os.File, title string, items []detectItem) ([]string, error) {
+		calls = append(calls, promptCall{title, slices.Clone(items)})
+		return answer, err
+	}
+	return &calls
+}
+
+// TestPostDetectAsk: on a terminal every hit that is not automatic is asked about
+// before rbt runs, the branch hit ticked and commit hits not; only what the user
+// ticks is sent, next to the automatic profile-branch hit (D-24).
+func TestPostDetectAsk(t *testing.T) {
+	const srv = "--server=https://rb.test"
+	builtinItems := []detectItem{
+		{ID: "JIRA-12", Label: "JIRA-12   (branch JIRA-12-fix)", Ticked: true},
+		{ID: "JIRA-15", Label: "JIRA-15   (commit 3f2a1c: fix null deref)"},
+	}
+	for _, tc := range []struct {
+		name   string
+		answer []string
+		argv   []string
+	}{
+		{"both ticked", []string{"JIRA-12", "JIRA-15"}, []string{"rbt", "post", srv, "--repository=core", "--bugs-closed=JIRA-12,JIRA-15"}},
+		{"nothing ticked (or esc)", nil, []string{"rbt", "post", srv, "--repository=core"}},
+		{"an answer outside the list is dropped", []string{"JIRA-15", "EVIL-1"}, []string{"rbt", "post", srv, "--repository=core", "--bugs-closed=JIRA-15"}},
+	} {
+		t.Run("built-in: "+tc.name, func(t *testing.T) {
+			e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+			scanForPost = func(string) gitScan { return detectScan }
+			calls := stubDetectPrompt(t, tc.answer, nil)
+			if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+				t.Fatalf("rc = %d\n%s", rc, e.stderr)
+			}
+			if len(*calls) != 1 {
+				t.Fatalf("the checklist was asked %d times, want 1", len(*calls))
+			}
+			if c := (*calls)[0]; c.title != detectTitle || !slices.Equal(c.items, builtinItems) {
+				t.Errorf("checklist = %q %+v, want %q %+v", c.title, c.items, detectTitle, builtinItems)
+			}
+			if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, tc.argv) {
+				t.Errorf("execs = %q, want one call with %q", execArgvs(e.execs), tc.argv)
+			}
+		})
+	}
+	t.Run("a profile-branch hit is sent without asking; commit hits are asked unticked", func(t *testing.T) {
+		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
+		scanForPost = func(string) gitScan {
+			return gitScan{Branch: "bug-123456-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 2 fixed"}}}
+		}
+		calls := stubDetectPrompt(t, []string{"2"}, nil)
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		want := []detectItem{{ID: "2", Label: "2   (commit abc: Bug 2 fixed)"}}
+		if len(*calls) != 1 || !slices.Equal((*calls)[0].items, want) {
+			t.Fatalf("checklist calls = %+v, want one with %+v", *calls, want)
+		}
+		argv := []string{"rbt", "post", srv, "--repository=core", "--bugs-closed=123456,2"}
+		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, argv) {
+			t.Errorf("execs = %q, want one call with %q", execArgvs(e.execs), argv)
+		}
+	})
+	t.Run("only automatic hits: nothing is asked", func(t *testing.T) {
+		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
+		scanForPost = func(string) gitScan { return gitScan{Branch: "bug-123456-fix", Base: "main"} }
+		calls := stubDetectPrompt(t, nil, nil)
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if len(*calls) != 0 {
+			t.Errorf("the checklist was asked %d times, want 0", len(*calls))
+		}
+	})
+	t.Run("a signal while it is open ends the wrapper before rbt runs", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return detectScan }
+		stubDetectPrompt(t, nil, &formrun.InterruptedError{Signal: syscall.SIGTERM})
+		if rc := e.a.safeWrap([]string{"post"}); rc != 128+int(syscall.SIGTERM) {
+			t.Errorf("rc = %d, want %d", rc, 128+int(syscall.SIGTERM))
+		}
+		if len(e.execs) != 0 {
+			t.Errorf("rbt ran after the interrupt: %q", execArgvs(e.execs))
+		}
+	})
+	t.Run("a checklist that fails posts without and says so", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return detectScan }
+		stubDetectPrompt(t, nil, errors.New("no screen"))
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		argv := []string{"rbt", "post", srv, "--repository=core"}
+		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, argv) {
+			t.Errorf("execs = %q, want one call with %q", execArgvs(e.execs), argv)
+		}
+		if !strings.Contains(e.stderr.String(), "could not ask about the detected bug IDs: no screen; posting without them\n") {
+			t.Errorf("stderr = %q, want the could-not-ask line", e.stderr)
+		}
+	})
+}
+
+// TestDryRunDetected: --dry-run reports every detected ID with its source and what
+// would be asked, never asks, and shows the automatic hit in the planned argv (D-25).
+func TestDryRunDetected(t *testing.T) {
+	const head = "rbt post --server=https://rb.test --repository=core"
+	t.Run("built-in hits are reported and would be asked", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return detectScan }
+		calls := stubDetectPrompt(t, []string{"JIRA-12"}, nil)
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if len(*calls) != 0 {
+			t.Errorf("a dry run asked the checklist %d times", len(*calls))
+		}
+		if got := e.stdout(); got != head+"\n" {
+			t.Errorf("stdout = %q, want %q", got, head+"\n")
+		}
+		want := "→ rbt profile work (default)\n" +
+			"injected: --server=https://rb.test (profile work)\n" +
+			"injected: --repository=core (profile work)\n" +
+			"detected: JIRA-12 (branch JIRA-12-fix)\n" +
+			"detected: JIRA-15 (commit 3f2a1c: fix null deref)\n" +
+			"would ask: JIRA-12 (ticked), JIRA-15\n"
+		if got := e.stderr.String(); got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+	})
+	t.Run("a profile-branch hit is in the argv and reported, nothing would be asked", func(t *testing.T) {
+		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
+		scanForPost = func(string) gitScan { return gitScan{Branch: "bug-123456-fix", Base: "main"} }
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if got, want := e.stdout(), head+" --bugs-closed=123456\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+		got := e.stderr.String()
+		if !strings.Contains(got, "injected: --bugs-closed=123456 (branch bug-123456-fix)\ndetected: 123456 (branch bug-123456-fix)\n") {
+			t.Errorf("stderr = %q, want the injected then the detected line", got)
+		}
+		if strings.Contains(got, "would ask") {
+			t.Errorf("stderr = %q, want no would-ask line", got)
+		}
+	})
+	t.Run("no base: the dry run says only the branch was read", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return gitScan{Branch: "JIRA-12-fix"} }
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if got := e.stderr.String(); !strings.HasSuffix(got, "would ask: JIRA-12 (ticked)\nbug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)\n") {
+			t.Errorf("stderr = %q, want the would-ask line then the branch-only note", got)
+		}
+	})
+	t.Run("skipped detection prints nothing", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return detectScan }
+		if rc := e.a.safeWrap([]string{"--dry-run", "post", "--no-bugs"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if got := e.stderr.String(); strings.Contains(got, "detected:") || strings.Contains(got, "would ask") {
+			t.Errorf("stderr = %q, want no detection lines", got)
+		}
+	})
 }

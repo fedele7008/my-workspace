@@ -196,6 +196,62 @@ stderr '^review request 86 created — save with: review alias add 86 <alias> --
 cmp xdg/config/my-workspace/rbt.reviews.yaml records84.yaml
 exec my-workspace run rbt review -- profile ls
 stdout '(^|\s)u(\s|$)'
+exec my-workspace run rbt review -- profile rm u --force
+
+# case 12 (D-20, D-24, D-25, D-33): detection in a real git checkout, with no
+# terminal. A base commit on the default branch, then a branch with one commit
+# whose body names JIRA-15. The built-in default finds JIRA-88 in the branch and
+# JIRA-15 in the commit; both would be asked about, so with no terminal nothing is
+# asked and nothing is sent, and the post ends as Phase 4 did (hint, nothing saved)
+env PATH=$WORK/fb:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+exec git init -q $WORK/det
+exec git -C $WORK/det -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m base
+exec git -C $WORK/det checkout -q -b jira-88-fix
+exec git -C $WORK/det -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m 'fix null deref' -m 'Closes JIRA-15.'
+cd $WORK/det
+exec my-workspace run rbt review -- profile add d --server https://rb.test
+exec my-workspace run rbt review -- profile use d --global
+cp $WORK/xdg/config/my-workspace/rbt.reviews.yaml $WORK/records86.yaml
+env MW_FAKE_LOG=$WORK/det.log
+env MW_FAKE_RBT_RR=87
+exec my-workspace run rbt rbt -- post
+stderr '^review request 87 created — save with: review alias add 87 <alias> --bug …$'
+! stderr 'saved review request'
+! stderr 'detected'
+argvlog $WORK/det.log
+stdout '^rbt \[post\] \[--server=https://rb.test\]$'
+cmp $WORK/xdg/config/my-workspace/rbt.reviews.yaml $WORK/records86.yaml
+# the dry run says what was found, where, and what would be asked; it asks nothing
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://rb.test\n$'
+stderr '^detected: JIRA-88 \(branch jira-88-fix\)$'
+stderr '^detected: JIRA-15 \(commit [0-9a-f]+: fix null deref\)$'
+stderr '^would ask: JIRA-88 \(ticked\), JIRA-15$'
+# a profile pattern's hit in the branch name is sent without asking, and the new
+# request is saved under it by itself
+exec git -C $WORK/det checkout -q -b bug-123456-fix
+exec my-workspace run rbt review -- profile edit d --bug-pattern '[Bb]ug[ _-]?([0-9]+)'
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://rb.test --bugs-closed=123456\n$'
+stderr '^injected: --bugs-closed=123456 \(branch bug-123456-fix\)$'
+stderr '^detected: 123456 \(branch bug-123456-fix\)$'
+! stderr 'would ask'
+env MW_FAKE_LOG=$WORK/det-p.log
+env MW_FAKE_RBT_RR=88
+exec my-workspace run rbt rbt -- post
+stderr '^created bug 123456 \(see rbt bug edit\)$'
+stderr '^saved review request 88 as bug-123456-fix \(bug 123456\)$'
+argvlog $WORK/det-p.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--bugs-closed=123456\]$'
+# bug_detect: off turns detection off: no bug option and no report
+exec my-workspace run rbt review -- profile edit d --bug-detect off
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://rb.test\n$'
+! stderr 'detected:'
+! stderr 'would ask'
+exec my-workspace run rbt review -- profile rm d --force
+cd $WORK
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
 
 -- post81.want --
 Review request #81 posted.
