@@ -687,8 +687,7 @@ func TestBranchBugPost(t *testing.T) {
 		want := "→ rbt profile work (default)\n" +
 			"injected: --server=https://rb.test (profile work)\n" +
 			"injected: --repository=core (profile work)\n" +
-			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n" +
-			"detected: JIRA-1234 (branch JIRA-1234-fix-login)\n"
+			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n"
 		if got := e.stderr.String(); got != want {
 			t.Errorf("stderr = %q, want %q", got, want)
 		}

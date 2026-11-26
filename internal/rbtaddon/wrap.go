@@ -69,7 +69,8 @@ func (o *ownFlags) take(args []string, i int) (int, error) {
 // may be a comma or space list. A --bug without a usable ID is an error, shaped like
 // the --profile refusal: the space form needs a next word that is not empty and does
 // not start with "-". An ID that starts with "-" is refused in the =-form too
-// (newBugID): it could never be passed back to the wrapper or recorded.
+// (newBugID): it could never be passed back to the wrapper or recorded. A bug:
+// prefix on an ID is stripped and an alias: one is refused (D-15).
 func (o *ownFlags) takeBug(args []string, i int) (int, error) {
 	tok := args[i]
 	var value string
@@ -89,14 +90,24 @@ func (o *ownFlags) takeBug(args []string, i int) (int, error) {
 	default:
 		return 0, nil
 	}
-	ids := splitBugIDs(value)
+	var ids []string
+	for _, id := range splitBugIDs(value) {
+		// An optional bug: prefix is stripped, as everywhere (D-15); an alias: one
+		// names the other kind.
+		name, kind := parseKindPrefix(id)
+		if kind == kindAlias {
+			return 0, fmt.Errorf("--bug takes a bug ID, but %s names an alias", matcher.Sanitize(id))
+		}
+		if name == "" {
+			return 0, errors.New("--bug needs a bug ID")
+		}
+		if strings.HasPrefix(name, "-") {
+			return 0, fmt.Errorf("--bug: %w", newBugID(name))
+		}
+		ids = append(ids, name)
+	}
 	if len(ids) == 0 {
 		return 0, errors.New("--bug needs a bug ID")
-	}
-	for _, id := range ids {
-		if strings.HasPrefix(id, "-") {
-			return 0, fmt.Errorf("--bug: %w", newBugID(id))
-		}
 	}
 	o.Bugs = append(o.Bugs, ids...)
 	o.Tokens = append(o.Tokens, args[i:i+n]...)
@@ -209,20 +220,10 @@ type Plan struct {
 	Sel      Selection
 	Notes    []string
 	Secret   string
+	// Detected is every bug ID detection found for a new post, sent or not, in
+	// order of first appearance: the save form after the post pre-fills its new-bug
+	// field with them (D-24), and --dry-run reports them (D-25).
 	Detected []detected
-}
-
-// detection stub (RED).
-type detection struct {
-	All, Auto, Ask []detected
-	Note           string
-	Branch         string
-}
-
-var scanForPost = scanGitForBugs
-
-func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detection {
-	return detection{}
 }
 
 // mask is s with every occurrence of the plan's secret replaced by maskToken's
@@ -395,12 +396,21 @@ func (a *App) wrap(args []string) int {
 		}
 	}
 	words, bug := rest[1:], (*Injection)(nil)
+	var det detection
 	if verb == "post" {
+		det = a.detectForPost(sel, own, words)
 		src := bugSources{Own: own.Bugs}
-		src.Branch, src.BranchName = a.branchBugSource(sel, own, words)
+		for i, hit := range det.Auto {
+			if i == 0 {
+				src.Branch, src.BranchName = hit.ID, det.Branch
+				continue
+			}
+			src.Checked = append(src.Checked, hit.ID)
+		}
 		words, bug = planBugs(words, src)
 	}
 	plan := buildPlanWith(verb, words, sel, bug)
+	plan.Detected = det.All
 	if own.DryRun {
 		return a.printDryRun(plan)
 	}
@@ -408,38 +418,75 @@ func (a *App) wrap(args []string) int {
 	return a.runPlan(plan)
 }
 
-// branchBugSource is the opt-in branch source of a new post (D-14): the bug ID the
-// selected profile's bug_from_branch finds in the current branch name, and that
-// branch name. It finds nothing, and git is not even asked, unless the profile sets
-// the rule and the user has given no bug ID of any kind: no --bug, no --no-bugs, and
-// none of --bugs-closed, -r or -u in the words after the verb (passed() is wider
-// than the option scan on purpose: never add a bug next to one the user mentioned,
-// and never to an update of an existing request). A rule that does not compile, as
-// after a hand edit, is ignored with one line and the post goes on unchanged.
-// update builds its own plan and never calls this, so the branch is never used there.
-func (a *App) branchBugSource(sel Selection, own ownFlags, words []string) (id, branch string) {
-	if sel.Profile == nil || sel.Profile.BugFromBranch == "" || own.NoBugs || len(own.Bugs) > 0 {
-		return "", ""
+// detection is what detectForPost found for one new post. All is every ID in order
+// of first appearance; Auto are the hits sent without asking (the profile's own
+// patterns, in the branch name: 04.3 D-14); Ask are the rest (the built-in default,
+// every commit hit), which only a ticked checklist sends (D-24). Branch is the
+// branch name that was read. Note is a line for --dry-run when the commits could
+// not be read (no base branch resolved), "" otherwise.
+type detection struct {
+	All, Auto, Ask []detected
+	Note           string
+	Branch         string
+}
+
+// scanForPost reads the git facts detection works on; a variable so host tests
+// never run git against the developer's checkout.
+var scanForPost = scanGitForBugs
+
+// detectForPost finds the bug IDs of a new post (D-20..D-24, D-34). It finds
+// nothing, and git is not even asked, unless an rbt profile is selected, the
+// profile does not set bug_detect: off, and the user has given no bug ID of any
+// kind: no --bug, no --no-bugs, and none of --bugs-closed, -r or -u in the words
+// after the verb in any spelling. passed() is wider than the option scan on
+// purpose: never add a bug next to one the user mentioned, and never to an update
+// of an existing request. update builds its own plan and never calls this.
+//
+// Otherwise the branch and the commits since the base (the profile's tracking
+// branch first) are scanned and matched with the profile's patterns, or the
+// built-in default when it sets none. A profile pattern that does not compile, as
+// after a hand edit, is ignored with one line and the post goes on (doctor names
+// it).
+func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detection {
+	if sel.Profile == nil || !sel.Profile.detectOn() || own.NoBugs || len(own.Bugs) > 0 {
+		return detection{}
 	}
 	for _, dest := range []string{"bugs_closed", "rid", "update"} {
 		if passed("post", words, dest) {
-			return "", ""
+			return detection{}
 		}
 	}
-	name := gitBranch()
-	if name == "" {
-		return "", ""
+	p := sel.Profile
+	ps := p.effectivePatterns()
+	a.warnBadPatterns(*p, ps)
+	scan := scanForPost(p.TrackingBranch)
+	d := detection{All: detectBugs(ps, scan), Branch: scan.Branch}
+	for _, hit := range d.All {
+		if hit.ByProfile && hit.FromBranch {
+			d.Auto = append(d.Auto, hit)
+		} else {
+			d.Ask = append(d.Ask, hit)
+		}
 	}
-	got, ok, err := branchBug(sel.Profile.BugFromBranch, name)
-	if err != nil {
-		fmt.Fprintf(a.Stderr, "rbt profile %s: bug_from_branch is not a valid regular expression; ignored (see %s doctor)\n",
-			matcher.Sanitize(sel.Profile.Name), a.name("review"))
-		return "", ""
+	if scan.Branch != "" && scan.Base == "" {
+		d.Note = "bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)"
 	}
-	if !ok {
-		return "", ""
+	return d
+}
+
+// warnBadPatterns prints one line for each pattern of ps that does not compile
+// (detectBugs skips it). The old bug_from_branch keeps its own wording.
+func (a *App) warnBadPatterns(p Profile, ps []BugPattern) {
+	for i, bp := range ps[:min(len(ps), maxBugPatterns)] {
+		if _, err := compileBugPatterns([]BugPattern{bp}); err == nil {
+			continue
+		}
+		what := fmt.Sprintf("bug pattern %d is not valid", i+1)
+		if len(p.BugPatterns) == 0 {
+			what = "bug_from_branch is not a valid regular expression"
+		}
+		fmt.Fprintf(a.Stderr, "rbt profile %s: %s; ignored (see %s doctor)\n", matcher.Sanitize(p.Name), what, a.name("review"))
 	}
-	return got, name
 }
 
 // announce prints the one stderr line that says which profile the call uses

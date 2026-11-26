@@ -98,8 +98,10 @@ func bugsLabel(ids []string) string {
 }
 
 // bugSources are the places the IDs of one post can come from (D-03). Own is the
-// repeatable --bug flag. Record and Branch are filled by the record auto-fill and
-// the branch fill of later plans; they stay here so planBugs has one signature.
+// repeatable --bug flag. Record is the record auto-fill. Branch is the automatic
+// hit of the profile's own patterns in the branch name (BranchName is that
+// branch). Checked are the detected IDs sent besides it: the ones the user ticked
+// in the pre-post checklist, and further automatic branch hits (D-24).
 type bugSources struct {
 	Own         []string
 	Record      []string
@@ -143,19 +145,20 @@ func userBugValues(rest []string) (values []string, drop []int) {
 }
 
 // planBugs merges every source of bug IDs into the one --bugs-closed token rbt
-// gets (D-09). With no wrapper source (Own, Record and Branch all empty) and at most
-// one --bugs-closed value typed by the user, the line comes back untouched and there
-// is no Injection, so a call that never asks for the wrapper's help stays
-// byte-identical (D-03, D-16). Two or more typed --bugs-closed values (any spelling)
-// count as a source of their own: rbt would keep only the last and silently lose the
-// others, so they are merged exactly as next to --bug. Otherwise the user's own bug
-// tokens are removed from the line, because rbt keeps only the last one, and their
-// values join the others: record IDs first, then the user's --bugs-closed values,
-// then --bug, then the branch ID. Every other word keeps its order and content
-// (T-04.3-05). rest is never changed.
+// gets (D-09). With no wrapper source (Own, Record, Branch and Checked all empty)
+// and at most one --bugs-closed value typed by the user, the line comes back
+// untouched and there is no Injection, so a call that never asks for the wrapper's
+// help stays byte-identical (D-03, D-16). Two or more typed --bugs-closed values
+// (any spelling) count as a source of their own: rbt would keep only the last and
+// silently lose the others, so they are merged exactly as next to --bug. Otherwise
+// the user's own bug tokens are removed from the line, because rbt keeps only the
+// last one, and their values join the others: record IDs first, then the user's
+// --bugs-closed values, then --bug, then the branch ID, then the checked detected
+// IDs. Every other word keeps its order and content (T-04.3-05). rest is never
+// changed.
 func planBugs(rest []string, src bugSources) (out []string, inj *Injection) {
 	values, drop := userBugValues(rest)
-	if len(src.Own) == 0 && len(src.Record) == 0 && src.Branch == "" && len(values) < 2 {
+	if len(src.Own) == 0 && len(src.Record) == 0 && src.Branch == "" && len(src.Checked) == 0 && len(values) < 2 {
 		return rest, nil
 	}
 	var user []string
@@ -166,7 +169,7 @@ func planBugs(rest []string, src bugSources) (out []string, inj *Injection) {
 	if src.Branch != "" {
 		branch = []string{src.Branch}
 	}
-	ids := mergeBugs(src.Record, user, src.Own, branch)
+	ids := mergeBugs(src.Record, user, src.Own, branch, src.Checked)
 	out = make([]string, 0, len(rest))
 	for i, w := range rest {
 		if !slices.Contains(drop, i) {
@@ -185,6 +188,9 @@ func planBugs(rest []string, src bugSources) (out []string, inj *Injection) {
 	}
 	if src.Branch != "" {
 		labels = append(labels, "branch "+matcher.Sanitize(src.BranchName))
+	}
+	if len(src.Checked) > 0 {
+		labels = append(labels, "detected")
 	}
 	return out, &Injection{Token: bugsClosedToken(ids), Source: strings.Join(labels, " + ")}
 }
