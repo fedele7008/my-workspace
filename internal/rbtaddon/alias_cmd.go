@@ -254,9 +254,10 @@ func aliasEditSpec(o *aliasEditOptions) addonsdk.CommandSpec {
 	fs.StringVar(&o.note, "note", "", "replace the note (an empty value removes it)")
 	return addonsdk.CommandSpec{
 		Sub:     "alias edit",
-		Summary: "rename an alias or change the bugs it is filed under; only the flags given change",
+		Summary: "rename an alias or change the bugs it is filed under; only the flags given change, and with none on a terminal the edit form opens",
 		Usage:   "alias edit [<alias>] [--alias NEW] [--bug B]... [--drop-bug B]... [--no-bug] [--note N]",
 		Examples: []string{
+			"alias edit p72-fix",
 			"alias edit p72-fix --bug JIRA-9",
 			"alias edit p72-fix --drop-bug JIRA-1234",
 			"alias edit p72-fix --alias p72-second --no-bug",
@@ -271,7 +272,9 @@ func aliasEditSpec(o *aliasEditOptions) addonsdk.CommandSpec {
 // runAliasEdit is `alias edit [<alias>] [flags]`: only the flags given change. The
 // argument may be a whole search result line (the text from the first tab is
 // ignored) and carry an alias: prefix; a missing or unknown alias is picked
-// (D-04).
+// (D-04). With no change flag, on a terminal the alias is resolved the same way
+// and the edit form of `search --action` opens (editRequest, D-07); without a
+// terminal that is a usage error.
 func runAliasEdit(a *App, args []string) int {
 	var o aliasEditOptions
 	spec := aliasEditSpec(&o)
@@ -280,9 +283,10 @@ func runAliasEdit(a *App, args []string) int {
 		return code
 	}
 	fs := spec.Flags
+	if fs.NFlag() == 0 {
+		return a.aliasEditByForm(spec, rest)
+	}
 	switch {
-	case fs.NFlag() == 0:
-		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one of --alias, --bug, --drop-bug, --no-bug, --note"))
 	case o.noBug && len(o.drop) > 0:
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--no-bug and --drop-bug cannot be combined"))
 	}
@@ -344,6 +348,38 @@ func runAliasEdit(a *App, args []string) int {
 	}
 	fmt.Fprintf(a.Stderr, "updated review request alias %s\n", q.Alias)
 	return 0
+}
+
+// aliasEditByForm is `alias edit [<alias>]` with no change flag (D-07): on a
+// terminal the alias is typed or picked as with flags, then the edit form opens
+// prefilled (editRequest); without a terminal it is the usage error it always was,
+// which now says that a terminal opens the form.
+func (a *App) aliasEditByForm(spec addonsdk.CommandSpec, rest []string) int {
+	tty, err := openTTY()
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one of --alias, --bug, --drop-bug, --no-bug, --note; on a terminal it opens the edit form"))
+	}
+	tty.Close()
+	var typed string
+	if len(rest) == 1 {
+		if typed, _, err = a.nameArg("alias edit", rest[0], kindAlias); err != nil {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+		}
+	}
+	recs, code, ok := a.loadRecords("alias edit")
+	if !ok {
+		return code
+	}
+	c, _, code, ok := a.resolveName(a.aliasPick("alias edit", recs), typed, aliasExact(recs))
+	if !ok {
+		return code
+	}
+	q, found := recs.byAlias(c.Key)
+	if !found {
+		fmt.Fprintf(a.Stderr, "%s alias edit: no review request alias %s\n", a.name(a.cmdID()), matcher.Sanitize(c.Key))
+		return 2
+	}
+	return a.editRequest("alias edit", recs, q)
 }
 
 // runAliasRm is `alias rm [<alias>]`: it forgets the alias. The review request on

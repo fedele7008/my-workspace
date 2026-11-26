@@ -461,7 +461,7 @@ func (a *App) requestMenu(recs Records, q Request) int {
 		fmt.Fprintln(a.Stdout, matcher.Sanitize(reviewURL(q.Server, q.ID)))
 		return 0
 	case "edit":
-		return a.editRequest(recs, q)
+		return a.editRequest("search", recs, q)
 	case "remove":
 		return a.removeRequest(q)
 	}
@@ -469,16 +469,23 @@ func (a *App) requestMenu(recs Records, q Request) int {
 	return 1
 }
 
-// editRequest is the menu's edit: the save form (offerForm(), reached through the
-// runOfferForm seam) prefilled with the request's alias, bugs and note, saved
-// through the records file with the same rules as `alias edit`: the alias stays
-// unique and a new bug is created in the same edit. Bugs the form keeps stay in
-// their recorded order, and a bug the records no longer know is not dropped.
-func (a *App) editRequest(recs Records, q Request) int {
+// editRequest is the edit form of `search --action` (verb "search") and of `alias
+// edit` without change flags (verb "alias edit", D-07): the save form (offerForm(),
+// reached through the runOfferForm seam, in the D-19 order) prefilled with the
+// request's alias, bugs and note, saved through the records file with the same
+// rules as `alias edit` with flags: the alias stays unique and a new bug is
+// created in the same edit. Bugs the form keeps stay in their recorded order, and
+// a bug the records no longer know is not dropped. Its messages start with the
+// command name and verb.
+func (a *App) editRequest(verb string, recs Records, q Request) int {
 	name := a.name("review")
+	prefix := name + " search"
+	if verb != "search" {
+		prefix = a.name(a.cmdID()) + " " + verb
+	}
 	tty, err := openTTY()
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "%s search: editing needs a terminal; nothing changed (without one use: %s alias edit %s ...)\n", name, name, matcher.Sanitize(q.Alias))
+		fmt.Fprintf(a.Stderr, "%s: editing needs a terminal; nothing changed (without one use: %s alias edit %s ...)\n", prefix, name, matcher.Sanitize(q.Alias))
 		return 1
 	}
 	defer tty.Close()
@@ -496,7 +503,7 @@ func (a *App) editRequest(recs Records, q Request) int {
 			fmt.Fprintln(a.Stderr, "nothing changed")
 			return protocol.PickExitCancelled
 		}
-		fmt.Fprintf(a.Stderr, "%s search: %s\n", name, matcher.Sanitize(err.Error()))
+		fmt.Fprintf(a.Stderr, "%s: %s\n", prefix, matcher.Sanitize(err.Error()))
 		return 1
 	}
 	var bugs []string
@@ -523,7 +530,7 @@ func (a *App) editRequest(recs Records, q Request) int {
 		return nil
 	})
 	if err != nil {
-		return a.recFailure("search", err)
+		return a.recFailure(verb, err)
 	}
 	a.noteCreatedBugs(created)
 	if !changed {

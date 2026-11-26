@@ -1438,6 +1438,7 @@ func TestAliasEditForm(t *testing.T) {
 			a.Alias, a.NewBug, a.Note = "p72-login", "JIRA-9", "second try"
 			return nil
 		})
+		wantBugs := bugIDList(recentBugs(mustLoad(t, e.store)))
 		e.must(t, "alias", "edit", "p72-fix")
 		if len(*calls) != 1 {
 			t.Fatalf("form calls = %d, want 1", len(*calls))
@@ -1452,10 +1453,10 @@ func TestAliasEditForm(t *testing.T) {
 		if c.asked.Taken == nil || c.asked.Taken("p72-fix") || !c.asked.Taken("p72-more") {
 			t.Error("Taken must accept the request's own alias and refuse another's")
 		}
-		recs := mustLoad(t, e.store)
-		if got, want := bugIDList(c.bugs), bugIDList(recentBugs(recs)); !slices.Equal(got, want) {
-			t.Errorf("offered bugs %v, want recentBugs order %v", got, want)
+		if got := bugIDList(c.bugs); !slices.Equal(got, wantBugs) {
+			t.Errorf("offered bugs %v, want recentBugs order %v", got, wantBugs)
 		}
+		recs := mustLoad(t, e.store)
 		q, ok := recs.byAlias("p72-login")
 		if !ok || q.ID != 4567 || q.Note != "second try" || !slices.Equal(q.Bugs, []string{"JIRA-1", "JIRA-2", "JIRA-9"}) {
 			t.Errorf("edited request = %+v (found %v)", q, ok)
