@@ -859,16 +859,20 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <td>Ctrl-C at rbt's prompt returns 130 and leaves the terminal settings and the records alone, rbt's own status comes back, <code>rbt post</code> piped to <code>cat</code> keeps the pipe and still offers the post, a stderr redirected to a file stays rbt's own, and rbt sees the window size, also after a resize while it runs.</td>
 </tr>
 <tr>
+<td><code>TestWrapPostBugs</code></td>
+<td>On a terminal, <code>rbt post --bug A-1</code> opens the save form with the bug filled in, and a branch that the profile's <code>bug_from_branch</code> matches fills it in too. A post of a saved request that lists a bug its record lacks asks Append, Replace or Skip: Enter appends and Esc leaves the record alone. <code>review update</code> asks the same question and sends the new bug.</td>
+</tr>
+<tr>
 <td><code>TestRbtProfileSwitch</code></td>
 <td><code>review profile use</code> switches one terminal through the directive channel, and a second terminal keeps following the default.</td>
 </tr>
 <tr>
 <td><code>TestRbtComplete</code></td>
-<td>Tab completes rbt's own verbs and the wrapper's, the profile names after <code>--profile</code> and the review aliases.</td>
+<td>Tab completes rbt's own verbs and the wrapper's, the profile names after <code>--profile</code> and the review aliases. The bug flags are offered only after <code>post</code> and in <code>update</code>, and bug IDs after <code>update</code> and after <code>--bug</code>. The completed lines are run, and the fake's log must show <code>-r 4567</code> and <code>--bugs-closed=JIRA-1</code>.</td>
 </tr>
 <tr>
 <td><code>TestRbtSearch</code></td>
-<td><code>review search</code> opens the picker over the saved review requests, pre-filtered. Enter prints one tab-separated line that composes into <code>review update "$(review search fix)"</code>, and Esc prints nothing and exits 130.</td>
+<td><code>review search</code> opens the picker over the saved review requests, pre-filtered. Enter prints one tab-separated line that composes into <code>review update "$(review search fix)"</code>, and Esc prints nothing and exits 130. A picked bug prints its tracker link, and with <code>--action</code> a bug that has a link offers <code>open bug</code>, which prints the link when there is no display.</td>
 </tr>
 <tr>
 <td><code>TestRbtProfileForm</code>, <code>TestRbtLinkOffer</code></td>
@@ -883,6 +887,26 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </div>
 <p><code>TestRunChildPTY</code> in <code>internal/rbtaddon</code> checks the same guarantees on a bare pair of pseudo-terminals: the order of rbt's writes, its session and controlling terminal, the terminal settings, the window size, a process that rbt leaves behind and the pipe fallback. It is Linux only, never skips, and runs when each lane image is built.</p>
 <p><code>wrap-bash.golden</code>, <code>wrap-zsh.golden</code> and <code>wrap-fish.golden</code> in <code>test/shelltest/testdata/golden</code> pin the rendered wrapper functions. <code>TestRenderGolden</code> compares them and <code>TestRenderSyntax</code> runs them through each shell's syntax-only mode, and <code>-update</code> rewrites them like the <a href="#golden-init-output">other goldens</a>. Scripts named <code>rbt_*.txtar</code> in <code>test/shelltest/testdata/script</code> cover profile injection, links, records, post capture, search, doctor, export and import through the shipped binaries, using the fake rbt's argument log.</p>
+<p>Two of those scripts belong to the bug workflow. Neither needs a terminal:</p>
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rbt_bugs</code></td>
+<td><code>post --bug A-1 --bug A-2</code> reaches the fake rbt as one <code>--bugs-closed=A-1,A-2</code>, and the new request is saved by itself under those bugs. <code>--bug</code> merges with a typed <code>--bugs-closed</code> into one token, <code>--no-bugs</code> is the wrapper's and never reaches rbt, and a profile's <code>--bugs-closed</code> extra is only a default. A post of a saved request appends a new bug, and a branch that matches <code>bug_from_branch</code> sends its bug. A post with no bugs prints only the hint, also under a profile that has nothing but a <code>bug_url</code>.</td>
+</tr>
+<tr>
+<td><code>rbt_update_bug</code></td>
+<td><code>review update X</code> finds the request by alias or by bug and exits 75 with the candidates listed when it would need the picker. It sends the record's bugs as one token merged with <code>--bug</code>, skips them under <code>--no-bugs</code>, leaves a plain <code>rbt post -r</code> alone and learns a new bug without a prompt.</td>
+</tr>
+</tbody>
+</table>
+<p>The same promises have unit tests in <code>internal/rbtaddon</code>, which run on your machine. <code>bugs_test.go</code> holds the tables of <code>TestSplitBugIDs</code>, <code>TestListedBugs</code> and <code>TestPlanBugs</code>. <code>TestBugFlagPrefix</code> pins the prefix facts over the generated option table: <code>--bug</code> and its abbreviations resolve to <code>--bugs-closed</code> on <code>post</code> and on no other verb, and <code>--b</code> stays ambiguous. <code>TestOwnFlagsFree</code> in <code>oracle_test.go</code> checks every wrapper flag against every rbt option and allows exactly one overlap, <code>--bugs-closed</code> of <code>post</code> against <code>--bug</code>. An exemption that is never hit fails too, so it cannot go stale. <code>TestAfterPostSaved</code> and <code>TestAfterPostAutoSave</code> cover the save paths: Append, Replace and Skip, and the retry when another terminal took the alias. <code>TestUpdateResolve</code> and <code>TestUpdateBugs</code> cover update. <code>TestBranchBugPost</code> covers the branch rule, and <code>TestBugLinks</code>, <code>TestBugLinker</code> and <code>TestOpenURL</code> cover the links. No test starts a real opener. The search environment installs one that fails the test if it is called.</p>
 <h3 id="the-fake-rbt-and-the-rbtools-oracle"><a class="anchor" href="#the-fake-rbt-and-the-rbtools-oracle">The fake rbt and the RBTools oracle</a></h3>
 <p>The tests use a fake rbt: the real one is Python 2 code and needs a server. <code>test/fixtures/bin/mw-fake-argv</code> is installed once and linked under the names <code>kubectl</code>, <code>rbt</code> and <code>git</code>. Each call appends one record to the file named by <code>MW_FAKE_LOG</code> (the name and every argument, each followed by a NUL byte) and exits with <code>MW_FAKE_RC</code>. Called as <code>rbt</code>, it also answers the way RBTools 0.6.3 does: <code>--version</code> prints <code>RBTools 0.6.3</code> on stderr, <code>help</code> prints <code>test/fixtures/rbt-help.txt</code> byte for byte and <code>post</code> prints the four lines of a real post. <code>TestFakeRbt06</code> and <code>TestFakeRbt06Knobs</code> pin this.</p>
 <p>These variables steer the fake rbt:</p>
@@ -931,7 +955,8 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <p><code>TestSandboxPins</code> in <code>tools/rbt-oracle</code> reads <code>test/sandbox/Dockerfile</code> and the Makefile. It fails when their RBTools versions or sha256 pins differ from the oracle's. <code>TestRBStackImagesPinned</code> fails when a Review Board image of <code>test/rb</code> is not pinned by digest.</p>
 <p><code>test/fixtures/rbt06-real</code> holds real output of RBTools 0.6 and 0.6.3, captured in the sandbox against the local Review Board. It covers a post, a refused <code>post -r</code>, a repeated commit, <code>--version</code> and the login message. <code>TestRealRbt06Posted</code> and <code>TestRealRbt06NotPosted</code> check that the wrapper reads those files correctly. <code>TestFakeMatchesRealRbt06</code> fails when the fake stops printing what the real rbt prints.</p>
 <p>In a txtar script, <code>argvlog FILE</code> prints the records the fake wrote, one line each, with every argument in its own brackets, like <code>rbt [post] [--summary] [a b]</code>. A space inside an argument stays visible and an empty argument shows as <code>[]</code>. A log that does not exist prints <code>no such log</code> and fails, so <code>! argvlog FILE</code> asserts that the fake never ran. Set <code>MW_FAKE_LOG</code> to a file under <code>$WORK</code> first, as <code>rbt_inject.txtar</code> does.</p>
-<p>In a txtar script, <code>argvlog FILE</code> prints the records the fake wrote, one line each, with every argument in its own brackets, like <code>rbt [post] [--summary] [a b]</code>. A space inside an argument stays visible and an empty argument shows as <code>[]</code>. A log that does not exist prints <code>no such log</code> and fails, so <code>! argvlog FILE</code> asserts that the fake never ran. Set <code>MW_FAKE_LOG</code> to a file under <code>$WORK</code> first, as <code>rbt_inject.txtar</code> does.</p>
+<p>RBTools 0.6 prints nothing about bugs after a post. The four lines are the same with and without <code>--bugs-closed</code>. The fake prints nothing about them either, so a test cannot learn what rbt did with a bug from its output. It reads the argv log instead, for example one token <code>--bugs-closed=A-1,A-2</code> and no <code>--bug</code>.</p>
+<p>The promise that people without bugs see no change has its own tests. <code>TestPostInertWithoutBugs</code> runs eight common <code>post</code> lines under two profiles, each as typed and with <code>--dry-run</code>, against literal expectations. The second profile has a <code>bug_url</code> and a <code>bug_from_branch</code> that matches nothing. Git is asked only for a plain post under a profile that has <code>bug_from_branch</code>. The scripts' no-bug cases say the same through the shipped binaries.</p>
 <p>The wrapper must know which options rbt 0.6 accepts, in every spelling that Python 2.7's argparse allows. That knowledge is generated from the real releases, never written by hand. <code>make gen-rbt-oracle</code> downloads RBTools 0.6, 0.6.1, 0.6.2 and 0.6.3 and refuses any tarball whose sha256 differs from the pinned value. It then installs them offline in a <code>python:2.7-slim</code> container (no network, no capabilities, a read-only root and no host mount), reads the real argparse parsers and writes <code>internal/rbtaddon/optable_gen.go</code>, <code>internal/rbtaddon/testdata/oracle/optable.json</code>, <code>internal/rbtaddon/testdata/oracle/argparse-corpus.json</code> and <code>test/fixtures/rbt-help.txt</code>. It needs the network once. Afterwards it removes the <code>python:2.7-slim</code> image, unless that image was already there or <code>KEEP_IMAGES=1</code>, and it touches no other image. Run it on purpose and commit the result.</p>
 <p><code>TestOracleDrift</code> is the read-only gate. It fails when <code>optable_gen.go</code> and <code>optable.json</code> disagree, so neither can be edited by hand. <code>TestOracleCorpus</code> replays every case that the real argparse answered through the add-on's matcher: the options assigned, the free arguments left and the error it gave. Both are unit tests in <code>internal/rbtaddon</code>. They need no Docker, and <code>make test</code> runs them.</p>
 <h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">Moving a workspace and checking it</a></h3>
