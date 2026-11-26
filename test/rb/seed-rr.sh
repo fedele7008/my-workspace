@@ -6,14 +6,22 @@
 # Neither is saved under any rbt alias: they are the real unrecorded targets for
 # `rbt post -r <id>` (dev's own) and for the permission error (alice's).
 #
-# Idempotent: an owner who already has any review request (seeded or posted by hand, any
-# status) is skipped, so a second `make rb-up` changes nothing. Basic auth is used for the
-# API calls; the credentials are the throwaway seed logins. 127.0.0.1 is in ALLOWED_HOSTS.
+# Idempotent: an owner who already has a seeded review request is skipped, so a second
+# `make rb-up` changes nothing. "Seeded" is decided by a stable marker, extra_data.mw_seed,
+# that the publishing PUT sets (it survives edits of the summary, which rbt post --update or
+# the web UI can make); a summary starting with "Seeded:" also counts, for stacks seeded
+# before the marker existed. verify-seed.py applies the same rule. A request posted by hand
+# never counts. If a run dies between creating a request and publishing it, the unpublished
+# request stays (a private draft of the seed user) and the next run seeds a fresh one. A
+# failed lookup stops the script; it never falls through to creating duplicates. Basic auth
+# is used for the API calls; the credentials are the throwaway seed logins. 127.0.0.1 is in
+# ALLOWED_HOSTS. SEED_API, SEED_REPOS and SEED_HOME exist for the tests (test/rb/seed_rr_test.go).
 set -eu
 
-export HOME=/tmp/seedhome GIT_AUTHOR_NAME=demo GIT_AUTHOR_EMAIL=demo@example.invalid GIT_COMMITTER_NAME=demo GIT_COMMITTER_EMAIL=demo@example.invalid
+repos=${SEED_REPOS:-/repos}
+export HOME=${SEED_HOME:-/tmp/seedhome} GIT_AUTHOR_NAME=demo GIT_AUTHOR_EMAIL=demo@example.invalid GIT_COMMITTER_NAME=demo GIT_COMMITTER_EMAIL=demo@example.invalid
 mkdir -p "$HOME"
-api=http://127.0.0.1:8080/api
+api=${SEED_API:-http://127.0.0.1:8080/api}
 
 die() {
   echo "seed-rr: $*" >&2
@@ -33,6 +41,19 @@ print(d)
 ' "$f" "$@"
 }
 
+# seeded_count FILE: how many review requests of a listing are seeded ones.
+seeded_count() {
+  python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(sum(
+    1
+    for rr in d["review_requests"]
+    if (rr.get("extra_data") or {}).get("mw_seed") or rr.get("summary", "").startswith("Seeded:")
+))
+' "$1"
+}
+
 # seed OWNER SUMMARY FILE-LINE
 seed() {
   owner=$1
@@ -41,14 +62,15 @@ seed() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
 
-  curl -fsS -u "$owner:$owner" "$api/review-requests/?from-user=$owner&status=all&counts-only=1" >"$tmp/count.json" ||
-    die "GET /api/review-requests/?from-user=$owner&status=all&counts-only=1 failed"
-  if [ "$(jfield "$tmp/count.json" count)" -gt 0 ]; then
-    echo "seed-rr: $owner already has review requests, skipped"
+  curl -fsS -u "$owner:$owner" "$api/review-requests/?from-user=$owner&status=all&max-results=200" >"$tmp/list.json" ||
+    die "GET /api/review-requests/?from-user=$owner&status=all failed"
+  have=$(seeded_count "$tmp/list.json") || die "cannot read the review requests of $owner (unexpected answer of the API)"
+  if [ "$have" -gt 0 ]; then
+    echo "seed-rr: $owner already has a seeded review request, skipped"
     return 0
   fi
 
-  git clone -q /repos/demo-core.git "$tmp/w" || die "git clone of /repos/demo-core.git failed"
+  git clone -q "$repos/demo-core.git" "$tmp/w" || die "git clone of $repos/demo-core.git failed"
   (
     cd "$tmp/w"
     printf '%s\n' "$line" >>hello.py
@@ -67,7 +89,7 @@ seed() {
   curl -fsS -u "$owner:$owner" -X PUT \
     --data-urlencode "summary=$summary" \
     --data-urlencode "description=Seeded by make rb-up for the manual rbt sandbox." \
-    -d target_groups=core -d public=1 \
+    -d target_groups=core -d extra_data.mw_seed=1 -d public=1 \
     "$api/review-requests/$id/draft/" >/dev/null ||
     die "PUT /api/review-requests/$id/draft/ as $owner failed"
 

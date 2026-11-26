@@ -8,11 +8,12 @@
 # User checks name the users (never a user total): Review Board 8.1 ships a system user.
 import base64
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 
-BASE = "http://127.0.0.1:8080/api"
+BASE = os.environ.get("SEED_API", "http://127.0.0.1:8080/api")  # SEED_API: for the tests
 AUTH = "Basic " + base64.b64encode(b"admin:admin").decode()
 
 
@@ -41,6 +42,11 @@ def names(doc, key, field):
     return [item.get(field) for item in doc.get(key, [])]
 
 
+def is_seeded(rr):
+    """The same rule as seed-rr.sh: the stable marker, or the legacy 'Seeded:' summary."""
+    return bool((rr.get("extra_data") or {}).get("mw_seed")) or rr.get("summary", "").startswith("Seeded:")
+
+
 for user in ("admin", "dev", "alice"):
     get("/users/%s/" % user)
 
@@ -63,10 +69,10 @@ for user in ("dev", "alice"):
     found = [
         rr["id"]
         for rr in get(path).get("review_requests", [])
-        if rr.get("summary", "").startswith("Seeded:")
+        if is_seeded(rr)
     ]
     if not found:
-        fail(path, "no review request whose summary starts with 'Seeded:'")
+        fail(path, "no seeded review request (extra_data.mw_seed, or a summary starting with 'Seeded:')")
     ids[user] = min(found)
 
 print("seed ok: dev=%d alice=%d" % (ids["dev"], ids["alice"]))
