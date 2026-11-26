@@ -275,6 +275,62 @@ func TestProfileFormPieces(t *testing.T) {
 			t.Errorf("empty text: %v", err)
 		}
 	})
+	t.Run("every text field has a title, and the bug lines come after parent", func(t *testing.T) {
+		var keys []string
+		for _, f := range profileFields {
+			if f.boolean {
+				continue
+			}
+			keys = append(keys, f.key)
+			if fieldTitles[f.key] == "" {
+				t.Errorf("field %s has no form title", f.key)
+			}
+		}
+		if len(keys) != 12 {
+			t.Errorf("the form has %d text fields (%v), want 12", len(keys), keys)
+		}
+		if n := len(keys); n >= 2 && (keys[n-2] != "bug_from_branch" || keys[n-1] != "bug_url" || keys[n-3] != "parent") {
+			t.Errorf("text field order = %v, want the bug lines last, after parent", keys)
+		}
+		if !strings.Contains(fieldTitles["bug_from_branch"], "optional") || !strings.Contains(fieldTitles["bug_url"], "optional") {
+			t.Errorf("the bug lines must say they are optional: %q, %q", fieldTitles["bug_from_branch"], fieldTitles["bug_url"])
+		}
+	})
+	t.Run("the bug lines are checked by their own rules, Enter on empty skips them", func(t *testing.T) {
+		if err := profileFieldRule("bug_from_branch")("("); err == nil || !strings.Contains(err.Error(), "bug-from-branch") {
+			t.Errorf("an invalid regex: err = %v", err)
+		}
+		if err := profileFieldRule("bug_url")("https://x/"); err == nil || !strings.Contains(err.Error(), "bug-url") {
+			t.Errorf("a link without {id}: err = %v", err)
+		}
+		for _, key := range []string{"bug_from_branch", "bug_url", "server"} {
+			if err := profileFieldRule(key)(""); err != nil {
+				t.Errorf("%s: an empty line is refused: %v", key, err)
+			}
+		}
+		if err := profileFieldRule("server")("a\x01b"); err == nil {
+			t.Error("a control character in server is accepted")
+		}
+	})
+	t.Run("add: the form's bug answers equal the flags", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		stubForm(t, func(p *Profile) (map[string]bool, error) {
+			p.Server, p.BugURL, p.BugFromBranch = "https://rb.test", "https://jira.example/browse/{id}", "[A-Z]+-[0-9]+"
+			return nil, nil
+		})
+		if rc := runProfile(e.a, []string{"add", "work"}); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, e.errb)
+		}
+		viaFlags := newCmdEnv(t, "review", nil)
+		if rc := runProfile(viaFlags.a, []string{"add", "work", "--server", "https://rb.test", "--bug-url", "https://jira.example/browse/{id}", "--bug-from-branch", "[A-Z]+-[0-9]+"}); rc != 0 {
+			t.Fatalf("flags rc = %d: %s", rc, viaFlags.errb)
+		}
+		got, _, _ := e.store.Load()
+		flagged, _, _ := viaFlags.store.Load()
+		if len(got.Profiles) != 1 || !sameProfile(got.Profiles[0], flagged.Profiles[0]) || got.Profiles[0].BugURL == "" {
+			t.Errorf("form %+v, flags %+v", got.Profiles, flagged.Profiles)
+		}
+	})
 	t.Run("the repo options are named by alias, else directory, once each", func(t *testing.T) {
 		opts := repoOptions([]protocol.RepoListEntry{
 			{Alias: "p72", Dir: "prod-7.2", Project: "prod", Version: "7.2"},

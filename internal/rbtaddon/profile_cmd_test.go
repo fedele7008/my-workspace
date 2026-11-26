@@ -352,6 +352,39 @@ func TestProfileEdit(t *testing.T) {
 			t.Errorf("profile = %+v", p)
 		}
 	})
+	t.Run("the bug fields are set and cleared by their flags, the rest stays", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, base())
+		if rc := runProfile(e.a, []string{"edit", "work", "--bug-url", "https://jira.example/browse/{id}", "--bug-from-branch", "[A-Z]+-[0-9]+"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		p := load(t, e)
+		if p.BugURL != "https://jira.example/browse/{id}" || p.BugFromBranch != "[A-Z]+-[0-9]+" || p.Server != "https://old.example.com" || !p.Publish {
+			t.Errorf("profile = %+v", p)
+		}
+		if rc := runProfile(e.a, []string{"edit", "work", "--bug-url", ""}); rc != 0 {
+			t.Fatalf("clear rc = %d: %s", rc, e.errb)
+		}
+		if p := load(t, e); p.BugURL != "" || p.BugFromBranch != "[A-Z]+-[0-9]+" || strings.Contains(e.file(t), "bug_url") {
+			t.Errorf("after clearing bug-url: %+v\n%s", p, e.file(t))
+		}
+	})
+	t.Run("a bad bug flag is exit 2 naming the field and the file stays", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, base())
+		before := e.file(t)
+		for flag, field := range map[string]string{"--bug-url": "bug-url", "--bug-from-branch": "bug-from-branch"} {
+			val := "https://x/"
+			if flag == "--bug-from-branch" {
+				val = "("
+			}
+			e.errb.Reset()
+			if rc := runProfile(e.a, []string{"edit", "work", flag, val}); rc != 2 || !strings.Contains(e.errb.String(), field) {
+				t.Errorf("%s %q: rc = %d, stderr = %q", flag, val, rc, e.errb)
+			}
+		}
+		if e.file(t) != before {
+			t.Error("a refused edit changed rbt.yaml")
+		}
+	})
 	t.Run("a bad extra is refused and the file stays", func(t *testing.T) {
 		e := newCmdEnv(t, "review", nil, base())
 		before := e.file(t)
@@ -489,4 +522,55 @@ func TestProfileBothNames(t *testing.T) {
 	if rc := runProfile(e.a, []string{"rm", "b"}); rc != 0 {
 		t.Fatalf("rbt profile rm b rc = %d: %s", rc, e.errb)
 	}
+}
+
+// TestProfileAddBugFlags (D-14, D-15, D-16): profile add takes the two wrapper-only
+// bug fields; a bad one is refused, and a profile holding only them still injects
+// nothing.
+func TestProfileAddBugFlags(t *testing.T) {
+	t.Run("both flags are saved", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "w", "--server", "https://rb.test", "--bug-url", "https://jira.example/browse/{id}", "--bug-from-branch", "[A-Z]+-[0-9]+"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		got := e.file(t)
+		for _, want := range []string{"bug_url: https://jira.example/browse/{id}", "bug_from_branch:"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("rbt.yaml lacks %q:\n%s", want, got)
+			}
+		}
+	})
+	t.Run("a refused value writes nothing and names the field", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "v", "--bug-url", "ftp://x/{id}"}); rc != 2 || !strings.Contains(e.errb.String(), "bug-url") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+		if _, err := os.Stat(e.store.Path); !os.IsNotExist(err) {
+			t.Errorf("rbt.yaml exists after a refused add (err %v):\n%s", err, e.file(t))
+		}
+		e.errb.Reset()
+		if rc := runProfile(e.a, []string{"add", "v", "--bug-from-branch", "("}); rc != 2 || !strings.Contains(e.errb.String(), "bug-from-branch") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+	})
+	t.Run("a profile of only bug fields still injects nothing yet", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "only", "--bug-url", "https://j/{id}"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if !strings.Contains(e.errb.String(), "rbt profile only injects nothing yet") {
+			t.Errorf("stderr = %q", e.errb)
+		}
+	})
+	t.Run("the help lists both flags", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "-h"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		for _, want := range []string{"--bug-from-branch", "--bug-url", "{id}"} {
+			if !strings.Contains(e.out.String(), want) {
+				t.Errorf("help lacks %q:\n%s", want, e.out)
+			}
+		}
+	})
 }

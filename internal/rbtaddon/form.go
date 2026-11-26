@@ -59,6 +59,13 @@ var fieldTitles = map[string]string{
 	"parent":          "parent (branch or revision)",
 }
 
+// profileFieldRule is the check a text line of the profile form applies to what
+// was typed. (RED stub: every line is checked as a plain value.)
+func profileFieldRule(key string) func(string) error {
+	name := strings.ReplaceAll(key, "_", "-")
+	return func(s string) error { return checkValue(name, s) }
+}
+
 // optionTitles are the words for the four on/off options, in profileFields order.
 var optionTitles = map[string]string{
 	"markdown":      "markdown (post text as Markdown)",
@@ -196,7 +203,8 @@ func profileForm(tty *os.File, title string, p *Profile, repos []protocol.RepoLi
 		v := *p.strField(f.key)
 		values[f.key] = &v
 		name := strings.ReplaceAll(f.key, "_", "-")
-		rule := func(s string) error { return checkValue(name, s) }
+		_ = name
+		rule := profileFieldRule(f.key)
 		validate := rule
 		if accessible {
 			// huh's line mode checks the raw line before an empty one becomes the
