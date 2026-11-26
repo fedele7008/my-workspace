@@ -140,3 +140,82 @@ func TestBugFlagPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestUserBugValues: every --bugs-closed value rbt would read is found, in order,
+// with the option and value tokens that carry it; a token after the first free
+// argument belongs to rbt and is not one of them.
+func TestUserBugValues(t *testing.T) {
+	cases := []struct {
+		name   string
+		rest   []string
+		values []string
+		drop   []int
+	}{
+		{"two words twice", []string{"--bugs-closed", "A", "--bugs-closed", "B"}, []string{"A", "B"}, []int{0, 1, 2, 3}},
+		{"equals prefix", []string{"--bugs-close=A"}, []string{"A"}, []int{0}},
+		{"short prefix and a list", []string{"-r", "9", "--bu=X,Y", "HEAD"}, []string{"X,Y"}, []int{2}},
+		{"after the first free argument", []string{"HEAD", "--bugs-closed=Z"}, nil, nil},
+		{"nothing", []string{"-r", "9"}, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			values, drop := userBugValues(tc.rest)
+			slices.Sort(drop)
+			if !slices.Equal(values, tc.values) || !slices.Equal(drop, tc.drop) {
+				t.Errorf("userBugValues(%q) = %q, %v; want %q, %v", tc.rest, values, drop, tc.values, tc.drop)
+			}
+		})
+	}
+}
+
+// TestPlanBugs: the user's bug tokens and the wrapper's sources become one =-form
+// token, and the user's own tokens for it are removed; with no wrapper source the
+// line comes back untouched (D-09, D-16, T-04.3-05).
+func TestPlanBugs(t *testing.T) {
+	cases := []struct {
+		name   string
+		rest   []string
+		src    bugSources
+		out    []string
+		token  string // "" means no injection
+		source string
+	}{
+		{name: "no sources, nothing typed", rest: []string{"-r", "9"}, out: []string{"-r", "9"}},
+		{name: "no sources leaves the user's --bugs-closed byte-identical", rest: []string{"--bugs-closed", "A", "-r", "9"}, out: []string{"--bugs-closed", "A", "-r", "9"}},
+		{name: "own merges after the user's two-word value", rest: []string{"--bugs-closed", "X", "-r", "9"}, src: bugSources{Own: []string{"A-1"}},
+			out: []string{"-r", "9"}, token: "--bugs-closed=X,A-1", source: "--bugs-closed + --bug"},
+		{name: "own merges after a user prefix list", rest: []string{"--bu=X,Y", "HEAD"}, src: bugSources{Own: []string{"A-1"}},
+			out: []string{"HEAD"}, token: "--bugs-closed=X,Y,A-1", source: "--bugs-closed + --bug"},
+		{name: "own repeats are de-duplicated", rest: []string{"-r", "9"}, src: bugSources{Own: []string{"A-1", "A-1"}},
+			out: []string{"-r", "9"}, token: "--bugs-closed=A-1", source: "--bug"},
+		{name: "a --bugs-closed after a free argument is a free argument", rest: []string{"HEAD", "--bugs-closed=Z"}, src: bugSources{Own: []string{"A-1"}},
+			out: []string{"HEAD", "--bugs-closed=Z"}, token: "--bugs-closed=A-1", source: "--bug"},
+		{name: "record first, then own", rest: nil, src: bugSources{Record: []string{"R-1"}, RecordAlias: "p72-fix", Own: []string{"A-1"}},
+			out: nil, token: "--bugs-closed=R-1,A-1", source: "record p72-fix + --bug"},
+		{name: "branch alone", rest: []string{"HEAD"}, src: bugSources{Branch: "JIRA-7", BranchName: "JIRA-7-x"},
+			out: []string{"HEAD"}, token: "--bugs-closed=JIRA-7", source: "branch JIRA-7-x"},
+		{name: "every source in the documented order", rest: []string{"--bugs-closed=U-1"}, src: bugSources{Record: []string{"R-1"}, RecordAlias: "a", Own: []string{"O-1"}, Branch: "B-1", BranchName: "B-1-n"},
+			out: nil, token: "--bugs-closed=R-1,U-1,O-1,B-1", source: "record a + --bugs-closed + --bug + branch B-1-n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := slices.Clone(tc.rest)
+			out, inj := planBugs(tc.rest, tc.src)
+			if !slices.Equal(tc.rest, in) {
+				t.Errorf("planBugs changed its input: %q -> %q", in, tc.rest)
+			}
+			if !slices.Equal(out, tc.out) {
+				t.Errorf("out = %q, want %q", out, tc.out)
+			}
+			if tc.token == "" {
+				if inj != nil {
+					t.Errorf("inj = %+v, want nil", inj)
+				}
+				return
+			}
+			if inj == nil || inj.Token != tc.token || inj.Source != tc.source {
+				t.Errorf("inj = %+v, want {%s %s}", inj, tc.token, tc.source)
+			}
+		})
+	}
+}

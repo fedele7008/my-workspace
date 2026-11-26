@@ -333,6 +333,32 @@ func TestDryRun(t *testing.T) {
 			}
 		}
 	})
+	t.Run("--bug merges with the user's --bugs-closed into one token and names its source", func(t *testing.T) {
+		w := newWrapEnv(t, nil, errors.New("no rbt"), nil)
+		w.a.Ctx.AddonConfig = filepath.Join(t.TempDir(), "rbt.yaml")
+		if rc := w.a.safeWrap([]string{"--dry-run", "post", "--bug", "A-1", "--bugs-closed=X"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		if got, want := w.a.Stdout.(interface{ String() string }).String(), "rbt post --bugs-closed=X,A-1\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+		if got := w.stderr.String(); !strings.Contains(got, "injected: --bugs-closed=X,A-1 (--bugs-closed + --bug)\n") {
+			t.Errorf("stderr = %q, want the injected line naming both sources", got)
+		}
+	})
+	t.Run("a --bugs-closed alone is not rewritten and not announced", func(t *testing.T) {
+		w := newWrapEnv(t, nil, errors.New("no rbt"), nil)
+		w.a.Ctx.AddonConfig = filepath.Join(t.TempDir(), "rbt.yaml")
+		if rc := w.a.safeWrap([]string{"--dry-run", "post", "--bugs-closed=X"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		if got, want := w.a.Stdout.(interface{ String() string }).String(), "rbt post --bugs-closed=X\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+		if got := w.stderr.String(); strings.Contains(got, "injected:") {
+			t.Errorf("stderr = %q, want no injected line", got)
+		}
+	})
 	t.Run("no profile and --no-profile say so and still print the line", func(t *testing.T) {
 		for _, tc := range []struct {
 			args []string

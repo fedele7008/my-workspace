@@ -96,3 +96,25 @@ func bugsLabel(ids []string) string {
 	}
 	return "bugs " + strings.Join(clean, ", ")
 }
+
+// bugSources are the places the IDs of one post can come from (D-03). Own is the
+// repeatable --bug flag. Record and Branch are filled by the record auto-fill and
+// the branch fill of later plans; they stay here so planBugs has one signature.
+type bugSources struct {
+	Own         []string
+	Record      []string
+	RecordAlias string
+	Branch      string
+	BranchName  string
+}
+
+// userBugValues returns every bugs_closed value rbt would read in rest, in order,
+// and the indices of the option and value tokens that carry them.
+func userBugValues(rest []string) (values []string, drop []int) {
+	return nil, nil
+}
+
+// planBugs merges every source into the one --bugs-closed token.
+func planBugs(rest []string, src bugSources) (out []string, inj *Injection) {
+	return rest, nil
+}
