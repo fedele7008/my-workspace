@@ -21,7 +21,7 @@ func init() {
 	})
 	register(subcommand{
 		names:   []string{"unlink"},
-		summary: "remove the link of this repo, or of the key given",
+		summary: "remove the link of this repo, or of the key given; else pick it",
 		run:     runUnlink,
 	})
 }
@@ -67,9 +67,12 @@ func linkSpec() addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub: "link",
 		Summary: "link this repo, a named repo or a pattern to a rbt profile;\n" +
-			"link ls lists the links (a profile named ls: link <repo> ls)",
+			"alone it picks the repo and the profile, and a name that is not a\n" +
+			"profile is picked; link ls lists the links (a profile named ls:\n" +
+			"link <repo> ls)",
 		Usage: "link [<profile> | <repo-or-pattern> <profile>] | link ls",
 		Examples: []string{
+			"link",
 			"link work",
 			"link p72 work",
 			"link 'p7*' other",
@@ -81,10 +84,13 @@ func linkSpec() addonsdk.CommandSpec {
 	}
 }
 
-// runLink is `link`: `link ls` lists the links (so does `link` with no arguments,
-// for now), one argument links the repo the working directory is in to that
-// profile, two link the named repo or pattern. The first word ls is always the
-// listing, so a profile named ls is linked with `link <repo> ls` (D-10).
+// runLink is `link`: `link ls` lists the links; with no arguments it picks the
+// repo and then the profile on a terminal (D-10), and without one it exits 75
+// naming the forms; one argument links the repo the working directory is in to
+// that profile (outside a registered repo the repo is picked); two link the named
+// repo or pattern. A profile that is not an exact name is picked, pre-filtered
+// with it (D-04). The first word ls is always the listing, so a profile named ls
+// is linked with `link <repo> ls`.
 func runLink(a *App, args []string) int {
 	spec := linkSpec()
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
@@ -97,17 +103,95 @@ func runLink(a *App, args []string) int {
 		}
 		return a.listLinks()
 	}
+	var key, typed string
 	switch len(rest) {
 	case 0:
-		return a.listLinks()
-	case 1:
-		key, ok := a.hereKey("link", "<repo> <profile>")
-		if !ok {
-			return 2
+		tty, err := openTTY()
+		if err != nil {
+			name := a.name(a.cmdID())
+			fmt.Fprintf(a.Stderr, "%s link: name the repo and profile, or list the links with %s link ls\n", name, name)
+			return protocol.PickExitNoTTY
 		}
-		return a.addLink(key, rest[0])
+		tty.Close()
+		k, code, ok := a.pickRepo()
+		if !ok {
+			return code
+		}
+		key = k
+	case 1:
+		typed = rest[0]
+		k, inRepo := a.hereKey("link", "<repo> <profile>")
+		if !inRepo {
+			// hereKey said why; the repo is picked (the core lists the repos and
+			// exits 75 without a terminal).
+			var code int
+			var ok bool
+			if k, code, ok = a.pickRepo(); !ok {
+				return code
+			}
+		}
+		key = k
+	default:
+		key, typed = rest[0], rest[1]
+		// A key that can never be a link is refused before any picker opens.
+		if err := validLinkKey(key); err != nil {
+			return a.linkFailure("link", err)
+		}
 	}
-	return a.addLink(rest[0], rest[1])
+	_, profile, _, code, ok := a.pickProfile("link", typed)
+	if !ok {
+		return code
+	}
+	return a.addLink(key, profile)
+}
+
+// repoCand is the picker candidate of one listed repo: its effective name, project
+// and version.
+func repoCand(e protocol.RepoListEntry) candidate {
+	k := entryKey(e)
+	id := "repo:" + k
+	return candidate{ID: id, Key: k, Row: protocol.PickItem{
+		ID:     id,
+		Cells:  cleanAll(k, e.Project, e.Version),
+		Search: cleanAll(k, e.Project, e.Version, e.Dir),
+	}}
+}
+
+// pickRepo picks the repo `link` links, from the repo add-on's list (D-10). A list
+// that cannot be had is said with the way out, exit 2 (nothing can be picked); an
+// empty one is the hint, exit 1; otherwise the core picker over the repos, its
+// answer mapped back through them (T-04.4-22).
+func (a *App) pickRepo() (key string, code int, ok bool) {
+	name := a.name(a.cmdID())
+	repos, truncated, err := a.listRepos()
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s link: no repos to pick from: %s\n", name, repoNote(err))
+		fmt.Fprintf(a.Stderr, "name one: %s link <repo> <profile>\n", name)
+		return "", 2, false
+	}
+	var cands []candidate
+	seen := map[string]bool{}
+	for _, e := range repos {
+		if k := entryKey(e); k != "" && !seen[k] {
+			seen[k] = true
+			cands = append(cands, repoCand(e))
+		}
+	}
+	if truncated && len(cands) > 0 {
+		fmt.Fprintf(a.Stderr, "only the first %d repos are offered: the list was cut short\n", len(cands))
+	}
+	sp := pickSpec{
+		Verb:   "link",
+		Title:  fmt.Sprintf("%s link: which repo?", name),
+		Header: []string{"repo", "project", "version"},
+		Cands:  cands,
+		Empty:  fmt.Sprintf("no repos are registered; name one: %s link <repo> <profile>", name),
+	}
+	c, _, code, ok := a.resolveName(sp, "", func(string) (candidate, bool) { return candidate{}, false })
+	if !ok {
+		return "", code, false
+	}
+	return c.Key, 0, true
 }
 
 // addLink links key to profile and says what it did and what looks wrong about it:
@@ -221,8 +305,9 @@ func (a *App) listLinks() int {
 // unlinkSpec is the one definition of `unlink`.
 func unlinkSpec() addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
-		Sub:      "unlink",
-		Summary:  "remove the link of this repo, or of the repo or pattern given",
+		Sub: "unlink",
+		Summary: "remove the link of this repo, or of the repo or pattern given;\n" +
+			"without such a link, pick it from the links",
 		Usage:    "unlink [<repo-or-pattern>]",
 		Examples: []string{"unlink", "unlink p72", "unlink 'p7*'"},
 		Flags:    pflag.NewFlagSet("unlink", pflag.ContinueOnError),
@@ -232,30 +317,77 @@ func unlinkSpec() addonsdk.CommandSpec {
 }
 
 // runUnlink is `unlink`: it removes the exact link of the repo the working
-// directory is in, or of the key given (a pattern is a key too). A key with no
-// link exits 1.
+// directory is in, or of the key given (a pattern is a key too). With no key and
+// no exact link here, or a key that is not linked, it picks from the links,
+// pre-filtered with the key (D-04, D-10); without a terminal that is exit 75.
 func runUnlink(a *App, args []string) int {
 	spec := unlinkSpec()
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
 	}
-	var key string
+	name := a.name(a.cmdID())
+	file, warns, err := a.profileStore().Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s unlink: %s\n", name, matcher.Sanitize(w))
+	}
+	if err != nil {
+		return a.linkFailure("unlink", err)
+	}
+	exact := linkExact(file.Links)
+	var typed string
 	if len(rest) == 1 {
-		key = rest[0]
-	} else {
-		var ok bool
-		if key, ok = a.hereKey("unlink", "<repo>"); !ok {
-			return 2
+		typed = rest[0]
+	} else if repo, _ := a.currentRepo(); repo != nil {
+		if _, linked := exact(repoKey(repo)); linked {
+			typed = repoKey(repo)
 		}
 	}
-	if err := a.profileStore().RemoveLink(key); err != nil {
+	cands := make([]candidate, 0, len(file.Links))
+	for _, l := range file.Links {
+		cands = append(cands, linkCand(l))
+	}
+	sp := pickSpec{
+		Verb:   "unlink",
+		Title:  fmt.Sprintf("%s unlink: which link?", name),
+		Noun:   "rbt profile link for",
+		Header: []string{"repo", "profile"},
+		Cands:  cands,
+		Empty:  fmt.Sprintf("no rbt profile links; see %s link", name),
+	}
+	c, _, code, ok := a.resolveName(sp, typed, exact)
+	if !ok {
+		return code
+	}
+	if err := a.profileStore().RemoveLink(c.Key); err != nil {
 		if errors.Is(err, errNoSuchLink) {
-			fmt.Fprintf(a.Stderr, "%s unlink: %s; see %s link ls\n", a.name(a.cmdID()), matcher.Sanitize(err.Error()), a.name(a.cmdID()))
+			fmt.Fprintf(a.Stderr, "%s unlink: %s; see %s link ls\n", name, matcher.Sanitize(err.Error()), name)
 			return 1
 		}
 		return a.linkFailure("unlink", err)
 	}
-	fmt.Fprintf(a.Stderr, "unlinked %s\n", matcher.Sanitize(key))
+	fmt.Fprintf(a.Stderr, "unlinked %s\n", matcher.Sanitize(c.Key))
 	return 0
+}
+
+// linkCand is the picker candidate of one link: its key and its profile.
+func linkCand(l Link) candidate {
+	id := "l:" + l.Repo
+	return candidate{ID: id, Key: l.Repo, Row: protocol.PickItem{
+		ID:     id,
+		Cells:  cleanAll(l.Repo, l.Profile),
+		Search: cleanAll(l.Repo, l.Profile),
+	}}
+}
+
+// linkExact finds the link whose key is exactly this one.
+func linkExact(links []Link) func(string) (candidate, bool) {
+	return func(s string) (candidate, bool) {
+		for _, l := range links {
+			if l.Repo == s {
+				return linkCand(l), true
+			}
+		}
+		return candidate{}, false
+	}
 }

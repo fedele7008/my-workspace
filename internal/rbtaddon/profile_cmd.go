@@ -287,7 +287,10 @@ func (a *App) pickProfile(verb, typed string) (file File, name string, picked bo
 		fmt.Fprintf(a.Stderr, "%s %s: %s\n", a.name(a.cmdID()), verb, matcher.Sanitize(w))
 	}
 	if err != nil {
-		return File{}, "", false, a.profileFailure(strings.TrimPrefix(verb, "profile "), err), false
+		if sub, isProfile := strings.CutPrefix(verb, "profile "); isProfile {
+			return File{}, "", false, a.profileFailure(sub, err), false
+		}
+		return File{}, "", false, a.linkFailure(verb, err), false
 	}
 	c, picked, code, ok := a.resolveName(a.profilePick(verb, file), typed, profileExact(file))
 	if !ok {
