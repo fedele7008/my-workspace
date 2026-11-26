@@ -358,6 +358,9 @@ func (p Profile) validate() error {
 			return err
 		}
 	}
+	if err := checkBugDetect(p.BugDetect); err != nil {
+		return err
+	}
 	for _, x := range p.Extra {
 		if err := checkExtra(x); err != nil {
 			return err

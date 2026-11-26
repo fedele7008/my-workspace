@@ -8,12 +8,14 @@ import (
 	"strings"
 )
 
-// This file holds the per-profile bug helpers. They are opt-in: both profile
-// fields are unset by default, they live only in rbt.yaml, and neither is ever
-// passed to rbt (D-14, D-15, D-16). The checks run when a profile is saved, from
-// flags or from the form. Loading never applies them (a hand-edited bad value must
-// not make the profile vanish), so doctor and the runtime each deal with a bad
-// stored value themselves.
+// This file holds the per-profile bug helpers. The bug fields live only in
+// rbt.yaml and none is ever passed to rbt (D-14, D-15, D-16). bug_patterns
+// supersede bug_from_branch, which is still read as one plain pattern when
+// bug_patterns is empty (effectivePatterns); bug_detect is on by default (D-22).
+// The checks run when a profile is saved, from flags or from the form, and only
+// on a value that changed. Loading never applies them and never compiles a
+// pattern (a hand-edited bad value must not make the profile vanish), so doctor
+// and the runtime each deal with a bad stored value themselves.
 
 // maxBugPattern caps a bug_from_branch pattern, in bytes.
 const maxBugPattern = 256
@@ -34,6 +36,36 @@ func checkBugFromBranch(s string) error {
 	}
 	if _, err := regexp.Compile(s); err != nil {
 		return refuse("bug-from-branch is not a valid regular expression: %v", err)
+	}
+	return nil
+}
+
+// checkBugPatterns refuses a bug_patterns list that cannot be saved: an entry
+// whose match or id is not one line of text (checkValue), more than
+// maxBugPatterns entries, and whatever compileBugPatterns refuses (an empty or
+// too long match, a match that does not compile, a template naming a group the
+// match lacks). Each refusal names its entry, counting from 1. nil is fine.
+func checkBugPatterns(ps []BugPattern) error {
+	if len(ps) > maxBugPatterns {
+		return refuse("bug pattern %d: at most %d bug patterns are allowed", maxBugPatterns+1, maxBugPatterns)
+	}
+	for i, bp := range ps {
+		if err := checkPatternText(i+1, bp); err != nil {
+			return err
+		}
+	}
+	_, err := compileBugPatterns(ps)
+	return err
+}
+
+// checkBugDetect refuses a bug_detect value that is not on or off (any spelling
+// parseOnOff knows). "" is fine: unset means on.
+func checkBugDetect(s string) error {
+	if s == "" {
+		return nil
+	}
+	if _, ok := parseOnOff(s); !ok {
+		return refuse("bug_detect must be on or off")
 	}
 	return nil
 }
@@ -92,6 +124,16 @@ func checkBugFields(p, orig Profile) error {
 	}
 	if p.BugURL != orig.BugURL {
 		if err := checkBugURL(p.BugURL); err != nil {
+			return err
+		}
+	}
+	if !slices.Equal(p.BugPatterns, orig.BugPatterns) {
+		if err := checkBugPatterns(p.BugPatterns); err != nil {
+			return err
+		}
+	}
+	if p.BugDetect != orig.BugDetect {
+		if err := checkBugDetect(p.BugDetect); err != nil {
 			return err
 		}
 	}
