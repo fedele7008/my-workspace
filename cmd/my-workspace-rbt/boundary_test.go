@@ -79,7 +79,8 @@ func importsOf(t *testing.T, dir string) []string {
 // TestRbtImportBoundary: the transitive in-module import graph of the rbt
 // add-on is a subset of pkg/protocol, pkg/addonsdk, internal/yamlio,
 // internal/fsutil, internal/formrun, internal/matcher, internal/shellarg,
-// internal/backup and internal/rbtaddon. The two leaf packages that do not exist
+// internal/backup, internal/table (the table writer shared with the repo add-on)
+// and internal/rbtaddon. The two leaf packages that do not exist
 // yet (internal/shellarg, internal/backup) are listed now, so no later plan edits
 // this test. internal/repoaddon is not allowed. Build constraints are ignored,
 // which can only over-approximate the graph.
@@ -94,6 +95,7 @@ func TestRbtImportBoundary(t *testing.T) {
 		"internal/matcher":  true,
 		"internal/shellarg": true,
 		"internal/backup":   true,
+		"internal/table":    true,
 		"internal/rbtaddon": true,
 	}
 
@@ -119,7 +121,7 @@ func TestRbtImportBoundary(t *testing.T) {
 	t.Logf("in-module packages reached from cmd/my-workspace-rbt: %v", got)
 	for _, rel := range got {
 		if !allowed[rel] {
-			t.Errorf("the rbt add-on reaches in-module package %s; allowed: pkg/protocol, pkg/addonsdk, internal/yamlio, internal/fsutil, internal/formrun, internal/matcher, internal/shellarg, internal/backup, internal/rbtaddon", rel)
+			t.Errorf("the rbt add-on reaches in-module package %s; allowed: pkg/protocol, pkg/addonsdk, internal/yamlio, internal/fsutil, internal/formrun, internal/matcher, internal/shellarg, internal/backup, internal/table, internal/rbtaddon", rel)
 		}
 	}
 	for _, must := range []string{"pkg/addonsdk", "internal/rbtaddon"} {

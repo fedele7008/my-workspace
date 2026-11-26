@@ -77,7 +77,8 @@ func importsOf(t *testing.T, dir string) []string {
 // TestRepoImportBoundary: the transitive in-module import graph of the repo
 // add-on is a subset of pkg/protocol, pkg/addonsdk, internal/yamlio,
 // internal/fsutil, internal/formrun (the shared editor launcher, stdlib only),
-// internal/matcher, internal/shellarg (the shared shell-word quoter) and internal/repoaddon. internal/matcher arrives in Plan
+// internal/matcher, internal/shellarg (the shared shell-word quoter), internal/table
+// (the table writer shared with the rbt add-on) and internal/repoaddon. internal/matcher arrives in Plan
 // 02-03; listing it now means no later plan edits this test.
 // Build constraints are ignored, which can only over-approximate the graph.
 func TestRepoImportBoundary(t *testing.T) {
@@ -91,6 +92,7 @@ func TestRepoImportBoundary(t *testing.T) {
 		"internal/matcher":   true,
 		"internal/repoaddon": true,
 		"internal/shellarg":  true,
+		"internal/table":     true,
 	}
 
 	reached := map[string]bool{}
@@ -115,7 +117,7 @@ func TestRepoImportBoundary(t *testing.T) {
 	t.Logf("in-module packages reached from cmd/my-workspace-repo: %v", got)
 	for _, rel := range got {
 		if !allowed[rel] {
-			t.Errorf("the repo add-on reaches in-module package %s; allowed: pkg/protocol, pkg/addonsdk, internal/yamlio, internal/fsutil, internal/formrun, internal/matcher, internal/shellarg, internal/repoaddon", rel)
+			t.Errorf("the repo add-on reaches in-module package %s; allowed: pkg/protocol, pkg/addonsdk, internal/yamlio, internal/fsutil, internal/formrun, internal/matcher, internal/shellarg, internal/table, internal/repoaddon", rel)
 		}
 	}
 	for _, must := range []string{"pkg/addonsdk", "internal/repoaddon"} {
