@@ -29,12 +29,14 @@ func fill(t *testing.T, id, path string) protocol.FillAnswer {
 func TestRbtFill(t *testing.T) {
 	const secret = "tok-s3cret-0001"
 	old := "# my profiles\nschema: 1\nprofiles:\n  - name: w\n    server: https://rb.test # the work one\n    api_token: " + secret + "\n    foo: 1\n"
-	t.Run("the manifest lists fill", func(t *testing.T) {
+	t.Run("the handler is registered", func(t *testing.T) {
+		// The SDK adds protocol.FeatureFill to the served manifest once Fill is
+		// set; config_edit.txtar checks the served manifest.
 		if Handlers().Fill == nil {
 			t.Error("Handlers().Fill is nil")
 		}
-		if m := Manifest("t"); !slices.Contains(m.Features, protocol.FeatureFill) {
-			t.Errorf("features %v lack %q", m.Features, protocol.FeatureFill)
+		if !slices.Contains(Manifest("t").Files, ConfigFiles[0]) {
+			t.Errorf("the manifest does not declare %v", ConfigFiles[0])
 		}
 	})
 	t.Run("profiles: an old file gains every key, then nothing changes", func(t *testing.T) {

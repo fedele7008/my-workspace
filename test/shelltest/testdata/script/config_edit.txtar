@@ -53,12 +53,69 @@ stderr 'no changes'
 cmp xdg/config/my-workspace/nofill.yaml addon-file.yaml
 cmp xdg/config/my-workspace/config.yaml config.yaml
 
+# D-31, D-32: the rbt add-on declares fill too (the SDK lists it in the served
+# manifest). `config edit rbt` on its profiles file (rbt.yaml) shows every key of
+# every usable profile, blank when unset, each with its comment, and a blank
+# default; the user's values and comments, the unknown key and the entry the
+# add-on skips stay. A second run has nothing to fill and changes no byte.
+env MW_ADDON_DIR=/opt/mw/addons
+exec /opt/mw/addons/my-workspace-rbt __manifest
+stdout '"fill"'
+cp rbt-old.yaml xdg/config/my-workspace/rbt.yaml
+ttyin tty-input
+exec my-workspace config edit rbt --file profiles
+stderr 'filled missing keys in rbt\.yaml'
+cmp xdg/config/my-workspace/rbt.yaml rbt-filled.yaml
+ttyin tty-input
+exec my-workspace config edit rbt --file profiles
+! stderr 'filled'
+cmp xdg/config/my-workspace/rbt.yaml rbt-filled.yaml
+
 -- config.yaml --
 schema: 1
 core:
   entry_name: mw
 -- addon-file.yaml --
 mine: 1
+-- rbt-old.yaml --
+# my profiles
+schema: 1
+profiles:
+  - name: work
+    server: https://rb.example.com # the work one
+    publish: true
+    foo: 1
+  - name: Bad Name
+    server: x
+-- rbt-filled.yaml --
+# my profiles
+schema: 1
+default: "" # profile used when no link applies
+profiles:
+  - name: work
+    server: https://rb.example.com # the work one
+    repository: "" # repository name on the server
+    repository_type: "" # repository type, e.g. git
+    repository_url: "" # repository URL for diffs outside a checkout
+    target_groups: "" # default reviewer groups
+    target_people: "" # default reviewers
+    submit_as: "" # user name to post as
+    branch: "" # branch the change lands on
+    tracking_branch: "" # remote branch to diff against
+    parent: "" # parent branch to diff against
+    markdown: false # text fields are Markdown: true/false
+    publish: true # publish right away: true/false
+    open: false # open the review in a browser: true/false
+    disable_proxy: false # bypass the HTTP proxy: true/false
+    api_token: "" # sent only if rbt accepts --api-token
+    bug_from_branch: "" # old bug regex; bug_patterns wins
+    bug_url: "" # tracker link, {id} = bug ID
+    bug_detect: on # find bug IDs on new posts: on/off
+    bug_patterns: [] # regexes; first group = bug ID
+    extra: [] # more rbt options, e.g. --depends-on=12
+    foo: 1
+  - name: Bad Name
+    server: x
 -- tty-input --
 
 -- addons/my-workspace-filler --
