@@ -54,10 +54,15 @@ func TestRbtComplete(t *testing.T) {
 					t.Errorf("`rbt po<Tab>` did not run `rbt post`; the fake rbt saw %q\ntranscript:\n%s", log, s.Transcript())
 				}
 
-				// A wrapper verb: `rbt up` becomes `rbt update`, which asks for an alias
-				// (exit 2) and never reaches the fake rbt.
-				if r := s.RunTab("rbt up", "date"); r.RC != 2 {
-					t.Fatalf("rbt up<Tab> rc = %d, want 2 (update without an alias)\ntranscript:\n%s", r.RC, s.Transcript())
+				// A wrapper verb: `rbt up` becomes `rbt update`, which with no name opens
+				// the update picker (D-04); Esc leaves it with 130, and the fake rbt is
+				// never reached. "bugs" is drawn only by the picker (a column and a
+				// section title).
+				if r := s.RunTabKeys("rbt up", "date", Key{WaitFor: "bugs", Send: "\x1b"}); r.RC != 130 {
+					t.Fatalf("rbt up<Tab> rc = %d, want 130 (the update picker, cancelled)\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if log := fakeLog(t, logPath); strings.Contains(log, "\x00-r\x00") {
+					t.Errorf("the cancelled update reached the fake rbt: %q", log)
 				}
 
 				// The value of --profile: both profile names are offered.

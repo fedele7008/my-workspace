@@ -442,11 +442,25 @@ func (s *Session) RunTypeAhead(cmdline, ahead string) Result {
 // completer. Interactive and Login sessions only.
 func (s *Session) RunTab(typed, waitFor string) Result {
 	s.t.Helper()
+	return s.RunTabKeys(typed, waitFor)
+}
+
+// RunTabKeys is RunTab for a completed command that reads the terminal (a
+// picker): once the line runs, each key waits for its WaitFor in the transcript
+// written since the previous match and is then sent, as RunKeys does. No WaitFor
+// may occur in typed.
+func (s *Session) RunTabKeys(typed, waitFor string, keys ...Key) Result {
+	s.t.Helper()
 	if s.mode == NonInteractive {
 		s.t.Fatalf("RunTab needs a live shell: use an Interactive or Login session")
 	}
 	if waitFor != "" && strings.Contains(typed, waitFor) {
 		s.t.Fatalf("RunTab: waitFor %q occurs in %q, so the pty echo would satisfy it", waitFor, typed)
+	}
+	for _, k := range keys {
+		if k.WaitFor == "" || strings.Contains(typed, k.WaitFor) {
+			s.t.Fatalf("RunTabKeys: WaitFor %q is empty or occurs in %q", k.WaitFor, typed)
+		}
 	}
 	s.step++
 	tail, marker := s.lineTail(s.step, nil)
@@ -457,8 +471,15 @@ func (s *Session) RunTab(typed, waitFor string) Result {
 	if waitFor != "" {
 		s.waitFor(waitFor, from, typed)
 	}
+	searchFrom := len(s.Transcript())
 	if _, err := io.WriteString(s.f, tail+"\n"); err != nil {
 		s.t.Fatalf("write to pty: %v", err)
+	}
+	for _, k := range keys {
+		searchFrom = s.waitFor(k.WaitFor, searchFrom, typed)
+		if _, err := io.WriteString(s.f, k.Send); err != nil {
+			s.t.Fatalf("write key to pty: %v", err)
+		}
 	}
 	s.waitMarker(marker, typed)
 	return s.collect(nil)
