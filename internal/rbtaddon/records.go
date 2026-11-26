@@ -115,8 +115,35 @@ func (r Records) under(bugID string) []Request {
 	return out
 }
 
-// recentBugs is a scaffold (RED).
-func recentBugs(r Records) []Bug { return nil }
+// recentBugs is r's bugs most recently used first (D-19). A bug's recency is the
+// newest created time among the requests filed under it, derived from the records
+// without a schema change (research A5); a request with no created time counts as
+// the oldest. Bugs without requests follow. Ties, and the bugs without requests,
+// are in reverse file order, so a bug added later comes first.
+func recentBugs(r Records) []Bug {
+	latest := make(map[string]time.Time, len(r.Bugs))
+	used := make(map[string]bool, len(r.Bugs))
+	for _, q := range r.Requests {
+		for _, id := range q.Bugs {
+			used[id] = true
+			if q.Created.After(latest[id]) {
+				latest[id] = q.Created
+			}
+		}
+	}
+	out := slices.Clone(r.Bugs)
+	slices.Reverse(out)
+	slices.SortStableFunc(out, func(a, b Bug) int {
+		if used[a.ID] != used[b.ID] {
+			if used[a.ID] {
+				return -1
+			}
+			return 1
+		}
+		return latest[b.ID].Compare(latest[a.ID])
+	})
+	return out
+}
 
 var aliasRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 

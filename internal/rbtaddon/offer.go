@@ -440,8 +440,32 @@ func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, sou
 	}
 }
 
-// orderBugOptions is a scaffold (RED).
-func orderBugOptions(bugs []Bug, ticked []string) []Bug { return nil }
+// orderBugOptions is the existing-bugs list order (D-19): the ticked bugs first,
+// in the order the post line gave them, then every other bug in the order of bugs
+// (recentBugs: most recently used first). A ticked ID that is not among bugs is
+// left out; it belongs in the new-bug field. bugs is not changed.
+func orderBugOptions(bugs []Bug, ticked []string) []Bug {
+	out := make([]Bug, 0, len(bugs))
+	first := make(map[string]bool, len(ticked))
+	for _, id := range ticked {
+		if first[id] {
+			continue
+		}
+		for _, b := range bugs {
+			if b.ID == id {
+				out = append(out, b)
+				first[id] = true
+				break
+			}
+		}
+	}
+	for _, b := range bugs {
+		if !first[b.ID] {
+			out = append(out, b)
+		}
+	}
+	return out
+}
 
 // validNewBugs checks the new-bug field: empty, or a list (comma and space, as rbt
 // splits it) whose every element is a valid new bug ID (newBugID).
