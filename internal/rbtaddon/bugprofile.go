@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -67,10 +68,23 @@ func checkBugURL(s string) error {
 	return nil
 }
 
-// checkBugFields checks each bug field of p whose value differs from orig's. A
-// stored value that is not being changed is left alone: it may have been edited by
-// hand, and an unrelated save must not fail on it. Add passes an empty orig.
+// checkBugFields checks each bug field of p whose value differs from orig's, and
+// each new `--bugs-closed=` extra: a bug ID it carries must not start with "-"
+// (newBugID), as the add-on would refuse to record it. A stored value that is not
+// being changed is left alone: it may have been edited by hand, and an unrelated
+// save must not fail on it. Add passes an empty orig.
 func checkBugFields(p, orig Profile) error {
+	for _, x := range p.Extra {
+		value, ok := strings.CutPrefix(x, "--bugs-closed=")
+		if !ok || slices.Contains(orig.Extra, x) {
+			continue
+		}
+		for _, id := range splitBugIDs(value) {
+			if strings.HasPrefix(id, "-") {
+				return refuse("extra option --bugs-closed: %v", newBugID(id))
+			}
+		}
+	}
 	if p.BugFromBranch != orig.BugFromBranch {
 		if err := checkBugFromBranch(p.BugFromBranch); err != nil {
 			return err
@@ -86,7 +100,8 @@ func checkBugFields(p, orig Profile) error {
 
 // branchBug finds a bug ID in a branch name. It takes the first capture group when
 // the pattern has one, else the whole match. The result counts only when it is a
-// valid bug ID (validBugID) that rbt would not split in two (no comma or space).
+// valid new bug ID (newBugID, so never one starting with "-") that rbt would not
+// split in two (no comma or space).
 // An empty pattern finds nothing and is not an error; a pattern that does not
 // compile is.
 func branchBug(pattern, branch string) (id string, ok bool, err error) {
@@ -105,7 +120,7 @@ func branchBug(pattern, branch string) (id string, ok bool, err error) {
 	if re.NumSubexp() > 0 {
 		got = m[1]
 	}
-	if got == "" || validBugID(got) != nil {
+	if got == "" || newBugID(got) != nil {
 		return "", false, nil
 	}
 	if parts := splitBugIDs(got); len(parts) != 1 || parts[0] != got {

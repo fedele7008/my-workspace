@@ -80,6 +80,11 @@ exec my-workspace run rbt rbt -- post --no-bugs --bug A-3
 argvlog nobugs.log
 stdout '^rbt \[post\] \[--bugs-closed=A-3\]$'
 ! stdout 'no-bugs'
+# a bug ID never starts with "-": --bug=-x is refused before rbt runs
+env MW_FAKE_LOG=$WORK/dash.log
+! exec my-workspace run rbt rbt -- post --bug=-x
+stderr '--bug: bug id "-x" must not start with "-"'
+! exists dash.log
 
 # case 7 (D-03): a profile --bugs-closed extra is a default. It is injected when
 # nothing else supplies IDs and is not injected next to --bug, so rbt gets one bug

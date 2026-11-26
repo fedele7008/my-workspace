@@ -233,7 +233,18 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	ids, invalid := listedBugs(p.Argv)
 	for _, s := range append(slices.Clone(servers), derived) {
 		if rec, found := recs.byID(s, id); found {
-			a.reportInvalidBugs(invalid)
+			// An ID the record already holds (one starting with "-", recorded before
+			// newBugID refused them, and sent again by review update) is no new ID:
+			// it is neither reported nor dropped from the record.
+			var report []string
+			for _, bad := range invalid {
+				if slices.Contains(rec.Bugs, bad) {
+					ids = append(ids, bad)
+				} else {
+					report = append(report, bad)
+				}
+			}
+			a.reportInvalidBugs(report)
 			a.bugsOnSaved(store, rec, ids)
 			return
 		}
@@ -300,7 +311,7 @@ func (a *App) afterPost(p Plan, tail []byte) {
 // and never change what rbt was sent.
 func (a *App) reportInvalidBugs(invalid []string) {
 	for _, bad := range invalid {
-		fmt.Fprintf(a.Stderr, "not recording bug ID: %s\n", validBugID(bad))
+		fmt.Fprintf(a.Stderr, "not recording bug ID: %s\n", newBugID(bad))
 	}
 }
 
@@ -430,10 +441,10 @@ func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, sou
 }
 
 // validNewBugs checks the new-bug field: empty, or a list (comma and space, as rbt
-// splits it) whose every element is a valid bug ID.
+// splits it) whose every element is a valid new bug ID (newBugID).
 func validNewBugs(s string) error {
 	for _, id := range splitBugIDs(strings.TrimSpace(s)) {
-		if err := validBugID(id); err != nil {
+		if err := newBugID(id); err != nil {
 			return err
 		}
 	}

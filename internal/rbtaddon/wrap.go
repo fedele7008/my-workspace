@@ -68,7 +68,8 @@ func (o *ownFlags) take(args []string, i int) (int, error) {
 // --no-bugs at args[i] and returns how many tokens it used (0 when args[i] is not one). The value
 // may be a comma or space list. A --bug without a usable ID is an error, shaped like
 // the --profile refusal: the space form needs a next word that is not empty and does
-// not start with "-" (use --bug=ID for an ID that does).
+// not start with "-". An ID that starts with "-" is refused in the =-form too
+// (newBugID): it could never be passed back to the wrapper or recorded.
 func (o *ownFlags) takeBug(args []string, i int) (int, error) {
 	tok := args[i]
 	var value string
@@ -91,6 +92,11 @@ func (o *ownFlags) takeBug(args []string, i int) (int, error) {
 	ids := splitBugIDs(value)
 	if len(ids) == 0 {
 		return 0, errors.New("--bug needs a bug ID")
+	}
+	for _, id := range ids {
+		if strings.HasPrefix(id, "-") {
+			return 0, fmt.Errorf("--bug: %w", newBugID(id))
+		}
 	}
 	o.Bugs = append(o.Bugs, ids...)
 	o.Tokens = append(o.Tokens, args[i:i+n]...)

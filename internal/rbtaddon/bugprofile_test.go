@@ -27,6 +27,8 @@ func TestBranchBug(t *testing.T) {
 		{name: "empty pattern", pattern: ``, branch: "main"},
 		{name: "bad pattern", pattern: `(`, branch: "main", err: true},
 		{name: "control character in the match", pattern: `a.b`, branch: "a\x01b"},
+		{name: "a leading dash is no ID", pattern: `-[a-z]+`, branch: "fix-login"},
+		{name: "a leading dash in the group is no ID", pattern: `fix(-[a-z]+)`, branch: "fix-login"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,6 +119,22 @@ func TestCheckBugFields(t *testing.T) {
 	}
 	if err := checkBugFields(Profile{BugURL: "ftp://y/{id}"}, Profile{BugURL: "https://x/{id}"}); err == nil {
 		t.Error("changing to a bad bug_url was accepted")
+	}
+	// A new --bugs-closed extra may not carry an ID that starts with "-" (WR-02);
+	// one already stored is left alone.
+	dash := Profile{Extra: []string{"--bugs-closed=A-1,-x"}}
+	if err := checkBugFields(dash, Profile{}); err == nil || !isRefusal(err) || !strings.Contains(err.Error(), `"-x" must not start with "-"`) {
+		t.Errorf("a new --bugs-closed=-x extra: err = %v, want the leading-dash refusal", err)
+	}
+	if err := checkBugFields(dash, dash); err != nil {
+		t.Errorf("an unchanged stored --bugs-closed=-x extra was refused: %v", err)
+	}
+	if err := checkBugFields(Profile{Extra: []string{"--bugs-closed=A-1,x-2", "--publish"}}, Profile{}); err != nil {
+		t.Errorf("a good --bugs-closed extra: %v", err)
+	}
+	ps := &ProfileStore{Path: filepath.Join(t.TempDir(), "rbt.yaml")}
+	if err := ps.Add(Profile{Name: "w", Server: "https://rb.test", Extra: []string{"--bugs-closed=-x"}}); !isRefusal(err) {
+		t.Errorf("profile add with --bugs-closed=-x: err = %v, want a refusal", err)
 	}
 }
 

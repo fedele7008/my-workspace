@@ -150,6 +150,22 @@ func validBugID(s string) error {
 	return nil
 }
 
+// newBugID is validBugID plus one rule for an ID the add-on records from now on: it
+// must not start with "-". Such an ID cannot be passed back on a command line (the
+// space form of --bug, alias add --bug and review update would read it as an
+// option), and no tracker uses one. Load keeps using validBugID, so a record already
+// on disk with such an ID still loads and can be edited or removed; only new ones
+// are refused.
+func newBugID(s string) error {
+	if err := validBugID(s); err != nil {
+		return err
+	}
+	if strings.HasPrefix(s, "-") {
+		return refuse("bug id %q must not start with \"-\" (it would be read as an option)", matcher.Sanitize(s))
+	}
+	return nil
+}
+
 // aliasArg is the alias in an argument that may be a whole search result line:
 // the text from the first tab on is ignored, so `review update "$(review search
 // fix)"` works. An alias can never contain a tab (D-27).
@@ -762,6 +778,11 @@ func (s *RecordStore) addRequest(q Request) (created []string, err error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, b := range q.Bugs {
+		if err := newBugID(b); err != nil {
+			return nil, err
+		}
+	}
 	err = s.mutate(func(m *recModel) (bool, error) {
 		if err := m.clash(q, -1); err != nil {
 			return false, err
@@ -839,6 +860,9 @@ func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (
 		var added []string
 		for _, b := range q.Bugs {
 			if !slices.Contains(orig.Bugs, b) {
+				if err := newBugID(b); err != nil {
+					return false, err
+				}
 				added = append(added, b)
 			}
 		}
@@ -879,6 +903,9 @@ func bugNode(b Bug) *yamlio.Node {
 // AddBug records a new bug. An id that already exists is a refusal.
 func (s *RecordStore) AddBug(b Bug) error {
 	if err := b.validate(); err != nil {
+		return err
+	}
+	if err := newBugID(b.ID); err != nil {
 		return err
 	}
 	return s.mutate(func(m *recModel) (bool, error) {

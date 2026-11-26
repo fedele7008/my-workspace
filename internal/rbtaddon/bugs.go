@@ -24,7 +24,7 @@ func splitBugIDs(s string) []string {
 // verb, then the injected tokens and the user's words). It looks at what rbt reads:
 // the value of the last --bugs-closed in any spelling rbt 0.6 accepts, only up to
 // the first free argument (after it rbt hands the words to the command). The value
-// is split, each ID is checked by validBugID, and the valid ones are de-duplicated
+// is split, each ID is checked by newBugID, and the valid ones are de-duplicated
 // by exact string in first-seen order. invalid are the raw IDs that were refused,
 // in first-seen order, for the caller to report; they are never recorded.
 func listedBugs(argv []string) (ids, invalid []string) {
@@ -51,7 +51,7 @@ func listedBugs(argv []string) (ids, invalid []string) {
 		return nil, nil
 	}
 	for _, id := range splitBugIDs(*last) {
-		if validBugID(id) != nil {
+		if newBugID(id) != nil {
 			if !slices.Contains(invalid, id) {
 				invalid = append(invalid, id)
 			}

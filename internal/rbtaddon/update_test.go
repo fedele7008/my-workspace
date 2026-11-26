@@ -696,6 +696,34 @@ func TestUpdateBugs(t *testing.T) {
 		}
 	})
 
+	t.Run("an old recorded ID starting with - is still sent and kept, and not reported (WR-02)", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		data := strings.Replace(e.recordBytes(t), "    server_source: profile\n", "    server_source: profile\n    bugs:\n      - -x\n", 1)
+		if err := os.WriteFile(e.records, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.recordBugs(t); !slices.Equal(got, []string{"-x"}) {
+			t.Fatalf("seeded record bugs = %q, want [-x]\n%s", got, data)
+		}
+		e.answerPost()
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got, want := e.argv(t), append(slices.Clone(base), "--bugs-closed=-x", "-r", "4567"); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+		if strings.Contains(e.stderr.String(), "not recording") {
+			t.Errorf("stderr = %q, want no not-recording line for an ID the record holds", e.stderr)
+		}
+		if got := e.recordBugs(t); !slices.Equal(got, []string{"-x"}) {
+			t.Errorf("record bugs = %q, want [-x] kept", got)
+		}
+		// review update -x still does not take the ID: it is no alias and comes first
+		if rc := e.a.runUpdate([]string{"-x"}); rc != 2 {
+			t.Errorf("update -x: rc = %d, want 2", rc)
+		}
+	})
+
 	t.Run("an ID rbt would split is not sent, and one line says so", func(t *testing.T) {
 		e := filed(t, "A B", "JIRA-1", "C,D")
 		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {

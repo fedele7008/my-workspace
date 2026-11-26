@@ -492,6 +492,66 @@ requests:
 	})
 }
 
+// TestNewBugIDDash: no new bug ID may start with "-" (it could never be passed back
+// on a command line), but a records file that already holds one still loads, and
+// the request filed under it can be edited and dropped from it (WR-02).
+func TestNewBugIDDash(t *testing.T) {
+	for _, id := range []string{"-x", "--bug", "-1"} {
+		if err := newBugID(id); err == nil || !isRefusal(err) || !strings.Contains(err.Error(), `must not start with "-"`) {
+			t.Errorf("newBugID(%q) = %v, want the leading-dash refusal", id, err)
+		}
+		if err := validBugID(id); err != nil {
+			t.Errorf("validBugID(%q) = %v, want nil (loading must keep working)", id, err)
+		}
+	}
+	for _, id := range []string{"A-1", "x-", "JIRA-1234", "a\tb"} {
+		if got, want := newBugID(id), validBugID(id); (got == nil) != (want == nil) {
+			t.Errorf("newBugID(%q) = %v, validBugID = %v; want the same verdict", id, got, want)
+		}
+	}
+
+	s := newRecStore(t)
+	recWrite(t, s, `schema: 1
+bugs:
+  - id: -x
+requests:
+  - alias: old
+    server: https://rb.example.com
+    id: 1
+    bugs:
+      - -x
+`)
+	r, warns, err := s.Load()
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("Load = %v, warns %q; want a clean load", err, warns)
+	}
+	if q, ok := r.byAlias("old"); !ok || !slices.Equal(q.Bugs, []string{"-x"}) || !slices.Equal(bugIDs(r), []string{"-x"}) {
+		t.Fatalf("records = %+v, want old under -x and bug -x", r)
+	}
+	// editing the old request keeps its ID
+	if _, err := s.UpdateRequest("old", func(q *Request) error { q.Note = "n"; return nil }); err != nil {
+		t.Errorf("an edit of a request under an old -x refused: %v", err)
+	}
+	// filing it under a new dash ID is refused, the file stays as it was
+	before := recRead(t, s)
+	if _, err := s.UpdateRequest("old", func(q *Request) error { q.Bugs = append(q.Bugs, "-y"); return nil }); !isRefusal(err) {
+		t.Errorf("filing under -y: err = %v, want a refusal", err)
+	}
+	if err := s.AddBug(Bug{ID: "-z"}); !isRefusal(err) {
+		t.Errorf("AddBug(-z): err = %v, want a refusal", err)
+	}
+	if err := s.AddRequest(req("new", 2, "-x")); !isRefusal(err) {
+		t.Errorf("AddRequest under -x: err = %v, want a refusal", err)
+	}
+	if got := recRead(t, s); got != before {
+		t.Errorf("a refused write changed the file:\n%s\nwant\n%s", got, before)
+	}
+	// and the old ID can be dropped
+	if _, err := s.UpdateRequest("old", func(q *Request) error { q.Bugs = nil; return nil }); err != nil {
+		t.Errorf("dropping -x refused: %v", err)
+	}
+}
+
 func bugIDs(r Records) []string {
 	var ids []string
 	for _, b := range r.Bugs {
@@ -650,6 +710,27 @@ func TestRecordCommands(t *testing.T) {
 		}
 		if rc := e.run("alias", "edit", "p72-second", "--drop-bug", "NOSUCH"); rc != 0 {
 			t.Errorf("dropping a bug the request is not under: rc = %d, want 0 (nothing to do)", rc)
+		}
+	})
+	t.Run("alias add, alias edit and bug add refuse a new ID starting with - (WR-02)", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.must(t, "alias", "add", "1", "one")
+		before := recRead(t, e.store)
+		for _, args := range [][]string{
+			{"alias", "add", "2", "two", "--bug=-x"},
+			{"alias", "add", "2", "two", "--bug", "-x"},
+			{"alias", "edit", "one", "--bug=-x"},
+			{"bug", "add", "--", "-x"},
+		} {
+			if rc := e.run(args...); rc == 0 {
+				t.Errorf("review %q: rc = 0, want a refusal", args)
+			}
+			if !strings.Contains(e.errb.String(), `must not start with "-"`) {
+				t.Errorf("review %q: stderr = %q, want the leading-dash refusal", args, e.errb)
+			}
+		}
+		if got := recRead(t, e.store); got != before {
+			t.Errorf("a refused command changed the file:\n%s\nwant\n%s", got, before)
 		}
 	})
 	t.Run("alias edit refuses a clash, a missing alias and no flag", func(t *testing.T) {

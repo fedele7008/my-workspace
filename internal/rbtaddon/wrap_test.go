@@ -305,6 +305,13 @@ func TestSplitOwnFlags(t *testing.T) {
 			t.Errorf("splitOwnFlags(%q) error = %v, want `--bug needs a bug ID`", args, err)
 		}
 	}
+	// An ID that starts with "-" is refused in the =-form too (WR-02).
+	for _, args := range [][]string{{"post", "--bug=-x"}, {"post", "--bug=A-1,-x"}, {"post", "-r", "5", "--bug=-x"}} {
+		_, _, err := splitOwnFlags(args)
+		if err == nil || !strings.HasPrefix(err.Error(), "--bug: ") || !strings.Contains(err.Error(), `"-x" must not start with "-"`) {
+			t.Errorf("splitOwnFlags(%q) error = %v, want the leading-dash refusal", args, err)
+		}
+	}
 }
 
 // storeWith writes a profiles file with the given profiles, the first default.

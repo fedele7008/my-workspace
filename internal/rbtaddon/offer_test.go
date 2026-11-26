@@ -783,14 +783,15 @@ func TestAfterPostAutoSave(t *testing.T) {
 }
 
 // TestValidNewBugs: the new-bug field is empty, or a list split like rbt splits it
-// (comma and space) whose every element is a valid bug ID; a tab is refused.
+// (comma and space) whose every element is a valid bug ID; a tab and a leading "-"
+// are refused.
 func TestValidNewBugs(t *testing.T) {
 	for _, ok := range []string{"", "  ", "A-1", "A-1, A-2", "A-1 A-2", "A-1,A-2", ",", " A-1 ,, A-2 "} {
 		if err := validNewBugs(ok); err != nil {
 			t.Errorf("validNewBugs(%q) = %v, want nil", ok, err)
 		}
 	}
-	for _, bad := range []string{"A-1,\tB", "A\tB", "A-1 \x1b[31m", strings.Repeat("x", 65), "A-1, " + strings.Repeat("y", 65)} {
+	for _, bad := range []string{"A-1,\tB", "A\tB", "A-1 \x1b[31m", strings.Repeat("x", 65), "A-1, " + strings.Repeat("y", 65), "-x", "A-1, -x", "--bug"} {
 		if err := validNewBugs(bad); err == nil {
 			t.Errorf("validNewBugs(%q) = nil, want a refusal", bad)
 		}
@@ -941,6 +942,37 @@ func TestPostBugsNoTTY(t *testing.T) {
 		}
 		if !strings.Contains(e.stderr.String(), "saved review request 77 as rr77 (bugs A-1, A-2)\n") {
 			t.Errorf("stderr = %q, want the save line naming both bugs", e.stderr)
+		}
+	})
+	t.Run("an ID starting with - is reported and not recorded, rbt's argv is untouched by it (WR-02)", func(t *testing.T) {
+		e := newPostWrapEnv(t, "77", "https://rb.test")
+		if rc := e.a.wrap([]string{"post", "--bugs-closed=-x,A-1"}); rc != 0 {
+			t.Fatalf("rc = %d, want 0", rc)
+		}
+		if want := [][]string{{"rbt", "post", "--bugs-closed=-x,A-1"}}; !slices.EqualFunc(e.argv, want, slices.Equal[[]string]) {
+			t.Fatalf("rbt was called with %q, want %q", e.argv, want)
+		}
+		if !strings.Contains(e.stderr.String(), `not recording bug ID: bug id "-x" must not start with "-"`) {
+			t.Errorf("stderr = %q, want the leading-dash not-recording line", e.stderr)
+		}
+		q, ok := e.loaded(t).byID("https://rb.test", 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"A-1"}) {
+			t.Errorf("record = %+v (found %v), want it under A-1 only", q, ok)
+		}
+		if _, ok := e.loaded(t).bug("-x"); ok {
+			t.Error("bug -x was created")
+		}
+	})
+	t.Run("--bug=-x is refused before rbt runs (WR-02)", func(t *testing.T) {
+		e := newPostWrapEnv(t, "77", "https://rb.test")
+		if rc := e.a.wrap([]string{"post", "--bug=-x"}); rc != 2 {
+			t.Fatalf("rc = %d, want 2\nstderr: %s", rc, e.stderr)
+		}
+		if len(e.argv) != 0 {
+			t.Errorf("rbt was called with %q, want no call", e.argv)
+		}
+		if !strings.Contains(e.stderr.String(), `--bug: bug id "-x" must not start with "-"`) {
+			t.Errorf("stderr = %q, want the leading-dash refusal", e.stderr)
 		}
 	})
 	t.Run("an invalid ID is reported and not recorded, rbt's argv is untouched by it", func(t *testing.T) {
