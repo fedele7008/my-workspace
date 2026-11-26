@@ -22,14 +22,24 @@ import (
 // the line `── <title> ──` (when the section has a title), then that section's
 // header and rows with widths of its own (D-12); a section the query leaves
 // empty is left out, title and header included (D-14). A flat request prints
-// exactly as before sections existed, its header even when nothing matches.
+// exactly as before sections existed.
+//
+// A query that matches nothing at all lists every item in request order, as a
+// blank query would: an add-on pre-fills the picker with a name typed wrong
+// (D-04), and without a terminal this listing is the user's only way to see what
+// could have been meant.
 func WritePlain(w io.Writer, req protocol.PickRequest) {
 	if req.Title != "" {
 		fmt.Fprintln(w, req.Title)
 	}
 	sectioned := len(req.Sections) > 0
-	for _, sec := range Normalize(req) {
-		ids := visibleOrder(sec.Items, req.Query)
+	secs := Normalize(req)
+	query := req.Query
+	if !anyMatch(secs, query) {
+		query = ""
+	}
+	for _, sec := range secs {
+		ids := visibleOrder(sec.Items, query)
 		if sectioned && len(ids) == 0 {
 			continue
 		}
@@ -81,6 +91,16 @@ func writePlainSection(w io.Writer, sec protocol.PickSection, ids []int) {
 		}
 		line(mark, it.Cells)
 	}
+}
+
+// anyMatch reports whether query matches at least one item of any section.
+func anyMatch(secs []protocol.PickSection, query string) bool {
+	for _, sec := range secs {
+		if len(visibleOrder(sec.Items, query)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // visibleOrder returns the indexes of items that match query, best match first,

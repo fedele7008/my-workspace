@@ -11,6 +11,7 @@ import (
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/table"
 	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
 
 func init() {
@@ -49,11 +50,11 @@ func runBug(a *App, args []string) int {
 func printBugOverview(w io.Writer, name string) {
 	fmt.Fprintf(w, "usage: %s bug <add|ls|show|edit|rm> [args]\n\n", name)
 	fmt.Fprintln(w, "sub-verbs:")
-	fmt.Fprintf(w, "  %s bug add <id> [--title T]   record a bug that review requests are filed under\n", name)
-	fmt.Fprintf(w, "  %s bug ls                     list the bugs and how many review requests each holds\n", name)
-	fmt.Fprintf(w, "  %s bug show <id>              list the review requests filed under a bug\n", name)
-	fmt.Fprintf(w, "  %s bug edit <id> [--title T]  change a bug's title or note\n", name)
-	fmt.Fprintf(w, "  %s bug rm <id>                remove a bug; its review requests are kept\n", name)
+	fmt.Fprintf(w, "  %s bug add <id> [--title T]     record a bug that review requests are filed under\n", name)
+	fmt.Fprintf(w, "  %s bug ls                       list the bugs and how many review requests each holds\n", name)
+	fmt.Fprintf(w, "  %s bug show [<id>]              list the review requests filed under a bug\n", name)
+	fmt.Fprintf(w, "  %s bug edit [<id>] [--title T]  change a bug's title or note\n", name)
+	fmt.Fprintf(w, "  %s bug rm [<id>]                remove a bug; its review requests are kept\n", name)
 }
 
 // bugFields holds the values of the flags `bug add` and `bug edit` share.
@@ -87,10 +88,14 @@ func runBugAdd(a *App, args []string) int {
 	if done {
 		return code
 	}
-	if err := a.recordStore().AddBug(Bug{ID: rest[0], Title: o.title, Note: o.note}); err != nil {
+	id, _, err := a.kindArg("bug add", rest[0], kindBug)
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	if err := a.recordStore().AddBug(Bug{ID: id, Title: o.title, Note: o.note}); err != nil {
 		return a.recFailure("bug add", err)
 	}
-	fmt.Fprintf(a.Stderr, "added bug %s\n", matcher.Sanitize(rest[0]))
+	fmt.Fprintf(a.Stderr, "added bug %s\n", matcher.Sanitize(id))
 	return 0
 }
 
@@ -136,32 +141,37 @@ func runBugLs(a *App, args []string) int {
 	return 0
 }
 
-// runBugShow is `bug show <id>`: the requests filed under the bug, in the line
-// format of `alias ls`.
+// runBugShow is `bug show [<id>]`: the requests filed under the bug, in the line
+// format of `alias ls`. A missing or unknown bug is picked (D-04).
 func runBugShow(a *App, args []string) int {
 	spec := addonsdk.CommandSpec{
 		Sub:      "bug show",
 		Summary:  "list the review requests filed under a bug",
-		Usage:    "bug show <id>",
-		Examples: []string{"bug show JIRA-1234"},
+		Usage:    "bug show [<id>]",
+		Examples: []string{"bug show JIRA-1234", "bug show"},
 		Flags:    pflag.NewFlagSet("bug show", pflag.ContinueOnError),
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
 	}
+	typed, err := a.bugTyped("bug show", rest)
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
 	recs, code, ok := a.loadRecords("bug show")
 	if !ok {
 		return code
 	}
-	id := matcher.Sanitize(rest[0])
-	bug, found := recs.bug(rest[0])
-	if !found {
-		return a.recFailure("bug show", refuse("no bug %s; see %s bug ls", id, a.name(a.cmdID())))
+	c, _, code, ok := a.resolveName(a.bugPick("bug show", recs), typed, bugExact(recs, false))
+	if !ok {
+		return code
 	}
-	reqs := recs.under(rest[0])
+	id := matcher.Sanitize(c.Key)
+	bug, _ := recs.bug(c.Key)
+	reqs := recs.under(c.Key)
 	if len(reqs) == 0 {
 		fmt.Fprintf(a.Stdout, "no review requests under bug %s\n", id)
 	} else {
@@ -183,15 +193,16 @@ func bugEditSpec(o *bugFields) addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:      "bug edit",
 		Summary:  "change a bug's title or note; only the flags given change (an empty value removes one)",
-		Usage:    "bug edit <id> [--title T] [--note N]",
-		Examples: []string{"bug edit JIRA-1234 --title 'fix the other thing'"},
+		Usage:    "bug edit [<id>] [--title T] [--note N]",
+		Examples: []string{"bug edit JIRA-1234 --title 'fix the other thing'", "bug edit --note 'blocked'"},
 		Flags:    fs,
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 }
 
-// runBugEdit is `bug edit <id> [flags]`: only the flags given change.
+// runBugEdit is `bug edit [<id>] [flags]`: only the flags given change. A missing
+// or unknown bug is picked (D-04).
 func runBugEdit(a *App, args []string) int {
 	var o bugFields
 	spec := bugEditSpec(&o)
@@ -203,8 +214,20 @@ func runBugEdit(a *App, args []string) int {
 	if fs.NFlag() == 0 {
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one of --title, --note"))
 	}
+	typed, err := a.bugTyped("bug edit", rest)
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	recs, code, ok := a.loadRecords("bug edit")
+	if !ok {
+		return code
+	}
+	c, _, code, ok := a.resolveName(a.bugPick("bug edit", recs), typed, bugExact(recs, false))
+	if !ok {
+		return code
+	}
 	changed := false
-	err := a.recordStore().UpdateBug(rest[0], func(b *Bug) error {
+	err = a.recordStore().UpdateBug(c.Key, func(b *Bug) error {
 		before := *b
 		if fs.Changed("title") {
 			b.Title = o.title
@@ -219,34 +242,51 @@ func runBugEdit(a *App, args []string) int {
 		return a.recFailure("bug edit", err)
 	}
 	if !changed {
-		fmt.Fprintf(a.Stderr, "bug %s is already as given\n", matcher.Sanitize(rest[0]))
+		fmt.Fprintf(a.Stderr, "bug %s is already as given\n", matcher.Sanitize(c.Key))
 		return 0
 	}
-	fmt.Fprintf(a.Stderr, "updated bug %s\n", matcher.Sanitize(rest[0]))
+	fmt.Fprintf(a.Stderr, "updated bug %s\n", matcher.Sanitize(c.Key))
 	return 0
 }
 
-// runBugRm is `bug rm <id>`: the bug goes, its review requests stay, and the
-// message says how many have no bug left.
+// runBugRm is `bug rm [<id>]`: the bug goes, its review requests stay, and the
+// message says how many have no bug left. A missing or unknown bug is picked
+// (D-04); on a terminal it asks y/N first, whether the bug was typed or picked,
+// and without one an exact ID is removed as before (D-08).
 func runBugRm(a *App, args []string) int {
 	spec := addonsdk.CommandSpec{
 		Sub:      "bug rm",
-		Summary:  "remove a bug; its review requests are kept (unfiled when no bug is left)",
-		Usage:    "bug rm <id>",
-		Examples: []string{"bug rm JIRA-1234"},
+		Summary:  "remove a bug (asks first on a terminal); its review requests are kept (unfiled when no bug is left)",
+		Usage:    "bug rm [<id>]",
+		Examples: []string{"bug rm JIRA-1234", "bug rm"},
 		Flags:    pflag.NewFlagSet("bug rm", pflag.ContinueOnError),
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
 	}
-	unfiled, err := a.recordStore().removeBug(rest[0])
+	typed, err := a.bugTyped("bug rm", rest)
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	recs, code, ok := a.loadRecords("bug rm")
+	if !ok {
+		return code
+	}
+	c, picked, code, ok := a.resolveName(a.bugPick("bug rm", recs), typed, bugExact(recs, true))
+	if !ok {
+		return code
+	}
+	if proceed, code := a.confirmRemove(bugRmPrompt(c.Key, len(recs.under(c.Key))), picked); !proceed {
+		return code
+	}
+	unfiled, err := a.recordStore().removeBug(c.Key)
 	if err != nil {
 		return a.recFailure("bug rm", err)
 	}
-	msg := "removed bug " + matcher.Sanitize(rest[0])
+	msg := "removed bug " + matcher.Sanitize(c.Key)
 	switch {
 	case unfiled == 1:
 		msg += "; 1 review request is now unfiled"
@@ -255,4 +295,68 @@ func runBugRm(a *App, args []string) int {
 	}
 	fmt.Fprintln(a.Stderr, msg)
 	return 0
+}
+
+// bugTyped is the bug ID typed to verb (a whole pick line and a bug: prefix are
+// read as nameArg does), "" when none was given.
+func (a *App) bugTyped(verb string, rest []string) (string, error) {
+	if len(rest) == 0 {
+		return "", nil
+	}
+	id, _, err := a.nameArg(verb, rest[0], kindBug)
+	return id, err
+}
+
+// bugCand is the picker candidate of bug id: its ID, how many requests are filed
+// under it, its title (the columns of bug ls).
+func bugCand(recs Records, b Bug) candidate {
+	row := protocol.PickItem{
+		ID:     "b:" + b.ID,
+		Cells:  cleanAll(b.ID, strconv.Itoa(len(recs.under(b.ID))), b.Title),
+		Search: cleanAll(b.ID, b.Title, b.Note),
+	}
+	return candidate{ID: row.ID, Key: b.ID, Kind: kindBug, Row: row}
+}
+
+// bugPick is the bug picker of verb over every recorded bug.
+func (a *App) bugPick(verb string, recs Records) pickSpec {
+	name := a.name(a.cmdID())
+	cands := make([]candidate, 0, len(recs.Bugs))
+	for _, b := range recs.Bugs {
+		cands = append(cands, bugCand(recs, b))
+	}
+	return pickSpec{
+		Verb:   verb,
+		Title:  fmt.Sprintf("%s %s: which bug?", name, verb),
+		Noun:   "bug",
+		Header: bugSectionHeader,
+		Cands:  cands,
+		Empty:  fmt.Sprintf("no bugs yet; see %s bug add", name),
+	}
+}
+
+// bugExact finds the bug with exactly this ID. With referenced, a bug that only
+// requests name (a hand-edited file) counts too, so bug rm can still take it out
+// of them.
+func bugExact(recs Records, referenced bool) func(string) (candidate, bool) {
+	return func(s string) (candidate, bool) {
+		if b, found := recs.bug(s); found {
+			return bugCand(recs, b), true
+		}
+		if referenced && len(recs.under(s)) > 0 {
+			return bugCand(recs, Bug{ID: s}), true
+		}
+		return candidate{}, false
+	}
+}
+
+// bugRmPrompt is bug rm's question: the bug and what happens to its requests.
+func bugRmPrompt(id string, n int) string {
+	switch n {
+	case 0:
+		return fmt.Sprintf("remove bug %s (no review request is filed under it)? [y/N]", id)
+	case 1:
+		return fmt.Sprintf("remove bug %s (1 review request stays, unfiled if no bug is left)? [y/N]", id)
+	}
+	return fmt.Sprintf("remove bug %s (%d review requests stay, unfiled if no bug is left)? [y/N]", id, n)
 }

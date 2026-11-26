@@ -126,8 +126,8 @@ func printAliasOverview(w io.Writer, name string) {
 	fmt.Fprintln(w, "sub-verbs:")
 	fmt.Fprintf(w, "  %s alias add <id> <alias> [--bug B] [--server URL]   name review request <id> so %s update <alias> can post to it\n", name, name)
 	fmt.Fprintf(w, "  %s alias ls                                          list the aliases\n", name)
-	fmt.Fprintf(w, "  %s alias edit <alias> [--alias NEW] [--bug B] ...    rename it or change the bugs it is filed under\n", name)
-	fmt.Fprintf(w, "  %s alias rm <alias>                                  forget an alias (the review itself is untouched)\n", name)
+	fmt.Fprintf(w, "  %s alias edit [<alias>] [--alias NEW] [--bug B] ...  rename it or change the bugs it is filed under\n", name)
+	fmt.Fprintf(w, "  %s alias rm [<alias>]                                forget an alias (the review itself is untouched)\n", name)
 }
 
 // aliasAddOptions holds the values of `alias add`'s flags.
@@ -170,7 +170,15 @@ func runAliasAdd(a *App, args []string) int {
 	if err != nil || id <= 0 {
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), fmt.Errorf("%q is not a review request id: give a positive number", matcher.Sanitize(rest[0])))
 	}
-	q := Request{Alias: rest[1], ID: id, Bugs: o.bugs, Note: o.note, Created: time.Now().UTC()}
+	alias, _, err := a.kindArg("alias add", rest[1], kindAlias)
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	bugs, err := a.bugValues("--bug", o.bugs)
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	q := Request{Alias: alias, ID: id, Bugs: bugs, Note: o.note, Created: time.Now().UTC()}
 	switch {
 	case o.server != "":
 		q.Server, q.ServerSource = o.server, sourceFlag
@@ -243,21 +251,23 @@ func aliasEditSpec(o *aliasEditOptions) addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:     "alias edit",
 		Summary: "rename an alias or change the bugs it is filed under; only the flags given change",
-		Usage:   "alias edit <alias> [--alias NEW] [--bug B]... [--drop-bug B]... [--no-bug] [--note N]",
+		Usage:   "alias edit [<alias>] [--alias NEW] [--bug B]... [--drop-bug B]... [--no-bug] [--note N]",
 		Examples: []string{
 			"alias edit p72-fix --bug JIRA-9",
 			"alias edit p72-fix --drop-bug JIRA-1234",
 			"alias edit p72-fix --alias p72-second --no-bug",
+			"alias edit --note 'second round'",
 		},
 		Flags:   fs,
-		MinArgs: 1,
+		MinArgs: 0,
 		MaxArgs: 1,
 	}
 }
 
-// runAliasEdit is `alias edit <alias> [flags]`: only the flags given change. The
+// runAliasEdit is `alias edit [<alias>] [flags]`: only the flags given change. The
 // argument may be a whole search result line (the text from the first tab is
-// ignored).
+// ignored) and carry an alias: prefix; a missing or unknown alias is picked
+// (D-04).
 func runAliasEdit(a *App, args []string) int {
 	var o aliasEditOptions
 	spec := aliasEditSpec(&o)
@@ -272,8 +282,34 @@ func runAliasEdit(a *App, args []string) int {
 	case o.noBug && len(o.drop) > 0:
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--no-bug and --drop-bug cannot be combined"))
 	}
+	var typed string
+	var err error
+	if len(rest) == 1 {
+		if typed, _, err = a.nameArg("alias edit", rest[0], kindAlias); err != nil {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+		}
+	}
+	if fs.Changed("alias") {
+		if o.alias, _, err = a.kindArg("--alias", o.alias, kindAlias); err != nil {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+		}
+	}
+	if o.bugs, err = a.bugValues("--bug", o.bugs); err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	if o.drop, err = a.bugValues("--drop-bug", o.drop); err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+	}
+	recs, code, ok := a.loadRecords("alias edit")
+	if !ok {
+		return code
+	}
+	c, _, code, ok := a.resolveName(a.aliasPick("alias edit", recs), typed, aliasExact(recs))
+	if !ok {
+		return code
+	}
 	changed := false
-	q, created, err := a.recordStore().updateRequest(aliasArg(rest[0]), func(q *Request) error {
+	q, created, err := a.recordStore().updateRequest(c.Key, func(q *Request) error {
 		before := *q
 		before.Bugs = slices.Clone(q.Bugs)
 		if o.noBug {
@@ -306,26 +342,96 @@ func runAliasEdit(a *App, args []string) int {
 	return 0
 }
 
-// runAliasRm is `alias rm <alias>`: it forgets the alias. The review request on
-// the server and the bugs it was filed under are untouched.
+// runAliasRm is `alias rm [<alias>]`: it forgets the alias. The review request on
+// the server and the bugs it was filed under are untouched. A missing or unknown
+// alias is picked (D-04); on a terminal it asks y/N first, whether the alias was
+// typed or picked, and without one an exact alias is removed as before (D-08).
 func runAliasRm(a *App, args []string) int {
 	spec := addonsdk.CommandSpec{
 		Sub:      "alias rm",
-		Summary:  "forget an alias; the review itself and its bugs are untouched",
-		Usage:    "alias rm <alias>",
-		Examples: []string{"alias rm p72-fix"},
+		Summary:  "forget an alias (asks first on a terminal); the review itself and its bugs are untouched",
+		Usage:    "alias rm [<alias>]",
+		Examples: []string{"alias rm p72-fix", "alias rm"},
 		Flags:    pflag.NewFlagSet("alias rm", pflag.ContinueOnError),
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
 	}
-	alias := aliasArg(rest[0])
+	var typed string
+	if len(rest) == 1 {
+		var err error
+		if typed, _, err = a.nameArg("alias rm", rest[0], kindAlias); err != nil {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), err)
+		}
+	}
+	recs, code, ok := a.loadRecords("alias rm")
+	if !ok {
+		return code
+	}
+	c, picked, code, ok := a.resolveName(a.aliasPick("alias rm", recs), typed, aliasExact(recs))
+	if !ok {
+		return code
+	}
+	alias := c.Key
+	q, _ := recs.byAlias(alias)
+	prompt := fmt.Sprintf("remove alias %s (review request %d on %s)? [y/N]", q.Alias, q.ID, q.Server)
+	if proceed, code := a.confirmRemove(prompt, picked); !proceed {
+		return code
+	}
 	if err := a.recordStore().RemoveRequest(alias); err != nil {
 		return a.recFailure("alias rm", err)
 	}
 	fmt.Fprintf(a.Stderr, "removed review request alias %s\n", matcher.Sanitize(alias))
 	return 0
+}
+
+// aliasCand is the picker candidate of one request.
+func aliasCand(q Request) candidate {
+	row := requestRow(q)
+	return candidate{ID: row.ID, Key: q.Alias, Kind: kindAlias, Row: row}
+}
+
+// aliasPick is the alias picker of verb over every recorded request, under the
+// columns of alias ls.
+func (a *App) aliasPick(verb string, recs Records) pickSpec {
+	name := a.name(a.cmdID())
+	cands := make([]candidate, 0, len(recs.Requests))
+	for _, q := range recs.Requests {
+		cands = append(cands, aliasCand(q))
+	}
+	return pickSpec{
+		Verb:   verb,
+		Title:  fmt.Sprintf("%s %s: which alias?", name, verb),
+		Noun:   "review request alias",
+		Header: requestSectionHeader,
+		Cands:  cands,
+		Empty:  fmt.Sprintf("no review request aliases yet; see %s alias add", name),
+	}
+}
+
+// aliasExact finds the request with exactly this alias.
+func aliasExact(recs Records) func(string) (candidate, bool) {
+	return func(s string) (candidate, bool) {
+		if q, found := recs.byAlias(s); found {
+			return aliasCand(q), true
+		}
+		return candidate{}, false
+	}
+}
+
+// bugValues strips an optional bug: prefix from every value of flag (--bug,
+// --drop-bug); an alias: prefix is an error naming both (D-15).
+func (a *App) bugValues(flag string, values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		id, _, err := a.kindArg(flag, v, kindBug)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }

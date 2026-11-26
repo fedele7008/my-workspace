@@ -44,14 +44,20 @@ func kindNoun(kind string) string {
 	return "a bug ID"
 }
 
-// nameArg reads a typed name: a whole search result line is reduced to its first
-// field (aliasArg), then a kind prefix is stripped. kind is the forced kind, ""
-// for a plain name. A prefix of a kind outside accept is an error naming both,
-// e.g. "bug show takes a bug ID, but alias:x names an alias"; the caller reports
-// it as a usage error (exit 2).
+// nameArg reads a typed name of an existing record: a whole search result line is
+// reduced to its first field (aliasArg), then kindArg strips the kind prefix.
+// kind is the forced kind, "" for a plain name. A prefix of a kind outside
+// accept is an error naming both, e.g. "bug show takes a bug ID, but alias:x
+// names an alias"; the caller reports it as a usage error (exit 2).
 func (a *App) nameArg(verb, arg string, accept ...string) (name, kind string, err error) {
-	head := aliasArg(arg)
-	name, kind = parseKindPrefix(head)
+	return a.kindArg(verb, aliasArg(arg), accept...)
+}
+
+// kindArg is nameArg without the search-line reduction, for a value that is
+// validated whole afterwards (a new alias, a --bug value): a tab in it must still
+// be refused, never cut off.
+func (a *App) kindArg(verb, s string, accept ...string) (name, kind string, err error) {
+	name, kind = parseKindPrefix(s)
 	if kind == "" {
 		return name, "", nil
 	}
@@ -64,7 +70,7 @@ func (a *App) nameArg(verb, arg string, accept ...string) (name, kind string, er
 	for i, k := range accept {
 		takes[i] = kindNoun(k)
 	}
-	return "", "", fmt.Errorf("%s takes %s, but %s names %s", verb, strings.Join(takes, " or "), matcher.Sanitize(head), kindNoun(kind))
+	return "", "", fmt.Errorf("%s takes %s, but %s names %s", verb, strings.Join(takes, " or "), matcher.Sanitize(s), kindNoun(kind))
 }
 
 // candidate is one name a picker can return: ID is the picker item's id (r:<alias>,
