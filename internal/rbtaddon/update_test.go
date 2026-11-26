@@ -589,3 +589,231 @@ func TestUpdateResolve(t *testing.T) {
 		}
 	})
 }
+
+// fileUnderBugs sets the bugs p72-fix is filed under.
+func (e *updEnv) fileUnderBugs(t *testing.T, bugs ...string) {
+	t.Helper()
+	if _, _, err := (&RecordStore{Path: e.records}).updateRequest("p72-fix", func(r *Request) error {
+		r.Bugs = bugs
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answerPost makes rbt's child answer like a finished post of review request 4567.
+func (e *updEnv) answerPost() {
+	runChildFn = func(path string, argv, envv []string, tee bool) (int, []byte, error) {
+		e.execs = append(e.execs, execCall{path: path, argv: slices.Clone(argv), env: slices.Clone(envv)})
+		return 0, post("4567", "https://rb.a"), nil
+	}
+}
+
+func (e *updEnv) recordBugs(t *testing.T) []string {
+	t.Helper()
+	recs, _, err := (&RecordStore{Path: e.records}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _ := recs.byAlias("p72-fix")
+	return q.Bugs
+}
+
+// TestUpdateBugs: update sends the record's bugs to rbt (RBTX-01, D-12), merged
+// with the user's, skippable with --no-bugs; a plain post -r gets nothing (D-13); a
+// new bug on update is handled like any post to a saved request (D-06 to D-08).
+func TestUpdateBugs(t *testing.T) {
+	base := []string{"rbt", "post", "--server=https://rb.a", "--repository=core"}
+	filed := func(t *testing.T, bugs ...string) *updEnv {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		e.fileUnderBugs(t, bugs...)
+		return e
+	}
+
+	t.Run("a filed request sends its bugs, and a dry run names the record", func(t *testing.T) {
+		e := filed(t, "JIRA-1")
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got, want := e.argv(t), append(slices.Clone(base), "--bugs-closed=JIRA-1", "-r", "4567"); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+		e = filed(t, "JIRA-1")
+		if rc := e.a.runUpdate([]string{"p72-fix", "--dry-run"}); rc != 0 {
+			t.Fatalf("dry run rc = %d: %s", rc, e.stderr)
+		}
+		if !strings.Contains(e.stderr.String(), "injected: --bugs-closed=JIRA-1 (record p72-fix)\n") {
+			t.Errorf("stderr = %q", e.stderr)
+		}
+		if out := e.a.Stdout.(interface{ String() string }).String(); out != "rbt post --server=https://rb.a --repository=core --bugs-closed=JIRA-1 -r 4567\n" {
+			t.Errorf("stdout = %q", out)
+		}
+	})
+
+	t.Run("an unfiled request gets nothing", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got, want := e.argv(t), append(slices.Clone(base), "-r", "4567"); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("the record's bugs merge with the user's --bugs-closed and --bug", func(t *testing.T) {
+		e := filed(t, "JIRA-1")
+		e.answerPost()
+		if rc := e.a.runUpdate([]string{"p72-fix", "--bug", "JIRA-9", "--bugs-closed=JIRA-1", "--dry-run"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "injected: --bugs-closed=JIRA-1,JIRA-9 (record p72-fix + --bugs-closed + --bug)\n") {
+			t.Errorf("stderr = %q", got)
+		}
+	})
+
+	t.Run("--no-bugs skips the record's bugs, explicit IDs still go", func(t *testing.T) {
+		e := filed(t, "JIRA-1")
+		if rc := e.a.runUpdate([]string{"p72-fix", "--no-bugs"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got, want := e.argv(t), append(slices.Clone(base), "-r", "4567"); !slices.Equal(got, want) {
+			t.Errorf("--no-bugs: argv = %q, want %q", got, want)
+		}
+		e = filed(t, "JIRA-1")
+		if rc := e.a.runUpdate([]string{"p72-fix", "--no-bugs", "--bug", "JIRA-9", "--dry-run"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "injected: --bugs-closed=JIRA-9 (--bug)\n") || strings.Contains(got, "JIRA-1") {
+			t.Errorf("stderr = %q", got)
+		}
+	})
+
+	t.Run("an ID rbt would split is not sent, and one line says so", func(t *testing.T) {
+		e := filed(t, "A B", "JIRA-1", "C,D")
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got, want := e.argv(t), append(slices.Clone(base), "--bugs-closed=JIRA-1", "-r", "4567"); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+		for _, want := range []string{
+			"not sending bug ID A B from p72-fix: rbt would split it at the space or comma\n",
+			"not sending bug ID C,D from p72-fix: rbt would split it at the space or comma\n",
+		} {
+			if !strings.Contains(e.stderr.String(), want) {
+				t.Errorf("stderr = %q, want %q", e.stderr, want)
+			}
+		}
+	})
+
+	t.Run("only split-unsafe IDs: nothing is sent", func(t *testing.T) {
+		e := filed(t, "A B")
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		for _, tok := range e.argv(t) {
+			if strings.HasPrefix(tok, "--bugs-closed") {
+				t.Errorf("argv = %q, want no --bugs-closed", e.argv(t))
+			}
+		}
+	})
+
+	t.Run("a plain post -r gets no auto-fill", func(t *testing.T) {
+		e := filed(t, "JIRA-1")
+		e.answerPost()
+		if rc := e.a.wrap([]string{"post", "-r", "4567"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		for _, tok := range e.argv(t) {
+			if strings.HasPrefix(tok, "--bugs-closed") {
+				t.Errorf("argv = %q, want no --bugs-closed (D-13)", e.argv(t))
+			}
+		}
+	})
+
+	t.Run("a profile --bugs-closed extra stays a default next to a filed record", func(t *testing.T) {
+		p := profileOn("work", "https://rb.a")
+		p.Extra = []string{"--bugs-closed=7"}
+		e := newUpdEnv(t, "https://rb.a", p)
+		e.fileUnderBugs(t, "JIRA-1")
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		var tokens []string
+		for _, tok := range e.argv(t) {
+			if strings.HasPrefix(tok, "--bugs-closed") {
+				tokens = append(tokens, tok)
+			}
+		}
+		if !slices.Equal(tokens, []string{"--bugs-closed=JIRA-1"}) {
+			t.Errorf("bug tokens = %q, argv %q", tokens, e.argv(t))
+		}
+	})
+
+	t.Run("a new bug on update without a terminal is appended (D-06)", func(t *testing.T) {
+		e := filed(t, "JIRA-1")
+		e.answerPost()
+		if rc := e.a.runUpdate([]string{"p72-fix", "--bug", "JIRA-9"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		if got, want := e.argv(t), append(slices.Clone(base), "--bugs-closed=JIRA-1,JIRA-9", "-r", "4567"); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+		if got := e.recordBugs(t); !slices.Equal(got, []string{"JIRA-1", "JIRA-9"}) {
+			t.Errorf("record bugs = %v", got)
+		}
+		for _, want := range []string{"created bug JIRA-9 (see review bug edit)\n", "p72-fix: filed under JIRA-9\n"} {
+			if !strings.Contains(e.stderr.String(), want) {
+				t.Errorf("stderr = %q, want %q", e.stderr, want)
+			}
+		}
+	})
+
+	t.Run("a new bug on update asks on a terminal: append, replace, skip (D-06)", func(t *testing.T) {
+		for _, tc := range []struct {
+			choice string
+			args   []string
+			want   []string
+		}{
+			{"append", []string{"p72-fix", "--bug", "JIRA-9"}, []string{"JIRA-1", "OLD-2", "JIRA-9"}},
+			{"replace", []string{"p72-fix", "--no-bugs", "--bug", "JIRA-9"}, []string{"JIRA-9"}},
+			{"skip", []string{"p72-fix", "--bug", "JIRA-9"}, []string{"JIRA-1", "OLD-2"}},
+		} {
+			e := filed(t, "JIRA-1", "OLD-2")
+			e.answerPost()
+			var title string
+			openTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+			runBugPrompt = func(_ *os.File, ttl string, _ []bugChoice) (string, error) {
+				title = ttl
+				return tc.choice, nil
+			}
+			if rc := e.a.runUpdate(tc.args); rc != 0 {
+				t.Fatalf("%s: rc = %d: %s", tc.choice, rc, e.stderr)
+			}
+			if got := e.recordBugs(t); !slices.Equal(got, tc.want) {
+				t.Errorf("%s: record bugs = %v, want %v", tc.choice, got, tc.want)
+			}
+			if !strings.Contains(title, "4567") || !strings.Contains(title, "p72-fix") {
+				t.Errorf("%s: prompt title = %q, want it to name 4567 and p72-fix", tc.choice, title)
+			}
+		}
+	})
+
+	t.Run("nothing new on update stays silent and writes nothing (D-07, D-08)", func(t *testing.T) {
+		e := filed(t, "JIRA-1")
+		e.answerPost()
+		before := e.recordBytes(t)
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		got := e.stderr.String()
+		for _, bad := range []string{"filed under", "created bug", "not sending"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("stderr = %q, want nothing about bugs (%q)", got, bad)
+			}
+		}
+		if e.recordBytes(t) != before {
+			t.Error("the records file changed")
+		}
+	})
+}
