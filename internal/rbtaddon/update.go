@@ -237,10 +237,23 @@ func (a *App) updateRecord(rec Request, own ownFlags, rest []string) int {
 			matcher.Sanitize(alias), matcher.Sanitize(rec.Server), rec.ID, from, matcher.Sanitize(effective)))
 	}
 
-	// A --bug on the line was taken above, before or after the alias: it goes to rbt
-	// as the one merged --bugs-closed, exactly as on a plain post, and is never
-	// dropped here. Record and branch IDs are not filled in by this plan.
-	words, bug := planBugs(slices.Concat([]string{"-r", strconv.Itoa(rec.ID)}, rest), bugSources{Own: own.Bugs})
+	// The record's bugs go to rbt too (D-12), unless --no-bugs. rbt splits a bug list
+	// at a comma or a space, so a recorded ID holding either would arrive as two
+	// bugs: it is not sent, and one line says so. A --bug on the line was taken
+	// earlier, before or after the alias: it merges with the rest as on a plain post
+	// and is never dropped here. The token is the =-form, so a recorded "-x" can
+	// never become an option of its own (T-04.3-18).
+	var recBugs []string
+	if !own.NoBugs {
+		for _, b := range rec.Bugs {
+			if ids := splitBugIDs(b); len(ids) != 1 || ids[0] != b {
+				fmt.Fprintf(a.Stderr, "not sending bug ID %s from %s: rbt would split it at the space or comma\n", matcher.Sanitize(b), matcher.Sanitize(rec.Alias))
+				continue
+			}
+			recBugs = append(recBugs, b)
+		}
+	}
+	words, bug := planBugs(slices.Concat([]string{"-r", strconv.Itoa(rec.ID)}, rest), bugSources{Own: own.Bugs, Record: recBugs, RecordAlias: rec.Alias})
 	plan := buildPlanWith("post", words, sel, bug)
 	if own.DryRun {
 		return a.printDryRun(plan)

@@ -1,0 +1,97 @@
+# RBT-14, RBTX-01, RBT-12 through the shipped binaries, with no terminal (testscript
+# has none): `review update X` finds the request by alias or by bug ID, exits 75
+# listing the candidates when the picker would be needed, sends the record's bugs to
+# rbt as one --bugs-closed (merged with --bug, skipped by --no-bugs), leaves a plain
+# `rbt post -r` alone, and learns a new bug on update without a prompt. The fake rbt
+# (argv logger) stands in for rbt 0.6.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+
+exec my-workspace run rbt review -- profile add work --server https://rb.test --repository core
+exec my-workspace run rbt review -- profile use work --global
+exec my-workspace run rbt review -- alias add 4567 p72-fix --bug JIRA-1
+exec my-workspace run rbt review -- alias add 4570 p73-ui --bug JIRA-2
+exec my-workspace run rbt review -- alias add 4571 p73-api --bug JIRA-2
+cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# case 1 (D-11): a bug with one request updates it, and the record's bugs go along
+env MW_FAKE_LOG=$WORK/one.log
+exec my-workspace run rbt review -- update JIRA-1
+stderr '^→ updating review request 4567 on https://rb.test \(p72-fix\)$'
+argvlog one.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[--bugs-closed=JIRA-1\] \[-r\] \[4567\]$'
+
+# case 2 (D-11): a bug with several requests needs the picker: exit 75, both
+# requests listed on stderr, rbt does not run
+env MW_FAKE_LOG=$WORK/several.log
+exec sh -c 'my-workspace run rbt review -- update JIRA-2 > out2.txt 2> err2.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'p73-ui' err2.txt
+grep 'p73-api' err2.txt
+! grep 'p72-fix' err2.txt
+! argvlog several.log
+
+# case 3 (D-10): --no-bugs skips the record's bugs
+env MW_FAKE_LOG=$WORK/nobugs.log
+exec my-workspace run rbt review -- update p72-fix --no-bugs
+argvlog nobugs.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\]$'
+
+# case 4 (D-12): the record's bugs and --bug are one token; dry-run names both
+exec my-workspace run rbt review -- update p72-fix --bug JIRA-9 --dry-run
+stdout ' --bugs-closed=JIRA-1,JIRA-9 -r 4567\n$'
+stderr '^injected: --bugs-closed=JIRA-1,JIRA-9 \(record p72-fix \+ --bug\)$'
+
+# case 5 (D-11): no alias and no bug of that name: the no-match line, then the
+# picker, which exits 75 here; rbt does not run
+env MW_FAKE_LOG=$WORK/nomatch.log
+exec sh -c 'my-workspace run rbt review -- update nosuch > out5.txt 2> err5.txt; echo rc=$?'
+stdout '^rc=75$'
+grep '^no review request alias or bug nosuch$' err5.txt
+! argvlog nomatch.log
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# case 6 (D-13): a plain `rbt post -r` is not given the record's bugs, and nothing is
+# said about bugs
+env MW_FAKE_RBT_RR=4567
+env MW_FAKE_LOG=$WORK/plain.log
+exec my-workspace run rbt rbt -- post -r 4567
+! stderr 'bug'
+argvlog plain.log
+stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[-r\] \[4567\]$'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# case 7 (D-06): a new bug on update, found by bug ID, is appended without a
+# terminal, with one line for the created bug and one for the filing
+env MW_FAKE_LOG=$WORK/new1.log
+exec my-workspace run rbt review -- update JIRA-1 --bug JIRA-3
+stderr '^created bug JIRA-3 \(see review bug edit\)$'
+stderr '^p72-fix: filed under JIRA-3$'
+argvlog new1.log
+stdout '--bugs-closed=JIRA-1,JIRA-3\] \[-r\] \[4567\]$'
+exec my-workspace run rbt review -- alias ls
+stdout '^p72-fix  #4567  https://rb.test  JIRA-1, JIRA-3$'
+
+# case 8 (D-06): the same by alias; the record's bugs are all sent, the new one is
+# appended
+env MW_FAKE_LOG=$WORK/new2.log
+exec my-workspace run rbt review -- update p72-fix --bug JIRA-8
+stderr '^created bug JIRA-8 \(see review bug edit\)$'
+stderr '^p72-fix: filed under JIRA-8$'
+argvlog new2.log
+stdout '--bugs-closed=JIRA-1,JIRA-3,JIRA-8\] \[-r\] \[4567\]$'
+
+# case 9 (D-07, D-08): nothing new: silent, and the records are byte for byte as they
+# were
+cp xdg/config/my-workspace/rbt.reviews.yaml records2.yaml
+env MW_FAKE_LOG=$WORK/same.log
+exec my-workspace run rbt review -- update p72-fix
+! stderr 'filed under'
+! stderr 'created bug'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records2.yaml
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
