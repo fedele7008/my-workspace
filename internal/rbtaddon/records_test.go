@@ -1239,3 +1239,63 @@ func TestRecordStoreClashWarn(t *testing.T) {
 		}
 	})
 }
+
+// bugIDList is the ids of bugs in order.
+func bugIDList(bugs []Bug) []string {
+	out := make([]string, len(bugs))
+	for i, b := range bugs {
+		out[i] = b.ID
+	}
+	return out
+}
+
+// TestRecentBugs: the bugs most recently used first (D-19): a bug's recency is the
+// newest created time among the requests filed under it; bugs without requests
+// follow in reverse file order; a zero created time counts as oldest; ties keep
+// reverse file order (research A5).
+func TestRecentBugs(t *testing.T) {
+	day := func(n int) time.Time { return time.Date(2026, 11, n, 12, 0, 0, 0, time.UTC) }
+	t.Run("newest request first, bugs without requests last in reverse file order", func(t *testing.T) {
+		r := Records{
+			Bugs: []Bug{{ID: "A"}, {ID: "B"}, {ID: "C"}, {ID: "D"}, {ID: "E"}},
+			Requests: []Request{
+				{Alias: "a1", ID: 1, Bugs: []string{"A"}, Created: day(1)},
+				{Alias: "c2", ID: 2, Bugs: []string{"C"}, Created: day(2)},
+				{Alias: "b3", ID: 3, Bugs: []string{"B"}, Created: day(3)},
+				{Alias: "c5", ID: 5, Bugs: []string{"C", "unknown"}, Created: day(5)},
+			},
+		}
+		if got, want := bugIDList(recentBugs(r)), []string{"C", "B", "A", "E", "D"}; !slices.Equal(got, want) {
+			t.Errorf("recentBugs = %v, want %v", got, want)
+		}
+	})
+	t.Run("a zero created time is the oldest request", func(t *testing.T) {
+		r := Records{
+			Bugs: []Bug{{ID: "A"}, {ID: "B"}, {ID: "C"}},
+			Requests: []Request{
+				{Alias: "a", ID: 1, Bugs: []string{"A"}},
+				{Alias: "b", ID: 2, Bugs: []string{"B"}, Created: day(1)},
+			},
+		}
+		if got, want := bugIDList(recentBugs(r)), []string{"B", "A", "C"}; !slices.Equal(got, want) {
+			t.Errorf("recentBugs = %v, want %v", got, want)
+		}
+	})
+	t.Run("ties keep reverse file order", func(t *testing.T) {
+		r := Records{
+			Bugs: []Bug{{ID: "A"}, {ID: "B"}, {ID: "C"}},
+			Requests: []Request{
+				{Alias: "ab", ID: 1, Bugs: []string{"A", "B"}, Created: day(2)},
+				{Alias: "c", ID: 2, Bugs: []string{"C"}, Created: day(2)},
+			},
+		}
+		if got, want := bugIDList(recentBugs(r)), []string{"C", "B", "A"}; !slices.Equal(got, want) {
+			t.Errorf("recentBugs = %v, want %v", got, want)
+		}
+	})
+	t.Run("no bugs", func(t *testing.T) {
+		if got := recentBugs(Records{}); len(got) != 0 {
+			t.Errorf("recentBugs = %v, want none", got)
+		}
+	})
+}

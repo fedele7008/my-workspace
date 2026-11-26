@@ -115,6 +115,9 @@ func (r Records) under(bugID string) []Request {
 	return out
 }
 
+// recentBugs is a scaffold (RED).
+func recentBugs(r Records) []Bug { return nil }
+
 var aliasRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // validAlias refuses an alias that is not 1 to 64 characters of letters, digits,

@@ -992,3 +992,31 @@ func TestPostBugsNoTTY(t *testing.T) {
 		}
 	})
 }
+
+// TestOrderBugOptions: the ticked bugs come first in the order the post line gave
+// them, then every other bug in the given (most recently used) order; a ticked ID
+// that is no option is left out, since it belongs in the new-bug field (D-19).
+func TestOrderBugOptions(t *testing.T) {
+	opts := []Bug{{ID: "C"}, {ID: "B"}, {ID: "A"}, {ID: "E"}, {ID: "D"}}
+	cases := []struct {
+		name   string
+		ticked []string
+		want   []string
+	}{
+		{"ticked first, unknown ticks dropped", []string{"A", "X"}, []string{"A", "C", "B", "E", "D"}},
+		{"ticks in the post line's order", []string{"D", "B"}, []string{"D", "B", "C", "A", "E"}},
+		{"a repeated tick counts once", []string{"E", "E"}, []string{"E", "C", "B", "A", "D"}},
+		{"no ticks: unchanged", nil, []string{"C", "B", "A", "E", "D"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := slices.Clone(opts)
+			if got := bugIDList(orderBugOptions(opts, c.ticked)); !slices.Equal(got, c.want) {
+				t.Errorf("orderBugOptions(%v) = %v, want %v", c.ticked, got, c.want)
+			}
+			if !slices.Equal(opts, before) {
+				t.Errorf("orderBugOptions changed its input: %v", opts)
+			}
+		})
+	}
+}

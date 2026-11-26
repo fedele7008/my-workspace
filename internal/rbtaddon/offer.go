@@ -440,6 +440,9 @@ func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, sou
 	}
 }
 
+// orderBugOptions is a scaffold (RED).
+func orderBugOptions(bugs []Bug, ticked []string) []Bug { return nil }
+
 // validNewBugs checks the new-bug field: empty, or a list (comma and space, as rbt
 // splits it) whose every element is a valid new bug ID (newBugID).
 func validNewBugs(s string) error {
