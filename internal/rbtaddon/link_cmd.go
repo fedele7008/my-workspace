@@ -138,11 +138,18 @@ func runLink(a *App, args []string) int {
 			return a.linkFailure("link", err)
 		}
 	}
-	_, profile, _, code, ok := a.pickProfile("link", typed)
+	file, warns, err := a.profileStore().Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s link: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
+	}
+	if err != nil {
+		return a.linkFailure("link", err)
+	}
+	c, _, code, ok := a.resolveName(a.profilePick("link", file), typed, profileExact(file))
 	if !ok {
 		return code
 	}
-	return a.addLink(key, profile)
+	return a.addLink(key, c.Key)
 }
 
 // repoCand is the picker candidate of one listed repo: its effective name, project

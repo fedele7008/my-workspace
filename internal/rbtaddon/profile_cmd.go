@@ -276,9 +276,9 @@ func profileExact(file File) func(string) (candidate, bool) {
 	}
 }
 
-// pickProfile loads rbt.yaml (its warnings said under verb) and resolves typed,
-// "" when no name was given, to a profile (D-04): an exact name at once, else the
-// core picker over the profiles with typed as its query. ok false ends the verb
+// pickProfile loads rbt.yaml (its warnings said under verb, a `profile` sub-verb)
+// and resolves typed, "" when no name was given, to a profile (D-04): an exact
+// name at once, else the core picker over the profiles with typed as its query. ok false ends the verb
 // with code (75 without a terminal, 130 cancelled, 1 nothing to pick from, the
 // profileFailure code for a file that cannot be read).
 func (a *App) pickProfile(verb, typed string) (file File, name string, picked bool, code int, ok bool) {
@@ -287,10 +287,7 @@ func (a *App) pickProfile(verb, typed string) (file File, name string, picked bo
 		fmt.Fprintf(a.Stderr, "%s %s: %s\n", a.name(a.cmdID()), verb, matcher.Sanitize(w))
 	}
 	if err != nil {
-		if sub, isProfile := strings.CutPrefix(verb, "profile "); isProfile {
-			return File{}, "", false, a.profileFailure(sub, err), false
-		}
-		return File{}, "", false, a.linkFailure(verb, err), false
+		return File{}, "", false, a.profileFailure(strings.TrimPrefix(verb, "profile "), err), false
 	}
 	c, picked, code, ok := a.resolveName(a.profilePick(verb, file), typed, profileExact(file))
 	if !ok {
