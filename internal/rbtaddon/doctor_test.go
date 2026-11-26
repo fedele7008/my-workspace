@@ -296,7 +296,7 @@ requests:
 			t.Errorf("fix = %q", c.Fix)
 		}
 		c = wantOne(t, got, "warn", "bug C,D holds a space or comma")
-		if c.Fix != "rv alias edit <alias> --drop-bug 'C,D' --bug <new id>" {
+		if c.Fix != "rv alias edit <alias> --drop-bug C,D --bug <new id>" {
 			t.Errorf("fix with no alias = %q", c.Fix)
 		}
 		wantNone(t, got, "warn", "OK-1")

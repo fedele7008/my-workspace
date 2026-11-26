@@ -220,6 +220,11 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	}
 	servers, sources := postServers(p, derived)
 	store := a.recordStore()
+	// Bugs this post creates remember the profile it ran under (D-15): the form save,
+	// the no-terminal save and the append to a saved request all go through this store.
+	if p.Sel.Profile != nil {
+		store.Profile = p.Sel.Profile.Name
+	}
 	recs, _, err := store.Load()
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "review request %d created, not saved: %s\n", id, matcher.Sanitize(err.Error()))

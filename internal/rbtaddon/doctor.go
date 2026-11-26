@@ -293,6 +293,20 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		for _, w := range warns {
 			add("warn", w, editFix)
 		}
+		// Bug fields that were edited by hand: loading keeps them, so say what is wrong
+		// with each (D-14, D-15). A profile without bug fields adds nothing (D-16).
+		for _, p := range file.Profiles {
+			if err := checkBugFromBranch(p.BugFromBranch); err != nil {
+				msg := fmt.Sprintf("rbt profile %s: %s", p.Name, bugKeyName(err.Error()))
+				if strings.Contains(msg, "valid regular expression") {
+					msg += "; new posts ignore it"
+				}
+				add("warn", msg, editFix)
+			}
+			if err := checkBugURL(p.BugURL); err != nil {
+				add("warn", fmt.Sprintf("rbt profile %s: %s", p.Name, bugKeyName(err.Error())), editFix)
+			}
+		}
 		if len(file.Profiles) == 0 && len(file.Links) == 0 {
 			add("ok", "rbt.yaml: no profiles yet", "")
 		} else {
@@ -313,6 +327,11 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	} else {
 		for _, w := range recWarns {
 			add("warn", w, editFix)
+		}
+		if profilesOK {
+			for _, c := range bugRecordChecks(recs, file, rv) {
+				add(c.Status, c.Message, c.Fix)
+			}
 		}
 		if len(recs.Requests) == 0 && len(recs.Bugs) == 0 {
 			add("ok", recordsFile+": no records yet", "")
@@ -348,6 +367,60 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		}
 	}
 	return out, nil
+}
+
+// bugKeyName turns the flag spelling a check error uses into the rbt.yaml key the
+// user edits.
+func bugKeyName(msg string) string {
+	msg = strings.ReplaceAll(msg, "bug-from-branch", "bug_from_branch")
+	return strings.ReplaceAll(msg, "bug-url", "bug_url")
+}
+
+// bugRecordChecks is the bug part of the records check: a bug that names a profile
+// rbt.yaml does not hold (its link then uses the active profile), and a recorded bug
+// ID that holds a space or comma, which `review update` cannot send to rbt as one ID
+// (D-12, D-15). Nothing is returned for records without either problem (D-16).
+func bugRecordChecks(recs Records, file File, rv string) []protocol.DoctorCheck {
+	var out []protocol.DoctorCheck
+	add := func(status, msg, fix string) {
+		out = append(out, protocol.DoctorCheck{Status: status, Message: msg, Fix: fix})
+	}
+	for _, b := range recs.Bugs {
+		if b.Profile == "" {
+			continue
+		}
+		if _, ok := file.find(b.Profile); !ok {
+			add("warn", fmt.Sprintf("bug %s: profile %s is not in rbt.yaml; its link uses the active profile's bug_url", b.ID, b.Profile), "")
+		}
+	}
+	// Every ID the records hold, in file order: the bug entries, then any ID only a
+	// request names (a hand-edited file).
+	var ids []string
+	for _, b := range recs.Bugs {
+		ids = append(ids, b.ID)
+	}
+	for _, q := range recs.Requests {
+		for _, id := range q.Bugs {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	for _, id := range ids {
+		if parts := splitBugIDs(id); len(parts) == 1 && parts[0] == id {
+			continue
+		}
+		alias := "<alias>"
+		for _, q := range recs.Requests {
+			if slices.Contains(q.Bugs, id) {
+				alias = shellarg.Quote(q.Alias)
+				break
+			}
+		}
+		add("warn", fmt.Sprintf("bug %s holds a space or comma, so review update cannot send it to rbt", id),
+			fmt.Sprintf("%s alias edit %s --drop-bug %s --bug <new id>", rv, alias, shellarg.Quote(id)))
+	}
+	return out
 }
 
 // linkChecks is the links part of Doctor: a link to a missing profile, whether the
