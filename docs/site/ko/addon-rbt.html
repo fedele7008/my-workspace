@@ -98,6 +98,7 @@
 <ul>
 <li><a href="#what-a-profile-holds">프로필에 들어 있는 것</a></li>
 <li><a href="#creating-and-changing-profiles">프로필 만들고 바꾸기</a></li>
+<li><a href="#api-token">API 토큰</a></li>
 <li><a href="#choosing-a-profile">프로필 고르기</a></li>
 <li><a href="#rbt-0-6-and-your-own-options">RBTools 0.6과 내가 준 옵션</a></li>
 </ul>
@@ -113,6 +114,7 @@
 <ul>
 <li><a href="#saving-review-requests">리뷰 요청 저장하기</a></li>
 <li><a href="#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a></li>
+<li><a href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a></li>
 <li><a href="#bugs-and-aliases">버그와 별칭</a></li>
 <li><a href="#telling-aliases-from-bugs">별칭과 버그 구별하기</a></li>
 <li><a href="#updating-a-review">리뷰 업데이트하기</a></li>
@@ -439,21 +441,61 @@ the original rbt: rbt-ordinary</code></pre>
 <td>그 옵션이 옵션 목록에 있는 각 명령</td>
 </tr>
 <tr>
+<td><code>api_token</code></td>
+<td><code>--api-token</code>. 단, 설치된 rbt에 그 옵션이 있을 때만 붙어요. RBTools 0.6에는 없어요.</td>
+<td><code>list-repo-types</code>를 뺀 모든 rbt 명령</td>
+</tr>
+<tr>
+<td><code>bug_patterns</code>, <code>bug_detect</code></td>
+<td>없음: rbt는 보지 못해요. 애드온이 브랜치와 커밋에서 버그 ID를 찾는 데 써요.</td>
+<td>버그 ID를 주지 않은 새 <code>post</code></td>
+</tr>
+<tr>
 <td><code>bug_from_branch</code></td>
-<td>없어요. rbt는 이 값을 보지 못해요. 애드온이 브랜치 이름에서 버그 ID를 찾을 때 써요.</td>
+<td>없음: 예전의 패턴 하나짜리 필드이고, <code>bug_patterns</code>가 비어 있을 때만 써요.</td>
 <td>버그 ID를 주지 않은 새 <code>post</code></td>
 </tr>
 <tr>
 <td><code>bug_url</code></td>
-<td>없어요. rbt는 이 값을 보지 못해요. 애드온이 버그 ID를 링크로 바꿀 때 써요.</td>
-<td>애드온 자신의 명령</td>
+<td>없음: rbt는 보지 못해요. 애드온이 버그 ID를 링크로 바꾸는 데 써요.</td>
+<td>애드온 자체의 명령</td>
 </tr>
 </tbody>
 </table>
 </div>
 <p>옵션은 그것을 받아들이는 명령에만 붙고, 받아들이는지는 RBTools 0.6의 옵션 목록으로 확인해요. 그래서 <code>--target-groups</code>는 <code>post</code>에는 붙지만 <code>diff</code>에는 붙지 않아요.</p>
-<p>마지막 두 필드는 선택 사항이고, 버그를 관리하는 사람만 쓰면 돼요. <code>bug_from_branch</code>는 git 브랜치 이름에 맞춰 보는 정규식이에요. 첫 번째 그룹, 그룹이 없으면 일치한 부분 전체가 새 게시물의 버그 ID가 돼요. <code>bug_url</code>은 버그 ID가 들어갈 자리에 <code>{id}</code>를 쓴 링크예요. 예를 들면 <code>https://jira.example/browse/{id}</code>예요. <a href="#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a>와 <a href="#bugs-and-aliases">버그와 별칭</a>을 보세요.</p>
-<p>사용자 이름이나 비밀번호 항목은 없어요. 명령줄에 있으면 같은 컴퓨터의 다른 사용자가 볼 수 있기 때문이에요. 비밀처럼 보이는 extra 옵션도 동작은 하지만, <code>rbt.yaml</code>에 평문으로 저장되기 때문에 추가할 때 경고를 출력해요.</p>
+<p>버그 필드는 선택 사항이고, 버그를 관리하는 사람만 쓰면 돼요. <code>bug_patterns</code>는 브랜치 이름과 커밋 메시지에서 버그 ID를 찾는 정규식 목록이고, <code>bug_detect</code>는 그 찾기를 <code>on</code>이나 <code>off</code>로 켜고 꺼요. off로 정하지 않으면 켜져 있어요. <code>bug_url</code>은 버그 ID가 들어갈 자리에 <code>{id}</code>를 쓴 링크예요. 예를 들면 <code>https://jira.example/browse/{id}</code>예요. <a href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a>와 <a href="#bugs-and-aliases">버그와 별칭</a>을 보세요.</p>
+<p>사용자 이름이나 비밀번호 항목은 없어요. 명령줄에 있으면 같은 컴퓨터의 다른 사용자가 볼 수 있기 때문이에요. 비밀번호 없이 로그인하려면 <code>api_token</code>을 쓰세요. <a href="#api-token">API 토큰</a>을 보세요. 비밀처럼 보이는 extra 옵션도 동작은 하지만, <code>rbt.yaml</code>에 평문으로 저장되기 때문에 추가할 때 경고를 출력해요.</p>
+<p><code>rbt.yaml</code>에는 모든 프로필의 모든 필드가 하는 일을 알려 주는 짧은 주석과 함께 적혀 있어요. 정하지 않은 필드는 <code>""</code>, <code>[]</code>, <code>false</code>처럼 비어 있는 값으로 적히고, 비어 있으면 정하지 않은 것과 같아서 아무것도 붙이지 않아요. 그래서 <code>my-workspace config edit rbt</code>로 파일을 열면 어떤 설정이 있는지 모두 보이고 바로 채울 수 있어요. 파일에 없는 키는 애드온이 다음에 파일을 저장할 때나 <code>config edit</code>이 파일을 열 때 채워지고, 내가 적은 값과 주석은 그대로 남아요. 파일을 읽기만 해서는 바뀌지 않아요. 따라 하기에서 만든 work 프로필이 파일에 이렇게 들어 있어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>sed -n '1,25p' ~/.config/my-workspace/rbt.yaml
+schema: 1
+default: "" # profile used when no link applies
+profiles:
+  - name: work
+    server: https://rb.example.com # Review Board server URL
+    repository: core # repository name on the server
+    repository_type: "" # repository type, e.g. git
+    repository_url: "" # repository URL for diffs outside a checkout
+    target_groups: core # default reviewer groups
+    target_people: "" # default reviewers
+    submit_as: "" # user name to post as
+    branch: "" # branch the change lands on
+    tracking_branch: "" # remote branch to diff against
+    parent: "" # parent branch to diff against
+    markdown: false # text fields are Markdown: true/false
+    publish: true # publish right away: true/false
+    open: false # open the review in a browser: true/false
+    disable_proxy: false # bypass the HTTP proxy: true/false
+    api_token: "" # sent only if rbt accepts --api-token
+    bug_from_branch: "" # old bug regex; bug_patterns wins
+    bug_url: "" # tracker link, {id} = bug ID
+    bug_detect: on # find bug IDs on new posts: on/off
+    bug_patterns: [] # regexes; first group = bug ID
+    extra: [] # more rbt options, e.g. --depends-on=12
+  - name: draft</code></pre>
+<figcaption>앞의 25줄이에요. <code>default</code>는 기본 프로필의 이름이고 여기서는 비어 있어요. extra 옵션은 적은 그대로 저장돼요.</figcaption>
+</figure>
 <h3 id="creating-and-changing-profiles"><a class="anchor" href="#creating-and-changing-profiles">프로필 만들고 바꾸기</a></h3>
 <p>프로필은 설정 디렉터리에서 <code>config.yaml</code> 옆의 <code>rbt.yaml</code>에 있어요. 손으로 고칠 일은 거의 없어요.</p>
 <p>옵션 없이 <code>review profile add NAME</code>을 실행하면 터미널에서 양식이 열려요. 항목마다 한 줄, 켜고 끄는 옵션의 체크리스트, extra 옵션 입력칸이 있고, repo 애드온이 켜져 있으면 연결할 저장소의 체크리스트도 나와요. 옵션을 주면 양식 없이 바로 추가해요.</p>
@@ -468,33 +510,22 @@ work     https://rb.example.com
 draft    https://rb.example.com</code></pre>
 <figcaption>프로필 두 개가 파일 순서대로 나와요. 애드온의 다른 목록처럼 첫 줄은 열 이름을 알려 줘요. default 열은 기본 프로필을 표시해요.</figcaption>
 </figure>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>cat ~/.config/my-workspace/rbt.yaml
-schema: 1
-profiles:
-  - name: work
-    server: https://rb.example.com
-    repository: core
-    target_groups: core
-    publish: true
-  - name: draft
-    server: https://rb.example.com
-    extra:
-      - --depends-on=12</code></pre>
-<figcaption>지금 rbt.yaml에 든 내용이에요. extra 옵션은 적은 그대로 저장돼요.</figcaption>
-</figure>
 <p>이름은 소문자, 숫자, <code>.</code>, <code>_</code>, <code>-</code>로 쓰고, 글자나 숫자로 시작하며, 32자까지예요.</p>
-<p>버그 필드 두 개는 전용 플래그인 <code>--bug-from-branch</code>와 <code>--bug-url</code>이 있고, 양식에도 각자의 줄이 있어요. 둘 다 선택 사항이에요. 동작할 수 없는 값은 저장할 때 거부돼요.</p>
+<p>버그 필드는 전용 플래그가 있고 양식에도 각자의 줄이 있으며, 모두 선택 사항이에요. <code>--bug-pattern</code>은 버그 ID를 찾는 패턴을 더하고(여러 번 쓰면 여러 개), <code>--bug-detect</code>는 <code>on</code>이나 <code>off</code>를 받고, <code>--bug-url</code>은 트래커 링크를 정해요. <code>review profile edit</code>에서 <code>--no-bug-patterns</code>는 패턴을 지워요. 예전의 <code>--bug-from-branch</code>도 여전히 동작해요. 동작할 수 없는 값은 저장할 때 거부돼요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>review profile add jira --server https://rb.example.com --bug-from-branch '[A-Z]+-[0-9]+' --bug-url 'https://jira.example/browse/{id}'
+<pre><code><span class="p">$ </span>review profile add jira --server https://rb.example.com --bug-pattern '[A-Z]+-[0-9]+' --bug-url 'https://jira.example/browse/{id}'
 <span class="e">added rbt profile jira</span>
 <span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-url jira.example
 <span class="e">review profile add: bug-url must start with http:// or https://</span>
-<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-from-branch '([A-Z'
-<span class="e">review profile add: bug-from-branch is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`</span></code></pre>
-<figcaption>브랜치 패턴과 링크는 프로필을 추가할 때 검사해요. 두 실수 모두 종료 코드 2로 끝나요.</figcaption>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-pattern '([A-Z'
+<span class="e">review profile add: bug pattern 1 is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`</span>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-pattern '(JIRA)-?([0-9]+) =&gt; {1}-{3}'
+<span class="e">review profile add: bug pattern 1: id "{1}-{3}" uses {3} but the match has 2 group(s)</span>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-detect maybe
+<span class="e">review profile add: bug_detect must be on or off</span></code></pre>
+<figcaption>패턴, on/off 설정, 링크는 프로필을 추가할 때 검사해요. 실수는 모두 종료 코드 2로 끝나요. 패턴은 <a href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a>에서 설명해요.</figcaption>
 </figure>
-<p>링크는 <code>rbt.yaml</code>에 평문으로 저장되고 화면에도 출력돼요. 링크에 비밀번호나 토큰을 넣지 마세요.</p>
+<p>링크는 <code>rbt.yaml</code>에 평문으로 저장되고 화면에도 출력돼요. 링크에 비밀번호나 토큰을 넣지 마세요. 토큰에는 전용 필드가 있어요. <a href="#api-token">API 토큰</a>을 보세요.</p>
 <p><code>review profile edit [NAME]</code>은 현재 값이 채워진 양식을 다시 열거나, 준 옵션만 바꿔요. 이름이 없거나 어느 프로필과도 맞지 않으면, 터미널에서는 먼저 프로필을 고를 수 있어요. <a href="#picking-a-name">이름이 없거나 분명하지 않을 때</a>를 보세요. 빈 값은 그 옵션을 지우고, <code>--extra</code>는 extra 옵션 전체를 준 값들로 바꾸고, <code>--no-extra</code>는 extra 옵션을 모두 지워요. Esc나 Ctrl-C로 양식을 닫으면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
@@ -503,10 +534,49 @@ profiles:
 <span class="e">review profile add: extra option --bogus is not an rbt 0.6 option</span>
 <span class="p">$ </span>review profile add pw --server https://rb.example.com --extra --password=secret
 <span class="e">added rbt profile pw</span>
-<span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run</span></code></pre>
+<span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run; put an API token in api_token instead: review profile edit pw --api-token=...</span></code></pre>
 <figcaption>이미 있는 이름과 rbt 0.6에 없는 옵션은 종료 코드 2로 거부해요. 비밀번호 경고는 추가를 막지 않아요.</figcaption>
 </figure>
 <p><code>review profile rm [NAME]</code>은 프로필을 지워요. 터미널에서는 먼저 <code>remove rbt profile draft? [y/N]</code>라고 묻고, <code>y</code>나 <code>yes</code>라고 답해야만 지워요. 터미널이 없으면 입력한 이름은 묻지 않고 지워서 스크립트가 계속 동작해요. 저장소가 연결되어 있는 동안에는 거부하고 그 연결을 보여 줘요. <code>--force</code>를 주면 먼저 <code>rbt.yaml</code>을 백업하고, 프로필과 그 연결, 기본 프로필 자리를 한꺼번에 지워요. <a href="#linking-repos">저장소 연결하기</a>를 보세요.</p>
+<h3 id="api-token"><a class="anchor" href="#api-token">API 토큰</a></h3>
+<p>Review Board에서는 비밀번호 없이 rbt를 로그인시켜 주는 긴 비밀 문자열인 <a href="glossary.html#api-token">API 토큰</a>을 받을 수 있어요. 프로필의 <code>api_token</code> 필드에 넣어 두면 애드온이 rbt에 <code>--api-token</code>으로 넘겨 줘요. 단, 설치된 rbt에 그 옵션이 있을 때만 그래요.</p>
+<p>터미널에서는 프로필 양식의 서버 바로 아래 줄인 <code>api token (hidden; blank keeps it, - clears it)</code>에 넣어요. 입력하는 내용은 보이지 않고, 비워 두면 지금 토큰이 그대로 남고, <code>-</code>를 넣으면 지워져요. 스크립트를 위해 <code>review profile add</code>와 <code>review profile edit</code>에 <code>--api-token=TOKEN</code>도 있어요. 명령줄의 토큰은 그 명령이 실행되는 동안 같은 컴퓨터의 다른 프로세스가 볼 수 있어서 애드온이 이 점을 알려 주니, 양식을 쓰는 편이 좋아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile edit work --api-token=0123fake-token
+<span class="e">note: a token given with --api-token is visible to other processes while the command runs; to keep it off the command line, type it in the hidden field of: review profile edit work</span>
+<span class="e">updated rbt profile work</span>
+<span class="p">$ </span>review profile ls
+profile  server                  default  token
+work     https://rb.example.com           ****
+draft    https://rb.example.com</code></pre>
+<figcaption>토큰은 지어낸 예시예요. 목록에는 <code>****</code>로만 보이고, token 열은 토큰이 있는 프로필이 생겨야 나타나요.</figcaption>
+</figure>
+<p><strong>RBTools 0.6에는 <code>--api-token</code>이 없어요.</strong> 이 옵션은 RBTools 0.7에 생겼어요. 애드온은 버전 번호로 짐작하지 않고 <code>rbt post --help</code>를 읽어서 rbt에게 직접 물어보고, 그 답을 하루 동안, 또는 rbt가 바뀔 때까지 기억해요. rbt에 이 옵션이 없으면 토큰을 빼고, rbt는 늘 하던 대로 로그인하며, 그렇다고 알려 주는 줄이 하나 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (linked to p72)</span>
+<span class="e">api_token of rbt profile work not sent: this rbt does not accept --api-token</span>
+rbt diff --server=https://rb.example.com --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+<figcaption>RBTools 0.6이에요. 토큰은 프로필에 그대로 남고 다른 것은 바뀌지 않아요.</figcaption>
+</figure>
+<p>이 옵션을 받는 rbt라면 토큰도 다른 프로필 옵션처럼 붙고, 화면에 나오는 곳에서는 언제나 <code>****</code>로 보여요. 진짜 토큰은 rbt에만 전해져요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt diff --server=https://rb.example.com --api-token=**** --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --api-token=**** (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+<figcaption>rbt의 도움말에 --api-token이 있는 컴퓨터예요. 미리 보기는 토큰을 가려요.</figcaption>
+</figure>
+<p>rbt 명령줄에 내가 직접 토큰을 쓰면 그것이 이기고, 그때는 프로필의 토큰을 붙이지 않아요. 이 rbt에서 토큰을 쓸 수 없으면 <a href="#checking-with-doctor">doctor</a>가 알려 주고, <code>review profile edit work --api-token=-</code>로 지울 수 있어요. 내보내기는 따로 요청하지 않으면 토큰을 빼요. <a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a>를 보세요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 api_token
+  ! rbt profile work: api_token is not used: this rbt does not accept --api-token (RBTools 0.6 has none)
+    fix: nothing to do: rbt logs in as before, and the token is sent once rbt accepts --api-token (see API token in the rbt add-on docs); to remove it: review profile edit work --api-token=-</code></pre>
+</figure>
 <h3 id="choosing-a-profile"><a class="anchor" href="#choosing-a-profile">프로필 고르기</a></h3>
 <p>호출 하나에 쓸 프로필은 여러 가지가 정할 수 있어요. 가장 먼저 해당하는 것이 이겨요.</p>
 <ol>
@@ -659,7 +729,7 @@ nothere  work     dangling: no repo nothere</code></pre>
 <p>이 질문은 rbt가 끝난 뒤에 나오고, rbt 자신의 출력과 종료 상태는 절대 바뀌지 않아요. 애드온은 rbt의 출력이 터미널로 가는 길에 읽어요. 터미널에서는 rbt가 여전히 터미널에 쓰기 때문에, 로그인 안내와 <code>Username:</code> 프롬프트가 애드온 없이 쓸 때와 같은 순서로 나타나요.</p>
 <p>터미널에서는 <code>save review request #5001 (https://rb.example.com)</code> 같은 제목의 작은 양식이 열려요. 칸은 이 순서로 나와요.</p>
 <ul>
-<li><code>new bug (optional)</code>: 맨 처음에 있고 커서도 여기서 시작해요. 새 버그를 입력해요. 쉼표로 구분하면 여러 개도 돼요. 이 게시물의 버그 ID 가운데 아직 저장하지 않은 것은 미리 채워져 있어요.</li>
+<li><code>new bug (optional)</code>: 맨 처음에 있고 커서도 여기서 시작해요. 새 버그를 입력해요. 쉼표로 구분하면 여러 개도 돼요. 이 게시물의 버그 ID 가운데 아직 저장하지 않은 것과 애드온이 스스로 찾은 ID도 모두 미리 채워져 있어요. <a href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a>를 보세요.</li>
 <li><code>existing bugs (space picks)</code>: 전에 저장한 버그를 골라요. 이 게시물의 버그가 체크된 채 맨 앞에 오고, 나머지는 최근에 쓴 것부터 나와요. 저장한 버그가 있을 때만 이 목록이 나와요.</li>
 <li><code>alias</code>: 제안이 미리 채워져 있어요. 저장소 이름에 현재 git 브랜치를 붙인 <code>p72-fix-login</code> 같은 이름이에요. 겹치지 않게 <code>-2</code> 같은 번호가 붙고, 고칠 수 있어요.</li>
 <li><code>note (optional)</code>: 기억해 두고 싶은 내용이에요.</li>
@@ -782,25 +852,98 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 <figcaption>두 출처가 모두 적혀요. <code>--bug</code>가 없으면 하나뿐인 <code>--bugs-closed</code>는 쓴 그대로 rbt에 가고, 둘 이상이면 같은 방식으로 하나로 합쳐서 잃는 ID가 없어요.</figcaption>
 </figure>
 <p>프로필의 <code>--extra --bugs-closed=7</code>도 계속 동작하지만 기본값으로만 쓰여요. 버그 ID를 주지 않았을 때 적용되고, <code>--bug</code>나 <code>--bugs-closed</code>를 직접 쓰면 그것으로 바뀌어요.</p>
-<p>프로필이 버그 ID를 대신 찾아 줄 수도 있어요. <code>bug_from_branch</code>를 설정해 두면 <code>JIRA-1234-fix-login</code> 같은 브랜치에서 새 게시물의 ID <code>JIRA-1234</code>가 나와요. 버그 ID도 <code>-r</code>이나 <code>-u</code>도 주지 않았을 때만 그래요. 그래서 업데이트가 멋대로 짐작하는 일은 없어요.</p>
+<p>애드온이 브랜치 이름과 커밋 메시지에서 버그 ID를 대신 찾아서, 새 게시물을 올리기 전에 제안해 줄 수도 있어요. 버그 ID도 <code>-r</code>이나 <code>-u</code>도 주지 않았을 때만 그래요. 그래서 업데이트가 멋대로 짐작하는 일은 없어요. <a href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a>를 보세요.</p>
+<p><code>--no-bugs</code>는 애드온이 스스로 붙일 ID를 꺼요. 브랜치와 커밋에서 찾은 ID, 그리고 <code>review update</code>에서는 저장한 요청의 ID예요. 내가 직접 쓴 ID는 그대로 남아요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>git branch --show-current
-JIRA-1234-fix-login
-<span class="p">$ </span>rbt --profile jira --dry-run post
-<span class="e">→ rbt profile jira (--profile)</span>
-rbt post --server=https://rb.example.com --bugs-closed=JIRA-1234
-<span class="e">injected: --server=https://rb.example.com (profile jira)</span>
-<span class="e">injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)</span></code></pre>
-<figcaption>jira 프로필은 <code>bug_from_branch</code>가 <code>[A-Z]+-[0-9]+</code>로 설정돼 있어요.</figcaption>
-</figure>
-<p><code>--no-bugs</code>는 애드온이 스스로 붙일 ID를 꺼요. 브랜치에서 얻은 ID, 그리고 <code>review update</code>에서는 저장한 요청의 ID예요. 내가 직접 쓴 ID는 그대로 남아요.</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>rbt --profile jira --dry-run post --no-bugs
-<span class="e">→ rbt profile jira (--profile)</span>
-rbt post --server=https://rb.example.com
-<span class="e">injected: --server=https://rb.example.com (profile jira)</span></code></pre>
+<pre><code><span class="p">$ </span>rbt --dry-run post --no-bugs
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>이 옵션이 없으면 애드온이 JIRA-12와 JIRA-15를 찾았을 jira-12-fix-login 브랜치에서 실행했어요.</figcaption>
 </figure>
 <p>게시 뒤의 일은 <a href="#saving-review-requests">리뷰 요청 저장하기</a>에 있어요. 터미널에서는 미리 채워진 양식이 열리고, 터미널이 없으면 저절로 저장돼요. 애드온은 <code>.reviewboardrc</code>를 읽지 않고 Review Board와 직접 통신하지도 않아요. 버그는 rbt가 보내고, 애드온은 내 기록만 따로 보관해요.</p>
+<h3 id="finding-bug-ids"><a class="anchor" href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a></h3>
+<p>버그를 밝히지 않고 새 리뷰 요청을 올리면, 애드온이 작업 내용에서 버그 ID를 찾아 제안해 줘서 손으로 옮겨 적지 않아도 돼요. 네트워크는 쓰지 않고 로컬 git만 읽으며, 두 곳을 봐요.</p>
+<ul>
+<li>브랜치 이름이에요. 예를 들면 <code>jira-12-fix-login</code>이에요.</li>
+<li>브랜치의 커밋 메시지예요. 제목과 본문을 모두 보고, 브랜치가 기준 브랜치에서 갈라진 뒤의 커밋을 최신 것부터 50개까지 읽어요. 기준은 프로필의 <code>tracking_branch</code>, 없으면 브랜치의 upstream, 그것도 없으면 <code>origin/HEAD</code>, <code>origin/main</code>, <code>origin/master</code>, <code>main</code>, <code>master</code> 가운데 처음으로 있는 것이에요.</li>
+</ul>
+<p>ID는 처음 찾은 곳에서 한 번만 알려 줘요. 찾기는 새 요청을 만드는 <code>rbt post</code>에서만, 그리고 rbt 프로필이 쓰일 때만 실행돼요. <code>--bug</code>, <code>--bugs-closed</code>, <code>--no-bugs</code>를 주었을 때, <code>post -r</code>나 <code>-u</code>, <code>review update</code>, <code>--no-profile</code>일 때, 그리고 프로필이 <code>bug_detect: off</code>일 때는 실행되지 않아요.</p>
+<p><strong>아무것도 설정하지 않으면</strong> 애드온은 JIRA 키처럼 생긴 ID를 찾아요. 대문자 하나, 이어지는 대문자나 숫자, 하이픈, 숫자로 된 <code>JIRA-15</code>나 <code>CORE2-7</code> 같은 모양이에요. 브랜치 이름에서는 소문자도 받아서 대문자로 바꾸기 때문에 <code>jira-12-fix-login</code>에서 <code>JIRA-12</code>가 나와요. 커밋 메시지에서는 대문자만 받아서 평범한 낱말은 걸리지 않아요. UTF-8, SHA-256, ISO-8601, MD-5, CRC-32, RFC-2616, X86-64처럼 티켓이 아니라 인코딩, 해시, 표준, 플랫폼의 이름인 키는 건너뛰어요.</p>
+<p><strong>먼저 확인하기.</strong> <code>--dry-run</code>은 아무것도 묻지 않아요. 찾은 ID와 찾은 곳, 그리고 터미널이라면 무엇을 물었을지 출력해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>git branch --show-current
+jira-12-fix-login
+<span class="p">$ </span>rbt --dry-run post
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">detected: JIRA-12 (branch jira-12-fix-login)</span>
+<span class="e">detected: JIRA-15 (commit 5b9ae24: fix null deref in the login handler (JIRA-15))</span>
+<span class="e">would ask: JIRA-12 (ticked), JIRA-15</span></code></pre>
+<figcaption>브랜치에 커밋이 둘 있어요. 하나는 JIRA-15를 언급해요. 다른 하나는 UTF-8과 SHA-256을 언급하지만 티켓이 아니라서 건너뛰었어요.</figcaption>
+</figure>
+<p>기준 브랜치를 찾을 수 없으면 브랜치 이름만 읽고, 미리 보기에 <code>bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)</code> 줄이 더해져요.</p>
+<p><strong>보내는 것과 묻는 것.</strong> 기본 패턴이 찾은 ID와 커밋 메시지에서 찾은 모든 ID는 제안일 뿐이에요. 터미널에서는 rbt가 시작하기 전에 짧은 체크리스트가 나와요. 브랜치 이름에서 찾은 ID는 체크돼 있고 커밋에서 찾은 ID는 체크돼 있지 않으며, 줄마다 찾은 곳이 붙어 있어요. Enter는 체크한 ID를 <code>--bugs-closed</code> 하나로 붙여 게시하고, Esc는 붙이지 않고 게시해요. 어느 쪽이든 게시는 돼요.</p>
+<figure class="term" data-ui>
+<pre><code>┃ Detected bug IDs — add to --bugs-closed?
+┃ &gt; ✓ JIRA-12   (branch jira-12-fix-login)
+┃   • JIRA-15   (commit 5b9ae24: fix null deref in the login handler (JIRA-15))
+
+space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without</code></pre>
+<figcaption>위 브랜치에서 실행한 <code>rbt post</code>예요. Space로 체크하거나 풀고, Enter로 게시해요.</figcaption>
+</figure>
+<p>찾은 ID는 체크했든 안 했든 게시 뒤 저장 양식의 <code>new bug (optional)</code> 칸에 모두 채워져서, 내 기록에는 여전히 남길 수 있어요. 터미널이 없으면 아무것도 묻지 않고, 이렇게 찾은 ID는 보내지 않아요.</p>
+<p><strong>내 패턴 쓰기.</strong> 트래커의 ID 모양이 다르다면 프로필의 <code>bug_patterns</code>에 <a href="glossary.html#bug-pattern">버그 패턴</a>을 직접 정해요. 항목마다 정규식 하나이고, 브랜치 이름과 커밋 메시지에 적힌 그대로 맞춰 봐요. 괄호로 묶은 첫 번째 그룹이 ID이고, 그룹이 없으면 일치한 부분 전체가 ID예요. 프로필에 내 패턴이 하나라도 있으면 그 프로필에는 기본 패턴을 쓰지 않아요. 내 패턴이 브랜치 이름에서 찾은 ID는 묻지 않고 보내요. <code>Bug 123456</code>처럼 쓰고 숫자가 ID인 트래커라면 이렇게 해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add bugs --server https://rb.example.com --bug-pattern '[Bb]ug[ _-]?([0-9]+)'
+<span class="e">added rbt profile bugs</span>
+<span class="p">$ </span>git branch --show-current
+bug-123456-fix
+<span class="p">$ </span>rbt --profile bugs --dry-run post
+<span class="e">→ rbt profile bugs (--profile)</span>
+rbt post --server=https://rb.example.com --bugs-closed=123456
+<span class="e">injected: --server=https://rb.example.com (profile bugs)</span>
+<span class="e">injected: --bugs-closed=123456 (branch bug-123456-fix)</span>
+<span class="e">detected: 123456 (branch bug-123456-fix)</span>
+<span class="e">detected: 123457 (commit 46ae3ec: Bug 123457: add a test for the login redirect)</span>
+<span class="e">would ask: 123457</span></code></pre>
+<figcaption>브랜치에서는 프로필 자신의 패턴으로 123456이 나와서 보내요. 123457은 커밋에서 나와서 터미널이라면 물어봤을 거예요.</figcaption>
+</figure>
+<p>ID를 여러 조각으로 맞춰야 한다면 <code>=&gt;</code> 뒤에 틀(template)을 붙여요. <code>{1}</code>, <code>{2}</code> 같은 자리에 일치한 그룹이 들어가요. <code>(JIRA)-?([0-9]+) =&gt; {1}-{2}</code>는 <code>JIRA-15</code>와 <code>JIRA15</code>를 모두 <code>JIRA-15</code>로 바꿔요. 패턴을 더 쓰려면 <code>--bug-pattern</code>을 되풀이하면 되고, 16개까지 돼요. <code>rbt.yaml</code>에서 틀이 없는 패턴은 문자열이고, 틀이 있는 패턴은 <code>match</code>와 <code>id</code>의 짝이에요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile edit bugs --bug-pattern '[Bb]ug[ _-]?([0-9]+)' --bug-pattern '(JIRA)-?([0-9]+) =&gt; {1}-{2}'
+<span class="e">updated rbt profile bugs</span>
+<span class="p">$ </span>grep -A3 'bug_patterns: #' ~/.config/my-workspace/rbt.yaml | tail -4
+    bug_patterns: # regexes; first group = bug ID
+      - '[Bb]ug[ _-]?([0-9]+)'
+      - match: (JIRA)-?([0-9]+)
+        id: '{1}-{2}'</code></pre>
+</figure>
+<p>rbt가 받을 수 없는 결과는 버려요. 공백이나 쉼표가 있거나, <code>-</code>, <code>alias:</code>, <code>bug:</code>로 시작하거나, 64자보다 긴 결과예요. 컴파일되지 않는 패턴이나 패턴에 없는 그룹을 쓰는 틀은 저장할 때 거부하고, 손으로 적은 것은 <a href="#checking-with-doctor">doctor</a>가 알려 줘요. 예전의 <code>bug_from_branch</code>는 <code>bug_patterns</code>가 비어 있는 동안 패턴 하나로 계속 동작해요.</p>
+<p>프로필 양식의 <code>bug patterns</code> 칸은 입력하는 동안 지금 브랜치 이름과 마지막 커밋 제목에 패턴을 맞춰 보여 주고, 실수가 있으면 그 자리에서 알려 줘요.</p>
+<figure class="term" data-ui>
+<pre><code>  bug patterns (one per line; REGEX or REGEX =&gt; TEMPLATE)
+  branch bug-123456-fix → 123456
+  commit "Bug 123457: add a test for the login redirect" → 123457
+  [Bb]ug[ _-]?([0-9]+)</code></pre>
+<figcaption>bug-123456-fix 브랜치에서 연 <code>review profile edit bugs</code>의 일부예요. 칸에 패턴이 없으면 줄이 <code>built-in:</code>으로 시작하고 기본 패턴이 찾는 것을 보여 줘요.</figcaption>
+</figure>
+<p><strong>끄기.</strong> <code>--no-bugs</code>는 한 번의 게시에서 건너뛰어요. <code>--bug-detect off</code>는 프로필의 찾기를 끄고, 프로필 자신의 패턴도 쓰지 않게 해요. <code>--bug-detect on</code>으로 다시 켜요. 양식에서는 <code>find bug IDs on new posts (bug_detect)</code> 옵션이에요. 쓰이는 프로필이 없으면 아무것도 찾지 않기 때문에, 게시가 이 기능에 매이는 일은 없어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile edit bugs --bug-detect off
+<span class="e">updated rbt profile bugs</span>
+<span class="p">$ </span>rbt --profile bugs --dry-run post
+<span class="e">→ rbt profile bugs (--profile)</span>
+rbt post --server=https://rb.example.com
+<span class="e">injected: --server=https://rb.example.com (profile bugs)</span></code></pre>
+</figure>
 <h3 id="bugs-and-aliases"><a class="anchor" href="#bugs-and-aliases">버그와 별칭</a></h3>
 <p>리뷰 요청을 다시 찾도록 돕는 기록은 두 가지예요. 별칭은 리뷰 요청 하나에 붙이는 이름이에요. 버그는 <code>JIRA-1234</code> 같은 자유 형식의 버그 번호나 티켓 번호이고, 제목과 메모를 달 수 있으며 리뷰 요청이 그 아래에 분류돼요. 리뷰 요청은 여러 버그에 속할 수도 있고 어디에도 속하지 않을 수도 있어서, 같은 수정을 티켓 두 개 아래에 둘 수 있어요.</p>
 <p>별칭은 모든 서버에 걸쳐 하나뿐이라서 <code>review update p72-fix</code>에 서버 이름이 필요 없어요. 기록은 <code>rbt.reviews.yaml</code>에 저장돼요.</p>
@@ -1326,6 +1469,20 @@ checksums: OK (5 files)
 secrets:   1 cookie (rbt: rbt cookies)
 shells:    none recorded</code></pre>
 </figure>
+<p>API 토큰도 기본으로는 남아요. 내보내기는 프로필마다 <code>api_token</code>을 번들에서 빼고 그렇다고 알려 주며, 프로필은 토큰 없이 옮겨져요. <code>--with-rbt-tokens</code>를 주면 토큰이 암호화된 번들에 들어가고, 내보내기는 토큰을 보여 주지 않은 채 비밀 목록에 이름만 올려요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work.mwbundle
+<span class="e">export: rbt: api_token of rbt profile work left out; export --with-rbt-tokens to include it</span>
+<span class="e">export: wrote /home/you/bundles/work.mwbundle (2 add-ons, 4 files)</span>
+<span class="e">export: bundle contains no secrets</span>
+/home/you/bundles/work.mwbundle
+<span class="p">$ </span>my-workspace export work-token.mwbundle --with-rbt-tokens
+<span class="e">export: wrote /home/you/bundles/work-token.mwbundle (2 add-ons, 4 files)</span>
+<span class="e">export: bundle contains 1 secrets (rbt: rbt api_token (profile work))</span>
+<span class="e">export:   token in rbt/rbt.yaml line 19 (rbt api_token (profile work))</span>
+/home/you/bundles/work-token.mwbundle</code></pre>
+<figcaption>첫 번째 내보내기는 work 프로필의 토큰을 빼고, 두 번째는 담아요.</figcaption>
+</figure>
 <p>새 컴퓨터에서 import는 다른 곳과 똑같이 병합해요. 새 컴퓨터에 이미 있는 것이 이기고, import가 무엇을 그대로 두었는지 알려 줘요. 쿠키 파일은 새 컴퓨터에 없을 때만, 권한 600으로 쓰고, 이미 있는 로그인을 절대 바꾸지 않아요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import work.mwbundle --yes --no-clone
@@ -1387,12 +1544,14 @@ Names
 rbt
   ✓ rbt /usr/local/bin/rbt (RBTools 0.6.3)
   ✓ no rbt command is shadowed
-  ✓ rbt.yaml: 2 profiles, 2 links
-  ✓ rbt.reviews.yaml: 1 alias, 1 bug
+  ✓ rbt.yaml: 2 profiles, 4 links
+  ! JIRA-1240 is both a review request alias and a bug ID
+    fix: use alias:JIRA-1240 or bug:JIRA-1240, or rename one
+  ✓ rbt.reviews.yaml: 3 aliases, 2 bugs
   ✓ repo.resolve is available; rbt profile links can apply
   ! rbt profile link nothere -&gt; work is dangling: no repo nothere is registered
     fix: if the repo was renamed: review link &lt;new-name&gt; work, then review unlink nothere; or just: review unlink nothere</code></pre>
-<figcaption>보고서에서 이름과 rbt 애드온에 관한 부분만 보여 줘요. 경고는 등록되지 않은 저장소로의 연결이에요.</figcaption>
+<figcaption>보고서에서 이름과 rbt 애드온에 관한 부분만 보여요. 경고 두 개는 별칭이면서 버그 ID인 이름과, 등록되지 않은 저장소로의 연결이에요.</figcaption>
 </figure>
 <h3 id="what-doctor-checks"><a class="anchor" href="#what-doctor-checks">doctor가 보는 것</a></h3>
 <p>rbt 애드온에 대해 doctor는 이런 것을 봐요.</p>
@@ -1401,21 +1560,29 @@ rbt
 <li><code>rbt.yaml</code>과 <code>rbt.reviews.yaml</code>: 프로필, 연결, 별칭, 버그가 몇 개인지, 읽을 수 없는 파일이 있는지 봐요.</li>
 <li>repo 애드온이 지금 어느 저장소에 있는지 답할 수 있는지 봐요. 연결이 있을 때만 repo 애드온이 없다고 경고해요.</li>
 <li>이미 없는 저장소로의 연결과 그것을 고치는 명령을 알려 줘요. 놓친 이름 변경도 여기에 나타나요. 저장된 데이터와 저장소 목록이 기준이기 때문이에요.</li>
-<li>애드온을 손으로 실행했을 때, 이 터미널의 전환이 이미 없는 프로필을 가리키는지 봐요.</li>
+<li>버그 설정은 쓸 때만 봐요. 컴파일되지 않거나 패턴에 없는 그룹을 쓰는 <code>bug_patterns</code> 항목, on도 off도 아닌 <code>bug_detect</code>, 올바르지 않은 <code>bug_from_branch</code>, 잘못된 <code>bug_url</code>, 없는 프로필을 가리키는 버그, 공백이나 쉼표가 든 버그 ID예요.</li>
+<li>리뷰 요청 별칭이면서 버그 ID인 이름과, 둘을 구별하는 접두어예요.</li>
+<li>이 rbt에 <code>--api-token</code>이 없어서 쓸 수 없는 <code>api_token</code>이에요. 토큰은 <code>****</code>로만 보이고 전체가 나오는 일은 없어요.</li>
 <li>버그 설정은 쓸 때만 봐요. 잘못된 <code>bug_from_branch</code>, 잘못된 <code>bug_url</code>, 없는 프로필을 가리키는 버그, 공백이나 쉼표가 든 버그 ID예요.</li>
 </ul>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 '^  ! .*\(bug\|profile odd\)'
-  ! rbt profile odd: bug_from_branch is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`; new posts ignore it
+  ! rbt.yaml line 50: profiles[2].bug_detect: not on or off, read as on
     fix: my-workspace config edit rbt
   ! rbt profile odd: bug_url must start with http:// or https://
     fix: my-workspace config edit rbt
+  ! rbt profile odd: bug_patterns entry 1 is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`; new posts skip it
+    fix: my-workspace config edit rbt
+  ! rbt profile odd: bug_patterns entry 2: id "{1}-{3}" uses {3} but the match has 2 group(s); new posts skip it
+    fix: my-workspace config edit rbt
 --
+  ! JIRA-1240 is both a review request alias and a bug ID
+    fix: use alias:JIRA-1240 or bug:JIRA-1240, or rename one
   ! bug JIRA 7: profile gone is not in rbt.yaml; its link uses the active profile's bug_url
     fix: run my-workspace addons to check add-on rbt
   ! bug JIRA 7 holds a space or comma, so review update cannot send it to rbt
     fix: review alias edit p72-fix --drop-bug 'JIRA 7' --bug &lt;new id&gt;</code></pre>
-<figcaption>버그 경고만 보여 드려요. 경고마다 고치는 방법이 한 줄씩 붙고, 어떤 것도 동작을 막지는 않아요.</figcaption>
+<figcaption>버그 경고만 보여요. odd 프로필과 JIRA 7 버그는 파일에 손으로 적어 넣었어요. 경고마다 fix 줄이 있고, 어느 경고도 동작을 막지 않아요.</figcaption>
 </figure>
 <h2 id="common-problems"><a class="anchor" href="#common-problems">자주 만나는 문제</a></h2>
 <p>메시지마다 문제 해결 페이지에 뜻과 해결 방법이 있어요.</p>
@@ -1469,6 +1636,14 @@ rbt
 <td><a href="#saving-review-requests">리뷰 요청 저장하기</a>: rbt는 버그를 더할 수만 있어서 Replace는 저장한 기록만 바꾸고 다른 것은 바꾸지 않아요.</td>
 </tr>
 <tr>
+<td>원하지 않은 버그 ID가 새 게시물에서 제안되거나 보내졌어요</td>
+<td><a href="#finding-bug-ids">새 게시물의 버그 ID 찾기</a>: 체크리스트에서 체크를 풀거나, <code>--no-bugs</code>로 게시하거나, 프로필에 내 패턴을 정하거나, <code>--bug-detect off</code>로 찾기를 끄세요.</td>
+</tr>
+<tr>
+<td><code>api_token</code>을 보내지 않았다는 줄이 나와요</td>
+<td><a href="#api-token">API 토큰</a>: RBTools 0.6에는 <code>--api-token</code>이 없어서 토큰을 빼고, rbt는 전처럼 로그인해요.</td>
+</tr>
+<tr>
 <td>저장소 이름을 바꿨는데 연결이 옛 이름을 그대로 가지고 있어요</td>
 <td><a href="troubleshooting.html#other-add-ons-were-not-told">다른 애드온이 알림을 받지 못했어요</a></td>
 </tr>
@@ -1495,10 +1670,11 @@ cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... 
 <ul>
 <li><strong>rbt는 늘 쓸 수 있어요.</strong> <code>rbt-ordinary</code>는 애드온을 절대 거치지 않고, 애드온이나 코어가 없거나 고장 나면 래퍼는 인자를 그대로 둔 채 진짜 rbt를 실행해요.</li>
 <li><strong>내가 준 옵션이 이겨요.</strong> 프로필은 내가 입력한 옵션을 절대 덮어쓰지 않고, 애드온은 <code>.reviewboardrc</code>나 rbt의 어떤 설정 파일도 읽거나 쓰지 않아요.</li>
-<li><strong>명령줄에 로그인 정보가 없어요.</strong> 프로필에는 사용자 이름이나 비밀번호 항목이 없어요. 비밀처럼 보이는 extra 옵션은 경고를 하고, <code>--dry-run</code>에 출력되며 <code>rbt.yaml</code>에 평문으로 저장돼요.</li>
-<li><strong>export할 때의 로그인.</strong> 쿠키 파일은 <code>--with-rbt-cookies</code>를 줄 때만 담겨요. 암호화된 번들 안에만 있고, import는 이미 있는 <code>~/.rbtools-cookies</code>를 바꾸지도 따라가지도 않아요.</li>
+<li><strong>명령줄에 로그인 정보가 없어요.</strong> 프로필에는 사용자 이름이나 비밀번호 항목이 없어요. 비밀처럼 보이는 extra 옵션은 경고를 출력하고, <code>--dry-run</code>에 그대로 나오며 <code>rbt.yaml</code>에 평문으로 저장돼요.</li>
+<li><strong>API 토큰.</strong> 토큰은 나만 읽을 수 있는 <code>rbt.yaml</code>(모드 600)에 저장되고, 목록, 미리 보기, doctor, 메시지에는 <code>****</code>로 보여요. rbt가 <code>--api-token</code>을 받을 때만 rbt에 전해지고, 그 rbt가 실행되는 동안에는 토큰이 명령줄에 있어서 같은 컴퓨터의 다른 프로세스가 볼 수 있어요. 명령이 실행되는 동안 똑같이 보이는 <code>--api-token=</code>보다는 양식의 숨김 칸으로 정하세요.</li>
+<li><strong>내보낼 때의 로그인 정보.</strong> 쿠키 파일은 <code>--with-rbt-cookies</code>를, API 토큰은 <code>--with-rbt-tokens</code>를 주지 않으면 빠져요. 둘 다 암호화된 번들 안에만 있고, 가져오기는 이미 있는 <code>~/.rbtools-cookies</code>를 바꾸거나 따라가지 않아요.</li>
 <li><strong>업데이트는 알맞은 서버로 가요.</strong> <code>review update</code>는 다른 서버의 별칭이거나 서버를 알 수 없으면 거부해요.</li>
-<li><strong>질문에는 사람이 필요해요.</strong> 저장 양식, 버그 질문, 연결 질문은 터미널에서만 열리고, 미리 입력한 키는 버리고, Ctrl-C는 답으로 치지 않아요. 터미널이 없으면 아무것도 묻지 않고 어떤 저장소도 연결하지 않아요. 버그 ID를 붙인 게시물은 저장되고, 저장된 요청은 버그만 더해지며, 매번 stderr에 한 줄이 나와요. 터미널이란 <code>/dev/tty</code>를 열 수 있다는 뜻이라서, 스크립트, cron, CI, <code>setsid</code>에는 터미널이 없어요.</li>
+<li><strong>질문은 사람이 있어야 해요.</strong> 저장 양식, 버그 질문, 게시 전 버그 ID 체크리스트, 지우기 전 y/N, 연결 질문은 터미널에서만 열리고, 미리 입력된 키는 버리며, Ctrl-C는 답하지 않은 것으로 봐요. 터미널이 없으면 아무것도 묻지 않고 저장소도 연결하지 않아요. 버그 ID가 붙은 게시물은 저장되고, 저장된 요청은 버그만 더해지며 그때마다 stderr에 한 줄이 나오고, 물어봐야 하는 버그 ID는 보내지 않아요. 이름이 없거나 분명하지 않으면 짐작하지 않고 종료 코드 75로 끝나요. 터미널이 있다는 것은 <code>/dev/tty</code>를 열 수 있다는 뜻이라서, 스크립트, cron, CI, <code>setsid</code>에는 터미널이 없어요.</li>
 <li><strong>버그는 내 기록일 뿐이에요.</strong> 애드온은 Review Board와 직접 통신하지 않아요. 버그는 rbt가 보내고, rbt는 버그를 더할 수만 있고 지우지는 못해요. 버그를 쓰지 않는다면 달라지는 것은 없어요.</li>
 <li><strong>여러 터미널.</strong> <code>rbt.yaml</code>과 <code>rbt.reviews.yaml</code>에 쓸 때는 <code>repo.yaml</code>처럼 항상 파일 잠금을 걸어요. <code>review profile rm --force</code>는 먼저 <code>rbt.yaml</code>을 상태 디렉터리에 백업해요.</li>
 <li><strong>터미널 출력.</strong> 저장한 이름과 메모에 든 제어 문자는 출력하기 전에 지워요.</li>

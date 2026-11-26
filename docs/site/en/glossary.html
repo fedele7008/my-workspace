@@ -113,6 +113,14 @@
 <dd>A short name you give one review request, such as <code>p72-fix</code>, so you do not have to remember its number. <code>review update p72-fix</code> then posts your new changes to it. Do not mix it up with the <a href="#alias">alias</a> of a repo profile. See <a href="addon-rbt.html#bugs-and-aliases">Bugs and aliases</a>.</dd>
 <dt id="bug-id">Bug ID</dt>
 <dd>The number of a ticket in your bug tracker, such as <code>JIRA-1234</code>. You can file review requests under bug IDs to find them again. Bug IDs are optional. See <a href="addon-rbt.html#bug-ids-on-a-post">Bug IDs on a post</a>.</dd>
+<dt id="picker-section">Picker section</dt>
+<dd>A part of a <a href="#picker">picker</a> with its own title line and header row. The rbt add-on shows review requests and bugs as two sections, so the two kinds never mix. Tab or the Left and Right arrows jump from one section to the other, and a section with nothing that matches is hidden. See <a href="addon-rbt.html#telling-aliases-from-bugs">Telling aliases and bugs apart</a>.</dd>
+<dt id="kind-prefix">Kind prefix</dt>
+<dd>The word <code>alias:</code> or <code>bug:</code> in front of a name, such as <code>bug:JIRA-1240</code>. It tells the rbt add-on which kind of name you mean when one word is both a <a href="#review-request-alias">review request alias</a> and a <a href="#bug-id">bug ID</a>. Every command that takes a saved name accepts it. See <a href="addon-rbt.html#telling-aliases-from-bugs">Telling aliases and bugs apart</a>.</dd>
+<dt id="bug-pattern">Bug pattern</dt>
+<dd>A regular expression that finds bug IDs in your branch name and commit messages when you post a new review request. The first group in parentheses is the ID, or a template such as <code>{1}-{2}</code> puts it together. Without patterns of your own, the rbt add-on uses a built-in one for IDs such as <code>JIRA-15</code>, and it asks before it sends what it found. See <a href="addon-rbt.html#finding-bug-ids">Finding bug IDs on a new post</a>.</dd>
+<dt id="api-token">API token</dt>
+<dd>A long secret string from Review Board that lets rbt log in without your password. An rbt profile can hold one in <code>api_token</code>. It is shown only as <code>****</code> and is sent only to an rbt that accepts <code>--api-token</code>, which RBTools 0.6 does not. See <a href="addon-rbt.html#api-token">API token</a>.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
 <p>You meet these words when you read a warning, fix a problem or write your own add-on.</p>

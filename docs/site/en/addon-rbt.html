@@ -98,6 +98,7 @@
 <ul>
 <li><a href="#what-a-profile-holds">What a profile holds</a></li>
 <li><a href="#creating-and-changing-profiles">Creating and changing profiles</a></li>
+<li><a href="#api-token">API token</a></li>
 <li><a href="#choosing-a-profile">Choosing a profile</a></li>
 <li><a href="#rbt-0-6-and-your-own-options">RBTools 0.6 and your own options</a></li>
 </ul>
@@ -113,6 +114,7 @@
 <ul>
 <li><a href="#saving-review-requests">Saving review requests</a></li>
 <li><a href="#bug-ids-on-a-post">Bug IDs on a post</a></li>
+<li><a href="#finding-bug-ids">Finding bug IDs on a new post</a></li>
 <li><a href="#bugs-and-aliases">Bugs and aliases</a></li>
 <li><a href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a></li>
 <li><a href="#updating-a-review">Updating a review</a></li>
@@ -439,8 +441,18 @@ the original rbt: rbt-ordinary</code></pre>
 <td>each command whose option list has it</td>
 </tr>
 <tr>
+<td><code>api_token</code></td>
+<td><code>--api-token</code>, but only when the installed rbt has that option. RBTools 0.6 does not.</td>
+<td>every rbt command except <code>list-repo-types</code></td>
+</tr>
+<tr>
+<td><code>bug_patterns</code>, <code>bug_detect</code></td>
+<td>nothing: rbt never sees them. The add-on uses them to find bug IDs in your branch and commits.</td>
+<td>a new <code>post</code>, when you gave no bug ID</td>
+</tr>
+<tr>
 <td><code>bug_from_branch</code></td>
-<td>nothing: rbt never sees it. The add-on uses it to find a bug ID in the branch name.</td>
+<td>nothing: the older single pattern, used only when <code>bug_patterns</code> is empty.</td>
 <td>a new <code>post</code>, when you gave no bug ID</td>
 </tr>
 <tr>
@@ -452,8 +464,38 @@ the original rbt: rbt-ordinary</code></pre>
 </table>
 </div>
 <p>Each option is added only to the commands that accept it, checked against the option lists of RBTools 0.6. That is why <code>--target-groups</code> shows up for <code>post</code> and not for <code>diff</code>.</p>
-<p>The last two fields are optional and only for people who track bugs. <code>bug_from_branch</code> is a regular expression that is matched against your git branch. The first group, or the whole match, becomes the bug ID of a new post. <code>bug_url</code> is a link with <code>{id}</code> where the bug ID goes, such as <code>https://jira.example/browse/{id}</code>. See <a href="#bug-ids-on-a-post">Bug IDs on a post</a> and <a href="#bugs-and-aliases">Bugs and aliases</a>.</p>
-<p>There is no field for a user name or password: they would sit on the command line where other users of the machine can read them. An extra option that looks like a secret still works, but adding one prints a warning, because it is stored in <code>rbt.yaml</code> in plain text.</p>
+<p>The bug fields are optional and only for people who track bugs. <code>bug_patterns</code> is a list of regular expressions that find bug IDs in your branch name and commit messages, and <code>bug_detect</code> turns that search <code>on</code> or <code>off</code>; it is on unless set to off. <code>bug_url</code> is a link with <code>{id}</code> where the bug ID goes, such as <code>https://jira.example/browse/{id}</code>. See <a href="#finding-bug-ids">Finding bug IDs on a new post</a> and <a href="#bugs-and-aliases">Bugs and aliases</a>.</p>
+<p>There is no field for a user name or password: they would sit on the command line where other users of the machine can read them. To log in without a password, use <code>api_token</code>, see <a href="#api-token">API token</a>. An extra option that looks like a secret still works, but adding one prints a warning, because it is stored in <code>rbt.yaml</code> in plain text.</p>
+<p><code>rbt.yaml</code> lists every field of every profile, each with a short comment that says what it does. A field you did not set is written empty, as <code>""</code>, <code>[]</code> or <code>false</code>, and empty means unset: it adds nothing. So when you open the file with <code>my-workspace config edit rbt</code>, you see every setting there is and can fill one in. Keys the file lacks are added the next time the add-on saves it, or when <code>config edit</code> opens it, and your own values and comments stay. Reading the file never changes it. Here is the profile work from the walk-through as the file holds it:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>sed -n '1,25p' ~/.config/my-workspace/rbt.yaml
+schema: 1
+default: "" # profile used when no link applies
+profiles:
+  - name: work
+    server: https://rb.example.com # Review Board server URL
+    repository: core # repository name on the server
+    repository_type: "" # repository type, e.g. git
+    repository_url: "" # repository URL for diffs outside a checkout
+    target_groups: core # default reviewer groups
+    target_people: "" # default reviewers
+    submit_as: "" # user name to post as
+    branch: "" # branch the change lands on
+    tracking_branch: "" # remote branch to diff against
+    parent: "" # parent branch to diff against
+    markdown: false # text fields are Markdown: true/false
+    publish: true # publish right away: true/false
+    open: false # open the review in a browser: true/false
+    disable_proxy: false # bypass the HTTP proxy: true/false
+    api_token: "" # sent only if rbt accepts --api-token
+    bug_from_branch: "" # old bug regex; bug_patterns wins
+    bug_url: "" # tracker link, {id} = bug ID
+    bug_detect: on # find bug IDs on new posts: on/off
+    bug_patterns: [] # regexes; first group = bug ID
+    extra: [] # more rbt options, e.g. --depends-on=12
+  - name: draft</code></pre>
+<figcaption>The first 25 lines. <code>default</code> names the default profile and is empty here. An extra option is stored as you wrote it.</figcaption>
+</figure>
 <h3 id="creating-and-changing-profiles"><a class="anchor" href="#creating-and-changing-profiles">Creating and changing profiles</a></h3>
 <p>Profiles live in <code>rbt.yaml</code>, next to <code>config.yaml</code> in your config directory. You rarely edit it by hand.</p>
 <p><code>review profile add NAME</code> with no options opens a form on a terminal, with one line per field, a checklist for the on/off options, a box for extra options and, when the repo add-on is on, a checklist of repos to link. With options it adds the profile straight away:</p>
@@ -468,33 +510,22 @@ work     https://rb.example.com
 draft    https://rb.example.com</code></pre>
 <figcaption>Two profiles, in the order of the file. Like every list of the add-on, it starts with a row that names its columns. The default column marks the default profile.</figcaption>
 </figure>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>cat ~/.config/my-workspace/rbt.yaml
-schema: 1
-profiles:
-  - name: work
-    server: https://rb.example.com
-    repository: core
-    target_groups: core
-    publish: true
-  - name: draft
-    server: https://rb.example.com
-    extra:
-      - --depends-on=12</code></pre>
-<figcaption>What rbt.yaml holds now. An extra option is stored as you wrote it.</figcaption>
-</figure>
 <p>Names are lower-case letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, start with a letter or digit, and have at most 32 characters.</p>
-<p>The two bug fields have their own flags, <code>--bug-from-branch</code> and <code>--bug-url</code>, and their own lines in the form. Both are optional. A value that cannot work is refused when you save it:</p>
+<p>The bug fields have their own flags and their own lines in the form, and all are optional: <code>--bug-pattern</code> adds a pattern that finds bug IDs (repeat it for more), <code>--bug-detect</code> takes <code>on</code> or <code>off</code>, and <code>--bug-url</code> sets the link to your tracker. On <code>review profile edit</code>, <code>--no-bug-patterns</code> removes the patterns. The older <code>--bug-from-branch</code> still works. A value that cannot work is refused when you save it:</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>review profile add jira --server https://rb.example.com --bug-from-branch '[A-Z]+-[0-9]+' --bug-url 'https://jira.example/browse/{id}'
+<pre><code><span class="p">$ </span>review profile add jira --server https://rb.example.com --bug-pattern '[A-Z]+-[0-9]+' --bug-url 'https://jira.example/browse/{id}'
 <span class="e">added rbt profile jira</span>
 <span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-url jira.example
 <span class="e">review profile add: bug-url must start with http:// or https://</span>
-<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-from-branch '([A-Z'
-<span class="e">review profile add: bug-from-branch is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`</span></code></pre>
-<figcaption>The branch pattern and the link are checked when you add the profile. Both mistakes exit with 2.</figcaption>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-pattern '([A-Z'
+<span class="e">review profile add: bug pattern 1 is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`</span>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-pattern '(JIRA)-?([0-9]+) =&gt; {1}-{3}'
+<span class="e">review profile add: bug pattern 1: id "{1}-{3}" uses {3} but the match has 2 group(s)</span>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-detect maybe
+<span class="e">review profile add: bug_detect must be on or off</span></code></pre>
+<figcaption>The patterns, the on/off setting and the link are checked when you add the profile. Every mistake exits with 2. <a href="#finding-bug-ids">Finding bug IDs on a new post</a> explains the patterns.</figcaption>
 </figure>
-<p>A link is saved in <code>rbt.yaml</code> in plain text and printed on your screen. Never put a password or a token in it.</p>
+<p>A link is saved in <code>rbt.yaml</code> in plain text and printed on your screen. Never put a password or a token in it. A token has a field of its own, see <a href="#api-token">API token</a>.</p>
 <p><code>review profile edit [NAME]</code> reopens the form with the current values, or changes only the options you give. Without a name, or with one that matches no profile, a terminal lets you pick the profile first, see <a href="#picking-a-name">When a name is missing or unclear</a>. An empty value clears an option, <code>--extra</code> replaces all the extra options with the ones you give, and <code>--no-extra</code> removes them all. Esc or Ctrl-C closes a form with nothing written and exit 130.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
@@ -503,10 +534,49 @@ profiles:
 <span class="e">review profile add: extra option --bogus is not an rbt 0.6 option</span>
 <span class="p">$ </span>review profile add pw --server https://rb.example.com --extra --password=secret
 <span class="e">added rbt profile pw</span>
-<span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run</span></code></pre>
+<span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run; put an API token in api_token instead: review profile edit pw --api-token=...</span></code></pre>
 <figcaption>A taken name and an option rbt 0.6 does not have are refused with exit 2. The password warning does not stop the add.</figcaption>
 </figure>
 <p><code>review profile rm [NAME]</code> removes a profile. On a terminal it first asks <code>remove rbt profile draft? [y/N]</code>, and only <code>y</code> or <code>yes</code> removes it. Without a terminal a name you typed is removed without asking, so scripts keep working. It refuses while a repo is linked to the profile and lists the links. With <code>--force</code> it backs up <code>rbt.yaml</code> first and removes the profile, its links and its place as the default in one step, see <a href="#linking-repos">Linking repos</a>.</p>
+<h3 id="api-token"><a class="anchor" href="#api-token">API token</a></h3>
+<p>Review Board can give you an <a href="glossary.html#api-token">API token</a>, a long secret string that logs rbt in without your password. A profile can hold one in its <code>api_token</code> field, and the add-on hands it to rbt as <code>--api-token</code>, but only when the installed rbt has that option.</p>
+<p>On a terminal, set it in the profile form, in the line <code>api token (hidden; blank keeps it, - clears it)</code>, right after the server. What you type is not shown, a blank answer keeps the current token, and <code>-</code> removes it. For scripts there is <code>--api-token=TOKEN</code> on <code>review profile add</code> and <code>review profile edit</code>. A token on a command line can be seen by other processes on the machine while that command runs, so the add-on reminds you, and the form is the better way:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile edit work --api-token=0123fake-token
+<span class="e">note: a token given with --api-token is visible to other processes while the command runs; to keep it off the command line, type it in the hidden field of: review profile edit work</span>
+<span class="e">updated rbt profile work</span>
+<span class="p">$ </span>review profile ls
+profile  server                  default  token
+work     https://rb.example.com           ****
+draft    https://rb.example.com</code></pre>
+<figcaption>The token is a made-up example. Lists show it only as <code>****</code>, and the token column appears once a profile has one.</figcaption>
+</figure>
+<p><strong>RBTools 0.6 has no <code>--api-token</code>.</strong> The option came with RBTools 0.7. The add-on never guesses from a version number: it asks rbt itself, by reading <code>rbt post --help</code>, and remembers the answer for a day, or until rbt is replaced. When rbt does not have the option, the token is left out, rbt logs in as it always did, and one line says so:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (linked to p72)</span>
+<span class="e">api_token of rbt profile work not sent: this rbt does not accept --api-token</span>
+rbt diff --server=https://rb.example.com --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+<figcaption>RBTools 0.6. The token is kept in the profile and nothing else changes.</figcaption>
+</figure>
+<p>With an rbt that accepts the option, the token is added like any other profile option, and every printout shows it as <code>****</code>. The real token reaches only rbt:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run diff
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt diff --server=https://rb.example.com --api-token=**** --repository=core
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --api-token=**** (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span></code></pre>
+<figcaption>On a machine whose rbt lists --api-token in its help. The dry run masks the token.</figcaption>
+</figure>
+<p>A token you type on the rbt line yourself wins, and the profile's token is not added then. <a href="#checking-with-doctor">Doctor</a> says when the token cannot be used on this rbt, and <code>review profile edit work --api-token=-</code> removes it. An export leaves tokens out unless you ask for them, see <a href="#moving-to-another-machine">Moving to another machine</a>.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 api_token
+  ! rbt profile work: api_token is not used: this rbt does not accept --api-token (RBTools 0.6 has none)
+    fix: nothing to do: rbt logs in as before, and the token is sent once rbt accepts --api-token (see API token in the rbt add-on docs); to remove it: review profile edit work --api-token=-</code></pre>
+</figure>
 <h3 id="choosing-a-profile"><a class="anchor" href="#choosing-a-profile">Choosing a profile</a></h3>
 <p>Several things can pick the profile for a call. The first one that applies wins:</p>
 <ol>
@@ -659,7 +729,7 @@ nothere  work     dangling: no repo nothere</code></pre>
 <p>The offer happens after rbt has finished, and rbt's own output and exit status are never changed. The add-on reads rbt's output on its way to your terminal. On a terminal rbt still writes to a terminal, so its login message and its <code>Username:</code> prompt appear in the same order as without the add-on.</p>
 <p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>. Its fields come in this order:</p>
 <ul>
-<li><code>new bug (optional)</code>: first, and the cursor starts here. Type a bug that is new. Several are allowed, separated by commas. Bug IDs of this post that you have not saved before are already filled in.</li>
+<li><code>new bug (optional)</code>: first, and the cursor starts here. Type a bug that is new. Several are allowed, separated by commas. Bug IDs of this post that you have not saved before are already filled in, and so is every ID the add-on found on its own, see <a href="#finding-bug-ids">Finding bug IDs on a new post</a>.</li>
 <li><code>existing bugs (space picks)</code>: tick bugs you saved before. The bugs of this post come first, already ticked, then the others, the most recently used first. This list shows only when you have saved some.</li>
 <li><code>alias</code>: filled in with a suggestion, the repo's name plus the current git branch, like <code>p72-fix-login</code>. A number such as <code>-2</code> is added to keep it unique. You can edit it.</li>
 <li><code>note (optional)</code>: anything you want to remember.</li>
@@ -782,25 +852,98 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 <figcaption>Both sources are named. Without <code>--bug</code>, a single <code>--bugs-closed</code> goes to rbt as you typed it; two or more are joined into one the same way, so none is lost.</figcaption>
 </figure>
 <p>A profile with <code>--extra --bugs-closed=7</code> keeps working, but only as a default. It applies when you give no bug ID, and any <code>--bug</code> or <code>--bugs-closed</code> you type replaces it.</p>
-<p>A profile can also find the bug ID for you. With <code>bug_from_branch</code> set, a branch such as <code>JIRA-1234-fix-login</code> gives the ID <code>JIRA-1234</code> on a new post. This happens only when you gave no bug ID and no <code>-r</code> or <code>-u</code>, so an update never guesses:</p>
+<p>The add-on can also find bug IDs for you, in your branch name and your commit messages, and offer them before a new post. This happens only when you gave no bug ID and no <code>-r</code> or <code>-u</code>, so an update never guesses. See <a href="#finding-bug-ids">Finding bug IDs on a new post</a>.</p>
+<p><code>--no-bugs</code> turns off the IDs the add-on would add by itself: the ones it finds in your branch and commits, and on <code>review update</code> the saved request's. IDs you type yourself stay.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>git branch --show-current
-JIRA-1234-fix-login
-<span class="p">$ </span>rbt --profile jira --dry-run post
-<span class="e">→ rbt profile jira (--profile)</span>
-rbt post --server=https://rb.example.com --bugs-closed=JIRA-1234
-<span class="e">injected: --server=https://rb.example.com (profile jira)</span>
-<span class="e">injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)</span></code></pre>
-<figcaption>The profile jira has <code>bug_from_branch</code> set to <code>[A-Z]+-[0-9]+</code>.</figcaption>
-</figure>
-<p><code>--no-bugs</code> turns off the IDs the add-on would add by itself: the branch's, and on <code>review update</code> the saved request's. IDs you type yourself stay.</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>rbt --profile jira --dry-run post --no-bugs
-<span class="e">→ rbt profile jira (--profile)</span>
-rbt post --server=https://rb.example.com
-<span class="e">injected: --server=https://rb.example.com (profile jira)</span></code></pre>
+<pre><code><span class="p">$ </span>rbt --dry-run post --no-bugs
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>On the branch jira-12-fix-login, where the add-on would otherwise find JIRA-12 and JIRA-15.</figcaption>
 </figure>
 <p>What happens after the post is in <a href="#saving-review-requests">Saving review requests</a>: a form that opens filled in on a terminal, and a save by itself without one. The add-on never reads <code>.reviewboardrc</code> and never talks to Review Board. rbt sends the bugs, and the add-on only keeps your own record of them.</p>
+<h3 id="finding-bug-ids"><a class="anchor" href="#finding-bug-ids">Finding bug IDs on a new post</a></h3>
+<p>When you post a new review request without naming a bug, the add-on looks for bug IDs in your work and offers them, so you do not have to copy them by hand. It reads only your local git, never the network, in two places:</p>
+<ul>
+<li>the name of your branch, such as <code>jira-12-fix-login</code>;</li>
+<li>the commit messages of your branch, subject and body: the commits since your branch left its base, newest first, at most 50. The base is the profile's <code>tracking_branch</code>, else the branch's upstream, else the first of <code>origin/HEAD</code>, <code>origin/main</code>, <code>origin/master</code>, <code>main</code> and <code>master</code> that exists.</li>
+</ul>
+<p>Each ID is reported once, where it was first found. The search runs only for an <code>rbt post</code> that creates a new request, and only with an rbt profile in use. It does not run when you give <code>--bug</code>, <code>--bugs-closed</code> or <code>--no-bugs</code>, for <code>post -r</code> or <code>-u</code>, for <code>review update</code>, with <code>--no-profile</code>, or when the profile sets <code>bug_detect: off</code>.</p>
+<p><strong>Without any setup</strong> the add-on looks for IDs shaped like a JIRA key: a capital letter, more capitals or digits, a hyphen and a number, such as <code>JIRA-15</code> or <code>CORE2-7</code>. In a branch name it also accepts lower case and turns it into capitals, so <code>jira-12-fix-login</code> gives <code>JIRA-12</code>. In commit messages it accepts capitals only, so ordinary words stay quiet. It skips keys that name an encoding, a hash, a standard or a platform rather than a ticket, such as UTF-8, SHA-256, ISO-8601, MD-5, CRC-32, RFC-2616 and X86-64.</p>
+<p><strong>Checking first.</strong> <code>--dry-run</code> asks nothing. It prints each ID it found and where, and what a terminal would be asked:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>git branch --show-current
+jira-12-fix-login
+<span class="p">$ </span>rbt --dry-run post
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">detected: JIRA-12 (branch jira-12-fix-login)</span>
+<span class="e">detected: JIRA-15 (commit 5b9ae24: fix null deref in the login handler (JIRA-15))</span>
+<span class="e">would ask: JIRA-12 (ticked), JIRA-15</span></code></pre>
+<figcaption>The branch has two commits. One mentions JIRA-15. The other mentions UTF-8 and SHA-256, which are not tickets, so they are skipped.</figcaption>
+</figure>
+<p>When no base branch can be found, only the branch name is read, and the dry run adds the line <code>bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)</code>.</p>
+<p><strong>What is sent, and what is asked.</strong> What the built-in pattern finds, and every ID found in a commit message, is only a suggestion. On a terminal a short checklist appears before rbt starts. An ID from the branch name is ticked, and IDs from commits are not, each with where it was found. Enter posts with the ticked IDs as one <code>--bugs-closed</code>, and Esc posts without them; the post happens either way.</p>
+<figure class="term" data-ui>
+<pre><code>┃ Detected bug IDs — add to --bugs-closed?
+┃ &gt; ✓ JIRA-12   (branch jira-12-fix-login)
+┃   • JIRA-15   (commit 5b9ae24: fix null deref in the login handler (JIRA-15))
+
+space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without</code></pre>
+<figcaption><code>rbt post</code> on the branch above. Space ticks or unticks, Enter posts.</figcaption>
+</figure>
+<p>Every ID found, ticked or not, is filled in the <code>new bug (optional)</code> field of the save form after the post, so you can still keep it in your own record. Without a terminal nothing is asked and nothing found this way is sent.</p>
+<p><strong>Your own patterns.</strong> If your tracker's IDs look different, give the profile its own <a href="glossary.html#bug-pattern">bug patterns</a> in <code>bug_patterns</code>. Each entry is a regular expression, matched against the branch name and the commit messages, as written. The first group in parentheses is the ID, or the whole match when the pattern has no group. Once a profile has any pattern of its own, the built-in one is not used for it. An ID that your own pattern finds in the branch name is sent without asking. For a tracker that writes <code>Bug 123456</code>, where the ID is the number:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add bugs --server https://rb.example.com --bug-pattern '[Bb]ug[ _-]?([0-9]+)'
+<span class="e">added rbt profile bugs</span>
+<span class="p">$ </span>git branch --show-current
+bug-123456-fix
+<span class="p">$ </span>rbt --profile bugs --dry-run post
+<span class="e">→ rbt profile bugs (--profile)</span>
+rbt post --server=https://rb.example.com --bugs-closed=123456
+<span class="e">injected: --server=https://rb.example.com (profile bugs)</span>
+<span class="e">injected: --bugs-closed=123456 (branch bug-123456-fix)</span>
+<span class="e">detected: 123456 (branch bug-123456-fix)</span>
+<span class="e">detected: 123457 (commit 46ae3ec: Bug 123457: add a test for the login redirect)</span>
+<span class="e">would ask: 123457</span></code></pre>
+<figcaption>The branch gave 123456 through the profile's own pattern, so it is sent. 123457 came from a commit, so a terminal would ask about it.</figcaption>
+</figure>
+<p>When the ID has to be put together from parts, add a template after <code>=&gt;</code>, where <code>{1}</code>, <code>{2}</code> and so on are the groups of the match. <code>(JIRA)-?([0-9]+) =&gt; {1}-{2}</code> turns both <code>JIRA-15</code> and <code>JIRA15</code> into <code>JIRA-15</code>. Repeat <code>--bug-pattern</code> for more patterns, up to 16. In <code>rbt.yaml</code> a plain pattern is a string, and one with a template is a <code>match</code> and <code>id</code> pair:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile edit bugs --bug-pattern '[Bb]ug[ _-]?([0-9]+)' --bug-pattern '(JIRA)-?([0-9]+) =&gt; {1}-{2}'
+<span class="e">updated rbt profile bugs</span>
+<span class="p">$ </span>grep -A3 'bug_patterns: #' ~/.config/my-workspace/rbt.yaml | tail -4
+    bug_patterns: # regexes; first group = bug ID
+      - '[Bb]ug[ _-]?([0-9]+)'
+      - match: (JIRA)-?([0-9]+)
+        id: '{1}-{2}'</code></pre>
+</figure>
+<p>A result that rbt could not take is dropped: one with a space or a comma, one that starts with <code>-</code>, <code>alias:</code> or <code>bug:</code>, and one longer than 64 characters. A pattern that does not compile, or a template that names a group the pattern lacks, is refused when you save it, and <a href="#checking-with-doctor">doctor</a> reports one that was written by hand. The older <code>bug_from_branch</code> still works as a single pattern while <code>bug_patterns</code> is empty.</p>
+<p>In the profile form, the <code>bug patterns</code> box tries your patterns as you type, on the current branch name and the subject of the last commit, and a mistake shows right there:</p>
+<figure class="term" data-ui>
+<pre><code>  bug patterns (one per line; REGEX or REGEX =&gt; TEMPLATE)
+  branch bug-123456-fix → 123456
+  commit "Bug 123457: add a test for the login redirect" → 123457
+  [Bb]ug[ _-]?([0-9]+)</code></pre>
+<figcaption>Part of <code>review profile edit bugs</code> on the branch bug-123456-fix. With no pattern in the box, the lines start with <code>built-in:</code> and show what the built-in pattern finds.</figcaption>
+</figure>
+<p><strong>Turning it off.</strong> <code>--no-bugs</code> skips it for one post. <code>--bug-detect off</code> turns it off for a profile, also for the profile's own patterns, and <code>--bug-detect on</code> turns it back on. In the form it is the option <code>find bug IDs on new posts (bug_detect)</code>. Without a profile in use nothing is searched, so a post never depends on it.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile edit bugs --bug-detect off
+<span class="e">updated rbt profile bugs</span>
+<span class="p">$ </span>rbt --profile bugs --dry-run post
+<span class="e">→ rbt profile bugs (--profile)</span>
+rbt post --server=https://rb.example.com
+<span class="e">injected: --server=https://rb.example.com (profile bugs)</span></code></pre>
+</figure>
 <h3 id="bugs-and-aliases"><a class="anchor" href="#bugs-and-aliases">Bugs and aliases</a></h3>
 <p>Two kinds of record help you find a review request again. An alias names one review request. A bug is a bug or ticket number, free text like <code>JIRA-1234</code>, with an optional title and note, that review requests are filed under. A review request can belong to several bugs, or to none, so the same fix can sit under two tickets.</p>
 <p>Aliases are unique across all servers, so <code>review update p72-fix</code> never needs a server name. The records are kept in <code>rbt.reviews.yaml</code>.</p>
@@ -1326,6 +1469,20 @@ checksums: OK (5 files)
 secrets:   1 cookie (rbt: rbt cookies)
 shells:    none recorded</code></pre>
 </figure>
+<p>API tokens stay home too. An export leaves the <code>api_token</code> of each profile out of the bundle and says so, and the profile travels without it. With <code>--with-rbt-tokens</code> the tokens go into the encrypted bundle, and export names them among the secrets without showing them:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work.mwbundle
+<span class="e">export: rbt: api_token of rbt profile work left out; export --with-rbt-tokens to include it</span>
+<span class="e">export: wrote /home/you/bundles/work.mwbundle (2 add-ons, 4 files)</span>
+<span class="e">export: bundle contains no secrets</span>
+/home/you/bundles/work.mwbundle
+<span class="p">$ </span>my-workspace export work-token.mwbundle --with-rbt-tokens
+<span class="e">export: wrote /home/you/bundles/work-token.mwbundle (2 add-ons, 4 files)</span>
+<span class="e">export: bundle contains 1 secrets (rbt: rbt api_token (profile work))</span>
+<span class="e">export:   token in rbt/rbt.yaml line 19 (rbt api_token (profile work))</span>
+/home/you/bundles/work-token.mwbundle</code></pre>
+<figcaption>The first export leaves the token of the profile work out. The second packs it.</figcaption>
+</figure>
 <p>On the new machine, the import merges as everywhere else: what you already have there wins, and the import says what it kept. The cookie file is written only when the new machine has none, with mode 600, and never replaces a login you already have.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace import work.mwbundle --yes --no-clone
@@ -1387,12 +1544,14 @@ Names
 rbt
   ✓ rbt /usr/local/bin/rbt (RBTools 0.6.3)
   ✓ no rbt command is shadowed
-  ✓ rbt.yaml: 2 profiles, 2 links
-  ✓ rbt.reviews.yaml: 1 alias, 1 bug
+  ✓ rbt.yaml: 2 profiles, 4 links
+  ! JIRA-1240 is both a review request alias and a bug ID
+    fix: use alias:JIRA-1240 or bug:JIRA-1240, or rename one
+  ✓ rbt.reviews.yaml: 3 aliases, 2 bugs
   ✓ repo.resolve is available; rbt profile links can apply
   ! rbt profile link nothere -&gt; work is dangling: no repo nothere is registered
     fix: if the repo was renamed: review link &lt;new-name&gt; work, then review unlink nothere; or just: review unlink nothere</code></pre>
-<figcaption>Only the part of the report about names and the rbt add-on is shown. The warning is a link to a repo that is not registered.</figcaption>
+<figcaption>Only the part of the report about names and the rbt add-on is shown. The two warnings are a name that is both an alias and a bug ID, and a link to a repo that is not registered.</figcaption>
 </figure>
 <h3 id="what-doctor-checks"><a class="anchor" href="#what-doctor-checks">What doctor checks</a></h3>
 <p>For the rbt add-on, doctor looks at:</p>
@@ -1401,21 +1560,29 @@ rbt
 <li><code>rbt.yaml</code> and <code>rbt.reviews.yaml</code>: how many profiles, links, aliases and bugs they hold, and a file that cannot be read.</li>
 <li>Whether the repo add-on can say which repo you are in. It warns about a missing repo add-on only when you have links.</li>
 <li>Links to repos that no longer exist, with the commands that fix them. A rename that was missed shows up here too, because the saved data and the repo list are what count.</li>
-<li>Bug settings, only when you use them: an invalid <code>bug_from_branch</code>, a bad <code>bug_url</code>, a bug that names a missing profile, and a bug ID with a space or comma.</li>
+<li>Bug settings, only when you use them: a <code>bug_patterns</code> entry that does not compile or whose template names a group the pattern lacks, a <code>bug_detect</code> that is neither on nor off, an invalid <code>bug_from_branch</code>, a bad <code>bug_url</code>, a bug that names a missing profile, and a bug ID with a space or comma.</li>
+<li>Names that are both a review request alias and a bug ID, with the prefixes that tell them apart.</li>
+<li>An <code>api_token</code> that this rbt cannot take, because it has no <code>--api-token</code>. The token is shown as <code>****</code>, never in full.</li>
 <li>A switch of this terminal that names a profile that is gone, when the add-on is run by hand.</li>
 </ul>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 '^  ! .*\(bug\|profile odd\)'
-  ! rbt profile odd: bug_from_branch is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`; new posts ignore it
+  ! rbt.yaml line 50: profiles[2].bug_detect: not on or off, read as on
     fix: my-workspace config edit rbt
   ! rbt profile odd: bug_url must start with http:// or https://
     fix: my-workspace config edit rbt
+  ! rbt profile odd: bug_patterns entry 1 is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`; new posts skip it
+    fix: my-workspace config edit rbt
+  ! rbt profile odd: bug_patterns entry 2: id "{1}-{3}" uses {3} but the match has 2 group(s); new posts skip it
+    fix: my-workspace config edit rbt
 --
+  ! JIRA-1240 is both a review request alias and a bug ID
+    fix: use alias:JIRA-1240 or bug:JIRA-1240, or rename one
   ! bug JIRA 7: profile gone is not in rbt.yaml; its link uses the active profile's bug_url
     fix: run my-workspace addons to check add-on rbt
   ! bug JIRA 7 holds a space or comma, so review update cannot send it to rbt
     fix: review alias edit p72-fix --drop-bug 'JIRA 7' --bug &lt;new id&gt;</code></pre>
-<figcaption>Only the bug warnings are shown. Each warning comes with a fix line, and none of them stops anything from working.</figcaption>
+<figcaption>Only the bug warnings are shown. The profile odd and the bug JIRA 7 were written into the files by hand. Each warning comes with a fix line, and none of them stops anything from working.</figcaption>
 </figure>
 <h2 id="common-problems"><a class="anchor" href="#common-problems">Common problems</a></h2>
 <p>Each message has an entry on the Troubleshooting page with what it means and how to fix it.</p>
@@ -1469,6 +1636,14 @@ rbt
 <td><a href="#saving-review-requests">Saving review requests</a>: rbt only adds bugs, so Replace changes your saved record and nothing else.</td>
 </tr>
 <tr>
+<td>A bug ID you did not want was offered, or sent, on a new post</td>
+<td><a href="#finding-bug-ids">Finding bug IDs on a new post</a>: untick it in the checklist, post with <code>--no-bugs</code>, give the profile its own patterns, or turn the search off with <code>--bug-detect off</code>.</td>
+</tr>
+<tr>
+<td>A line says the <code>api_token</code> was not sent</td>
+<td><a href="#api-token">API token</a>: RBTools 0.6 has no <code>--api-token</code>, so the token is left out and rbt logs in as before.</td>
+</tr>
+<tr>
 <td>A link keeps a repo's old name after a rename</td>
 <td><a href="troubleshooting.html#other-add-ons-were-not-told">Other add-ons were not told</a></td>
 </tr>
@@ -1496,9 +1671,10 @@ cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... 
 <li><strong>rbt stays reachable.</strong> <code>rbt-ordinary</code> never goes through the add-on, and a broken or missing add-on or core makes the wrapper run the real rbt with your arguments unchanged.</li>
 <li><strong>Your own options win.</strong> A profile never overrides an option you typed, and the add-on never reads or writes <code>.reviewboardrc</code> or any rbt settings file.</li>
 <li><strong>No logins on the command line.</strong> Profiles have no user name or password field. An extra option that looks like a secret warns, and is printed by <code>--dry-run</code> and kept in plain text in <code>rbt.yaml</code>.</li>
-<li><strong>Your login on export.</strong> The cookie file is left out unless you pass <code>--with-rbt-cookies</code>. It stays inside the encrypted bundle, and import never replaces or follows an existing <code>~/.rbtools-cookies</code>.</li>
+<li><strong>Your API token.</strong> It is kept in <code>rbt.yaml</code>, which only you can read (mode 600), and shown as <code>****</code> in lists, dry runs, doctor and messages. It goes to rbt only when rbt accepts <code>--api-token</code>; while that rbt runs, the token is on its command line, where other processes on the machine can see it. Set it in the form's hidden field rather than with <code>--api-token=</code>, which is visible the same way while the command runs.</li>
+<li><strong>Your login on export.</strong> The cookie file is left out unless you pass <code>--with-rbt-cookies</code>, and API tokens unless you pass <code>--with-rbt-tokens</code>. Both stay inside the encrypted bundle, and import never replaces or follows an existing <code>~/.rbtools-cookies</code>.</li>
 <li><strong>Updates go to the right server.</strong> <code>review update</code> refuses an alias on another server, and when it cannot tell the server.</li>
-<li><strong>Questions need a person.</strong> The save form, the bug question and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal nothing is asked and no repo is linked. A post with bug IDs is saved, and a saved request only gains bugs, each with one line on stderr. A terminal means <code>/dev/tty</code> can be opened, so scripts, cron, CI and <code>setsid</code> have none.</li>
+<li><strong>Questions need a person.</strong> The save form, the bug question, the bug ID checklist before a post, the y/N before a removal and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal nothing is asked and no repo is linked. A post with bug IDs is saved, a saved request only gains bugs, each with one line on stderr, and a bug ID that would need asking is not sent. A missing or unclear name exits 75 instead of guessing. A terminal means <code>/dev/tty</code> can be opened, so scripts, cron, CI and <code>setsid</code> have none.</li>
 <li><strong>Bugs are your own record.</strong> The add-on never talks to Review Board: rbt sends the bugs, and rbt can add them but never remove them. If you do not use bugs, you see no change.</li>
 <li><strong>Several terminals.</strong> Every write to <code>rbt.yaml</code> and <code>rbt.reviews.yaml</code> happens under a file lock, like <code>repo.yaml</code>. <code>review profile rm --force</code> backs up <code>rbt.yaml</code> into the state directory first.</li>
 <li><strong>Terminal output.</strong> Control characters in saved names and notes are removed before anything is printed.</li>

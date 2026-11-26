@@ -113,6 +113,14 @@
 <dd>번호를 외우지 않아도 되도록 리뷰 요청 하나에 붙이는 짧은 이름이에요. 예를 들어 <code>p72-fix</code>예요. 그러면 <code>review update p72-fix</code>가 새 변경을 그 요청에 게시해요. repo 프로필의 <a href="#alias">별칭(alias)</a>과 헷갈리지 마세요. <a href="addon-rbt.html#bugs-and-aliases">버그와 별칭</a>을 보세요.</dd>
 <dt id="bug-id">버그 ID(bug ID)</dt>
 <dd>버그 트래커의 티켓 번호예요. 예를 들어 <code>JIRA-1234</code>예요. 리뷰 요청을 버그 ID 아래에 분류해 두면 나중에 다시 찾기 쉬워요. 버그 ID는 선택 사항이에요. <a href="addon-rbt.html#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a>를 보세요.</dd>
+<dt id="picker-section">피커 구역(picker section)</dt>
+<dd><a href="#picker">피커(picker)</a> 안에서 제목 줄과 열 이름 줄을 따로 가진 부분이에요. rbt 애드온은 리뷰 요청과 버그를 두 구역으로 나눠 보여 줘서 두 종류가 섞이지 않아요. Tab이나 왼쪽·오른쪽 화살표로 구역 사이를 옮기고, 맞는 것이 없는 구역은 숨겨져요. <a href="addon-rbt.html#telling-aliases-from-bugs">별칭과 버그 구별하기</a>를 보세요.</dd>
+<dt id="kind-prefix">종류 접두어(kind prefix)</dt>
+<dd><code>bug:JIRA-1240</code>처럼 이름 앞에 붙이는 <code>alias:</code>나 <code>bug:</code>예요. 한 단어가 <a href="#review-request-alias">리뷰 요청 별칭(review request alias)</a>이면서 <a href="#bug-id">버그 ID(bug ID)</a>일 때, 어느 쪽을 뜻하는지 rbt 애드온에 알려 줘요. 저장한 이름을 받는 모든 명령이 받아 줘요. <a href="addon-rbt.html#telling-aliases-from-bugs">별칭과 버그 구별하기</a>를 보세요.</dd>
+<dt id="bug-pattern">버그 패턴(bug pattern)</dt>
+<dd>새 리뷰 요청을 올릴 때 브랜치 이름과 커밋 메시지에서 버그 ID를 찾는 정규식이에요. 괄호로 묶은 첫 번째 그룹이 ID이고, <code>{1}-{2}</code> 같은 틀로 ID를 맞출 수도 있어요. 내 패턴이 없으면 rbt 애드온은 <code>JIRA-15</code> 같은 ID를 찾는 기본 패턴을 쓰고, 찾은 것은 보내기 전에 물어봐요. <a href="addon-rbt.html#finding-bug-ids">새 게시물의 버그 ID 찾기</a>를 보세요.</dd>
+<dt id="api-token">API 토큰(API token)</dt>
+<dd>Review Board가 주는 긴 비밀 문자열로, 비밀번호 없이 rbt를 로그인시켜 줘요. rbt 프로필의 <code>api_token</code>에 넣을 수 있어요. <code>****</code>로만 보이고, <code>--api-token</code>을 받는 rbt에만 보내며, RBTools 0.6은 받지 않아요. <a href="addon-rbt.html#api-token">API 토큰</a>을 보세요.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">내부 동작</a></h2>
 <p>경고 메시지를 읽거나, 문제를 고치거나, 애드온을 직접 만들 때 만나게 되는 말이에요.</p>
