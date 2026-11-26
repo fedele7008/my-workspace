@@ -188,3 +188,125 @@ func TestMergeConfigNilExisting(t *testing.T) {
 		t.Errorf("MergeConfig(nil) = %q, %+v, %v", got, rep, err)
 	}
 }
+
+// TestMergeConfigBlankIsUnset: after D-30 config files carry every known key,
+// blank when unset. A blank means unset on both sides of an import: an existing
+// blank is filled by the bundle's value (reported Added, the key's comment
+// kept), and an incoming blank never overwrites a value nor shows up as a kept
+// difference (T-04.4-20).
+func TestMergeConfigBlankIsUnset(t *testing.T) {
+	cases := []struct {
+		name, existing, incoming string
+		added, kept              []string
+		same                     int
+		contains, lacks          []string
+		sameBytes                bool
+	}{
+		{
+			name:     "an existing blank scalar takes the incoming value",
+			existing: "schema: 1\nui:\n  theme: \"\" # colour theme\n",
+			incoming: "schema: 1\nui:\n  theme: dark\n",
+			added:    []string{"ui.theme"}, same: 1,
+			contains: []string{"theme: dark # colour theme"}, lacks: []string{`theme: ""`},
+		},
+		{
+			name:     "an incoming blank never overwrites and is not kept",
+			existing: "schema: 1\nui:\n  theme: dark\n",
+			incoming: "schema: 1\nui:\n  theme: \"\"\n",
+			same:     2, sameBytes: true,
+		},
+		{
+			name:     "single-quoted blanks count too",
+			existing: "schema: 1\nui:\n  theme: ''\n  symbols: ascii\n",
+			incoming: "schema: 1\nui:\n  theme: mono\n  symbols: ''\n",
+			added:    []string{"ui.theme"}, same: 2,
+			contains: []string{"theme: mono", "symbols: ascii"},
+		},
+		{
+			name:     "a blank add-on setting is filled",
+			existing: "schema: 1\naddons:\n  example:\n    enabled: true\n    settings:\n      label: \"\"\n",
+			incoming: "schema: 1\naddons:\n  example:\n    enabled: true\n    settings:\n      label: hi\n",
+			added:    []string{"addons.example.settings.label"}, same: 2,
+			contains: []string{"label: hi"},
+		},
+		{
+			name:     "an existing empty flow list is filled by an incoming list",
+			existing: "schema: 1\naddons:\n  repo:\n    settings:\n      columns: [] # columns of ls\n",
+			incoming: "schema: 1\naddons:\n  repo:\n    settings:\n      columns: [alias, path]\n",
+			added:    []string{"addons.repo.settings.columns"}, same: 1,
+			contains: []string{"alias", "path", "# columns of ls"}, lacks: []string{"columns: []"},
+		},
+		{
+			name:     "an existing empty flow mapping is filled by an incoming scalar",
+			existing: "schema: 1\naddons:\n  repo:\n    commands: {}\n",
+			incoming: "schema: 1\naddons:\n  repo:\n    commands: none\n",
+			added:    []string{"addons.repo.commands"}, same: 1,
+			contains: []string{"commands: none"},
+		},
+		{
+			name:     "incoming empty list, mapping and null never overwrite",
+			existing: "schema: 1\naddons:\n  repo:\n    commands: {go: bm}\n    settings:\n      columns: [alias]\n      root: ~/code\n",
+			incoming: "schema: 1\naddons:\n  repo:\n    commands: {}\n    settings:\n      columns: []\n      root:\n",
+			same:     4, sameBytes: true,
+		},
+		{
+			name:     "blank on both sides changes nothing",
+			existing: "schema: 1\nui:\n  theme: \"\"\n  colors:\n    accent: \"\"\n",
+			incoming: "schema: 1\nui:\n  theme: \"\"\n  colors:\n    accent: []\n",
+			same:     3, sameBytes: true,
+		},
+		{
+			name: "a filled starter imported onto values: nothing kept, nothing written",
+			existing: "schema: 1\nui:\n  theme: mono\n  symbols: ascii\n  picker:\n    max_rows: 20\n",
+			incoming: "schema: 1\nui:\n  theme: \"\" # colour theme\n  symbols: \"\" # message symbols\n" +
+				"  picker:\n    max_rows: \"\" # rows shown at once\n    layout: \"\" # inline or fullscreen\n",
+			added: []string{"ui.picker.layout"}, same: 4,
+			contains: []string{"theme: mono", "symbols: ascii", "max_rows: 20", "layout: \"\""},
+		},
+		{
+			name:     "a different non-blank value is still kept",
+			existing: "schema: 1\nui:\n  theme: mono\n",
+			incoming: "schema: 1\nui:\n  theme: dark\n",
+			kept:     []string{"ui.theme"}, same: 1, sameBytes: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := []byte(tc.existing)
+			got, rep, err := MergeConfig(existing, []byte(tc.incoming))
+			if err != nil {
+				t.Fatalf("MergeConfig: %v", err)
+			}
+			if !reflect.DeepEqual(rep.Added, tc.added) && (len(rep.Added) != 0 || len(tc.added) != 0) {
+				t.Errorf("Added = %v, want %v", rep.Added, tc.added)
+			}
+			if !reflect.DeepEqual(rep.Kept, tc.kept) && (len(rep.Kept) != 0 || len(tc.kept) != 0) {
+				t.Errorf("Kept = %v, want %v", rep.Kept, tc.kept)
+			}
+			if rep.Same != tc.same {
+				t.Errorf("Same = %d, want %d", rep.Same, tc.same)
+			}
+			if rep.Written != (len(tc.added) > 0) {
+				t.Errorf("Written = %v with Added %v", rep.Written, rep.Added)
+			}
+			for _, w := range tc.contains {
+				if !strings.Contains(string(got), w) {
+					t.Errorf("result lacks %q:\n%s", w, got)
+				}
+			}
+			for _, w := range tc.lacks {
+				if strings.Contains(string(got), w) {
+					t.Errorf("result holds %q:\n%s", w, got)
+				}
+			}
+			if tc.sameBytes && !bytes.Equal(got, existing) {
+				t.Errorf("a merge that adds nothing changed the bytes:\n%s", got)
+			}
+			// Importing the same bundle again is quiet.
+			again, rep2, err := MergeConfig(got, []byte(tc.incoming))
+			if err != nil || rep2.Written || len(rep2.Added) != 0 || !bytes.Equal(again, got) {
+				t.Errorf("second merge: %+v, %v", rep2, err)
+			}
+		})
+	}
+}
