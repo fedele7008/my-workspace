@@ -116,9 +116,11 @@ func plainText(s string) string { return strings.Join(strings.Fields(ansi.Strip(
 // add work` opens one form for the profile and the repos it applies to. The server
 // is typed, p72 is ticked in the linked-repos list and Enter saves: rbt.yaml holds
 // the server and the link p72 -> work. `review profile edit work` reopens it
-// prefilled (p72 ticked); unticking p72 and Enter removes the link. Esc on a new
-// profile writes nothing and the status is 130. Ctrl-Z while the form is open does
-// nothing.
+// prefilled (p72 ticked); unticking p72 and Enter removes the link. A token typed
+// in the hidden api token field is never drawn and is saved (D-29). Ctrl-J leaves
+// the options list, whose hint names it; on 80 columns the list hint keeps `enter
+// save · esc cancel` (D-02, D-03). Esc on a new profile writes nothing and the
+// status is 130. Ctrl-Z while the form is open does nothing.
 func TestRbtProfileForm(t *testing.T) {
 	RequireContainer(t)
 	sh := Bash

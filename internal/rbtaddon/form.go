@@ -278,12 +278,36 @@ type profileFormState struct {
 	opts     []repoOption       // the repos offered (none: no linked-repos field)
 	picks    []string           // the repos ticked
 
-	// RED scaffold (replaced in the GREEN commit).
+	// token is what was typed in the hidden api token input, which starts empty
+	// (D-29); tokenField is nil in accessible mode, which leaves the input out.
 	token      string
 	tokenField *formrun.HintedInput
 }
 
-func applyTokenInput(stored, _ string) string { return stored }
+// applyTokenInput is the api token after the form's token input: blank keeps
+// the stored token, `-` clears it, anything else replaces it (D-29).
+func applyTokenInput(stored, typed string) string {
+	switch typed {
+	case "":
+		return stored
+	case "-":
+		return ""
+	}
+	return typed
+}
+
+// checkTokenInput checks what was typed in the token input. Like every token
+// check it never quotes the value (D-28).
+func checkTokenInput(typed string) error {
+	switch typed = strings.TrimSpace(typed); typed {
+	case "", "-":
+		return nil
+	}
+	return checkValue("api token", typed)
+}
+
+// tokenTitle is the title of the hidden token input; it never holds the token.
+const tokenTitle = "api token (hidden; blank keeps it, - clears it)"
 
 // buildProfileForm builds the form for p (prefilled with its values) and, when
 // repos is not empty, the repos it applies to (linked holds the names that start
@@ -299,6 +323,9 @@ func buildProfileForm(out io.Writer, title string, p *Profile, repos []protocol.
 		}
 	}
 	total += 3 // the bug patterns, the options and the extra options
+	if !accessible {
+		total++ // the api token
+	}
 	if len(s.opts) > 0 {
 		total++
 	}
@@ -328,6 +355,13 @@ func buildProfileForm(out io.Writer, title string, p *Profile, repos []protocol.
 		rule := profileFieldRule(f.key)
 		field := formrun.NewHintedInput(huh.NewInput().Title(fieldTitles[f.key]).Value(&v).Validate(lineMode(rule, &v)), total)
 		add(field, func() error { return rule(v) }, false)
+		if f.key == "server" && !accessible {
+			// The api token, right after the server (D-29): a password-style input
+			// that is never prefilled, so the stored token is never drawn.
+			s.tokenField = formrun.NewHintedInput(huh.NewInput().Title(tokenTitle).
+				EchoMode(huh.EchoModePassword).Value(&s.token).Validate(checkTokenInput), total)
+			add(s.tokenField, func() error { return checkTokenInput(s.token) }, false)
+		}
 	}
 
 	// The bug patterns (D-26): the old bug_from_branch shows as the first line
@@ -382,8 +416,11 @@ func buildProfileForm(out io.Writer, title string, p *Profile, repos []protocol.
 	}
 
 	if accessible {
-		// Accessible mode draws no group title; say what the form is for.
+		// Accessible mode draws no group title; say what the form is for. huh's
+		// line mode cannot ask for a hidden value without a terminal file
+		// (research C8), so the token is set with the flag instead.
 		fmt.Fprintln(out, title)
+		fmt.Fprintf(out, "api token: set it with %s profile edit %s --api-token=...\n", interruptName, matcher.Sanitize(p.Name))
 	}
 	s.form = huh.NewForm(huh.NewGroup(s.fields...).Title(title))
 	return s
@@ -414,6 +451,9 @@ func (s *profileFormState) apply(p *Profile) (map[string]bool, error) {
 		}
 	}
 	p.BugPatterns, p.BugFromBranch = ps, ""
+	if s.tokenField != nil {
+		p.APIToken = applyTokenInput(p.APIToken, strings.TrimSpace(s.token))
+	}
 	p.Extra = extraLines(s.extra)
 	if len(s.opts) == 0 {
 		return nil, nil
