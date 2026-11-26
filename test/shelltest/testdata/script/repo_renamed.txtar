@@ -38,12 +38,12 @@ cmp xdg/config/my-workspace/repo.yaml cfg/repo.yaml
 exec my-workspace run repo repo -- edit p72 --path ~/work/prod-renamed
 stderr 'updated p72'
 grep 'dir: prod-renamed' xdg/config/my-workspace/repo.yaml
-grep 'parent: ~/work$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work( #.*)?$' xdg/config/my-workspace/repo.yaml
 ! grep 'prod-7\.2' xdg/config/my-workspace/repo.yaml
 grep '^# head comment$' xdg/config/my-workspace/repo.yaml
 grep 'p72 # line comment' xdg/config/my-workspace/repo.yaml
 grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
-grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10( #.*)?$' xdg/config/my-workspace/repo.yaml
 
 # Nothing is missing any more.
 exec sh -c 'my-workspace doctor > out2.txt 2>&1; true'

@@ -14,7 +14,7 @@ grep 'alias: q72' xdg/config/my-workspace/repo.yaml
 grep '^# head comment$' xdg/config/my-workspace/repo.yaml
 grep 'q72 # line comment' xdg/config/my-workspace/repo.yaml
 grep '# the solo checkout' xdg/config/my-workspace/repo.yaml
-grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10( #.*)?$' xdg/config/my-workspace/repo.yaml
 grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
 grep 'dir: solo-x' xdg/config/my-workspace/repo.yaml
 
@@ -48,7 +48,7 @@ exists home/work/solo-x/.git
 ! grep 'dir: solo-x' xdg/config/my-workspace/repo.yaml
 grep '^# head comment$' xdg/config/my-workspace/repo.yaml
 grep 'q72 # line comment' xdg/config/my-workspace/repo.yaml
-grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10( #.*)?$' xdg/config/my-workspace/repo.yaml
 grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
 
 # D-03 (edit): no flags and no terminal exits 2 and names the flags.

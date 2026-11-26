@@ -30,14 +30,14 @@ stderr 'repointed b: ~/work/team/b → ~/code/team/b'
 stderr 'skipped c: ~/code/c does not exist'
 stderr 'relocated 2 profiles, skipped 1'
 stderr 'Change it to ~/code/clones with: my-workspace config edit repo --file settings'
-grep 'parent: ~/code$' xdg/config/my-workspace/repo.yaml
-grep 'parent: ~/code/team$' xdg/config/my-workspace/repo.yaml
-grep 'parent: ~/work$' xdg/config/my-workspace/repo.yaml
-grep 'parent: ~/other$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/code( #.*)?$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/code/team( #.*)?$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work( #.*)?$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/other( #.*)?$' xdg/config/my-workspace/repo.yaml
 grep '^# head comment$' xdg/config/my-workspace/repo.yaml
 grep 'a # line comment' xdg/config/my-workspace/repo.yaml
 grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
-grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10( #.*)?$' xdg/config/my-workspace/repo.yaml
 cmp xdg/config/my-workspace/config.yaml config.before
 exists home/code/a/.git
 exists home/code/team/b/.git
@@ -55,7 +55,7 @@ stderr 'skipped c: ~/code/c does not exist'
 # --include-missing repoints it anyway.
 exec my-workspace run repo repo -- relocate ~/work ~/code --include-missing
 stderr 'repointed c: ~/work/c → ~/code/c'
-! grep 'parent: ~/work$' xdg/config/my-workspace/repo.yaml
+! grep 'parent: ~/work( #.*)?$' xdg/config/my-workspace/repo.yaml
 
 # Refusals change nothing.
 cp xdg/config/my-workspace/repo.yaml repo.after

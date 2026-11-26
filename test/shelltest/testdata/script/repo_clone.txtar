@@ -19,7 +19,7 @@ stderr 'repo: note: no ref given and no terminal; cloning the default branch mai
 stderr 'cloned main \(branch\) into ~/work/prod-main'
 exists home/work/prod-main/BRANCH
 grep '^main$' home/work/prod-main/BRANCH
-grep 'ref: main\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+grep 'ref: main( #[^\n]*)?\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
 exec git -C home/work/prod-main config --get-all remote.origin.fetch
 stdout '^\+refs/heads/\*:refs/remotes/origin/\*$'
 exec git -C home/work/prod-main branch -r
@@ -69,7 +69,7 @@ env MW_DIRECTIVE_FILE=$WORK/df1
 exec my-workspace run repo repo -- clone $WORK/remotes/prod.git v7.2.1 --alias v721 --dir prod-7.2.1 --no-cd
 stderr 'cloned v7\.2\.1 \(tag\) into ~/work/prod-7\.2\.1; registered as v721'
 grep '^release/7\.2$' home/work/prod-7.2.1/BRANCH
-grep 'dir: prod-7\.2\.1\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-7\.2\.1( #[^\n]*)?\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
 grep 'version: 7\.2\.1' xdg/config/my-workspace/repo.yaml
 ! grep . df1
 
@@ -78,7 +78,7 @@ env MW_DIRECTIVE_FILE=$WORK/df2
 exec my-workspace run repo repo -- clone $WORK/remotes/prod.git rel-7.3
 stderr 'cloned rel-7\.3 \(tag\)'
 grep '^release/7\.10$' home/work/prod-7.3/BRANCH
-grep 'dir: prod-7\.3\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-7\.3( #[^\n]*)?\n(    [^\n]+\n)*    ref_type: tag' xdg/config/my-workspace/repo.yaml
 grep 'cd -- ''.*/home/work/prod-7\.3''$' df2
 
 # A name that is both a branch and a tag is the branch.
@@ -86,7 +86,7 @@ env MW_DIRECTIVE_FILE=$WORK/df3
 exec my-workspace run repo repo -- clone $WORK/remotes/prod.git dup
 stderr 'cloned dup \(branch\)'
 grep '^dup$' home/work/prod-dup/BRANCH
-grep 'dir: prod-dup\n(    [^\n]+\n)*    ref_type: branch' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-dup( #[^\n]*)?\n(    [^\n]+\n)*    ref_type: branch' xdg/config/my-workspace/repo.yaml
 
 # A relative local remote works: ls-remote and clone run in different directories,
 # so it is made absolute first, and the stored remote is the absolute path.
@@ -106,7 +106,7 @@ grep 'cd -- ''.*/p4/prod-main''$' df4
 env MW_DIRECTIVE_FILE=$WORK/df5
 exec my-workspace run repo repo -- clone $WORK/remotes/prod.git release/7.2 --alias r72 --dir prod-7.2
 grep '^release/7\.2$' home/work/prod-7.2/BRANCH
-grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-7\.2( #[^\n]*)?\n(    [^\n]+\n)*    ref: release/7\.2( #[^\n]*)?\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
 
 # An unknown ref, and a mere prefix of real refs, are refused before anything is created.
 env MW_DIRECTIVE_FILE=$WORK/df6
@@ -149,7 +149,7 @@ grep 'alias: c72' xdg/config/my-workspace/repo.yaml
 grep 'dir: custom' xdg/config/my-workspace/repo.yaml
 grep 'project: prodx' xdg/config/my-workspace/repo.yaml
 grep 'version: "9"' xdg/config/my-workspace/repo.yaml
-grep 'parent: .*/elsewhere$' xdg/config/my-workspace/repo.yaml
+grep 'parent: .*/elsewhere( #.*)?$' xdg/config/my-workspace/repo.yaml
 grep 'cd -- ''.*/elsewhere/custom''$' df7
 
 # The core wants an empty directive file per call; the cases below never cd.

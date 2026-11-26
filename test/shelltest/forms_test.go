@@ -508,8 +508,8 @@ func TestRepoFormTypeAhead(t *testing.T) {
 							project = append(project, strings.TrimSpace(line))
 						}
 					}
-					if len(project) != 1 || project[0] != "project: prod" {
-						t.Errorf("project lines = %q, want exactly [\"project: prod\"]\ntranscript:\n%s", project, s.Transcript())
+					if len(project) != 1 || project[0] != "project: prod # project name" {
+						t.Errorf("project lines = %q, want exactly [\"project: prod # project name\"]\ntranscript:\n%s", project, s.Transcript())
 					}
 				})
 			}

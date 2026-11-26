@@ -31,7 +31,7 @@ grep '^1\.0\.0$' home/work/proj-1.0.0/BRANCH
 exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0-temp --no-cd
 stderr 'repo: note: ~/work/proj-1\.0\.0 already exists; cloning into ~/work/proj-1\.0\.0-temp instead'
 grep '^1\.0\.0-temp$' home/work/proj-1.0.0-temp/BRANCH
-grep 'dir: proj-1\.0\.0-temp\n(    [^\n]+\n)*    version: 1\.0\.0\n(    [^\n]+\n)*    ref: 1\.0\.0-temp' xdg/config/my-workspace/repo.yaml
+grep 'dir: proj-1\.0\.0-temp( #[^\n]*)?\n(    [^\n]+\n)*    version: 1\.0\.0( #[^\n]*)?\n(    [^\n]+\n)*    ref: 1\.0\.0-temp' xdg/config/my-workspace/repo.yaml
 
 # An explicit --dir never falls back: an existing target is refused as before.
 ! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git main --alias viadir --dir proj-1.0.0
@@ -58,7 +58,7 @@ exec ls -A home/work
 # With --alias the copy lands in {project}-{alias} and keeps the alias.
 exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --alias second --no-cd
 exists home/work/proj-second/BRANCH
-grep 'alias: second\n(    [^\n]+\n)*    dir: proj-second' xdg/config/my-workspace/repo.yaml
+grep 'alias: second( #[^\n]*)?\n(    [^\n]+\n)*    dir: proj-second' xdg/config/my-workspace/repo.yaml
 
 # The alias is checked before anything is cloned: one already in use is refused.
 ! exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --alias proj-1.0.0
@@ -75,7 +75,7 @@ exec ls -A home/work/proj-third
 rm home/work/proj-third
 exec my-workspace run repo repo -- clone $WORK/remotes/proj.git 1.0.0 --alias proj-1.0.0-2 --no-cd
 exists home/work/proj-1.0.0-2/BRANCH
-grep 'alias: proj-1\.0\.0-2\n(    [^\n]+\n)*    dir: proj-1\.0\.0-2' xdg/config/my-workspace/repo.yaml
+grep 'alias: proj-1\.0\.0-2( #[^\n]*)?\n(    [^\n]+\n)*    dir: proj-1\.0\.0-2' xdg/config/my-workspace/repo.yaml
 
 # Invariant: two profiles for the same remote and ref keep distinct names and each
 # jumps to its own folder.

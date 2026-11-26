@@ -15,22 +15,22 @@ stderr 'status +project +version +ref +ref_type +path +remote'
 stderr 'new +prod +7\.2 +release/7\.2 +branch +~/work/prod-7\.2 '
 stderr 'new +prod +7\.10 +release/7\.10 +branch +~/work/prod/7\.10 '
 stderr 'registered [0-9]+ new clone\(s\)'
-grep 'dir: prod-7\.2\n(    [^\n]+\n)*    ref: release/7\.2' xdg/config/my-workspace/repo.yaml
-grep 'parent: ~/work/prod\n    dir: "7\.10"\n(    [^\n]+\n)*    ref: release/7\.10' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-7\.2( #[^\n]*)?\n(    [^\n]+\n)*    ref: release/7\.2' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work/prod( #[^\n]*)?\n    dir: "7\.10"( #[^\n]*)?\n(    [^\n]+\n)*    ref: release/7\.10' xdg/config/my-workspace/repo.yaml
 
 # D-19 refs per clone, read with git plumbing only. A detached HEAD at a tag is a
 # tag; a detached HEAD at a commit no tag points to is the first 12 hex digits; a
 # branch that shares its name with a tag is stored as `dup`, never `heads/dup`.
-grep 'dir: tagged\n(    [^\n]+\n)*    ref: v7\.2\.1\n    ref_type: tag' xdg/config/my-workspace/repo.yaml
+grep 'dir: tagged( #[^\n]*)?\n(    [^\n]+\n)*    ref: v7\.2\.1( #[^\n]*)?\n    ref_type: tag' xdg/config/my-workspace/repo.yaml
 grep 'version: 7\.2\.1' xdg/config/my-workspace/repo.yaml
-grep 'dir: detached\n(    [^\n]+\n)*    ref: [0-9a-f]{12}\n    ref_type: commit' xdg/config/my-workspace/repo.yaml
-grep 'dir: dupclone\n(    [^\n]+\n)*    ref: dup\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
+grep 'dir: detached( #[^\n]*)?\n(    [^\n]+\n)*    ref: [0-9a-f]{12}( #[^\n]*)?\n    ref_type: commit' xdg/config/my-workspace/repo.yaml
+grep 'dir: dupclone( #[^\n]*)?\n(    [^\n]+\n)*    ref: dup( #[^\n]*)?\n    ref_type: branch' xdg/config/my-workspace/repo.yaml
 ! grep 'heads/dup' xdg/config/my-workspace/repo.yaml
 ! stderr 'heads/dup'
 
 # D-17: the project is the remote's last path segment; without an origin it is the
 # directory name, and the remote stays empty.
-grep 'dir: prod-7\.2\n(    [^\n]+\n)*    project: prod\n' xdg/config/my-workspace/repo.yaml
+grep 'dir: prod-7\.2( #[^\n]*)?\n(    [^\n]+\n)*    project: prod( #[^\n]*)?\n' xdg/config/my-workspace/repo.yaml
 grep 'project: noremote' xdg/config/my-workspace/repo.yaml
 
 # What the walk must not report: a repository inside a clone, a hidden directory,
@@ -38,8 +38,8 @@ grep 'project: noremote' xdg/config/my-workspace/repo.yaml
 ! grep inner xdg/config/my-workspace/repo.yaml
 ! stderr inner
 ! grep hidden xdg/config/my-workspace/repo.yaml
-! grep 'dir: x$' xdg/config/my-workspace/repo.yaml
-! grep 'dir: b$' xdg/config/my-workspace/repo.yaml
+! grep 'dir: x( #.*)?$' xdg/config/my-workspace/repo.yaml
+! grep 'dir: b( #.*)?$' xdg/config/my-workspace/repo.yaml
 ! stderr 'deep'
 
 # T-02-31: no command that can run repository-controlled code ran. fsmon carries a
@@ -60,7 +60,7 @@ cmp xdg/config/my-workspace/repo.yaml repo.before
 # --depth 3 reaches deep/a/b, and only then.
 exec my-workspace run repo repo -- scan $WORK/home/work --depth 3 --yes
 stderr 'registered 1 new clone\(s\)'
-grep 'parent: ~/work/deep/a\n    dir: b\n' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work/deep/a( #[^\n]*)?\n    dir: b( #[^\n]*)?\n' xdg/config/my-workspace/repo.yaml
 ! exists home/work/FSMON_RAN
 ! exec my-workspace run repo repo -- scan $WORK/home/work --depth 0
 stderr '--depth must be at least 1'

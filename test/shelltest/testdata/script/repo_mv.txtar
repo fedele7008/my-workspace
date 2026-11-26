@@ -14,13 +14,13 @@ stderr 'moved p72: ~/work/prod-7\.2 → ~/work/prod-old'
 exists home/work/prod-old/.git
 cmp home/work/prod-old/keep.txt keep.expected
 grep 'dir: prod-old' xdg/config/my-workspace/repo.yaml
-grep 'parent: ~/work$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/work( #.*)?$' xdg/config/my-workspace/repo.yaml
 grep 'alias: p72' xdg/config/my-workspace/repo.yaml
 ! grep 'prod-7\.2' xdg/config/my-workspace/repo.yaml
 grep '^# head comment$' xdg/config/my-workspace/repo.yaml
 grep 'p72 # line comment' xdg/config/my-workspace/repo.yaml
 grep 'notes: keep me' xdg/config/my-workspace/repo.yaml
-grep 'version: 7.10$' xdg/config/my-workspace/repo.yaml
+grep 'version: 7.10( #.*)?$' xdg/config/my-workspace/repo.yaml
 
 # The same alias now jumps to the renamed folder.
 env MW_DIRECTIVE_FILE=$WORK/df1
@@ -75,7 +75,7 @@ exec my-workspace run repo repo -- mv p72 ~/archive/prod-7.2
 stderr 'moved p72: ~/work/prod-old → ~/archive/prod-7\.2'
 exists home/archive/prod-7.2/.git
 ! exists home/work/prod-old
-grep 'parent: ~/archive$' xdg/config/my-workspace/repo.yaml
+grep 'parent: ~/archive( #.*)?$' xdg/config/my-workspace/repo.yaml
 grep 'dir: prod-7.2' xdg/config/my-workspace/repo.yaml
 
 # The shell follows the move: run from inside the folder, a cd directive to the same
