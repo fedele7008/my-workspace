@@ -32,7 +32,9 @@ import (
 // with another add-on's <name>.yaml, because add-on names have no dot.
 const recordsFile = "rbt.reviews.yaml"
 
-// recordsSchema is the rbt.reviews.yaml schema this add-on reads and writes.
+// recordsSchema is the rbt.reviews.yaml schema this add-on reads and writes. It
+// stays 1 when a bug gains the optional `profile` key: older readers keep unknown
+// keys and only warn, so no reader misreads the file.
 const recordsSchema = 1
 
 // The reasons a request has the server it has (server_source).
@@ -252,6 +254,9 @@ func (b Bug) validate() error {
 	if err := checkValue("title", b.Title); err != nil {
 		return err
 	}
+	if err := checkValue("profile", b.Profile); err != nil {
+		return err
+	}
 	return checkValue("note", b.Note)
 }
 
@@ -375,7 +380,7 @@ func (m *recModel) readBugs(seq *yamlio.Node) {
 			m.bugs = append(m.bugs, e)
 			continue
 		}
-		bad := m.entryKeys(item, "bugs", i, []string{"id", "title", "note"}, func(key string, v *yamlio.Node) string {
+		bad := m.entryKeys(item, "bugs", i, []string{"id", "title", "note", "profile"}, func(key string, v *yamlio.Node) string {
 			text, ok := scalarOf(v)
 			if !ok {
 				return "not a plain value"
@@ -387,6 +392,8 @@ func (m *recModel) readBugs(seq *yamlio.Node) {
 				e.b.Title = text
 			case "note":
 				e.b.Note = text
+			case "profile":
+				e.b.Profile = text
 			}
 			return ""
 		})
@@ -606,16 +613,18 @@ func (m *recModel) findReq(alias string) int {
 }
 
 // ensureBugs adds a bug entry for every id the model does not hold yet and returns
-// the ids it created, in the order given.
-func (m *recModel) ensureBugs(ids []string) (created []string) {
+// the ids it created, in the order given. A non-empty profile is written on each
+// created entry; an entry that exists already is never touched.
+func (m *recModel) ensureBugs(ids []string, profile string) (created []string) {
 	for _, id := range ids {
 		if m.findBug(id) >= 0 || slices.Contains(created, id) {
 			continue
 		}
 		seq := m.seqFor("bugs")
 		node := yamlio.NewMapping("id", id)
+		setOptional(node, "profile", profile)
 		yamlio.SeqAppend(seq, node)
-		m.bugs = append(m.bugs, recBug{node: node, b: Bug{ID: id}, ok: true})
+		m.bugs = append(m.bugs, recBug{node: node, b: Bug{ID: id, Profile: profile}, ok: true})
 		created = append(created, id)
 	}
 	return created
@@ -757,7 +766,7 @@ func (s *RecordStore) addRequest(q Request) (created []string, err error) {
 		if err := m.clash(q, -1); err != nil {
 			return false, err
 		}
-		created = m.ensureBugs(q.Bugs)
+		created = m.ensureBugs(q.Bugs, s.Profile)
 		node := requestNode(q)
 		yamlio.SeqAppend(m.seqFor("requests"), node)
 		m.reqs = append(m.reqs, recReq{node: node, q: q, ok: true})
@@ -833,7 +842,7 @@ func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (
 				added = append(added, b)
 			}
 		}
-		created = m.ensureBugs(added)
+		created = m.ensureBugs(added, s.Profile)
 		changed := syncRequest(m.reqs[i].node, orig, q)
 		m.reqs[i].q = q
 		out = q
@@ -857,11 +866,13 @@ func (s *RecordStore) RemoveRequest(alias string) error {
 	})
 }
 
-// bugNode builds the entry of b: id, then the title and note when there are any.
+// bugNode builds the entry of b: id, then the title and note when there are any,
+// then the profile that created it.
 func bugNode(b Bug) *yamlio.Node {
 	n := yamlio.NewMapping("id", b.ID)
 	setOptional(n, "title", b.Title)
 	setOptional(n, "note", b.Note)
+	setOptional(n, "profile", b.Profile)
 	return n
 }
 
@@ -904,6 +915,9 @@ func (s *RecordStore) UpdateBug(id string, mutate func(*Bug) error) error {
 		}
 		if b.Note != orig.Note {
 			changed = setOptional(m.bugs[i].node, "note", b.Note) || changed
+		}
+		if b.Profile != orig.Profile {
+			changed = setOptional(m.bugs[i].node, "profile", b.Profile) || changed
 		}
 		m.bugs[i].b = b
 		return changed, nil

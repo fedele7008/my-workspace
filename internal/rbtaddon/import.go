@@ -439,6 +439,9 @@ func mergeRecords(m, bundle *recModel) (p planned, changed bool) {
 			if have.Note != bb.Note {
 				diff = append(diff, "note")
 			}
+			if have.Profile != bb.Profile {
+				diff = append(diff, "profile")
+			}
 			if len(diff) > 0 {
 				p.add("keep", "bug", bb.ID, "kept your bug; differs in "+strings.Join(diff, ", "))
 			} else {
@@ -446,6 +449,8 @@ func mergeRecords(m, bundle *recModel) (p planned, changed bool) {
 			}
 			continue
 		}
+		// bugNode keeps the profile key. An older add-on importing such a file rebuilds
+		// bug nodes and drops it, which only costs the link template choice.
 		node := bugNode(bb)
 		yamlio.SeqAppend(m.seqFor("bugs"), node)
 		m.bugs = append(m.bugs, recBug{node: node, b: bb, ok: true})
@@ -471,7 +476,7 @@ func mergeRecords(m, bundle *recModel) (p planned, changed bool) {
 			p.add("keep", "alias", q.Alias, fmt.Sprintf("review request %d is already recorded as alias %s; %s", q.ID, other.Alias, bundleHad))
 			continue
 		}
-		for _, id := range m.ensureBugs(q.Bugs) {
+		for _, id := range m.ensureBugs(q.Bugs, "") {
 			p.add("add", "bug", id, "filed under alias "+q.Alias)
 		}
 		node := requestNode(q)

@@ -346,7 +346,7 @@ func TestRecordStore(t *testing.T) {
 		if err := n.AddRequest(req("one", 1, "B-1")); err != nil {
 			t.Fatal(err)
 		}
-		if got := recRead(t, n); strings.Contains(got, "profile") {
+		if got := recRead(t, n); strings.Contains(got, "profile:") {
 			t.Errorf("a store with no profile wrote a key:\n%s", got)
 		}
 
@@ -354,8 +354,8 @@ func TestRecordStore(t *testing.T) {
 		f := newRecStore(t)
 		recWrite(t, f, "schema: 1\nbugs:\n  - id: C-1\n    profile: work\n    flavour: mint\n  - id: C-2\n")
 		r, warns, err := f.Load()
-		if err != nil || len(warns) != 0 {
-			t.Fatalf("Load = %v, warns %q", err, warns)
+		if err != nil || len(warns) != 1 || !strings.Contains(warns[0], "flavour") {
+			t.Fatalf("Load = %v, warns %q, want only the unknown flavour key (profile is known)", err, warns)
 		}
 		if c1, _ := r.bug("C-1"); c1.Profile != "work" {
 			t.Errorf("C-1 = %+v", c1)
