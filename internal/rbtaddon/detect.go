@@ -1,12 +1,18 @@
 package rbtaddon
 
 import (
+	"cmp"
 	"context"
-	"errors"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
+
+	"my-workspace/internal/matcher"
 )
 
 // This file is the bug detection for new posts (D-21..D-23, D-33): it finds bug
@@ -167,25 +173,223 @@ func usableBugID(id string) bool {
 	return len(parts) == 1 && parts[0] == id
 }
 
-// RED stub for Task 2: the git scan and the labelled result.
+// The git scan (D-21) reads the branch name and the commit messages of the branch.
+// It runs only local, read-only git commands, never one that reaches a remote, and
+// every bound below is fixed: a branch with a huge history or huge messages costs
+// at most a few git calls of 2 seconds and 1 MiB each.
+const (
+	gitTimeout       = 2 * time.Second // per git call
+	maxGitOutput     = 1 << 20         // stdout kept from one git call, in bytes
+	maxScanCommits   = 50              // commits read (the --max-count=50 below)
+	maxCommitMessage = 4 << 10         // subject and body of one commit together, in bytes
+	maxSourceSubject = 60              // subject shown in a source label, in characters
+)
 
+// commitText is one scanned commit: the short hash, the subject and the body, raw
+// as git printed them (sanitise before display).
 type commitText struct{ Short, Subject, Body string }
 
+// gitScan is what scanGitForBugs read. Branch is "" on a detached HEAD or outside
+// a repository. Base is the candidate the commit range starts from, "" when none
+// resolved: then only the branch name was read and Commits is empty.
 type gitScan struct {
 	Branch  string
 	Commits []commitText
 	Base    string
 }
 
-var runGit = func(ctx context.Context, args ...string) ([]byte, error) { return nil, errors.New("stub") }
+// capBuffer keeps the first max bytes written to it and drops the rest, while
+// reporting every write as done, so git never blocks on a full pipe.
+type capBuffer struct {
+	buf []byte
+	max int
+}
 
-func scanGitForBugs(trackingBranch string) gitScan { return gitScan{} }
+func (c *capBuffer) Write(p []byte) (int, error) {
+	if room := c.max - len(c.buf); room > 0 {
+		c.buf = append(c.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
 
+// runGit runs git with args in the working directory and returns its stdout, at
+// most maxGitOutput bytes of it. It never prompts (GIT_TERMINAL_PROMPT=0, stdin is
+// the null device because Stdin is nil), takes no optional locks and gives up
+// after gitTimeout. Tests replace it to watch the argv.
+var runGit = func(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	out := &capBuffer{max: maxGitOutput}
+	cmd.Stdout = out
+	cmd.WaitDelay = gitTimeout
+	err := cmd.Run()
+	return out.buf, err
+}
+
+// gitLine runs git and returns its stdout trimmed, or "" on any error.
+func gitLine(ctx context.Context, args ...string) string {
+	out, err := runGit(ctx, args...)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// scanGitForBugs reads the branch name and the commits from the merge-base with
+// the first base that resolves up to HEAD, newest first, at most maxScanCommits.
+// Base candidates, in order: trackingBranch (the profile's tracking branch; a
+// value starting with "-" is never passed to git, as it could be read as an
+// option, and --end-of-options needs git 2.24), the branch's upstream,
+// origin/HEAD, origin/main, origin/master, main, master. When none resolves only
+// the branch name is read: the scan never walks the whole history.
+func scanGitForBugs(trackingBranch string) gitScan {
+	ctx := context.Background()
+	s := gitScan{Branch: gitLine(ctx, "symbolic-ref", "--short", "-q", "HEAD")}
+	base, mergeBase := scanBase(ctx, trackingBranch)
+	if base == "" {
+		return s
+	}
+	s.Base = base
+	// --no-show-signature: a repository's log.showSignature would run gpg.
+	out, _ := runGit(ctx, "log", "--no-show-signature", "--max-count=50", "--format=%h%x1f%s%x1f%b%x1e", mergeBase+"..HEAD")
+	s.Commits = parseCommits(out)
+	return s
+}
+
+// scanBase returns the first base candidate that resolves to a commit sharing
+// history with HEAD, and that merge-base. The upstream is asked for only when the
+// tracking branch did not resolve.
+func scanBase(ctx context.Context, trackingBranch string) (base, mergeBase string) {
+	candidates := []func() string{
+		func() string { return trackingBranch },
+		func() string {
+			return gitLine(ctx, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+		},
+	}
+	for _, name := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
+		candidates = append(candidates, func() string { return name })
+	}
+	for _, next := range candidates {
+		c := next()
+		if c == "" || strings.HasPrefix(c, "-") {
+			continue
+		}
+		if _, err := runGit(ctx, "rev-parse", "--verify", "--quiet", c+"^{commit}"); err != nil {
+			continue
+		}
+		if mb := gitLine(ctx, "merge-base", "HEAD", c); mb != "" {
+			return c, mb
+		}
+	}
+	return "", ""
+}
+
+// parseCommits splits `git log --format=%h%x1f%s%x1f%b%x1e` output. Only whole
+// records count: text after the last record separator (a newline, or a record cut
+// off by the output cap or the timeout) is dropped. Each message is cut to
+// maxCommitMessage bytes, the subject first.
+func parseCommits(out []byte) []commitText {
+	recs := strings.Split(string(out), "\x1e")
+	recs = recs[:len(recs)-1]
+	var cs []commitText
+	for _, rec := range recs {
+		f := strings.SplitN(strings.TrimLeft(rec, "\n"), "\x1f", 3)
+		if len(f) != 3 || f[0] == "" {
+			continue
+		}
+		subject := cutBytes(strings.TrimSpace(f[1]), maxCommitMessage)
+		body := cutBytes(strings.TrimSpace(f[2]), maxCommitMessage-len(subject))
+		cs = append(cs, commitText{Short: strings.TrimSpace(f[0]), Subject: subject, Body: body})
+		if len(cs) == maxScanCommits {
+			break
+		}
+	}
+	return cs
+}
+
+// cutBytes cuts s to at most n bytes without splitting a UTF-8 sequence.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// cutRunes cuts s to at most n characters.
+func cutRunes(s string, n int) string {
+	i := 0
+	for j := range s {
+		if i == n {
+			return s[:j]
+		}
+		i++
+	}
+	return s
+}
+
+// detected is one bug ID found by detectBugs. Source says where, for the pre-post
+// checklist and --dry-run: `branch <name>` or `commit <short>: <subject>`,
+// sanitised, the subject cut to 60 characters. FromBranch is true for an ID first
+// seen in the branch name; ByProfile is true for a hit of the profile's own
+// patterns (the built-in default gives false), so a ByProfile FromBranch ID is the
+// one sent without asking (D-24).
 type detected struct {
 	ID, Source            string
 	FromBranch, ByProfile bool
 }
 
-func detectBugs(ps []BugPattern, scan gitScan) []detected { return nil }
+// detectBugs finds the bug IDs in a scan: the profile's patterns when ps is not
+// empty, else the built-in default (D-22). The branch name is matched first, then
+// each commit (subject and body) in scan order; IDs are de-duplicated by exact
+// string in order of first appearance, and the hits of several patterns in one
+// text are merged by position. An entry of ps that does not compile (a
+// hand-edited file; doctor reports it) is skipped, as are entries past
+// maxBugPatterns; the built-in default is never used in their place.
+func detectBugs(ps []BugPattern, scan gitScan) []detected {
+	byProfile := len(ps) > 0
+	ms := []bugMatcher{builtinBugMatcher()}
+	if byProfile {
+		ms = nil
+		for _, p := range ps[:min(len(ps), maxBugPatterns)] {
+			if one, err := compileBugPatterns([]BugPattern{p}); err == nil {
+				ms = append(ms, one...)
+			}
+		}
+	}
+	var out []detected
+	seen := map[string]bool{}
+	add := func(text string, onBranch bool, source func() string) {
+		var hits []bugHit
+		for _, m := range ms {
+			hits = append(hits, m.hits(text, onBranch)...)
+		}
+		slices.SortStableFunc(hits, func(a, b bugHit) int { return cmp.Compare(a.at, b.at) })
+		for _, h := range hits {
+			if seen[h.id] {
+				continue
+			}
+			seen[h.id] = true
+			out = append(out, detected{ID: h.id, Source: source(), FromBranch: onBranch, ByProfile: byProfile})
+		}
+	}
+	if scan.Branch != "" {
+		add(scan.Branch, true, func() string { return "branch " + matcher.Sanitize(scan.Branch) })
+	}
+	for _, c := range scan.Commits {
+		add(c.Subject+"\n"+c.Body, false, func() string {
+			return "commit " + matcher.Sanitize(c.Short) + ": " + cutRunes(matcher.Sanitize(c.Subject), maxSourceSubject)
+		})
+	}
+	return out
+}
 
-func lastCommitSubject() string { return "" }
+// lastCommitSubject is the subject of HEAD, for the profile form's sample check;
+// "" on any error (no repository, no commit, git missing).
+func lastCommitSubject() string {
+	return cutBytes(gitLine(context.Background(), "log", "--no-show-signature", "-1", "--format=%s"), maxCommitMessage)
+}
