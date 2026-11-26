@@ -2,10 +2,13 @@ package rbtaddon
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"my-workspace/pkg/addonsdk"
 )
 
 // workProfile is the profile of the D-10 example.
@@ -581,6 +584,182 @@ func TestSelectProfile(t *testing.T) {
 		sel, err := w.a.selectProfile(ownFlags{})
 		if err != nil || sel.Profile != nil || w.stderr.Len() != 0 {
 			t.Errorf("sel = %+v, err = %v, stderr = %q", sel, err, w.stderr)
+		}
+	})
+}
+
+// branchEnv is a wrap fixture for the branch source: gitBranch answers branch and
+// counts its calls, and no terminal or prompt can open unasked.
+type branchEnv struct {
+	*wrapEnv
+	dir   string
+	asked int
+}
+
+// newBranchEnv builds the fixture with the profiles stored (the first is the
+// default) and the named branch checked out.
+func newBranchEnv(t *testing.T, branch string, ps ...Profile) *branchEnv {
+	t.Helper()
+	t.Setenv("MW_COMMAND_NAMES", `{"review":"rv","rbt":"rbt"}`)
+	e := &branchEnv{wrapEnv: newWrapEnv(t, nil, nil, nil)}
+	path := storeWith(t, ps...).Path
+	e.dir = filepath.Dir(path)
+	ctx := addonsdk.FromEnv()
+	ctx.AddonConfig, ctx.ConfigDir, ctx.CommandID = path, e.dir, "rbt"
+	e.a.Ctx = ctx
+	oldBranch, oldTTY, oldPrompt := gitBranch, openTTY, runBugPrompt
+	t.Cleanup(func() { gitBranch, openTTY, runBugPrompt = oldBranch, oldTTY, oldPrompt })
+	gitBranch = func() string { e.asked++; return branch }
+	openTTY = func() (*os.File, error) { return nil, errors.New("no controlling terminal") }
+	runBugPrompt = func(*os.File, string, []bugChoice) (string, error) {
+		t.Error("the bug prompt opened, want it not to")
+		return "skip", nil
+	}
+	return e
+}
+
+func (e *branchEnv) stdout() string { return e.a.Stdout.(interface{ String() string }).String() }
+
+// withBranchRule is profileOn with the branch rule set.
+func withBranchRule(rule string) Profile {
+	p := profileOn("work", "https://rb.test")
+	p.BugFromBranch = rule
+	return p
+}
+
+// TestBranchBugPost: a profile that sets bug_from_branch turns the current branch
+// into --bugs-closed on a new post that carries no bug of its own, says where it
+// came from, and does nothing on any other call (RBT-15, D-14, D-10, D-16).
+func TestBranchBugPost(t *testing.T) {
+	const id = `[A-Z]+-[0-9]+`
+	const head = "rbt post --server=https://rb.test --repository=core"
+	for _, tc := range []struct {
+		name   string
+		rule   string
+		branch string
+		args   []string
+		want   string // dry-run stdout
+		asked  int
+	}{
+		{"whole match", id, "JIRA-1234-fix-login", []string{"--dry-run", "post"}, head + " --bugs-closed=JIRA-1234\n", 1},
+		{"capture group", `feature/([A-Z]+-[0-9]+)`, "feature/ABC-7-x", []string{"--dry-run", "post"}, head + " --bugs-closed=ABC-7\n", 1},
+		{"the user's words follow", id, "JIRA-1234-x", []string{"--dry-run", "post", "--summary", "s", "HEAD"}, head + " --bugs-closed=JIRA-1234 --summary s HEAD\n", 1},
+		{"--bug of the user", id, "JIRA-1234-x", []string{"--dry-run", "post", "--bug", "A-1"}, head + " --bugs-closed=A-1\n", 0},
+		{"--bugs-closed two words", id, "JIRA-1234-x", []string{"--dry-run", "post", "--bugs-closed", "X"}, head + " --bugs-closed X\n", 0},
+		{"--bugs-closed prefix", id, "JIRA-1234-x", []string{"--dry-run", "post", "--bu", "X"}, head + " --bu X\n", 0},
+		{"--bugs-closed equals", id, "JIRA-1234-x", []string{"--dry-run", "post", "--bugs-closed=X"}, head + " --bugs-closed=X\n", 0},
+		{"--no-bugs", id, "JIRA-1234-x", []string{"--dry-run", "post", "--no-bugs"}, head + "\n", 0},
+		{"post -r", id, "JIRA-1234-x", []string{"--dry-run", "post", "-r", "5"}, head + " -r 5\n", 0},
+		{"post -u", id, "JIRA-1234-x", []string{"--dry-run", "post", "-u"}, head + " -u\n", 0},
+		{"post --update", id, "JIRA-1234-x", []string{"--dry-run", "post", "--update"}, head + " --update\n", 0},
+		{"no match", id, "main", []string{"--dry-run", "post"}, head + "\n", 1},
+		{"no branch", id, "", []string{"--dry-run", "post"}, head + "\n", 1},
+		{"rule unset, git is not asked", "", "JIRA-1234-x", []string{"--dry-run", "post"}, head + "\n", 0},
+		{"another verb, git is not asked", id, "JIRA-1234-x", []string{"--dry-run", "status"}, "rbt status --server=https://rb.test --repository=core\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newBranchEnv(t, tc.branch, withBranchRule(tc.rule))
+			if rc := e.a.safeWrap(tc.args); rc != 0 {
+				t.Fatalf("rc = %d\n%s", rc, e.stderr)
+			}
+			if got := e.stdout(); got != tc.want {
+				t.Errorf("stdout = %q, want %q", got, tc.want)
+			}
+			if e.asked != tc.asked {
+				t.Errorf("gitBranch asked %d times, want %d", e.asked, tc.asked)
+			}
+		})
+	}
+	t.Run("dry-run names the branch as the source", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-1234-fix-login", withBranchRule(id))
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d", rc)
+		}
+		want := "→ rbt profile work (default)\n" +
+			"injected: --server=https://rb.test (profile work)\n" +
+			"injected: --repository=core (profile work)\n" +
+			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n"
+		if got := e.stderr.String(); got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+	})
+	t.Run("a profile --bugs-closed extra is only a default: the branch wins", func(t *testing.T) {
+		p := withBranchRule(id)
+		p.Extra = []string{"--bugs-closed=7"}
+		e := newBranchEnv(t, "JIRA-1234-x", p)
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d", rc)
+		}
+		if got, want := e.stdout(), head+" --bugs-closed=JIRA-1234\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+	t.Run("a hostile branch cannot break the label", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-1\x1b[2Jx", withBranchRule(id))
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d", rc)
+		}
+		if strings.ContainsRune(e.stderr.String(), 0x1b) {
+			t.Errorf("stderr holds an escape character: %q", e.stderr)
+		}
+	})
+	t.Run("a stored regex that does not compile is ignored with one line", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-1234-x", withBranchRule("ZZZ"))
+		file := filepath.Join(e.dir, "rbt.yaml")
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(strings.Replace(string(data), "ZZZ", "'('", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if got, want := e.stdout(), head+"\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+		line := "rbt profile work: bug_from_branch is not a valid regular expression; ignored (see rv doctor)\n"
+		if got := e.stderr.String(); strings.Count(got, line) != 1 {
+			t.Errorf("stderr = %q, want the line %q once", got, line)
+		}
+	})
+	t.Run("update never reads the branch", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.test", withBranchRule(id))
+		asked := 0
+		oldBranch := gitBranch
+		t.Cleanup(func() { gitBranch = oldBranch })
+		gitBranch = func() string { asked++; return "JIRA-1234-x" }
+		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "-r", "4567"}
+		if got := e.argv(t); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+		if asked != 0 {
+			t.Errorf("update asked git for the branch %d times, want 0", asked)
+		}
+	})
+	t.Run("without a terminal the branch bug is saved with the request", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-1234-fix-login", withBranchRule(id))
+		runChildFn = func(path string, argv, envv []string, tee bool) (int, []byte, error) {
+			e.execs = append(e.execs, execCall{path: path, argv: slices.Clone(argv), env: slices.Clone(envv)})
+			return 0, post("77", "https://rb.test"), nil
+		}
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--bugs-closed=JIRA-1234"}
+		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
+			t.Fatalf("execs = %+v, want one call with %q", e.execs, want)
+		}
+		rec, ok := (&RecordStore{Path: filepath.Join(e.dir, recordsFile)}).FindByID("https://rb.test", 77)
+		if !ok {
+			t.Fatalf("request 77 was not saved\n%s", e.stderr)
+		}
+		if !slices.Equal(rec.Bugs, []string{"JIRA-1234"}) {
+			t.Errorf("saved bugs = %q, want [JIRA-1234]", rec.Bugs)
 		}
 	})
 }
