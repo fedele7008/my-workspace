@@ -32,6 +32,23 @@ cmp xdg/config/my-workspace/repo.yaml bad.yaml
 ! exec my-workspace run repo repo -- add
 stderr '--path, --project and --ref \(optionally --remote'
 
+# D-30, D-32: `config edit repo` asks the add-on to fill repo.yaml (`__fill`)
+# before the editor opens: every usable entry gets every key, blank when unset,
+# each with its comment; the user's values and comments, unknown keys and an entry
+# the add-on skips stay. A second run has nothing to fill and leaves the file
+# byte-identical. ttyin gives the run the terminal config edit needs, and
+# EDITOR=/bin/true saves nothing.
+env EDITOR=/bin/true
+cp old.yaml xdg/config/my-workspace/repo.yaml
+ttyin tty-input
+exec my-workspace config edit repo --file profiles
+stderr 'filled missing keys in repo\.yaml'
+cmp xdg/config/my-workspace/repo.yaml filled.yaml
+ttyin tty-input
+exec my-workspace config edit repo --file profiles
+! stderr 'filled'
+cmp xdg/config/my-workspace/repo.yaml filled.yaml
+
 -- bad.yaml --
 schema: 1
 profiles: [unclosed
@@ -52,3 +69,33 @@ profiles:
     remote: git@example.com:team/prod.git
     ref: release/7.10
     notes: keep me
+-- tty-input --
+
+-- old.yaml --
+# my repos
+schema: 1
+profiles:
+  - alias: keep
+    parent: ~/work
+    dir: keep
+    project: prod
+    version: 7.10
+    remote: git@example.com:team/prod.git # mirror
+    notes: keep me
+  - alias: nodir
+    parent: ~/work
+-- filled.yaml --
+# my repos
+schema: 1
+profiles:
+  - alias: keep # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: keep # checkout folder name
+    project: prod # project name
+    version: 7.10 # project version
+    remote: git@example.com:team/prod.git # mirror
+    ref: "" # branch, tag or commit to check out
+    ref_type: "" # kind of ref: branch, tag or commit
+    notes: keep me
+  - alias: nodir
+    parent: ~/work
