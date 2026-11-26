@@ -370,6 +370,9 @@ func manageApp(t *testing.T, yaml string, dirs ...string) (a *App, out, errb *by
 			t.Fatal(err)
 		}
 	}
+	// No terminal unless a test asks for one (fakeTTY, ttyOK): a host run must
+	// never read the developer's terminal (repo rm asks y/N on one).
+	noTTY(t)
 	out, errb = &bytes.Buffer{}, &bytes.Buffer{}
 	a = &App{
 		Ctx:    addonsdk.Context{StateDir: filepath.Join(home, ".state")},

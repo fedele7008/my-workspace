@@ -274,23 +274,30 @@ func (a *App) editInteractive(target Profile, useEditor bool) int {
 // there is nothing to pick: exit 1. A subpath is refused (2): a directory inside
 // a profile is never a profile.
 func resolveOne(a *App, verb string, args []string) (Profile, int) {
+	p, _, code := resolveOnePicked(a, verb, args)
+	return p, code
+}
+
+// resolveOnePicked is resolveOne that also reports whether the profile was
+// chosen in the picker rather than typed exactly.
+func resolveOnePicked(a *App, verb string, args []string) (Profile, bool, int) {
 	ps, err := a.load()
 	if err != nil {
 		a.errRepo("%v\n", err)
-		return Profile{}, 1
+		return Profile{}, false, 1
 	}
 	res, err := Resolve(ps, args)
 	if err != nil {
 		a.errf("%s: %v\n", a.prefix(verb), err)
-		return Profile{}, 2
+		return Profile{}, false, 2
 	}
 	switch res.Kind {
 	case KindAll:
 		if len(ps) == 0 {
 			fmt.Fprintln(a.Stderr, a.noProfilesMsg())
-			return Profile{}, 1
+			return Profile{}, false, 1
 		}
-		return a.pickProfile(verb, ps, "")
+		return asPicked(a.pickProfile(verb, ps, ""))
 	case KindNone:
 		query := res.Query
 		if len(args) > 0 && query == "" {
@@ -298,22 +305,25 @@ func resolveOne(a *App, verb string, args []string) (Profile, int) {
 		}
 		a.errRepo("no profile matches %q\n", matcher.Sanitize(query))
 		if len(ps) == 0 {
-			return Profile{}, 1
+			return Profile{}, false, 1
 		}
-		return a.pickProfile(verb, ps, query)
+		return asPicked(a.pickProfile(verb, ps, query))
 	}
 	if res.Subpath != "" {
 		a.errf("%s: the target is a profile, not a directory inside it (%q)\n", a.prefix(verb), matcher.Sanitize(res.Subpath))
-		return Profile{}, 2
+		return Profile{}, false, 2
 	}
 	switch {
 	case res.Kind == KindMany:
-		return a.pickProfile(verb, res.Candidates, res.Query)
+		return asPicked(a.pickProfile(verb, res.Candidates, res.Query))
 	case res.Fuzzy:
-		return a.pickProfile(verb, []Profile{res.Profile}, res.Query)
+		return asPicked(a.pickProfile(verb, []Profile{res.Profile}, res.Query))
 	}
-	return res.Profile, 0
+	return res.Profile, false, 0
 }
+
+// asPicked marks the result of pickProfile as chosen in the picker.
+func asPicked(p Profile, code int) (Profile, bool, int) { return p, code == 0, code }
 
 // pickProfile asks the core picker which of cands verb should change, pre-filtered
 // with query, in the jump picker's order (recent use) and columns. The answer is
