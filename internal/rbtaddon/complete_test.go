@@ -277,6 +277,88 @@ func TestCompleteReview(t *testing.T) {
 	})
 }
 
+// TestCompleteLinkLs (D-10): `link ls` is the listing, so ls is offered as the
+// first word after link and nothing follows it.
+func TestCompleteLinkLs(t *testing.T) {
+	ctx := completeCtx(t)
+	got := complete(t, ctx, "review", "link", "")
+	mustContain(t, got, "ls", "work", "other", "p72")
+	mustEqual(t, complete(t, ctx, "review", "link", "l"), "ls")
+	mustEqual(t, complete(t, ctx, "review", "link", "ls", ""))
+	mustEqual(t, complete(t, ctx, "rbt", "link", "ls", ""))
+	mustContain(t, complete(t, ctx, "rbt", "link", ""), "ls")
+	// a repo key's second word is still a profile
+	mustEqual(t, complete(t, ctx, "review", "link", "p72", ""), "other", "work")
+}
+
+// TestCompletePrefixed (D-15): the plain names are always offered; the alias: and
+// bug: forms join them once the word typed so far starts with the prefix or is a
+// start of it, so an empty word keeps a short list.
+func TestCompletePrefixed(t *testing.T) {
+	ctx := completeCtx(t)
+	t.Run("an empty word gets the plain names only", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "bug", "show", ""), "JIRA-1", "JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "alias", "rm", ""), "hotfix", "p72-fix", "p73-other")
+		got := complete(t, ctx, "review", "update", "")
+		mustEqual(t, got, "JIRA-1", "JIRA-22", "hotfix", "p72-fix", "p73-other")
+	})
+	t.Run("a start of bug: offers the bug: forms", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "bug", "show", "b"), "bug:JIRA-1", "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "bug", "rm", "bug"), "bug:JIRA-1", "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "bug", "edit", "bug:JIRA-2"), "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "bug", "show", "bug:zz"))
+	})
+	t.Run("a start of alias: offers the alias: forms", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "alias", "rm", "alias:p"), "alias:p72-fix", "alias:p73-other")
+		mustEqual(t, complete(t, ctx, "review", "alias", "edit", "al"), "alias:hotfix", "alias:p72-fix", "alias:p73-other")
+		mustEqual(t, complete(t, ctx, "review", "alias", "rm", "alias:"), "alias:hotfix", "alias:p72-fix", "alias:p73-other")
+	})
+	t.Run("one kind's commands never offer the other kind's prefix", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "bug", "show", "alias:"))
+		mustEqual(t, complete(t, ctx, "review", "alias", "rm", "bug:"))
+		mustEqual(t, complete(t, ctx, "review", "alias", "rm", "a"), "alias:hotfix", "alias:p72-fix", "alias:p73-other")
+	})
+	t.Run("update offers both kinds by the same rule", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "update", "bug:"), "bug:JIRA-1", "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "rbt", "update", "bug:J"), "bug:JIRA-1", "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "update", "alias:h"), "alias:hotfix")
+		// "a" starts alias: only; "b" starts bug: only
+		mustEqual(t, complete(t, ctx, "review", "update", "a"), "alias:hotfix", "alias:p72-fix", "alias:p73-other")
+		mustEqual(t, complete(t, ctx, "review", "update", "b"), "bug:JIRA-1", "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "update", "p7"), "p72-fix", "p73-other")
+	})
+	t.Run("an alias equal to a bug ID is told apart by its prefix", func(t *testing.T) {
+		ctx := completeCtx(t)
+		rs := &RecordStore{Path: filepath.Join(ctx.ConfigDir, recordsFile)}
+		if err := rs.AddRequest(Request{Alias: "JIRA-22", ID: 4600, Server: "https://work.example.com", Created: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		mustEqual(t, complete(t, ctx, "review", "update", "JIRA-2"), "JIRA-22")
+		mustContain(t, complete(t, ctx, "review", "update", "alias:J"), "alias:JIRA-22")
+		mustContain(t, complete(t, ctx, "review", "update", "bug:JIRA-2"), "bug:JIRA-22")
+	})
+	t.Run("the alias commands' bug flags take the bug: forms", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "review", "alias", "add", "4567", "x", "--bug", "bug:JIRA-2"), "bug:JIRA-22")
+		mustEqual(t, complete(t, ctx, "review", "alias", "edit", "p72-fix", "--drop-bug", "b"), "bug:JIRA-1", "bug:JIRA-22")
+	})
+	t.Run("the wrapper's --bug stays plain: rbt never takes a prefixed ID", func(t *testing.T) {
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", "b"))
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", "bug:"))
+		mustEqual(t, complete(t, ctx, "rbt", "update", "--bug", "bug:"))
+		mustEqual(t, complete(t, ctx, "rbt", "update", "p72-fix", "--bug", "b"))
+		mustEqual(t, complete(t, ctx, "rbt", "post", "--bug", "JIRA-2"), "JIRA-22")
+	})
+	t.Run("prefixed candidates are sanitised like the plain ones", func(t *testing.T) {
+		ctx := completeCtx(t)
+		body := "schema: 1\nbugs:\n  - id: \"JIRA-\\u001b[31m9\"\n  - id: JIRA-7\nrequests:\n  - alias: \"bad\\u0007x\"\n    id: 9\n    server: https://work.example.com\n  - alias: good\n    id: 10\n    server: https://work.example.com\n"
+		if err := os.WriteFile(filepath.Join(ctx.ConfigDir, recordsFile), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mustEqual(t, complete(t, ctx, "review", "bug", "rm", "bug:"), "bug:JIRA-7")
+		mustEqual(t, complete(t, ctx, "review", "alias", "rm", "alias:"), "alias:good")
+	})
+}
+
 // TestCompleteBroken: a file that cannot be read or a wrapper started by hand is
 // an empty answer, never an error or a message, and verbs still complete.
 func TestCompleteBroken(t *testing.T) {
