@@ -54,12 +54,13 @@ stderr 'import: rbt: declined link offers: added: 1 entry'
 
 # B shows the same data through the commands.
 exec my-workspace run rbt review -- profile ls
+stdout '^profile +server +default$'
 stdout 'work'
 stdout 'other'
 exec my-workspace run rbt review -- profile
 stdout '^work \(default\)$'
-exec my-workspace run rbt review -- link
-stdout '^p72 -> work\np7\* -> other  \(glob\)\n$'
+exec my-workspace run rbt review -- link ls
+stdout '^repo  profile  note\np72   work\np7\*   other    glob\n$'
 exec my-workspace run rbt review -- alias ls
 stdout '^alias    id     server                  bugs\np72-fix  #4567  https://rb.example.com  JIRA-1\n$'
 exec my-workspace run rbt review -- bug ls

@@ -35,8 +35,8 @@ cd $WORK/home/work/prod-7.2/src
 exec my-workspace run rbt rbt -- --dry-run status
 stdout '--server=https://rb.work'
 stderr '^→ rbt profile work \(linked to p72b\)$'
-exec my-workspace run rbt review -- link
-stdout '^p72b -> work$'
+exec my-workspace run rbt review -- link ls
+stdout '^p72b +work$'
 
 # delivering the same event again changes nothing and says nothing (at-most-once
 # delivery makes a repeat harmless, not meaningful)
@@ -62,9 +62,9 @@ exec my-workspace run rbt rbt -- --dry-run status
 cd $WORK
 exec my-workspace run repo repo -- rm p72b
 cd $WORK/home
-exec my-workspace run rbt review -- link
-stdout '^p72b +-> work +\(dangling: no repo p72b\)$'
-stdout '^p7\* +-> other +\(glob\)$'
+exec my-workspace run rbt review -- link ls
+stdout '^p72b +work +dangling: no repo p72b$'
+stdout '^p7\* +other +glob$'
 
 -- data.json --
 {"old":"p72","new":"p72b"}

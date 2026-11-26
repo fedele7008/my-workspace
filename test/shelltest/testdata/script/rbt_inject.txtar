@@ -9,7 +9,8 @@ exec my-workspace run rbt review -- profile add work --server https://rb.example
 stderr 'added rbt profile work'
 exec my-workspace run rbt review -- profile use work --global
 exec my-workspace run rbt review -- profile ls
-stdout '^work  https://rb.example.com  \(default\)$'
+stdout '^profile +server +default$'
+stdout '^work +https://rb.example.com +yes$'
 
 # post gets all three options, right after the verb and before the user's words;
 # the profile line comes first on stderr.
@@ -164,7 +165,7 @@ stdout '^c5 +https://rb5.test$'
 stdout '^c6 +https://rb6.test$'
 stdout '^c7 +https://rb7.test$'
 stdout '^c8 +https://rb8.test$'
-stdout '^work +https://rb.example.com +\(default\)$'
+stdout '^work +https://rb.example.com +yes$'
 # the list is in file order, the same on every run
 cp stdout ls-first.txt
 exec my-workspace run rbt review -- profile ls

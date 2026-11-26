@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/table"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -15,7 +16,7 @@ import (
 func init() {
 	register(subcommand{
 		names:   []string{"link"},
-		summary: "link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links",
+		summary: "link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links",
 		run:     runLink,
 	})
 	register(subcommand{
@@ -64,14 +65,15 @@ func (a *App) hereKey(verb, usage string) (key string, ok bool) {
 // linkSpec is the one definition of `link`.
 func linkSpec() addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
-		Sub:     "link",
-		Summary: "link this repo, a named repo or a pattern to a rbt profile; with no arguments list the links",
-		Usage:   "link [<profile> | <repo-or-pattern> <profile>]",
+		Sub: "link",
+		Summary: "link this repo, a named repo or a pattern to a rbt profile;\n" +
+			"link ls lists the links (a profile named ls: link <repo> ls)",
+		Usage: "link [<profile> | <repo-or-pattern> <profile>] | link ls",
 		Examples: []string{
 			"link work",
 			"link p72 work",
 			"link 'p7*' other",
-			"link",
+			"link ls",
 		},
 		Flags:   pflag.NewFlagSet("link", pflag.ContinueOnError),
 		MinArgs: 0,
@@ -79,13 +81,21 @@ func linkSpec() addonsdk.CommandSpec {
 	}
 }
 
-// runLink is `link`: no arguments list the links, one argument links the repo the
-// working directory is in to that profile, two link the named repo or pattern.
+// runLink is `link`: `link ls` lists the links (so does `link` with no arguments,
+// for now), one argument links the repo the working directory is in to that
+// profile, two link the named repo or pattern. The first word ls is always the
+// listing, so a profile named ls is linked with `link <repo> ls` (D-10).
 func runLink(a *App, args []string) int {
 	spec := linkSpec()
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
+	}
+	if len(rest) > 0 && rest[0] == "ls" {
+		if len(rest) > 1 {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("ls takes no more arguments"))
+		}
+		return a.listLinks()
 	}
 	switch len(rest) {
 	case 0:
@@ -166,9 +176,10 @@ func registered(repos []protocol.RepoListEntry, key string) bool {
 	return false
 }
 
-// listLinks is `link` with no arguments: every link in file order. A pattern is
-// marked, and an exact key whose repo is not registered is marked dangling (it
-// stays: a removed repo keeps its links, D-17).
+// listLinks is `link ls`: every link in file order, under a header (D-01). A
+// pattern is noted as a glob, and an exact key whose repo is not registered as
+// dangling (it stays: a removed repo keeps its links, D-17); the note column is
+// there only when some row has a note.
 func (a *App) listLinks() int {
 	file, warns, err := a.profileStore().Load()
 	for _, w := range warns {
@@ -182,20 +193,22 @@ func (a *App) listLinks() int {
 		return 0
 	}
 	repos, truncated, listErr := a.listRepos()
-	width := 0
+	header := []string{"repo", "profile"}
+	rows := make([][]string, 0, len(file.Links))
 	for _, l := range file.Links {
-		width = max(width, len(l.Repo))
-	}
-	for _, l := range file.Links {
-		line := fmt.Sprintf("%-*s -> %s", width, matcher.Sanitize(l.Repo), matcher.Sanitize(l.Profile))
+		row := []string{l.Repo, l.Profile}
 		switch {
 		case isGlob(l.Repo):
-			line += "  (glob)"
+			row = append(row, "glob")
 		case listErr == nil && !truncated && !registered(repos, l.Repo):
-			line += fmt.Sprintf("  (dangling: no repo %s)", matcher.Sanitize(l.Repo))
+			row = append(row, "dangling: no repo "+l.Repo)
 		}
-		fmt.Fprintln(a.Stdout, line)
+		if len(row) > 2 {
+			header = []string{"repo", "profile", "note"}
+		}
+		rows = append(rows, row)
 	}
+	table.WriteBare(a.Stdout, header, rows)
 	switch {
 	case listErr != nil:
 		fmt.Fprintf(a.Stderr, "note: links not checked against the registered repos: %s\n", repoNote(listErr))
@@ -238,7 +251,7 @@ func runUnlink(a *App, args []string) int {
 	}
 	if err := a.profileStore().RemoveLink(key); err != nil {
 		if errors.Is(err, errNoSuchLink) {
-			fmt.Fprintf(a.Stderr, "%s unlink: %s; see %s link\n", a.name(a.cmdID()), matcher.Sanitize(err.Error()), a.name(a.cmdID()))
+			fmt.Fprintf(a.Stderr, "%s unlink: %s; see %s link ls\n", a.name(a.cmdID()), matcher.Sanitize(err.Error()), a.name(a.cmdID()))
 			return 1
 		}
 		return a.linkFailure("unlink", err)

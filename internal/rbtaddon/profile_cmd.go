@@ -15,6 +15,7 @@ import (
 	"my-workspace/internal/backup"
 	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/table"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -204,21 +205,18 @@ func runProfileLs(a *App, args []string) int {
 		fmt.Fprintln(a.Stdout, "no rbt profiles")
 		return 0
 	}
-	width := 0
+	rows := make([][]string, 0, len(file.Profiles))
 	for _, p := range file.Profiles {
-		width = max(width, len(p.Name))
-	}
-	for _, p := range file.Profiles {
-		server := p.Server
+		server, def := p.Server, ""
 		if server == "" {
 			server = "-"
 		}
-		line := fmt.Sprintf("%-*s  %s", width, p.Name, matcher.Sanitize(server))
 		if p.Name == file.Default {
-			line += "  (default)"
+			def = "yes"
 		}
-		fmt.Fprintln(a.Stdout, line)
+		rows = append(rows, []string{p.Name, server, def})
 	}
+	table.WriteBare(a.Stdout, []string{"profile", "server", "default"}, rows)
 	return 0
 }
 
