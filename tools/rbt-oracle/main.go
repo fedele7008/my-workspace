@@ -37,6 +37,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -162,6 +163,9 @@ type rawCase struct {
 	Rest       []string `json:"rest"`
 	Error      string   `json:"error"`
 	ErrorIndex int      `json:"error_index"`
+	// Values maps a dest to the string argparse kept for it (the last one when
+	// the option was repeated); dests that hold no string are absent.
+	Values map[string]string `json:"values"`
 }
 
 type rawRelease struct {
@@ -309,6 +313,11 @@ func validateCase(c rawCase, rel rawRelease) error {
 			return fmt.Errorf("dest %q is not an option of %s", d, c.Verb)
 		}
 	}
+	for d := range c.Values {
+		if !slices.Contains(c.Dests, d) {
+			return fmt.Errorf("values has dest %q that argparse did not assign", d)
+		}
+	}
 	return nil
 }
 
@@ -341,6 +350,8 @@ type corpusCase struct {
 	Rest       []string `json:"rest"`
 	Error      string   `json:"error"`
 	ErrorIndex int      `json:"error_index"`
+	// Values is left out when empty, so a case without a string option reads as before.
+	Values map[string]string `json:"values,omitempty"`
 }
 
 // buildTable merges the four releases: the options are those of the last release,
@@ -430,7 +441,7 @@ func renderCorpus(release string, cases []rawCase) ([]byte, error) {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "{\n  \"schema\": 1,\n  \"release\": %q,\n  \"cases\": [\n", release)
 	for i, c := range cases {
-		cc := corpusCase{Verb: c.Verb, Args: emptyIfNil(c.Args), Dests: emptyIfNil(c.Dests), Rest: emptyIfNil(c.Rest), Error: c.Error, ErrorIndex: c.ErrorIndex}
+		cc := corpusCase{Verb: c.Verb, Args: emptyIfNil(c.Args), Dests: emptyIfNil(c.Dests), Rest: emptyIfNil(c.Rest), Error: c.Error, ErrorIndex: c.ErrorIndex, Values: c.Values}
 		var line bytes.Buffer
 		enc := json.NewEncoder(&line)
 		enc.SetEscapeHTML(false)

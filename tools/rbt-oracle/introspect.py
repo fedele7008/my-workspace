@@ -134,11 +134,16 @@ def run_case(command, verb, args):
                      'error_index': error_index(kind, message, args)})
         return case
     dests = []
+    values = {}
     for a in parser._actions:
         if a.option_strings and getattr(ns, a.dest) is not SENTINEL:
             dests.append(a.dest)
+            got = getattr(ns, a.dest)
+            # the string argparse kept (the last one when an option repeats)
+            if isinstance(got, basestring):
+                values[a.dest] = got
     case.update({'dests': sorted(set(dests)), 'rest': list(ns.args), 'error': '',
-                 'error_index': -1})
+                 'error_index': -1, 'values': values})
     return case
 
 
@@ -295,6 +300,15 @@ def gen_args(verb, opts, rng):
         for _ in range(n):
             argv.extend(rng.choice(tokens))
         add(argv)
+    if verb == 'post':
+        # the bug spellings and last-wins, named explicitly so the real parser pins
+        # --bug itself (it is no generated prefix case) and the value argparse kept
+        add(['--bug', 'val'])
+        add(['--bug=val'])
+        add(['--bugs', 'val'])
+        add(['--bugs-closed', 'a', '--bugs-closed', 'b'])
+        add(['--bugs-closed=a,b'])
+        add(['--bug', 'a', '--bugs-closed', 'b'])
     seen = set()
     out = []
     for c in cases:

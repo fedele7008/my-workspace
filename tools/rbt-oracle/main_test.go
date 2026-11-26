@@ -94,6 +94,9 @@ func TestValidateRefusals(t *testing.T) {
 		{"corpus dest not an option", mutate(func(d *rawDoc) {
 			setRel(d, "0.6.3", func(r *rawRelease) { r.Corpus[3].Dests = []string{"nope"} })
 		}), "not an option of post"},
+		{"value for a dest argparse did not assign", mutate(func(d *rawDoc) {
+			setRel(d, "0.6.3", func(r *rawRelease) { r.Corpus[3].Values = map[string]string{"bugs_closed": "x"} })
+		}), "did not assign"},
 		{"shell metacharacter in a spelling", mutate(func(d *rawDoc) {
 			setRel(d, "0.6.3", func(r *rawRelease) { r.Options["post"][0].Strings = []string{"--server\"; os.Exit(0) //"} })
 		}), "outside the allowed set"},
