@@ -803,6 +803,106 @@ func TestAfterPostAutoSave(t *testing.T) {
 	})
 }
 
+// TestAfterPostDetected: every ID detection found for the post, ticked in the
+// checklist or not, pre-fills the save form after the IDs rbt was sent: a recorded
+// bug is ticked in the existing-bugs list, any other goes to the new-bug field,
+// each once. Without a terminal only the IDs rbt was sent are filed; a detected-only
+// ID is never recorded (D-19, D-24, T-04.4-39).
+func TestAfterPostDetected(t *testing.T) {
+	const server = "https://rb.test"
+	detectedPlan := func(argv ...string) Plan {
+		p := planOf(server, 0, argv...)
+		p.Detected = []detected{
+			{ID: "JIRA-12", Source: "branch JIRA-12-fix", FromBranch: true},
+			{ID: "JIRA-15", Source: "commit 3f2a1c: fix null deref"},
+			{ID: "OLD-1", Source: "commit 9b8c7d: follow up"},
+		}
+		return p
+	}
+	t.Run("a terminal: sent IDs first, then every detected one; a recorded bug is ticked", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		if err := e.store().AddBug(Bug{ID: "OLD-1"}); err != nil {
+			t.Fatal(err)
+		}
+		e.withTTY(t, nil)
+		e.a.afterPost(detectedPlan("--bugs-closed=JIRA-12"), post("77", server))
+		if e.formCalls != 1 {
+			t.Fatalf("the form ran %d times, want once\nstderr: %s", e.formCalls, e.stderr)
+		}
+		if e.asked.NewBug != "JIRA-12, JIRA-15" {
+			t.Errorf("the new-bug field was pre-filled with %q, want %q", e.asked.NewBug, "JIRA-12, JIRA-15")
+		}
+		if !slices.Equal(e.asked.Bugs, []string{"OLD-1"}) {
+			t.Errorf("the ticked bugs were %q, want [OLD-1]", e.asked.Bugs)
+		}
+		q, ok := e.loaded(t).byID(server, 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"OLD-1", "JIRA-12", "JIRA-15"}) {
+			t.Errorf("record = %+v (found %v), want it filed under OLD-1, JIRA-12, JIRA-15", q, ok)
+		}
+	})
+	t.Run("a sent ID that is recorded comes before a detected recorded one", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		for _, id := range []string{"OLD-1", "SENT-1"} {
+			if err := e.store().AddBug(Bug{ID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.withTTY(t, nil)
+		e.a.afterPost(detectedPlan("--bugs-closed=SENT-1,JIRA-12"), post("77", server))
+		if !slices.Equal(e.asked.Bugs, []string{"SENT-1", "OLD-1"}) {
+			t.Errorf("the ticked bugs were %q, want [SENT-1 OLD-1]", e.asked.Bugs)
+		}
+		if e.asked.NewBug != "JIRA-12, JIRA-15" {
+			t.Errorf("the new-bug field was pre-filled with %q, want %q", e.asked.NewBug, "JIRA-12, JIRA-15")
+		}
+	})
+	t.Run("nothing sent: the detected IDs alone pre-fill the form", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		e.withTTY(t, nil)
+		e.a.afterPost(detectedPlan(), post("77", server))
+		if e.asked.NewBug != "JIRA-12, JIRA-15, OLD-1" || len(e.asked.Bugs) != 0 {
+			t.Errorf("the form was pre-filled with new %q, ticked %q, want new %q and none ticked", e.asked.NewBug, e.asked.Bugs, "JIRA-12, JIRA-15, OLD-1")
+		}
+	})
+	t.Run("no detection: the pre-fill is the sent IDs only, as before", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		e.withTTY(t, nil)
+		e.a.afterPost(planOf(server, 0, "--bugs-closed=JIRA-12"), post("77", server))
+		if e.asked.NewBug != "JIRA-12" || len(e.asked.Bugs) != 0 {
+			t.Errorf("the form was pre-filled with new %q, ticked %q, want new JIRA-12 and none ticked", e.asked.NewBug, e.asked.Bugs)
+		}
+	})
+	t.Run("no terminal: only the sent ID is filed; detected-only IDs are not recorded", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		if err := e.store().AddBug(Bug{ID: "OLD-1"}); err != nil {
+			t.Fatal(err)
+		}
+		e.a.afterPost(detectedPlan("--bugs-closed=JIRA-12"), post("77", server))
+		recs := e.loaded(t)
+		q, ok := recs.byID(server, 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"JIRA-12"}) {
+			t.Fatalf("record = %+v (found %v), want it filed under JIRA-12 only\nstderr: %s", q, ok, e.stderr)
+		}
+		if _, made := recs.bug("JIRA-15"); made {
+			t.Error("the detected-only JIRA-15 was recorded")
+		}
+		if got := e.stderr.String(); !strings.HasSuffix(got, "saved review request 77 as rr77 (bug JIRA-12)\n") {
+			t.Errorf("stderr = %q, want the save line naming JIRA-12 only", got)
+		}
+	})
+	t.Run("no terminal and nothing sent: only the hint, nothing filed", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		e.a.afterPost(detectedPlan(), post("77", server))
+		want := "review request 77 created — save with: rv alias add 77 <alias> --bug …\n"
+		if got := e.stderr.String(); got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+		if _, err := os.Stat(e.records); !os.IsNotExist(err) {
+			t.Errorf("rbt.reviews.yaml exists (stat err %v)", err)
+		}
+	})
+}
+
 // TestValidNewBugs: the new-bug field is empty, or a list split like rbt splits it
 // (comma and space) whose every element is a valid bug ID; a tab and a leading "-"
 // are refused.
