@@ -130,6 +130,22 @@ func TestRbtSearch(t *testing.T) {
 			}
 		})
 
+		t.Run("open bug prints the link without a display", func(t *testing.T) {
+			h, s := searchHome(t)
+			if r := s.Run(`review profile edit work --bug-url 'https://jira.example/browse/{id}'`); r.RC != 0 {
+				t.Fatalf("profile edit --bug-url rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			r := s.RunKeys(`review search --action login > "$MW_OUT/open"`,
+				Key{WaitFor: searchPicker, Send: "\r"},
+				Key{WaitFor: searchMenu, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review search --action on a bug rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if got, want := readOut(t, h, "open"), "https://jira.example/browse/JIRA-1\n"; got != want {
+				t.Errorf("stdout = %q, want %q\ntranscript:\n%s", got, want, s.Transcript())
+			}
+		})
+
 		t.Run("Esc prints nothing and exits 130", func(t *testing.T) {
 			h, s := searchHome(t)
 			before := reviewRecords(h)

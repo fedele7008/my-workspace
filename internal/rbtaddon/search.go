@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -241,9 +242,26 @@ func (a *App) runSearch(args []string) int {
 
 // pickedBug handles a picked bug: its requests' lines, or with action a second pick
 // over those requests followed by the menu. A bug with no requests says so and
-// fails either way.
+// fails, unless action is set and the bug has a tracker link to open.
+//
+// When the bug has a link (bug_url, D-15) it is shown: on stderr after a plain pick,
+// because stdout must stay the request lines that `update "$(review search ...)"`
+// reads; with action, as a first menu row that opens it. The templates are looked
+// at only for a picked bug, and only a user with a bug_url pays for it.
 func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	reqs := recs.under(bugID)
+	var link string
+	if linker := a.bugLinker(); linker != nil {
+		if bug, found := recs.bug(bugID); found {
+			link = linker(bug)
+		}
+	}
+	if link != "" && action {
+		return a.bugMenu(recs, bugID, link, reqs)
+	}
+	if link != "" {
+		fmt.Fprintf(a.Stderr, "bug %s: %s\n", matcher.Sanitize(bugID), matcher.Sanitize(link))
+	}
 	if len(reqs) == 0 {
 		fmt.Fprintf(a.Stderr, "bug %s has no review requests\n", matcher.Sanitize(bugID))
 		return 1
@@ -254,6 +272,12 @@ func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 		}
 		return 0
 	}
+	return a.pickBugRequest(recs, bugID, reqs)
+}
+
+// pickBugRequest is the second pick over the requests filed under a bug, followed
+// by the request menu.
+func (a *App) pickBugRequest(recs Records, bugID string, reqs []Request) int {
 	rows := make([]protocol.PickItem, len(reqs))
 	for i, q := range reqs {
 		rows[i] = requestRow(q)
@@ -273,6 +297,54 @@ func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 		}
 	}
 	fmt.Fprintf(a.Stderr, "%s search: the picker returned an unknown choice\n", a.name("review"))
+	return 1
+}
+
+// bugMenu is what --action offers for a bug that has a tracker link: open the link
+// and, when the bug has requests, go on to pick one of them (the flow of a bug
+// without a link).
+func (a *App) bugMenu(recs Records, bugID, link string, reqs []Request) int {
+	items := []protocol.PickItem{
+		{ID: "open", Cells: []string{"open bug", "open its tracker page"}, Search: []string{"open bug"}},
+	}
+	if len(reqs) > 0 {
+		items = append(items, protocol.PickItem{ID: "requests", Cells: []string{"requests", "pick one of its review requests"}, Search: []string{"requests"}})
+	}
+	id, code, ok := a.pickIn("search", protocol.PickRequest{
+		Title:  "bug " + matcher.Sanitize(bugID),
+		Header: []string{"action", "what it does"},
+		Items:  items,
+		Prompt: "> ",
+	})
+	if !ok {
+		return code
+	}
+	switch id {
+	case "open":
+		return a.openBug(link)
+	case "requests":
+		if len(reqs) > 0 {
+			return a.pickBugRequest(recs, bugID, reqs)
+		}
+	}
+	fmt.Fprintf(a.Stderr, "%s search: the picker returned an unknown choice\n", a.name("review"))
+	return 1
+}
+
+// openBug opens a bug's link. With no way to open it here the link is printed on
+// stdout, like the url action; any other failure says why and prints it too.
+func (a *App) openBug(link string) int {
+	err := openURL(a, link)
+	switch {
+	case err == nil:
+		fmt.Fprintf(a.Stderr, "opened %s\n", matcher.Sanitize(link))
+		return 0
+	case errors.Is(err, errNoOpener):
+		fmt.Fprintln(a.Stdout, matcher.Sanitize(link))
+		return 0
+	}
+	fmt.Fprintf(a.Stderr, "%s search: cannot open the link: %s\n", a.name("review"), matcher.Sanitize(err.Error()))
+	fmt.Fprintln(a.Stdout, matcher.Sanitize(link))
 	return 1
 }
 
@@ -399,14 +471,53 @@ func (a *App) removeRequest(q Request) int {
 // errNoOpener means there is no way to open a link here (no opener, or no display).
 var errNoOpener = errors.New("no way to open a link here")
 
+// openerWait is how long startOpener waits for xdg-open to finish before it leaves
+// it running: some desktops keep xdg-open alive while a freshly started browser
+// runs, and killing it then would kill the browser.
+const openerWait = 3 * time.Second
+
 // lookPath and startOpener are the seams under the default openURL; only a test
 // replaces them.
 var (
 	lookPath    = exec.LookPath
-	startOpener = func(u string) error { return errNoOpener }
+	startOpener = func(u string) error {
+		// No shell: u is one argv word, and it starts with a scheme, so xdg-open
+		// cannot read it as an option. Its own output stays out of ours.
+		cmd := exec.Command("xdg-open", u)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(openerWait):
+			return nil
+		}
+	}
 )
 
-func defaultOpenURL(a *App, u string) error { return errNoOpener }
+// defaultOpenURL opens u with xdg-open. It refuses anything but an http or https
+// link (the scheme is checked again here, right before the link leaves the
+// process), and it uses the opener only when xdg-open is on PATH and a display is
+// set; otherwise it returns errNoOpener and the caller prints the link instead.
+func defaultOpenURL(a *App, u string) error {
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return fmt.Errorf("not a link: %w", err)
+	}
+	if scheme := strings.ToLower(parsed.Scheme); scheme != "http" && scheme != "https" {
+		return errors.New("only http and https links are opened")
+	}
+	if a.Getenv("DISPLAY") == "" && a.Getenv("WAYLAND_DISPLAY") == "" {
+		return errNoOpener
+	}
+	if _, err := lookPath("xdg-open"); err != nil {
+		return errNoOpener
+	}
+	return startOpener(u)
+}
 
 // openURL opens u with the system opener; a test replaces it.
 var openURL = defaultOpenURL
