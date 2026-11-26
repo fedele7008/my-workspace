@@ -125,7 +125,7 @@ func TestProfileStore(t *testing.T) {
 		if readFile(t, s) != once {
 			t.Error("the second SetDefault changed rbt.yaml")
 		}
-		if !strings.HasPrefix(once, "schema: 1\ndefault: work\nprofiles:\n") {
+		if !strings.HasPrefix(once, "schema: 1\ndefault: work # profile used when no link applies\nprofiles:\n") {
 			t.Errorf("the default is not written right after the schema:\n%s", once)
 		}
 		if err := s.SetDefault("nosuch"); !errors.Is(err, errNoSuchProfile) {
@@ -295,7 +295,7 @@ profiles:
 			t.Fatalf("Update = %+v, %v", got, err)
 		}
 		text := readFile(t, s)
-		if !strings.Contains(text, "'https://a.example.com'") || !strings.Contains(text, "# keep") || strings.Contains(text, "branch") || !strings.Contains(text, "publish: true") {
+		if !strings.Contains(text, "'https://a.example.com' # keep") || !strings.Contains(text, "\n    branch: \"\" # branch the change lands on\n") || !strings.Contains(text, "publish: true # publish") {
 			t.Errorf("rbt.yaml after update:\n%s", text)
 		}
 		before := readFile(t, s)
@@ -372,8 +372,8 @@ profiles:
 		if _, err := s.Update("w", func(p *Profile) error { p.BugURL = ""; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(readFile(t, s), "bug_url:") {
-			t.Error("clearing bug_url left the key")
+		if !strings.Contains(readFile(t, s), "\n    bug_url: \"\" # tracker link, {id} = bug ID\n") {
+			t.Errorf("clearing bug_url must leave the key blank:\n%s", readFile(t, s))
 		}
 	})
 	t.Run("a hand-edited invalid bug value keeps the profile", func(t *testing.T) {
@@ -441,14 +441,13 @@ func TestProfileStoreNewFields(t *testing.T) {
 		}
 		// The written form is pinned: bug_detect is a plain `off` (a string node;
 		// the loader reads the text, never a YAML 1.1 boolean).
-		const text = "schema: 1\nprofiles:\n" +
-			"  - name: w\n" +
-			"    api_token: s3cret\n" +
-			"    bug_detect: off\n" +
-			"    bug_patterns:\n" +
-			"      - '[Bb]ug[ _-]?([0-9]+)'\n" +
-			"      - match: (JIRA)-?([0-9]+)\n" +
-			"        id: '{1}-{2}'\n"
+		text := "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("w",
+			"    api_token: s3cret # sent only if rbt accepts --api-token",
+			"    bug_detect: off # find bug IDs on new posts: on/off",
+			"    bug_patterns: # regexes; first group = bug ID\n"+
+				"      - '[Bb]ug[ _-]?([0-9]+)'\n"+
+				"      - match: (JIRA)-?([0-9]+)\n"+
+				"        id: '{1}-{2}'")
 		if got := readFile(t, s); got != text {
 			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, text)
 		}
@@ -464,12 +463,15 @@ func TestProfileStoreNewFields(t *testing.T) {
 			t.Error("bug_detect off loads as on")
 		}
 	})
-	t.Run("a profile without the new keys writes the same bytes as before", func(t *testing.T) {
+	t.Run("a profile without the new keys writes them blank", func(t *testing.T) {
 		s := newStore(t)
 		if err := s.Add(Profile{Name: "work", Server: "https://rb.test", BugURL: "https://x/{id}", Extra: []string{"--debug"}}); err != nil {
 			t.Fatal(err)
 		}
-		const text = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.test\n    bug_url: https://x/{id}\n    extra:\n      - --debug\n"
+		text := "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("work",
+			"    server: https://rb.test # Review Board server URL",
+			"    bug_url: https://x/{id} # tracker link, {id} = bug ID",
+			"    extra: # more rbt options, e.g. --depends-on=12\n      - --debug")
 		if got := readFile(t, s); got != text {
 			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, text)
 		}
@@ -602,8 +604,8 @@ func TestProfileStoreNewFields(t *testing.T) {
 		if _, err := s.Update("w", func(p *Profile) error { p.BugPatterns = nil; return nil }); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(readFile(t, s), "bug_patterns") {
-			t.Error("clearing bug_patterns left the key")
+		if !strings.Contains(readFile(t, s), "\n    bug_patterns: [] # regexes; first group = bug ID\n") {
+			t.Errorf("clearing bug_patterns must leave an empty list:\n%s", readFile(t, s))
 		}
 	})
 	t.Run("api_token is gated, the bug keys are wrapper-only", func(t *testing.T) {
@@ -915,7 +917,7 @@ func TestProfileStoreFillsKeys(t *testing.T) {
 		want := "schema: 1\n" + filledDefault + "profiles:\n" + filledEntry("w",
 			"    server: https://rb.test # Review Board server URL",
 			"    publish: true # publish right away: true/false",
-			"    bug_detect: \"off\" # find bug IDs on new posts: on/off",
+			"    bug_detect: off # find bug IDs on new posts: on/off",
 			"    bug_patterns: # regexes; first group = bug ID\n      - Bug ([0-9]+)",
 			"    extra: # more rbt options, e.g. --depends-on=12\n      - --debug")
 		if got := readFile(t, s); got != want {

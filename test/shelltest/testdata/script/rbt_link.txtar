@@ -219,7 +219,7 @@ exec sh -c 'cat $XDG_STATE_HOME/my-workspace/backups/*/rbt/rbt.yaml > $WORK/back
 cmp $WORK/backup.yaml $WORK/before-rm.yaml
 ! grep 'name: work$' $WORK/xdg/config/my-workspace/rbt.yaml
 ! grep 'profile: work' $WORK/xdg/config/my-workspace/rbt.yaml
-! grep '^default:' $WORK/xdg/config/my-workspace/rbt.yaml
+grep '^default: "" # profile used when no link applies$' $WORK/xdg/config/my-workspace/rbt.yaml
 grep 'repo: notes' $WORK/xdg/config/my-workspace/rbt.yaml
 exec my-workspace run rbt review -- link ls
 stdout '^notes +other$'

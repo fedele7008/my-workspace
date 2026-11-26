@@ -232,7 +232,8 @@ func (s *ProfileStore) RemoveWithLinks(name string) (removed []Link, wasDefault 
 			}
 		}
 		if m.file.Default == name {
-			wasDefault = yamlio.MapDelete(m.root, "default")
+			// Blanked, not removed: the key stays, with its comment (D-31).
+			wasDefault = setDefaultNode(m.root, "")
 		}
 		return true, nil
 	})

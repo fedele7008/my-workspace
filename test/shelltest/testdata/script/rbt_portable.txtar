@@ -66,6 +66,14 @@ stdout '^alias    id     server                  bugs\np72-fix  #4567  https://r
 exec my-workspace run rbt review -- bug ls
 stdout '^bug     requests  title\nJIRA-1  1         the thing\n$'
 grep '^      - --depends-on=12$' b/.config/my-workspace/rbt.yaml
+# D-30: the import saved rbt.yaml, so every key of every profile is there, blank
+# when unset, each with its comment; a blank key means what no key means, so the
+# second import below still finds every profile unchanged.
+grep '^default: work # profile used when no link applies$' b/.config/my-workspace/rbt.yaml
+grep '^    server: https://rb2\.example\.com # Review Board server URL$' b/.config/my-workspace/rbt.yaml
+grep '^    api_token: "" # sent only if rbt accepts --api-token$' b/.config/my-workspace/rbt.yaml
+grep '^    bug_detect: on # find bug IDs on new posts: on/off$' b/.config/my-workspace/rbt.yaml
+grep '^    extra: \[\] # more rbt options, e\.g\. --depends-on=12$' b/.config/my-workspace/rbt.yaml
 grep '"web"' b/.local/state/my-workspace/rbt/state.json
 
 # A second import of the same bundle changes nothing, byte for byte.

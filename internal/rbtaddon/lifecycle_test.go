@@ -1127,8 +1127,44 @@ func TestImportTokenRoundTrip(t *testing.T) {
 	t.Run("a blanked token adds a profile without one", func(t *testing.T) {
 		w := newLCWorld(t)
 		w.mustImport(t, bundle(blanked), false)
-		if got := slurp(t, w.rbtYAML()); strings.Contains(got, "api_token") {
+		// The key is there, blank (D-31): a blank token is no token.
+		if got := slurp(t, w.rbtYAML()); strings.Count(got, "api_token") != 1 || !strings.Contains(got, "\n    api_token: \"\" # sent only if rbt accepts --api-token\n") {
 			t.Errorf("an unset token was written:\n%s", got)
+		}
+	})
+}
+
+// TestImportExportFilled: a filled rbt.yaml (every key, blank when unset, each
+// with a comment) travels like the bare one: its blank keys are unset on import,
+// so a bundle made from it is "same" against the bare profile and a fresh home
+// gets the same profile; and the export redaction leaves a file with only blank
+// tokens byte-identical (D-30, Plans 07 and 17).
+func TestImportExportFilled(t *testing.T) {
+	filled := "schema: 1\n" + filledDefault + "profiles:\n" +
+		filledEntry("work", "    server: https://rb.example.com # Review Board server URL")
+	bundle := []protocol.PayloadFile{{Path: "rbt.yaml", Mode: 0o600, Data: []byte(filled)}}
+	t.Run("a filled bundle is the same as the bare profile here", func(t *testing.T) {
+		w := newLCWorld(t)
+		const bare = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n"
+		w.put(t, w.rbtYAML(), bare)
+		res := w.mustImport(t, bundle, false)
+		wantChange(t, res, "profile", "work", "same", "")
+		if got := slurp(t, w.rbtYAML()); got != bare {
+			t.Errorf("rbt.yaml changed:\n%s", got)
+		}
+	})
+	t.Run("a filled bundle lands as the same profile in a fresh home", func(t *testing.T) {
+		w := newLCWorld(t)
+		res := w.mustImport(t, bundle, false)
+		wantChange(t, res, "profile", "work", "add", "")
+		if got := slurp(t, w.rbtYAML()); got != filled {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, filled)
+		}
+	})
+	t.Run("redaction leaves blank tokens as they are", func(t *testing.T) {
+		out, _, err := redactTokens([]byte(filled))
+		if err != nil || string(out) != filled {
+			t.Errorf("redactTokens = %v:\n%s", err, out)
 		}
 	})
 }

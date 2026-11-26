@@ -61,7 +61,9 @@ type Profile struct {
 	BugURL        string
 	// BugDetect turns bug detection for new posts on or off: "" (unset) and "on"
 	// mean on, "off" means off; any spelling parseOnOff knows is accepted
-	// (detectOn). Wrapper-only (D-22).
+	// (detectOn). Load reads an on spelling as "" (on is the default, and a filled
+	// rbt.yaml writes `bug_detect: on` for unset) and an off spelling as "off".
+	// Wrapper-only (D-22).
 	BugDetect string
 	// BugPatterns are the profile's own bug patterns. When set they supersede
 	// BugFromBranch (effectivePatterns). Wrapper-only (D-22, D-23).
@@ -112,6 +114,44 @@ var profileFields = []fieldFlag{
 // bug_patterns is a list, not one value, so it is not in profileFields: it is
 // read by readBugPatterns, written by setBugPatterns after bug_detect and before
 // extra, and never given to rbt.
+
+// fieldComments is the one-line comment written after each key of a profile
+// entry and after the top-level default (D-30), so a user reading rbt.yaml sees
+// what every key is for. Every profileFields key, bug_patterns and extra has one;
+// name has none.
+var fieldComments = map[string]string{
+	"server":          "Review Board server URL",
+	"repository":      "repository name on the server",
+	"repository_type": "repository type, e.g. git",
+	"repository_url":  "repository URL for diffs outside a checkout",
+	"target_groups":   "default reviewer groups",
+	"target_people":   "default reviewers",
+	"submit_as":       "user name to post as",
+	"branch":          "branch the change lands on",
+	"tracking_branch": "remote branch to diff against",
+	"parent":          "parent branch to diff against",
+	"markdown":        "text fields are Markdown: true/false",
+	"publish":         "publish right away: true/false",
+	"open":            "open the review in a browser: true/false",
+	"disable_proxy":   "bypass the HTTP proxy: true/false",
+	"api_token":       "sent only if rbt accepts --api-token",
+	"bug_from_branch": "old bug regex; bug_patterns wins",
+	"bug_url":         "tracker link, {id} = bug ID",
+	"bug_detect":      "find bug IDs on new posts: on/off",
+	"bug_patterns":    "regexes; first group = bug ID",
+	"extra":           "more rbt options, e.g. --depends-on=12",
+	"default":         "profile used when no link applies",
+}
+
+// entryKeys are the keys of a profile entry after name, in the order the tool
+// writes them: profileFields, then bug_patterns and extra.
+func entryKeys() []string {
+	keys := make([]string, 0, len(profileFields)+2)
+	for _, f := range profileFields {
+		keys = append(keys, f.key)
+	}
+	return append(keys, "bug_patterns", "extra")
+}
 
 // strField is the string field behind a non-boolean key (nil for any other key).
 func (p *Profile) strField(key string) *string {
@@ -620,13 +660,13 @@ func (p *Profile) setFromNode(key string, v *yamlio.Node, warn func(n *yamlio.No
 		if ok && text == "" {
 			return ""
 		}
+		// An on spelling is the default, so it loads as unset: a filled
+		// `bug_detect: on` means exactly what no key means (D-30).
 		on, known := parseOnOff(text)
 		switch {
 		case !ok || !known:
 			warn(v, "", "not on or off, read as on")
-		case on:
-			p.BugDetect = "on"
-		default:
+		case !on:
 			p.BugDetect = "off"
 		}
 	case key == "bug_patterns":
@@ -813,29 +853,217 @@ func (s *ProfileStore) Load() (File, []string, error) {
 // edit runs fn on the root mapping of rbt.yaml inside the lock and writes the
 // result. The file is created with `schema: 1` when it is missing or holds only
 // comments. fn reports whether it changed anything; no change returns the old
-// bytes, so nothing is written. The links code of a later plan edits through it.
+// bytes, so nothing is written. A change also fills the whole file (fillFile):
+// every usable entry gets every key, blank when unset, each with its comment, and
+// the default key is there, so every save shows every key (D-30, D-31). The links
+// code edits through it.
 func (s *ProfileStore) edit(fn func(root *yamlio.Node) (bool, error)) error {
+	return s.editDoc(func(root *yamlio.Node, _ bool) (bool, error) { return fn(root) })
+}
+
+// editDoc is edit with fresh telling fn that the file was missing, empty or
+// comment-only (root is then the bootstrap).
+func (s *ProfileStore) editDoc(fn func(root *yamlio.Node, fresh bool) (bool, error)) error {
 	return fsutil.UpdateFile(s.Path, 0o600, StoreMax, func(old []byte) ([]byte, error) {
 		doc, comment, err := parseDoc(old)
 		if err != nil {
 			return nil, err
 		}
-		if doc == nil {
+		fresh := doc == nil
+		if fresh {
 			doc = bootstrap(comment)
 		}
 		root := doc.Content[0]
 		if root.Kind != yamlio.MappingNode {
 			return nil, lineErr(root, "the top level must be a mapping with schema and profiles")
 		}
-		changed, err := fn(root)
+		changed, err := fn(root, fresh)
 		if err != nil {
 			return nil, err
 		}
 		if !changed {
 			return old, nil
 		}
+		if _, err := fillFile(root); err != nil {
+			return nil, err
+		}
 		return yamlio.Encode(doc)
 	})
+}
+
+// Fill adds, in one locked write, every missing key and comment to each usable
+// entry and the default key with its comment (fillFile), and reports whether it
+// changed the file (D-32); `my-workspace config edit rbt` runs it through
+// `__fill` before the editor opens. It never changes a value; entries Load skips,
+// unknown keys and the user's comments are left as they are. Nothing to add means
+// no write, so a second Fill leaves the bytes and the mtime alone. A missing file
+// is no change and creates nothing (no directory, no lock file); an empty or
+// comment-only file is no change either. A file that does not parse, or whose
+// schema is newer, is the error and stays untouched.
+func (s *ProfileStore) Fill() (bool, error) {
+	if s.Path == "" {
+		return false, nil
+	}
+	if _, err := fsutil.ReadResolved(s.Path, StoreMax); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	filled := false
+	err := s.editDoc(func(root *yamlio.Node, fresh bool) (bool, error) {
+		if fresh {
+			return false, nil
+		}
+		changed, err := fillFile(root)
+		filled = changed
+		return changed, err
+	})
+	if err != nil {
+		return false, err
+	}
+	return filled, nil
+}
+
+// fillFile fills every usable entry (fillEntry) and the default key (fillDefault)
+// of the root mapping and reports whether it added anything. A flow profiles list
+// whose entries became block entries becomes a block list (comments do not fit in
+// a flow collection). Only a save calls it, so a plain read never writes.
+func fillFile(root *yamlio.Node) (bool, error) {
+	m, err := buildModel(root)
+	if err != nil {
+		return false, err
+	}
+	changed := fillDefault(root)
+	for _, e := range m.entries {
+		if e.ok && fillEntry(e.node) {
+			changed = true
+		}
+	}
+	if m.seq != nil && m.seq.Style&yamlio.FlowStyle != 0 {
+		for _, item := range m.seq.Content {
+			if item.Kind == yamlio.MappingNode && item.Style&yamlio.FlowStyle == 0 {
+				m.seq.Style &^= yamlio.FlowStyle
+				break
+			}
+		}
+	}
+	return changed, nil
+}
+
+// fillDefault adds `default: ""` with its comment right after the schema line
+// when the root has no default, and comments a default that has no comment. It
+// reports whether it added anything.
+func fillDefault(root *yamlio.Node) bool {
+	if k, v, idx := yamlio.MapLookup(root, "default"); idx >= 0 {
+		return commentKey(k, v)
+	}
+	setDefaultNode(root, "")
+	k, v, _ := yamlio.MapLookup(root, "default")
+	commentKey(k, v)
+	return true
+}
+
+// commentOnKey reports where the decoder keeps the line comment of `key: v`: on
+// the key node when v is null or a block list or mapping, on the value node
+// otherwise. A comment anywhere else is written on the wrong line.
+func commentOnKey(v *yamlio.Node) bool {
+	switch v.Kind {
+	case yamlio.ScalarNode:
+		return v.Tag == "!!null"
+	case yamlio.SequenceNode, yamlio.MappingNode:
+		return v.Style&yamlio.FlowStyle == 0 && len(v.Content) > 0
+	}
+	return false
+}
+
+// commentKey gives the key k (value v) its fieldComments comment unless it has a
+// line comment already, and reports whether it added one. A comment on the key
+// or on the value counts as the user's own.
+func commentKey(k, v *yamlio.Node) bool {
+	text := fieldComments[k.Value]
+	if text == "" || k.LineComment != "" || v.LineComment != "" || v.Kind == yamlio.AliasNode {
+		return false
+	}
+	if commentOnKey(v) {
+		k.LineComment = "# " + text
+	} else {
+		v.LineComment = "# " + text
+	}
+	return true
+}
+
+// settleComment moves the line comment of key in the mapping n to the node the
+// decoder keeps it on after the value changed shape (a null became a value, a
+// flow list a block list or back), so the comment stays on its own line.
+func settleComment(n *yamlio.Node, key string) {
+	k, v, idx := yamlio.MapLookup(n, key)
+	if idx < 0 || v.Kind == yamlio.AliasNode {
+		return
+	}
+	switch {
+	case commentOnKey(v) && k.LineComment == "" && v.LineComment != "":
+		k.LineComment, v.LineComment = v.LineComment, ""
+	case !commentOnKey(v) && v.LineComment == "" && k.LineComment != "":
+		v.LineComment, k.LineComment = k.LineComment, ""
+	}
+}
+
+// blankNode is the value written for an unset key: "" for a string, false for a
+// boolean, on for bug_detect (on is its default) and an empty list for
+// bug_patterns and extra. Each loads exactly like an absent key (D-30).
+func blankNode(key string) *yamlio.Node {
+	switch key {
+	case "bug_patterns", "extra":
+		return &yamlio.Node{Kind: yamlio.SequenceNode, Tag: "!!seq", Style: yamlio.FlowStyle}
+	case "bug_detect":
+		return yamlio.NewScalar("on")
+	}
+	if (&Profile{}).boolField(key) != nil {
+		return &yamlio.Node{Kind: yamlio.ScalarNode, Tag: "!!bool", Value: "false"}
+	}
+	return yamlio.NewScalar("")
+}
+
+// fillEntry inserts every absent entry key into the entry mapping node, blank
+// (blankNode), right after the nearest preceding known key that is present (after
+// name when none is), and gives every entry key without a line comment its
+// fieldComments comment. It never changes a value, an unknown key or a comment
+// that is there, and reports whether it added anything. A flow entry it changes
+// becomes a block entry (comments do not fit in a flow mapping; the meaning is
+// the same).
+func fillEntry(n *yamlio.Node) bool {
+	if n == nil || n.Kind != yamlio.MappingNode {
+		return false
+	}
+	changed := false
+	after := -1 // index in n.Content of the value of the nearest preceding present key
+	if _, _, idx := yamlio.MapLookup(n, "name"); idx >= 0 {
+		after = idx + 1
+	}
+	for _, key := range entryKeys() {
+		if k, v, idx := yamlio.MapLookup(n, key); idx >= 0 {
+			after = idx + 1
+			changed = commentKey(k, v) || changed
+			continue
+		}
+		at := after + 1
+		kn, vn := yamlio.NewScalar(key), blankNode(key)
+		commentKey(kn, vn)
+		if at == 0 && len(n.Content) > 0 {
+			// A comment above the entry's first key stays above the entry.
+			first := n.Content[0]
+			kn.HeadComment, first.HeadComment = first.HeadComment, ""
+		}
+		n.Content = append(n.Content, nil, nil)
+		copy(n.Content[at+2:], n.Content[at:])
+		n.Content[at], n.Content[at+1] = kn, vn
+		after = at + 1
+		changed = true
+	}
+	if changed {
+		n.Style &^= yamlio.FlowStyle
+	}
+	return changed
 }
 
 // mutate is edit with the parsed model: fn sees the decoded profiles and the
@@ -850,8 +1078,9 @@ func (s *ProfileStore) mutate(fn func(m *model) (bool, error)) error {
 	})
 }
 
-// profileNode builds the entry of p: its name, then every set field in
-// profileFields order, then the extras.
+// profileNode builds the entry of p: its name, then every field in
+// profileFields order, then bug_patterns and the extras, an unset one blank
+// (blankNode), each with its fieldComments comment (D-30).
 func profileNode(p Profile) *yamlio.Node {
 	n := yamlio.NewMapping("name", p.Name)
 	for _, f := range profileFields {
@@ -859,29 +1088,70 @@ func profileNode(p Profile) *yamlio.Node {
 	}
 	setBugPatterns(n, p.BugPatterns)
 	setExtra(n, p.Extra)
+	fillEntry(n)
 	return n
 }
 
 // setField writes the field of p into the entry node and reports a change: a set
-// field is written, an unset one removed.
+// field is written, an unset one is written blank (blankNode), never removed, so
+// the key stays visible (D-31). The key's line comment stays with it.
 func setField(n *yamlio.Node, p Profile, f fieldFlag) bool {
+	var changed bool
 	switch {
-	case f.boolean && *p.boolField(f.key):
-		return yamlio.MapSetTagged(n, f.key, "true", "!!bool")
 	case f.boolean:
-		return yamlio.MapDelete(n, f.key)
+		changed = yamlio.MapSetTagged(n, f.key, strconv.FormatBool(*p.boolField(f.key)), "!!bool")
 	case *p.strField(f.key) != "":
-		return yamlio.MapSetScalar(n, f.key, *p.strField(f.key))
+		changed = setText(n, f.key, *p.strField(f.key))
+	case f.key == "bug_detect":
+		changed = setText(n, f.key, "on")
+	default:
+		changed = setText(n, f.key, "")
 	}
-	return yamlio.MapDelete(n, f.key)
+	settleComment(n, f.key)
+	return changed
 }
 
-// setExtra writes the extras list into the entry node and reports a change. The
-// list is left alone when it already holds exactly these values.
+// setText is yamlio.MapSetScalar that drops the quotes of a blank it replaces: a
+// filled `""` that gets a value is written like a new value (`server: x`, not
+// `server: "x"`), while a quoted value the user wrote keeps its quotes.
+func setText(n *yamlio.Node, key, value string) bool {
+	if _, v, idx := yamlio.MapLookup(n, key); idx >= 0 && v.Kind == yamlio.ScalarNode && v.Value == "" && value != "" {
+		v.Style = 0 // a blank has no other style worth keeping
+	}
+	return yamlio.MapSetScalar(n, key, value)
+}
+
+// setList replaces the value of key in the entry node with seq (an absent key is
+// appended), keeping the key's line comment on the right node.
+func setList(n *yamlio.Node, key string, seq *yamlio.Node) {
+	if _, v, idx := yamlio.MapLookup(n, key); idx >= 0 {
+		comment := v.LineComment
+		*v = *seq
+		v.LineComment = comment
+		settleComment(n, key)
+		return
+	}
+	n.Content = append(n.Content, yamlio.NewScalar(key), seq)
+}
+
+// emptyList reports whether v already holds no list entries: an empty list, or a
+// null, which loads the same.
+func emptyList(v *yamlio.Node) bool {
+	return v.Kind == yamlio.SequenceNode && len(v.Content) == 0 ||
+		v.Kind == yamlio.ScalarNode && v.Tag == "!!null"
+}
+
+// setExtra writes the extras list into the entry node and reports a change: no
+// extras is an empty list `[]`, never a removed key (D-31). The list is left
+// alone when it already holds exactly these values.
 func setExtra(n *yamlio.Node, extra []string) bool {
 	_, v, idx := yamlio.MapLookup(n, "extra")
 	if len(extra) == 0 {
-		return idx >= 0 && yamlio.MapDelete(n, "extra")
+		if idx >= 0 && emptyList(v) {
+			return false
+		}
+		setList(n, "extra", blankNode("extra"))
+		return true
 	}
 	if idx >= 0 && v.Kind == yamlio.SequenceNode && len(v.Content) == len(extra) {
 		same := true
@@ -898,22 +1168,21 @@ func setExtra(n *yamlio.Node, extra []string) bool {
 	for _, x := range extra {
 		seq.Content = append(seq.Content, yamlio.NewScalar(x))
 	}
-	if idx >= 0 {
-		*v = *seq
-		return true
-	}
-	n.Content = append(n.Content, yamlio.NewScalar("extra"), seq)
+	setList(n, "extra", seq)
 	return true
 }
 
 // setBugPatterns writes the bug_patterns list into the entry node as a block
 // list (a string for a plain pattern, a match/id mapping for one with a
-// template), or removes the key for none, and reports a change. The caller writes
-// only a changed list.
+// template), or an empty list `[]` for none (never a removed key, D-31), and
+// reports a change. The caller writes only a changed list.
 func setBugPatterns(n *yamlio.Node, ps []BugPattern) bool {
-	_, v, idx := yamlio.MapLookup(n, "bug_patterns")
 	if len(ps) == 0 {
-		return idx >= 0 && yamlio.MapDelete(n, "bug_patterns")
+		if _, v, idx := yamlio.MapLookup(n, "bug_patterns"); idx >= 0 && emptyList(v) {
+			return false
+		}
+		setList(n, "bug_patterns", blankNode("bug_patterns"))
+		return true
 	}
 	seq := &yamlio.Node{Kind: yamlio.SequenceNode, Tag: "!!seq"}
 	for _, bp := range ps {
@@ -923,19 +1192,17 @@ func setBugPatterns(n *yamlio.Node, ps []BugPattern) bool {
 			seq.Content = append(seq.Content, yamlio.NewMapping("match", bp.Match, "id", bp.ID))
 		}
 	}
-	if idx >= 0 {
-		*v = *seq
-		return true
-	}
-	n.Content = append(n.Content, yamlio.NewScalar("bug_patterns"), seq)
+	setList(n, "bug_patterns", seq)
 	return true
 }
 
-// keptAsRead lists the fields whose loaded value can differ from the file:
-// Load leaves out a bad api_token and reads a bug_detect spelling as on or off.
-// Update rewrites them only when they changed, so an unrelated save keeps the
-// hand-written text.
-func keptAsRead(key string) bool { return key == "api_token" || key == "bug_detect" }
+// sameField reports whether the field f holds the same value in p and q.
+func sameField(p, q Profile, f fieldFlag) bool {
+	if f.boolean {
+		return *p.boolField(f.key) == *q.boolField(f.key)
+	}
+	return *p.strField(f.key) == *q.strField(f.key)
+}
 
 // keepPrivate makes rbt.yaml readable by its owner only once it holds a token: a
 // file the store created is 0600 already, a hand-made one may not be (D-28).
@@ -1007,18 +1274,30 @@ func (s *ProfileStore) Update(name string, mutate func(*Profile) error) (Profile
 			return false, err
 		}
 		out = p
-		changed := false
+		// Only the fields that changed are written, so an unrelated save keeps the
+		// hand-written text of the others (a bad api_token Load left out, a
+		// bug_detect spelled true). Nothing changed is no write at all.
+		var dirty []fieldFlag
 		for _, f := range profileFields {
-			if keptAsRead(f.key) && *p.strField(f.key) == *orig.strField(f.key) {
-				continue
+			if !sameField(p, orig, f) {
+				dirty = append(dirty, f)
 			}
-			changed = setField(m.entries[i].node, p, f) || changed
 		}
-		if !slices.Equal(p.BugPatterns, orig.BugPatterns) {
-			changed = setBugPatterns(m.entries[i].node, p.BugPatterns) || changed
+		patterns, extra := !slices.Equal(p.BugPatterns, orig.BugPatterns), !slices.Equal(p.Extra, orig.Extra)
+		if len(dirty) == 0 && !patterns && !extra {
+			return false, nil
 		}
-		if !slices.Equal(p.Extra, orig.Extra) {
-			changed = setExtra(m.entries[i].node, p.Extra) || changed
+		node := m.entries[i].node
+		// Fill first, so a field set for the first time lands at its place.
+		changed := fillEntry(node)
+		for _, f := range dirty {
+			changed = setField(node, p, f) || changed
+		}
+		if patterns {
+			changed = setBugPatterns(node, p.BugPatterns) || changed
+		}
+		if extra {
+			changed = setExtra(node, p.Extra) || changed
 		}
 		return changed, nil
 	})
@@ -1060,7 +1339,9 @@ func (s *ProfileStore) SetDefault(name string) error {
 // where a reader looks for it. The profile is not checked: the caller has.
 func setDefaultNode(root *yamlio.Node, name string) bool {
 	if _, _, idx := yamlio.MapLookup(root, "default"); idx >= 0 {
-		return yamlio.MapSetScalar(root, "default", name)
+		changed := setText(root, "default", name)
+		settleComment(root, "default")
+		return changed
 	}
 	at := 0
 	if _, _, si := yamlio.MapLookup(root, "schema"); si >= 0 {
@@ -1072,12 +1353,17 @@ func setDefaultNode(root *yamlio.Node, name string) bool {
 	return true
 }
 
-// ClearDefault removes the default. No default is no change.
+// ClearDefault blanks the default: the key stays, as `default: ""` (D-31). No
+// default is no change.
 func (s *ProfileStore) ClearDefault() error {
 	return s.edit(func(root *yamlio.Node) (bool, error) {
-		return yamlio.MapDelete(root, "default"), nil
+		_, v, idx := yamlio.MapLookup(root, "default")
+		if idx < 0 {
+			return false, nil
+		}
+		if text, ok := scalarOf(v); ok && text == "" {
+			return false, nil
+		}
+		return setDefaultNode(root, ""), nil
 	})
 }
-
-// Fill is not written yet.
-func (s *ProfileStore) Fill() (bool, error) { return false, nil }

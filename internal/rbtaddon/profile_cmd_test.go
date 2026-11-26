@@ -381,7 +381,7 @@ func TestProfileEdit(t *testing.T) {
 		if rc := runProfile(e.a, []string{"edit", "work", "--bug-url", ""}); rc != 0 {
 			t.Fatalf("clear rc = %d: %s", rc, e.errb)
 		}
-		if p := load(t, e); p.BugURL != "" || p.BugFromBranch != "[A-Z]+-[0-9]+" || strings.Contains(e.file(t), "bug_url") {
+		if p := load(t, e); p.BugURL != "" || p.BugFromBranch != "[A-Z]+-[0-9]+" || !strings.Contains(e.file(t), "\n    bug_url: \"\" # tracker link, {id} = bug ID\n") {
 			t.Errorf("after clearing bug-url: %+v\n%s", p, e.file(t))
 		}
 	})
@@ -756,7 +756,7 @@ func TestProfileTokenFlag(t *testing.T) {
 	if rc := run("edit", "w", "--api-token=-"); rc != 0 {
 		t.Fatalf("clear rc = %d: %s", rc, e.errb)
 	}
-	if token() != "" || strings.Contains(e.errb.String(), note) || strings.Contains(e.file(t), "api_token") {
+	if token() != "" || strings.Contains(e.errb.String(), note) || strings.Contains(e.file(t), "n3w") {
 		t.Errorf("after --api-token=-: token set %v, stderr %q\n%s", token() != "", e.errb, e.file(t))
 	}
 	if rc := run("ls"); rc != 0 || strings.Contains(e.out.String(), "token") {

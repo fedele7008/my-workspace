@@ -13,6 +13,10 @@ exec my-workspace run rbt review -- profile add b --server https://b.example.com
 exec my-workspace run rbt review -- profile use b --global
 cp xdg/config/my-workspace/rbt.yaml before-switch.yaml
 
+# D-30, D-31: every save writes every key of every profile, blank when unset, each
+# with a short comment, and the default line has one too.
+cmp xdg/config/my-workspace/rbt.yaml filled-ab.yaml
+
 # D-05: `use a` exports the switch through the directive channel and writes nothing
 env MW_DIRECTIVE_FILE=$WORK/df-use
 exec my-workspace run rbt review -- profile use a
@@ -135,6 +139,52 @@ cp stdout ls-review.txt
 exec my-workspace run rbt rbt -- profile ls
 cmp stdout ls-review.txt
 
+-- filled-ab.yaml --
+schema: 1
+default: b # profile used when no link applies
+profiles:
+  - name: a
+    server: https://a.example.com # Review Board server URL
+    repository: "" # repository name on the server
+    repository_type: "" # repository type, e.g. git
+    repository_url: "" # repository URL for diffs outside a checkout
+    target_groups: "" # default reviewer groups
+    target_people: "" # default reviewers
+    submit_as: "" # user name to post as
+    branch: "" # branch the change lands on
+    tracking_branch: "" # remote branch to diff against
+    parent: "" # parent branch to diff against
+    markdown: false # text fields are Markdown: true/false
+    publish: false # publish right away: true/false
+    open: false # open the review in a browser: true/false
+    disable_proxy: false # bypass the HTTP proxy: true/false
+    api_token: "" # sent only if rbt accepts --api-token
+    bug_from_branch: "" # old bug regex; bug_patterns wins
+    bug_url: "" # tracker link, {id} = bug ID
+    bug_detect: on # find bug IDs on new posts: on/off
+    bug_patterns: [] # regexes; first group = bug ID
+    extra: [] # more rbt options, e.g. --depends-on=12
+  - name: b
+    server: https://b.example.com # Review Board server URL
+    repository: "" # repository name on the server
+    repository_type: "" # repository type, e.g. git
+    repository_url: "" # repository URL for diffs outside a checkout
+    target_groups: "" # default reviewer groups
+    target_people: "" # default reviewers
+    submit_as: "" # user name to post as
+    branch: "" # branch the change lands on
+    tracking_branch: "" # remote branch to diff against
+    parent: "" # parent branch to diff against
+    markdown: false # text fields are Markdown: true/false
+    publish: false # publish right away: true/false
+    open: false # open the review in a browser: true/false
+    disable_proxy: false # bypass the HTTP proxy: true/false
+    api_token: "" # sent only if rbt accepts --api-token
+    bug_from_branch: "" # old bug regex; bug_patterns wins
+    bug_url: "" # tracker link, {id} = bug ID
+    bug_detect: on # find bug IDs on new posts: on/off
+    bug_patterns: [] # regexes; first group = bug ID
+    extra: [] # more rbt options, e.g. --depends-on=12
 -- df-use --
 -- df-missing --
 -- df-auto --

@@ -158,7 +158,7 @@ func TestAddRemoveLink(t *testing.T) {
 			if got := loadLinks(t, s); !slices.Equal(got, []Link{{"p72", "a"}}) {
 				t.Errorf("%q: links = %v", links, got)
 			}
-			if strings.Contains(readFile(t, s), "[]") {
+			if !strings.Contains(readFile(t, s), "\nlinks:\n  - repo: p72\n    profile: a\n") {
 				t.Errorf("%q: still a flow list:\n%s", links, readFile(t, s))
 			}
 		}
