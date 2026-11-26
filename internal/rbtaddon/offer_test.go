@@ -634,6 +634,111 @@ func TestAfterPostSaved(t *testing.T) {
 	})
 }
 
+// TestAfterPostAutoSave: the no-terminal save of a post that carried bug IDs copes
+// with another terminal writing meanwhile (the suggested alias is taken: retry on a
+// fresh read, at most 3 attempts; the request was saved: silence) and, when it
+// cannot save, prints a hint that carries the IDs; without IDs the hint is Phase 4's
+// text byte for byte (D-04, D-16).
+func TestAfterPostAutoSave(t *testing.T) {
+	const server = "https://rb.test"
+	plan := planOf(server, 0, "--bugs-closed=A-1,A-2")
+	// raceOn makes gitBranch, which the save calls after it read the records and
+	// before it writes, seed the record clash(n) returns, like another terminal
+	// saving at that moment; it counts the attempts.
+	raceOn := func(e *offerEnv, t *testing.T, clash func(n int) *Request) *int {
+		calls := new(int)
+		gitBranch = func() string {
+			*calls++
+			if q := clash(*calls); q != nil {
+				e.seed(t, *q)
+			}
+			return ""
+		}
+		return calls
+	}
+
+	t.Run("the suggested alias was taken meanwhile: the retry saves under the next free one, once", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		raceOn(e, t, func(n int) *Request {
+			if n == 1 {
+				return &Request{Alias: "rr77", Server: server, ID: 1, ServerSource: sourceProfile}
+			}
+			return nil
+		})
+		e.a.afterPost(plan, post("77", server))
+		q, ok := e.loaded(t).byID(server, 77)
+		if !ok || q.Alias != "rr77-2" || !slices.Equal(q.Bugs, []string{"A-1", "A-2"}) {
+			t.Fatalf("record = %+v (found %v), want rr77-2 under A-1, A-2\nstderr: %s", q, ok, e.stderr)
+		}
+		if n := strings.Count(e.stderr.String(), "saved review request 77 as rr77-2 (bugs A-1, A-2)\n"); n != 1 {
+			t.Errorf("the saved line appears %d times, want once; stderr %q", n, e.stderr)
+		}
+		if strings.Contains(e.stderr.String(), "not saved") || strings.Contains(e.stderr.String(), "save with") {
+			t.Errorf("stderr = %q, want no failure text", e.stderr)
+		}
+	})
+	t.Run("saved meanwhile by another terminal: silence, nothing of ours is written", func(t *testing.T) {
+		for name, other := range map[string]string{"another alias": "other", "the suggested alias": "rr77"} {
+			e := newOfferEnv(t, "")
+			raceOn(e, t, func(n int) *Request {
+				if n == 1 {
+					return &Request{Alias: other, Server: server, ID: 77, ServerSource: sourceProfile}
+				}
+				return nil
+			})
+			e.a.afterPost(plan, post("77", server))
+			if e.stderr.Len() != 0 {
+				t.Errorf("%s: stderr = %q, want silence", name, e.stderr)
+			}
+			if recs := e.loaded(t); len(recs.Requests) != 1 || recs.Requests[0].Alias != other || len(recs.Bugs) != 0 {
+				t.Errorf("%s: records = %+v, want only the other terminal's request and no bugs", name, recs)
+			}
+		}
+	})
+	t.Run("three clashes in a row: not saved, the reason and a hint with the IDs, after exactly three attempts", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		calls := raceOn(e, t, func(n int) *Request {
+			return &Request{Alias: []string{"", "rr77", "rr77-2", "rr77-3", "rr77-4"}[n], Server: server, ID: n, ServerSource: sourceProfile}
+		})
+		e.a.afterPost(plan, post("77", server))
+		if *calls != 3 {
+			t.Errorf("the save was attempted %d times, want 3", *calls)
+		}
+		want := "review request 77 created — save with: rv alias add 77 <alias> --bug A-1 --bug A-2\n"
+		if out := e.stderr.String(); !strings.Contains(out, "review request 77 created, not saved: ") || !strings.Contains(out, "already used") || !strings.HasSuffix(out, want) {
+			t.Errorf("stderr = %q, want the reason and %q", out, want)
+		}
+		if _, ok := e.loaded(t).byID(server, 77); ok {
+			t.Error("review request 77 was saved")
+		}
+	})
+	t.Run("the hint carries the IDs when no server can be recorded, each one quoted for a shell", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		e.a.afterPost(planOf("", 0, "--bugs-closed=A-1,A$(x);y"), post("77", "https://u:p@rb.test"))
+		want := "review request 77 created — save with: rv alias add 77 <alias> --bug A-1 --bug 'A$(x);y'\n"
+		if got := e.stderr.String(); !strings.HasSuffix(got, want) {
+			t.Errorf("stderr = %q, want it to end with %q", got, want)
+		}
+	})
+	t.Run("a refused save from the form carries the IDs, and without IDs is Phase 4's text", func(t *testing.T) {
+		for _, tc := range []struct {
+			plan Plan
+			want string
+		}{
+			{planOf(server, 0, "--bugs-closed=A-1"), "review request 4567 created — save with: rv alias add 4567 <alias> --bug A-1\n"},
+			{planOf(server, 0), "review request 4567 created — save with: rv alias add 4567 <alias> --bug …\n"},
+		} {
+			e := newOfferEnv(t, "")
+			e.seed(t, Request{Alias: "dup", Server: server, ID: 1, ServerSource: sourceProfile})
+			e.withTTY(t, func(a *offerAnswer) error { a.Alias = "dup"; return nil })
+			e.a.afterPost(tc.plan, post("4567", server))
+			if !strings.HasSuffix(e.stderr.String(), tc.want) {
+				t.Errorf("stderr = %q, want it to end with %q", e.stderr, tc.want)
+			}
+		}
+	})
+}
+
 // TestValidNewBugs: the new-bug field is empty, or a list split like rbt splits it
 // (comma and space) whose every element is a valid bug ID; a tab is refused.
 func TestValidNewBugs(t *testing.T) {
