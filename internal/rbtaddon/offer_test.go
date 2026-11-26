@@ -9,6 +9,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 
 	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
@@ -309,6 +313,23 @@ func TestAfterPost(t *testing.T) {
 		}
 		if !strings.Contains(e.stderr.String(), "saved review request 77 as login-fix") {
 			t.Errorf("stderr = %q", e.stderr)
+		}
+	})
+	t.Run("the form offers the bugs most recently used first", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		for _, id := range []string{"JIRA-1", "JIRA-2", "JIRA-3"} {
+			if err := e.store().AddBug(Bug{ID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.seed(t, Request{Alias: "old", Server: "https://rb.test", ID: 5, ServerSource: sourceProfile, Bugs: []string{"JIRA-2"}, Created: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)})
+		e.withTTY(t, nil)
+		e.a.afterPost(planOf("https://rb.test", 0, "--bug", "JIRA-3"), post("77", "https://rb.test"))
+		if got, want := bugIDList(e.askedBugs), []string{"JIRA-2", "JIRA-3", "JIRA-1"}; !slices.Equal(got, want) {
+			t.Errorf("the form was offered bugs %v, want %v", got, want)
+		}
+		if !slices.Equal(e.asked.Bugs, []string{"JIRA-3"}) || e.asked.NewBug != "" {
+			t.Errorf("prefill = ticked %v, new bug %q, want [JIRA-3] and none", e.asked.Bugs, e.asked.NewBug)
 		}
 	})
 	t.Run("a new bug that already exists is just filed under", func(t *testing.T) {
@@ -1018,5 +1039,104 @@ func TestOrderBugOptions(t *testing.T) {
 				t.Errorf("orderBugOptions changed its input: %v", opts)
 			}
 		})
+	}
+}
+
+// fieldTitles is the titles a field set reports, in field order.
+func (s offerFieldSet) fieldTitles() []string { return slices.Clone(s.titles) }
+
+// TestOfferFormOrder (D-19): the save and edit forms ask for the new bug first,
+// then the existing bugs (ticked first, then in the order given: most recently
+// used first), then the alias and the note; without recorded bugs there is no
+// list; the new-bug field is focused when the form starts.
+func TestOfferFormOrder(t *testing.T) {
+	bugs := []Bug{{ID: "C", Title: "third"}, {ID: "B"}, {ID: "A", Title: "first"}}
+	t.Run("with bugs: new bug, existing bugs, alias, note", func(t *testing.T) {
+		a := &offerAnswer{Bugs: []string{"A"}, NewBug: "X-1", Alias: "p72-fix"}
+		set := offerFields(bugs, a)
+		want := []string{"new bug (optional)", "existing bugs (space picks)", "alias", "note (optional)"}
+		if got := set.fieldTitles(); !slices.Equal(got, want) {
+			t.Fatalf("titles = %q, want %q", got, want)
+		}
+		if len(set.fields) != 4 || len(set.checks) != 4 || len(set.list) != 4 {
+			t.Fatalf("fields %d, checks %d, list flags %d, want 4 each", len(set.fields), len(set.checks), len(set.list))
+		}
+		if want := []bool{false, true, false, false}; !slices.Equal(set.list, want) {
+			t.Errorf("list flags = %v, want %v", set.list, want)
+		}
+		if set.bugList == nil || set.fields[1] != huh.Field(set.bugList) {
+			t.Fatalf("the second field is %T, want the wrapped bug list", set.fields[1])
+		}
+		if got, want := bugIDList(set.options), bugIDList(orderBugOptions(bugs, a.Bugs)); !slices.Equal(got, want) {
+			t.Errorf("options = %v, want %v", got, want)
+		}
+		view := set.bugList.View()
+		ia, ic, ib := strings.Index(view, "A first"), strings.Index(view, "C third"), strings.Index(view, "B")
+		if ia < 0 || ic < 0 || ib < 0 || ia > ic || ic > ib {
+			t.Errorf("the list does not draw A, C, B in that order:\n%s", view)
+		}
+		form := huh.NewForm(huh.NewGroup(set.fields...))
+		form.Init()
+		if form.GetFocusedField() != set.fields[0] {
+			t.Errorf("the focused field is %T, want the new-bug input first", form.GetFocusedField())
+		}
+	})
+	t.Run("without bugs: new bug, alias, note", func(t *testing.T) {
+		set := offerFields(nil, &offerAnswer{Alias: "p72-fix"})
+		if got, want := set.fieldTitles(), []string{"new bug (optional)", "alias", "note (optional)"}; !slices.Equal(got, want) {
+			t.Errorf("titles = %q, want %q", got, want)
+		}
+		if set.bugList != nil || len(set.fields) != 3 || slices.Contains(set.list, true) {
+			t.Errorf("a form without bugs has a list: %d fields, list flags %v", len(set.fields), set.list)
+		}
+	})
+	t.Run("every check still holds", func(t *testing.T) {
+		a := &offerAnswer{NewBug: "-x", Alias: "taken", Taken: func(s string) bool { return s == "taken" }}
+		set := offerFields(bugs, a)
+		if len(set.checks) != 4 {
+			t.Fatalf("%d checks, want 4", len(set.checks))
+		}
+		if err := set.checks[0](); err == nil {
+			t.Error("the new-bug check accepts -x")
+		}
+		if set.checks[1] != nil {
+			t.Error("the bug list has a check, want none")
+		}
+		if err := set.checks[2](); err == nil || !strings.Contains(err.Error(), "already used") {
+			t.Errorf("the alias check: %v, want already used", err)
+		}
+		a.NewBug, a.Alias, a.Note = "A-1, A-2", "free", "bad\x1b"
+		if err := set.checks[0](); err != nil {
+			t.Errorf("the new-bug check refuses A-1, A-2: %v", err)
+		}
+		if err := set.checks[2](); err != nil {
+			t.Errorf("the alias check refuses free: %v", err)
+		}
+		if err := set.checks[3](); err == nil {
+			t.Error("the note check accepts an escape character")
+		}
+	})
+}
+
+// TestOfferFormHint (D-02, D-03): the existing-bugs list has the shared list
+// footer for a four-field form and no hidden / filter.
+func TestOfferFormHint(t *testing.T) {
+	a := &offerAnswer{Alias: "p72-fix"}
+	set := offerFields([]Bug{{ID: "A-1"}, {ID: "A-2"}}, a)
+	if set.bugList == nil {
+		t.Fatal("no bug list")
+	}
+	if got, want := helpTexts(set.bugList.KeyBinds()), helpTexts(formrun.ListKeys(4)); !slices.Equal(got, want) {
+		t.Errorf("KeyBinds = %q, want %q", got, want)
+	}
+	huh.NewForm(huh.NewGroup(set.fields...)).Init()
+	set.bugList.Focus()
+	set.bugList.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	if len(a.Bugs) != 0 {
+		t.Errorf("/ changed the ticks to %v", a.Bugs)
+	}
+	set.bugList.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	if !slices.Equal(a.Bugs, []string{"A-1"}) {
+		t.Errorf("space after / left the ticks %v, want [A-1]: the / filter opened", a.Bugs)
 	}
 }

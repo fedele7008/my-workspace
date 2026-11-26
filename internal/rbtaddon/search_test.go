@@ -626,6 +626,21 @@ func TestSearchAction(t *testing.T) {
 		}
 	})
 
+	t.Run("edit offers the bugs most recently used first", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "edit"})
+		e.seedSearch(t)
+		for _, id := range []string{"JIRA-2", "JIRA-3"} {
+			if err := e.store().AddBug(Bug{ID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.withTTY(t, func(*offerAnswer) error { return formrun.ErrFormCancelled })
+		e.a.runSearch([]string{"--action"})
+		if got, want := bugIDList(e.askedBugs), []string{"JIRA-1", "JIRA-3", "JIRA-2"}; !slices.Equal(got, want) {
+			t.Errorf("the form was offered bugs %v, want %v", got, want)
+		}
+	})
+
 	t.Run("edit asks the save form prefilled and saves a rename, new bug and note", func(t *testing.T) {
 		e := newSearchEnv(t, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "edit"})
 		e.seedSearch(t)

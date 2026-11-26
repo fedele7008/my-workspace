@@ -478,6 +478,19 @@ func validNewBugs(s string) error {
 	return nil
 }
 
+// offerFieldSet is a scaffold (RED).
+type offerFieldSet struct {
+	fields  []huh.Field
+	titles  []string
+	checks  []func() error
+	list    []bool
+	bugList *formrun.HintedList
+	options []Bug
+}
+
+// offerFields is a scaffold (RED).
+func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet { return offerFieldSet{} }
+
 // offerForm asks on tty which existing bugs the review request is filed under
 // (omitted when there are none), an optional new bug, the alias and an optional
 // note, prefilled from a, and stores the answers in a. Enter saves from any field

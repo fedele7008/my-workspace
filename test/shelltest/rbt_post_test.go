@@ -220,6 +220,48 @@ func TestWrapPostBugs(t *testing.T) {
 			}
 		})
 
+		// D-19, D-02, D-03: with recorded bugs the save form starts in the new-bug
+		// field; Ctrl-J reaches the existing-bugs list (its hint is the shared list
+		// hint), whose first row is the most recently used bug (A-2, added last, no
+		// request yet); Space ticks it, Ctrl-J moves on to the alias, the typed 2
+		// lands there, and Enter saves the request under A-2 only.
+		t.Run("with recorded bugs the new bug comes first and Ctrl-J reaches the list", func(t *testing.T) {
+			h, path := postHome(t)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4592")
+			for _, cmd := range []string{"review bug add A-1", "review bug add A-2"} {
+				if r := s.Run(cmd); r.RC != 0 {
+					t.Fatalf("%q rc = %d\ntranscript:\n%s", cmd, r.RC, s.Transcript())
+				}
+			}
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
+				Key{WaitFor: "p72-fix-login", Send: keyCtrlJ},
+				Key{WaitFor: "space pick", Send: " " + keyCtrlJ},
+				Key{WaitFor: "alias", Send: "2\r"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			tr := plainText(s.Transcript()[mark:])
+			if i, j := strings.Index(tr, "new bug (optional)"), strings.Index(tr, "existing bugs"); i < 0 || j < i {
+				t.Errorf("the new-bug field is not drawn before the existing bugs (at %d and %d)\ntranscript:\n%s", i, j, tr)
+			}
+			if i, j := strings.Index(tr, "A-2"), strings.Index(tr, "A-1"); i < 0 || j < i {
+				t.Errorf("A-2 (most recent) is not listed before A-1 (at %d and %d)\ntranscript:\n%s", i, j, tr)
+			}
+			for _, want := range []string{"tab/ctrl+j next", "enter save", "saved review request 4592 as p72-fix-login2"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if strings.Contains(tr, "/ filter") {
+				t.Errorf("the bug list shows the hidden / filter\ntranscript:\n%s", tr)
+			}
+			rec := reviewRecords(h)
+			if !strings.Contains(rec, "alias: p72-fix-login2") || strings.Count(rec, "A-2") != 2 || strings.Count(rec, "A-1") != 1 {
+				t.Errorf("rbt.reviews.yaml does not file p72-fix-login2 under A-2 only:\n%s", rec)
+			}
+		})
+
 		t.Run("a saved request asks Append / Replace / Skip and Enter appends", func(t *testing.T) {
 			h, path := postHome(t)
 			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4567")
