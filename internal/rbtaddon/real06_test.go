@@ -127,6 +127,47 @@ func TestRealRbt06AuthBanner(t *testing.T) {
 	}
 }
 
+// real06Releases are the two RBTools releases the 04.1 sandbox lanes pin: 0.6.3 in
+// the latest lane (Debian trixie) and 0.6 in the min lane (Rocky Linux 8).
+var real06Releases = []string{"0.6.3", "0.6"}
+
+// TestRealRbt06NoAPIToken: neither pinned release knows `--api-token` (D-27,
+// RBT-24). The post-help-<release>.txt files are `rbt post --help` (stdout and
+// stderr, byte for byte) and the api-token-rejected-<release>.txt files are the
+// stderr of `rbt post --api-token x` plus a final `exit status: <n>` line, both run
+// in throwaway containers of the 04.1 sandbox images (mw-sandbox-latest with
+// RBTools 0.6.3, the min lane built with RBTools 0.6), outside any repository and
+// without a server. These are plain string checks; the probe that reads a help for
+// the option is tested against the same files where it lives.
+func TestRealRbt06NoAPIToken(t *testing.T) {
+	for _, rel := range real06Releases {
+		t.Run(rel, func(t *testing.T) {
+			help, err := os.ReadFile(filepath.Join(real06Dir, "post-help-"+rel+".txt"))
+			if err != nil {
+				t.Errorf("real `rbt post --help` of %s not captured: %v", rel, err)
+			} else {
+				if bytes.Contains(help, []byte("--api-token")) {
+					t.Errorf("post-help-%s.txt names --api-token, which RBTools %s does not have:\n%s", rel, rel, help)
+				}
+				if !bytes.Contains(help, []byte("--server")) {
+					t.Errorf("post-help-%s.txt has no --server option, so it is not the real post help:\n%s", rel, help)
+				}
+			}
+			rej, err := os.ReadFile(filepath.Join(real06Dir, "api-token-rejected-"+rel+".txt"))
+			if err != nil {
+				t.Errorf("real `rbt post --api-token x` of %s not captured: %v", rel, err)
+				return
+			}
+			if !bytes.Contains(rej, []byte("unrecognized arguments: --api-token")) {
+				t.Errorf("api-token-rejected-%s.txt does not refuse --api-token:\n%s", rel, rej)
+			}
+			if !regexp.MustCompile(`(?m)^exit status: 2\n\z`).Match(rej) {
+				t.Errorf("api-token-rejected-%s.txt does not end with the line `exit status: 2`:\n%s", rel, rej)
+			}
+		})
+	}
+}
+
 // TestFakeMatchesRealRbt06: the fake rbt of the automated lanes (mw-fake-argv, run
 // under the name rbt) prints, byte for byte, what the real rbt printed: the post
 // output on stdout and `--version` on stderr.
