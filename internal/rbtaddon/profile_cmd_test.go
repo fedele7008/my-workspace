@@ -586,10 +586,234 @@ func TestProfileAddBugFlags(t *testing.T) {
 		if rc := runProfile(e.a, []string{"add", "-h"}); rc != 0 {
 			t.Fatalf("rc = %d: %s", rc, e.errb)
 		}
-		for _, want := range []string{"--bug-from-branch", "--bug-url", "{id}"} {
+		for _, want := range []string{"--bug-from-branch", "--bug-url", "{id}", "--bug-pattern", "--bug-detect", "--api-token", "{1}"} {
 			if !strings.Contains(e.out.String(), want) {
 				t.Errorf("help lacks %q:\n%s", want, e.out)
 			}
+		}
+	})
+
+	loadW := func(t *testing.T, e *cmdEnv) Profile {
+		t.Helper()
+		f, _, err := e.store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, ok := f.find("w")
+		if !ok {
+			t.Fatalf("profile w is missing:\n%s", e.file(t))
+		}
+		return p
+	}
+	t.Run("add stores both bug patterns and bug_detect off", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		rc := runProfile(e.a, []string{"add", "w", "--bug-pattern", "[Bb]ug[ _-]?([0-9]+)", "--bug-pattern", "(JIRA)-?([0-9]+) => {1}-{2}", "--bug-detect", "off"})
+		if rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		p := loadW(t, e)
+		want := []BugPattern{{Match: "[Bb]ug[ _-]?([0-9]+)"}, {Match: "(JIRA)-?([0-9]+)", ID: "{1}-{2}"}}
+		if !slices.Equal(p.BugPatterns, want) || p.BugDetect != "off" {
+			t.Errorf("patterns = %+v, bug_detect = %q", p.BugPatterns, p.BugDetect)
+		}
+	})
+	t.Run("a pattern that does not compile is refused naming entry 1", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "w", "--bug-pattern", "("}); rc != 2 || !strings.Contains(e.errb.String(), "bug pattern 1") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+		if _, err := os.Stat(e.store.Path); !os.IsNotExist(err) {
+			t.Errorf("rbt.yaml exists after a refused add (err %v)", err)
+		}
+		e.errb.Reset()
+		if rc := runProfile(e.a, []string{"add", "w", "--bug-pattern", "x", "--bug-pattern", " => {1}"}); rc != 2 || !strings.Contains(e.errb.String(), "bug pattern 2") {
+			t.Errorf("an empty regex: rc = %d, stderr = %q", rc, e.errb)
+		}
+	})
+	t.Run("bug_detect must be on or off", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "w", "--bug-detect", "maybe"}); rc != 2 || !strings.Contains(e.errb.String(), "bug_detect must be on or off") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+	})
+	t.Run("edit replaces the patterns, --no-bug-patterns clears them and bug_from_branch", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, Profile{Name: "w", Server: "https://rb.test", BugFromBranch: "[A-Z]+-[0-9]+",
+			BugPatterns: []BugPattern{{Match: "a([0-9]+)"}, {Match: "b([0-9]+)"}}})
+		if rc := runProfile(e.a, []string{"edit", "w", "--bug-pattern", "X-([0-9]+)"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		// like the form, saving patterns moves the profile off the old bug_from_branch (D-22)
+		if p := loadW(t, e); !slices.Equal(p.BugPatterns, []BugPattern{{Match: "X-([0-9]+)"}}) || p.BugFromBranch != "" || p.Server != "https://rb.test" {
+			t.Errorf("after --bug-pattern: %+v", p)
+		}
+		if rc := runProfile(e.a, []string{"edit", "w", "--bug-from-branch", "[A-Z]+-[0-9]+"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if rc := runProfile(e.a, []string{"edit", "w", "--no-bug-patterns"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		got := e.file(t)
+		if p := loadW(t, e); len(p.BugPatterns) != 0 || p.BugFromBranch != "" || p.Server != "https://rb.test" {
+			t.Errorf("after --no-bug-patterns: %+v\n%s", p, got)
+		}
+	})
+	t.Run("--no-bug-patterns with --bug-pattern is a usage error", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, Profile{Name: "w", Server: "https://rb.test"})
+		before := e.file(t)
+		if rc := runProfile(e.a, []string{"edit", "w", "--no-bug-patterns", "--bug-pattern", "x"}); rc != 2 || !strings.Contains(e.errb.String(), "cannot be combined") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+		if e.file(t) != before {
+			t.Error("a refused edit changed rbt.yaml")
+		}
+	})
+	t.Run("--no-bug-patterns is not a flag of add", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "w", "--no-bug-patterns"}); rc != 2 {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+	})
+	t.Run("edit sets bug_detect, an empty value unsets it", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, Profile{Name: "w", Server: "https://rb.test"})
+		if rc := runProfile(e.a, []string{"edit", "w", "--bug-detect", "off"}); rc != 0 || loadW(t, e).BugDetect != "off" {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if rc := runProfile(e.a, []string{"edit", "w", "--bug-detect", ""}); rc != 0 || loadW(t, e).BugDetect != "" {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+	})
+}
+
+// TestProfileTokenFlag (D-28, D-29, RBT-25): --api-token sets the token from a
+// script, - clears it on edit, one stderr note says a value on the command line
+// is visible to other processes, the value is never printed, and profile ls shows
+// a token column of **** only when some profile has a token.
+func TestProfileTokenFlag(t *testing.T) {
+	const secret = "s3cret"
+	note := "visible to other processes"
+	e := newCmdEnv(t, "review", nil, named("other"))
+	var all strings.Builder
+	run := func(args ...string) int {
+		t.Helper()
+		e.out.Reset()
+		e.errb.Reset()
+		rc := runProfile(e.a, args)
+		all.WriteString(e.out.String() + e.errb.String())
+		return rc
+	}
+	token := func() string {
+		t.Helper()
+		f, _, err := e.store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _ := f.find("w")
+		return p.APIToken
+	}
+
+	if rc := run("ls"); rc != 0 || strings.Contains(e.out.String(), "token") {
+		t.Errorf("ls without any token: rc = %d, stdout = %q", rc, e.out)
+	}
+	if rc := run("add", "w", "--server", "https://rb.test", "--api-token="+secret); rc != 0 {
+		t.Fatalf("add rc = %d: %s", rc, e.errb)
+	}
+	if got := token(); got != secret {
+		t.Errorf("stored token = %q", maskToken(got))
+	}
+	if n := strings.Count(e.errb.String(), note); n != 1 {
+		t.Errorf("the visibility note appears %d times, want 1: %q", n, e.errb)
+	}
+	if !strings.Contains(e.errb.String(), "review profile edit w") {
+		t.Errorf("the note does not point to the hidden form field: %q", e.errb)
+	}
+	if strings.Contains(e.errb.String(), "injects nothing yet") {
+		t.Errorf("a profile with a token injects something: %q", e.errb)
+	}
+
+	if rc := run("ls"); rc != 0 {
+		t.Fatalf("ls rc = %d: %s", rc, e.errb)
+	}
+	lines := strings.Split(strings.TrimRight(e.out.String(), "\n"), "\n")
+	if len(lines) != 3 || !strings.HasSuffix(strings.TrimSpace(lines[0]), "token") {
+		t.Fatalf("ls = %q, want a header ending in token and two rows", e.out)
+	}
+	for _, l := range lines[1:] {
+		switch f := strings.Fields(l); f[0] {
+		case "w":
+			if f[len(f)-1] != "****" {
+				t.Errorf("w row = %q, want **** at the end", l)
+			}
+		case "other":
+			if strings.Contains(l, "****") {
+				t.Errorf("other row = %q, has a token mark", l)
+			}
+		}
+	}
+
+	if rc := run("edit", "w", "--api-token", "n3w"+secret); rc != 0 || token() != "n3w"+secret {
+		t.Fatalf("edit rc = %d: %s", rc, e.errb)
+	}
+	if rc := run("edit", "w", "--api-token=-"); rc != 0 {
+		t.Fatalf("clear rc = %d: %s", rc, e.errb)
+	}
+	if token() != "" || strings.Contains(e.errb.String(), note) || strings.Contains(e.file(t), "api_token") {
+		t.Errorf("after --api-token=-: token set %v, stderr %q\n%s", token() != "", e.errb, e.file(t))
+	}
+	if rc := run("ls"); rc != 0 || strings.Contains(e.out.String(), "token") {
+		t.Errorf("ls after clearing: rc = %d, stdout = %q", rc, e.out)
+	}
+	if rc := run("add", "v", "--api-token=bad\x01"+secret); rc != 2 {
+		t.Errorf("a token with a control character: rc = %d", rc)
+	}
+	if strings.Contains(all.String(), secret) {
+		t.Errorf("some output contains the token:\n%s", all.String())
+	}
+}
+
+// TestWarnSecretExtras (D-28): a secret-looking extra warns and points to the
+// api_token field; an extra --api-token is refused as not an rbt 0.6 option with
+// the same pointer. No value is ever printed.
+func TestWarnSecretExtras(t *testing.T) {
+	const pointer = "put an API token in api_token instead"
+	t.Run("a secret-looking extra warns and points to --api-token", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "w", "--extra", "--password=hunter2"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		got := e.errb.String()
+		if !strings.Contains(got, pointer+": review profile edit w --api-token=...") || strings.Contains(got, "hunter2") {
+			t.Errorf("stderr = %q", got)
+		}
+		e.errb.Reset()
+		if rc := runProfile(e.a, []string{"edit", "w", "--extra", "--password=hunter3"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if got := e.errb.String(); !strings.Contains(got, pointer) || strings.Contains(got, "hunter3") {
+			t.Errorf("edit stderr = %q", got)
+		}
+	})
+	t.Run("an extra --api-token is refused with the same pointer", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, Profile{Name: "w", Server: "https://rb.test"})
+		before := e.file(t)
+		rc := runProfile(e.a, []string{"edit", "w", "--extra", "--api-token=s3cret"})
+		got := e.errb.String()
+		if rc != 2 || !strings.Contains(got, "extra option --api-token is not an rbt 0.6 option") ||
+			!strings.Contains(got, pointer+": review profile edit w --api-token=...") || strings.Contains(got, "s3cret") {
+			t.Errorf("rc = %d, stderr = %q", rc, got)
+		}
+		if e.file(t) != before {
+			t.Error("a refused edit changed rbt.yaml")
+		}
+		e.errb.Reset()
+		rc = runProfile(e.a, []string{"add", "v", "--extra", "--api-token=s3cret"})
+		if got := e.errb.String(); rc != 2 || !strings.Contains(got, pointer+": review profile add v --api-token=...") || strings.Contains(got, "s3cret") {
+			t.Errorf("add: rc = %d, stderr = %q", rc, got)
+		}
+	})
+	t.Run("an ordinary refused extra has no pointer", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "w", "--extra", "--nosuch=1"}); rc != 2 || strings.Contains(e.errb.String(), pointer) {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
 		}
 	})
 }

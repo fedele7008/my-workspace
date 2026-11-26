@@ -241,6 +241,12 @@ func TestCompleteReview(t *testing.T) {
 		mustEqual(t, complete(t, ctx, "review", "profile", "rm", ""), "other", "work")
 		mustContain(t, complete(t, ctx, "review", "profile", "add", "work", "--"), "--server", "--target-groups", "--extra")
 		mustEqual(t, complete(t, ctx, "review", "profile", "add", ""))
+		mustContain(t, complete(t, ctx, "review", "profile", "add", "-"), "--bug-pattern", "--bug-detect", "--api-token")
+		mustNotContain(t, complete(t, ctx, "review", "profile", "add", "-"), "--no-bug-patterns")
+		mustContain(t, complete(t, ctx, "review", "profile", "edit", "work", "--"), "--bug-pattern", "--no-bug-patterns", "--bug-detect", "--api-token")
+		mustEqual(t, complete(t, ctx, "review", "profile", "edit", "work", "--bug-detect", ""), "off", "on")
+		mustEqual(t, complete(t, ctx, "review", "profile", "add", "w", "--bug-detect", "o"), "off", "on")
+		mustEqual(t, complete(t, ctx, "review", "profile", "add", "w", "--bug-detect", "of"), "off")
 	})
 	t.Run("alias sub-verbs, aliases and bug ids", func(t *testing.T) {
 		mustContain(t, complete(t, ctx, "review", "alias", ""), "add", "ls", "edit", "rm")
