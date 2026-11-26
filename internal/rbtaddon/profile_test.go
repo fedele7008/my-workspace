@@ -775,7 +775,8 @@ func TestProfileCommands(t *testing.T) {
 		a, _, errb := newApp(t)
 		runProfile(a, []string{"add", "work"})
 		errb.Reset()
-		if rc := runProfile(a, []string{"use", "nosuch", "--global"}); rc != 2 || !strings.Contains(errb.String(), "rbt profile nosuch does not exist") {
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+		if rc := runProfile(a, []string{"use", "nosuch", "--global"}); rc != 75 || !strings.Contains(errb.String(), "no rbt profile nosuch") {
 			t.Errorf("rc = %d, stderr = %q", rc, errb)
 		}
 		if rc := runProfile(a, []string{"use", "work", "--global"}); rc != 0 {

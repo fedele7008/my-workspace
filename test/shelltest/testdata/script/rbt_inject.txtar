@@ -144,7 +144,7 @@ cp xdg/config/my-workspace/rbt.yaml use-once.yaml
 exec my-workspace run rbt review -- profile use work --global
 cmp xdg/config/my-workspace/rbt.yaml use-once.yaml
 ! exec my-workspace run rbt review -- profile use nosuch --global
-stderr 'rbt profile nosuch does not exist'
+stderr 'no rbt profile nosuch'
 
 # concurrency (CONF-03): eight processes at once all add their profile
 exec my-workspace run rbt review -- profile add c1 --server https://rb1.test &

@@ -1,0 +1,78 @@
+# D-04, D-08 through the shipped binaries, without a terminal: profile use, edit
+# and rm with no name, or a name that matches no profile, exit 75 after the core
+# lists the profiles on stderr (under profile, server, default), and nothing
+# changes: no directive, rbt.yaml byte-identical. An exact name runs without
+# asking, as before; profile use --auto never picks.
+env MW_ADDON_DIR=/opt/mw/addons
+
+exec my-workspace run rbt review -- profile add work --server https://rb.work
+exec my-workspace run rbt review -- profile add other
+exec my-workspace run rbt review -- profile use work --global
+cp xdg/config/my-workspace/rbt.yaml before.yaml
+
+# profile use with no name: the profiles, under their header; exit 75
+env MW_DIRECTIVE_FILE=$WORK/df-pick
+exec /bin/sh -c 'my-workspace run rbt review -- profile use 2> use-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review profile use: which profile\?' use-none.txt
+grep 'profile +server +default' use-none.txt
+grep 'work +https://rb.work +yes' use-none.txt
+grep 'other +-' use-none.txt
+! grep . df-pick
+
+# a name that matches no profile says so, then lists every profile
+exec /bin/sh -c 'my-workspace run rbt review -- profile use nope 2> use-nope.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no rbt profile nope' use-nope.txt
+grep 'profile +server +default' use-nope.txt
+grep 'work +https://rb.work' use-nope.txt
+! grep . df-pick
+
+exec /bin/sh -c 'my-workspace run rbt review -- profile use --global 2> global-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'profile +server +default' global-none.txt
+cmp xdg/config/my-workspace/rbt.yaml before.yaml
+
+# profile edit with no name and a field flag: the same listing; exit 75
+exec /bin/sh -c 'my-workspace run rbt review -- profile edit --server https://x.test 2> edit-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review profile edit: which profile\?' edit-none.txt
+grep 'profile +server +default' edit-none.txt
+cmp xdg/config/my-workspace/rbt.yaml before.yaml
+# without a field flag it stays the usage error it was
+! exec my-workspace run rbt review -- profile edit
+stderr 'edit needs at least one field flag'
+
+# profile rm with no name or an unknown one: the listing; exit 75
+exec /bin/sh -c 'my-workspace run rbt review -- profile rm 2> rm-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review profile rm: which profile\?' rm-none.txt
+grep 'profile +server +default' rm-none.txt
+exec /bin/sh -c 'my-workspace run rbt review -- profile rm nope 2> rm-nope.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no rbt profile nope' rm-nope.txt
+cmp xdg/config/my-workspace/rbt.yaml before.yaml
+
+# --auto never picks; an exact name runs without a terminal and without asking
+exec my-workspace run rbt review -- profile use --auto
+stderr 'this terminal follows links and the default again'
+exec my-workspace run rbt review -- profile use other
+stderr 'this terminal now uses rbt profile other'
+exec my-workspace run rbt review -- profile rm other
+stderr '^removed rbt profile other$'
+! stderr 'remove rbt profile'
+env MW_DIRECTIVE_FILE=
+
+# nothing to pick from: a hint and exit 1, never a picker
+exec my-workspace run rbt review -- profile rm work
+exec /bin/sh -c 'my-workspace run rbt review -- profile use 2> empty.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'no rbt profiles yet; see review profile add' empty.txt
+! grep 'which profile' empty.txt
+
+-- df-pick --
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true

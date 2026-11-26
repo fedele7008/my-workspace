@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,12 +107,13 @@ func TestProfileUseTerminal(t *testing.T) {
 			t.Error("the per-terminal switch wrote rbt.yaml")
 		}
 	})
-	t.Run("a missing name is refused with exit 2 and no directive", func(t *testing.T) {
+	t.Run("a missing name without a terminal is exit 75 and no directive", func(t *testing.T) {
 		e := newCmdEnv(t, "review", nil, named("a"))
-		if rc := runProfile(e.a, []string{"use", "nosuch"}); rc != 2 {
-			t.Errorf("rc = %d, want 2", rc)
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+		if rc := runProfile(e.a, []string{"use", "nosuch"}); rc != 75 {
+			t.Errorf("rc = %d, want 75", rc)
 		}
-		if !strings.Contains(e.errb.String(), "rbt profile nosuch does not exist") {
+		if !strings.Contains(e.errb.String(), "no rbt profile nosuch") {
 			t.Errorf("stderr = %q", e.errb)
 		}
 		if ds := e.directives(t); len(ds) != 0 {
@@ -164,14 +166,29 @@ func TestProfileUseTerminal(t *testing.T) {
 			})
 		}
 	})
-	t.Run("neither a name nor --auto is a usage error", func(t *testing.T) {
-		for _, args := range [][]string{{"use"}, {"use", "--global"}, {"use", "a", "--auto"}} {
+	t.Run("a name with --auto is a usage error", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, named("a"))
+		stubPicks(t)
+		if rc := runProfile(e.a, []string{"use", "a", "--auto"}); rc != 2 {
+			t.Errorf("rc = %d, want 2", rc)
+		}
+		if ds := e.directives(t); len(ds) != 0 {
+			t.Errorf("directives = %+v, want none", ds)
+		}
+	})
+	t.Run("neither a name nor --auto without a terminal is exit 75", func(t *testing.T) {
+		for _, args := range [][]string{{"use"}, {"use", "--global"}} {
 			e := newCmdEnv(t, "review", nil, named("a"))
-			if rc := runProfile(e.a, args); rc != 2 {
-				t.Errorf("%v: rc = %d, want 2", args, rc)
+			before := e.file(t)
+			stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+			if rc := runProfile(e.a, args); rc != 75 {
+				t.Errorf("%v: rc = %d, want 75", args, rc)
 			}
 			if ds := e.directives(t); len(ds) != 0 {
 				t.Errorf("%v: directives = %+v, want none", args, ds)
+			}
+			if e.file(t) != before {
+				t.Errorf("%v changed rbt.yaml", args)
 			}
 		}
 	})
@@ -404,9 +421,10 @@ func TestProfileEdit(t *testing.T) {
 			t.Errorf("stderr = %q", got)
 		}
 	})
-	t.Run("a missing profile is exit 2", func(t *testing.T) {
+	t.Run("a missing profile without a terminal is exit 75", func(t *testing.T) {
 		e := newCmdEnv(t, "review", nil, base())
-		if rc := runProfile(e.a, []string{"edit", "nosuch", "--server", "https://x.example.com"}); rc != 2 || !strings.Contains(e.errb.String(), "rbt profile nosuch does not exist") {
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+		if rc := runProfile(e.a, []string{"edit", "nosuch", "--server", "https://x.example.com"}); rc != 75 || !strings.Contains(e.errb.String(), "no rbt profile nosuch") {
 			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
 		}
 	})
@@ -468,10 +486,11 @@ func TestProfileRm(t *testing.T) {
 			t.Errorf("stderr = %q", e.errb)
 		}
 	})
-	t.Run("a missing name is exit 2 and the file stays", func(t *testing.T) {
+	t.Run("a missing name without a terminal is exit 75 and the file stays", func(t *testing.T) {
 		e := newCmdEnv(t, "review", nil, named("a"))
 		before := e.file(t)
-		if rc := runProfile(e.a, []string{"rm", "nosuch"}); rc != 2 || !strings.Contains(e.errb.String(), "rbt profile nosuch does not exist") {
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+		if rc := runProfile(e.a, []string{"rm", "nosuch"}); rc != 75 || !strings.Contains(e.errb.String(), "no rbt profile nosuch") {
 			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
 		}
 		if e.file(t) != before {
@@ -571,6 +590,277 @@ func TestProfileAddBugFlags(t *testing.T) {
 			if !strings.Contains(e.out.String(), want) {
 				t.Errorf("help lacks %q:\n%s", want, e.out)
 			}
+		}
+	})
+}
+
+// TestProfilePick (D-04, UX-03): profile use, edit and rm open the core picker over
+// the profiles when the name is missing or matches nothing; an exact name runs at
+// once; the answer is mapped back through the profiles; without a terminal a
+// missing or unknown name is exit 75 and nothing changes.
+func TestProfilePick(t *testing.T) {
+	two := func(t *testing.T) *cmdEnv {
+		t.Helper()
+		other := named("other")
+		other.Server = ""
+		return newCmdEnv(t, "review", nil, named("work"), other)
+	}
+	exportOf := func(t *testing.T, e *cmdEnv) string {
+		t.Helper()
+		ds := e.directives(t)
+		if len(ds) != 1 || ds[0].Op != protocol.OpExport || ds[0].Name != switchVar || ds[0].Value == nil {
+			t.Fatalf("directives = %+v, want one export of %s", ds, switchVar)
+		}
+		return *ds[0].Value
+	}
+	t.Run("use with no name picks over the profiles and exports the switch", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		asked := stubPicks(t, pickAnswer{id: "p:other"})
+		if rc := runProfile(e.a, []string{"use"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if got := exportOf(t, e); got != "other" {
+			t.Errorf("exported %q, want other", got)
+		}
+		if len(*asked) != 1 {
+			t.Fatalf("picker asked %d times, want 1", len(*asked))
+		}
+		req := (*asked)[0]
+		if req.Title != "review profile use: which profile?" || req.Query != "" {
+			t.Errorf("title %q query %q", req.Title, req.Query)
+		}
+		if !slices.Equal(req.Header, []string{"profile", "server", "default"}) || len(req.Items) != 2 {
+			t.Fatalf("request = %+v, want the two profiles under profile, server, default", req)
+		}
+		if want := []string{"work", "https://work.example.com", "yes"}; req.Items[0].ID != "p:work" || !slices.Equal(req.Items[0].Cells, want) {
+			t.Errorf("first row = %+v, want p:work %q", req.Items[0], want)
+		}
+		if want := []string{"other", "-", ""}; req.Items[1].ID != "p:other" || !slices.Equal(req.Items[1].Cells, want) {
+			t.Errorf("second row = %+v, want p:other %q", req.Items[1], want)
+		}
+		if !strings.Contains(e.errb.String(), "this terminal now uses rbt profile other") {
+			t.Errorf("stderr = %q", e.errb)
+		}
+	})
+	t.Run("use with an unknown name picks with it as the query", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		asked := stubPicks(t, pickAnswer{id: "p:work"})
+		if rc := runProfile(e.a, []string{"use", "wrk"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if len(*asked) != 1 || (*asked)[0].Query != "wrk" {
+			t.Errorf("asked %+v, want one pick with query wrk", *asked)
+		}
+		if !strings.Contains(e.errb.String(), "no rbt profile wrk") {
+			t.Errorf("stderr = %q, want the miss named", e.errb)
+		}
+		if got := exportOf(t, e); got != "work" {
+			t.Errorf("exported %q, want work", got)
+		}
+	})
+	t.Run("an exact name never asks", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		stubPicks(t)
+		if rc := runProfile(e.a, []string{"use", "other"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if got := exportOf(t, e); got != "other" {
+			t.Errorf("exported %q, want other", got)
+		}
+	})
+	t.Run("use --auto never asks", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		stubPicks(t)
+		if rc := runProfile(e.a, []string{"use", "--auto"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+	})
+	t.Run("use --global with no name picks and sets the default", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		stubPicks(t, pickAnswer{id: "p:other"})
+		if rc := runProfile(e.a, []string{"use", "--global"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if f, _, err := e.store.Load(); err != nil || f.Default != "other" {
+			t.Errorf("default = %q, err = %v, want other", f.Default, err)
+		}
+		if ds := e.directives(t); len(ds) != 0 {
+			t.Errorf("directives = %+v, want none", ds)
+		}
+	})
+	t.Run("edit with no name and a flag picks, then updates", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		stubPicks(t, pickAnswer{id: "p:other"})
+		if rc := runProfile(e.a, []string{"edit", "--server", "https://x.example.com"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		f, _, _ := e.store.Load()
+		if p, _ := f.find("other"); p.Server != "https://x.example.com" {
+			t.Errorf("other = %+v, want the new server", p)
+		}
+		if p, _ := f.find("work"); p.Server != "https://work.example.com" {
+			t.Errorf("work changed: %+v", p)
+		}
+	})
+	t.Run("edit with no name and no flag on a terminal picks, then opens the form", func(t *testing.T) {
+		e := two(t)
+		calls := stubForm(t, func(p *Profile) (map[string]bool, error) {
+			p.Repository = "core"
+			return nil, nil
+		})
+		stubPicks(t, pickAnswer{id: "p:work"})
+		if rc := runProfile(e.a, []string{"edit"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if len(*calls) != 1 || (*calls)[0].title != "edit rbt profile work" {
+			t.Fatalf("form calls = %+v, want one for work", *calls)
+		}
+		f, _, _ := e.store.Load()
+		if p, _ := f.find("work"); p.Repository != "core" {
+			t.Errorf("work = %+v, want the form's repository", p)
+		}
+	})
+	t.Run("edit with no name and no flag without a terminal stays a usage error", func(t *testing.T) {
+		e := two(t)
+		stubPicks(t)
+		if rc := runProfile(e.a, []string{"edit"}); rc != 2 || !strings.Contains(e.errb.String(), "edit needs at least one field flag") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+	})
+	t.Run("rm with no name picks, asks, then removes", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		stubPicks(t, pickAnswer{id: "p:other"})
+		prompts := confirmSpy(t, true, nil)
+		if rc := runProfile(e.a, []string{"rm"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if want := []string{"remove rbt profile other? [y/N]"}; !slices.Equal(*prompts, want) {
+			t.Errorf("prompts = %q, want %q", *prompts, want)
+		}
+		f, _, _ := e.store.Load()
+		if _, ok := f.find("other"); ok {
+			t.Error("other is still there")
+		}
+	})
+	t.Run("an answer outside the profiles is exit 1 and changes nothing", func(t *testing.T) {
+		e := two(t)
+		withTerminal(t)
+		stubPicks(t, pickAnswer{id: "p:ghost"})
+		if rc := runProfile(e.a, []string{"use"}); rc != 1 {
+			t.Errorf("rc = %d, want 1", rc)
+		}
+		if ds := e.directives(t); len(ds) != 0 {
+			t.Errorf("directives = %+v, want none", ds)
+		}
+	})
+	t.Run("no profiles: a hint, exit 1, no picker", func(t *testing.T) {
+		for _, args := range [][]string{{"use"}, {"edit", "--server", "https://x.example.com"}, {"rm"}, {"use", "nope"}} {
+			e := newCmdEnv(t, "review", nil)
+			withTerminal(t)
+			stubPicks(t)
+			if rc := runProfile(e.a, args); rc != 1 || !strings.Contains(e.errb.String(), "no rbt profiles yet; see review profile add") {
+				t.Errorf("%v: rc = %d, stderr = %q", args, rc, e.errb)
+			}
+		}
+	})
+	t.Run("without a terminal a missing or unknown name is exit 75 and nothing changes", func(t *testing.T) {
+		for _, args := range [][]string{{"use"}, {"use", "nope"}, {"use", "--global"}, {"edit", "--server", "https://x.example.com"}, {"edit", "nope", "--server", "https://x.example.com"}, {"rm"}, {"rm", "nope"}} {
+			e := two(t)
+			before := e.file(t)
+			stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+			if rc := runProfile(e.a, args); rc != 75 {
+				t.Errorf("%v: rc = %d, want 75 (%s)", args, rc, e.errb)
+			}
+			if e.file(t) != before {
+				t.Errorf("%v changed rbt.yaml", args)
+			}
+			if ds := e.directives(t); len(ds) != 0 {
+				t.Errorf("%v: directives = %+v, want none", args, ds)
+			}
+		}
+	})
+}
+
+// TestProfileRmConfirm (D-08, T-04.4-21): profile rm asks on a terminal, typed or
+// picked; no keeps rbt.yaml byte-identical; without a terminal a typed name is
+// removed without asking; a linked profile still needs --force after the yes.
+func TestProfileRmConfirm(t *testing.T) {
+	t.Run("no on a terminal removes nothing", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, named("work"), named("other"))
+		before := e.file(t)
+		withTerminal(t)
+		stubPicks(t)
+		prompts := confirmSpy(t, false, nil)
+		if rc := runProfile(e.a, []string{"rm", "work"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if want := []string{"remove rbt profile work? [y/N]"}; !slices.Equal(*prompts, want) {
+			t.Errorf("prompts = %q, want %q", *prompts, want)
+		}
+		if !strings.Contains(e.errb.String(), "nothing removed") || strings.Contains(e.errb.String(), "removed rbt profile") {
+			t.Errorf("stderr = %q", e.errb)
+		}
+		if e.file(t) != before {
+			t.Error("answering no changed rbt.yaml")
+		}
+	})
+	t.Run("an error asking is a no", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, named("work"))
+		before := e.file(t)
+		withTerminal(t)
+		confirmSpy(t, true, errors.New("read /dev/tty: EOF"))
+		if rc := runProfile(e.a, []string{"rm", "work"}); rc != 0 || e.file(t) != before {
+			t.Errorf("rc = %d, file changed = %v", rc, e.file(t) != before)
+		}
+	})
+	t.Run("yes removes as before", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, named("work"), named("other"))
+		withTerminal(t)
+		confirmSpy(t, true, nil)
+		if rc := runProfile(e.a, []string{"rm", "work"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		got := e.errb.String()
+		if !strings.Contains(got, "removed rbt profile work") || !strings.Contains(got, "rbt profile work was the default; there is no default now") {
+			t.Errorf("stderr = %q", got)
+		}
+	})
+	t.Run("without a terminal a typed name is removed without asking", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, named("work"), named("other"))
+		prompts := confirmSpy(t, false, nil)
+		if rc := runProfile(e.a, []string{"rm", "other"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if len(*prompts) != 0 {
+			t.Errorf("prompts = %q, want none", *prompts)
+		}
+		if !strings.Contains(e.errb.String(), "removed rbt profile other") {
+			t.Errorf("stderr = %q", e.errb)
+		}
+	})
+	t.Run("a linked profile still needs --force after the yes", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil, named("work"), named("other"))
+		if _, err := e.store.AddLink("p72", "work"); err != nil {
+			t.Fatal(err)
+		}
+		before := e.file(t)
+		withTerminal(t)
+		prompts := confirmSpy(t, true, nil)
+		if rc := runProfile(e.a, []string{"rm", "work"}); rc != 1 || !strings.Contains(e.errb.String(), "is linked from: p72; unlink them or pass --force") {
+			t.Errorf("rc = %d, stderr = %q", rc, e.errb)
+		}
+		if len(*prompts) != 1 {
+			t.Errorf("prompts = %q, want one", *prompts)
+		}
+		if e.file(t) != before {
+			t.Error("a refused rm changed rbt.yaml")
 		}
 	})
 }

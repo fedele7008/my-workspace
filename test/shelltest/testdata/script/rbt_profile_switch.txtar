@@ -21,10 +21,11 @@ grep '^export MW_RBT_PROFILE_TERMINAL=.?a.?$' df-use
 cmp xdg/config/my-workspace/rbt.yaml before-switch.yaml
 env MW_DIRECTIVE_FILE=
 
-# a name that does not exist is refused before any directive
+# a name that does not exist is refused before any directive (no terminal: the
+# profiles are listed and the exit is 75)
 env MW_DIRECTIVE_FILE=$WORK/df-missing
 ! exec my-workspace run rbt review -- profile use nosuch
-stderr 'rbt profile nosuch does not exist'
+stderr 'no rbt profile nosuch'
 ! grep . df-missing
 env MW_DIRECTIVE_FILE=
 
@@ -111,7 +112,7 @@ cp xdg/config/my-workspace/rbt.yaml before-bad-edit.yaml
 ! exec my-workspace run rbt review -- profile edit w
 stderr 'edit needs at least one field flag'
 ! exec my-workspace run rbt review -- profile edit nosuch --server https://x.example.com
-stderr 'rbt profile nosuch does not exist'
+stderr 'no rbt profile nosuch'
 ! exec my-workspace run rbt review -- profile edit w --extra --nosuch=1
 stderr 'extra option --nosuch is not an rbt 0.6 option'
 cmp xdg/config/my-workspace/rbt.yaml before-bad-edit.yaml
@@ -126,7 +127,7 @@ exec my-workspace run rbt review -- profile ls
 exec my-workspace run rbt review -- profile
 stdout '^none$'
 ! exec my-workspace run rbt review -- profile rm w
-stderr 'rbt profile w does not exist'
+stderr 'no rbt profile w'
 
 # D-01: the verbs are the same under both function names
 exec my-workspace run rbt review -- profile ls

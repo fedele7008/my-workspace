@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"my-workspace/pkg/addonsdk"
 )
 
 // TestValidLinkKey (D-13): a key is one repo's name or one pattern: not empty, at
@@ -337,13 +339,18 @@ func TestProfileRmLinked(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a profile that does not exist is exit 2 even with links to its name", func(t *testing.T) {
+	t.Run("a profile that does not exist is not removed even with links to its name", func(t *testing.T) {
 		e, _ := setup(t)
 		if _, err := e.store.Remove("other"); err != nil {
 			t.Fatal(err)
 		}
-		if rc := runProfile(e.a, []string{"rm", "other", "--force"}); rc != 2 {
-			t.Errorf("rc = %d, want 2; stderr = %q", rc, e.errb)
+		before := e.file(t)
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
+		if rc := runProfile(e.a, []string{"rm", "other", "--force"}); rc != 75 {
+			t.Errorf("rc = %d, want 75 (no terminal to pick on); stderr = %q", rc, e.errb)
+		}
+		if e.file(t) != before {
+			t.Error("rbt.yaml changed")
 		}
 	})
 	t.Run("--force without a state directory stops before changing anything", func(t *testing.T) {
