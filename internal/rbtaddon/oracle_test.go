@@ -133,7 +133,7 @@ func TestOracleVerbs(t *testing.T) {
 // TestOwnFlagsFree pins D-04: the wrapper's own flags clash with no rbt 0.6
 // spelling and cannot be read as an abbreviation of one, for any verb.
 func TestOwnFlagsFree(t *testing.T) {
-	ownLongs := []string{"--profile", "--no-profile", "--dry-run"}
+	ownLongs := []string{"--profile", "--no-profile", "--dry-run", "--bug", "--no-bugs"}
 	ownShort := "-P"
 	for _, verb := range rbtVerbs {
 		for _, o := range verbOptions[verb] {
