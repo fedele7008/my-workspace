@@ -223,3 +223,8 @@ func exportView(file File, recs Records, res *protocol.ExportResult) *protocol.V
 	}
 	return v
 }
+
+// redactTokens is a stub until the redaction pass lands.
+func redactTokens(data []byte) (out []byte, names []string, err error) {
+	return data, nil, nil
+}

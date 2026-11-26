@@ -831,3 +831,282 @@ func TestImportBugProfileFields(t *testing.T) {
 		}
 	})
 }
+
+// lcTokenRbt has one profile with an api_token (and a comment on it), one with a
+// blank one, a blank line, and a secret-looking extra option after the blank line,
+// so a re-encode that drops the blank line moves that option up a line.
+const lcTokenRbt = `schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.example.com
+    api_token: s3cret # issued 2026
+
+  - name: other
+    server: https://rb2.example.com
+    api_token: ""
+    extra:
+      - --password=hunter22
+`
+
+// exportTexts is every text of an export result a user or the core could print,
+// payload files included.
+func exportTexts(res protocol.ExportResult) []string {
+	all := []string{res.Summary}
+	all = append(all, res.Warnings...)
+	for _, s := range res.Secrets {
+		all = append(all, s.File, s.Where, s.Kind, s.Subject)
+	}
+	for _, f := range res.Files {
+		all = append(all, f.Path, string(f.Data))
+	}
+	if res.View != nil {
+		all = append(all, res.View.Header...)
+		for _, row := range res.View.Rows {
+			all = append(all, row...)
+		}
+	}
+	return all
+}
+
+// loadPayload decodes an rbt.yaml payload the way the stores do.
+func loadPayload(t *testing.T, data []byte) File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rbt.yaml")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, _, err := (&ProfileStore{Path: path}).Load()
+	if err != nil {
+		t.Fatalf("the payload does not load: %v\n%s", err, data)
+	}
+	return file
+}
+
+// lineOfRef is the text of the payload line a `line N` reference points at.
+func lineOfRef(t *testing.T, data []byte, where string) string {
+	t.Helper()
+	var n int
+	if _, err := fmt.Sscanf(where, "line %d", &n); err != nil || n < 1 {
+		t.Fatalf("where %q is not a line", where)
+	}
+	lines := strings.Split(string(data), "\n")
+	if n > len(lines) {
+		t.Fatalf("where %q is past the %d lines of the payload", where, len(lines))
+	}
+	return lines[n-1]
+}
+
+// TestExportTokenLeftOut: without the rbt-tokens extra the payload carries every
+// api_token as "" and says so once per profile (D-28, T-04.4-30).
+func TestExportTokenLeftOut(t *testing.T) {
+	w := newLCWorld(t)
+	w.put(t, w.rbtYAML(), lcTokenRbt)
+	res, err := Export(w.ctx, w.exportReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := fileOf(res, "rbt.yaml")
+	if !ok || f.Mode != 0o600 {
+		t.Fatalf("rbt.yaml present %v mode %o", ok, f.Mode)
+	}
+	if !strings.Contains(string(f.Data), `api_token: ""`) || !strings.Contains(string(f.Data), "# issued 2026") {
+		t.Errorf("the payload does not blank the token and keep its comment:\n%s", f.Data)
+	}
+	got, want := loadPayload(t, f.Data), loadPayload(t, []byte(lcTokenRbt))
+	if p, _ := got.find("work"); p.APIToken != "" {
+		t.Errorf("the payload's profile work still holds a token")
+	}
+	for i := range want.Profiles {
+		want.Profiles[i].APIToken = ""
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the payload means something else than the file apart from the token:\n got %+v\nwant %+v", got, want)
+	}
+	const warn = "api_token of rbt profile work left out; export --with-rbt-tokens to include it"
+	var left []string
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "api_token") {
+			left = append(left, w)
+		}
+	}
+	if len(left) != 1 || left[0] != warn {
+		t.Errorf("token warnings = %q, want exactly %q", left, warn)
+	}
+	for _, s := range res.Secrets {
+		if s.Kind == "token" {
+			t.Errorf("a token left out is declared as a secret: %+v", s)
+		}
+	}
+	// The extra option's reference follows the bytes sent, not the file's lines.
+	var pw []protocol.SecretRef
+	for _, s := range res.Secrets {
+		if s.Kind == "extra-option" {
+			pw = append(pw, s)
+		}
+	}
+	if len(pw) != 1 || !strings.Contains(lineOfRef(t, f.Data, pw[0].Where), "--password") {
+		t.Errorf("extra-option secrets = %+v, want one pointing at the --password line of the payload", pw)
+	}
+	for _, text := range exportTexts(res) {
+		if strings.Contains(text, "s3cret") {
+			t.Errorf("the token leaked into %q", text)
+		}
+	}
+}
+
+// TestExportTokenWithExtra: with the rbt-tokens extra rbt.yaml travels as stored
+// and each token is declared at its line of the bytes sent (D-28, T-04.4-31).
+func TestExportTokenWithExtra(t *testing.T) {
+	w := newLCWorld(t)
+	w.put(t, w.rbtYAML(), lcTokenRbt)
+	res, err := Export(w.ctx, w.exportReq(protocol.ExportExtraRbtTokens))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := fileOf(res, "rbt.yaml")
+	if !ok || string(f.Data) != lcTokenRbt {
+		t.Fatalf("rbt.yaml present %v, want the file byte for byte, got:\n%s", ok, f.Data)
+	}
+	var toks []protocol.SecretRef
+	for _, s := range res.Secrets {
+		if s.Kind == "token" {
+			toks = append(toks, s)
+		}
+	}
+	if len(toks) != 1 {
+		t.Fatalf("token secrets = %+v, want exactly one", toks)
+	}
+	if toks[0].File != "rbt.yaml" || toks[0].Subject != "rbt api_token (profile work)" {
+		t.Errorf("token secret = %+v, want file rbt.yaml subject \"rbt api_token (profile work)\"", toks[0])
+	}
+	if line := lineOfRef(t, f.Data, toks[0].Where); !strings.Contains(line, "api_token:") || !strings.Contains(line, "s3cret") {
+		t.Errorf("where %q points at %q, not the token line", toks[0].Where, line)
+	}
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "api_token") {
+			t.Errorf("a token that travels is warned about: %q", w)
+		}
+	}
+	// Outside the payload file the token appears nowhere.
+	f.Data = nil
+	for i := range res.Files {
+		if res.Files[i].Path == "rbt.yaml" {
+			res.Files[i].Data = nil
+		}
+	}
+	for _, text := range exportTexts(res) {
+		if strings.Contains(text, "s3cret") {
+			t.Errorf("the token leaked into %q", text)
+		}
+	}
+}
+
+// TestRedactTokens pins the redaction pass on its own: no token, no re-encode.
+func TestRedactTokens(t *testing.T) {
+	for name, in := range map[string]string{
+		"no token key":    lcBundleRbt,
+		"blank tokens":    "schema: 1\nprofiles:\n  - name: a\n    api_token: \"\"\n\n  - name: b\n    api_token:\n  - name: c\n    api_token: ~\n",
+		"empty file":      "",
+		"comments only":   "# nothing yet\n",
+		"no profiles":     "schema: 1\ndefault: a\n",
+		"token elsewhere": "schema: 1\napi_token: not-a-profile\nprofiles: []\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, names, err := redactTokens([]byte(in))
+			if err != nil || string(out) != in || len(names) != 0 {
+				t.Errorf("redactTokens = %q %v %v, want the input unchanged", out, names, err)
+			}
+		})
+	}
+	t.Run("every non-blank token is blanked, broken entries too", func(t *testing.T) {
+		in := "schema: 1\nprofiles:\n  - name: a\n    api_token: one\n  - name: a\n    api_token: two\n  - api_token: [x, y]\n  - name: b\n    api_token: |\n      three\n"
+		out, names, err := redactTokens([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{"one", "two", "x, y", "three"} {
+			if strings.Contains(string(out), s) {
+				t.Errorf("%q survived:\n%s", s, out)
+			}
+		}
+		if want := []string{"a", "a", "profiles[2]", "b"}; !slices.Equal(names, want) {
+			t.Errorf("names = %q, want %q", names, want)
+		}
+	})
+	t.Run("a file that does not parse is an error", func(t *testing.T) {
+		if _, _, err := redactTokens([]byte("profiles: [unclosed\n")); err == nil {
+			t.Errorf("no error")
+		}
+	})
+}
+
+// TestImportTokenRoundTrip: a bundled token lands like any other profile field; a
+// blanked one never clears the token this machine has.
+func TestImportTokenRoundTrip(t *testing.T) {
+	bundle := func(rbt string) []protocol.PayloadFile {
+		return []protocol.PayloadFile{{Path: "rbt.yaml", Mode: 0o600, Data: []byte(rbt)}}
+	}
+	const withToken = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    api_token: s3cret\n"
+	const blanked = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    api_token: \"\"\n"
+	mode := func(t *testing.T, path string) os.FileMode {
+		t.Helper()
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode().Perm()
+	}
+
+	t.Run("a token lands in a fresh home, private", func(t *testing.T) {
+		w := newLCWorld(t)
+		res := w.mustImport(t, bundle(withToken), false)
+		wantChange(t, res, "profile", "work", "add", "")
+		file, _, err := (&ProfileStore{Path: w.rbtYAML()}).Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := file.find("work"); p.APIToken != "s3cret" {
+			t.Errorf("profile work token restored %v", p.APIToken == "s3cret")
+		}
+		if m := mode(t, w.rbtYAML()); m != 0o600 {
+			t.Errorf("rbt.yaml mode %o, want 600", m)
+		}
+		for _, c := range res.Changes {
+			if strings.Contains(c.Note+c.Subject, "s3cret") {
+				t.Errorf("the token leaked into change %+v", c)
+			}
+		}
+	})
+
+	t.Run("a token added to a file others can read makes it private", func(t *testing.T) {
+		w := newLCWorld(t)
+		w.put(t, w.rbtYAML(), "schema: 1\nprofiles:\n  - name: other\n    server: https://rb2.example.com\n")
+		if err := os.Chmod(w.rbtYAML(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		w.mustImport(t, bundle(withToken), false)
+		if m := mode(t, w.rbtYAML()); m != 0o600 {
+			t.Errorf("rbt.yaml mode %o, want 600", m)
+		}
+	})
+
+	t.Run("a blanked token keeps the token here", func(t *testing.T) {
+		w := newLCWorld(t)
+		const mine = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    api_token: mine\n"
+		w.put(t, w.rbtYAML(), mine)
+		res := w.mustImport(t, bundle(blanked), false)
+		wantChange(t, res, "profile", "work", "same", "")
+		if got := slurp(t, w.rbtYAML()); got != mine {
+			t.Errorf("rbt.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("a blanked token adds a profile without one", func(t *testing.T) {
+		w := newLCWorld(t)
+		w.mustImport(t, bundle(blanked), false)
+		if got := slurp(t, w.rbtYAML()); strings.Contains(got, "api_token") {
+			t.Errorf("an unset token was written:\n%s", got)
+		}
+	})
+}

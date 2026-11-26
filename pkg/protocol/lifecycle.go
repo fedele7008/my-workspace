@@ -93,9 +93,9 @@ const (
 // none.
 //
 // Extras names optional things the user asked to have in the bundle that are not
-// part of an add-on's normal state, such as ExportExtraRbtCookies. An add-on acts
-// on the extras it knows and ignores the others, so a newer core can ask for an
-// extra an older add-on has never heard of.
+// part of an add-on's normal state, such as ExportExtraRbtCookies or
+// ExportExtraRbtTokens. An add-on acts on the extras it knows and ignores the
+// others, so a newer core can ask for an extra an older add-on has never heard of.
 type ExportRequest struct {
 	Schema int      `json:"schema"`
 	Home   string   `json:"home"`
@@ -107,6 +107,12 @@ type ExportRequest struct {
 // sends: the rbt add-on then also bundles rbt's login cookie file. Without it no
 // cookie ever travels.
 const ExportExtraRbtCookies = "rbt-cookies"
+
+// ExportExtraRbtTokens is the extra `my-workspace export --with-rbt-tokens` sends:
+// the rbt add-on then sends rbt.yaml with its profiles' api_token values as stored
+// and declares each one as a secret. Without it every api_token travels blank, so
+// no token ever leaves the machine unless the user asked for it.
+const ExportExtraRbtTokens = "rbt-tokens"
 
 // TreeDecl is one working tree an add-on offers for a bundle. The add-on only
 // declares it: the core packs the folder itself, so tree data never travels in the
