@@ -20,15 +20,15 @@ import (
 // ownFlags are the wrapper's own flags (D-04): --dry-run, --no-profile and
 // --profile NAME (-P NAME). They are removed before rbt sees the line. Tokens are
 // the removed words in the order they were found, for a wrapper verb that wants to
-// see them.
+// see them. Bugs are the IDs of the repeatable --bug flag (D-09), which only the
+// verb post takes: rbt 0.6 reads --bug as a prefix of its own --bugs-closed, so the
+// wrapper takes the word first and sends one merged --bugs-closed instead.
 type ownFlags struct {
 	DryRun, NoProfile bool
 	Profile           string
 	Tokens            []string
 	Bugs              []string
 }
-
-func (o *ownFlags) takeBug(args []string, i int) (int, error) { return 0, nil }
 
 // take recognises the own flag at args[i] and returns how many tokens it used (0
 // when args[i] is not one). A --profile without a name is an error.
@@ -56,6 +56,35 @@ func (o *ownFlags) take(args []string, i int) (int, error) {
 	if n > 0 {
 		o.Tokens = append(o.Tokens, args[i:i+n]...)
 	}
+	return n, nil
+}
+
+// takeBug recognises the wrapper's --bug ID (two words) or --bug=ID (one word) at
+// args[i] and returns how many tokens it used (0 when args[i] is not one). The value
+// may be a comma or space list. A --bug without a usable ID is an error, shaped like
+// the --profile refusal: the space form needs a next word that is not empty and does
+// not start with "-" (use --bug=ID for an ID that does).
+func (o *ownFlags) takeBug(args []string, i int) (int, error) {
+	tok := args[i]
+	var value string
+	n := 0
+	switch {
+	case tok == "--bug":
+		if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
+			return 0, errors.New("--bug needs a bug ID")
+		}
+		value, n = args[i+1], 2
+	case strings.HasPrefix(tok, "--bug="):
+		value, n = strings.TrimPrefix(tok, "--bug="), 1
+	default:
+		return 0, nil
+	}
+	ids := splitBugIDs(value)
+	if len(ids) == 0 {
+		return 0, errors.New("--bug needs a bug ID")
+	}
+	o.Bugs = append(o.Bugs, ids...)
+	o.Tokens = append(o.Tokens, args[i:i+n]...)
 	return n, nil
 }
 
@@ -104,6 +133,18 @@ func splitOwnFlags(args []string) (ownFlags, []string, error) {
 		if n > 0 {
 			i += n
 			continue
+		}
+		// --bug is a unique prefix of post's --bugs-closed, so it must be looked at
+		// before classify turns it into rbt's option (RESEARCH Pitfall 1).
+		if verb == "post" {
+			n, err := o.takeBug(args, i)
+			if err != nil {
+				return o, nil, err
+			}
+			if n > 0 {
+				i += n
+				continue
+			}
 		}
 		c := p.classify(tok)
 		if !c.opt || c.ambiguous {
@@ -162,16 +203,23 @@ func buildPlan(verb string, rest []string, sel Selection) Plan {
 	return buildPlanWith(verb, rest, sel, nil)
 }
 
+// buildPlanWith is buildPlan with the one bug token the wrapper adds (D-09), when
+// bug is not nil. The token goes after the profile's field tokens and before its
+// extras, so an extra --bugs-closed is seen as already passed and never doubles up
+// (rbt keeps only the last --bugs-closed). It is recorded in Plan.Injected like
+// every added token, so the user's part of the argv is still Argv[2+len(Injected):].
 func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Plan {
 	pl := Plan{Verb: verb, Sel: sel}
 	var tokens []string
-	if sel.Profile != nil && isRbtVerb(verb) {
-		p := *sel.Profile
-		source := "profile " + p.Name
-		add := func(tok string) {
-			pl.Injected = append(pl.Injected, Injection{Token: tok, Source: source})
-			tokens = append(tokens, tok)
-		}
+	addInjection := func(in Injection) {
+		pl.Injected = append(pl.Injected, in)
+		tokens = append(tokens, in.Token)
+	}
+	profile := sel.Profile != nil && isRbtVerb(verb)
+	var p Profile
+	if profile {
+		p = *sel.Profile
+		add := func(tok string) { addInjection(Injection{Token: tok, Source: "profile " + p.Name}) }
 		for _, f := range profileFields {
 			if !p.isSet(f) {
 				continue
@@ -186,13 +234,18 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 				add(f.flag + "=" + *p.strField(f.key))
 			}
 		}
+	}
+	if bug != nil {
+		addInjection(*bug)
+	}
+	if profile {
 		for _, x := range p.Extra {
 			name, _, _ := strings.Cut(x, "=")
 			spec, ok := optionByLong(verb, name)
 			if !ok || passed(verb, slices.Concat(tokens, rest), spec.Dest) {
 				continue
 			}
-			add(x)
+			addInjection(Injection{Token: x, Source: "profile " + p.Name})
 		}
 	}
 	pl.Argv = slices.Concat([]string{"rbt", verb}, tokens, rest)
@@ -259,7 +312,11 @@ func (a *App) wrap(args []string) int {
 			return selectExit(err)
 		}
 	}
-	plan := buildPlan(verb, rest[1:], sel)
+	var bug *Injection
+	if verb == "post" && len(own.Bugs) > 0 {
+		bug = &Injection{Token: bugsClosedToken(mergeBugs(own.Bugs)), Source: "--bug"}
+	}
+	plan := buildPlanWith(verb, rest[1:], sel, bug)
 	if own.DryRun {
 		return a.printDryRun(plan)
 	}

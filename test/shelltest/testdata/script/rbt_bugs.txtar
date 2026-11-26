@@ -1,0 +1,61 @@
+# RBT-10, RBT-11, RBT-13, D-03, D-04, D-09 through the shipped binaries, with no
+# terminal (testscript has none): `rbt post --bug A-1 --bug A-2` reaches real rbt
+# as ONE `--bugs-closed=A-1,A-2` (never the word --bug), rbt's output comes through
+# unchanged, and the new review request is saved by itself under the suggested alias
+# filed under those bugs, with one stderr line per created bug and one for the save.
+# A post without bug IDs keeps Phase 4's rule: nothing saved, one hint line. Words
+# after the first free argument are rbt's own, so `post HEAD --bug A-9` is not read.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+
+# case 1: two --bug flags, no terminal, no repo, no branch: rr77 under A-1 and A-2
+env MW_FAKE_LOG=$WORK/bugs.log
+env MW_FAKE_RBT_RR=77
+exec my-workspace run rbt rbt -- post --bug A-1 --bug A-2
+cmp stdout post.want
+stderr '^created bug A-1 \(see rbt bug edit\)$'
+stderr '^created bug A-2 \(see rbt bug edit\)$'
+stderr '^saved review request 77 as rr77 \(bugs A-1, A-2\)$'
+! stderr 'save with'
+argvlog bugs.log
+stdout '^rbt \[post\] \[--bugs-closed=A-1,A-2\]$'
+exec my-workspace run rbt review -- alias ls
+stdout '^rr77  #77  https://rb.test  A-1, A-2$'
+
+# case 2: the same post again: the request is already recorded, so nothing is saved
+# or said about it, and the records file is byte for byte what it was
+cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+exec my-workspace run rbt rbt -- post --bug A-1 --bug A-2
+cmp stdout post.want
+! stderr 'saved review request'
+! stderr 'save with'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# case 3: a post without bug IDs: nothing saved, the exact Phase 4 hint
+env MW_FAKE_RBT_RR=78
+exec my-workspace run rbt rbt -- post
+stderr '^review request 78 created — save with: review alias add 78 <alias> --bug …$'
+! stderr 'saved review request'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+# case 4: after the first free argument the words are rbt's: --bug reaches it
+# untouched and no bug is read from it
+env MW_FAKE_LOG=$WORK/free.log
+env MW_FAKE_RBT_RR=79
+exec my-workspace run rbt rbt -- post HEAD --bug A-9
+stderr '^review request 79 created — save with: review alias add 79 <alias> --bug …$'
+! stderr 'saved review request'
+argvlog free.log
+stdout '^rbt \[post\] \[HEAD\] \[--bug\] \[A-9\]$'
+cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
+
+-- post.want --
+Review request #77 posted.
+
+https://rb.test/r/77/
+https://rb.test/r/77/diff/
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true

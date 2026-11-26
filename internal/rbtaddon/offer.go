@@ -152,7 +152,10 @@ func (a *App) postHint(id int) {
 //   - stays silent when that request is already recorded (an update, or `post -r`
 //     of a saved id);
 //   - on a terminal opens the save form and records what the user confirms;
-//   - without one only prints how to save it by hand.
+//   - without a terminal saves the request by itself when the post carried bug IDs
+//     (the IDs of the argv rbt got, D-03, D-04): under the suggested alias, filed
+//     under those bugs, with one stderr line saying so; a post without IDs only
+//     gets the hint on how to save it by hand.
 //
 // It never fails the call: whatever happens here, the status stays rbt's.
 func (a *App) afterPost(p Plan, tail []byte) {
@@ -180,8 +183,16 @@ func (a *App) afterPost(p Plan, tail []byte) {
 		a.postHint(id) // no server it could be recorded on
 		return
 	}
+	ids, invalid := listedBugs(p.Argv)
+	for _, bad := range invalid {
+		fmt.Fprintf(a.Stderr, "not recording bug ID: %s\n", validBugID(bad))
+	}
 	tty, err := openTTY()
 	if err != nil {
+		if len(ids) > 0 {
+			a.autoSavePost(store, recs, id, servers[0], sources[0], ids)
+			return
+		}
 		a.postHint(id)
 		return
 	}
@@ -222,6 +233,29 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	}
 	a.noteCreatedBugs(created)
 	fmt.Fprintf(a.Stderr, "saved review request %d as %s\n", id, q.Alias)
+}
+
+// autoSavePost saves a new review request without asking, which is what a post that
+// carried bug IDs gets when there is no terminal (D-04). The alias is the one the
+// form would offer, the bugs are the IDs rbt was sent (unknown ones are created in
+// the same locked edit, D-02), and one stderr line says what was saved. A refused
+// save prints the usual not-saved line and the hint.
+func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, source string, ids []string) {
+	repo, _ := a.currentRepo()
+	key := repoKey(repo)
+	taken := func(alias string) bool { _, used := recs.byAlias(alias); return used }
+	q := Request{
+		Alias: suggestAlias(key, gitBranch(), id, taken), Server: server, ID: id, ServerSource: source,
+		Repo: key, Bugs: ids, Created: time.Now().UTC(),
+	}
+	created, err := store.addRequest(q)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "review request %d created, not saved: %s\n", id, matcher.Sanitize(err.Error()))
+		a.postHint(id)
+		return
+	}
+	a.noteCreatedBugs(created)
+	fmt.Fprintf(a.Stderr, "saved review request %d as %s (%s)\n", id, q.Alias, bugsLabel(ids))
 }
 
 // offerForm asks on tty which existing bugs the review request is filed under

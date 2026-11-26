@@ -1,9 +1,10 @@
 # RBT-09, D-23, SHELL-06 through the shipped binaries, with no terminal (testscript
 # has none): `rbt post` through the wrapper shows rbt's own output byte for byte and
-# keeps rbt's status; the new review request is never saved without a terminal, the
-# user gets one hint line instead; output the wrapper cannot read, a failed post and
-# a request that is already recorded never produce more than that. The fake rbt
-# (argv logger) answers a post the way RBTools 0.6.3 does.
+# keeps rbt's status; without a terminal the new review request is not saved
+# unless the post carries bug IDs (rbt_bugs.txtar has that case), the user gets one
+# hint line instead; output the wrapper cannot read, a failed post and a request
+# that is already recorded never produce more than that. The fake rbt (argv
+# logger) answers a post the way RBTools 0.6.3 does.
 env MW_ADDON_DIR=/opt/mw/addons
 env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
 

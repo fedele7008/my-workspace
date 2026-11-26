@@ -74,6 +74,7 @@ func mergeOwn(into *ownFlags, o ownFlags) {
 		into.Profile = o.Profile
 	}
 	into.Tokens = append(into.Tokens, o.Tokens...)
+	into.Bugs = append(into.Bugs, o.Bugs...)
 }
 
 // runUpdate is `update <alias> [rbt post options]`: it posts new changes to the
@@ -158,7 +159,13 @@ func (a *App) runUpdate(args []string) int {
 			matcher.Sanitize(alias), matcher.Sanitize(rec.Server), rec.ID, from, matcher.Sanitize(effective)))
 	}
 
-	plan := buildPlan("post", slices.Concat([]string{"-r", strconv.Itoa(rec.ID)}, rest), sel)
+	// A --bug on the line was taken by splitOwnFlags above: it goes to rbt as the one
+	// merged --bugs-closed, exactly as on a plain post, and is never dropped here.
+	var bug *Injection
+	if len(own.Bugs) > 0 {
+		bug = &Injection{Token: bugsClosedToken(mergeBugs(own.Bugs)), Source: "--bug"}
+	}
+	plan := buildPlanWith("post", slices.Concat([]string{"-r", strconv.Itoa(rec.ID)}, rest), sel, bug)
 	if own.DryRun {
 		return a.printDryRun(plan)
 	}
