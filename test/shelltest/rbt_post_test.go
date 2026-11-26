@@ -257,6 +257,66 @@ func TestWrapPostBugs(t *testing.T) {
 				t.Errorf("rbt.reviews.yaml changed by Esc:\n%s\nwas:\n%s", got, saved)
 			}
 		})
+
+		// D-14 + D-01: the profile's branch rule finds JIRA-1234 in the branch name, so
+		// the form opens with it filled in and Enter alone files the request under it.
+		t.Run("a branch match pre-fills the form", func(t *testing.T) {
+			h, path := postHome(t)
+			repo := h.Path("work/prod-7.2")
+			if err := gitIn(repo, h.Env(), "symbolic-ref", "HEAD", "refs/heads/JIRA-1234-fix-login"); err != nil {
+				t.Fatal(err)
+			}
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4590")
+			if r := s.Run("review profile edit work --bug-from-branch '[A-Z]+-[0-9]+'"); r.RC != 0 {
+				t.Fatalf("profile edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post"), Key{WaitFor: "JIRA-1234", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			tr := s.Transcript()[mark:]
+			for _, want := range []string{"created bug JIRA-1234", "saved review request 4590 as p72-JIRA-1234-fix-login"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			rec := reviewRecords(h)
+			for _, want := range []string{"alias: p72-JIRA-1234-fix-login", "id: 4590", "JIRA-1234"} {
+				if !strings.Contains(rec, want) {
+					t.Errorf("rbt.reviews.yaml lacks %q:\n%s", want, rec)
+				}
+			}
+		})
+
+		// D-06 on the update path: `review update <alias> --bug <new ID>` asks Append /
+		// Replace / Skip, Enter appends and rbt gets the bug as --bugs-closed.
+		t.Run("review update asks about a new bug", func(t *testing.T) {
+			h, path := postHome(t)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4591")
+			savePost(t, s, sh, "4591")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "review update p72-fix-login --bug A-6"), Key{WaitFor: "append", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review update rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			tr := s.Transcript()[mark:]
+			for _, want := range []string{"created bug A-6", "p72-fix-login: filed under A-6"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			log, err := os.ReadFile(h.Path("fake.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(log), "\x00--bugs-closed=A-6\x00-r\x004591\x00") {
+				t.Errorf("fake rbt log lacks --bugs-closed=A-6 -r 4591:\n%q", log)
+			}
+			if rec := reviewRecords(h); !strings.Contains(rec, "A-6") {
+				t.Errorf("rbt.reviews.yaml does not list A-6:\n%s", rec)
+			}
+		})
 	})
 }
 
