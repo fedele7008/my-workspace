@@ -494,7 +494,9 @@ func TestProfileCommands(t *testing.T) {
 		runProfile(a, []string{"use", "alpha", "--global"})
 		out.Reset()
 		runProfile(a, []string{"ls"})
-		if want := "zeta   https://z.example.com\nalpha  -  (default)\n"; out.String() != want {
+		if want := "profile  server                 default\n" +
+			"zeta     https://z.example.com\n" +
+			"alpha    -                      yes\n"; out.String() != want {
 			t.Errorf("ls = %q, want %q", out, want)
 		}
 		first := out.String()

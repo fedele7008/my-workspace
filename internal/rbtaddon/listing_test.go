@@ -80,6 +80,100 @@ func TestListingHeaders(t *testing.T) {
 		}
 	})
 
+	t.Run("profile_ls", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"ls"}); rc != 0 || e.out.String() != "no rbt profiles\n" {
+			t.Errorf("profile ls with none: rc = %d, stdout = %q, want exactly no rbt profiles", rc, e.out)
+		}
+		e = newCmdEnv(t, "review", nil, Profile{Name: "work", Server: "https://rb.test"}, Profile{Name: "other"})
+		if rc := runProfile(e.a, []string{"ls"}); rc != 0 {
+			t.Fatalf("profile ls: rc = %d, stderr %q", rc, e.errb)
+		}
+		want := "profile  server           default\n" +
+			"work     https://rb.test  yes\n" +
+			"other    -\n"
+		if e.out.String() != want {
+			t.Errorf("profile ls = %q, want %q", e.out, want)
+		}
+	})
+
+	t.Run("link_ls", func(t *testing.T) {
+		newLinkEnv := func(t *testing.T, links ...Link) *cmdEnv {
+			t.Helper()
+			e := newCmdEnv(t, "review", nil, named("work"), named("other"), named("ls"))
+			for _, l := range links {
+				if _, err := e.store.AddLink(l.Repo, l.Profile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.a.Ctx.Core = queryCore(t, listTwoRepos, 0, resolveHome, 0)
+			return e
+		}
+		link := func(e *cmdEnv, args ...string) int {
+			e.out.Reset()
+			e.errb.Reset()
+			return runLink(e.a, args)
+		}
+
+		e := newLinkEnv(t)
+		if rc := link(e, "ls"); rc != 0 || e.out.String() != "no rbt profile links\n" {
+			t.Errorf("link ls with none: rc = %d, stdout = %q, want exactly no rbt profile links", rc, e.out)
+		}
+
+		e = newLinkEnv(t, Link{"p72", "work"}, Link{"p7*", "other"}, Link{"gone", "work"})
+		if rc := link(e, "ls"); rc != 0 {
+			t.Fatalf("link ls: rc = %d, stderr %q", rc, e.errb)
+		}
+		want := "repo  profile  note\n" +
+			"p72   work\n" +
+			"p7*   other    glob\n" +
+			"gone  work     dangling: no repo gone\n"
+		if e.out.String() != want {
+			t.Errorf("link ls = %q, want %q", e.out, want)
+		}
+		if e.errb.Len() != 0 {
+			t.Errorf("stderr = %q, want empty", e.errb)
+		}
+		// link with no arguments still lists (Plan 13 turns it into the picker)
+		if rc := link(e); rc != 0 || e.out.String() != want {
+			t.Errorf("link alone: rc = %d, stdout = %q, want the listing", rc, e.out)
+		}
+
+		e = newLinkEnv(t, Link{"p72", "work"}, Link{"notes", "other"})
+		link(e, "ls")
+		if want := "repo   profile\np72    work\nnotes  other\n"; e.out.String() != want {
+			t.Errorf("link ls without a note = %q, want %q", e.out, want)
+		}
+
+		// the notes about the repo list are unchanged
+		e = newLinkEnv(t, Link{"gone", "work"})
+		e.a.Ctx.Core = ""
+		link(e, "ls")
+		if want := "repo  profile\ngone  work\n"; e.out.String() != want {
+			t.Errorf("link ls without the repo add-on = %q, want %q", e.out, want)
+		}
+		if want := "note: links not checked against the registered repos: " + noteRepoOff + "\n"; e.errb.String() != want {
+			t.Errorf("stderr = %q, want %q", e.errb, want)
+		}
+		e.a.Ctx.Core = queryCore(t, `{"profiles":[],"truncated":true}`, 0, resolveHome, 0)
+		link(e, "ls")
+		if want := "note: the repo list was cut short, so dangling links are not marked\n"; e.errb.String() != want {
+			t.Errorf("stderr = %q, want %q", e.errb, want)
+		}
+
+		// ls takes nothing more; a profile named ls is linked with link <repo> ls
+		e = newLinkEnv(t)
+		if rc := link(e, "ls", "extra"); rc != 2 || e.out.Len() != 0 {
+			t.Errorf("link ls extra: rc = %d, stdout = %q, want 2 and nothing", rc, e.out)
+		}
+		if !strings.Contains(e.errb.String(), "usage: ") {
+			t.Errorf("link ls extra: stderr = %q, want the usage", e.errb)
+		}
+		if rc := link(e, "p72", "ls"); rc != 0 || !strings.Contains(e.errb.String(), "linked p72 -> ls") {
+			t.Errorf("link p72 ls: rc = %d, stderr = %q, want the link to profile ls", rc, e.errb)
+		}
+	})
+
 	t.Run("bug_ls", func(t *testing.T) {
 		e := newRecEnv(t)
 		e.must(t, "bug", "ls")
