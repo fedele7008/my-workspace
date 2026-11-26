@@ -150,18 +150,23 @@ func validBugID(s string) error {
 	return nil
 }
 
-// newBugID is validBugID plus one rule for an ID the add-on records from now on: it
-// must not start with "-". Such an ID cannot be passed back on a command line (the
-// space form of --bug, alias add --bug and review update would read it as an
-// option), and no tracker uses one. Load keeps using validBugID, so a record already
-// on disk with such an ID still loads and can be edited or removed; only new ones
-// are refused.
+// newBugID is validBugID plus two rules for an ID the add-on records from now on.
+// It must not start with "-": such an ID cannot be passed back on a command line
+// (the space form of --bug, alias add --bug and review update would read it as an
+// option), and no tracker uses one. It must not start with the exact lower-case
+// "alias:" or "bug:": those prefixes name a kind on input (D-15, `bug show
+// bug:X`), so an ID carrying one could never be named on its own. Load keeps using
+// validBugID, so a record already on disk with such an ID still loads and can be
+// edited or removed; only new ones are refused.
 func newBugID(s string) error {
 	if err := validBugID(s); err != nil {
 		return err
 	}
 	if strings.HasPrefix(s, "-") {
 		return refuse("bug id %q must not start with \"-\" (it would be read as an option)", matcher.Sanitize(s))
+	}
+	if strings.HasPrefix(s, "alias:") || strings.HasPrefix(s, "bug:") {
+		return refuse("bug id %q must not start with \"alias:\" or \"bug:\" (that prefix names a kind)", matcher.Sanitize(s))
 	}
 	return nil
 }
