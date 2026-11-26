@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/pflag"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/table"
 	"my-workspace/pkg/addonsdk"
@@ -50,7 +53,7 @@ func runBug(a *App, args []string) int {
 func printBugOverview(w io.Writer, name string) {
 	fmt.Fprintf(w, "usage: %s bug <add|ls|show|edit|rm> [args]\n\n", name)
 	fmt.Fprintln(w, "sub-verbs:")
-	fmt.Fprintf(w, "  %s bug add <id> [--title T]     record a bug that review requests are filed under\n", name)
+	fmt.Fprintf(w, "  %s bug add [<id>] [--title T]   record a bug that review requests are filed under\n", name)
 	fmt.Fprintf(w, "  %s bug ls                       list the bugs and how many review requests each holds\n", name)
 	fmt.Fprintf(w, "  %s bug show [<id>]              list the review requests filed under a bug\n", name)
 	fmt.Fprintf(w, "  %s bug edit [<id>] [--title T]  change a bug's title or note\n", name)
@@ -72,21 +75,27 @@ func bugAddSpec(o *bugFields) addonsdk.CommandSpec {
 	bindBugFlags(fs, o)
 	return addonsdk.CommandSpec{
 		Sub:      "bug add",
-		Summary:  "record a bug that review requests can be filed under",
-		Usage:    "bug add <id> [--title T] [--note N]",
-		Examples: []string{"bug add JIRA-1234 --title 'fix the thing'"},
+		Summary:  "record a bug that review requests can be filed under; with no ID on a terminal a form asks for it and the review requests to file it under",
+		Usage:    "bug add [<id>] [--title T] [--note N]",
+		Examples: []string{"bug add JIRA-1234 --title 'fix the thing'", "bug add"},
 		Flags:    fs,
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 }
 
+// runBugAdd is `bug add [<id>] [flags]`. With an ID it records the bug as given.
+// With none, on a terminal the bug add form asks for it (bugAddByForm); without a
+// terminal a missing ID is the usage error it always was.
 func runBugAdd(a *App, args []string) int {
 	var o bugFields
 	spec := bugAddSpec(&o)
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
+	}
+	if len(rest) == 0 {
+		return a.bugAddByForm(spec, o)
 	}
 	id, _, err := a.kindArg("bug add", rest[0], kindBug)
 	if err != nil {
@@ -96,6 +105,60 @@ func runBugAdd(a *App, args []string) int {
 		return a.recFailure("bug add", err)
 	}
 	fmt.Fprintf(a.Stderr, "added bug %s\n", matcher.Sanitize(id))
+	return 0
+}
+
+// bugAddByForm is `bug add` with no ID (D-06): on a terminal the form asks for
+// the ID and the title and note not given as flags, then offers the saved review
+// requests (file order) to file the new bug under; the bug and its filings are
+// saved in one edit (addBugUnder). Esc saves nothing (exit 130). Without a
+// terminal it is the missing-argument usage error (exit 2).
+func (a *App) bugAddByForm(spec addonsdk.CommandSpec, o bugFields) int {
+	tty, err := openTTY()
+	if err != nil {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("missing <id>"))
+	}
+	defer tty.Close()
+	recs, code, ok := a.loadRecords("bug add")
+	if !ok {
+		return code
+	}
+	fs := spec.Flags
+	ans := bugAddAnswer{Title: o.title, Note: o.note, AskID: true, AskTitle: !fs.Changed("title"), AskNote: !fs.Changed("note")}
+	if err := runBugAddForm(tty, "add a bug", recs.Requests, &ans); err != nil {
+		var interrupted *formrun.InterruptedError
+		if errors.Is(err, formrun.ErrFormCancelled) || errors.As(err, &interrupted) {
+			fmt.Fprintln(a.Stderr, "nothing saved")
+			return protocol.PickExitCancelled
+		}
+		fmt.Fprintf(a.Stderr, "%s bug add: %s\n", a.name(a.cmdID()), matcher.Sanitize(err.Error()))
+		return 1
+	}
+	id, err := bugAddID(ans.ID)
+	if err != nil {
+		return a.recFailure("bug add", err)
+	}
+	b := Bug{ID: id, Title: ans.Title, Note: ans.Note}
+	if ans.AskTitle {
+		b.Title = strings.TrimSpace(b.Title)
+	}
+	if ans.AskNote {
+		b.Note = strings.TrimSpace(b.Note)
+	}
+	if err := a.recordStore().addBugUnder(b, ans.Under); err != nil {
+		return a.recFailure("bug add", err)
+	}
+	msg := "added bug " + matcher.Sanitize(id)
+	if len(ans.Under) > 0 {
+		var filed []string
+		for _, alias := range ans.Under {
+			if !slices.Contains(filed, alias) {
+				filed = append(filed, alias)
+			}
+		}
+		msg += " (filed: " + matcher.Sanitize(strings.Join(filed, ", ")) + ")"
+	}
+	fmt.Fprintln(a.Stderr, msg)
 	return 0
 }
 

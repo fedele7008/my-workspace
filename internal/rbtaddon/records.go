@@ -998,7 +998,15 @@ func bugNode(b Bug) *yamlio.Node {
 }
 
 // AddBug records a new bug. An id that already exists is a refusal.
-func (s *RecordStore) AddBug(b Bug) error {
+func (s *RecordStore) AddBug(b Bug) error { return s.addBugUnder(b, nil) }
+
+// addBugUnder records the new bug b and files every request named in aliases under
+// it, all in one locked edit (D-06): either everything is written or nothing is.
+// The bug passes validate and newBugID; an id that already exists and an alias no
+// usable request has are refusals. An alias named twice counts once, and a request
+// that already names the id (a hand-edited file) is left as it is. A bug id that is
+// also an alias warns after the write (D-16).
+func (s *RecordStore) addBugUnder(b Bug, aliases []string) error {
 	if err := b.validate(); err != nil {
 		return err
 	}
@@ -1011,9 +1019,29 @@ func (s *RecordStore) AddBug(b Bug) error {
 		if m.findBug(b.ID) >= 0 {
 			return false, refuse("bug %s already exists", matcher.Sanitize(b.ID))
 		}
+		var under []int
+		for _, alias := range aliases {
+			i := m.findReq(alias)
+			if i < 0 {
+				return false, refuse("no review request alias %s", matcher.Sanitize(alias))
+			}
+			if !slices.Contains(under, i) {
+				under = append(under, i)
+			}
+		}
 		node := bugNode(b)
 		yamlio.SeqAppend(m.seqFor("bugs"), node)
 		m.bugs = append(m.bugs, recBug{node: node, b: b, ok: true})
+		for _, i := range under {
+			orig := m.reqs[i].q
+			if slices.Contains(orig.Bugs, b.ID) {
+				continue
+			}
+			q := orig
+			q.Bugs = append(slices.Clone(orig.Bugs), b.ID)
+			syncRequest(m.reqs[i].node, orig, q)
+			m.reqs[i].q = q
+		}
 		notes.bugs(m, []string{b.ID})
 		return true, nil
 	})
@@ -1097,9 +1125,4 @@ func (s *RecordStore) removeBug(id string) (unfiled int, err error) {
 		unfiled = 0
 	}
 	return unfiled, err
-}
-
-// addBugUnder is a stub.
-func (s *RecordStore) addBugUnder(b Bug, aliases []string) error {
-	return errors.New("not implemented")
 }
