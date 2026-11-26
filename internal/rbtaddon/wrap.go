@@ -28,6 +28,7 @@ type ownFlags struct {
 	Profile           string
 	Tokens            []string
 	Bugs              []string
+	NoBugs            bool
 }
 
 // take recognises the own flag at args[i] and returns how many tokens it used (0

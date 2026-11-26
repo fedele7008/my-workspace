@@ -98,6 +98,42 @@ func TestUpdate(t *testing.T) {
 			t.Errorf("argv = %q, want %q", got, want)
 		}
 	})
+	t.Run("--bug is sent as one --bugs-closed, typed before or after the alias", func(t *testing.T) {
+		want := []string{"rbt", "post", "--server=https://rb.a", "--repository=core", "--bugs-closed=A-1", "-r", "4567"}
+		for _, args := range [][]string{
+			{"p72-fix", "--bug", "A-1"},
+			{"--bug", "A-1", "p72-fix"},
+			{"p72-fix", "--no-bugs", "--bug", "A-1"},
+			{"--no-bugs", "p72-fix", "--bug=A-1"},
+		} {
+			e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+			if rc := e.a.runUpdate(args); rc != 0 {
+				t.Errorf("%q: rc = %d: %s", args, rc, e.stderr)
+				continue
+			}
+			if got := e.argv(t); !slices.Equal(got, want) {
+				t.Errorf("%q: argv = %q, want %q", args, got, want)
+			}
+		}
+	})
+	t.Run("--bug merges with the user's --bugs-closed and --no-bugs alone changes nothing", func(t *testing.T) {
+		e := newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		if rc := e.a.runUpdate([]string{"p72-fix", "--bugs-closed", "X", "--bug", "A-1"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		want := []string{"rbt", "post", "--server=https://rb.a", "--repository=core", "--bugs-closed=X,A-1", "-r", "4567"}
+		if got := e.argv(t); !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+		e = newUpdEnv(t, "https://rb.a", profileOn("work", "https://rb.a"))
+		if rc := e.a.runUpdate([]string{"p72-fix", "--no-bugs"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.stderr)
+		}
+		want = []string{"rbt", "post", "--server=https://rb.a", "--repository=core", "-r", "4567"}
+		if got := e.argv(t); !slices.Equal(got, want) {
+			t.Errorf("--no-bugs: argv = %q, want %q", got, want)
+		}
+	})
 	t.Run("a recorded server spelled another way is the same server", func(t *testing.T) {
 		for _, profile := range []string{"https://rb.a/", "https://RB.a", "https://rb.a:443", "HTTPS://rb.a:443/"} {
 			e := newUpdEnv(t, "https://rb.a", profileOn("work", profile))

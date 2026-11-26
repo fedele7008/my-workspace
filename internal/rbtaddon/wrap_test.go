@@ -147,6 +147,33 @@ func TestBuildPlan(t *testing.T) {
 			t.Errorf("injected = %+v, want the bug token", pl.Injected)
 		}
 	})
+	t.Run("a profile --bugs-closed extra is a default: injected alone, never next to another source", func(t *testing.T) {
+		p := work
+		p.Extra = []string{"--bugs-closed=P-1"}
+		sel := selected(p)
+		pl := buildPlan("post", []string{"HEAD"}, sel)
+		if ids, _ := listedBugs(pl.Argv); !slices.Equal(ids, []string{"P-1"}) {
+			t.Errorf("alone: listedBugs = %q in %q, want [P-1]", ids, pl.Argv)
+		}
+		if last := pl.Injected[len(pl.Injected)-1]; last != (Injection{"--bugs-closed=P-1", "profile work"}) {
+			t.Errorf("alone: last injection = %+v", last)
+		}
+		words, bug := planBugs([]string{"HEAD"}, bugSources{Own: []string{"A-1"}})
+		pl = buildPlanWith("post", words, sel, bug)
+		n := 0
+		for _, tok := range pl.Argv {
+			if strings.HasPrefix(tok, "--bugs-closed") {
+				n++
+			}
+		}
+		if ids, _ := listedBugs(pl.Argv); n != 1 || !slices.Equal(ids, []string{"A-1"}) {
+			t.Errorf("with --bug: %d bug options, ids %q in %q, want one option with A-1", n, ids, pl.Argv)
+		}
+		pl = buildPlan("post", []string{"--bugs-closed=X", "HEAD"}, sel)
+		if ids, _ := listedBugs(pl.Argv); !slices.Equal(ids, []string{"X"}) || slices.Contains(pl.Argv, "--bugs-closed=P-1") {
+			t.Errorf("with the user's --bugs-closed: ids %q in %q, want the user's only", ids, pl.Argv)
+		}
+	})
 	t.Run("a nil bug injection is exactly buildPlan", func(t *testing.T) {
 		for _, rest := range [][]string{nil, {"HEAD"}, {"--target-groups=x"}} {
 			a, b := buildPlan("post", rest, selected(work)), buildPlanWith("post", rest, selected(work), nil)
@@ -212,6 +239,7 @@ func TestSplitOwnFlags(t *testing.T) {
 		profile string
 		tokens  []string
 		bugs    []string
+		noBugs  bool
 	}{
 		{name: "dry run before the verb", args: []string{"--dry-run", "post"}, want: []string{"post"}, dry: true, tokens: []string{"--dry-run"}},
 		{name: "dry run after the verb", args: []string{"post", "--dry-run"}, want: []string{"post"}, dry: true, tokens: []string{"--dry-run"}},
@@ -230,6 +258,11 @@ func TestSplitOwnFlags(t *testing.T) {
 		{name: "nothing", args: nil, want: nil},
 		{name: "--bug repeats, takes lists, and --bug= is one word", args: []string{"post", "--bug", "A-1", "--bug=A-2,A-3", "-r", "9"},
 			want: []string{"post", "-r", "9"}, tokens: []string{"--bug", "A-1", "--bug=A-2,A-3"}, bugs: []string{"A-1", "A-2", "A-3"}},
+		{name: "--no-bugs is a wrapper flag on post", args: []string{"post", "--no-bugs", "-r", "9"}, want: []string{"post", "-r", "9"}, tokens: []string{"--no-bugs"}, noBugs: true},
+		{name: "--no-bugs and --bug together", args: []string{"post", "--no-bugs", "--bug", "A-1"}, want: []string{"post"}, tokens: []string{"--no-bugs", "--bug", "A-1"}, bugs: []string{"A-1"}, noBugs: true},
+		{name: "--no-bugs is rbt's after another verb", args: []string{"close", "--no-bugs"}, want: []string{"close", "--no-bugs"}},
+		{name: "--no-bugs after the first free argument is rbt's", args: []string{"post", "HEAD", "--no-bugs"}, want: []string{"post", "HEAD", "--no-bugs"}},
+		{name: "--no-bugs before the verb is a flags-only call", args: []string{"--no-bugs", "post"}, want: []string{"--no-bugs", "post"}},
 		{name: "--bug is rbt's after another verb", args: []string{"close", "--bug", "x", "12"}, want: []string{"close", "--bug", "x", "12"}},
 		{name: "--bug before the verb is a flags-only call", args: []string{"--bug", "x", "post"}, want: []string{"--bug", "x", "post"}},
 		{name: "--bug after the first free argument is rbt's", args: []string{"post", "HEAD", "--bug", "x"}, want: []string{"post", "HEAD", "--bug", "x"}},
@@ -240,6 +273,9 @@ func TestSplitOwnFlags(t *testing.T) {
 			o, rest, err := splitOwnFlags(tc.args)
 			if !slices.Equal(o.Bugs, tc.bugs) {
 				t.Errorf("bugs = %q, want %q", o.Bugs, tc.bugs)
+			}
+			if o.NoBugs != tc.noBugs {
+				t.Errorf("NoBugs = %v, want %v", o.NoBugs, tc.noBugs)
 			}
 			if err != nil {
 				t.Fatal(err)
