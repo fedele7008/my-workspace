@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -399,4 +400,110 @@ func TestAfterPostServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// postWrapEnv is an offerEnv whose App also runs a.wrap: real rbt is a seam that
+// records the argv it is called with and prints rbt's post output, and no terminal
+// is open. The core is not asked unless a test gives one.
+type postWrapEnv struct {
+	*offerEnv
+	argv [][]string
+}
+
+func newPostWrapEnv(t *testing.T, id, server string) *postWrapEnv {
+	t.Helper()
+	e := &postWrapEnv{offerEnv: newOfferEnv(t, "")}
+	oldLook, oldChild := lookRbt, runChildFn
+	t.Cleanup(func() { lookRbt, runChildFn = oldLook, oldChild })
+	lookRbt = func() (string, error) { return "/fake/bin/rbt", nil }
+	runChildFn = func(path string, argv, envv []string, tee bool) (int, []byte, error) {
+		e.argv = append(e.argv, slices.Clone(argv))
+		return 0, post(id, server), nil
+	}
+	return e
+}
+
+// TestPostBugsNoTTY: without a terminal, a post that carried bug IDs is saved by
+// itself under the suggested alias, filed under those bugs, with one stderr line per
+// created bug and one for the save; a post without IDs only gets the Phase 4 hint
+// and no new query to the core (D-03, D-04, D-09, D-16, RBT-11, RBT-13).
+func TestPostBugsNoTTY(t *testing.T) {
+	const hint = "review request 77 created — save with: rv alias add 77 <alias> --bug …\n"
+	t.Run("--bug twice: one --bugs-closed to rbt and the request is saved under both bugs", func(t *testing.T) {
+		e := newPostWrapEnv(t, "77", "https://rb.test")
+		rc := e.a.wrap([]string{"post", "--bug", "A-1", "--bug", "A-2"})
+		if rc != 0 {
+			t.Fatalf("rc = %d, want 0\nstderr: %s", rc, e.stderr)
+		}
+		if want := [][]string{{"rbt", "post", "--bugs-closed=A-1,A-2"}}; !slices.EqualFunc(e.argv, want, slices.Equal[[]string]) {
+			t.Fatalf("rbt was called with %q, want %q", e.argv, want)
+		}
+		recs := e.loaded(t)
+		q, ok := recs.byID("https://rb.test", 77)
+		if !ok {
+			t.Fatalf("review request 77 was not saved; records %+v\nstderr: %s", recs.Requests, e.stderr)
+		}
+		if q.Alias != "rr77" || !slices.Equal(q.Bugs, []string{"A-1", "A-2"}) {
+			t.Errorf("record = %+v, want alias rr77 under A-1, A-2", q)
+		}
+		for _, id := range []string{"A-1", "A-2"} {
+			if _, ok := recs.bug(id); !ok {
+				t.Errorf("bug %s was not created: %+v", id, recs.Bugs)
+			}
+		}
+		out := e.stderr.String()
+		order := []string{
+			"created bug A-1 (see rbt bug edit)\n",
+			"created bug A-2 (see rbt bug edit)\n",
+			"saved review request 77 as rr77 (bugs A-1, A-2)\n",
+		}
+		at := 0
+		for _, line := range order {
+			i := strings.Index(out[at:], line)
+			if i < 0 {
+				t.Fatalf("stderr %q lacks %q (in order)", out, line)
+			}
+			at += i + len(line)
+		}
+		if strings.Contains(out, "save with:") {
+			t.Errorf("stderr %q still carries the hint", out)
+		}
+		if e.stdout.Len() != 0 {
+			t.Errorf("stdout = %q, want nothing", e.stdout)
+		}
+	})
+	t.Run("no IDs: nothing is saved, the Phase 4 hint, and the core is not asked", func(t *testing.T) {
+		e := newPostWrapEnv(t, "77", "https://rb.test")
+		if rc := e.a.wrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d, want 0", rc)
+		}
+		if _, err := os.Stat(e.records); !os.IsNotExist(err) {
+			t.Errorf("a records file exists (stat err %v)", err)
+		}
+		if !strings.HasSuffix(e.stderr.String(), hint) {
+			t.Errorf("stderr = %q, want it to end with the hint %q", e.stderr, hint)
+		}
+		if strings.Count(e.stderr.String(), "\n") != 2 {
+			t.Errorf("stderr = %q, want the profile line and the hint only", e.stderr)
+		}
+		if e.a.repoAsked {
+			t.Error("the core was asked for the repo on a post without bug IDs")
+		}
+	})
+	t.Run("an invalid ID is reported and not recorded, rbt's argv is untouched by it", func(t *testing.T) {
+		e := newPostWrapEnv(t, "77", "https://rb.test")
+		if rc := e.a.wrap([]string{"post", "--bugs-closed=A\tB,C"}); rc != 0 {
+			t.Fatalf("rc = %d, want 0", rc)
+		}
+		if want := [][]string{{"rbt", "post", "--bugs-closed=A\tB,C"}}; !slices.EqualFunc(e.argv, want, slices.Equal[[]string]) {
+			t.Fatalf("rbt was called with %q, want %q", e.argv, want)
+		}
+		if !strings.Contains(e.stderr.String(), "not recording bug ID: ") {
+			t.Errorf("stderr = %q, want the not-recording line", e.stderr)
+		}
+		q, ok := e.loaded(t).byID("https://rb.test", 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"C"}) {
+			t.Errorf("record = %+v (found %v), want it under C only", q, ok)
+		}
+	})
 }

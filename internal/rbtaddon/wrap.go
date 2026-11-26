@@ -25,7 +25,10 @@ type ownFlags struct {
 	DryRun, NoProfile bool
 	Profile           string
 	Tokens            []string
+	Bugs              []string
 }
+
+func (o *ownFlags) takeBug(args []string, i int) (int, error) { return 0, nil }
 
 // take recognises the own flag at args[i] and returns how many tokens it used (0
 // when args[i] is not one). A --profile without a name is an error.
@@ -156,6 +159,10 @@ type Plan struct {
 // every verb whose table lists the option. The user's words keep their order and
 // content.
 func buildPlan(verb string, rest []string, sel Selection) Plan {
+	return buildPlanWith(verb, rest, sel, nil)
+}
+
+func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Plan {
 	pl := Plan{Verb: verb, Sel: sel}
 	var tokens []string
 	if sel.Profile != nil && isRbtVerb(verb) {

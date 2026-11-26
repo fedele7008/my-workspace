@@ -1,0 +1,104 @@
+package rbtaddon
+
+import (
+	"slices"
+	"testing"
+)
+
+// TestSplitBugIDs: bug IDs are split the way RBTools 0.6 post.py splits
+// --bugs-closed (strip ", " then re.split("[, ]+")): comma and space only. A tab
+// stays inside the ID so validBugID can refuse it.
+func TestSplitBugIDs(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"A-1", []string{"A-1"}},
+		{"A-1,A-2", []string{"A-1", "A-2"}},
+		{" A-1 , A-2 ,", []string{"A-1", "A-2"}},
+		{"A-1  A-2", []string{"A-1", "A-2"}},
+		{"A\tB", []string{"A\tB"}},
+		{"", nil},
+		{",, ", nil},
+	}
+	for _, tc := range cases {
+		got := splitBugIDs(tc.in)
+		if len(got) == 0 && len(tc.want) == 0 {
+			continue
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("splitBugIDs(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestListedBugs: the IDs that count are the ones rbt 0.6 would read from the argv
+// the wrapper sent: the last --bugs-closed (any accepted spelling), never a token
+// after the first free argument (D-03).
+func TestListedBugs(t *testing.T) {
+	cases := []struct {
+		name        string
+		argv        []string
+		ids         []string
+		invalid     []string
+		wantNothing bool
+	}{
+		{name: "equals form", argv: []string{"rbt", "post", "--bugs-closed=A-1,A-2"}, ids: []string{"A-1", "A-2"}},
+		{name: "last one wins, as argparse store", argv: []string{"rbt", "post", "--bugs-closed", "A-1", "--bugs-closed", "B-1"}, ids: []string{"B-1"}},
+		{name: "a unique prefix --bu", argv: []string{"rbt", "post", "--bu", "X"}, ids: []string{"X"}},
+		{name: "a unique prefix --bugs-close=", argv: []string{"rbt", "post", "--bugs-close=Y"}, ids: []string{"Y"}},
+		{name: "after the first free argument rbt does not read it", argv: []string{"rbt", "post", "HEAD", "--bugs-closed=Z"}, wantNothing: true},
+		{name: "exact-string de-duplication", argv: []string{"rbt", "post", "--bugs-closed=A-1,A-1"}, ids: []string{"A-1"}},
+		{name: "an ID with a tab is invalid and not listed", argv: []string{"rbt", "post", "--bugs-closed=A\tB,C"}, ids: []string{"C"}, invalid: []string{"A\tB"}},
+		{name: "an empty value sends nothing", argv: []string{"rbt", "post", "--bugs-closed="}, wantNothing: true},
+		{name: "no bug option", argv: []string{"rbt", "post", "-r", "5"}, wantNothing: true},
+		{name: "an injected token is counted like any other", argv: []string{"rbt", "post", "--bugs-closed=P-1", "-r", "5"}, ids: []string{"P-1"}},
+		{name: "short argv", argv: []string{"rbt"}, wantNothing: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, invalid := listedBugs(tc.argv)
+			if tc.wantNothing {
+				if len(ids) != 0 || len(invalid) != 0 {
+					t.Fatalf("listedBugs(%q) = %q, %q, want nothing", tc.argv, ids, invalid)
+				}
+				return
+			}
+			if !slices.Equal(ids, tc.ids) {
+				t.Errorf("ids = %q, want %q", ids, tc.ids)
+			}
+			if !slices.Equal(invalid, tc.invalid) {
+				t.Errorf("invalid = %q, want %q", invalid, tc.invalid)
+			}
+		})
+	}
+}
+
+// TestMergeBugs: order-preserving exact-string de-duplication; empty IDs dropped.
+func TestMergeBugs(t *testing.T) {
+	got := mergeBugs([]string{"A-1", "A-2"}, nil, []string{"A-2", "", "B-1"})
+	if want := []string{"A-1", "A-2", "B-1"}; !slices.Equal(got, want) {
+		t.Errorf("mergeBugs = %q, want %q", got, want)
+	}
+}
+
+// TestBugsClosedToken: always the one-token = form, so an ID that starts with a
+// dash can never be read by rbt as an option (T-04.3-01).
+func TestBugsClosedToken(t *testing.T) {
+	if got, want := bugsClosedToken([]string{"A-1", "-x"}), "--bugs-closed=A-1,-x"; got != want {
+		t.Errorf("bugsClosedToken = %q, want %q", got, want)
+	}
+}
+
+// TestBugsLabel: singular or plural, every ID sanitised.
+func TestBugsLabel(t *testing.T) {
+	if got, want := bugsLabel([]string{"A-1"}), "bug A-1"; got != want {
+		t.Errorf("bugsLabel one = %q, want %q", got, want)
+	}
+	if got, want := bugsLabel([]string{"A-1", "A-2"}), "bugs A-1, A-2"; got != want {
+		t.Errorf("bugsLabel two = %q, want %q", got, want)
+	}
+	if got := bugsLabel([]string{"A\x1b[31m"}); got == "bug A\x1b[31m" {
+		t.Errorf("bugsLabel did not sanitise a control character: %q", got)
+	}
+}

@@ -120,6 +120,41 @@ func TestBuildPlan(t *testing.T) {
 			t.Errorf("-r5 must not count as the user's publish: %q", got)
 		}
 	})
+	t.Run("a bug token goes after the profile fields and before the extras and is recorded", func(t *testing.T) {
+		p := work
+		p.Extra = []string{"--depends-on=12", "--bugs-closed=P-9"}
+		bug := &Injection{Token: "--bugs-closed=A-1,A-2", Source: "--bug"}
+		pl := buildPlanWith("post", []string{"HEAD"}, selected(p), bug)
+		want := []string{"rbt", "post", "--server=https://rb.example.com", "--repository=core", "--target-groups=core",
+			"--bugs-closed=A-1,A-2", "--depends-on=12", "HEAD"}
+		if !slices.Equal(pl.Argv, want) {
+			t.Errorf("argv = %q, want %q (a profile --bugs-closed extra must not double up)", pl.Argv, want)
+		}
+		if i := slices.Index(pl.Injected, *bug); i != 3 {
+			t.Errorf("the bug injection is at %d in %+v, want 3 (after the three profile fields)", i, pl.Injected)
+		}
+		if got := pl.Argv[2+len(pl.Injected):]; !slices.Equal(got, []string{"HEAD"}) {
+			t.Errorf("the user's part of the argv = %q, want [HEAD]", got)
+		}
+	})
+	t.Run("a bug token goes in without a profile too", func(t *testing.T) {
+		bug := &Injection{Token: "--bugs-closed=A-1", Source: "--bug"}
+		pl := buildPlanWith("post", []string{"HEAD"}, Selection{}, bug)
+		if want := []string{"rbt", "post", "--bugs-closed=A-1", "HEAD"}; !slices.Equal(pl.Argv, want) {
+			t.Errorf("argv = %q, want %q", pl.Argv, want)
+		}
+		if len(pl.Injected) != 1 || pl.Injected[0] != *bug {
+			t.Errorf("injected = %+v, want the bug token", pl.Injected)
+		}
+	})
+	t.Run("a nil bug injection is exactly buildPlan", func(t *testing.T) {
+		for _, rest := range [][]string{nil, {"HEAD"}, {"--target-groups=x"}} {
+			a, b := buildPlan("post", rest, selected(work)), buildPlanWith("post", rest, selected(work), nil)
+			if !slices.Equal(a.Argv, b.Argv) || !slices.Equal(a.Injected, b.Injected) {
+				t.Errorf("buildPlan %+v differs from buildPlanWith(nil) %+v", a, b)
+			}
+		}
+	})
 	t.Run("an extra goes only to verbs that have the option", func(t *testing.T) {
 		p := work
 		p.Extra = []string{"--depends-on=12"}
