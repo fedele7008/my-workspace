@@ -1299,3 +1299,101 @@ func TestRecentBugs(t *testing.T) {
 		}
 	})
 }
+
+// TestAddBugUnder (D-06, T-04.4-38): addBugUnder adds a new bug and files every
+// named request under it in the same edit; an unknown alias, an existing bug or an
+// ID newBugID refuses writes nothing; a bug ID that is also an alias warns (D-16).
+func TestAddBugUnder(t *testing.T) {
+	seed := func(t *testing.T) *RecordStore {
+		t.Helper()
+		s := newRecStore(t)
+		if err := s.AddBug(Bug{ID: "JIRA-1"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []Request{req("p72-fix", 4567), req("p73-ui", 4570, "JIRA-1"), req("B-11", 4571)} {
+			if err := s.AddRequest(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s
+	}
+
+	t.Run("adds the bug and files both requests under it", func(t *testing.T) {
+		s := seed(t)
+		got := warnSpy(s)
+		if err := s.addBugUnder(Bug{ID: "B-9", Title: "login", Note: "n"}, []string{"p72-fix", "p73-ui", "p72-fix"}); err != nil {
+			t.Fatalf("addBugUnder: %v", err)
+		}
+		recs := mustLoad(t, s)
+		if b, ok := recs.bug("B-9"); !ok || b.Title != "login" || b.Note != "n" {
+			t.Errorf("bug B-9 = %+v (found %v), want title login, note n", b, ok)
+		}
+		if q, _ := recs.byAlias("p72-fix"); !slices.Equal(q.Bugs, []string{"B-9"}) {
+			t.Errorf("p72-fix bugs = %v, want [B-9]", q.Bugs)
+		}
+		if q, _ := recs.byAlias("p73-ui"); !slices.Equal(q.Bugs, []string{"JIRA-1", "B-9"}) {
+			t.Errorf("p73-ui bugs = %v, want [JIRA-1 B-9]", q.Bugs)
+		}
+		if q, _ := recs.byAlias("B-11"); len(q.Bugs) != 0 {
+			t.Errorf("B-11 bugs = %v, want none", q.Bugs)
+		}
+		if len(*got) != 0 {
+			t.Errorf("warnings = %q, want none", *got)
+		}
+	})
+
+	t.Run("no aliases saves the bug unfiled", func(t *testing.T) {
+		s := seed(t)
+		if err := s.addBugUnder(Bug{ID: "B-9"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		recs := mustLoad(t, s)
+		if _, ok := recs.bug("B-9"); !ok || len(recs.under("B-9")) != 0 {
+			t.Errorf("B-9 found %v under %v, want recorded and unfiled", ok, recs.under("B-9"))
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		b       Bug
+		aliases []string
+		want    string
+	}{
+		{"an unknown alias", Bug{ID: "B-10"}, []string{"p72-fix", "nope"}, "no review request alias nope"},
+		{"an existing bug", Bug{ID: "JIRA-1"}, []string{"p72-fix"}, "bug JIRA-1 already exists"},
+		{"a leading dash", Bug{ID: "-x"}, []string{"p72-fix"}, `must not start with "-"`},
+		{"a kind prefix", Bug{ID: "bug:x"}, nil, `must not start with "alias:" or "bug:"`},
+		{"an empty ID", Bug{ID: ""}, nil, "must not be empty"},
+		{"a control character in the title", Bug{ID: "B-12", Title: "a\x1bb"}, nil, "title must not contain"},
+	} {
+		t.Run(tc.name+" refuses and writes nothing", func(t *testing.T) {
+			s := seed(t)
+			got := warnSpy(s)
+			before := recRead(t, s)
+			err := s.addBugUnder(tc.b, tc.aliases)
+			if !isRefusal(err) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want a refusal containing %q", err, tc.want)
+			}
+			if recRead(t, s) != before {
+				t.Error("the file changed")
+			}
+			if len(*got) != 0 {
+				t.Errorf("warnings = %q, want none for a failed save", *got)
+			}
+		})
+	}
+
+	t.Run("a bug ID that is also an alias warns and is saved", func(t *testing.T) {
+		s := seed(t)
+		got := warnSpy(s)
+		if err := s.addBugUnder(Bug{ID: "B-11"}, []string{"p72-fix"}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"B-11 is also an alias; use bug:B-11 to mean the bug"}; !slices.Equal(*got, want) {
+			t.Errorf("warnings = %q, want %q", *got, want)
+		}
+		if q, _ := mustLoad(t, s).byAlias("p72-fix"); !slices.Equal(q.Bugs, []string{"B-11"}) {
+			t.Errorf("p72-fix bugs = %v, want [B-11]", q.Bugs)
+		}
+	})
+}

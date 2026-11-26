@@ -1098,3 +1098,8 @@ func (s *RecordStore) removeBug(id string) (unfiled int, err error) {
 	}
 	return unfiled, err
 }
+
+// addBugUnder is a stub.
+func (s *RecordStore) addBugUnder(b Bug, aliases []string) error {
+	return errors.New("not implemented")
+}

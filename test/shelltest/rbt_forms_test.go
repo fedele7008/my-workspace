@@ -365,3 +365,60 @@ func TestRbtLinkOffer(t *testing.T) {
 		}
 	})
 }
+
+// TestRbtBugAddForm (D-06, D-09, D-02, D-03; RBT-19, UX-02): on a terminal `review
+// bug add` with no ID opens a form for the ID, title and note, then the saved
+// review requests as a list. An ID is typed, Ctrl-J goes through the title and the
+// note to the list, whose hint names tab/ctrl+j, Space ticks the first request
+// and Enter saves: `review bug show` then lists that request under the new bug.
+// Esc writes nothing and the status is 130.
+func TestRbtBugAddForm(t *testing.T) {
+	RequireContainer(t)
+	sh := Bash
+	t.Run(Lane()+"/"+string(sh), func(t *testing.T) {
+		h := formsHome(t)
+		h.WriteFile(".config/my-workspace/rbt.reviews.yaml", `schema: 1
+requests:
+  - alias: p72-fix
+    server: https://rb.test
+    id: 4567
+  - alias: p73-ui
+    server: https://rb.test
+    id: 4570
+`)
+		s := Start(t, h, sh, Interactive, StartOpts{})
+
+		mark := len(s.Transcript())
+		r := runForm(s, fullScreenCmd(sh, "review bug add"), "bug ID", "B-9", keyCtrlJ, "login is slow", keyCtrlJ, keyCtrlJ, " ", "\r")
+		if r.RC != 0 {
+			t.Fatalf("review bug add rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+		}
+		tr := s.Transcript()[mark:]
+		if !strings.Contains(plainText(tr), "tab/ctrl+j next field") {
+			t.Errorf("no list hint with tab/ctrl+j next field\ntranscript:\n%s", tr)
+		}
+		if !strings.Contains(tr, "added bug B-9 (filed: p72-fix)") {
+			t.Errorf("the save was not reported\ntranscript:\n%s", tr)
+		}
+		mark = len(s.Transcript())
+		r = s.Run("review bug show B-9")
+		if out := s.Transcript()[mark:]; r.RC != 0 || !strings.Contains(out, "p72-fix  #4567") || strings.Contains(out, "p73-ui") {
+			t.Errorf("bug show B-9 rc = %d; want only p72-fix\ntranscript:\n%s", r.RC, out)
+		}
+		mark = len(s.Transcript())
+		r = s.Run("review bug ls")
+		if out := s.Transcript()[mark:]; r.RC != 0 || !strings.Contains(out, "login is slow") {
+			t.Errorf("bug ls rc = %d; want the typed title\ntranscript:\n%s", r.RC, out)
+		}
+
+		// Esc: nothing is written and the status is 130.
+		before := readFile(t, h.Path(".config/my-workspace/rbt.reviews.yaml"))
+		r = runForm(s, fullScreenCmd(sh, "review bug add"), "bug ID", "B-10", "\x1b")
+		if r.RC != 130 {
+			t.Fatalf("Esc rc = %d, want 130\ntranscript:\n%s", r.RC, s.Transcript())
+		}
+		if got := readFile(t, h.Path(".config/my-workspace/rbt.reviews.yaml")); got != before {
+			t.Errorf("Esc changed rbt.reviews.yaml:\n%s\nwas:\n%s", got, before)
+		}
+	})
+}
