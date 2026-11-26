@@ -4,6 +4,7 @@
 # changes: no directive, rbt.yaml byte-identical. An exact name runs without
 # asking, as before; profile use --auto never picks.
 env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
 
 exec my-workspace run rbt review -- profile add work --server https://rb.work
 exec my-workspace run rbt review -- profile add other
@@ -54,14 +55,17 @@ grep 'no rbt profile nope' rm-nope.txt
 cmp xdg/config/my-workspace/rbt.yaml before.yaml
 
 # --auto never picks; an exact name runs without a terminal and without asking
+env MW_DIRECTIVE_FILE=$WORK/df-auto
 exec my-workspace run rbt review -- profile use --auto
 stderr 'this terminal follows links and the default again'
+env MW_DIRECTIVE_FILE=$WORK/df-other
 exec my-workspace run rbt review -- profile use other
 stderr 'this terminal now uses rbt profile other'
+grep '^export MW_RBT_PROFILE_TERMINAL=.?other.?$' df-other
+env MW_DIRECTIVE_FILE=
 exec my-workspace run rbt review -- profile rm other
 stderr '^removed rbt profile other$'
 ! stderr 'remove rbt profile'
-env MW_DIRECTIVE_FILE=
 
 # nothing to pick from: a hint and exit 1, never a picker
 exec my-workspace run rbt review -- profile rm work
@@ -71,6 +75,8 @@ grep 'no rbt profiles yet; see review profile add' empty.txt
 ! grep 'which profile' empty.txt
 
 -- df-pick --
+-- df-auto --
+-- df-other --
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:

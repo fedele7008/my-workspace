@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"my-workspace/internal/formrun"
+	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
 
@@ -243,11 +244,15 @@ func TestProfileForm(t *testing.T) {
 		}
 	})
 
-	t.Run("edit: a missing profile is exit 2 before the form opens", func(t *testing.T) {
+	t.Run("edit: a missing profile is picked before the form opens", func(t *testing.T) {
 		e := newCmdEnv(t, "review", nil, named("work"))
 		calls := stubForm(t, func(*Profile) (map[string]bool, error) { return nil, nil })
-		if rc := runProfile(e.a, []string{"edit", "nosuch"}); rc != 2 || len(*calls) != 0 {
+		asked := stubPicks(t, pickAnswer{err: addonsdk.ErrCancelled})
+		if rc := runProfile(e.a, []string{"edit", "nosuch"}); rc != 130 || len(*calls) != 0 {
 			t.Errorf("rc = %d, form calls = %d, stderr = %q", rc, len(*calls), e.errb)
+		}
+		if len(*asked) != 1 || (*asked)[0].Query != "nosuch" {
+			t.Errorf("asked %+v, want one pick with query nosuch", *asked)
 		}
 	})
 

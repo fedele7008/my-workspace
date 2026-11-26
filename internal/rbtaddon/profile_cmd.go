@@ -80,12 +80,13 @@ func printProfileOverview(w io.Writer, name string) {
 	fmt.Fprintf(w, "  %s profile                                  show the profile in use and why\n", name)
 	fmt.Fprintf(w, "  %s profile add <name> [--server URL ...]    create a profile of rbt options\n", name)
 	fmt.Fprintf(w, "  %s profile ls                               list the profiles\n", name)
-	fmt.Fprintf(w, "  %s profile use <name>                       switch this terminal to a profile\n", name)
+	fmt.Fprintf(w, "  %s profile use [<name>]                     switch this terminal to a profile\n", name)
 	fmt.Fprintf(w, "  %s profile use --auto                       this terminal follows links and the default again\n", name)
-	fmt.Fprintf(w, "  %s profile use <name> --global              make a profile the default\n", name)
+	fmt.Fprintf(w, "  %s profile use [<name>] --global            make a profile the default\n", name)
 	fmt.Fprintf(w, "  %s profile use --auto --global              remove the default\n", name)
-	fmt.Fprintf(w, "  %s profile edit <name> [--server URL ...]   change the options given\n", name)
-	fmt.Fprintf(w, "  %s profile rm <name>                        remove a profile\n", name)
+	fmt.Fprintf(w, "  %s profile edit [<name>] [--server URL ...] change the options given\n", name)
+	fmt.Fprintf(w, "  %s profile rm [<name>]                      remove a profile\n", name)
+	fmt.Fprintln(w, "\nwithout a name, or with one that matches no profile, use, edit and rm let you\npick it from the profiles")
 }
 
 // addOptions holds the values of `profile add`'s flags.
@@ -229,6 +230,72 @@ func (a *App) missingHint(err error) error {
 	return err
 }
 
+// profileCand is the picker candidate of one profile, in the cells profile ls
+// shows: the name, the server (- when unset) and yes for the default.
+func profileCand(p Profile, def string) candidate {
+	server, isDef := p.Server, ""
+	if server == "" {
+		server = "-"
+	}
+	if p.Name == def {
+		isDef = "yes"
+	}
+	id := "p:" + p.Name
+	return candidate{ID: id, Key: p.Name, Row: protocol.PickItem{
+		ID:     id,
+		Cells:  cleanAll(p.Name, server, isDef),
+		Search: cleanAll(p.Name, p.Server),
+	}}
+}
+
+// profilePick is the picker over every profile of file, for verb (`profile rm`,
+// `link`).
+func (a *App) profilePick(verb string, file File) pickSpec {
+	name := a.name(a.cmdID())
+	cands := make([]candidate, 0, len(file.Profiles))
+	for _, p := range file.Profiles {
+		cands = append(cands, profileCand(p, file.Default))
+	}
+	return pickSpec{
+		Verb:   verb,
+		Title:  fmt.Sprintf("%s %s: which profile?", name, verb),
+		Noun:   "rbt profile",
+		Header: []string{"profile", "server", "default"},
+		Cands:  cands,
+		Empty:  fmt.Sprintf("no rbt profiles yet; see %s profile add", name),
+	}
+}
+
+// profileExact finds the profile of exactly this name in file.
+func profileExact(file File) func(string) (candidate, bool) {
+	return func(s string) (candidate, bool) {
+		if p, ok := file.find(s); ok {
+			return profileCand(p, file.Default), true
+		}
+		return candidate{}, false
+	}
+}
+
+// pickProfile loads rbt.yaml (its warnings said under verb) and resolves typed,
+// "" when no name was given, to a profile (D-04): an exact name at once, else the
+// core picker over the profiles with typed as its query. ok false ends the verb
+// with code (75 without a terminal, 130 cancelled, 1 nothing to pick from, the
+// profileFailure code for a file that cannot be read).
+func (a *App) pickProfile(verb, typed string) (file File, name string, picked bool, code int, ok bool) {
+	file, warns, err := a.profileStore().Load()
+	for _, w := range warns {
+		fmt.Fprintf(a.Stderr, "%s %s: %s\n", a.name(a.cmdID()), verb, matcher.Sanitize(w))
+	}
+	if err != nil {
+		return File{}, "", false, a.profileFailure(strings.TrimPrefix(verb, "profile "), err), false
+	}
+	c, picked, code, ok := a.resolveName(a.profilePick(verb, file), typed, profileExact(file))
+	if !ok {
+		return File{}, "", false, code, false
+	}
+	return file, c.Key, picked, 0, true
+}
+
 // warnSecretExtras warns about every extra that looks like a secret, without
 // echoing its value.
 func (a *App) warnSecretExtras(extras []string) {
@@ -263,9 +330,10 @@ func useSpec(global, auto *bool) addonsdk.CommandSpec {
 	fs.BoolVar(global, "global", false, "change the default for every terminal, not just this one")
 	fs.BoolVar(auto, "auto", false, "follow links and the default again (with --global: remove the default)")
 	return addonsdk.CommandSpec{
-		Sub:     "profile use",
-		Summary: "switch this terminal to a profile, or make one the default with --global",
-		Usage:   "profile use <name> [--global] | profile use --auto [--global]",
+		Sub: "profile use",
+		Summary: "switch this terminal to a profile, or make one the default with --global;\n" +
+			"without a name, or with one that is not a profile, pick it",
+		Usage: "profile use [<name>] [--global] | profile use --auto [--global]",
 		Examples: []string{
 			"profile use work",
 			"profile use --auto",
@@ -280,7 +348,8 @@ func useSpec(global, auto *bool) addonsdk.CommandSpec {
 // runProfileUse is `profile use`: NAME switches this terminal (an export directive
 // the core renders for the user's shell; nothing is written), --auto unsets that
 // switch, NAME --global makes the profile the default for every terminal, and
-// --auto --global removes the default.
+// --auto --global removes the default. A missing NAME, or one that is not a
+// profile, is picked (D-04).
 func runProfileUse(a *App, args []string) int {
 	var global, auto bool
 	spec := useSpec(&global, &auto)
@@ -308,36 +377,33 @@ func runProfileUse(a *App, args []string) int {
 		}
 		fmt.Fprintln(a.Stderr, "this terminal follows links and the default again")
 		return 0
-	case len(rest) == 0:
-		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("give a profile name or --auto"))
-	case global:
-		if err := a.profileStore().SetDefault(rest[0]); err != nil {
+	}
+	typed := ""
+	if len(rest) == 1 {
+		typed = rest[0]
+	}
+	_, name, _, code, ok := a.pickProfile("profile use", typed)
+	if !ok {
+		return code
+	}
+	if global {
+		if err := a.profileStore().SetDefault(name); err != nil {
 			return a.profileFailure("use", a.missingHint(err))
 		}
-		fmt.Fprintf(a.Stderr, "rbt profile %s is now the default\n", rest[0])
-		if cur := a.Getenv(envTerminal); cur != "" && cur != rest[0] {
+		fmt.Fprintf(a.Stderr, "rbt profile %s is now the default\n", name)
+		if cur := a.Getenv(envTerminal); cur != "" && cur != name {
 			fmt.Fprintf(a.Stderr, "this terminal still uses rbt profile %s (%s profile use --auto)\n", matcher.Sanitize(cur), review)
 		}
 		return 0
 	}
-	file, warns, err := a.profileStore().Load()
-	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "%s profile use: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
-	}
-	if err != nil {
-		return a.profileFailure("use", err)
-	}
-	if _, ok := file.find(rest[0]); !ok {
-		return a.profileFailure("use", a.missingHint(&missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(rest[0]))}))
-	}
-	if err := a.Ctx.Export(envTerminal, rest[0]); err != nil {
+	if err := a.Ctx.Export(envTerminal, name); err != nil {
 		fmt.Fprintf(a.Stderr, "%s profile use: %v\n", a.name(a.cmdID()), err)
 		return 1
 	}
 	if a.Ctx.Directives == "" {
 		return 1
 	}
-	fmt.Fprintf(a.Stderr, "this terminal now uses rbt profile %s\n", rest[0])
+	fmt.Fprintf(a.Stderr, "this terminal now uses rbt profile %s\n", name)
 	return 0
 }
 
@@ -349,16 +415,18 @@ func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
 	fs.StringArrayVar(&o.extra, "extra", nil, "replace the other rbt options with these, as --option=value; repeat for more")
 	fs.BoolVar(noExtra, "no-extra", false, "remove every other rbt option")
 	return addonsdk.CommandSpec{
-		Sub:     "profile edit",
-		Summary: "change the options given and leave the others (an empty value clears an option)",
-		Usage:   "profile edit <name> [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--bug-url URL] [--bug-from-branch REGEX] [--extra --option=value ... | --no-extra]",
+		Sub: "profile edit",
+		Summary: "change the options given and leave the others (an empty value clears an option);\n" +
+			"without a name, or with one that is not a profile, pick it",
+		Usage: "profile edit [<name>] [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--bug-url URL] [--bug-from-branch REGEX] [--extra --option=value ... | --no-extra]",
 		Examples: []string{
 			"profile edit work --server https://rb2.example.com",
 			"profile edit work --publish=false --no-extra",
 			`profile edit work --target-groups ""`,
+			"profile edit --server https://rb2.example.com",
 		},
 		Flags:   fs,
-		MinArgs: 1,
+		MinArgs: 0,
 		MaxArgs: 1,
 	}
 }
@@ -366,7 +434,8 @@ func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
 // runProfileEdit is `profile edit <name> [flags]`: only the flags given change
 // (pflag's Changed, so an untouched field is never rewritten), through the same
 // validation as add. Without a flag on a terminal the form opens (form.go);
-// without a terminal it is a usage error.
+// without a terminal it is a usage error. A missing name, or one that is not a
+// profile, is picked first (D-04).
 func runProfileEdit(a *App, args []string) int {
 	var o addOptions
 	var noExtra bool
@@ -376,20 +445,34 @@ func runProfileEdit(a *App, args []string) int {
 		return code
 	}
 	fs := spec.Flags
+	typed := ""
+	if len(rest) == 1 {
+		typed = rest[0]
+	}
 	if fs.NFlag() == 0 {
-		// D-19: no field flag on a terminal opens the form, prefilled.
-		if tty, err := openTTY(); err == nil {
-			defer tty.Close()
-			return a.editByForm(tty, rest[0])
+		// D-19: no field flag on a terminal opens the form, prefilled, after the
+		// profile is picked (D-04).
+		tty, err := openTTY()
+		if err != nil {
+			return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one field flag; on a terminal it opens the form"))
 		}
-		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("edit needs at least one field flag; on a terminal it opens the form"))
+		defer tty.Close()
+		file, name, _, code, ok := a.pickProfile("profile edit", typed)
+		if !ok {
+			return code
+		}
+		return a.editByForm(tty, file, name)
 	}
 	if fs.Changed("extra") && noExtra {
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--extra and --no-extra cannot be combined"))
 	}
+	_, name, _, code, ok := a.pickProfile("profile edit", typed)
+	if !ok {
+		return code
+	}
 	given := o.profile("")
 	changed := false
-	p, err := a.profileStore().Update(rest[0], func(p *Profile) error {
+	p, err := a.profileStore().Update(name, func(p *Profile) error {
 		before := *p
 		for _, f := range profileFields {
 			if !fs.Changed(strings.TrimPrefix(f.flag, "--")) {
@@ -437,12 +520,13 @@ func profileRmSpec(force *bool) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("profile rm", pflag.ContinueOnError)
 	fs.BoolVar(force, "force", false, "also remove the links that name the profile (rbt.yaml is backed up first)")
 	return addonsdk.CommandSpec{
-		Sub:      "profile rm",
-		Summary:  "remove a profile; if it was the default there is no default afterwards",
-		Usage:    "profile rm <name> [--force]",
-		Examples: []string{"profile rm work", "profile rm work --force"},
+		Sub: "profile rm",
+		Summary: "remove a profile; if it was the default there is no default afterwards;\n" +
+			"pick it when the name is missing or not a profile; asks first on a terminal",
+		Usage:    "profile rm [<name>] [--force]",
+		Examples: []string{"profile rm work", "profile rm work --force", "profile rm"},
 		Flags:    fs,
-		MinArgs:  1,
+		MinArgs:  0,
 		MaxArgs:  1,
 	}
 }
@@ -452,7 +536,8 @@ func profileRmSpec(force *bool) addonsdk.CommandSpec {
 // refuses and lists them (D-18); --force first copies rbt.yaml into the backups
 // folder and says where, then removes the profile, its links and the default in
 // one edit. A profile no link names is removed the same way with or without
-// --force, and needs no backup.
+// --force, and needs no backup. A missing name, or one that is not a profile, is
+// picked; on a terminal it asks y/N first (D-04, D-08).
 func runProfileRm(a *App, args []string) int {
 	var force bool
 	spec := profileRmSpec(&force)
@@ -460,18 +545,20 @@ func runProfileRm(a *App, args []string) int {
 	if done {
 		return code
 	}
-	name := rest[0]
+	typed := ""
+	if len(rest) == 1 {
+		typed = rest[0]
+	}
+	file, name, picked, code, ok := a.pickProfile("profile rm", typed)
+	if !ok {
+		return code
+	}
+	// D-08: ask on a terminal, typed or picked, before the link rule below (a
+	// linked profile still needs --force after the yes).
+	if proceed, code := a.confirmRemove(fmt.Sprintf("remove rbt profile %s? [y/N]", name), picked); !proceed {
+		return code
+	}
 	store := a.profileStore()
-	file, warns, err := store.Load()
-	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "%s profile rm: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
-	}
-	if err != nil {
-		return a.profileFailure("rm", err)
-	}
-	if _, ok := file.find(name); !ok {
-		return a.profileFailure("rm", a.missingHint(&missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(name))}))
-	}
 	var links []Link
 	for _, l := range file.Links {
 		if l.Profile == name {
@@ -636,21 +723,14 @@ func exactLinksOf(links []Link, name string, repos []protocol.RepoListEntry) map
 	return out
 }
 
-// editByForm is `profile edit <name>` with no field flag on a terminal: the form
-// prefilled with the stored values and with the repos exactly linked to the profile
+// editByForm is `profile edit <name>` with no field flag on a terminal, with file
+// the rbt.yaml the name was resolved in: the form prefilled with the stored values and with the repos exactly linked to the profile
 // ticked. Only what changed is written: the profile through Update (untouched
 // fields keep their bytes), and for the repos an AddLink for each newly ticked one
 // (moving it, and saying so, when it was linked to another profile) and a
 // RemoveLink for each unticked one.
-func (a *App) editByForm(tty *os.File, name string) int {
+func (a *App) editByForm(tty *os.File, file File, name string) int {
 	store := a.profileStore()
-	file, warns, err := store.Load()
-	for _, w := range warns {
-		fmt.Fprintf(a.Stderr, "%s profile edit: %s\n", a.name(a.cmdID()), matcher.Sanitize(w))
-	}
-	if err != nil {
-		return a.profileFailure("edit", err)
-	}
 	orig, ok := file.find(name)
 	if !ok {
 		return a.profileFailure("edit", a.missingHint(&missingProfile{fmt.Sprintf("rbt profile %s does not exist", matcher.Sanitize(name))}))
