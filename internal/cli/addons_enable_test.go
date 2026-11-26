@@ -14,6 +14,7 @@ import (
 
 	"my-workspace/internal/config"
 	"my-workspace/internal/formrun"
+	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
 
@@ -1488,4 +1489,218 @@ func TestParseShadows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// namedAddon is a POSIX sh add-on called name whose __manifest declares one
+// command, <name>-open, so several of them never clash with each other.
+func namedAddon(name string) string {
+	return "#!/bin/sh\n" +
+		"if [ \"$1\" = __manifest ]; then\n" +
+		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"" + name + "\",\"version\":\"1.0\",\"commands\":[" +
+		"{\"id\":\"open\",\"default_name\":\"" + name + "-open\",\"summary\":\"open it\"}]}'\n" +
+		"fi\n"
+}
+
+// pickEnv isolates the environment and puts the add-ons alpha, repo and zeta on a
+// PATH of their own (with only the system directories behind it, so no add-on of
+// the developer's is found). It writes config.yaml as body and returns its path.
+func pickEnv(t *testing.T, body string) string {
+	t.Helper()
+	isolateEnv(t)
+	bin := filepath.Join(os.Getenv("HOME"), "bin")
+	for _, n := range []string{"alpha", "repo", "zeta"} {
+		writeExe(t, bin, "my-workspace-"+n, namedAddon(n))
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	dir := os.Getenv("MW_CONFIG_DIR")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, config.FileName)
+	writeConfig(t, cfg, body)
+	return cfg
+}
+
+// stubPickTTY makes openEnableTTY succeed with /dev/null, which the stubbed
+// chooseAddon never reads.
+func stubPickTTY(t *testing.T) {
+	t.Helper()
+	old := openEnableTTY
+	openEnableTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+	t.Cleanup(func() { openEnableTTY = old })
+}
+
+// stubChooseAddon answers the add-on picker with answer (or err) and records the
+// requests it was shown.
+func stubChooseAddon(t *testing.T, answer string, err error) *[]protocol.PickRequest {
+	t.Helper()
+	var seen []protocol.PickRequest
+	old := chooseAddon
+	chooseAddon = func(_ *os.File, req protocol.PickRequest) (string, error) {
+		seen = append(seen, req)
+		return answer, err
+	}
+	t.Cleanup(func() { chooseAddon = old })
+	return &seen
+}
+
+// pickedIDs are the item IDs of a picker request, in order.
+func pickedIDs(req protocol.PickRequest) []string {
+	var ids []string
+	for _, it := range req.Items {
+		ids = append(ids, it.ID)
+	}
+	return ids
+}
+
+const zetaEnabled = "schema: 1\naddons:\n  zeta:\n    enabled: true\n"
+
+func TestAddonsEnablePick(t *testing.T) {
+	t.Run("offers the add-ons not enabled and enables the pick", func(t *testing.T) {
+		cfg := pickEnv(t, zetaEnabled)
+		stubPickTTY(t)
+		seen := stubChooseAddon(t, "repo", nil)
+		rc, out, errb := runCLI("addons", "enable", "--yes")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, out, errb)
+		}
+		if len(*seen) != 1 {
+			t.Fatalf("picker shown %d times, want 1", len(*seen))
+		}
+		req := (*seen)[0]
+		if got := pickedIDs(req); !slices.Equal(got, []string{"alpha", "repo"}) {
+			t.Errorf("picker items = %v, want [alpha repo]", got)
+		}
+		if !slices.Equal(req.Header, []string{"add-on", "path"}) {
+			t.Errorf("header = %v", req.Header)
+		}
+		if c := req.Items[0].Cells; len(c) != 2 || c[1] != "~/bin/my-workspace-alpha" {
+			t.Errorf("alpha cells = %q, want the path in ~ form", c)
+		}
+		if !loadAddon(t, "repo").Enabled || loadAddon(t, "alpha").Enabled {
+			t.Errorf("config.yaml after picking repo:\n%s", readConfig(t, cfg))
+		}
+		if !strings.Contains(out, "my-workspace-repo 1.0") {
+			t.Errorf("the pick did not run the normal enable path: %q", out)
+		}
+	})
+
+	t.Run("cancel writes nothing", func(t *testing.T) {
+		cfg := pickEnv(t, zetaEnabled)
+		stubPickTTY(t)
+		stubChooseAddon(t, "", addonsdk.ErrCancelled)
+		rc, _, errb := runCLI("addons", "enable", "--yes")
+		if rc != 130 {
+			t.Errorf("rc = %d, want 130; stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != zetaEnabled {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("an answer that is not offered", func(t *testing.T) {
+		cfg := pickEnv(t, zetaEnabled)
+		stubPickTTY(t)
+		stubChooseAddon(t, "zeta", nil)
+		if rc, _, errb := runCLI("addons", "enable", "--yes"); rc != 1 {
+			t.Errorf("rc = %d, want 1; stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != zetaEnabled {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("everything enabled", func(t *testing.T) {
+		pickEnv(t, "schema: 1\naddons:\n  alpha:\n    enabled: true\n  repo:\n    enabled: true\n  zeta:\n    enabled: true\n")
+		stubPickTTY(t)
+		seen := stubChooseAddon(t, "repo", nil)
+		rc, _, errb := runCLI("addons", "enable")
+		if rc != 1 || !strings.Contains(errb, "every installed add-on is already enabled") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if len(*seen) != 0 {
+			t.Errorf("picker shown with nothing to choose")
+		}
+	})
+
+	t.Run("no terminal lists and exits 75", func(t *testing.T) {
+		cfg := pickEnv(t, zetaEnabled) // openEnableTTY fails (init)
+		seen := stubChooseAddon(t, "repo", nil)
+		rc, out, errb := runCLI("addons", "enable", "--yes")
+		if rc != 75 || out != "" {
+			t.Errorf("rc = %d, stdout = %q", rc, out)
+		}
+		for _, want := range []string{"add-on  path", "alpha  ~/bin/my-workspace-alpha", "repo   ~/bin/my-workspace-repo"} {
+			if !strings.Contains(errb, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, errb)
+			}
+		}
+		if strings.Contains(errb, "zeta") {
+			t.Errorf("stderr lists the enabled zeta:\n%s", errb)
+		}
+		if len(*seen) != 0 {
+			t.Errorf("picker shown without a terminal")
+		}
+		if got := readConfig(t, cfg); got != zetaEnabled {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
+
+	t.Run("more than one name", func(t *testing.T) {
+		pickEnv(t, zetaEnabled)
+		rc, out, errb := runCLI("addons", "enable", "alpha", "repo")
+		if rc != 2 || out != "" || !strings.Contains(errb, "accepts at most 1 arg(s), received 2") {
+			t.Errorf("rc = %d, stdout = %q, stderr = %q", rc, out, errb)
+		}
+	})
+}
+
+func TestAddonsDisablePick(t *testing.T) {
+	const twoOn = "schema: 1\naddons:\n  alpha:\n    enabled: true\n  repo:\n    enabled: true\n  zeta:\n    enabled: false\n"
+
+	t.Run("offers the enabled add-ons and disables the pick", func(t *testing.T) {
+		cfg := pickEnv(t, twoOn)
+		stubPickTTY(t)
+		seen := stubChooseAddon(t, "repo", nil)
+		rc, out, errb := runCLI("addons", "disable")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, out, errb)
+		}
+		if len(*seen) != 1 {
+			t.Fatalf("picker shown %d times, want 1", len(*seen))
+		}
+		if got := pickedIDs((*seen)[0]); !slices.Equal(got, []string{"alpha", "repo"}) {
+			t.Errorf("picker items = %v, want [alpha repo]", got)
+		}
+		if loadAddon(t, "repo").Enabled || !loadAddon(t, "alpha").Enabled {
+			t.Errorf("config.yaml after picking repo:\n%s", readConfig(t, cfg))
+		}
+		if !strings.Contains(out, "add-on repo disabled") {
+			t.Errorf("stdout = %q", out)
+		}
+	})
+
+	t.Run("none enabled", func(t *testing.T) {
+		pickEnv(t, "schema: 1\naddons:\n  zeta:\n    enabled: false\n")
+		stubPickTTY(t)
+		seen := stubChooseAddon(t, "zeta", nil)
+		rc, _, errb := runCLI("addons", "disable")
+		if rc != 1 || !strings.Contains(errb, "no add-on is enabled") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if len(*seen) != 0 {
+			t.Errorf("picker shown with nothing to choose")
+		}
+	})
+
+	t.Run("no terminal lists and exits 75", func(t *testing.T) {
+		cfg := pickEnv(t, twoOn)
+		rc, _, errb := runCLI("addons", "disable")
+		if rc != 75 || !strings.Contains(errb, "add-on  path") || !strings.Contains(errb, "repo") || strings.Contains(errb, "zeta") {
+			t.Errorf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); got != twoOn {
+			t.Errorf("config.yaml changed:\n%s", got)
+		}
+	})
 }

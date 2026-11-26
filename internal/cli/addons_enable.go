@@ -45,6 +45,11 @@ var confirmShadow = ttyio.Confirm
 // developer's terminal.
 var openEnableTTY = func() (*os.File, error) { return openTTY() }
 
+// chooseAddon asks which add-on with the core's picker on the terminal (stub).
+var chooseAddon = func(_ *os.File, _ protocol.PickRequest) (string, error) {
+	return "", errors.New("not implemented")
+}
+
 // runEnableForm is enableForm behind a seam: tests replace it with scripted names.
 var runEnableForm = enableForm
 
