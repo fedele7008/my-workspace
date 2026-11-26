@@ -213,13 +213,15 @@ make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^portable_export$$'</
 </ul>
 <pre><code>make test-docker LANES=latest KEEP_IMAGES=1
 make docker-clean</code></pre>
-<p><code>make docker-clean</code> prints one line for each container and image it removes, and ends with a count such as <code>docker-clean: removed 0 containers, 3 images</code>. It removes:</p>
+<p><code>make docker-clean</code> prints one line for each container, image, volume and network it removes. The last line is a count, such as <code>docker-clean: removed 8 containers, 5 images, 4 volumes, 3 networks</code>. It removes:</p>
 <ul>
-<li>Containers named <code>mw-sandbox-*</code>, containers labelled <code>dev.my-workspace.project=my-workspace</code> and containers started from a project image.</li>
+<li>Containers named <code>mw-sandbox-*</code> or <code>mw-rb-*</code> (the local Review Board), containers labelled <code>dev.my-workspace.project=my-workspace</code> and containers started from a project image.</li>
 <li>Images named <code>mw-test*</code>, <code>mw-uat*</code>, <code>mw-sandbox*</code> or <code>mwres-*</code>, images with that label, and dangling images with that label.</li>
+<li>Volumes and networks with that label. They hold the <a href="#a-local-review-board-server">local Review Board</a>'s data (its database, its repositories and its site files) and its private network <code>mw-rb-net</code>.</li>
+<li>The four Review Board images pinned in <code>test/rb/images.env</code>. Each one goes by its digest and never by force, so an image that a container still uses stays, and the line says <code>docker-clean: image memcached@sha256:... kept (in use)</code>. A tag that you pulled yourself, such as <code>postgres:17-alpine</code>, stays even when it points at the same image.</li>
 <li>The <code>mw-builder</code> builder together with its build cache.</li>
 </ul>
-<p>It never touches other projects' images, containers and volumes, base images such as <code>debian</code> or <code>golang</code>, or your current builder. That includes the shared <code>moby/buildkit</code> image that buildx pulled. It never runs an unfiltered prune.</p>
+<p>It never touches other projects' images, containers, volumes and networks, base images such as <code>debian</code> or <code>golang</code>, or your current builder. That includes the shared <code>moby/buildkit</code> image that buildx pulled. It never runs an unfiltered prune.</p>
 <p>Old build cache that earlier runs left in Docker's default builder cannot be separated per project. Pruning it with <code>docker buildx prune</code> is your call, because it also removes cache that other projects use.</p>
 <h2 id="trying-my-workspace-by-hand-in-a-sandbox"><a class="anchor" href="#trying-my-workspace-by-hand-in-a-sandbox">Trying my-workspace by hand in a sandbox</a></h2>
 <p>The lanes run tests for you. To use the tool the way a newcomer does, start the manual sandbox instead. There you build, install and configure it, then jump around in bash, zsh or fish.</p>
@@ -228,7 +230,8 @@ make docker-clean</code></pre>
 <ul>
 <li>A persistent container named <code>mw-sandbox-LANE</code>. Its home and files survive between sessions.</li>
 <li>Built from your working tree, uncommitted changes included. It holds the source only: no <code>.git</code>, no <code>.planning</code>, no <code>.claude</code> and no top-level dotfiles.</li>
-<li>Locked down: no host mounts, all capabilities dropped, <code>no-new-privileges</code>, and a non-root user <code>dev</code> without sudo. The network is on, and <code>SANDBOX_NET=0</code> turns it off. Your SSH agent is shared only with <code>SANDBOX_SSH=1</code>.</li>
+<li>Locked down: no host mounts, all capabilities dropped, <code>no-new-privileges</code>, and a non-root user <code>dev</code> without sudo. The network is on, and <code>SANDBOX_NET=0</code> leaves only the private network of the local Review Board, so there is no internet. Your SSH agent is shared only with <code>SANDBOX_SSH=1</code>.</li>
+<li>The real rbt: RBTools 0.6.3 (Python 2.7) is installed for every user at <code>/usr/local/bin/rbt</code>, owned by root. It works offline and it is the only <code>rbt</code> on <code>PATH</code>. my-workspace itself is still built and installed by hand.</li>
 <li>Ready to build: the source is in <code>/home/dev/my-workspace</code>, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed. Everyday tools such as <code>ssh</code>, <code>rg</code>, <code>jq</code> and <code>locate</code> are there too.</li>
 </ul>
 <h3 id="starting-the-sandbox"><a class="anchor" href="#starting-the-sandbox">Starting the sandbox</a></h3>
@@ -238,7 +241,7 @@ make sandbox SANDBOX_SHELL=zsh
 make sandbox SANDBOX_LANE=min
 make sandbox SANDBOX_NET=0
 make sandbox SANDBOX_SSH=1</code></pre>
-<p>The first command builds the image, starts the container and opens a bash shell in it. The other four open zsh, use the oldest supported distribution, run with no network, or share your SSH agent.</p>
+<p>The first command builds the image, starts the container and opens a bash shell in it. The other four open zsh, use the oldest supported distribution, run without internet, or share your SSH agent.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -262,12 +265,17 @@ make sandbox SANDBOX_SSH=1</code></pre>
 <tr>
 <td><code>SANDBOX_NET</code></td>
 <td><code>1</code> (default), <code>0</code></td>
-<td><code>0</code> turns the network off. It applies when the container is created, so switch it later with <code>make sandbox-reset SANDBOX_NET=0</code>.</td>
+<td><code>1</code> gives the container the internet, and the private Review Board network too once that exists. <code>0</code> leaves only the private network <code>mw-rb-net</code>, so there is no internet. It applies when the container is created, so switch it later with <code>make sandbox-reset SANDBOX_NET=0</code>.</td>
 </tr>
 <tr>
 <td><code>SANDBOX_SSH</code></td>
 <td><code>0</code> (default), <code>1</code></td>
 <td><code>1</code> shares the SSH agent of Docker Desktop, so SSH clones work. It applies when the container is created.</td>
+</tr>
+<tr>
+<td><code>SANDBOX_RBTOOLS</code></td>
+<td><code>0.6</code>, <code>0.6.0</code>, <code>0.6.1</code>, <code>0.6.2</code>, <code>0.6.3</code> (default)</td>
+<td>Which release of the real RBTools the image carries. <code>0.6.0</code> is the same release as <code>0.6</code>. It applies when the image is built, so switch it later with <code>make sandbox-reset SANDBOX_RBTOOLS=0.6</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -317,6 +325,167 @@ make sandbox SANDBOX_SSH=1</code></pre>
 </table>
 </div>
 <p><code>make docker-clean</code> removes the sandbox images and containers too.</p>
+<h3 id="a-local-review-board-server"><a class="anchor" href="#a-local-review-board-server">A local Review Board server</a></h3>
+<p>The real rbt needs a real Review Board to talk to. <code>make rb-up</code> starts one on your machine, so you can try the rbt wrapper without the work server. It is Review Board 8.1 with its database, cache and web server in separate containers, filled with demo data. None of it is part of <code>make test-docker</code>.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>make rb-up</code></td>
+<td>Starts the local Review Board and seeds it. Running it again adds nothing that is already there.</td>
+</tr>
+<tr>
+<td><code>make rb-down</code></td>
+<td>Stops it. The data and the private network stay, so <code>make rb-up</code> brings the same review requests back.</td>
+</tr>
+<tr>
+<td><code>make rb-clean</code></td>
+<td>Removes the containers, the data, the private network and the four pulled images. An image that a container uses stays, and so does the network while an offline sandbox uses it. Both are reported.</td>
+</tr>
+<tr>
+<td><code>make rb-smoke</code></td>
+<td>An opt-in end-to-end check. It builds the sandbox image and starts a separate throwaway Review Board with its own network and port (<code>RB_SMOKE_PORT</code>, 18089). One real rbt post runs from a one-shot container. Then it removes the Review Board images it pulled itself, and the sandbox image it built stays. It needs the network and is never part of <code>make test-docker</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>make rb-up</code> ends with a summary. This one is real:</p>
+<pre><code>rb-up: seed verified
+  web UI on this Mac:   http://127.0.0.1:18088/
+  inside the sandbox:   http://reviewboard.test/   (second name: http://rb2.test/)
+  demo repositories:    git://git.test/demo-core.git   git://git.test/demo-tools.git
+  throwaway logins:     admin/admin (site admin)   dev/dev   alice/alice
+  review group:         core
+  seeded requests:      #1 by dev, #2 by alice (not saved under any alias)
+  The logins are throwaway and reachable only on 127.0.0.1 and the private network mw-rb-net.
+rb-up: mw-sandbox-latest joined mw-rb-net; Review Board answers there at http://reviewboard.test/</code></pre>
+<p>The first line means the seed was checked through Review Board's own API. Both demo repositories have the branches <code>master</code> and <code>with-rc</code>, and <code>with-rc</code> carries a <code>.reviewboardrc</code> file. From your machine, open <code>http://127.0.0.1:18088/</code> in a browser and log in as <code>admin</code> to see what rbt posts. That port is open on <code>127.0.0.1</code> only. The logins are throwaway, so never reuse a real password for them.</p>
+<p>How the sandbox reaches the Review Board depends on <code>SANDBOX_NET</code>:</p>
+<ul>
+<li><code>1</code> (default): the sandbox has the internet and also joins the private network <code>mw-rb-net</code>. It joins when it is created, at every <code>make sandbox-up</code>, and when <code>make rb-up</code> runs after the sandbox started.</li>
+<li><code>0</code>: the sandbox has <code>mw-rb-net</code> and nothing else. It reaches the Review Board and the demo repositories, and <code>go build</code> still works from the modules that are already in the image.</li>
+</ul>
+<p>These variables steer the stack:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RB_PORT</code></td>
+<td><code>18088</code></td>
+<td>The port of the web page on <code>127.0.0.1</code>.</td>
+</tr>
+<tr>
+<td><code>RB_WAIT</code></td>
+<td><code>240</code></td>
+<td>How many seconds <code>make rb-up</code> waits for Review Board to answer.</td>
+</tr>
+<tr>
+<td><code>RB_IMAGE</code>, <code>RB_DB_IMAGE</code>, <code>RB_MEMCACHED_IMAGE</code>, <code>RB_NGINX_IMAGE</code></td>
+<td>pinned in <code>test/rb/images.env</code></td>
+<td>The four images. A value must end in <code>@sha256:</code> and a digest, or it is refused. Give an override on the make command line, because the Makefile reads <code>test/rb/images.env</code> and ignores an environment variable of the same name.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The first start is slow, because Docker pulls the four images (Docker Hub must be reachable once) and Review Board sets itself up. When the port is taken or Review Board is not ready after <code>RB_WAIT</code> seconds, <code>make rb-up</code> names the variable to change, takes the containers down and keeps the data.</p>
+<p><code>make rb-smoke</code> builds the sandbox image again under the same tag. A sandbox container that already exists keeps its old image until you recreate it with <code>make sandbox-reset</code>.</p>
+<h3 id="trying-the-rbt-wrapper-by-hand"><a class="anchor" href="#trying-the-rbt-wrapper-by-hand">Trying the rbt wrapper by hand</a></h3>
+<p>With the Review Board running, you can walk the rbt wrapper through a real post, the offer to save it, an update and Ctrl-C at the login prompt. The short path is below. Run <code>make rb-up</code> and <code>make sandbox</code> on your machine first. The order does not matter. Then, inside the sandbox:</p>
+<ol>
+<li>Build and install, this time with the rbt add-on as well:</li>
+</ol>
+<pre><code>cd ~/my-workspace
+CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
+mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
+install -m 0755 bin/my-workspace ~/.local/bin/
+install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/</code></pre>
+<ol start="2">
+<li>Configure, hook into bash and enable rbt. The enable command asks whether to turn the add-on on, which function names to use (Enter keeps them) and, once more, whether <code>rbt</code> may wrap the real rbt. The original stays reachable as <code>rbt-ordinary</code>.</li>
+</ol>
+<pre><code>my-workspace config init
+my-workspace addons enable repo --yes
+echo 'eval "$(my-workspace init bash)"' &gt;&gt; ~/.bashrc
+exec bash -i
+my-workspace addons enable rbt
+exec bash -i</code></pre>
+<ol start="3">
+<li>Clone a demo repository, add a profile for the local server and link the clone to it:</li>
+</ol>
+<pre><code>git config --global user.name dev
+git config --global user.email dev@example.invalid
+repo clone git://git.test/demo-core.git master
+review profile add local --server http://reviewboard.test --target-groups core --publish
+cd ~/work/demo-core-master
+review link local</code></pre>
+<ol start="4">
+<li>Commit a change and post it. Log in at rbt's own prompts with <code>dev</code> and <code>dev</code>. rbt prints its output, then a small form offers to save the review request under an alias. Enter saves it and Esc saves nothing.</li>
+</ol>
+<pre><code>echo '# change 1' &gt;&gt; hello.py
+git commit -qam 'change 1'
+rbt post</code></pre>
+<ol start="5">
+<li>Commit another change and update the same review request. <code>review alias ls</code> shows the alias.</li>
+</ol>
+<pre><code>echo '# change 2' &gt;&gt; hello.py
+git commit -qam 'change 2'
+review update demo-core-master-master</code></pre>
+<ol start="6">
+<li>Press Ctrl-C at a login prompt. rbt keeps its login in <code>~/.rbtools-cookies</code>, so move that file aside to see the prompt again. Press Ctrl-C at <code>Username:</code>. Then <code>echo $?</code> prints <code>130</code>, the terminal settings are as before and the review records are unchanged. Put the file back afterwards.</li>
+</ol>
+<pre><code>mv ~/.rbtools-cookies ~/.rbtools-cookies.aside
+echo '# change 3' &gt;&gt; hello.py
+git commit -qam 'change 3'
+review update demo-core-master-master
+mv ~/.rbtools-cookies.aside ~/.rbtools-cookies</code></pre>
+<p><a href="../../../test/sandbox/README.md">The sandbox README</a> lists these commands too. Doing this by hand showed three things worth knowing:</p>
+<ul>
+<li>Clone exactly <code>git://git.test/demo-core.git</code> or <code>git://git.test/demo-tools.git</code>. Review Board finds the repository by the address of the clone's origin, so a clone from another address is not recognised.</li>
+<li>Commit something new before each post. Posting the same commit again fails with <code>HTTP 409</code>, and the wrapper offers nothing.</li>
+<li>"No terminal" means there is no <code>/dev/tty</code>. Redirecting stdin, stdout and stderr is not enough, because tmux or a terminal window still gives the shell a terminal. To see what the wrapper does with none (a hint instead of the form), start the command in a new session. For example: <code>setsid -w bash -c 'eval "$(my-workspace init bash)"; rbt post &lt;/dev/null 2&gt;&amp;1 | cat'</code>. A script, cron or CI has no terminal either.</li>
+</ul>
+<p>Three scripts drive the real thing, for contributors who change <code>test/rb</code> or the sandbox networking. All three are slow, and each refuses to start without <code>--destructive</code>.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it checks</th>
+<th>What it removes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sh test/rb/check-stack.sh --destructive</code></td>
+<td>The whole life of the stack: starting twice, stopping, starting again, refused overrides, a taken port, a readiness timeout and <code>make rb-smoke</code>.</td>
+<td>It ends with <code>make rb-clean</code>: the stack's data (every review request in it) and the four pulled images.</td>
+</tr>
+<tr>
+<td><code>sh test/rb/check-net.sh --destructive</code></td>
+<td>The network rules of both <code>SANDBOX_NET</code> modes, with <code>rb-down</code>, a late <code>rb-up</code> and <code>rb-clean</code>. It takes the lane <code>latest</code> (default) or <code>min</code> as a second argument and needs the internet.</td>
+<td>It recreates the container <code>mw-sandbox-LANE</code>, so everything in its home is lost, and it ends with <code>make rb-clean</code>.</td>
+</tr>
+<tr>
+<td><code>sh test/rb/check-clean.sh --destructive</code></td>
+<td>That <code>make docker-clean</code> removes the whole stack and keeps lookalike containers, volumes and networks that carry another project's label.</td>
+<td>Everything <code>make docker-clean</code> removes. The lookalikes, named <code>mwx-cleancheck-*</code>, are removed by the script itself.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The name of the private network, <code>RB_NET</code>, is fixed inside the Makefile, so <code>RB_NET=... make rb-up</code> does nothing. To try another name, run <code>sh test/rb/stack.sh up</code> with <code>RB_NET</code> set, as the checks do.</p>
 <h3 id="trying-a-move-by-hand"><a class="anchor" href="#trying-a-move-by-hand">Trying a move by hand</a></h3>
 <p>The lanes prove a move with scripts and a pty. A person should still do it once with a real terminal, because typing a password and answering a checklist feel different from a test. Use the oldest lane, and a second home folder as the new machine, because the sandbox user has no sudo and cannot add a user.</p>
 <ol>
@@ -332,6 +501,13 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <li>Answer the checklist and the hook question, then start <code>HOME=$OLD/newhome bash</code> and run <code>rj</code> with your <a href="glossary.html#alias">alias</a>.</li>
 <li>Leave the sandbox and run <code>make docker-clean</code> to remove what the check left in Docker.</li>
 </ol>
+<p>Four things catch people out here:</p>
+<ul>
+<li>Set <code>OLD=$HOME</code> first, as above. In <code>HOME=$HOME/newhome X=$HOME/...</code> bash expands the second <code>$HOME</code> to the new home too, so the add-ons are not found.</li>
+<li>The bundle password needs at least 12 characters. Use a made-up one.</li>
+<li><code>import --dry-run</code> prints one line that the real import does not, <code>add-on repo is not enabled in config.yaml</code>. Ignore it.</li>
+<li>With the <a href="#a-local-review-board-server">local Review Board</a> running, you can carry a real rbt login across as well. Export with <code>--with-rbt-cookies</code>, then run <code>HOME=$OLD/newhome rbt-ordinary api-get --server http://reviewboard.test /session/</code> from inside a clone such as <code>~/work/demo-core-master</code>, because <code>rbt api-get</code> needs a checkout as the current folder. It prints <code>"authenticated": true</code> when the login arrived.</li>
+</ul>
 <h2 id="how-to-add-a-test"><a class="anchor" href="#how-to-add-a-test">How to add a test</a></h2>
 <p>Pick the layer first, because it decides both where the file goes and which command runs it.</p>
 <ol>
@@ -708,7 +884,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <p><code>TestRunChildPTY</code> in <code>internal/rbtaddon</code> checks the same guarantees on a bare pair of pseudo-terminals: the order of rbt's writes, its session and controlling terminal, the terminal settings, the window size, a process that rbt leaves behind and the pipe fallback. It is Linux only, never skips, and runs when each lane image is built.</p>
 <p><code>wrap-bash.golden</code>, <code>wrap-zsh.golden</code> and <code>wrap-fish.golden</code> in <code>test/shelltest/testdata/golden</code> pin the rendered wrapper functions. <code>TestRenderGolden</code> compares them and <code>TestRenderSyntax</code> runs them through each shell's syntax-only mode, and <code>-update</code> rewrites them like the <a href="#golden-init-output">other goldens</a>. Scripts named <code>rbt_*.txtar</code> in <code>test/shelltest/testdata/script</code> cover profile injection, links, records, post capture, search, doctor, export and import through the shipped binaries, using the fake rbt's argument log.</p>
 <h3 id="the-fake-rbt-and-the-rbtools-oracle"><a class="anchor" href="#the-fake-rbt-and-the-rbtools-oracle">The fake rbt and the RBTools oracle</a></h3>
-<p>No test runs the real rbt, which is Python 2 code and needs a server. <code>test/fixtures/bin/mw-fake-argv</code> is installed once and linked under the names <code>kubectl</code>, <code>rbt</code> and <code>git</code>. Each call appends one record to the file named by <code>MW_FAKE_LOG</code> (the name and every argument, each followed by a NUL byte) and exits with <code>MW_FAKE_RC</code>. Called as <code>rbt</code>, it also answers the way RBTools 0.6.3 does: <code>--version</code> prints <code>RBTools 0.6.3</code> on stderr, <code>help</code> prints <code>test/fixtures/rbt-help.txt</code> byte for byte and <code>post</code> prints the four lines of a real post. <code>TestFakeRbt06</code> and <code>TestFakeRbt06Knobs</code> pin this.</p>
+<p>The tests use a fake rbt: the real one is Python 2 code and needs a server. <code>test/fixtures/bin/mw-fake-argv</code> is installed once and linked under the names <code>kubectl</code>, <code>rbt</code> and <code>git</code>. Each call appends one record to the file named by <code>MW_FAKE_LOG</code> (the name and every argument, each followed by a NUL byte) and exits with <code>MW_FAKE_RC</code>. Called as <code>rbt</code>, it also answers the way RBTools 0.6.3 does: <code>--version</code> prints <code>RBTools 0.6.3</code> on stderr, <code>help</code> prints <code>test/fixtures/rbt-help.txt</code> byte for byte and <code>post</code> prints the four lines of a real post. <code>TestFakeRbt06</code> and <code>TestFakeRbt06Knobs</code> pin this.</p>
 <p>These variables steer the fake rbt:</p>
 <div class="table-wrap">
 <table>
@@ -751,6 +927,10 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </table>
 </div>
 <p>The login message is pinned to real output too. <code>test/fixtures/rbt06-real/auth-banner-*.txt</code> holds what real RBTools 0.6 and 0.6.3 print on stdout when <code>rbt post</code> has no login cookie. <code>TestRealRbt06AuthBanner</code> reads every release, and <code>TestFakeMatchesRealRbt06</code> compares the fake's <code>auth</code> mode with it byte for byte.</p>
+<p>The sandbox carries the real program (<a href="#a-local-review-board-server">A local Review Board server</a>), and <code>make rb-smoke</code> is the one place where a real post runs by itself. A few tests keep the pins and the fake honest.</p>
+<p><code>TestSandboxPins</code> in <code>tools/rbt-oracle</code> reads <code>test/sandbox/Dockerfile</code> and the Makefile. It fails when their RBTools versions or sha256 pins differ from the oracle's. <code>TestRBStackImagesPinned</code> fails when a Review Board image of <code>test/rb</code> is not pinned by digest.</p>
+<p><code>test/fixtures/rbt06-real</code> holds real output of RBTools 0.6 and 0.6.3, captured in the sandbox against the local Review Board. It covers a post, a refused <code>post -r</code>, a repeated commit, <code>--version</code> and the login message. <code>TestRealRbt06Posted</code> and <code>TestRealRbt06NotPosted</code> check that the wrapper reads those files correctly. <code>TestFakeMatchesRealRbt06</code> fails when the fake stops printing what the real rbt prints.</p>
+<p>In a txtar script, <code>argvlog FILE</code> prints the records the fake wrote, one line each, with every argument in its own brackets, like <code>rbt [post] [--summary] [a b]</code>. A space inside an argument stays visible and an empty argument shows as <code>[]</code>. A log that does not exist prints <code>no such log</code> and fails, so <code>! argvlog FILE</code> asserts that the fake never ran. Set <code>MW_FAKE_LOG</code> to a file under <code>$WORK</code> first, as <code>rbt_inject.txtar</code> does.</p>
 <p>In a txtar script, <code>argvlog FILE</code> prints the records the fake wrote, one line each, with every argument in its own brackets, like <code>rbt [post] [--summary] [a b]</code>. A space inside an argument stays visible and an empty argument shows as <code>[]</code>. A log that does not exist prints <code>no such log</code> and fails, so <code>! argvlog FILE</code> asserts that the fake never ran. Set <code>MW_FAKE_LOG</code> to a file under <code>$WORK</code> first, as <code>rbt_inject.txtar</code> does.</p>
 <p>The wrapper must know which options rbt 0.6 accepts, in every spelling that Python 2.7's argparse allows. That knowledge is generated from the real releases, never written by hand. <code>make gen-rbt-oracle</code> downloads RBTools 0.6, 0.6.1, 0.6.2 and 0.6.3 and refuses any tarball whose sha256 differs from the pinned value. It then installs them offline in a <code>python:2.7-slim</code> container (no network, no capabilities, a read-only root and no host mount), reads the real argparse parsers and writes <code>internal/rbtaddon/optable_gen.go</code>, <code>internal/rbtaddon/testdata/oracle/optable.json</code>, <code>internal/rbtaddon/testdata/oracle/argparse-corpus.json</code> and <code>test/fixtures/rbt-help.txt</code>. It needs the network once. Afterwards it removes the <code>python:2.7-slim</code> image, unless that image was already there or <code>KEEP_IMAGES=1</code>, and it touches no other image. Run it on purpose and commit the result.</p>
 <p><code>TestOracleDrift</code> is the read-only gate. It fails when <code>optable_gen.go</code> and <code>optable.json</code> disagree, so neither can be edited by hand. <code>TestOracleCorpus</code> replays every case that the real argparse answered through the add-on's matcher: the options assigned, the free arguments left and the error it gave. Both are unit tests in <code>internal/rbtaddon</code>. They need no Docker, and <code>make test</code> runs them.</p>

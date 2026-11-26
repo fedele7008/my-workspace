@@ -96,13 +96,15 @@ make test-docker LANES=latest KEEP_IMAGES=1
 make docker-clean
 ```
 
-`make docker-clean` prints one line for each container and image it removes, and ends with a count such as `docker-clean: removed 0 containers, 3 images`. It removes:
+`make docker-clean` prints one line for each container, image, volume and network it removes. The last line is a count, such as `docker-clean: removed 8 containers, 5 images, 4 volumes, 3 networks`. It removes:
 
-- Containers named `mw-sandbox-*`, containers labelled `dev.my-workspace.project=my-workspace` and containers started from a project image.
+- Containers named `mw-sandbox-*` or `mw-rb-*` (the local Review Board), containers labelled `dev.my-workspace.project=my-workspace` and containers started from a project image.
 - Images named `mw-test*`, `mw-uat*`, `mw-sandbox*` or `mwres-*`, images with that label, and dangling images with that label.
+- Volumes and networks with that label. They hold the [local Review Board](#a-local-review-board-server)'s data (its database, its repositories and its site files) and its private network `mw-rb-net`.
+- The four Review Board images pinned in `test/rb/images.env`. Each one goes by its digest and never by force, so an image that a container still uses stays, and the line says `docker-clean: image memcached@sha256:... kept (in use)`. A tag that you pulled yourself, such as `postgres:17-alpine`, stays even when it points at the same image.
 - The `mw-builder` builder together with its build cache.
 
-It never touches other projects' images, containers and volumes, base images such as `debian` or `golang`, or your current builder. That includes the shared `moby/buildkit` image that buildx pulled. It never runs an unfiltered prune.
+It never touches other projects' images, containers, volumes and networks, base images such as `debian` or `golang`, or your current builder. That includes the shared `moby/buildkit` image that buildx pulled. It never runs an unfiltered prune.
 
 Old build cache that earlier runs left in Docker's default builder cannot be separated per project. Pruning it with `docker buildx prune` is your call, because it also removes cache that other projects use.
 
@@ -116,7 +118,8 @@ The sandbox is a long-lived Linux container that holds only this repository's so
 
 - A persistent container named `mw-sandbox-LANE`. Its home and files survive between sessions.
 - Built from your working tree, uncommitted changes included. It holds the source only: no `.git`, no `.planning`, no `.claude` and no top-level dotfiles.
-- Locked down: no host mounts, all capabilities dropped, `no-new-privileges`, and a non-root user `dev` without sudo. The network is on, and `SANDBOX_NET=0` turns it off. Your SSH agent is shared only with `SANDBOX_SSH=1`.
+- Locked down: no host mounts, all capabilities dropped, `no-new-privileges`, and a non-root user `dev` without sudo. The network is on, and `SANDBOX_NET=0` leaves only the private network of the local Review Board, so there is no internet. Your SSH agent is shared only with `SANDBOX_SSH=1`.
+- The real rbt: RBTools 0.6.3 (Python 2.7) is installed for every user at `/usr/local/bin/rbt`, owned by root. It works offline and it is the only `rbt` on `PATH`. my-workspace itself is still built and installed by hand.
 - Ready to build: the source is in `/home/dev/my-workspace`, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed. Everyday tools such as `ssh`, `rg`, `jq` and `locate` are there too.
 
 ### Starting the sandbox
@@ -131,14 +134,15 @@ make sandbox SANDBOX_NET=0
 make sandbox SANDBOX_SSH=1
 ```
 
-The first command builds the image, starts the container and opens a bash shell in it. The other four open zsh, use the oldest supported distribution, run with no network, or share your SSH agent.
+The first command builds the image, starts the container and opens a bash shell in it. The other four open zsh, use the oldest supported distribution, run without internet, or share your SSH agent.
 
 | Variable | Values | Meaning |
 | --- | --- | --- |
 | `SANDBOX_SHELL` | `bash` (default), `zsh`, `fish` | Which shell `make sandbox` opens. |
 | `SANDBOX_LANE` | `latest` (default), `min` | Which distribution to use, with the same base image and shells as the lane of that name. |
-| `SANDBOX_NET` | `1` (default), `0` | `0` turns the network off. It applies when the container is created, so switch it later with `make sandbox-reset SANDBOX_NET=0`. |
+| `SANDBOX_NET` | `1` (default), `0` | `1` gives the container the internet, and the private Review Board network too once that exists. `0` leaves only the private network `mw-rb-net`, so there is no internet. It applies when the container is created, so switch it later with `make sandbox-reset SANDBOX_NET=0`. |
 | `SANDBOX_SSH` | `0` (default), `1` | `1` shares the SSH agent of Docker Desktop, so SSH clones work. It applies when the container is created. |
+| `SANDBOX_RBTOOLS` | `0.6`, `0.6.0`, `0.6.1`, `0.6.2`, `0.6.3` (default) | Which release of the real RBTools the image carries. `0.6.0` is the same release as `0.6`. It applies when the image is built, so switch it later with `make sandbox-reset SANDBOX_RBTOOLS=0.6`. |
 
 ### Using it like a newcomer
 
@@ -167,6 +171,128 @@ HTTPS clones work as they are. For `git@github.com:` URLs, first load a key into
 
 `make docker-clean` removes the sandbox images and containers too.
 
+### A local Review Board server
+
+The real rbt needs a real Review Board to talk to. `make rb-up` starts one on your machine, so you can try the rbt wrapper without the work server. It is Review Board 8.1 with its database, cache and web server in separate containers, filled with demo data. None of it is part of `make test-docker`.
+
+| Target | What it does |
+| --- | --- |
+| `make rb-up` | Starts the local Review Board and seeds it. Running it again adds nothing that is already there. |
+| `make rb-down` | Stops it. The data and the private network stay, so `make rb-up` brings the same review requests back. |
+| `make rb-clean` | Removes the containers, the data, the private network and the four pulled images. An image that a container uses stays, and so does the network while an offline sandbox uses it. Both are reported. |
+| `make rb-smoke` | An opt-in end-to-end check. It builds the sandbox image and starts a separate throwaway Review Board with its own network and port (`RB_SMOKE_PORT`, 18089). One real rbt post runs from a one-shot container. Then it removes the Review Board images it pulled itself, and the sandbox image it built stays. It needs the network and is never part of `make test-docker`. |
+
+`make rb-up` ends with a summary. This one is real:
+
+```
+rb-up: seed verified
+  web UI on this Mac:   http://127.0.0.1:18088/
+  inside the sandbox:   http://reviewboard.test/   (second name: http://rb2.test/)
+  demo repositories:    git://git.test/demo-core.git   git://git.test/demo-tools.git
+  throwaway logins:     admin/admin (site admin)   dev/dev   alice/alice
+  review group:         core
+  seeded requests:      #1 by dev, #2 by alice (not saved under any alias)
+  The logins are throwaway and reachable only on 127.0.0.1 and the private network mw-rb-net.
+rb-up: mw-sandbox-latest joined mw-rb-net; Review Board answers there at http://reviewboard.test/
+```
+
+The first line means the seed was checked through Review Board's own API. Both demo repositories have the branches `master` and `with-rc`, and `with-rc` carries a `.reviewboardrc` file. From your machine, open `http://127.0.0.1:18088/` in a browser and log in as `admin` to see what rbt posts. That port is open on `127.0.0.1` only. The logins are throwaway, so never reuse a real password for them.
+
+How the sandbox reaches the Review Board depends on `SANDBOX_NET`:
+
+- `1` (default): the sandbox has the internet and also joins the private network `mw-rb-net`. It joins when it is created, at every `make sandbox-up`, and when `make rb-up` runs after the sandbox started.
+- `0`: the sandbox has `mw-rb-net` and nothing else. It reaches the Review Board and the demo repositories, and `go build` still works from the modules that are already in the image.
+
+These variables steer the stack:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RB_PORT` | `18088` | The port of the web page on `127.0.0.1`. |
+| `RB_WAIT` | `240` | How many seconds `make rb-up` waits for Review Board to answer. |
+| `RB_IMAGE`, `RB_DB_IMAGE`, `RB_MEMCACHED_IMAGE`, `RB_NGINX_IMAGE` | pinned in `test/rb/images.env` | The four images. A value must end in `@sha256:` and a digest, or it is refused. Give an override on the make command line, because the Makefile reads `test/rb/images.env` and ignores an environment variable of the same name. |
+
+The first start is slow, because Docker pulls the four images (Docker Hub must be reachable once) and Review Board sets itself up. When the port is taken or Review Board is not ready after `RB_WAIT` seconds, `make rb-up` names the variable to change, takes the containers down and keeps the data.
+
+`make rb-smoke` builds the sandbox image again under the same tag. A sandbox container that already exists keeps its old image until you recreate it with `make sandbox-reset`.
+
+### Trying the rbt wrapper by hand
+
+With the Review Board running, you can walk the rbt wrapper through a real post, the offer to save it, an update and Ctrl-C at the login prompt. The short path is below. Run `make rb-up` and `make sandbox` on your machine first. The order does not matter. Then, inside the sandbox:
+
+1. Build and install, this time with the rbt add-on as well:
+
+```
+cd ~/my-workspace
+CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
+mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
+install -m 0755 bin/my-workspace ~/.local/bin/
+install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/
+```
+
+2. Configure, hook into bash and enable rbt. The enable command asks whether to turn the add-on on, which function names to use (Enter keeps them) and, once more, whether `rbt` may wrap the real rbt. The original stays reachable as `rbt-ordinary`.
+
+```
+my-workspace config init
+my-workspace addons enable repo --yes
+echo 'eval "$(my-workspace init bash)"' >> ~/.bashrc
+exec bash -i
+my-workspace addons enable rbt
+exec bash -i
+```
+
+3. Clone a demo repository, add a profile for the local server and link the clone to it:
+
+```
+git config --global user.name dev
+git config --global user.email dev@example.invalid
+repo clone git://git.test/demo-core.git master
+review profile add local --server http://reviewboard.test --target-groups core --publish
+cd ~/work/demo-core-master
+review link local
+```
+
+4. Commit a change and post it. Log in at rbt's own prompts with `dev` and `dev`. rbt prints its output, then a small form offers to save the review request under an alias. Enter saves it and Esc saves nothing.
+
+```
+echo '# change 1' >> hello.py
+git commit -qam 'change 1'
+rbt post
+```
+
+5. Commit another change and update the same review request. `review alias ls` shows the alias.
+
+```
+echo '# change 2' >> hello.py
+git commit -qam 'change 2'
+review update demo-core-master-master
+```
+
+6. Press Ctrl-C at a login prompt. rbt keeps its login in `~/.rbtools-cookies`, so move that file aside to see the prompt again. Press Ctrl-C at `Username:`. Then `echo $?` prints `130`, the terminal settings are as before and the review records are unchanged. Put the file back afterwards.
+
+```
+mv ~/.rbtools-cookies ~/.rbtools-cookies.aside
+echo '# change 3' >> hello.py
+git commit -qam 'change 3'
+review update demo-core-master-master
+mv ~/.rbtools-cookies.aside ~/.rbtools-cookies
+```
+
+[The sandbox README](../../test/sandbox/README.md) lists these commands too. Doing this by hand showed three things worth knowing:
+
+- Clone exactly `git://git.test/demo-core.git` or `git://git.test/demo-tools.git`. Review Board finds the repository by the address of the clone's origin, so a clone from another address is not recognised.
+- Commit something new before each post. Posting the same commit again fails with `HTTP 409`, and the wrapper offers nothing.
+- "No terminal" means there is no `/dev/tty`. Redirecting stdin, stdout and stderr is not enough, because tmux or a terminal window still gives the shell a terminal. To see what the wrapper does with none (a hint instead of the form), start the command in a new session. For example: `setsid -w bash -c 'eval "$(my-workspace init bash)"; rbt post </dev/null 2>&1 | cat'`. A script, cron or CI has no terminal either.
+
+Three scripts drive the real thing, for contributors who change `test/rb` or the sandbox networking. All three are slow, and each refuses to start without `--destructive`.
+
+| Command | What it checks | What it removes |
+| --- | --- | --- |
+| `sh test/rb/check-stack.sh --destructive` | The whole life of the stack: starting twice, stopping, starting again, refused overrides, a taken port, a readiness timeout and `make rb-smoke`. | It ends with `make rb-clean`: the stack's data (every review request in it) and the four pulled images. |
+| `sh test/rb/check-net.sh --destructive` | The network rules of both `SANDBOX_NET` modes, with `rb-down`, a late `rb-up` and `rb-clean`. It takes the lane `latest` (default) or `min` as a second argument and needs the internet. | It recreates the container `mw-sandbox-LANE`, so everything in its home is lost, and it ends with `make rb-clean`. |
+| `sh test/rb/check-clean.sh --destructive` | That `make docker-clean` removes the whole stack and keeps lookalike containers, volumes and networks that carry another project's label. | Everything `make docker-clean` removes. The lookalikes, named `mwx-cleancheck-*`, are removed by the script itself. |
+
+The name of the private network, `RB_NET`, is fixed inside the Makefile, so `RB_NET=... make rb-up` does nothing. To try another name, run `sh test/rb/stack.sh up` with `RB_NET` set, as the checks do.
+
 ### Trying a move by hand
 
 The lanes prove a move with scripts and a pty. A person should still do it once with a real terminal, because typing a password and answering a checklist feel different from a test. Use the oldest lane, and a second home folder as the new machine, because the sandbox user has no sudo and cannot add a user.
@@ -184,6 +310,13 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 4. Answer the checklist and the hook question, then start `HOME=$OLD/newhome bash` and run `rj` with your [alias](../site/en/glossary.html#alias).
 5. Leave the sandbox and run `make docker-clean` to remove what the check left in Docker.
+
+Four things catch people out here:
+
+- Set `OLD=$HOME` first, as above. In `HOME=$HOME/newhome X=$HOME/...` bash expands the second `$HOME` to the new home too, so the add-ons are not found.
+- The bundle password needs at least 12 characters. Use a made-up one.
+- `import --dry-run` prints one line that the real import does not, `add-on repo is not enabled in config.yaml`. Ignore it.
+- With the [local Review Board](#a-local-review-board-server) running, you can carry a real rbt login across as well. Export with `--with-rbt-cookies`, then run `HOME=$OLD/newhome rbt-ordinary api-get --server http://reviewboard.test /session/` from inside a clone such as `~/work/demo-core-master`, because `rbt api-get` needs a checkout as the current folder. It prints `"authenticated": true` when the login arrived.
 
 ## How to add a test
 
@@ -368,7 +501,7 @@ The rbt add-on is proven in live bash, zsh and fish sessions with a fake rbt on 
 
 ### The fake rbt and the RBTools oracle
 
-No test runs the real rbt, which is Python 2 code and needs a server. `test/fixtures/bin/mw-fake-argv` is installed once and linked under the names `kubectl`, `rbt` and `git`. Each call appends one record to the file named by `MW_FAKE_LOG` (the name and every argument, each followed by a NUL byte) and exits with `MW_FAKE_RC`. Called as `rbt`, it also answers the way RBTools 0.6.3 does: `--version` prints `RBTools 0.6.3` on stderr, `help` prints `test/fixtures/rbt-help.txt` byte for byte and `post` prints the four lines of a real post. `TestFakeRbt06` and `TestFakeRbt06Knobs` pin this.
+The tests use a fake rbt: the real one is Python 2 code and needs a server. `test/fixtures/bin/mw-fake-argv` is installed once and linked under the names `kubectl`, `rbt` and `git`. Each call appends one record to the file named by `MW_FAKE_LOG` (the name and every argument, each followed by a NUL byte) and exits with `MW_FAKE_RC`. Called as `rbt`, it also answers the way RBTools 0.6.3 does: `--version` prints `RBTools 0.6.3` on stderr, `help` prints `test/fixtures/rbt-help.txt` byte for byte and `post` prints the four lines of a real post. `TestFakeRbt06` and `TestFakeRbt06Knobs` pin this.
 
 These variables steer the fake rbt:
 
@@ -383,6 +516,12 @@ These variables steer the fake rbt:
 | `MW_FAKE_RBT_SLEEP` | Seconds to wait before answering, for slow output and signal tests. |
 
 The login message is pinned to real output too. `test/fixtures/rbt06-real/auth-banner-*.txt` holds what real RBTools 0.6 and 0.6.3 print on stdout when `rbt post` has no login cookie. `TestRealRbt06AuthBanner` reads every release, and `TestFakeMatchesRealRbt06` compares the fake's `auth` mode with it byte for byte.
+
+The sandbox carries the real program ([A local Review Board server](#a-local-review-board-server)), and `make rb-smoke` is the one place where a real post runs by itself. A few tests keep the pins and the fake honest.
+
+`TestSandboxPins` in `tools/rbt-oracle` reads `test/sandbox/Dockerfile` and the Makefile. It fails when their RBTools versions or sha256 pins differ from the oracle's. `TestRBStackImagesPinned` fails when a Review Board image of `test/rb` is not pinned by digest.
+
+`test/fixtures/rbt06-real` holds real output of RBTools 0.6 and 0.6.3, captured in the sandbox against the local Review Board. It covers a post, a refused `post -r`, a repeated commit, `--version` and the login message. `TestRealRbt06Posted` and `TestRealRbt06NotPosted` check that the wrapper reads those files correctly. `TestFakeMatchesRealRbt06` fails when the fake stops printing what the real rbt prints.
 
 In a txtar script, `argvlog FILE` prints the records the fake wrote, one line each, with every argument in its own brackets, like `rbt [post] [--summary] [a b]`. A space inside an argument stays visible and an empty argument shows as `[]`. A log that does not exist prints `no such log` and fails, so `! argvlog FILE` asserts that the fake never ran. Set `MW_FAKE_LOG` to a file under `$WORK` first, as `rbt_inject.txtar` does.
 

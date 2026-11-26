@@ -98,13 +98,15 @@ make test-docker LANES=latest KEEP_IMAGES=1
 make docker-clean
 ```
 
-`make docker-clean`은 지우는 컨테이너와 이미지마다 한 줄씩 출력하고, 마지막에 `docker-clean: removed 0 containers, 3 images` 같은 개수 줄로 끝나요. 지우는 대상은 다음과 같아요.
+`make docker-clean`은 지우는 컨테이너, 이미지, 볼륨, 네트워크마다 한 줄씩 출력하고, 마지막에 `docker-clean: removed 8 containers, 5 images, 4 volumes, 3 networks` 같은 개수 줄로 끝나요. 지우는 대상은 다음과 같아요.
 
-- 이름이 `mw-sandbox-*`인 컨테이너, 레이블 `dev.my-workspace.project=my-workspace`가 붙은 컨테이너, 프로젝트 이미지로 시작한 컨테이너
+- 이름이 `mw-sandbox-*` 또는 `mw-rb-*`(로컬 Review Board)인 컨테이너, 레이블 `dev.my-workspace.project=my-workspace`가 붙은 컨테이너, 프로젝트 이미지로 시작한 컨테이너
 - 이름이 `mw-test*`, `mw-uat*`, `mw-sandbox*`, `mwres-*`인 이미지, 같은 레이블이 붙은 이미지와 그 레이블의 dangling 이미지
+- 같은 레이블이 붙은 볼륨과 네트워크. [로컬 Review Board](#a-local-review-board-server)의 데이터(데이터베이스, 저장소, 사이트 파일)와 전용 네트워크 `mw-rb-net`이 여기에 들어 있어요.
+- `test/rb/images.env`에 고정된 Review Board 이미지 네 개. 각각 다이제스트로 지우고 강제로 지우지는 않아요. 그래서 컨테이너가 아직 쓰는 이미지는 남고, `docker-clean: image memcached@sha256:... kept (in use)`라는 줄이 나와요. `postgres:17-alpine`처럼 직접 받은 태그는 같은 이미지를 가리켜도 그대로 남아요.
 - `mw-builder` 빌더와 그 빌드 캐시
 
-다른 프로젝트의 이미지, 컨테이너, 볼륨이나 `debian`, `golang` 같은 베이스 이미지, 현재 빌더는 절대 건드리지 않아요. buildx가 받아 온 공용 `moby/buildkit` 이미지도 마찬가지예요. 필터 없는 prune도 실행하지 않아요.
+다른 프로젝트의 이미지, 컨테이너, 볼륨, 네트워크나 `debian`, `golang` 같은 베이스 이미지, 현재 빌더는 절대 건드리지 않아요. buildx가 받아 온 공용 `moby/buildkit` 이미지도 마찬가지예요. 필터 없는 prune도 실행하지 않아요.
 
 예전 실행이 Docker 기본 빌더에 남긴 오래된 빌드 캐시는 프로젝트별로 나눌 수 없어요. `docker buildx prune`으로 지우면 다른 프로젝트가 쓰는 캐시도 함께 지워지기 때문에, 지울지는 직접 판단하세요.
 
@@ -118,7 +120,8 @@ make docker-clean
 
 - 이름이 `mw-sandbox-LANE`인 지속 컨테이너. 홈과 파일이 세션이 바뀌어도 남아요.
 - 커밋하지 않은 변경까지 포함한 작업 트리로 빌드. 소스만 들어 있고 `.git`, `.planning`, `.claude`, 최상위 dotfile은 없어요.
-- 잠긴 환경. 호스트 마운트가 없고, 모든 capability를 빼고 `no-new-privileges`를 걸며, sudo가 없는 일반 사용자 `dev`로 실행돼요. 네트워크는 켜져 있고 `SANDBOX_NET=0`으로 끌 수 있어요. SSH 에이전트는 `SANDBOX_SSH=1`일 때만 공유해요.
+- 잠긴 환경. 호스트 마운트가 없고, 모든 capability를 빼고 `no-new-privileges`를 걸며, sudo가 없는 일반 사용자 `dev`로 실행돼요. 네트워크는 켜져 있고, `SANDBOX_NET=0`이면 로컬 Review Board 전용 네트워크만 남아서 인터넷이 없어요. SSH 에이전트는 `SANDBOX_SSH=1`일 때만 공유해요.
+- 진짜 rbt. RBTools 0.6.3(Python 2.7)이 모든 사용자를 위해 `/usr/local/bin/rbt`에 설치돼 있고, 소유자는 root예요. 오프라인에서도 동작하고, `PATH`에 있는 `rbt`는 이것 하나뿐이에요. my-workspace는 여전히 직접 빌드하고 설치해요.
 - 바로 빌드할 수 있는 상태. 소스는 `/home/dev/my-workspace`에 있고, Go 모듈을 미리 받아 둬서 오프라인에서도 빌드돼요. tmux와 vim도 설치돼 있어요. `ssh`, `rg`, `jq`, `locate` 같은 일상 도구도 있어요.
 
 ### 샌드박스 시작하기
@@ -133,14 +136,15 @@ make sandbox SANDBOX_NET=0
 make sandbox SANDBOX_SSH=1
 ```
 
-첫 명령은 이미지를 빌드하고 컨테이너를 띄운 뒤 그 안에서 bash를 열어요. 나머지 넷은 각각 zsh를 열거나, 지원하는 가장 오래된 배포판을 쓰거나, 네트워크 없이 실행하거나, SSH 에이전트를 공유해요.
+첫 명령은 이미지를 빌드하고 컨테이너를 띄운 뒤 그 안에서 bash를 열어요. 나머지 넷은 각각 zsh를 열거나, 지원하는 가장 오래된 배포판을 쓰거나, 인터넷 없이 실행하거나, SSH 에이전트를 공유해요.
 
 | 변수 | 값 | 의미 |
 | --- | --- | --- |
 | `SANDBOX_SHELL` | `bash`(기본), `zsh`, `fish` | `make sandbox`가 여는 셸 |
 | `SANDBOX_LANE` | `latest`(기본), `min` | 쓸 배포판. 같은 이름의 레인과 베이스 이미지와 셸이 같아요. |
-| `SANDBOX_NET` | `1`(기본), `0` | `0`이면 네트워크를 꺼요. 컨테이너를 만들 때 적용되기 때문에, 나중에 바꾸려면 `make sandbox-reset SANDBOX_NET=0`을 쓰세요. |
+| `SANDBOX_NET` | `1`(기본), `0` | `1`이면 컨테이너에 인터넷을 주고, 전용 Review Board 네트워크가 생기면 거기에도 연결해요. `0`이면 전용 네트워크 `mw-rb-net`만 남아서 인터넷이 없어요. 컨테이너를 만들 때 적용되기 때문에, 나중에 바꾸려면 `make sandbox-reset SANDBOX_NET=0`을 쓰세요. |
 | `SANDBOX_SSH` | `0`(기본), `1` | `1`이면 Docker Desktop의 SSH 에이전트를 공유해서 SSH 클론이 돼요. 컨테이너를 만들 때 적용돼요. |
+| `SANDBOX_RBTOOLS` | `0.6`, `0.6.0`, `0.6.1`, `0.6.2`, `0.6.3`(기본) | 이미지에 들어가는 진짜 RBTools의 릴리스. `0.6.0`은 `0.6`과 같은 릴리스예요. 이미지를 빌드할 때 적용되기 때문에, 나중에 바꾸려면 `make sandbox-reset SANDBOX_RBTOOLS=0.6`을 쓰세요. |
 
 ### 처음 쓰는 사람처럼 써 보기
 
@@ -169,6 +173,128 @@ HTTPS 클론은 그대로 돼요. `git@github.com:` 주소는 먼저 Mac의 에�
 
 샌드박스 이미지와 컨테이너는 `make docker-clean`으로도 지워져요.
 
+### 로컬 Review Board 서버
+
+진짜 rbt를 쓰려면 말을 걸 진짜 Review Board가 있어야 해요. `make rb-up`은 내 컴퓨터에 하나를 띄워서, 회사 서버 없이도 rbt 래퍼를 써 볼 수 있게 해 줘요. 데이터베이스, 캐시, 웹 서버가 컨테이너 따로따로 들어 있는 Review Board 8.1이고, 데모 데이터가 채워져 있어요. 이 중 어느 것도 `make test-docker`에는 들어 있지 않아요.
+
+| 타깃 | 하는 일 |
+| --- | --- |
+| `make rb-up` | 로컬 Review Board를 시작하고 데모 데이터를 채워요. 다시 실행해도 이미 있는 것을 또 만들지는 않아요. |
+| `make rb-down` | 멈춰요. 데이터와 전용 네트워크는 남기 때문에, `make rb-up`을 하면 같은 리뷰 요청이 돌아와요. |
+| `make rb-clean` | 컨테이너, 데이터, 전용 네트워크, 받아 온 이미지 네 개를 지워요. 컨테이너가 쓰는 이미지는 남고, 오프라인 샌드박스가 쓰는 동안은 네트워크도 남아요. 둘 다 알려 줘요. |
+| `make rb-smoke` | 직접 골라서 하는 끝에서 끝까지 확인이에요. 샌드박스 이미지를 빌드하고, 자기 네트워크와 자기 포트(`RB_SMOKE_PORT`, 18089)를 가진 별도의 일회용 Review Board를 띄우고, 일회용 컨테이너에서 진짜 rbt로 한 번 올린 다음, 직접 받은 Review Board 이미지를 지워요. 만든 샌드박스 이미지는 남아요. 네트워크가 필요하고, `make test-docker`에는 절대 들어가지 않아요. |
+
+`make rb-up`은 끝에 요약을 출력해요. 다음은 실제 출력이에요.
+
+```
+rb-up: seed verified
+  web UI on this Mac:   http://127.0.0.1:18088/
+  inside the sandbox:   http://reviewboard.test/   (second name: http://rb2.test/)
+  demo repositories:    git://git.test/demo-core.git   git://git.test/demo-tools.git
+  throwaway logins:     admin/admin (site admin)   dev/dev   alice/alice
+  review group:         core
+  seeded requests:      #1 by dev, #2 by alice (not saved under any alias)
+  The logins are throwaway and reachable only on 127.0.0.1 and the private network mw-rb-net.
+rb-up: mw-sandbox-latest joined mw-rb-net; Review Board answers there at http://reviewboard.test/
+```
+
+첫 줄은 Review Board 자신의 API로 데이터를 확인했다는 뜻이에요. 데모 저장소 둘 다 `master`와 `with-rc` 브랜치가 있고, `with-rc`에는 `.reviewboardrc` 파일이 들어 있어요. 내 컴퓨터의 브라우저에서 `http://127.0.0.1:18088/`을 열고 `admin`으로 로그인하면 rbt가 올린 것을 볼 수 있어요. 이 포트는 `127.0.0.1`에서만 열려요. 로그인 정보는 일회용이니, 실제 비밀번호를 같은 것으로 쓰지 마세요.
+
+샌드박스가 Review Board에 닿는 방식은 `SANDBOX_NET`에 따라 달라요.
+
+- `1`(기본): 샌드박스는 인터넷을 쓰고, 전용 네트워크 `mw-rb-net`에도 함께 연결돼요. 만들어질 때, `make sandbox-up`을 할 때마다, 샌드박스가 시작된 뒤에 `make rb-up`을 실행할 때 연결돼요.
+- `0`: 샌드박스에는 `mw-rb-net`만 있어요. Review Board와 데모 저장소에는 닿고, 이미지에 이미 들어 있는 모듈 덕분에 `go build`도 그대로 돼요.
+
+이 변수들이 스택을 조절해요.
+
+| 변수 | 기본값 | 의미 |
+| --- | --- | --- |
+| `RB_PORT` | `18088` | `127.0.0.1`에서 웹 페이지가 열리는 포트 |
+| `RB_WAIT` | `240` | `make rb-up`이 Review Board가 응답하기를 기다리는 시간(초) |
+| `RB_IMAGE`, `RB_DB_IMAGE`, `RB_MEMCACHED_IMAGE`, `RB_NGINX_IMAGE` | `test/rb/images.env`에 고정 | 이미지 네 개. 값은 `@sha256:`과 다이제스트로 끝나야 하고, 아니면 거부돼요. 덮어쓸 값은 make 명령줄에 주세요. Makefile이 `test/rb/images.env`를 읽기 때문에, 같은 이름의 환경 변수는 무시해요. |
+
+처음 시작할 때는 느려요. Docker가 이미지 네 개를 받아 오고(Docker Hub에 한 번은 닿아야 해요) Review Board가 스스로 준비하기 때문이에요. 포트가 이미 쓰이고 있거나 `RB_WAIT`초가 지나도 Review Board가 준비되지 않으면, `make rb-up`은 바꿀 변수의 이름을 알려 주고 컨테이너를 내리되 데이터는 남겨요.
+
+`make rb-smoke`는 같은 태그로 샌드박스 이미지를 다시 빌드해요. 이미 있는 샌드박스 컨테이너는 `make sandbox-reset`으로 다시 만들 때까지 예전 이미지를 그대로 써요.
+
+### rbt 래퍼를 직접 써 보기
+
+Review Board가 떠 있으면 rbt 래퍼를 차례로 따라가 볼 수 있어요. 진짜 올리기, 별칭으로 저장하자는 제안, 업데이트, 로그인 프롬프트에서의 Ctrl-C까지예요. 가장 짧은 길은 아래와 같아요. 먼저 내 컴퓨터에서 `make rb-up`과 `make sandbox`를 실행하세요. 순서는 상관없어요. 그다음 샌드박스 안에서 해요.
+
+1. 빌드하고 설치해요. 이번에는 rbt 애드온도 함께 설치해요.
+
+```
+cd ~/my-workspace
+CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
+mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
+install -m 0755 bin/my-workspace ~/.local/bin/
+install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/
+```
+
+2. 설정하고, bash에 연결하고, rbt를 켜요. enable 명령은 애드온을 켤지, 함수 이름을 무엇으로 할지(Enter면 그대로 써요), 그리고 한 번 더, `rbt`가 진짜 rbt를 감싸도 되는지 물어봐요. 원래 rbt는 `rbt-ordinary`로 그대로 쓸 수 있어요.
+
+```
+my-workspace config init
+my-workspace addons enable repo --yes
+echo 'eval "$(my-workspace init bash)"' >> ~/.bashrc
+exec bash -i
+my-workspace addons enable rbt
+exec bash -i
+```
+
+3. 데모 저장소를 클론하고, 로컬 서버용 프로필을 추가하고, 클론을 그 프로필에 연결해요.
+
+```
+git config --global user.name dev
+git config --global user.email dev@example.invalid
+repo clone git://git.test/demo-core.git master
+review profile add local --server http://reviewboard.test --target-groups core --publish
+cd ~/work/demo-core-master
+review link local
+```
+
+4. 변경을 커밋하고 올려요. rbt가 묻는 프롬프트에 `dev`와 `dev`로 로그인하세요. rbt의 출력이 나온 뒤, 작은 폼이 리뷰 요청을 별칭으로 저장할지 물어봐요. Enter면 저장하고, Esc면 아무것도 저장하지 않아요.
+
+```
+echo '# change 1' >> hello.py
+git commit -qam 'change 1'
+rbt post
+```
+
+5. 변경을 하나 더 커밋하고 같은 리뷰 요청을 업데이트해요. `review alias ls`로 별칭을 볼 수 있어요.
+
+```
+echo '# change 2' >> hello.py
+git commit -qam 'change 2'
+review update demo-core-master-master
+```
+
+6. 로그인 프롬프트에서 Ctrl-C를 눌러 봐요. rbt는 로그인 정보를 `~/.rbtools-cookies`에 두기 때문에, 프롬프트를 다시 보려면 그 파일을 치워 두세요. `Username:`에서 Ctrl-C를 누르세요. 그러면 `echo $?`가 `130`을 출력하고, 터미널 설정은 이전 그대로이며, 리뷰 기록도 바뀌지 않아요. 끝나면 파일을 되돌려 놓으세요.
+
+```
+mv ~/.rbtools-cookies ~/.rbtools-cookies.aside
+echo '# change 3' >> hello.py
+git commit -qam 'change 3'
+review update demo-core-master-master
+mv ~/.rbtools-cookies.aside ~/.rbtools-cookies
+```
+
+[샌드박스 README](../../../test/sandbox/README.md)에도 이 명령들이 있어요. 직접 해 보니 알아 둘 만한 것이 세 가지 있었어요.
+
+- `git://git.test/demo-core.git`이나 `git://git.test/demo-tools.git` 그대로 클론하세요. Review Board는 클론의 origin 주소로 저장소를 찾기 때문에, 다른 주소로 클론하면 알아보지 못해요.
+- 올릴 때마다 새 커밋을 만드세요. 같은 커밋을 다시 올리면 `HTTP 409`로 실패하고, 래퍼는 아무것도 제안하지 않아요.
+- "터미널 없음"은 `/dev/tty`가 없다는 뜻이에요. stdin, stdout, stderr를 리다이렉트하는 것만으로는 부족해요. tmux나 터미널 창 안에서는 셸이 여전히 터미널을 가지고 있기 때문이에요. 터미널이 없을 때 래퍼가 어떻게 하는지, 즉 폼 대신 안내 한 줄을 보여 주는 모습을 보려면 새 세션에서 명령을 시작하세요. 예를 들면 `setsid -w bash -c 'eval "$(my-workspace init bash)"; rbt post </dev/null 2>&1 | cat'`처럼요. 스크립트, cron, CI에도 터미널이 없어요.
+
+`test/rb`나 샌드박스 네트워크를 고치는 기여자를 위해, 진짜 환경을 돌려 보는 스크립트가 셋 있어요. 셋 다 느리고, `--destructive` 없이는 시작을 거부해요.
+
+| 명령 | 확인하는 것 | 지우는 것 |
+| --- | --- | --- |
+| `sh test/rb/check-stack.sh --destructive` | 스택의 전체 생애예요. 두 번 시작, 멈춤, 다시 시작, 거부되는 덮어쓰기 값, 이미 쓰는 포트, 준비 시간 초과, `make rb-smoke`를 확인해요. | 마지막에 `make rb-clean`을 해요. 스택의 데이터(그 안의 리뷰 요청 전부)와 받아 온 이미지 네 개가 지워져요. |
+| `sh test/rb/check-net.sh --destructive` | `SANDBOX_NET`의 두 모드의 네트워크 규칙을 `rb-down`, 늦게 실행한 `rb-up`, `rb-clean`과 함께 확인해요. 두 번째 인자로 레인 `latest`(기본)나 `min`을 받고, 인터넷이 필요해요. | 컨테이너 `mw-sandbox-LANE`을 다시 만들어서 그 홈의 내용이 모두 사라지고, 마지막에 `make rb-clean`을 해요. |
+| `sh test/rb/check-clean.sh --destructive` | `make docker-clean`이 스택 전체를 지우면서, 다른 프로젝트의 레이블이 붙은 닮은꼴 컨테이너, 볼륨, 네트워크는 남기는지 확인해요. | `make docker-clean`이 지우는 것 전부예요. 닮은꼴은 `mwx-cleancheck-*`라는 이름이고, 스크립트가 직접 지워요. |
+
+전용 네트워크의 이름 `RB_NET`은 Makefile 안에 고정돼 있어서, `RB_NET=... make rb-up`은 아무 효과가 없어요. 다른 이름을 쓰려면 검사 스크립트처럼 `RB_NET`을 설정하고 `sh test/rb/stack.sh up`을 직접 실행하세요.
+
 ### 옮기기를 직접 해 보기
 
 레인은 스크립트와 pty로 옮기기를 증명해요. 그래도 사람이 실제 터미널로 한 번은 해 봐야 해요. 비밀번호를 입력하고 체크리스트에 답하는 느낌은 테스트와 다르기 때문이에요. 가장 오래된 레인을 쓰고, 새 컴퓨터는 두 번째 홈 폴더로 대신해요. 샌드박스 사용자에게는 sudo가 없어서 사용자를 추가할 수 없어요.
@@ -186,6 +312,13 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 4. 체크리스트와 훅 질문에 답한 다음, `HOME=$OLD/newhome bash`를 시작하고 내 [별칭(alias)](../../site/ko/glossary.html#alias)으로 `rj`를 실행해요.
 5. 샌드박스를 나와서 `make docker-clean`을 실행하면 이 확인이 Docker에 남긴 것이 지워져요.
+
+여기서 사람들이 자주 걸려 넘어지는 것이 네 가지 있어요.
+
+- 위처럼 먼저 `OLD=$HOME`을 설정하세요. `HOME=$HOME/newhome X=$HOME/...`에서는 bash가 두 번째 `$HOME`도 새 홈으로 펼치기 때문에 애드온을 찾지 못해요.
+- 번들 비밀번호는 12자 이상이어야 해요. 지어낸 값을 쓰세요.
+- `import --dry-run`은 실제 import가 출력하지 않는 줄을 하나 더 출력해요. `add-on repo is not enabled in config.yaml`이에요. 무시해도 돼요.
+- [로컬 Review Board](#a-local-review-board-server)가 떠 있으면 진짜 rbt 로그인도 함께 옮길 수 있어요. `--with-rbt-cookies`로 export한 다음, `~/work/demo-core-master` 같은 클론 안에서 `HOME=$OLD/newhome rbt-ordinary api-get --server http://reviewboard.test /session/`을 실행하세요. `rbt api-get`은 현재 폴더가 체크아웃이어야 하기 때문이에요. 로그인이 넘어왔으면 `"authenticated": true`가 출력돼요.
 
 ## 테스트를 추가하는 방법
 
@@ -372,7 +505,7 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 
 ### 가짜 rbt와 RBTools 오라클
 
-어떤 테스트도 진짜 rbt를 실행하지 않아요. 진짜 rbt는 Python 2 코드이고 서버가 필요해요. `test/fixtures/bin/mw-fake-argv`를 한 번 설치하고 `kubectl`, `rbt`, `git`라는 이름으로 링크해요. 호출마다 `MW_FAKE_LOG`가 가리키는 파일에 기록 하나(이름과 인자마다 뒤에 NUL 바이트)를 덧붙이고 `MW_FAKE_RC`로 종료해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요. `--version`은 stderr에 `RBTools 0.6.3`을 출력하고, `help`는 `test/fixtures/rbt-help.txt`를 바이트 그대로 출력하고, `post`는 진짜 post의 네 줄을 출력해요. `TestFakeRbt06`과 `TestFakeRbt06Knobs`가 이를 고정해요.
+테스트는 가짜 rbt를 써요. 진짜 rbt는 Python 2 코드이고 서버가 필요해요. `test/fixtures/bin/mw-fake-argv`를 한 번 설치하고 `kubectl`, `rbt`, `git`라는 이름으로 링크해요. 호출마다 `MW_FAKE_LOG`가 가리키는 파일에 기록 하나(이름과 인자마다 뒤에 NUL 바이트)를 덧붙이고 `MW_FAKE_RC`로 종료해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요. `--version`은 stderr에 `RBTools 0.6.3`을 출력하고, `help`는 `test/fixtures/rbt-help.txt`를 바이트 그대로 출력하고, `post`는 진짜 post의 네 줄을 출력해요. `TestFakeRbt06`과 `TestFakeRbt06Knobs`가 이를 고정해요.
 
 가짜 rbt는 아래 변수로 조종해요.
 
@@ -387,6 +520,14 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 | `MW_FAKE_RBT_SLEEP` | 답하기 전에 기다릴 초예요. 느린 출력과 시그널 테스트에 써요. |
 
 로그인 안내도 진짜 출력에 고정해 두었어요. `test/fixtures/rbt06-real/auth-banner-*.txt`에는 로그인 쿠키 없이 `rbt post`를 했을 때 진짜 RBTools 0.6과 0.6.3이 stdout에 출력한 내용이 있어요. `TestRealRbt06AuthBanner`가 모든 릴리스를 읽고, `TestFakeMatchesRealRbt06`이 가짜의 `auth` 모드를 그것과 바이트 단위로 비교해요.
+
+샌드박스에는 진짜 프로그램이 있고([로컬 Review Board 서버](#a-local-review-board-server)), 진짜 올리기가 저절로 도는 곳은 `make rb-smoke` 하나뿐이에요. 고정값과 가짜를 정직하게 지키는 테스트도 몇 개 있어요.
+
+`tools/rbt-oracle`의 `TestSandboxPins`는 `test/sandbox/Dockerfile`과 Makefile을 읽어요. 거기 적힌 RBTools 버전이나 sha256 고정값이 오라클의 것과 다르면 실패해요. `TestRBStackImagesPinned`는 `test/rb`의 Review Board 이미지가 다이제스트로 고정되어 있지 않으면 실패해요.
+
+`test/fixtures/rbt06-real`에는 진짜 RBTools 0.6과 0.6.3이 샌드박스에서 로컬 Review Board를 상대로 출력한 내용이 들어 있어요. 올리기, 거절된 `post -r`, 되풀이한 커밋, `--version`, 로그인 안내예요.
+
+`TestRealRbt06Posted`와 `TestRealRbt06NotPosted`는 래퍼가 그 파일을 제대로 읽는지 확인해요. `TestFakeMatchesRealRbt06`은 가짜가 진짜 rbt가 출력하는 것을 더 이상 출력하지 않으면 실패해요.
 
 txtar 스크립트에서 `argvlog FILE`은 가짜 rbt가 쓴 기록을 한 줄씩 출력해요. 인자마다 자기 대괄호 안에 넣어서 `rbt [post] [--summary] [a b]`처럼 보여요. 인자 안의 공백이 그대로 보이고, 빈 인자는 `[]`로 보여요. 없는 로그는 `no such log`를 출력하고 실패하므로, `! argvlog FILE`로 가짜 rbt가 실행되지 않았음을 확인할 수 있어요. `rbt_inject.txtar`처럼 먼저 `MW_FAKE_LOG`를 `$WORK` 아래 파일로 정하세요.
 

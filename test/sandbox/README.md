@@ -6,7 +6,9 @@ only this repository's source, copied from your working tree (uncommitted change
 included, but without `.git` and other top-level dotfiles).
 
 The network is on by default, so you can clone from GitHub. `SANDBOX_NET=0` gives an
-offline sandbox, where a read-only module cache still builds everything. There are no
+offline sandbox with only the private network of the local Review Board (no internet),
+where a read-only module cache still builds everything. The real RBTools (0.6.3 by default)
+is installed as `/usr/local/bin/rbt`; see "Try the rbt wrapper against a local Review Board". There are no
 host mounts unless you ask for your SSH agent with `SANDBOX_SSH=1`. All capabilities are
 dropped and you work as the non-root user `dev` (no sudo). Go 1.26 lives at
 `/usr/local/go`, and `~/.local/bin` and `/usr/local/go/bin` are already on PATH.
@@ -21,7 +23,7 @@ From the repo root on the host:
 make sandbox                      # bash, Debian trixie: bash 5.2, zsh 5.9, fish 4.9.3
 make sandbox SANDBOX_SHELL=zsh    # or SANDBOX_SHELL=fish
 make sandbox SANDBOX_LANE=min     # Rocky Linux 8: bash 4.4.20, zsh 5.5.1, fish 3.3.1
-make sandbox SANDBOX_NET=0        # offline: no network at all
+make sandbox SANDBOX_NET=0        # offline: only the private Review Board network, no internet
 make sandbox SANDBOX_SSH=1        # share your SSH agent (Docker Desktop only)
 ```
 
@@ -142,6 +144,56 @@ rj demo
 `rj demo 1.2` jumps to `~/work/demo-1.2`. `rj demo` matches two profiles and opens the
 picker. tmux is available if you want to try several shells side by side.
 
+## Try the rbt wrapper against a local Review Board
+
+The sandbox carries the real RBTools, and `make rb-up` starts a throwaway Review Board 8.1
+with two demo git repositories on your machine (the first start pulls four images and is
+slow). From the repo root on the host:
+
+```sh
+make rb-up       # start and seed it; prints URLs, logins and the seeded review requests
+make sandbox     # joins the private network mw-rb-net by itself
+```
+
+The sandbox reaches it at `http://reviewboard.test/` (second name `http://rb2.test/`) and the
+demo repositories at `git://git.test/demo-core.git` and `git://git.test/demo-tools.git`, both
+with the branches `master` and `with-rc`. On your Mac the web page is
+`http://127.0.0.1:18088/`. The logins `admin/admin`, `dev/dev` and `alice/alice` are
+throwaway. Inside the sandbox, build and install with the rbt add-on too:
+
+```sh
+cd ~/my-workspace
+CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
+install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/
+my-workspace addons enable repo --yes    # after config init and the hook, as above
+my-workspace addons enable rbt           # answer y; then exec bash -i
+```
+
+Then clone exactly the address the summary prints, add a profile, link it and post:
+
+```sh
+git config --global user.name dev
+git config --global user.email dev@example.invalid
+repo clone git://git.test/demo-core.git master
+review profile add local --server http://reviewboard.test --target-groups core --publish
+cd ~/work/demo-core-master
+review link local
+echo '# change 1' >> hello.py && git commit -qam 'change 1'
+rbt post                                  # log in as dev / dev at rbt's own prompts
+```
+
+`rbt post` offers to save the review request under an alias. After another commit,
+`review update ALIAS` posts again. Commit something new before every post: the same commit
+twice gives `HTTP 409`. "No terminal" for the wrapper means no `/dev/tty`, so to see the
+no-terminal hint start the command with `setsid -w`; redirecting the three streams is not
+enough. The contributor guide (`docs/dev/testing.md`) has the details.
+
+- `make rb-down` stops the Review Board and keeps its data; `make rb-up` brings it back.
+- `make rb-clean` removes it with its data, the private network and the four pulled images.
+- `make rb-smoke` is an opt-in end-to-end check (needs the network, never part of
+  `make test-docker`). Variables: `RB_PORT` (18088), `RB_WAIT` (240 seconds) and the four
+  pinned images in `test/rb/images.env`.
+
 ## Lifecycle
 
 State persists across `make sandbox` sessions and container restarts.
@@ -153,7 +205,8 @@ State persists across `make sandbox` sessions and container restarts.
 - `make sandbox-reset` discards the container (and its home) and starts a fresh one built
   from the current source.
 - `make sandbox-clean` removes the container and image of `SANDBOX_LANE`.
-- `make docker-clean` removes all project images and containers and the `mw-builder`
+- `make docker-clean` removes all project images and containers, the local Review Board's
+  volumes and networks and its four pinned images (never forced), and the `mw-builder`
   builder with its cache.
 
 ## Knobs
@@ -162,8 +215,9 @@ State persists across `make sandbox` sessions and container restarts.
 |---|---|---|
 | `SANDBOX_LANE` | `latest` (default), `min` | Which distribution to use. |
 | `SANDBOX_SHELL` | `bash` (default), `zsh`, `fish` | Which shell `make sandbox` opens. |
-| `SANDBOX_NET` | `1` (default), `0` | `0` creates an offline container. Takes effect when the container is created; switch with `make sandbox-reset SANDBOX_NET=0`. |
+| `SANDBOX_NET` | `1` (default), `0` | `0` creates a container with only the private Review Board network (no internet). Takes effect when the container is created; switch with `make sandbox-reset SANDBOX_NET=0`. |
 | `SANDBOX_SSH` | `0` (default), `1` | `1` shares your SSH agent from Docker Desktop. Takes effect when the container is created; switch with `make sandbox-reset SANDBOX_SSH=1`. |
+| `SANDBOX_RBTOOLS` | `0.6`, `0.6.0`, `0.6.1`, `0.6.2`, `0.6.3` (default) | The real RBTools release in the image. Takes effect when the image is built; switch with `make sandbox-reset SANDBOX_RBTOOLS=0.6`. |
 | `MW_BUILDER` | name, or empty | Project buildx builder (default `mw-builder`); empty means plain `docker build`. |
 | `KEEP_IMAGES` | `1` | Test lanes only: keep the lane images a run built. |
 
