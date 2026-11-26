@@ -891,3 +891,196 @@ func TestPostInertWithoutBugs(t *testing.T) {
 		}
 	})
 }
+
+// stubAccepts makes rbtAcceptsAPIToken answer accepted and counts how often it is
+// asked.
+func stubAccepts(t *testing.T, accepted bool) *int {
+	t.Helper()
+	old := rbtAcceptsAPIToken
+	t.Cleanup(func() { rbtAcceptsAPIToken = old })
+	calls := 0
+	rbtAcceptsAPIToken = func() bool {
+		calls++
+		return accepted
+	}
+	return &calls
+}
+
+// tokenProfile is the D-10 profile with an api_token.
+func tokenProfile() Profile {
+	p := workProfile()
+	p.APIToken = "s3cret"
+	return p
+}
+
+const tokenNote = "api_token of rbt profile work not sent: this rbt does not accept --api-token"
+
+// TestBuildPlanAPIToken: the api_token goes in as one --api-token=TOKEN token right
+// after --server, only when rbt says it accepts the option; otherwise a note says
+// it was not sent. The question is asked only when a token is set, the verb takes
+// --server in 0.6 and the user did not type --api-token (D-27).
+func TestBuildPlanAPIToken(t *testing.T) {
+	t.Run("accepted: right after --server, recorded and kept as the secret", func(t *testing.T) {
+		calls := stubAccepts(t, true)
+		pl := buildPlan("post", []string{"HEAD"}, selected(tokenProfile()))
+		want := []string{"rbt", "post", "--server=https://rb.example.com", "--api-token=s3cret", "--repository=core", "--target-groups=core", "HEAD"}
+		if !slices.Equal(pl.Argv, want) {
+			t.Errorf("argv = %q, want %q", pl.Argv, want)
+		}
+		if len(pl.Injected) != 4 || pl.Injected[1] != (Injection{Token: "--api-token=s3cret", Source: "profile work"}) {
+			t.Errorf("injected = %+v, want --api-token=s3cret from profile work second", pl.Injected)
+		}
+		if pl.Secret != "s3cret" || len(pl.Notes) != 0 || *calls != 1 {
+			t.Errorf("secret %q, notes %q, asked %d; want s3cret, none, 1", pl.Secret, pl.Notes, *calls)
+		}
+	})
+	t.Run("accepted without a server in the profile: first after the verb", func(t *testing.T) {
+		stubAccepts(t, true)
+		p := tokenProfile()
+		p.Server = ""
+		got := buildPlan("status", nil, selected(p)).Argv
+		if want := []string{"rbt", "status", "--api-token=s3cret", "--repository=core"}; !slices.Equal(got, want) {
+			t.Errorf("argv = %q, want %q", got, want)
+		}
+	})
+	t.Run("not accepted: nothing sent, one note", func(t *testing.T) {
+		calls := stubAccepts(t, false)
+		pl := buildPlan("post", []string{"HEAD"}, selected(tokenProfile()))
+		want := []string{"rbt", "post", "--server=https://rb.example.com", "--repository=core", "--target-groups=core", "HEAD"}
+		if !slices.Equal(pl.Argv, want) {
+			t.Errorf("argv = %q, want %q", pl.Argv, want)
+		}
+		if pl.Secret != "" || !slices.Equal(pl.Notes, []string{tokenNote}) || *calls != 1 {
+			t.Errorf("secret %q, notes %q, asked %d; want none, the note, 1", pl.Secret, pl.Notes, *calls)
+		}
+	})
+	for _, typed := range [][]string{{"--api-tok", "x"}, {"--api-token=x"}, {"HEAD", "--ap", "x"}} {
+		t.Run("typed "+strings.Join(typed, " ")+": no injection, no probe, no note", func(t *testing.T) {
+			calls := stubAccepts(t, true)
+			pl := buildPlan("post", typed, selected(tokenProfile()))
+			want := slices.Concat([]string{"rbt", "post", "--server=https://rb.example.com", "--repository=core", "--target-groups=core"}, typed)
+			if !slices.Equal(pl.Argv, want) {
+				t.Errorf("argv = %q, want %q", pl.Argv, want)
+			}
+			if *calls != 0 || pl.Secret != "" || len(pl.Notes) != 0 {
+				t.Errorf("asked %d, secret %q, notes %q; want 0, none, none", *calls, pl.Secret, pl.Notes)
+			}
+		})
+	}
+	t.Run("a verb without --server in 0.6 never asks", func(t *testing.T) {
+		calls := stubAccepts(t, true)
+		pl := buildPlan("list-repo-types", nil, selected(tokenProfile()))
+		if !slices.Equal(pl.Argv, []string{"rbt", "list-repo-types"}) || *calls != 0 || len(pl.Notes) != 0 {
+			t.Errorf("argv %q, asked %d, notes %q; want no token, 0, none", pl.Argv, *calls, pl.Notes)
+		}
+	})
+	t.Run("no token, no profile, a word rbt does not know: never asks", func(t *testing.T) {
+		calls := stubAccepts(t, true)
+		buildPlan("post", []string{"HEAD"}, selected(workProfile()))
+		buildPlan("post", []string{"HEAD"}, Selection{})
+		buildPlan("frobnicate", nil, selected(tokenProfile()))
+		if *calls != 0 {
+			t.Errorf("asked %d times, want 0", *calls)
+		}
+	})
+	t.Run("a real call sends the token and prints neither it nor its note", func(t *testing.T) {
+		stubAccepts(t, true)
+		w := newWrapEnv(t, nil, nil, nil)
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"status"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		if len(w.execs) != 1 || !slices.Contains(w.execs[0].argv, "--api-token=s3cret") {
+			var argvs [][]string
+			for _, e := range w.execs {
+				argvs = append(argvs, e.argv)
+			}
+			t.Fatalf("rbt calls = %q, want one call with --api-token=s3cret", argvs)
+		}
+		if got, want := w.stderr.String(), "→ rbt profile work (default)\n"; got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+	})
+	t.Run("a refused token is announced after the profile line", func(t *testing.T) {
+		stubAccepts(t, false)
+		w := newWrapEnv(t, nil, nil, nil)
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"status"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		if got, want := w.stderr.String(), "→ rbt profile work (default)\n"+tokenNote+"\n"; got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+		if slices.ContainsFunc(w.execs[0].argv, func(s string) bool { return strings.Contains(s, "s3cret") }) {
+			t.Errorf("argv %q holds the token although rbt refuses it", w.execs[0].argv)
+		}
+	})
+	t.Run("an error running rbt never shows the token", func(t *testing.T) {
+		stubAccepts(t, true)
+		w := newWrapEnv(t, nil, nil, errors.New("cannot start rbt post --api-token=s3cret"))
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"post", "HEAD"}); rc == 0 {
+			t.Fatal("rc = 0, want the run failure")
+		}
+		if got := w.stderr.String(); strings.Contains(got, "s3cret") || !strings.Contains(got, "--api-token=****") {
+			t.Errorf("stderr = %q, want the error with the token masked", got)
+		}
+	})
+}
+
+// TestDryRunMasksToken: --dry-run shows --api-token=**** on stdout and in the
+// injected line, never the token; a refused token shows the note (D-28).
+func TestDryRunMasksToken(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) {
+		stubAccepts(t, true)
+		w := newWrapEnv(t, nil, nil, nil)
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"--dry-run", "post", "HEAD"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		stdout := w.a.Stdout.(interface{ String() string }).String()
+		if want := "rbt post --server=https://rb.example.com --api-token=**** --repository=core --target-groups=core HEAD\n"; stdout != want {
+			t.Errorf("stdout = %q, want %q", stdout, want)
+		}
+		stderr := w.stderr.String()
+		if !strings.Contains(stderr, "injected: --api-token=**** (profile work)\n") {
+			t.Errorf("stderr = %q, want the masked injected line", stderr)
+		}
+		if strings.Contains(stdout+stderr, "s3cret") {
+			t.Errorf("the dry run printed the token:\n%s%s", stdout, stderr)
+		}
+		if len(w.execs) != 0 {
+			t.Errorf("a dry run started rbt %d times", len(w.execs))
+		}
+	})
+	t.Run("not accepted", func(t *testing.T) {
+		stubAccepts(t, false)
+		w := newWrapEnv(t, nil, errors.New("no rbt"), nil)
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"--dry-run", "post", "HEAD"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		stdout := w.a.Stdout.(interface{ String() string }).String()
+		if want := "rbt post --server=https://rb.example.com --repository=core --target-groups=core HEAD\n"; stdout != want {
+			t.Errorf("stdout = %q, want %q", stdout, want)
+		}
+		stderr := w.stderr.String()
+		if !strings.HasPrefix(stderr, "→ rbt profile work (default)\n"+tokenNote+"\n") {
+			t.Errorf("stderr = %q, want the profile line then the note", stderr)
+		}
+		if strings.Contains(stdout+stderr, "s3cret") || strings.Count(stderr, tokenNote) != 1 {
+			t.Errorf("stdout %q, stderr %q: want no token and the note once", stdout, stderr)
+		}
+	})
+	t.Run("a user value holding the token is masked too", func(t *testing.T) {
+		stubAccepts(t, true)
+		w := newWrapEnv(t, nil, nil, nil)
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"--dry-run", "post", "--summary=s3cret here"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		if got := w.a.Stdout.(interface{ String() string }).String() + w.stderr.String(); strings.Contains(got, "s3cret") {
+			t.Errorf("output holds the token: %q", got)
+		}
+	})
+}

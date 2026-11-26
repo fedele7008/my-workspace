@@ -204,6 +204,8 @@ type Plan struct {
 	Verb     string
 	Injected []Injection
 	Sel      Selection
+	Notes    []string
+	Secret   string
 }
 
 // buildPlan builds the argv for verb with the words the user typed after it
