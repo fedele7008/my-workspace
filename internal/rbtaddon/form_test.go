@@ -22,6 +22,9 @@ import (
 // that wants a terminal sets openTTY itself and restores it.
 func TestMain(m *testing.M) {
 	openTTY = func() (*os.File, error) { return nil, errors.New("no controlling terminal in tests") }
+	// No host test runs git for bug detection against the directory it runs in (the
+	// developer's checkout): a test that wants a scan stubs scanForPost itself.
+	scanForPost = func(string) gitScan { return gitScan{} }
 	os.Exit(m.Run())
 }
 

@@ -209,6 +209,20 @@ type Plan struct {
 	Sel      Selection
 	Notes    []string
 	Secret   string
+	Detected []detected
+}
+
+// detection stub (RED).
+type detection struct {
+	All, Auto, Ask []detected
+	Note           string
+	Branch         string
+}
+
+var scanForPost = scanGitForBugs
+
+func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detection {
+	return detection{}
 }
 
 // mask is s with every occurrence of the plan's secret replaced by maskToken's

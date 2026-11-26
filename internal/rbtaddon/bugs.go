@@ -106,6 +106,7 @@ type bugSources struct {
 	RecordAlias string
 	Branch      string
 	BranchName  string
+	Checked     []string
 }
 
 // userBugValues returns every bugs_closed value rbt would read in rest (a post's

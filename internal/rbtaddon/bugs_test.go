@@ -227,3 +227,47 @@ func TestPlanBugs(t *testing.T) {
 		})
 	}
 }
+
+// TestPlanBugsDetected: the IDs the user ticked in the pre-post checklist (Checked)
+// join the one --bugs-closed token after record, user, --bug and the automatic
+// branch hit, de-duplicated, with the label `detected` (D-24); with no source at
+// all the line is still untouched (D-16).
+func TestPlanBugsDetected(t *testing.T) {
+	cases := []struct {
+		name   string
+		rest   []string
+		src    bugSources
+		out    []string
+		token  string
+		source string
+	}{
+		{name: "checked alone", rest: []string{"HEAD"}, src: bugSources{Checked: []string{"JIRA-12", "JIRA-15"}},
+			out: []string{"HEAD"}, token: "--bugs-closed=JIRA-12,JIRA-15", source: "detected"},
+		{name: "branch hit then checked", rest: nil, src: bugSources{Branch: "123456", BranchName: "bug-123456-fix", Checked: []string{"JIRA-15"}},
+			out: nil, token: "--bugs-closed=123456,JIRA-15", source: "branch bug-123456-fix + detected"},
+		{name: "every source in order, repeats dropped", rest: []string{"--bugs-closed=U-1"},
+			src: bugSources{Record: []string{"R-1"}, RecordAlias: "a", Own: []string{"O-1"}, Branch: "B-1", BranchName: "B-1-n", Checked: []string{"B-1", "C-1", "U-1"}},
+			out: nil, token: "--bugs-closed=R-1,U-1,O-1,B-1,C-1", source: "record a + --bugs-closed + --bug + branch B-1-n + detected"},
+		{name: "a hostile checked ID cannot break the label", rest: nil, src: bugSources{Checked: []string{"X-1"}},
+			out: nil, token: "--bugs-closed=X-1", source: "detected"},
+		{name: "no source: untouched, no token", rest: []string{"-r", "9"}, src: bugSources{Checked: nil}, out: []string{"-r", "9"}},
+		{name: "an empty checked list is no source", rest: []string{"HEAD"}, src: bugSources{Checked: []string{}}, out: []string{"HEAD"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, inj := planBugs(tc.rest, tc.src)
+			if !slices.Equal(out, tc.out) {
+				t.Errorf("out = %q, want %q", out, tc.out)
+			}
+			if tc.token == "" {
+				if inj != nil {
+					t.Errorf("inj = %+v, want nil", inj)
+				}
+				return
+			}
+			if inj == nil || inj.Token != tc.token || inj.Source != tc.source {
+				t.Errorf("inj = %+v, want {%s %s}", inj, tc.token, tc.source)
+			}
+		})
+	}
+}

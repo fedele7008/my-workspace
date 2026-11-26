@@ -595,8 +595,9 @@ func TestSelectProfile(t *testing.T) {
 	})
 }
 
-// branchEnv is a wrap fixture for the branch source: gitBranch answers branch and
-// counts its calls, and no terminal or prompt can open unasked.
+// branchEnv is a wrap fixture for the branch source: the bug scan reads branch
+// (with a base, so no commit-scan note) and counts its calls in asked, gitBranch
+// answers branch, and no terminal or prompt can open unasked.
 type branchEnv struct {
 	*wrapEnv
 	dir   string
@@ -614,9 +615,10 @@ func newBranchEnv(t *testing.T, branch string, ps ...Profile) *branchEnv {
 	ctx := addonsdk.FromEnv()
 	ctx.AddonConfig, ctx.ConfigDir, ctx.CommandID = path, e.dir, "rbt"
 	e.a.Ctx = ctx
-	oldBranch, oldTTY, oldPrompt := gitBranch, openTTY, runBugPrompt
-	t.Cleanup(func() { gitBranch, openTTY, runBugPrompt = oldBranch, oldTTY, oldPrompt })
-	gitBranch = func() string { e.asked++; return branch }
+	oldBranch, oldTTY, oldPrompt, oldScan := gitBranch, openTTY, runBugPrompt, scanForPost
+	t.Cleanup(func() { gitBranch, openTTY, runBugPrompt, scanForPost = oldBranch, oldTTY, oldPrompt, oldScan })
+	gitBranch = func() string { return branch }
+	scanForPost = func(string) gitScan { e.asked++; return gitScan{Branch: branch, Base: "main"} }
 	openTTY = func() (*os.File, error) { return nil, errors.New("no controlling terminal") }
 	runBugPrompt = func(*os.File, string, []bugChoice) (string, error) {
 		t.Error("the bug prompt opened, want it not to")
@@ -661,7 +663,7 @@ func TestBranchBugPost(t *testing.T) {
 		{"post --update", id, "JIRA-1234-x", []string{"--dry-run", "post", "--update"}, head + " --update\n", 0},
 		{"no match", id, "main", []string{"--dry-run", "post"}, head + "\n", 1},
 		{"no branch", id, "", []string{"--dry-run", "post"}, head + "\n", 1},
-		{"rule unset, git is not asked", "", "JIRA-1234-x", []string{"--dry-run", "post"}, head + "\n", 0},
+		{"rule unset: the built-in default is only asked about, so nothing is sent", "", "JIRA-1234-x", []string{"--dry-run", "post"}, head + "\n", 1},
 		{"another verb, git is not asked", id, "JIRA-1234-x", []string{"--dry-run", "status"}, "rbt status --server=https://rb.test --repository=core\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -673,7 +675,7 @@ func TestBranchBugPost(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", got, tc.want)
 			}
 			if e.asked != tc.asked {
-				t.Errorf("gitBranch asked %d times, want %d", e.asked, tc.asked)
+				t.Errorf("git scanned %d times, want %d", e.asked, tc.asked)
 			}
 		})
 	}
@@ -685,7 +687,8 @@ func TestBranchBugPost(t *testing.T) {
 		want := "→ rbt profile work (default)\n" +
 			"injected: --server=https://rb.test (profile work)\n" +
 			"injected: --repository=core (profile work)\n" +
-			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n"
+			"injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)\n" +
+			"detected: JIRA-1234 (branch JIRA-1234-fix-login)\n"
 		if got := e.stderr.String(); got != want {
 			t.Errorf("stderr = %q, want %q", got, want)
 		}
@@ -734,9 +737,10 @@ func TestBranchBugPost(t *testing.T) {
 	t.Run("update never reads the branch", func(t *testing.T) {
 		e := newUpdEnv(t, "https://rb.test", withBranchRule(id))
 		asked := 0
-		oldBranch := gitBranch
-		t.Cleanup(func() { gitBranch = oldBranch })
+		oldBranch, oldScan := gitBranch, scanForPost
+		t.Cleanup(func() { gitBranch, scanForPost = oldBranch, oldScan })
 		gitBranch = func() string { asked++; return "JIRA-1234-x" }
+		scanForPost = func(string) gitScan { asked++; return gitScan{Branch: "JIRA-1234-x", Base: "main"} }
 		if rc := e.a.runUpdate([]string{"p72-fix"}); rc != 0 {
 			t.Fatalf("rc = %d: %s", rc, e.stderr)
 		}
@@ -776,7 +780,8 @@ func TestBranchBugPost(t *testing.T) {
 // Phase 4 made it: the argv rbt gets, the injected list, the announce line and the
 // dry-run output are equal for both profiles and equal to the literals below
 // (RBT-17, D-16). The expectations are written out; nothing is computed by the
-// code under test.
+// code under test. Since D-22 a profile without patterns uses the built-in
+// default, so both profiles scan on a new post; the branch here holds no hit.
 func TestPostInertWithoutBugs(t *testing.T) {
 	const (
 		announce = "→ rbt profile work (default)\n"
@@ -794,7 +799,7 @@ func TestPostInertWithoutBugs(t *testing.T) {
 		name   string
 		args   []string
 		argv   []string
-		wantB  int // gitBranch calls for profile B (A never asks)
+		wantB  int // bug scans on a new post (both profiles: A uses the built-in default)
 		isPost bool
 	}{
 		{"post", []string{"post"}, []string{"rbt", "post", "--server=https://rb.test", "--repository=core"}, 1, true},
@@ -809,8 +814,7 @@ func TestPostInertWithoutBugs(t *testing.T) {
 	for _, p := range []struct {
 		name string
 		prof Profile
-		asks bool
-	}{{"A", profileA, false}, {"B", profileB, true}} {
+	}{{"A", profileA}, {"B", profileB}} {
 		for _, tc := range cases {
 			t.Run(p.name+"/"+tc.name, func(t *testing.T) {
 				e := newBranchEnv(t, branch, p.prof)
@@ -840,12 +844,8 @@ func TestPostInertWithoutBugs(t *testing.T) {
 						t.Errorf("stderr = %q, want %q", got, want)
 					}
 				}
-				wantAsks := 0
-				if p.asks {
-					wantAsks = tc.wantB
-				}
-				if e.asked != wantAsks {
-					t.Errorf("gitBranch asked %d times, want %d", e.asked, wantAsks)
+				if e.asked != tc.wantB {
+					t.Errorf("git scanned %d times, want %d", e.asked, tc.wantB)
 				}
 			})
 			if tc.args[0] == "--dry-run" {
@@ -868,12 +868,13 @@ func TestPostInertWithoutBugs(t *testing.T) {
 	t.Run("a profile with only bug_url injects nothing", func(t *testing.T) {
 		only := Profile{Name: "work", BugURL: "https://jira.test/browse/{id}"}
 		for _, tc := range []struct {
-			args []string
-			want string
+			args  []string
+			want  string
+			asked int
 		}{
-			{[]string{"--dry-run", "post"}, "rbt post\n"},
-			{[]string{"--dry-run", "post", "--summary", "x"}, "rbt post --summary x\n"},
-			{[]string{"--dry-run", "status"}, "rbt status\n"},
+			{[]string{"--dry-run", "post"}, "rbt post\n", 1},
+			{[]string{"--dry-run", "post", "--summary", "x"}, "rbt post --summary x\n", 1},
+			{[]string{"--dry-run", "status"}, "rbt status\n", 0},
 		} {
 			e := newBranchEnv(t, branch, only)
 			if rc := e.a.safeWrap(tc.args); rc != 0 {
@@ -885,8 +886,8 @@ func TestPostInertWithoutBugs(t *testing.T) {
 			if got := e.stderr.String(); got != announce {
 				t.Errorf("%q: stderr = %q, want just %q", tc.args, got, announce)
 			}
-			if e.asked != 0 {
-				t.Errorf("%q: gitBranch asked %d times, want 0 (no bug_from_branch)", tc.args, e.asked)
+			if e.asked != tc.asked {
+				t.Errorf("%q: git scanned %d times, want %d (built-in default on a new post only)", tc.args, e.asked, tc.asked)
 			}
 		}
 	})
@@ -1083,4 +1084,250 @@ func TestDryRunMasksToken(t *testing.T) {
 			t.Errorf("output holds the token: %q", got)
 		}
 	})
+}
+
+// stubScan makes scanForPost answer scan, records the tracking branch it was given
+// and counts its calls.
+func stubScan(t *testing.T, scan gitScan) (calls *int, tracking *[]string) {
+	t.Helper()
+	old := scanForPost
+	t.Cleanup(func() { scanForPost = old })
+	n, seen := 0, []string{}
+	scanForPost = func(tb string) gitScan { n++; seen = append(seen, tb); return scan }
+	return &n, &seen
+}
+
+// detectScan is the built-in example of D-24: a JIRA branch and a commit whose
+// body names another ID.
+var detectScan = gitScan{
+	Branch:  "JIRA-12-fix",
+	Base:    "main",
+	Commits: []commitText{{Short: "3f2a1c", Subject: "fix null deref", Body: "JIRA-15"}},
+}
+
+// bugPatternProfile is profileOn with the user's real pattern (D-23).
+func bugPatternProfile() Profile {
+	p := profileOn("work", "https://rb.test")
+	p.BugPatterns = []BugPattern{{Match: `[Bb]ug[ _-]?([0-9]+)`}}
+	return p
+}
+
+func detectedIDs(ds []detected) []string {
+	out := []string{}
+	for _, d := range ds {
+		out = append(out, d.ID)
+	}
+	return out
+}
+
+// TestDetectForPost: detection runs only on a new post with a selected profile and
+// no bug of the user's in sight; a profile pattern's branch hit is automatic and
+// every other hit is asked about (D-20, D-22, D-24, D-34).
+func TestDetectForPost(t *testing.T) {
+	builtin := profileOn("work", "https://rb.test")
+	off := builtin
+	off.BugDetect = "off"
+	for _, tc := range []struct {
+		name  string
+		sel   Selection
+		own   ownFlags
+		words []string
+	}{
+		{"no profile", Selection{Why: whyNoProfile}, ownFlags{}, nil},
+		{"--bug", selected(builtin), ownFlags{Bugs: []string{"A"}}, nil},
+		{"--no-bugs", selected(builtin), ownFlags{NoBugs: true}, nil},
+		{"--bugs-closed X", selected(builtin), ownFlags{}, []string{"--bugs-closed", "X"}},
+		{"--bugs X (a 0.6 prefix)", selected(builtin), ownFlags{}, []string{"--bugs", "X"}},
+		{"--bugs-closed=X", selected(builtin), ownFlags{}, []string{"--bugs-closed=X"}},
+		{"-r 5", selected(builtin), ownFlags{}, []string{"-r", "5"}},
+		{"-u", selected(builtin), ownFlags{}, []string{"-u"}},
+		{"bug_detect off", selected(off), ownFlags{}, nil},
+	} {
+		t.Run("skipped: "+tc.name, func(t *testing.T) {
+			w := newWrapEnv(t, nil, nil, nil)
+			calls, _ := stubScan(t, detectScan)
+			d := w.a.detectForPost(tc.sel, tc.own, tc.words)
+			if len(d.All) != 0 || len(d.Auto) != 0 || len(d.Ask) != 0 {
+				t.Errorf("detection = %+v, want nothing", d)
+			}
+			if *calls != 0 {
+				t.Errorf("git scanned %d times, want 0", *calls)
+			}
+		})
+	}
+	t.Run("a profile pattern's branch hit is automatic", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		calls, _ := stubScan(t, gitScan{Branch: "bug-123456-fix", Base: "main"})
+		d := w.a.detectForPost(selected(bugPatternProfile()), ownFlags{}, []string{"--summary", "s"})
+		if *calls != 1 {
+			t.Errorf("git scanned %d times, want 1", *calls)
+		}
+		if got := detectedIDs(d.Auto); !slices.Equal(got, []string{"123456"}) {
+			t.Errorf("Auto = %q, want [123456]", got)
+		}
+		if len(d.Ask) != 0 {
+			t.Errorf("Ask = %+v, want none", d.Ask)
+		}
+		if got := detectedIDs(d.All); !slices.Equal(got, []string{"123456"}) {
+			t.Errorf("All = %q, want [123456]", got)
+		}
+		if d.Branch != "bug-123456-fix" {
+			t.Errorf("Branch = %q, want bug-123456-fix", d.Branch)
+		}
+	})
+	t.Run("the built-in default is only asked about, branch first", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		stubScan(t, detectScan)
+		d := w.a.detectForPost(selected(builtin), ownFlags{}, nil)
+		if len(d.Auto) != 0 {
+			t.Errorf("Auto = %+v, want none", d.Auto)
+		}
+		want := []detected{
+			{ID: "JIRA-12", Source: "branch JIRA-12-fix", FromBranch: true},
+			{ID: "JIRA-15", Source: "commit 3f2a1c: fix null deref"},
+		}
+		if !slices.Equal(d.Ask, want) {
+			t.Errorf("Ask = %+v, want %+v", d.Ask, want)
+		}
+		if !slices.Equal(d.All, want) {
+			t.Errorf("All = %+v, want %+v", d.All, want)
+		}
+	})
+	t.Run("a profile pattern's commit hit is asked about", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		stubScan(t, gitScan{Branch: "bug-1-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 2 fixed"}}})
+		d := w.a.detectForPost(selected(bugPatternProfile()), ownFlags{}, nil)
+		if got := detectedIDs(d.Auto); !slices.Equal(got, []string{"1"}) {
+			t.Errorf("Auto = %q, want [1]", got)
+		}
+		if got := detectedIDs(d.Ask); !slices.Equal(got, []string{"2"}) {
+			t.Errorf("Ask = %q, want [2]", got)
+		}
+		if got := detectedIDs(d.All); !slices.Equal(got, []string{"1", "2"}) {
+			t.Errorf("All = %q, want [1 2]", got)
+		}
+	})
+	t.Run("the old bug_from_branch counts as a profile pattern", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		stubScan(t, gitScan{Branch: "JIRA-7-x", Base: "main"})
+		d := w.a.detectForPost(selected(withBranchRule(`[A-Z]+-[0-9]+`)), ownFlags{}, nil)
+		if got := detectedIDs(d.Auto); !slices.Equal(got, []string{"JIRA-7"}) {
+			t.Errorf("Auto = %q, want [JIRA-7]", got)
+		}
+	})
+	t.Run("the profile's tracking branch is the scan's base", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		_, tracking := stubScan(t, gitScan{})
+		p := builtin
+		p.TrackingBranch = "origin/release"
+		w.a.detectForPost(selected(p), ownFlags{}, nil)
+		if !slices.Equal(*tracking, []string{"origin/release"}) {
+			t.Errorf("scan got tracking branches %q, want [origin/release]", *tracking)
+		}
+	})
+	t.Run("no base: a note says only the branch was read", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		stubScan(t, gitScan{Branch: "JIRA-12-fix"})
+		if d := w.a.detectForPost(selected(builtin), ownFlags{}, nil); d.Note == "" {
+			t.Error("Note is empty, want the branch-only note")
+		}
+		stubScan(t, detectScan)
+		if d := w.a.detectForPost(selected(builtin), ownFlags{}, nil); d.Note != "" {
+			t.Errorf("Note = %q, want none (a base resolved)", d.Note)
+		}
+	})
+}
+
+// capturePlan registers a run hook that keeps the plan runPlan ran, restored when
+// the test ends.
+func capturePlan(t *testing.T) *Plan {
+	t.Helper()
+	old := slices.Clone(runHooks)
+	t.Cleanup(func() { runHooks = old })
+	var got Plan
+	registerRunHook(runHook{Name: "test-capture", Wants: func(_ *App, p Plan) bool { got = p; return false }})
+	return &got
+}
+
+// TestPostDetectNoTTY: without a terminal nothing detected-only is sent and nothing
+// is said; the automatic profile-branch hit still is, and every hit is on the plan
+// for the save form (D-24).
+func TestPostDetectNoTTY(t *testing.T) {
+	const head = "rbt post --server=https://rb.test --repository=core"
+	t.Run("built-in hits only: no token, no new line", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { e.asked++; return detectScan }
+		plan := capturePlan(t)
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core"}
+		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
+			t.Fatalf("execs = %+v, want one call with %q", e.execs, want)
+		}
+		if got, want := e.stderr.String(), "→ rbt profile work (default)\ncould not read the new review request id\n"; got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+		if got := detectedIDs(plan.Detected); !slices.Equal(got, []string{"JIRA-12", "JIRA-15"}) {
+			t.Errorf("Plan.Detected = %q, want [JIRA-12 JIRA-15]", got)
+		}
+	})
+	t.Run("a profile-branch hit is sent, commit hits are not", func(t *testing.T) {
+		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
+		scanForPost = func(string) gitScan {
+			e.asked++
+			return gitScan{Branch: "bug-123456-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 2 fixed"}}}
+		}
+		plan := capturePlan(t)
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--bugs-closed=123456"}
+		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
+			t.Fatalf("execs = %+v, want one call with %q", e.execs, want)
+		}
+		if got := detectedIDs(plan.Detected); !slices.Equal(got, []string{"123456", "2"}) {
+			t.Errorf("Plan.Detected = %q, want [123456 2]", got)
+		}
+	})
+	t.Run("the dry run sends no detected-only ID either", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return detectScan }
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if got := e.stdout(); got != head+"\n" {
+			t.Errorf("stdout = %q, want %q", got, head+"\n")
+		}
+	})
+}
+
+// TestTakeBugPrefix: a bug: prefix on --bug is stripped (D-15), and an alias: one
+// is refused, because --bug takes a bug ID.
+func TestTakeBugPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		bugs []string
+	}{
+		{[]string{"post", "--bug", "bug:A-1"}, []string{"A-1"}},
+		{[]string{"post", "--bug=bug:A-1,bug:A-2"}, []string{"A-1", "A-2"}},
+		{[]string{"post", "--bug", "bug:A-1 B-2"}, []string{"A-1", "B-2"}},
+	} {
+		o, _, err := splitOwnFlags(tc.args)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.args, err)
+		}
+		if !slices.Equal(o.Bugs, tc.bugs) {
+			t.Errorf("%q: Bugs = %q, want %q", tc.args, o.Bugs, tc.bugs)
+		}
+	}
+	for _, args := range [][]string{{"post", "--bug", "alias:x"}, {"post", "--bug=A-1,alias:x"}} {
+		_, _, err := splitOwnFlags(args)
+		if err == nil || !strings.HasPrefix(err.Error(), "--bug takes a bug ID") {
+			t.Errorf("%q: error = %v, want `--bug takes a bug ID…`", args, err)
+		}
+	}
+	if _, _, err := splitOwnFlags([]string{"post", "--bug", "bug:"}); err == nil {
+		t.Error("--bug bug: (an empty ID) was accepted")
+	}
 }
