@@ -140,9 +140,10 @@
 </ul>
 <p>The optional <code>lifecycle</code> field lists the <a href="glossary.html#lifecycle-verbs">lifecycle verbs</a> the add-on answers: <code>export</code>, <code>import</code> and <code>doctor</code>. <code>HasLifecycle</code> is the one place that reads it. An absent list, or a value the core does not know, never matches, so the core never sends that verb.</p>
 <p>The optional <code>settings</code> field lists the keys of the add-on's own settings, each as <code>{"key": "work_root", "type": "string"}</code>. The type is <code>string</code>, <code>bool</code> or <code>list</code>, and a key matches <code>^[a-z][a-z0-9_]{0,63}$</code>. The core uses the list for one thing: when it writes <code>addons.&lt;name&gt;</code> in <code>config.yaml</code> (<code>addons enable</code>, <code>addons rename</code> and <code>addons disable</code>), it also writes every declared key under <code>settings</code> with an empty value, <code>""</code> for <code>string</code>, <code>false</code> for <code>bool</code> and <code>[]</code> for <code>list</code>. It never changes a value that is already there, never checks settings against the list and never reads a value through it. A core that does not know the field ignores it. The repo add-on builds the list from the struct it parses its settings into, <code>repoaddon.SettingKeys</code>, so a new setting cannot be forgotten.</p>
-<p>The optional <code>features</code> field lists what the add-on implements: <code>help</code>, <code>complete</code> and <code>validate</code> (see <a href="#completion-and-help">Completion and help</a>). The core ignores values it does not know, so <code>features</code> is kept as given and read where it is needed, for example by <code>doctor</code> and by the completion path.</p>
+<p>A setting may also carry an optional <code>summary</code>, one line that says what the key does: <code>{"key": "work_root", "type": "string", "summary": "folder that holds your clones"}</code>. The core writes it as the comment of the line it adds, <code>work_root: "" # folder that holds your clones</code>. A key that is already there keeps its line and gets no comment. <code>usableSummary</code> in <code>internal/addon/manifest.go</code> trims the text and drops a summary that is longer than 80 characters (<code>protocol.SettingSummaryMax</code>), is not valid UTF-8 or holds anything <code>matcher.Sanitize</code> would remove. Like the rest of <code>settings</code> it is a hint: a bad summary is dropped and the setting stays. <code>config edit</code> uses the same list too. Before it opens <code>config.yaml</code>, it adds the missing settings keys of every enabled add-on whose manifest is in the cache (<code>fillConfigYAML</code>), and it never runs an add-on for that. Neither add-on in this repository declares a summary yet, so their keys are written without a comment.</p>
+<p>The optional <code>features</code> field lists what the add-on implements: <code>help</code>, <code>complete</code>, <code>validate</code> and <code>fill</code> (see <a href="#completion-and-help">Completion and help</a> and <a href="#filling-editable-files">Filling editable files</a>). The core ignores values it does not know, so <code>features</code> is kept as given and read where it is needed, for example by <code>doctor</code> and by the completion path.</p>
 <p>Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and <code>cache</code>. A cache hit is parsed again under the running core's rules.</p>
-<p>The <code>cache</code> number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is <code>manifestCacheGen</code> in <code>internal/addon/manifest.go</code> and is 5 now: 1 was the shape without <code>lifecycle</code>, 2 added it, 3 added <code>features</code> and <code>files</code>, 4 added <code>settings</code> and 5 added <code>events</code>. A manifest cached before <code>events</code> existed misses once, and a listener that now declares it is read again.</p>
+<p>The <code>cache</code> number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is <code>manifestCacheGen</code> in <code>internal/addon/manifest.go</code> and is 6 now: 1 was the shape without <code>lifecycle</code>, 2 added it, 3 added <code>features</code> and <code>files</code>, 4 added <code>settings</code>, 5 added <code>events</code> and 6 added the settings' <code>summary</code>. A manifest cached before a field existed misses once, and an add-on that now declares it is read again, so a new summary reaches <code>config.yaml</code> without the user doing anything.</p>
 <h3 id="completion-and-help"><a class="anchor" href="#completion-and-help">Completion and help</a></h3>
 <p>Help and Tab completion are part of the contract. The user types a name of their own choosing and expects <code>-h</code> and Tab to work after it. <a href="authoring.html">Add-on authoring</a> is the author's side of this section.</p>
 <p>Every function gets a small completer stub. <code>internal/dialect</code> renders it from the shell's own template (<code>RenderComplete</code> for an add-on function, <code>RenderEntryComplete</code> for the entry function), and <code>initgen</code> writes it after the function. A stub only hands the line to the shared <code>__mw_complete</code> function with a hidden command:</p>
@@ -222,9 +223,28 @@
 <ul>
 <li><code>run</code> is the one interactive pass-through. It is a deliberate exception to the limits on protocol calls, and relies on the caps on the directive file instead. With the hidden <code>--wrap &lt;command&gt;</code> flag it is also the entry of a <a href="#wrapped-commands">wrapped command</a>.</li>
 <li><code>query</code> passes a capability question from one add-on to the add-on that answers it. It routes by the part before the first dot, and the provider must be enabled and list the capability. It sets <code>MW_QUERY_DEPTH=1</code> on the provider call, so queries cannot chain.</li>
-<li><code>pick</code> draws the <a href="glossary.html#picker">picker</a>, the interactive list for choosing one candidate, on <code>/dev/tty</code> only. It sanitizes every string it draws.</li>
+<li><code>pick</code> draws the <a href="glossary.html#picker">picker</a>, the interactive list for choosing one candidate, on <code>/dev/tty</code> only. It sanitizes every string it draws. A request can split its rows into sections (see <a href="#picker-sections">Picker sections</a>).</li>
 <li><code>notify</code> is the event fan-out. An add-on tells the core that something happened, and the core tells the add-ons that listen for it. <a href="#events">Events</a> has the rules.</li>
 </ul>
+<h3 id="picker-sections"><a class="anchor" href="#picker-sections">Picker sections</a></h3>
+<p>A pick request can group its rows under titles, each group with columns of its own. The rbt add-on uses this when a name could be a review request alias or a bug: aliases and bugs then appear as two blocks, and the user sees which is which. <a href="authoring.html#picker-sections">Picker sections in Add-on authoring</a> shows the request from the author's side. This section is about the code behind it.</p>
+<p>The field is <code>PickRequest.Sections</code>, a list of <code>PickSection</code> values in <code>pkg/protocol/pick.go</code>. Each has a <code>title</code>, a <code>header</code> and <code>items</code>, and each item keeps the fields of a flat request:</p>
+<pre><code class="language-json">{"title": "review update: which review request or bug?",
+ "sections": [
+   {"title": "review requests", "header": ["alias", "id", "server", "bugs"],
+    "items": [{"id": "r:login", "cells": ["login", "#4521", "rb.example.com", "JIRA-1240"], "search": ["login"]}]},
+   {"title": "bugs", "header": ["bug", "requests", "title"],
+    "items": [{"id": "b:JIRA-1240", "cells": ["JIRA-1240", "2", "second login bug"], "search": ["JIRA-1240"]}]}
+ ]}</code></pre>
+<p><code>internal/cli/pick.go</code> reads the request, and <code>internal/picker</code> does the rest in four steps:</p>
+<ol>
+<li><code>picker.Validate</code> checks it. With <code>Sections</code> set, the top-level <code>header</code> and <code>items</code> are ignored. Each section needs a header of 1 to 8 columns (<code>PickMaxColumns</code>), each item one cell per column of its own section, IDs must be unique across all sections, and <code>PickMaxItems</code> (10000) counts the items of every section. An error names the section, as in <code>pick request section 1 item 0 repeats an id</code>, and <code>pick</code> exits 1 before it draws anything. A flat request is checked, and its errors are worded, exactly as before sections existed.</li>
+<li><code>picker.Sanitized</code> copies the request field by field through <code>matcher.Sanitize</code>, section titles, headers and cells included. IDs stay verbatim, because they are returned and never drawn. A field added to <code>PickRequest</code> or <code>PickSection</code> must be copied there too, and <code>TestSanitizedKeepsEveryField</code> fails until it is.</li>
+<li><code>picker.Normalize</code> turns a flat request into one section without a title, so the model and the listing have a single code path. <code>picker.Count</code> counts over every section, and an empty request still fails with <code>nothing to pick</code>.</li>
+<li>Without a terminal, <code>picker.WritePlain</code> prints the listing on stderr and <code>pick</code> exits 75 (<code>PickExitNoTTY</code>). Each section with a matching row gets a line <code>── title ──</code>, its own header and its rows, with column widths of its own. A section the query leaves empty is left out, title and header included. When the query matches nothing at all, every row is listed, as for an empty query, because an add-on pre-fills the query with the name the user typed wrong, and without a terminal the listing is the only way to see what they could have meant.</li>
+</ol>
+<p>In the picker itself (<code>internal/picker/model.go</code>) the filter runs over one flat list of every section's items, and <code>sectionOf</code> maps each hit back to its section. Hits keep their rank inside a section and sections keep the request order, and a section without a hit is not drawn. Tab and Right jump to the first row of the next visible section, Shift-Tab and Left to the previous one, both wrapping around (<code>jumpSection</code>). Left and Right never moved inside the query line, so they were free for this. The counter at the bottom adds <code>tab/←→ section</code> only while two or more sections are visible. With one, the keys do nothing.</p>
+<p>A core that predates <code>Sections</code> does not know the field. It reads such a request as one without a header and exits 1 with its header error. No fallback is built for that case, because the core and the add-ons in this repository ship in one release. An add-on that must also run under an older core sends a flat request.</p>
 <h3 id="the-repolist-capability"><a class="anchor" href="#the-repolist-capability">The repo.list capability</a></h3>
 <p><code>repo.list</code> is the repo add-on's second capability, next to <code>repo.resolve</code>. It lets another add-on ask which repos are registered, for example to check that a name it stored still exists. It is asked like any capability, through <code>my-workspace query repo.list</code>, and shares the 64 KiB <code>QueryLimit</code>.</p>
 <p>The request is always <code>{}</code> (<code>RepoListRequest</code>; <code>null</code> is accepted too, and anything else is an error). The answer is a <code>RepoListResponse</code>: the registered repos in <code>repo.yaml</code> file order.</p>
@@ -313,9 +333,16 @@
 <p><code>__export</code> has its own constant because it reads a whole add-on's state, which is a different job from a handshake that runs at every shell start. An add-on that does not list a verb is skipped for it. Export says so on stderr, doctor shows a line saying the add-on has no checks, and import keeps that add-on's data for later.</p>
 <p>A failing <code>__export</code> fails the whole export, because a bundle with a hole in it would look complete. The core checks every answer and names the rule that failed. It never repeats text the add-on sent.</p>
 <h3 id="export-extras"><a class="anchor" href="#export-extras">Export extras</a></h3>
-<p>Some things belong in a bundle only when the user asks for them. The core sends such a request in <code>ExportRequest.Extras</code>, a list of names that is left out when it is empty. Today there is one name, <code>rbt-cookies</code> (<code>protocol.ExportExtraRbtCookies</code>), which <code>my-workspace export --with-rbt-cookies</code> sets. The core sends the same list to every add-on that lists <code>export</code>. An add-on acts on the extras it knows and ignores the rest, so a newer core can ask for an extra that an older add-on has never heard of. Without the flag the list is empty and nothing extra travels.</p>
+<p>Some things belong in a bundle only when the user asks for them. The core sends such a request in <code>ExportRequest.Extras</code>, a list of names that is left out when it is empty. Today there are two names: <code>rbt-cookies</code> (<code>protocol.ExportExtraRbtCookies</code>), which <code>my-workspace export --with-rbt-cookies</code> sets, and <code>rbt-tokens</code> (<code>protocol.ExportExtraRbtTokens</code>), which <code>my-workspace export --with-rbt-tokens</code> sets (<code>internal/cli/export.go</code>). The core sends the same list to every add-on that lists <code>export</code>. An add-on acts on the extras it knows and ignores the rest, so a newer core can ask for an extra that an older add-on has never heard of. Without the flag the list is empty and nothing extra travels.</p>
 <p>Only the rbt add-on knows <code>rbt-cookies</code>. When the extra is present, it reads rbt's login cookie file, <code>~/.rbtools-cookies</code> (at most 1 MiB), and answers it as the bundle file <code>cookies/rbtools-cookies</code> with mode 0600. It also declares the file in <code>ExportResult.Secrets</code> as a secret of the kind <code>cookie</code>, so the core's report and <code>inspect</code> name it without printing it. The bundle is encrypted, so the cookie travels inside the encryption. A missing cookie file is a warning, and nothing is packed. An unreadable one fails the export, because the user asked for it and leaving it out silently would be worse.</p>
 <p>On import, the rbt add-on accepts that one path for a cookie. Any other bundle file whose path contains <code>cookie</code> is refused as an error and nothing is written, and other unknown paths are skipped with a warning. The cookie is written to <code>~/.rbtools-cookies</code> only when the new machine has none, so an existing login is never replaced.</p>
+<p>Only the rbt add-on knows <code>rbt-tokens</code> too. It decides what happens to the <code>api_token</code> of each profile in <code>rbt.yaml</code> (<code>Export</code> in <code>internal/rbtaddon/export.go</code>):</p>
+<ul>
+<li>Without the extra, every token that is not blank travels as <code>""</code> (<code>redactTokens</code>), and the answer carries one warning per profile, <code>api_token of rbt profile NAME left out; export --with-rbt-tokens to include it</code>. The rewritten bytes are parsed again, so every other secret reference still names a line of what is sent. A file without a token travels byte for byte.</li>
+<li>With the extra, <code>rbt.yaml</code> travels as stored, and each token is declared in <code>ExportResult.Secrets</code> as a secret of the kind <code>token</code> at its line (<code>tokenSecretRefs</code>), so the core's report and <code>inspect</code> name it and <code>inspect</code> masks it. The bundle is encrypted, so the token travels inside the encryption.</li>
+<li>The view never carries a token. A profile that has one shows only <code>api token</code> or <code>api token left out</code>.</li>
+</ul>
+<p>On import, a blank <code>api_token</code> in the bundle means "not sent" and is never counted as a difference from the profile the new machine already has (<code>profileDiff</code> in <code>internal/rbtaddon/import.go</code>). As everywhere in an import, the profile that is already there wins.</p>
 <h3 id="the-import-call"><a class="anchor" href="#the-import-call">The import call</a></h3>
 <p><code>__import</code> is the second pass-through call after <code>run</code>, because the add-on talks to the user: it asks about repos to clone and prints a report. So it has no timeout. <code>addon.PrepareImport</code> builds the command, and <code>runPassthrough</code> runs it with <code>ownGroup</code> set.</p>
 <ul>
@@ -338,6 +365,29 @@
 <p><code>config edit &lt;add-on&gt; [--file id]</code> (<code>internal/cli/config_edit.go</code>) offers the settings block first (<code>--file settings</code>, opened at its line in <code>config.yaml</code>), then each declared file, else <code>&lt;name&gt;.yaml</code> when it exists. With several targets it opens the core's picker (<code>picker.RunWith</code>, the call <code>pick</code> makes) titled <code>which file of add-on &lt;name&gt;?</code>, with the settings row first and under the cursor, unless <code>--file</code> names one. Esc or Ctrl-C exits 1 without an editor, and without a terminal the choices are listed on stderr and the command exits 1. The loop is the same for every target: back the file up into a session folder, run the editor, check the result, and for a broken file offer to edit again, restore the backup or keep it.</p>
 <p>The check of an add-on's file is the <code>__validate</code> verb. The core sends one request as JSON on stdin, <code>{"schema":1,"file":"&lt;id&gt;","path":"&lt;absolute path&gt;"}</code>, and the add-on answers one value, <code>{"ok":false,"problems":[{"line":3,"message":".."}]}</code>, where <code>line</code> is 1-based and 0 means no line. <code>addon.RunValidate</code> runs it under the hardened runner with <code>core.addon_timeout</code>. The request is at most 4 KiB and the answer at most 64 KiB. The core keeps 50 problems, sanitizes each message and cuts it at 500 characters, and never repeats other text from the add-on.</p>
 <p>An answer with <code>ok</code> false marks a broken file and starts the recovery loop. An answer with <code>ok</code> true and some problems shows them as warnings. A call that fails, or an add-on without the <code>validate</code> feature, only prints a notice that the file was not validated and never blocks the user. The SDK adds <code>validate</code> to the printed manifest when <code>Handlers.Validate</code> is set, and exits 2 for a request over 4 KiB or one that is not JSON of the expected shape.</p>
+<h3 id="filling-editable-files"><a class="anchor" href="#filling-editable-files">Filling editable files</a></h3>
+<p><code>__fill</code> lets an add-on show the user every key of its own file, each with a short comment, before the file opens in the editor. <a href="authoring.html#filling-your-files">Filling your files in Add-on authoring</a> gives the author's rules. This section is the core side. The shapes are in <code>pkg/protocol/complete.go</code>.</p>
+<p>The core sends <code>__fill</code> from one place: <code>editAddonFile</code> in <code>internal/cli/config_edit.go</code>, right before <code>config edit &lt;add-on&gt;</code> opens one of the files the add-on declares, and only when the manifest lists the feature <code>fill</code> (<code>protocol.FeatureFill</code>). An add-on without it is never asked. The settings block in <code>config.yaml</code> is not part of this: the core fills it itself, from the manifest's <code>settings</code> (see <a href="#manifest-handshake-and-cache">Manifest handshake and cache</a>).</p>
+<p>The request is a <code>FillRequest</code>, shaped like the request of <code>__validate</code>, and the answer is a <code>FillAnswer</code>, here once for a file that got new keys and once for an id the add-on does not know:</p>
+<pre><code class="language-json">{"schema":1,"file":"profiles","path":"/home/you/.config/my-workspace/rbt.yaml"}</code></pre>
+<pre><code class="language-json">{"changed":true}
+{"changed":false,"problems":["unknown file nope"]}</code></pre>
+<p><code>file</code> is the id from the manifest's <code>files</code>, and <code>path</code> is the absolute path the core resolved for it. The file may not exist yet. <code>addon.RunFill</code> (<code>internal/addon/fill.go</code>) runs the call under the hardened runner with <code>core.addon_timeout</code>, with <code>MW_COMMAND_NAMES</code> in the environment. The request is at most 4 KiB (<code>FillRequestLimit</code>) and the answer at most 64 KiB (<code>FillAnswerLimit</code>), the same as for <code>__validate</code>. The core keeps at most 50 problems, sanitizes each one, cuts it at 500 characters and drops an empty one.</p>
+<p>What the user sees comes only from the core:</p>
+<ul>
+<li><code>changed</code> true prints <code>filled missing keys in &lt;file&gt;</code>.</li>
+<li>Each problem prints <code>my-workspace: warning: &lt;file&gt;: &lt;problem&gt;</code>.</li>
+<li>A failed call (<code>timed out after</code>, <code>exit status N</code>, <code>answer larger than 64 KiB</code>, <code>answer is not JSON</code>) prints one warning, <code>missing keys not filled: add-on &lt;name&gt; __fill: &lt;reason&gt;</code>. It never repeats text the add-on printed.</li>
+</ul>
+<p>In every case the editor opens next. A fill is a convenience and never stands between the user and their file.</p>
+<p>The add-on owns the write, because only it knows the file's format. The core never reads or changes the file during a fill. That puts four obligations on the add-on:</p>
+<ul>
+<li>Add every known key that is missing, with a blank value and a one-line comment, and read a blank value as unset, so the file means exactly what it meant before.</li>
+<li>Never change a value that is there, and keep the user's comments, key order and unknown keys. A complete file is answered <code>"changed": false</code> and left byte for byte, and a missing file is not created.</li>
+<li>Hold the add-on's own file lock and write atomically, as for every other write, because another terminal may be writing the same file.</li>
+<li>Never write on a read. A listing, a jump or a check leaves the file alone. Only a save of an entry and <code>__fill</code> add keys.</li>
+</ul>
+<p>Both add-ons in this repository answer <code>__fill</code>. The repo add-on fills <code>repo.yaml</code> (<code>internal/repoaddon/fill.go</code>). The rbt add-on fills <code>rbt.yaml</code> and answers its reviews file unchanged, because that file is data the add-on records and not configuration (<code>internal/rbtaddon/fill.go</code>). In the SDK, setting <code>Handlers.Fill</code> adds <code>fill</code> to the printed manifest. <code>runFill</code> exits 2 for a request over 4 KiB or one that is not JSON of the expected shape, and 1 when the handler returns an error, which the core reports as <code>exit status 1</code>. A handler should therefore answer a file it cannot use with a problem and <code>changed</code> false, not with an error.</p>
 <h3 id="working-trees"><a class="anchor" href="#working-trees">Working trees</a></h3>
 <p>A working tree is a whole folder, <code>.git</code> and ignored files included, that the user chooses to carry in the bundle with <code>export --with-trees[=id,...]</code>, for example a repo that exists nowhere else. The add-on only declares it. The core packs and restores the bytes itself, so tree data never travels in a JSON answer. Only the repo add-on declares trees today.</p>
 <p>On export, the core sets <code>ExportRequest.Trees</code> only under <code>--with-trees</code>, and an add-on declares none otherwise. The add-on answers with <code>ExportResult.Trees</code>, a list of <code>TreeDecl</code> entries (<code>id</code>, <code>label</code>, <code>path</code>, <code>portable</code> and <code>note</code>). <code>validateDecls</code> in <code>internal/portable/trees.go</code> keeps a declaration only when all of this holds:</p>
@@ -396,7 +446,7 @@
 <tbody>
 <tr>
 <td><code>MW_COMMAND_NAMES</code></td>
-<td>The names of the add-on's own commands as the user's init defines them: compact JSON, command id to function name, such as <code>{"jump":"go2","repo":"rp"}</code>. <code>addon.NamesEnv</code> renders it from <code>initgen.ResolvedNames</code>. The core sets it on <code>run</code>, <code>__doctor</code>, <code>__complete</code> and <code>__validate</code>, and never on the <code>__manifest</code> handshake, because the manifest cache is keyed by the executable and the names depend on the user's config. Absent, empty or unparsable means the manifest's default names.</td>
+<td>The names of the add-on's own commands as the user's init defines them: compact JSON, command id to function name, such as <code>{"jump":"go2","repo":"rp"}</code>. <code>addon.NamesEnv</code> renders it from <code>initgen.ResolvedNames</code>. The core sets it on <code>run</code>, <code>__doctor</code>, <code>__complete</code>, <code>__validate</code>, <code>__fill</code> and <code>__event</code>, and never on the <code>__manifest</code> handshake, because the manifest cache is keyed by the executable and the names depend on the user's config. Absent, empty or unparsable means the manifest's default names.</td>
 </tr>
 <tr>
 <td><code>MW_UI</code></td>
@@ -410,7 +460,7 @@
 <p>A wrapped command adds one more key to <code>MW_COMMAND_NAMES</code>, <code>"&lt;command&gt;.original"</code>, which carries the name of its escape hatch. The rules for it are in <a href="#wrapped-commands">Wrapped commands</a>.</p>
 <p>One more variable belongs to events: <code>MW_EVENT_DEPTH</code>. The core sets it to <code>1</code> on every <code>__event</code> call, and <code>notify</code> refuses while it is set, which is the whole loop guard (see <a href="#the-loop-guard">The loop guard</a>). It is in <code>coreNames</code>, like the others, and it is not in <code>addon.ContractEnv</code>, because only an event call carries it.</p>
 <h3 id="limits-that-compose"><a class="anchor" href="#limits-that-compose">Limits that compose</a></h3>
-<p>Every value below is a constant in <code>pkg/protocol</code> (<code>lifecycle.go</code>, <code>complete.go</code> and <code>event.go</code>), <code>internal/addon</code> or <code>internal/bundle</code>. Read the constants, not this table, when you need to be sure.</p>
+<p>Every value below is a constant in <code>pkg/protocol</code> (<code>lifecycle.go</code>, <code>complete.go</code>, <code>event.go</code>, <code>pick.go</code> and <code>protocol.go</code>), <code>internal/addon</code> or <code>internal/bundle</code>. Read the constants, not this table, when you need to be sure.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -512,6 +562,31 @@
 <td>500 characters</td>
 </tr>
 <tr>
+<td><code>__fill</code></td>
+<td>the request</td>
+<td>4 KiB</td>
+</tr>
+<tr>
+<td><code>__fill</code></td>
+<td>the answer on stdout</td>
+<td>64 KiB</td>
+</tr>
+<tr>
+<td><code>__fill</code></td>
+<td>problems kept from one answer</td>
+<td>50</td>
+</tr>
+<tr>
+<td><code>__fill</code></td>
+<td>one problem</td>
+<td>500 characters</td>
+</tr>
+<tr>
+<td><code>__fill</code></td>
+<td>time allowed</td>
+<td><code>core.addon_timeout</code></td>
+</tr>
+<tr>
 <td><code>__event</code></td>
 <td>the request, which is also the data of <code>notify</code></td>
 <td>4 KiB</td>
@@ -545,6 +620,26 @@
 <td>manifest</td>
 <td><code>settings</code> entries</td>
 <td>64</td>
+</tr>
+<tr>
+<td>manifest</td>
+<td>one setting's <code>summary</code></td>
+<td>80 characters</td>
+</tr>
+<tr>
+<td><code>pick</code></td>
+<td>the request</td>
+<td>4 MiB</td>
+</tr>
+<tr>
+<td><code>pick</code></td>
+<td>items, over every section</td>
+<td>10000</td>
+</tr>
+<tr>
+<td><code>pick</code></td>
+<td>columns of one header</td>
+<td>8</td>
 </tr>
 <tr>
 <td>bundle</td>
@@ -585,7 +680,8 @@
 <li><strong><code>MW_DOCTOR_ONLINE</code></strong> also came in without a version change. It is an environment variable and not a request field or a new argument for three reasons. <code>__doctor</code> has no request, so a field would change the shape of the call for every add-on. The handler signature stays the same, because the SDK reads the variable into <code>Context.DoctorOnline</code>. And an older add-on, or one that does not use the SDK, simply ignores a variable it does not know, whereas a new argument could make a third-party add-on exit with a usage error. An add-on that ignores it keeps doing its offline checks, and an older core never sets it.</li>
 <li><strong>Completion, validation, files, names and symbols</strong> came in without a version change either. <code>__complete</code> and <code>__validate</code> are verbs that an older core never sends. <code>features</code> and <code>files</code> are optional manifest fields it ignores. <code>MW_COMMAND_NAMES</code> and <code>MW_UI</code> are variables an older add-on ignores, and <code>PickRequest.Title</code> is an optional field. Working trees need no new version either: <code>ExportRequest.Trees</code> is left out unless asked, and a bundle with trees is format 2 with <code>min_reader</code> 2, which an older reader refuses cleanly, while a bundle without trees stays format 1. <code>settings</code> is one more optional manifest field that an older core ignores, so a manifest that declares it still loads there.</li>
 <li><strong>Events, wraps, <code>repo.list</code>, export extras and escape-hatch names</strong> came in without a version change too. The <code>events</code> and <code>wraps</code> manifest fields are optional and an older core ignores them, and <code>__event</code> is a verb that an older core never sends. <code>repo.list</code> is one more capability, and <code>ExportRequest.Extras</code> is left out unless the user asks. The <code>&lt;command&gt;.original</code> key of <code>MW_COMMAND_NAMES</code> and <code>MW_EVENT_DEPTH</code> are an environment key and variable that an older add-on ignores. Each side ignores what it does not know, so an older add-on keeps working under a newer core and the other way around. The manifest cache generation 5 makes a newer core ask an add-on again for <code>events</code>.</li>
-<li><strong>These shapes are frozen within protocol 1.</strong> The <code>events</code> field, the <code>__event</code> request and answer, <code>MW_EVENT_DEPTH</code>, the <code>repo.list</code> request and answer, <code>ExportRequest.Extras</code> with <code>rbt-cookies</code>, the <code>&lt;command&gt;.original</code> key, the <code>wraps</code> field and the way <code>run --wrap</code> falls back never change within protocol 1. Changing one needs a new protocol version, like any other shape in the contract. New events and new extras may still be added, because a consumer ignores one it does not know.</li>
+<li><strong>Picker sections, <code>__fill</code>, setting summaries and <code>rbt-tokens</code></strong> came in without a version change. <code>__fill</code> is a verb an older core never sends, and only to an add-on that lists <code>fill</code>. <code>summary</code> is one more optional field of a setting, which an older core ignores, and the manifest cache generation 6 makes a newer core ask again. <code>rbt-tokens</code> is one more export extra, which an add-on that does not know it ignores. <code>PickRequest.Sections</code> is the one exception to "new optional fields in the pick request": it changes what is drawn, so an older core refuses it (it sees a request without a header) instead of dropping it silently. That is acceptable only because the core and the add-ons in this repository ship together. An add-on that must also run under an older core keeps to flat requests.</li>
+<li><strong>These shapes are frozen within protocol 1.</strong> The <code>events</code> field, the <code>__event</code> request and answer, <code>MW_EVENT_DEPTH</code>, the <code>repo.list</code> request and answer, <code>ExportRequest.Extras</code> with <code>rbt-cookies</code> and <code>rbt-tokens</code>, <code>PickRequest.Sections</code>, the <code>__fill</code> request and answer, the <code>&lt;command&gt;.original</code> key, the <code>wraps</code> field and the way <code>run --wrap</code> falls back never change within protocol 1. Changing one needs a new protocol version, like any other shape in the contract. New events and new extras may still be added, because a consumer ignores one it does not know.</li>
 <li><strong>Help and completion are mandatory since this release.</strong> An add-on that ships in this repository must declare <code>help</code> and answer <code>__complete</code>, and the conformance suite enforces it. Every other add-on is expected to do the same. An older add-on keeps working: it is never sent <code>__complete</code>, its functions are defined as before, and <code>doctor</code> shows a warning (exit 1) that it does not declare <code>help</code> or <code>complete</code>. The SDK makes both cheap with <code>CommandSpec</code> and <code>CompleteArgs</code>. An add-on run by an older core gets neither <code>MW_COMMAND_NAMES</code> nor <code>MW_UI</code>, so the SDK falls back to the manifest's default names and the unicode symbols.</li>
 <li><strong>Needs a new version:</strong> removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.</li>
 <li><strong>Reserved fields</strong> (<code>init.inputs</code>) are decoded and validated now, so acting on them later needs no new version. A malformed value is rejected today, so a later release is never surprised by old manifests. <code>wraps</code> was reserved this way until the rbt add-on shipped. It is acted on now, with the shape it always had.</li>
@@ -611,6 +707,7 @@
 <li>A new protocol variable also goes into the environment table of the authoring page and into <code>addon.ContractEnv</code>, the single list of the variables every call carries. The two descriptor variables of the import call, <code>MW_DOCTOR_ONLINE</code>, <code>MW_COMMAND_NAMES</code>, <code>MW_UI</code> and <code>MW_EVENT_DEPTH</code> are the exceptions, because not every call carries them.</li>
 <li>A new lifecycle limit goes into the limits table above and into <code>TestLimitsCompose</code>.</li>
 <li>A new event gets a constant in <code>pkg/protocol/event.go</code>, with a typed data struct next to it. Write down what a listener reconciles from when it misses the event (see <a href="#the-design-rule">The design rule</a>), and cover the event in <code>internal/cli/notify_test.go</code>.</li>
+<li>A new field in <code>PickRequest</code> or <code>PickSection</code> must also be copied in <code>picker.Sanitized</code>, or <code>TestSanitizedKeepsEveryField</code> fails. A field that changes what is drawn is refused by an older core, as <code>Sections</code> is, so say so in the field's doc comment.</li>
 <li>A new wrapped command needs no protocol change: list it under <code>wraps</code>, add a command with the same id, and build every message that points to the original from <code>Context.OriginalName</code>.</li>
 </ul>
 </main>

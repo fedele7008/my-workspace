@@ -54,11 +54,13 @@
 
 선택 필드 `settings`는 애드온 자신의 설정 키를 `{"key": "work_root", "type": "string"}` 모양으로 나열해요. 타입은 `string`, `bool`, `list`이고, 키는 `^[a-z][a-z0-9_]{0,63}$`에 맞아야 해요. 코어는 이 목록을 한 가지 일에만 써요. `config.yaml`에 `addons.<name>`을 쓸 때(`addons enable`, `addons rename`, `addons disable`) 선언된 키를 모두 `settings` 아래에 빈 값으로 함께 써요. `string`은 `""`, `bool`은 `false`, `list`는 `[]`예요. 이미 있는 값은 절대 바꾸지 않고, 설정을 목록과 대조해 검사하지도 않고, 목록으로 값을 읽지도 않아요. 이 필드를 모르는 코어는 무시해요. repo 애드온은 설정을 파싱하는 구조체에서 `repoaddon.SettingKeys`로 목록을 만들어서, 새 설정을 빠뜨릴 수 없어요.
 
-선택 필드 `features`는 애드온이 구현한 것을 나열해요. `help`, `complete`, `validate`가 있어요([탭 완성과 도움말](#completion-and-help) 참고). 코어는 모르는 값을 무시하므로 `features`는 받은 그대로 보관하고, 필요한 곳(예를 들어 `doctor`와 완성 경로)에서 읽어요.
+설정에는 키가 하는 일을 한 줄로 알려 주는 선택 항목 `summary`도 붙일 수 있어요. `{"key": "work_root", "type": "string", "summary": "folder that holds your clones"}` 같은 모양이에요. 코어는 이 글을 자기가 추가하는 줄의 주석으로 써요. `work_root: "" # folder that holds your clones`처럼요. 이미 있는 키는 원래 줄을 그대로 두고 주석도 받지 않아요. `internal/addon/manifest.go`의 `usableSummary`가 글의 앞뒤 공백을 다듬고, 80자(`protocol.SettingSummaryMax`)보다 길거나, 올바른 UTF-8이 아니거나, `matcher.Sanitize`가 지울 문자가 들어 있는 summary는 버려요. `settings`의 나머지처럼 이것도 힌트예요. 잘못된 summary만 버리고 설정은 남겨요. `config edit`도 같은 목록을 써요. `config.yaml`을 열기 전에, 매니페스트가 캐시에 있는 켜진 애드온마다 빠진 settings 키를 더해요(`fillConfigYAML`). 이 일 때문에 애드온을 실행하지는 않아요. 이 저장소의 두 애드온은 아직 summary를 선언하지 않아서, 그 키들은 주석 없이 써져요.
+
+선택 필드 `features`는 애드온이 구현한 것을 나열해요. `help`, `complete`, `validate`, `fill`이 있어요([탭 완성과 도움말](#completion-and-help), [편집할 수 있는 파일 채우기](#filling-editable-files) 참고). 코어는 모르는 값을 무시하므로 `features`는 받은 그대로 보관하고, 필요한 곳(예를 들어 `doctor`와 완성 경로)에서 읽어요.
 
 같은 실행 파일에서 되풀이될 실패는 캐시해요. 잘못됐거나, 너무 크거나, 이름이 틀렸거나, 호환되지 않는 매니페스트가 여기에 해당해요. 시간 초과와 실행 실패는 캐시하지 않아요. 캐시 키는 경로, 크기, 수정 시각, inode, 프로토콜 버전, `cache`예요. 캐시에서 찾은 항목도 지금 실행 중인 코어의 규칙으로 다시 파싱해요.
 
-`cache` 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요. 이 숫자는 `internal/addon/manifest.go`의 `manifestCacheGen`이고 지금은 5예요. 1은 `lifecycle`이 없던 모양, 2는 그것을 더한 모양, 3은 `features`와 `files`를 더한 모양, 4는 `settings`를 더한 모양, 5는 `events`를 더한 모양이에요. 그래서 `events`가 생기기 전에 캐시된 매니페스트는 한 번 빗나가고, 이제 그것을 선언하는 듣는 쪽 애드온은 다시 읽어요.
+`cache` 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요. 이 숫자는 `internal/addon/manifest.go`의 `manifestCacheGen`이고 지금은 6이에요. 1은 `lifecycle`이 없던 모양, 2는 그것을 더한 모양, 3은 `features`와 `files`를 더한 모양, 4는 `settings`를 더한 모양, 5는 `events`를 더한 모양, 6은 설정의 `summary`를 더한 모양이에요. 필드가 생기기 전에 캐시된 매니페스트는 한 번 빗나가고, 이제 그 필드를 선언하는 애드온은 다시 읽어요. 그래서 새 summary는 사용자가 아무것도 하지 않아도 `config.yaml`에 반영돼요.
 
 ### 탭 완성과 도움말
 
@@ -157,8 +159,35 @@ SDK에서 `Context.OriginalName(cmd)`는 탈출구 이름을 돌려주고, 키�
 
 - `run`은 대화형으로 그대로 이어 주는 유일한 명령이에요. 프로토콜 호출 한도의 의도적인 예외이고, 대신 디렉티브 파일의 한도에 기대요. 숨겨진 `--wrap <command>` 플래그가 있으면 [감싼 명령](#wrapped-commands)의 진입점도 돼요.
 - `query`는 한 애드온의 기능 질문을 답할 수 있는 애드온에 전달해요. 첫 번째 점 앞부분으로 대상을 고르고, 그 애드온이 켜져 있으면서 해당 기능을 목록에 올려 두었어야 해요. 대상 호출에 `MW_QUERY_DEPTH=1`을 설정해서 질의가 꼬리를 물지 못하게 해요.
-- `pick`은 후보 하나를 고르는 대화형 목록인 [피커(picker)](../../site/ko/glossary.html#picker)를 `/dev/tty`에만 그려요. 그리는 문자열은 모두 정리(sanitize)해요.
+- `pick`은 후보 하나를 고르는 대화형 목록인 [피커(picker)](../../site/ko/glossary.html#picker)를 `/dev/tty`에만 그려요. 그리는 문자열은 모두 정리(sanitize)해요. 요청은 행을 여러 구역으로 나눌 수 있어요([피커 구역](#picker-sections) 참고).
 - `notify`는 이벤트를 퍼뜨리는 명령이에요. 애드온이 코어에게 무슨 일이 생겼다고 알리면, 코어가 그 이벤트를 듣는 애드온에게 알려 줘요. 규칙은 [이벤트](#events)에 있어요.
+
+### 피커 구역
+
+pick 요청은 행을 제목 아래 묶을 수 있고, 묶음마다 자기 열을 가져요. 이것이 [피커 구역(picker section)](../../site/ko/glossary.html#picker-section)이에요. rbt 애드온은 한 이름이 리뷰 요청 별칭일 수도 있고 버그일 수도 있을 때 이것을 써요. 그러면 별칭과 버그가 두 블록으로 나뉘어 나와서, 사용자가 어느 쪽인지 알아볼 수 있어요. 작성자 쪽에서 본 요청은 [애드온 만들기의 피커 섹션](../../site/ko/authoring.html#picker-sections)에 있어요. 이 절은 그 뒤의 코드를 다뤄요.
+
+필드는 `PickRequest.Sections`이고, `pkg/protocol/pick.go`에 있는 `PickSection` 값의 목록이에요. 구역마다 `title`, `header`, `items`가 있고, 각 항목은 평평한 요청의 필드를 그대로 가져요.
+
+```json
+{"title": "review update: which review request or bug?",
+ "sections": [
+   {"title": "review requests", "header": ["alias", "id", "server", "bugs"],
+    "items": [{"id": "r:login", "cells": ["login", "#4521", "rb.example.com", "JIRA-1240"], "search": ["login"]}]},
+   {"title": "bugs", "header": ["bug", "requests", "title"],
+    "items": [{"id": "b:JIRA-1240", "cells": ["JIRA-1240", "2", "second login bug"], "search": ["JIRA-1240"]}]}
+ ]}
+```
+
+`internal/cli/pick.go`가 요청을 읽고, 나머지는 `internal/picker`가 네 단계로 처리해요.
+
+1. `picker.Validate`가 요청을 검사해요. `Sections`가 있으면 맨 위의 `header`와 `items`는 무시해요. 구역마다 1~8열의 머리글(`PickMaxColumns`)이 있어야 하고, 각 항목은 자기 구역의 열마다 칸이 하나씩 있어야 하고, ID는 모든 구역을 통틀어 겹치면 안 되고, `PickMaxItems`(10000)는 모든 구역의 항목을 합쳐서 세요. 오류는 `pick request section 1 item 0 repeats an id`처럼 구역을 밝히고, `pick`은 아무것도 그리기 전에 종료 코드 1로 끝나요. 평평한 요청은 구역이 생기기 전과 똑같이 검사하고, 오류 문구도 같아요.
+2. `picker.Sanitized`가 요청을 필드마다 `matcher.Sanitize`에 통과시켜 복사해요. 구역 제목, 머리글, 칸도 포함이에요. ID는 돌려주기만 하고 그리지 않으므로 그대로 둬요. `PickRequest`나 `PickSection`에 필드를 더하면 여기에서도 복사해야 하고, 그러기 전까지 `TestSanitizedKeepsEveryField`가 실패해요.
+3. `picker.Normalize`가 평평한 요청을 제목 없는 구역 하나로 바꿔서, 모델과 목록 출력이 한 코드 경로만 가져요. `picker.Count`는 모든 구역을 합쳐서 세고, 빈 요청은 여전히 `nothing to pick`으로 실패해요.
+4. 터미널이 없으면 `picker.WritePlain`이 stderr에 목록을 출력하고 `pick`은 종료 코드 75(`PickExitNoTTY`)로 끝나요. 맞는 행이 있는 구역마다 `── title ──` 줄, 자기 머리글, 자기 행이 나오고, 열 너비도 구역마다 따로 정해요. 검색어 때문에 비는 구역은 제목과 머리글까지 통째로 빠져요. 검색어에 맞는 것이 하나도 없으면 빈 검색어처럼 모든 행을 나열해요. 애드온은 사용자가 잘못 입력한 이름을 검색어로 미리 채우는데, 터미널이 없으면 이 목록이 사용자가 뜻했을 만한 것을 볼 유일한 방법이기 때문이에요.
+
+피커 자체(`internal/picker/model.go`)에서는 모든 구역의 항목을 한 평평한 목록으로 놓고 걸러요. `sectionOf`가 맞은 항목을 자기 구역으로 되돌려 연결해요. 맞은 항목은 구역 안에서 순위를 지키고, 구역은 요청 순서를 지키고, 맞은 것이 없는 구역은 그리지 않아요. Tab과 오른쪽 화살표는 다음에 보이는 구역의 첫 행으로, Shift-Tab과 왼쪽 화살표는 이전 구역으로 건너뛰고, 둘 다 끝에서 처음으로 돌아가요(`jumpSection`). 왼쪽·오른쪽 화살표는 원래 검색어 줄 안에서 커서를 움직이지 않았기 때문에 이 일에 쓸 수 있었어요. 아래쪽 개수 표시에는 보이는 구역이 둘 이상일 때만 `tab/←→ section`이 붙어요. 구역이 하나면 이 키들은 아무 일도 하지 않아요.
+
+`Sections`가 생기기 전의 코어는 이 필드를 몰라요. 그런 코어는 이 요청을 머리글 없는 요청으로 읽고 머리글 오류와 함께 종료 코드 1로 끝나요. 이 경우를 위한 대비책은 만들지 않았어요. 이 저장소의 코어와 애드온은 한 릴리스로 함께 나가기 때문이에요. 예전 코어에서도 돌아야 하는 애드온은 평평한 요청을 보내요.
 
 ### repo.list 기능
 
@@ -254,11 +283,19 @@ SDK 쪽은 `runEvent`예요. 요청을 최대 4 KiB까지 읽고(더 크거나 �
 
 ### 내보내기 추가 항목
 
-번들에는 사용자가 요청할 때만 들어가야 하는 것이 있어요. 코어는 이런 요청을 `ExportRequest.Extras`에 담아 보내요. 이름의 목록이고, 비어 있으면 필드 자체가 빠져요. 지금 이름은 `rbt-cookies`(`protocol.ExportExtraRbtCookies`) 하나이고, `my-workspace export --with-rbt-cookies`가 설정해요. 코어는 `export`를 선언한 애드온 모두에게 같은 목록을 보내요. 애드온은 자기가 아는 추가 항목에만 반응하고 나머지는 무시해요. 그래서 더 새로운 코어가 예전 애드온이 들어 본 적 없는 추가 항목을 요청해도 괜찮아요. 플래그가 없으면 목록은 비어 있고 추가로 실리는 것은 없어요.
+번들에는 사용자가 요청할 때만 들어가야 하는 것이 있어요. 코어는 이런 요청을 `ExportRequest.Extras`에 담아 보내요. 이름의 목록이고, 비어 있으면 필드 자체가 빠져요. 지금 이름은 두 개예요. `rbt-cookies`(`protocol.ExportExtraRbtCookies`)는 `my-workspace export --with-rbt-cookies`가, `rbt-tokens`(`protocol.ExportExtraRbtTokens`)는 `my-workspace export --with-rbt-tokens`가 설정해요(`internal/cli/export.go`). 코어는 `export`를 선언한 애드온 모두에게 같은 목록을 보내요. 애드온은 자기가 아는 추가 항목에만 반응하고 나머지는 무시해요. 그래서 더 새로운 코어가 예전 애드온이 들어 본 적 없는 추가 항목을 요청해도 괜찮아요. 플래그가 없으면 목록은 비어 있고 추가로 실리는 것은 없어요.
 
 `rbt-cookies`를 아는 것은 rbt 애드온뿐이에요. 이 추가 항목이 있으면 rbt의 로그인 쿠키 파일 `~/.rbtools-cookies`(최대 1 MiB)를 읽어서 번들 파일 `cookies/rbtools-cookies`로, 모드 0600으로 답해요. 또 이 파일을 `ExportResult.Secrets`에 종류가 `cookie`인 비밀로 선언해서, 코어의 보고서와 `inspect`가 내용은 출력하지 않고 이름만 알려 줘요. 번들은 암호화돼 있어서 쿠키도 암호화 안에서 이동해요. 쿠키 파일이 없으면 경고만 하고 아무것도 담지 않아요. 읽을 수 없으면 내보내기가 실패해요. 사용자가 요청한 것인데 말없이 빼는 것이 더 나쁘기 때문이에요.
 
 가져올 때 rbt 애드온은 쿠키 경로로 그 하나만 받아요. 경로에 `cookie`가 들어 있는 다른 번들 파일은 오류로 거부하고 아무것도 쓰지 않아요. 그 밖의 알 수 없는 경로는 경고와 함께 건너뛰어요. 쿠키는 새 컴퓨터에 쿠키 파일이 없을 때만 `~/.rbtools-cookies`에 쓰므로, 이미 있는 로그인을 바꾸는 일은 없어요.
+
+`rbt-tokens`를 아는 것도 rbt 애드온뿐이에요. 이 추가 항목에 따라 `rbt.yaml`에 있는 프로필마다 `api_token`이 어떻게 될지 정해져요(`internal/rbtaddon/export.go`의 `Export`).
+
+- 추가 항목이 없으면 비어 있지 않은 토큰은 모두 `""`로 바뀌어 실리고(`redactTokens`), 응답에는 프로필마다 경고가 하나씩 붙어요. `api_token of rbt profile NAME left out; export --with-rbt-tokens to include it`이에요. 다시 쓴 바이트를 한 번 더 파싱하므로, 다른 비밀 참조도 모두 실제로 보내는 내용의 줄을 가리켜요. 토큰이 없는 파일은 바이트 그대로 실려요.
+- 추가 항목이 있으면 `rbt.yaml`은 저장된 그대로 실리고, 토큰마다 그 줄에서 종류가 `token`인 비밀로 `ExportResult.Secrets`에 선언돼요(`tokenSecretRefs`). 그래서 코어의 보고서와 `inspect`가 이름을 알려 주고, `inspect`는 값을 가려요. 번들은 암호화돼 있어서 토큰도 암호화 안에서 이동해요.
+- 보기(view)에는 토큰이 절대 실리지 않아요. 토큰이 있는 프로필은 `api token`이나 `api token left out`만 보여 줘요.
+
+가져올 때 번들의 빈 `api_token`은 "보내지 않음"을 뜻해요. 새 컴퓨터에 이미 있는 프로필과 다른 점으로 세지 않아요(`internal/rbtaddon/import.go`의 `profileDiff`). 가져오기의 다른 모든 곳처럼 이미 있는 프로필이 이겨요.
 
 ### import 호출
 
@@ -288,6 +325,42 @@ SDK 쪽은 `runEvent`예요. 요청을 최대 4 KiB까지 읽고(더 크거나 �
 애드온 파일의 검사는 `__validate` 동사가 맡아요. 코어는 stdin으로 JSON 요청 하나, `{"schema":1,"file":"<id>","path":"<absolute path>"}`를 보내고, 애드온은 값 하나, `{"ok":false,"problems":[{"line":3,"message":".."}]}`로 답해요. `line`은 1부터 세고 0은 줄 없음이에요. `addon.RunValidate`는 이 호출을 `core.addon_timeout`을 기한으로 삼아 보호된 실행기로 돌려요. 요청은 최대 4 KiB, 응답은 최대 64 KiB예요. 코어는 문제를 50개까지 남기고, 메시지마다 정리(sanitize)해서 500자에서 자르고, 애드온이 보낸 다른 글은 되풀이하지 않아요.
 
 `ok`가 false인 응답은 깨진 파일이라는 뜻이고 복구 흐름을 시작해요. `ok`가 true이면서 문제가 있는 응답은 그 문제를 경고로 보여 줘요. 호출이 실패하거나 애드온에 `validate` 기능이 없으면, 파일을 검증하지 못했다는 안내만 출력하고 사용자를 막지 않아요. `Handlers.Validate`를 설정하면 SDK가 출력하는 매니페스트에 `validate`를 넣어 주고, 4 KiB를 넘거나 기대한 모양의 JSON이 아닌 요청에는 종료 코드 2로 끝나요.
+
+### 편집할 수 있는 파일 채우기
+
+`__fill`은 파일이 편집기에서 열리기 전에, 애드온이 자기 파일의 모든 키를 짧은 주석과 함께 사용자에게 보여 줄 수 있게 해요. 작성자가 지킬 규칙은 [애드온 만들기의 파일 채우기](../../site/ko/authoring.html#filling-your-files)에 있어요. 이 절은 코어 쪽 이야기예요. 모양은 `pkg/protocol/complete.go`에 있어요.
+
+코어는 `__fill`을 한 곳에서만 보내요. `internal/cli/config_edit.go`의 `editAddonFile`이 `config edit <add-on>`으로 애드온이 선언한 파일 하나를 열기 직전에 보내고, 매니페스트에 `fill` 기능(`protocol.FeatureFill`)이 있을 때만 보내요. 이 기능이 없는 애드온에는 묻지 않아요. `config.yaml`의 settings 블록은 여기에 들어가지 않아요. 코어가 매니페스트의 `settings`로 직접 채워요([매니페스트 핸드셰이크와 캐시](#manifest-handshake-and-cache) 참고).
+
+요청은 `__validate`의 요청과 모양이 같은 `FillRequest`이고, 응답은 `FillAnswer`예요. 아래 응답은 새 키가 더해진 파일에 대한 것 하나와, 애드온이 모르는 id에 대한 것 하나예요.
+
+```json
+{"schema":1,"file":"profiles","path":"/home/you/.config/my-workspace/rbt.yaml"}
+```
+
+```json
+{"changed":true}
+{"changed":false,"problems":["unknown file nope"]}
+```
+
+`file`은 매니페스트 `files`의 id이고, `path`는 코어가 그 파일에 대해 풀어 낸 절대 경로예요. 파일이 아직 없을 수도 있어요. `addon.RunFill`(`internal/addon/fill.go`)이 이 호출을 `core.addon_timeout`을 기한으로 삼아 보호된 실행기로 돌리고, 환경에는 `MW_COMMAND_NAMES`가 들어가요. 요청은 최대 4 KiB(`FillRequestLimit`), 응답은 최대 64 KiB(`FillAnswerLimit`)로, `__validate`와 같아요. 코어는 문제를 50개까지 남기고, 하나하나 정리(sanitize)해서 500자에서 자르고, 빈 것은 버려요.
+
+사용자가 보는 글은 모두 코어가 만들어요.
+
+- `changed`가 true이면 `filled missing keys in <file>`을 출력해요.
+- 문제마다 `my-workspace: warning: <file>: <problem>`을 출력해요.
+- 호출이 실패하면(`timed out after`, `exit status N`, `answer larger than 64 KiB`, `answer is not JSON`) 경고 한 줄, `missing keys not filled: add-on <name> __fill: <reason>`을 출력해요. 애드온이 출력한 글은 되풀이하지 않아요.
+
+어느 경우든 그다음에 편집기가 열려요. 채우기는 편의 기능이라서, 사용자와 파일 사이를 절대 막지 않아요.
+
+파일을 쓰는 것은 애드온이에요. 파일 형식을 아는 것이 애드온뿐이기 때문이에요. 코어는 채우는 동안 파일을 읽지도 바꾸지도 않아요. 그래서 애드온에게는 네 가지 의무가 있어요.
+
+- 빠진 키를 아는 대로 모두, 빈 값과 한 줄 주석을 달아 더하고, 빈 값은 설정하지 않은 것으로 읽어요. 그래야 파일의 뜻이 전과 똑같아요.
+- 이미 있는 값은 절대 바꾸지 않고, 사용자의 주석, 키 순서, 모르는 키를 지켜요. 빠진 것이 없는 파일에는 `"changed": false`로 답하고 바이트 하나 바꾸지 않으며, 없는 파일은 만들지 않아요.
+- 다른 모든 쓰기처럼 애드온 자신의 파일 잠금을 잡고 원자적으로 써요. 다른 터미널이 같은 파일을 쓰고 있을 수 있기 때문이에요.
+- 읽기에서는 절대 쓰지 않아요. 목록 보기, 이동, 점검은 파일을 건드리지 않아요. 키를 더하는 것은 항목 저장과 `__fill`뿐이에요.
+
+이 저장소의 두 애드온은 모두 `__fill`에 답해요. repo 애드온은 `repo.yaml`을 채워요(`internal/repoaddon/fill.go`). rbt 애드온은 `rbt.yaml`을 채우고, 리뷰 파일은 바꾸지 않은 채 답해요. 그 파일은 설정이 아니라 애드온이 기록하는 데이터이기 때문이에요(`internal/rbtaddon/fill.go`). SDK에서는 `Handlers.Fill`을 설정하면 출력하는 매니페스트에 `fill`이 들어가요. `runFill`은 4 KiB를 넘거나 기대한 모양의 JSON이 아닌 요청에는 종료 코드 2로, 핸들러가 오류를 돌려주면 1로 끝나고, 코어는 이것을 `exit status 1`로 보고해요. 그러니 핸들러는 쓸 수 없는 파일에 오류를 돌려주지 말고, 문제와 false인 `changed`로 답해야 해요.
 
 ### 작업 트리
 
@@ -330,7 +403,7 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 
 | 변수 | 의미 |
 | --- | --- |
-| `MW_COMMAND_NAMES` | 사용자의 init이 정한, 그 애드온 자신의 명령 이름이에요. 명령 id에서 함수 이름으로 가는 압축 JSON이고, `{"jump":"go2","repo":"rp"}` 같은 모양이에요. `addon.NamesEnv`가 `initgen.ResolvedNames`로 만들어요. 코어는 `run`, `__doctor`, `__complete`, `__validate`에 설정하고, `__manifest` 핸드셰이크에는 절대 설정하지 않아요. 매니페스트 캐시는 실행 파일을 기준으로 하는데 이름은 사용자 설정에 따라 달라지기 때문이에요. 없거나, 비었거나, 해석할 수 없으면 매니페스트의 기본 이름을 뜻해요. |
+| `MW_COMMAND_NAMES` | 사용자의 init이 정한, 그 애드온 자신의 명령 이름이에요. 명령 id에서 함수 이름으로 가는 압축 JSON이고, `{"jump":"go2","repo":"rp"}` 같은 모양이에요. `addon.NamesEnv`가 `initgen.ResolvedNames`로 만들어요. 코어는 `run`, `__doctor`, `__complete`, `__validate`, `__fill`, `__event`에 설정하고, `__manifest` 핸드셰이크에는 절대 설정하지 않아요. 매니페스트 캐시는 실행 파일을 기준으로 하는데 이름은 사용자 설정에 따라 달라지기 때문이에요. 없거나, 비었거나, 해석할 수 없으면 매니페스트의 기본 이름을 뜻해요. |
 | `MW_UI` | 사용자가 고른 메시지 기호예요. `{"symbols":{"arrow":"→","ok":"✓","warn":"!","error":"✗"}}` 같은 압축 JSON이고, 코어가 `config.yaml`의 `ui.symbols`와 로케일로 정해요(`config.ResolveSymbols`, `addon.UIEnv`). 코어는 `run`에만 설정해요. 없거나 올바르지 않으면 유니코드 세트를 뜻해요. |
 
 이 변수는 코어만 설정해요. `internal/cli/run.go`의 `childEnv`는 사용자 자신의 환경에 있는 값을 버리고, 다른 호출의 명시적 환경에는 이 변수가 아예 없어요. 그래서 터미널에서 export한 값이 코어가 정한 것처럼 애드온에 닿는 일은 없어요. 둘 다 `addon.ContractEnv`에는 없어요. 모든 호출이 이 변수를 받는 것은 아니기 때문이에요.
@@ -343,7 +416,7 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 
 ### 함께 맞물리는 한도
 
-아래 값은 모두 `pkg/protocol`(`lifecycle.go`, `complete.go`, `event.go`), `internal/addon`, `internal/bundle`에 있는 상수예요. 확실히 알아야 할 때는 이 표가 아니라 상수를 읽으세요.
+아래 값은 모두 `pkg/protocol`(`lifecycle.go`, `complete.go`, `event.go`, `pick.go`, `protocol.go`), `internal/addon`, `internal/bundle`에 있는 상수예요. 확실히 알아야 할 때는 이 표가 아니라 상수를 읽으세요.
 
 | 호출 | 제한 대상 | 한도 |
 | --- | --- | --- |
@@ -365,6 +438,11 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 | `__validate` | stdout 응답 | 64 KiB |
 | `__validate` | 응답 하나의 문제 수 | 50 |
 | `__validate` | 메시지 하나 | 500자 |
+| `__fill` | 요청 | 4 KiB |
+| `__fill` | stdout 응답 | 64 KiB |
+| `__fill` | 응답 하나에서 남기는 문제 수 | 50 |
+| `__fill` | 문제 하나 | 500자 |
+| `__fill` | 허용 시간 | `core.addon_timeout` |
 | `__event` | 요청(`notify`의 데이터도 같아요) | 4 KiB |
 | `__event` | stdout 응답 | 64 KiB |
 | `__event` | 응답 하나에서 남기는 경고 수 | 20 |
@@ -372,6 +450,10 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 | `__event` | 허용 시간 | `core.addon_timeout` |
 | 매니페스트 | `files` 항목 | 16 |
 | 매니페스트 | `settings` 항목 | 64 |
+| 매니페스트 | 설정 하나의 `summary` | 80자 |
+| `pick` | 요청 | 4 MiB |
+| `pick` | 모든 구역을 합친 항목 수 | 10000 |
+| `pick` | 머리글 하나의 열 수 | 8 |
 | 번들 | 항목 수 | 256 |
 | 번들 | 데이터 파일 하나 | 8 MiB |
 | 번들 | 프로그램 하나 | 128 MiB |
@@ -393,7 +475,8 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 - **`MW_DOCTOR_ONLINE`**도 버전을 올리지 않고 들어왔어요. 요청 필드나 새 인자가 아니라 환경 변수인 데에는 세 가지 이유가 있어요. `__doctor`에는 요청이 없어서, 필드를 넣으면 모든 애드온에게 호출의 모양이 바뀌어요. 핸들러 시그니처도 그대로예요. SDK가 이 변수를 읽어 `Context.DoctorOnline`에 담아 주기 때문이에요. 그리고 예전 애드온이나 SDK를 쓰지 않는 애드온은 모르는 변수를 그냥 무시하지만, 새 인자는 서드파티 애드온이 사용법 오류로 끝나게 만들 수 있어요. 이 변수를 무시하는 애드온은 하던 대로 오프라인 점검을 하고, 예전 코어는 이 변수를 설정하지 않아요.
 - **완성, 검증, 파일, 이름, 기호**도 버전을 올리지 않고 들어왔어요. `__complete`와 `__validate`는 예전 코어가 절대 보내지 않는 동사예요. `features`와 `files`는 예전 코어가 무시하는 선택 매니페스트 필드예요. `MW_COMMAND_NAMES`와 `MW_UI`는 예전 애드온이 무시하는 변수이고, `PickRequest.Title`은 선택 필드예요. 작업 트리도 새 버전이 필요 없어요. `ExportRequest.Trees`는 요청하지 않으면 빠지고, 트리가 있는 번들은 형식 2에 `min_reader` 2라서 예전 리더는 깔끔하게 거부하며, 트리가 없는 번들은 형식 1 그대로예요. `settings`도 예전 코어가 무시하는 선택 매니페스트 필드 하나일 뿐이라서, 이것을 선언한 매니페스트도 그곳에서 그대로 불러와져요.
 - **이벤트, wraps, `repo.list`, 내보내기 추가 항목, 탈출구 이름**도 버전을 올리지 않고 들어왔어요. 매니페스트 필드 `events`와 `wraps`는 선택이고 예전 코어는 이를 무시해요. `__event`는 예전 코어가 절대 보내지 않는 동사예요. `repo.list`는 기능이 하나 늘어난 것이고, `ExportRequest.Extras`는 사용자가 요청하지 않으면 빠져요. `MW_COMMAND_NAMES`의 `<command>.original` 키와 `MW_EVENT_DEPTH`는 예전 애드온이 무시하는 환경 키와 변수예요. 양쪽 모두 모르는 것을 무시하므로, 예전 애드온은 새 코어에서도 계속 동작하고 반대도 마찬가지예요. 매니페스트 캐시 세대 5 덕분에 새 코어는 `events`를 위해 애드온에 다시 물어봐요.
-- **이 모양들은 프로토콜 1 안에서 고정이에요.** `events` 필드, `__event` 요청과 응답, `MW_EVENT_DEPTH`, `repo.list` 요청과 응답, `rbt-cookies`가 있는 `ExportRequest.Extras`, `<command>.original` 키, `wraps` 필드, `run --wrap`이 대비책으로 넘어가는 방식은 프로토콜 1 안에서 절대 바뀌지 않아요. 하나라도 바꾸려면 규약의 다른 모양과 마찬가지로 새 프로토콜 버전이 필요해요. 새 이벤트와 새 추가 항목은 더할 수 있어요. 받는 쪽이 모르는 것은 무시하기 때문이에요.
+- **피커 구역, `__fill`, 설정 summary, `rbt-tokens`**도 버전을 올리지 않고 들어왔어요. `__fill`은 예전 코어가 절대 보내지 않는 동사이고, `fill`을 선언한 애드온에만 보내요. `summary`는 설정에 하나 늘어난 선택 필드라서 예전 코어는 무시하고, 매니페스트 캐시 세대 6 덕분에 새 코어는 애드온에 다시 물어봐요. `rbt-tokens`는 내보내기 추가 항목이 하나 늘어난 것이라서, 모르는 애드온은 무시해요. `PickRequest.Sections`는 "pick 요청의 새 선택 필드"의 유일한 예외예요. 그리는 내용을 바꾸므로, 예전 코어는 이것을 말없이 버리지 않고 거부해요(머리글 없는 요청으로 보여요). 이 저장소의 코어와 애드온이 함께 나가기 때문에만 받아들일 수 있는 방식이에요. 예전 코어에서도 돌아야 하는 애드온은 평평한 요청만 써요.
+- **이 모양들은 프로토콜 1 안에서 고정이에요.** `events` 필드, `__event` 요청과 응답, `MW_EVENT_DEPTH`, `repo.list` 요청과 응답, `rbt-cookies`와 `rbt-tokens`가 있는 `ExportRequest.Extras`, `PickRequest.Sections`, `__fill` 요청과 응답, `<command>.original` 키, `wraps` 필드, `run --wrap`이 대비책으로 넘어가는 방식은 프로토콜 1 안에서 절대 바뀌지 않아요. 하나라도 바꾸려면 규약의 다른 모양과 마찬가지로 새 프로토콜 버전이 필요해요. 새 이벤트와 새 추가 항목은 더할 수 있어요. 받는 쪽이 모르는 것은 무시하기 때문이에요.
 - **도움말과 탭 완성은 이번 릴리스부터 필수예요.** 이 저장소에 들어 있는 애드온은 `help`를 선언하고 `__complete`에 답해야 하고, 적합성 테스트가 이를 강제해요. 다른 애드온도 같게 하기를 기대해요. 예전 애드온도 계속 동작해요. `__complete`를 받지 않고, 함수는 전과 같이 정의되고, `doctor`가 `help` 또는 `complete`를 선언하지 않았다는 경고(종료 코드 1)를 보여 줘요. SDK의 `CommandSpec`과 `CompleteArgs`를 쓰면 둘 다 쉽게 맞출 수 있어요. 예전 코어가 실행한 애드온은 `MW_COMMAND_NAMES`도 `MW_UI`도 받지 못하므로, SDK가 매니페스트의 기본 이름과 유니코드 기호로 되돌아가요.
 - **새 버전 필요:** 동사, 환경 변수, 디렉티브 op, 매니페스트 필드를 없애거나 이름을 바꾸는 경우. 기존 필드의 의미를 바꾸거나, 예전에 불러와지던 매니페스트를 무효로 만들거나, 소비자가 이미 파싱하는 응답의 모양을 바꾸는 경우도 마찬가지예요.
 - **예약 필드**(`init.inputs`)는 지금도 디코딩하고 검증해요. 그래서 나중에 실제로 쓰기 시작해도 버전을 올릴 필요가 없어요. 잘못된 값은 지금 거부하기 때문에, 나중 릴리스가 예전 매니페스트 때문에 놀랄 일도 없어요. `wraps`도 rbt 애드온이 나오기 전까지는 이렇게 예약돼 있었어요. 지금은 처음 정한 모양 그대로 실제로 쓰여요.
@@ -422,4 +505,5 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 - 새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 `addon.ContractEnv`에도 넣으세요. `addon.ContractEnv`는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개, `MW_DOCTOR_ONLINE`, `MW_COMMAND_NAMES`, `MW_UI`, `MW_EVENT_DEPTH`는 예외예요. 모든 호출이 받는 변수가 아니기 때문이에요.
 - 새 생명주기 한도는 위의 한도 표와 `TestLimitsCompose`에도 넣으세요.
 - 새 이벤트에는 `pkg/protocol/event.go`에 상수를 넣고 그 옆에 타입이 있는 데이터 구조체를 두세요. 듣는 쪽이 그 이벤트를 놓쳤을 때 무엇을 보고 바로잡을지 적어 두고([설계 규칙](#the-design-rule) 참고), `internal/cli/notify_test.go`에서 그 이벤트를 검사하세요.
+- `PickRequest`나 `PickSection`의 새 필드는 `picker.Sanitized`에서도 복사해야 해요. 그러지 않으면 `TestSanitizedKeepsEveryField`가 실패해요. 그리는 내용을 바꾸는 필드는 `Sections`처럼 예전 코어가 거부하므로, 필드의 문서 주석에 그렇게 적어 두세요.
 - 새로 감싸는 명령은 프로토콜을 바꿀 필요가 없어요. `wraps`에 적고, id가 같은 명령을 추가하고, 원래 명령을 가리키는 메시지는 모두 `Context.OriginalName`으로 만드세요.
