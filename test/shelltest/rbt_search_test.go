@@ -148,6 +148,21 @@ func TestRbtSearch(t *testing.T) {
 			}
 		})
 
+		t.Run("Tab moves to the bugs section", func(t *testing.T) {
+			h, s := searchHome(t)
+			r := s.RunKeys(`review search > "$MW_OUT/pick"`, Key{WaitFor: searchPicker, Send: "\t\r"})
+			if r.RC != 0 {
+				t.Fatalf("review search + Tab Enter rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			// Tab jumped to the first bug, JIRA-1, which prints its requests' lines.
+			if got, want := readOut(t, h, "pick"), "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"; got != want {
+				t.Errorf("stdout = %q, want %q (the bug JIRA-1)\ntranscript:\n%s", got, want, s.Transcript())
+			}
+			if !strings.Contains(s.Transcript(), "tab/←→ section") {
+				t.Errorf("the footer never named the section keys\ntranscript:\n%s", s.Transcript())
+			}
+		})
+
 		t.Run("Esc prints nothing and exits 130", func(t *testing.T) {
 			h, s := searchHome(t)
 			before := reviewRecords(h)

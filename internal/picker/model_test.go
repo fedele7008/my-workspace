@@ -1235,3 +1235,84 @@ func TestSectionsScroll(t *testing.T) {
 		}
 	}
 }
+
+var (
+	keyTab      = tea.KeyPressMsg{Code: tea.KeyTab}
+	keyShiftTab = tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	keyLeft     = tea.KeyPressMsg{Code: tea.KeyLeft}
+	keyRight    = tea.KeyPressMsg{Code: tea.KeyRight}
+)
+
+// TestSectionKeys (D-13): Tab and Right jump to the first row of the next visible
+// section, Shift-Tab and Left to the previous one, wrapping around; with one
+// visible section (or a flat request) they do nothing. The query has no cursor
+// (research C1), so no key loses a job.
+func TestSectionKeys(t *testing.T) {
+	for msg, want := range map[tea.KeyPressMsg]string{keyTab: "tab", keyShiftTab: "shift+tab", keyLeft: "left", keyRight: "right"} {
+		if msg.String() != want {
+			t.Fatalf("key %v is %q, want %q", msg, msg.String(), want)
+		}
+	}
+	// at is the cursor line; on reports whether the cursor row is the one whose
+	// first cell is first (p72-fix's bugs cell also says JIRA-1).
+	at := func(m Model) string { t.Helper(); return cursorLine(t, m) }
+	on := func(m Model, first string) bool { t.Helper(); return strings.HasPrefix(at(m), "▸ "+first+" ") }
+	m := send(t, New(twoSections()), resize(120, 40))
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want string
+	}{
+		{keyTab, "JIRA-1"}, {keyTab, "p72-fix"}, {keyRight, "JIRA-1"}, {keyRight, "p72-fix"},
+		{keyShiftTab, "JIRA-1"}, {keyShiftTab, "p72-fix"}, {keyLeft, "JIRA-1"}, {keyLeft, "p72-fix"},
+	} {
+		m = send(t, m, step.key)
+		if !on(m, step.want) {
+			t.Fatalf("after %s: cursor line %q, want %s", step.key, at(m), step.want)
+		}
+	}
+	// From the second row of a section, back goes to the previous section's first
+	// row (wrapping to bugs), forward to the next section's first row.
+	second := send(t, m, keyDown)
+	if !on(second, "p73-ui") {
+		t.Fatalf("Down moves by one row: cursor line %q", at(second))
+	}
+	if got := at(send(t, second, keyLeft)); !strings.HasPrefix(got, "▸ JIRA-1 ") {
+		t.Errorf("Left from p73-ui: %q, want JIRA-1", got)
+	}
+	if got := at(send(t, second, keyTab)); !strings.HasPrefix(got, "▸ JIRA-1 ") {
+		t.Errorf("Tab from p73-ui: %q, want JIRA-1", got)
+	}
+	if got := at(send(t, send(t, m, keyTab), keyUp)); !strings.HasPrefix(got, "▸ p73-ui ") {
+		t.Errorf("Up from the first bug: %q, want p73-ui", got)
+	}
+	// Typing still edits the query.
+	if typedM := send(t, send(t, m, keyTab), typed("lo")...); prompt(typedM) != "> lo" {
+		t.Errorf("prompt after Tab and typing = %q, want \"> lo\"", prompt(typedM))
+	}
+	// One visible section, and a flat request: the four keys leave the cursor.
+	one := send(t, m, typed("login")...)
+	flat := send(t, New(threeProfiles()), keyDown)
+	for _, k := range []tea.KeyPressMsg{keyTab, keyRight, keyShiftTab, keyLeft} {
+		if got := at(send(t, one, k)); !strings.HasPrefix(got, "▸ JIRA-1 ") {
+			t.Errorf("%s with one visible section moved the cursor to %q", k, got)
+		}
+		if got := cursorRow(t, send(t, flat, k)); !strings.HasPrefix(got, "▸ p72 ") {
+			t.Errorf("%s in a flat picker moved the cursor to %q", k, got)
+		}
+	}
+}
+
+// TestSectionHint (D-13): the footer names the section keys only when more than
+// one section is visible; otherwise it is exactly the n/m count.
+func TestSectionHint(t *testing.T) {
+	m := send(t, New(twoSections()), resize(120, 40))
+	if got := footer(m); got != "3/3  tab/←→ section" {
+		t.Errorf("footer = %q, want %q", got, "3/3  tab/←→ section")
+	}
+	if got := footer(send(t, m, typed("login")...)); got != "1/3" {
+		t.Errorf("footer with one visible section = %q, want 1/3", got)
+	}
+	if got := footer(New(threeProfiles())); got != "3/3" {
+		t.Errorf("flat footer = %q, want 3/3", got)
+	}
+}
