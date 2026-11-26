@@ -138,6 +138,112 @@ func TestCheckBugFields(t *testing.T) {
 	}
 }
 
+// TestCheckBugPatterns: a list that cannot be saved is refused with the entry
+// named, counting from 1 (D-23).
+func TestCheckBugPatterns(t *testing.T) {
+	plain := BugPattern{Match: `[Bb]ug[ _-]?([0-9]+)`}
+	tmpl := BugPattern{Match: `(JIRA)-?([0-9]+)`, ID: `{1}-{2}`}
+	for _, ok := range [][]BugPattern{nil, {}, {plain}, {tmpl}, {plain, tmpl}, make16(plain)} {
+		if err := checkBugPatterns(ok); err != nil {
+			t.Errorf("checkBugPatterns(%q) = %v, want ok", ok, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		ps   []BugPattern
+		want string
+	}{
+		{"a newline in the match", []BugPattern{plain, {Match: "a\nb"}}, "bug pattern 2"},
+		{"a control character in the match", []BugPattern{{Match: "a\x1bb"}}, "bug pattern 1"},
+		{"a control character in the id", []BugPattern{plain, plain, {Match: "(a)", ID: "{1}\t"}}, "bug pattern 3"},
+		{"17 entries", append(make16(plain), plain), "bug pattern 17"},
+		{"a 257-byte match", []BugPattern{plain, {Match: strings.Repeat("a", maxBugPattern+1)}}, "bug pattern 2"},
+		{"a match that does not compile", []BugPattern{{Match: "("}}, "bug pattern 1"},
+		{"a template group the match lacks", []BugPattern{plain, {Match: "(a)", ID: "{2}"}}, "bug pattern 2"},
+		{"an empty match", []BugPattern{{Match: ""}}, "bug pattern 1"},
+	} {
+		err := checkBugPatterns(tc.ps)
+		if err == nil || !isRefusal(err) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want a refusal naming %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func make16(p BugPattern) []BugPattern {
+	ps := make([]BugPattern, maxBugPatterns)
+	for i := range ps {
+		ps[i] = p
+	}
+	return ps
+}
+
+// TestCheckBugDetect: bug_detect is on or off in any spelling parseOnOff knows.
+func TestCheckBugDetect(t *testing.T) {
+	for _, ok := range []string{"", "on", "off", "ON", "true", "no", "Yes", "FALSE"} {
+		if err := checkBugDetect(ok); err != nil {
+			t.Errorf("checkBugDetect(%q) = %v, want ok", ok, err)
+		}
+	}
+	for _, bad := range []string{"maybe", "1", "o n", "onn"} {
+		err := checkBugDetect(bad)
+		if err == nil || !isRefusal(err) || !strings.Contains(err.Error(), "bug_detect must be on or off") {
+			t.Errorf("checkBugDetect(%q) = %v, want the on/off refusal", bad, err)
+		}
+	}
+}
+
+// TestCheckBugFieldsNew: a save checks bug_patterns and bug_detect only when they
+// changed, like the other bug fields; Add and Update refuse a bad new value and
+// leave the file alone.
+func TestCheckBugFieldsNew(t *testing.T) {
+	bad := Profile{BugPatterns: []BugPattern{{Match: "("}}, BugDetect: "maybe"}
+	if err := checkBugFields(bad, Profile{}); err == nil {
+		t.Error("bad patterns and bug_detect accepted for a new profile")
+	}
+	if err := checkBugFields(bad, bad); err != nil {
+		t.Errorf("unchanged stored values were refused: %v", err)
+	}
+	if err := checkBugFields(Profile{BugPatterns: []BugPattern{{Match: "("}}}, Profile{}); err == nil || !strings.Contains(err.Error(), "bug pattern 1") {
+		t.Errorf("a new bad pattern: err = %v", err)
+	}
+	if err := checkBugFields(Profile{BugDetect: "maybe"}, Profile{}); err == nil || !strings.Contains(err.Error(), "bug_detect") {
+		t.Errorf("a new bad bug_detect: err = %v", err)
+	}
+	if err := checkBugFields(Profile{BugDetect: "off", BugPatterns: []BugPattern{{Match: `x([0-9]+)`}}}, Profile{}); err != nil {
+		t.Errorf("good values: %v", err)
+	}
+
+	ps := &ProfileStore{Path: filepath.Join(t.TempDir(), "rbt.yaml")}
+	if err := ps.Add(Profile{Name: "w", BugPatterns: []BugPattern{{Match: "(a)", ID: "{2}"}}}); !isRefusal(err) || !strings.Contains(err.Error(), "bug pattern 1") {
+		t.Errorf("Add with a bad template: err = %v, want a refusal naming the entry", err)
+	}
+	if err := ps.Add(Profile{Name: "w", BugDetect: "maybe"}); !isRefusal(err) {
+		t.Errorf("Add with bug_detect maybe: err = %v, want a refusal", err)
+	}
+	if _, err := os.Stat(ps.Path); err == nil {
+		t.Error("a refused Add created rbt.yaml")
+	}
+	// A hand-edited pattern that does not compile keeps the profile, and an
+	// unrelated update succeeds over it; changing the patterns to a bad list fails.
+	if err := os.WriteFile(ps.Path, []byte("schema: 1\nprofiles:\n  - name: w\n    bug_patterns:\n      - '('\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, warns, err := ps.Load()
+	if err != nil || len(f.Profiles) != 1 || len(warns) != 0 {
+		t.Fatalf("Load = %+v, %q, %v; loading never compiles", f, warns, err)
+	}
+	if _, err := ps.Update("w", func(p *Profile) error { p.Server = "https://rb.test"; return nil }); err != nil {
+		t.Errorf("an unrelated update over a stored bad pattern: %v", err)
+	}
+	before, _ := os.ReadFile(ps.Path)
+	if _, err := ps.Update("w", func(p *Profile) error { p.BugPatterns = append(p.BugPatterns, BugPattern{Match: "ok"}); return nil }); err == nil {
+		t.Error("an update that keeps a bad pattern in a changed list was accepted")
+	}
+	if after, _ := os.ReadFile(ps.Path); !bytes.Equal(after, before) {
+		t.Error("a refused Update changed the file")
+	}
+}
+
 const jiraTmpl = "https://jira.example/browse/{id}"
 
 // linkApp is an App over an rbt.yaml holding the given profiles (default is the
