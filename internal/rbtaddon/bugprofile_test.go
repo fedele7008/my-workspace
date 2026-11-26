@@ -1,8 +1,13 @@
 package rbtaddon
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"my-workspace/pkg/addonsdk"
 )
 
 func TestBranchBug(t *testing.T) {
@@ -113,4 +118,151 @@ func TestCheckBugFields(t *testing.T) {
 	if err := checkBugFields(Profile{BugURL: "ftp://y/{id}"}, Profile{BugURL: "https://x/{id}"}); err == nil {
 		t.Error("changing to a bad bug_url was accepted")
 	}
+}
+
+const jiraTmpl = "https://jira.example/browse/{id}"
+
+// linkApp is an App over an rbt.yaml holding the given profiles (default is the
+// default profile's name). resolved counts how many times the active profile was
+// looked up (one read of MW_RBT_PROFILE per lookup).
+func linkApp(t *testing.T, def string, profiles ...Profile) (a *App, resolved *int) {
+	t.Helper()
+	dir := t.TempDir()
+	ps := &ProfileStore{Path: filepath.Join(dir, "rbt.yaml")}
+	for _, p := range profiles {
+		if err := ps.Add(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if def != "" {
+		if err := ps.SetDefault(def); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := 0
+	a = &App{
+		Ctx:    addonsdk.Context{AddonConfig: ps.Path, ConfigDir: dir, CommandID: "review"},
+		Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
+		Getenv: func(k string) string {
+			if k == envProfile {
+				n++
+			}
+			return ""
+		},
+	}
+	return a, &n
+}
+
+// mustLinker is a.bugLinker() that fails the test instead of returning nil.
+func mustLinker(t *testing.T, a *App) func(Bug) string {
+	t.Helper()
+	link := a.bugLinker()
+	if link == nil {
+		t.Fatal("bugLinker() = nil, want a linker")
+	}
+	return link
+}
+
+func TestBugLinker(t *testing.T) {
+	work := Profile{Name: "work", Server: "https://rb.example.com", BugURL: jiraTmpl}
+	plain := Profile{Name: "plain", Server: "https://rb.example.com"}
+
+	t.Run("no rbt.yaml or no bug_url anywhere is nil and never resolves a profile", func(t *testing.T) {
+		a, n := linkApp(t, "")
+		if a.bugLinker() != nil {
+			t.Error("no profiles: want nil")
+		}
+		a, n = linkApp(t, "plain", plain)
+		if a.bugLinker() != nil || *n != 0 {
+			t.Errorf("no bug_url: linker nil = %v, resolved %d times, want nil and 0", a.bugLinker() == nil, *n)
+		}
+		if (&App{}).bugLinker() != nil {
+			t.Error("no config path: want nil")
+		}
+	})
+
+	t.Run("a bug takes the template of the profile stored on it", func(t *testing.T) {
+		a, n := linkApp(t, "plain", work, plain)
+		link := mustLinker(t, a)
+		if got := link(Bug{ID: "JIRA-1", Profile: "work"}); got != "https://jira.example/browse/JIRA-1" {
+			t.Errorf("link = %q", got)
+		}
+		if *n != 0 {
+			t.Errorf("the active profile was resolved %d times for a bug with its own profile, want 0", *n)
+		}
+	})
+
+	t.Run("a stored profile without bug_url gives no link and does not fall through", func(t *testing.T) {
+		a, n := linkApp(t, "work", work, plain)
+		if got := mustLinker(t, a)(Bug{ID: "JIRA-1", Profile: "plain"}); got != "" {
+			t.Errorf("link = %q, want none", got)
+		}
+		if *n != 0 {
+			t.Errorf("resolved %d times, want 0", *n)
+		}
+	})
+
+	t.Run("no profile on the bug, or a profile that is gone, uses the active profile", func(t *testing.T) {
+		a, _ := linkApp(t, "work", work, plain)
+		link := mustLinker(t, a)
+		for _, b := range []Bug{{ID: "JIRA-1"}, {ID: "JIRA-1", Profile: "gone"}} {
+			if got := link(b); got != "https://jira.example/browse/JIRA-1" {
+				t.Errorf("link(%+v) = %q, want the active template", b, got)
+			}
+		}
+	})
+
+	t.Run("an active profile with no bug_url gives no fallback link", func(t *testing.T) {
+		a, _ := linkApp(t, "plain", work, plain)
+		if got := mustLinker(t, a)(Bug{ID: "JIRA-1"}); got != "" {
+			t.Errorf("link = %q, want none", got)
+		}
+	})
+
+	t.Run("no active profile at all gives no fallback link", func(t *testing.T) {
+		a, _ := linkApp(t, "", work)
+		if got := mustLinker(t, a)(Bug{ID: "JIRA-1"}); got != "" {
+			t.Errorf("link = %q, want none", got)
+		}
+	})
+
+	t.Run("the ID is escaped strictly", func(t *testing.T) {
+		a, _ := linkApp(t, "work", work)
+		if got := mustLinker(t, a)(Bug{ID: "A B", Profile: "work"}); got != "https://jira.example/browse/A%20B" {
+			t.Errorf("link = %q", got)
+		}
+	})
+
+	t.Run("a hand-edited template that fails the check gives no link", func(t *testing.T) {
+		a, _ := linkApp(t, "work", work)
+		yml := "schema: 1\ndefault: work\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    bug_url: ftp://x/{id}\n"
+		if err := os.WriteFile(a.Ctx.AddonConfig, []byte(yml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := mustLinker(t, a)
+		if got := link(Bug{ID: "X-1", Profile: "work"}); got != "" {
+			t.Errorf("link = %q, want none for an ftp template", got)
+		}
+	})
+
+	t.Run("the active profile is resolved at most once for many bugs", func(t *testing.T) {
+		a, n := linkApp(t, "work", work)
+		link := mustLinker(t, a)
+		for _, id := range []string{"A-1", "A-2", "A-3"} {
+			if link(Bug{ID: id}) == "" {
+				t.Errorf("no link for %s", id)
+			}
+		}
+		if *n != 1 {
+			t.Errorf("the active profile was resolved %d times, want 1", *n)
+		}
+	})
+
+	t.Run("resolving the active profile prints nothing", func(t *testing.T) {
+		a, _ := linkApp(t, "work", work)
+		mustLinker(t, a)(Bug{ID: "A-1"})
+		if got := a.Stderr.(*bytes.Buffer).String(); got != "" {
+			t.Errorf("stderr = %q, want empty", got)
+		}
+	})
 }

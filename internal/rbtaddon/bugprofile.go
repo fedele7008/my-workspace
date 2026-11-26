@@ -119,3 +119,7 @@ func branchBug(pattern, branch string) (id string, ok bool, err error) {
 func expandBugURL(tmpl, id string) string {
 	return strings.ReplaceAll(tmpl, bugURLPlace, strings.ReplaceAll(url.QueryEscape(id), "+", "%20"))
 }
+
+// bugLinker returns the function that gives a bug its tracker link, or nil when
+// there is nothing to link.
+func (a *App) bugLinker() func(Bug) string { return nil }
