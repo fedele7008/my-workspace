@@ -333,6 +333,83 @@ profiles:
 			t.Errorf("profiles = %d, err = %v, want 8", len(f.Profiles), err)
 		}
 	})
+	t.Run("bug fields: written when valid, refused when invalid, kept when hand-edited", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "bad", BugURL: "ftp://x/{id}"}); err == nil || !strings.Contains(err.Error(), "bug-url") {
+			t.Errorf("Add with ftp bug_url: err = %v, want a refusal naming bug-url", err)
+		}
+		if _, err := os.Stat(s.Path); err == nil && strings.Contains(readFile(t, s), "bad") {
+			t.Error("a refused Add wrote the profile")
+		}
+		if err := s.Add(Profile{Name: "bad", BugFromBranch: "("}); err == nil || !strings.Contains(err.Error(), "bug-from-branch") {
+			t.Errorf("Add with bad regex: err = %v", err)
+		}
+		good := Profile{Name: "w", Server: "https://rb.test", BugFromBranch: `[A-Z]+-[0-9]+`, BugURL: "https://jira.example/browse/{id}"}
+		if err := s.Add(good); err != nil {
+			t.Fatal(err)
+		}
+		text := readFile(t, s)
+		if !strings.Contains(text, "bug_from_branch:") || !strings.Contains(text, "bug_url:") {
+			t.Errorf("rbt.yaml lacks the bug keys:\n%s", text)
+		}
+		f, warns, err := s.Load()
+		if err != nil || len(warns) != 0 || len(f.Profiles) != 1 || f.Profiles[0].BugURL != good.BugURL || f.Profiles[0].BugFromBranch != good.BugFromBranch {
+			t.Errorf("Load = %+v, %v, %v", f, warns, err)
+		}
+		// Update that sets a new invalid bug_url is refused and the file is untouched.
+		before := readFile(t, s)
+		if _, err := s.Update("w", func(p *Profile) error { p.BugURL = "https://x/"; return nil }); err == nil || !strings.Contains(err.Error(), "bug-url") {
+			t.Errorf("Update with a bug_url lacking {id}: err = %v", err)
+		}
+		if readFile(t, s) != before {
+			t.Error("a refused Update changed the file")
+		}
+		// Clearing works.
+		if _, err := s.Update("w", func(p *Profile) error { p.BugURL = ""; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(readFile(t, s), "bug_url:") {
+			t.Error("clearing bug_url left the key")
+		}
+	})
+	t.Run("a hand-edited invalid bug value keeps the profile", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n    server: https://rb.test\n    bug_from_branch: \"(\"\n    bug_url: \"ftp://x\"\n")
+		f, warns, err := s.Load()
+		if err != nil || len(f.Profiles) != 1 {
+			t.Fatalf("Load = %+v, %v, %v; the profile must survive", f, warns, err)
+		}
+		for _, w := range warns {
+			if strings.Contains(w, "ignored") {
+				t.Errorf("warning %q: the profile was dropped", w)
+			}
+		}
+		if f.Profiles[0].BugFromBranch != "(" || f.Profiles[0].BugURL != "ftp://x" {
+			t.Errorf("profile = %+v", f.Profiles[0])
+		}
+		// An update that does not touch the bug fields succeeds although they are invalid.
+		if _, err := s.Update("w", func(p *Profile) error { p.Server = "https://rb2.test"; return nil }); err != nil {
+			t.Errorf("Update of server over invalid stored bug fields: %v", err)
+		}
+		if !strings.Contains(readFile(t, s), "bug_from_branch") {
+			t.Error("the hand-edited key was lost")
+		}
+	})
+	t.Run("bug fields are wrapper-only: no options, nothing injected", func(t *testing.T) {
+		p := Profile{Name: "b", BugFromBranch: "x", BugURL: "https://x/{id}"}
+		if p.hasOptions() {
+			t.Error("hasOptions is true for a profile with only bug fields")
+		}
+		for _, verb := range []string{"post", "status", "diff"} {
+			if got := buildPlan(verb, nil, selected(p)).Argv; len(got) != 2 {
+				t.Errorf("buildPlan(%s) = %q, want nothing injected", verb, got)
+			}
+		}
+		withServer := Profile{Name: "b", Server: "https://rb.test", BugURL: "https://x/{id}"}
+		if got := buildPlan("post", nil, selected(withServer)).Argv; strings.Join(got, " ") != "rbt post --server=https://rb.test" {
+			t.Errorf("argv = %q", got)
+		}
+	})
 	t.Run("no credential field exists", func(t *testing.T) {
 		for _, f := range profileFields {
 			if strings.Contains(f.key, "user") || strings.Contains(f.key, "pass") {

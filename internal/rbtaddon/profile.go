@@ -51,6 +51,8 @@ type Profile struct {
 	Publish        bool
 	Open           bool
 	DisableProxy   bool
+	BugFromBranch  string
+	BugURL         string
 	// Extra holds further `--option=value` tokens, injected for every verb whose
 	// rbt 0.6 table lists the option.
 	Extra []string
