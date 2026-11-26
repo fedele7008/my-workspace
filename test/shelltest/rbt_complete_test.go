@@ -6,8 +6,8 @@ import (
 )
 
 // rbtCompleteHome starts a live shell of kind sh in a home with the rbt add-on
-// enabled, two profiles (work, the default, and other) and one review request
-// alias, p72-fix on work's server. The fake rbt is first on PATH and logs every
+// enabled, two profiles (work, the default, and other), one bug, JIRA-1, and one
+// review request alias, p72-fix on work's server, filed under that bug. The fake rbt is first on PATH and logs every
 // call it gets to fake.log, so a test can tell which line Tab really built.
 func rbtCompleteHome(t *testing.T, sh Shell) (*Home, *Session, string) {
 	t.Helper()
@@ -22,7 +22,8 @@ func rbtCompleteHome(t *testing.T, sh Shell) (*Home, *Session, string) {
 		"review profile add work --server https://rb.test",
 		"review profile add other --server https://other.test",
 		"review profile use work --global",
-		"review alias add 4567 p72-fix --server https://rb.test",
+		"review bug add JIRA-1",
+		"review alias add 4567 p72-fix --bug JIRA-1 --server https://rb.test",
 	} {
 		if r := s.Run(cmd); r.RC != 0 {
 			t.Fatalf("%q rc = %d\ntranscript:\n%s", cmd, r.RC, s.Transcript())
@@ -74,6 +75,24 @@ func TestRbtComplete(t *testing.T) {
 				}
 				if log := fakeLog(t, logPath); !strings.Contains(log, "-r\x004567\x00") {
 					t.Errorf("`review update p7<Tab>` did not post to request 4567; the fake rbt saw %q\ntranscript:\n%s", log, s.Transcript())
+				}
+
+				// A bug ID (04.3 D-17): `review update JI` completes to the recorded bug
+				// JIRA-1, and the completed line posts to that bug's one request.
+				if r := s.RunTab("review update JI", "RA-1"); r.RC != 0 {
+					t.Fatalf("review update JI<Tab> rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if log := fakeLog(t, logPath); !strings.Contains(log, "-r\x004567\x00") || !strings.Contains(log, "--bugs-closed=JIRA-1\x00") {
+					t.Errorf("`review update JI<Tab>` did not post to request 4567 under JIRA-1; the fake rbt saw %q\ntranscript:\n%s", log, s.Transcript())
+				}
+
+				// The value of --bug: `rbt post --bug JI` completes to JIRA-1, which then
+				// reaches the fake rbt as --bugs-closed.
+				if r := s.RunTab("rbt post --bug JI", "RA-1"); r.RC != 0 {
+					t.Fatalf("rbt post --bug JI<Tab> rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+				}
+				if log := fakeLog(t, logPath); strings.Count(log, "--bugs-closed=JIRA-1\x00") < 2 {
+					t.Errorf("`rbt post --bug JI<Tab>` did not send JIRA-1; the fake rbt saw %q\ntranscript:\n%s", log, s.Transcript())
 				}
 			})
 		}

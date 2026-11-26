@@ -95,13 +95,23 @@ func answer(cs []protocol.CompleteCandidate) protocol.CompleteAnswer {
 	return protocol.CompleteAnswer{Candidates: cs}
 }
 
-// ownFlagCandidates are the wrapper's own flags (D-04).
+// ownFlagCandidates are the wrapper's own flags that stand before the verb as well
+// as after it (D-04).
 func ownFlagCandidates() []protocol.CompleteCandidate {
 	return []protocol.CompleteCandidate{
 		cand("--profile", "use this rbt profile for this call"),
 		cand("-P", "use this rbt profile for this call"),
 		cand("--no-profile", "add no profile options to this call"),
 		cand("--dry-run", "show the rbt command line and run nothing"),
+	}
+}
+
+// bugFlagCandidates are the bug flags: they work only after the verb post and for
+// update, so they are offered nowhere else (D-17, D-09).
+func bugFlagCandidates() []protocol.CompleteCandidate {
+	return []protocol.CompleteCandidate{
+		cand("--bug", "file the post under this bug (repeat or use commas)"),
+		cand("--no-bugs", "no bug IDs from the saved record or the branch"),
 	}
 }
 
@@ -161,10 +171,16 @@ func (a *App) completeRbtVerb(verb string, words []string, skip []string) protoc
 	if len(words) >= 2 && isProfileFlag(words[len(words)-2]) {
 		return answer(a.profileNames(cur))
 	}
+	if verb == "post" && len(words) >= 2 && words[len(words)-2] == "--bug" {
+		return answer(a.bugIDs(cur))
+	}
 	if !strings.HasPrefix(cur, "-") || strings.Contains(cur, "=") {
 		return answer(nil)
 	}
 	cs := withPrefix(ownFlagCandidates(), cur)
+	if verb == "post" {
+		cs = append(cs, withPrefix(bugFlagCandidates(), cur)...)
+	}
 	for _, o := range verbOptions[verb] {
 		if slices.Contains(skip, o.Dest) {
 			continue
@@ -244,31 +260,51 @@ func (a *App) completeVerb(sc subcommand, words []string) protocol.CompleteAnswe
 	return answer(nil)
 }
 
-// completeUpdate completes `update <alias> [own flags] [rbt post options]`: own
-// flags may stand before the alias, the alias comes first, and after it the words
-// are rbt post's options (update sets -r itself, so -r and -u are not offered).
+// completeUpdate completes `update <alias or bug> [own flags] [rbt post options]`:
+// own flags (the bug pair too) may stand before the target, the target comes first,
+// and after it the words are rbt post's options (update sets -r itself, so -r and
+// -u are not offered). The target is an alias or a bug id.
 func (a *App) completeUpdate(words []string) protocol.CompleteAnswer {
 	head, cur := words[:len(words)-1], words[len(words)-1]
 	i := 0
+	var value func(string) []protocol.CompleteCandidate // set when the last word is a flag's value
 	for i < len(head) {
 		switch w := head[i]; {
-		case w == "--dry-run" || w == "--no-profile":
+		case w == "--dry-run" || w == "--no-profile" || w == "--no-bugs":
 			i++
 		case isProfileFlag(w):
 			i += 2
-		case strings.HasPrefix(w, "--profile=") || (strings.HasPrefix(w, "-P") && len(w) > 2):
+			value = a.profileNames
+		case w == "--bug":
+			i += 2
+			value = a.bugIDs
+		case strings.HasPrefix(w, "--profile=") || (strings.HasPrefix(w, "-P") && len(w) > 2) || strings.HasPrefix(w, "--bug="):
 			i++
 		default:
 			return a.completeRbtVerb("post", words, []string{"rid", "update"})
 		}
 	}
-	if i > len(head) { // the last word is a --profile's value
-		return answer(a.profileNames(cur))
+	if i > len(head) { // the last word is the value of --profile or --bug
+		return answer(value(cur))
 	}
 	if strings.HasPrefix(cur, "-") {
-		return answer(withPrefix(ownFlagCandidates(), cur))
+		return answer(withPrefix(slices.Concat(ownFlagCandidates(), bugFlagCandidates()), cur))
 	}
-	return answer(a.aliasNames(cur))
+	return answer(dedupe(slices.Concat(a.aliasNames(cur), a.bugIDs(cur))))
+}
+
+// dedupe keeps the first candidate of each value, so an alias that is also a bug id
+// is offered once, as the alias.
+func dedupe(cs []protocol.CompleteCandidate) []protocol.CompleteCandidate {
+	seen := map[string]bool{}
+	var out []protocol.CompleteCandidate
+	for _, c := range cs {
+		if !seen[c.Value] {
+			seen[c.Value] = true
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // groupSubs are the sub-verbs of each verb group with a one-line description.
