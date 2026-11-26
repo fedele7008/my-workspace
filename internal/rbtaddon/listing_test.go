@@ -134,9 +134,10 @@ func TestListingHeaders(t *testing.T) {
 		if e.errb.Len() != 0 {
 			t.Errorf("stderr = %q, want empty", e.errb)
 		}
-		// link with no arguments still lists (Plan 13 turns it into the picker)
-		if rc := link(e); rc != 0 || e.out.String() != want {
-			t.Errorf("link alone: rc = %d, stdout = %q, want the listing", rc, e.out)
+		// link with no arguments picks (Plan 13); without a terminal it lists
+		// nothing and names link ls
+		if rc := link(e); rc != 75 || e.out.Len() != 0 || !strings.Contains(e.errb.String(), "list the links with review link ls") {
+			t.Errorf("link alone: rc = %d, stdout = %q, stderr = %q, want 75 and the hint", rc, e.out, e.errb)
 		}
 
 		e = newLinkEnv(t, Link{"p72", "work"}, Link{"notes", "other"})
