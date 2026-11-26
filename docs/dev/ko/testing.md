@@ -339,6 +339,12 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 레인 컨테이너를 어떻게 막아 두는지, `test/shelltest`에 어떤 도우미가 있는지 설명해요. 셸 테스트를 쓰거나 디버깅할 때 읽어 보세요.
 
+단위 테스트가 함께 쓰는 도우미도 몇 개 있어요. 이것들은 `make test`로 여러분의 컴퓨터에서 돌아요.
+
+- `internal/rbtaddon/gitrepo_test.go`의 `newGitRepo`는 버그 찾기 테스트를 위해 `t.TempDir`에 일회용 git 저장소를 만들고 `main`에 커밋 하나를 올려요. 먼저 `isolateGit`을 부르는데, 이 함수는 `HOME`, `XDG_CONFIG_HOME`, 시스템 설정을 여러분의 컴퓨터 밖으로 돌리고 `GIT_DIR`과 그 친척 변수를 비워요. 그래서 여러분의 git 설정이 끼어들지 않아요. 가장 오래된 레인의 git인 git 2.25에 있는 기능만 쓰고, git이 설치되어 있지 않으면 테스트를 건너뛰어요.
+- `internal/cli/addons_enable_test.go`의 `knownTail`은 알려진 키를 빈 값과 주석과 함께 담은 블록을 만들어요. 코어가 파일을 쓸 때마다 그 키가 없는 `config.yaml` 끝에 붙이는 블록이에요. 쓴 파일을 바이트 단위로 비교하는 테스트는 키를 손으로 베끼는 대신 이 블록을 기대값에 붙여요.
+- `internal/rbtaddon/profile_test.go`의 `filledBody`는 rbt 프로필 항목의 모든 키를 빈 값과 주석과 함께, 애드온이 쓰는 순서대로 담고 있어요. 채우기 테스트와 저장 테스트가 이것과 비교해요.
+
 ### 컨테이너를 잠그는 방법
 
 컨테이너는 `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges`, tmpfs `/tmp`와 `/home/tester`, 사용자 1000으로 실행돼요.
@@ -351,7 +357,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 - **모드.** `Interactive`는 오래 살아 있는 대화형 셸이고, `Login`(`-l -i`)은 로그인 시작 파일까지 읽어요. `NonInteractive`는 단계마다 새 `<shell> -c`를 띄우고, `BASH_ENV`, `.zshenv`, `config.fish`로 rc를 읽어요. `ForEachShellMode`는 모든 조합마다 테스트를 `<lane>/<shell>/<mode>` 하위 테스트로 돌려요.
 - **조작 방법.** `Run`은 명령 줄을 보내고 종료 코드와 작업 디렉터리를 돌려줘요. `RunEnv`는 그 뒤에 지정한 변수도 읽어요. `RunKeys`는 터미널을 읽는 명령용이에요. `Key{WaitFor, Send}`마다 기록에 텍스트가 나타나기를 기다린 뒤 키를 보내요.
-- **Tab.** `RunTab`과 `TabList`는 살아 있는 셸에서 Tab 키를 눌러요. 자세한 내용은 [Tab 완성](#tab-completion)에 있어요.
+- **Tab.** `RunTab`, `RunTabKeys`, `TabList`는 살아 있는 셸에서 Tab 키를 눌러요. 자세한 내용은 [Tab 완성](#tab-completion)에 있어요.
 - **가짜 애드온.** `run_test.go`의 `manifestPrelude`는 가짜 애드온 스크립트의 첫 줄들을 만들어요. 이 줄들은 `run`이 사용자의 명령 이름을 알아내려고 보내는 `__manifest` 요청에 답하고 끝나요. 그래서 스크립트의 나머지는 테스트가 기다리는 호출에서만 실행돼요.
 - **기존 rc.** `StartOpts.KeepRC`는 홈에 이미 있는 rc 파일로 셸을 시작하고, 하네스는 자기 rc 파일을 쓰지 않아요. import나 `doctor --fix`가 방금 쓴 파일로 셸을 시작할 때 쓰세요.
 - **적대적인 rc.** `StartOpts.RCPrelude`와 `RCPostlude`가 init 줄을 앞뒤로 감싸요. `TestHostileRC`는 이것으로 같은 이름의 사용자 명령과 `errexit`, `nounset`, `ksharrays` 옵션을 넣고, 까다로운 환경에서도 init이 동작하는지 증명해요.
@@ -428,17 +434,20 @@ go test ./test/shelltest -run '^TestRenderGolden$' -update
 | `TestRepoCloneDuplicateAlias` | 이미 등록된 원격과 ref를 두 번째로 클론하면, 클론하기 전에 별칭을 물어요. 비어 있는 첫 번째 번호 이름이 미리 채워져 있어요. Esc는 130으로 끝나며 아무것도 클론하지 않아요. |
 | `TestRepoJumpLine` | 이동할 때마다 어디로 갔는지 출력해요. 없는 하위 폴더는 실제로 있는 가장 깊은 폴더로 물러나며 경고해요. `quiet_jump: true`는 그 줄을 없애고 경고는 남겨요. |
 | `TestRepoPickerUI` | 코어는 `config.yaml`의 `ui:` 섹션으로 피커를 그려요. `max_rows: 3`과 `cursor: ">"`는 `>` 표시가 붙은 세 줄짜리 창을 만들어요. `max_rows`가 0이면 기본값으로 돌아가기만 해요. init이 키 경로와 함께 경고하고, 피커는 기본 창을 쓰고, doctor는 파일을 깨졌다고 하지 않아요. |
+| `TestRepoRmPick` | 대상 없이 `repo rm`을 하면 코어의 피커가 열려요. 첫 번째 행에서 Enter를 누르면 터미널에서 `[y/N]`을 묻고, `y`면 그 프로필을 지우고 폴더는 남겨요. 두 번째 실행에서 `n`으로 답하면 아무것도 지우지 않고 `repo.yaml`을 바이트 하나 바꾸지 않아요. |
+| `TestAddonsEnablePickTTY` | 이름 없이 `addons enable`을 하면 설치되어 있지만 켜지지 않은 애드온 위에, `addons disable`은 켜진 애드온 위에 피커를 열어요. 고른 애드온은 이름을 입력했을 때와 같은 단계를 거쳐요. `addons_enable_tty_linux_test.go`에 있어요. |
 
 ### Tab 완성
 
 완성은 살아 있는 셸에서 시험해요. Tab이 무엇을 하는지는 셸마다 줄 편집기가 정하기 때문이에요. 테스트는 `complete_test.go`에 있고 모든 레인에서 돌아서, 가장 새 셸뿐 아니라 bash 4.4와 fish 3.1도 확인해요.
 
-`test/shelltest/harness.go`의 도우미 둘이 테스트 대신 Tab을 눌러요. `Interactive`와 `Login` 세션에서만 쓸 수 있어요.
+`test/shelltest/harness.go`의 도우미 셋이 테스트 대신 Tab을 눌러요. `Interactive`와 `Login` 세션에서만 쓸 수 있어요.
 
 | 도우미 | 하는 일 |
 | --- | --- |
 | `RunTab(typed, waitFor)` | `typed`와 Tab 한 번을 입력하고, `waitFor`가 기록에 나타날 때까지 기다린 다음, Enter를 눌러서 `Run`처럼 결과를 돌려줘요. 완성은 단어의 나머지로 나타나므로, `rj no`와 Tab은 `rj notes `로 읽히고 `waitFor`는 `notes`예요. `waitFor`가 `typed`에 들어 있으면 안 돼요. pty 에코가 그 조건을 채워 버리기 때문이에요. `waitFor`가 비어 있으면 아무것도 기다리지 않아요. Enter가 Tab 뒤에 줄을 서므로 완성기가 돌아온 뒤에야 표지가 나오고, 테스트는 이것으로 느린 완성기의 시간을 재요. |
 | `TabList(typed, waitFor)` | `typed`와 Tab 두 번을 입력해서 줄 편집기가 모호한 단어의 후보를 나열하게 하고, `waitFor`를 기다렸다가 목록을 돌려줘요. Readline은 아무것도 바꾸지 못한 Tab 다음의 Tab에서 목록을 보여 줘요. 첫 Tab이 공통 접두사를 넣었을 때(`rj p`가 `rj p7`이 될 때)는 1초가 지나도 목록이 나오지 않으면 Tab을 한 번 더 보내요. 그런 다음 Ctrl-U로 줄을 지워요. Ctrl-C가 아닌 이유는, 목록이 나온 직후에 bash에 닿은 SIGINT가 줄 편집기를 어정쩡하게 초기화한 채로 두는 일이 가끔 있었기 때문이에요. |
+| `RunTabKeys(typed, waitFor, keys...)` | 완성된 명령이 피커를 여는 경우에 쓰는 `RunTab`이에요. 줄이 실행되면 `Key`마다 기록에 `WaitFor`가 나타나기를 기다렸다가 키를 보내요. `RunKeys`와 같은 방식이에요. 어떤 `WaitFor`도 `typed`에 들어 있으면 안 돼요. |
 
 **zsh와 compinit.** zsh는 `compinit`이 실행되기 전에는 완성이 없고, 사용자마다 그것을 실행하는 자리가 달라요. 그래서 zsh 테스트는 init 줄 앞에서 `autoload -Uz compinit && compinit -u -D`를 실행해요. `-u`는 안전하지 않은 디렉터리 질문을 건너뛰고 `-D`는 덤프 파일을 건너뛰어요. `TestCompleteZshCompinitOrder`는 두 순서를 모두 시험해요. `compinit`이 init 줄 뒤에 오면 init이 도는 동안 `compdef`가 없으므로, 등록은 한 번만 도는 precmd 훅을 기다리고, 첫 프롬프트에서도 완성이 되어야 해요. `TestCompleteNoCompinit`는 `compinit`이 전혀 없는 zsh를 띄우고 깨끗한 셸을 기대해요. 오류 출력은 없고, 이동 함수는 동작하고, 완성만 없어요. init 시점에 `compdef`가 없는 zsh가 필요한 테스트는 `zshBare`로 셸을 띄워요. 이것은 `no_global_rcs`를 설정하는데, `fish31` 레인(Ubuntu 20.04)의 시스템 zshrc가 모든 사용자에게 `compinit`을 실행하기 때문이에요.
 
@@ -495,12 +504,15 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 | `TestWrapPostCapture`, `TestWrapPostRepeat` | 래퍼를 거친 `rbt post`는 rbt 자신의 출력을 보여 준 다음, repo와 브랜치로 만든 별칭으로 새 리뷰 요청을 저장하는 작은 폼을 제안해요. `review update ALIAS`는 폼 없이 다시 올리고 `rbt.reviews.yaml`을 그대로 두며, 실패했거나 중단된 post는 아무것도 저장하지 않아요. |
 | `TestWrapPostPromptOrder` | 터미널에서 rbt의 로그인 안내가 `Username:` 프롬프트 위에 세 번 중 세 번 나오고, 래퍼를 거쳐도 rbt의 stdout은 터미널이며, 올라간 줄은 그 터미널을 통해서도 그대로 읽혀서 저장 제안이 동작해요. |
 | `TestWrapPostPTY` | rbt의 프롬프트에서 Ctrl-C를 누르면 130이 돌아오고 터미널 설정과 기록은 그대로예요. rbt 자신의 종료 상태가 돌아오고, `cat`으로 이어진 `rbt post`는 파이프를 유지하면서도 post를 제안해요. 파일로 돌린 stderr는 rbt 자신의 것으로 남고, rbt는 창 크기를 보며 실행 중에 창 크기가 바뀌어도 따라가요. |
-| `TestWrapPostBugs` | 터미널에서 `rbt post --bug A-1`은 버그가 채워진 저장 폼을 열고, 프로필의 `bug_from_branch`에 맞는 브랜치도 그것을 채워 줘요. 기록에 없는 버그를 나열하는 저장된 요청의 post는 추가, 교체, 건너뛰기를 물어요. Enter는 추가하고 Esc는 기록을 그대로 둬요. `review update`도 같은 질문을 하고 새 버그를 보내요. |
+| `TestWrapPostBugs` | 터미널에서 `rbt post --bug A-1`은 버그가 채워진 저장 폼을 열고, 프로필의 `bug_from_branch`에 맞는 브랜치도 그것을 채워 줘요. 기록에 없는 버그를 나열하는 저장된 요청의 post는 추가, 교체, 건너뛰기를 물어요. Enter는 추가하고 Esc는 기록을 그대로 둬요. `review update`도 같은 질문을 하고 새 버그를 보내요. 기록된 버그가 있으면 폼은 새 버그를 먼저 묻고, Ctrl-J로 기존 버그 목록에 닿아요. |
 | `TestRbtProfileSwitch` | `review profile use`는 디렉티브 채널로 터미널 하나만 바꾸고, 두 번째 터미널은 계속 기본값을 따라요. |
 | `TestRbtComplete` | Tab이 rbt 자신의 동사와 래퍼의 동사, `--profile` 뒤의 프로필 이름, 리뷰 별칭을 완성해요. 버그 플래그는 `post` 뒤와 `update`에서만, 버그 ID는 `update` 뒤와 `--bug` 뒤에서만 제안해요. 완성된 줄을 실제로 실행하고, 가짜 rbt의 기록에 `-r 4567`과 `--bugs-closed=JIRA-1`이 보여야 해요. |
 | `TestRbtSearch` | `review search`는 저장된 리뷰 요청 위에 미리 걸러 둔 피커를 열어요. Enter는 `review update "$(review search fix)"`로 이어 쓸 수 있는, 탭으로 나눈 한 줄을 출력하고, Esc는 아무것도 출력하지 않고 130으로 끝나요. 고른 버그는 트래커 링크를 출력하고, `--action`이 있으면 링크가 있는 버그는 `open bug`를 제안하며, 화면이 없을 때는 이것이 링크를 출력해요. |
 | `TestRbtProfileForm`, `TestRbtLinkOffer` | 프로필 폼은 프로필과 링크를 만들고 고쳐요. 링크되지 않은 repo에서 성공한 래퍼 호출 뒤에 링크 제안은 한 번만 묻고, 거절은 `state.json`에 기억하고, 실패한 호출 뒤에는 묻지 않아요. |
 | `TestEnableRbtGuided` | 터미널에서 `addons enable rbt`는 덮어쓰기가 무슨 일을 하는지 알려 주고 물은 뒤, 진짜 rbt를 가리는 일을 일부러 하는 것이라고 말하는 질문 하나로 보여 줘요. |
+| `TestRbtPickers` | 이미 있는 이름을 받는 명령에 이름을 주지 않으면 코어의 피커가 열려요. `review alias rm`은 별칭을 고르고 `[y/N]`을 물은 뒤 `y`면 지워요. 이름을 입력해도 묻고, `n`이면 아무것도 바뀌지 않아요. 이름 없는 `review update`는 리뷰 요청 섹션과 버그 섹션을 보여 주고, Tab은 버그로 건너뛰며, 요청이 하나인 버그에서 Enter를 누르면 그 번호로 `-r`을 붙여 올려요. 어떤 repo 밖에서든 `review link`는 repo를 고른 다음 프로필을 골라요. 이름 없는 `review profile use`는 프로필을 골라 이 터미널을 바꿔요. |
+| `TestRbtBugAddForm` | ID 없이 `review bug add`를 하면 ID, 제목, 메모를 묻는 폼이 열리고, 그 아래에 저장된 리뷰 요청이 목록으로 나와요. Ctrl-J로 목록까지 내려가면 힌트에 `tab/ctrl+j`가 보이고, Space로 요청을 체크하고 Enter로 저장해요. 그러면 `review bug show`가 새 버그 아래에 그 요청을 보여 줘요. Esc는 아무것도 쓰지 않고 130으로 끝나요. |
+| `TestWrapPostDetect` | 새 post는 브랜치 이름과, 기준점 이후의 커밋에서 버그 ID를 찾아요. 레인 자체의 git을 써요. 기본 패턴이면 rbt가 실행되기 전에 체크리스트가 열리고, 브랜치의 ID는 체크되어 있고 커밋의 ID는 체크되어 있지 않아요. Enter는 체크한 ID를 `--bugs-closed`에 담아 올리고, 그 뒤의 저장 폼에는 두 ID가 다 들어 있어요. 체크리스트에서 Esc를 누르면 그것 없이 올려요. 프로필 자신의 패턴이 브랜치에서 찾은 ID는 체크리스트 없이 보내요. |
 
 `internal/rbtaddon`의 `TestRunChildPTY`는 의사 터미널 한 쌍만으로 같은 보장을 확인해요. rbt가 쓰는 순서, rbt의 세션과 제어 터미널, 터미널 설정, 창 크기, rbt가 남긴 프로세스, 파이프로의 되돌아감이에요. Linux에서만 돌고 건너뛰는 일이 없으며, 레인 이미지를 만들 때마다 실행돼요.
 
@@ -510,14 +522,30 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 
 | 스크립트 | 증명하는 것 |
 | --- | --- |
-| `rbt_bugs` | `post --bug A-1 --bug A-2`는 가짜 rbt에 `--bugs-closed=A-1,A-2` 토큰 하나로 닿고, 새 요청은 그 버그 아래 알아서 저장돼요. `--bug`는 입력한 `--bugs-closed`와 합쳐져 토큰 하나가 되고, `--no-bugs`는 래퍼의 것이라 rbt에 닿지 않으며, 프로필의 추가 옵션 `--bugs-closed`는 기본값일 뿐이에요. 저장된 요청에 post하면 새 버그를 덧붙이고, `bug_from_branch`에 맞는 브랜치는 그 버그를 보내요. 버그가 없는 post는 힌트만 출력하고, `bug_url`만 있는 프로필 아래에서도 마찬가지예요. |
+| `rbt_bugs` | `post --bug A-1 --bug A-2`는 가짜 rbt에 `--bugs-closed=A-1,A-2` 토큰 하나로 닿고, 새 요청은 그 버그 아래 알아서 저장돼요. `--bug`는 입력한 `--bugs-closed`와 합쳐져 토큰 하나가 되고, `--no-bugs`는 래퍼의 것이라 rbt에 닿지 않으며, 프로필의 추가 옵션 `--bugs-closed`는 기본값일 뿐이에요. 저장된 요청에 post하면 새 버그를 덧붙이고, `bug_from_branch`에 맞는 브랜치는 그 버그를 보내요. 버그가 없는 post는 힌트만 출력하고, `bug_url`만 있는 프로필 아래에서도 마찬가지예요. 터미널이 없는 진짜 git 체크아웃에서는 기본 패턴이 찾은 ID를 물어봐야 하므로, 하나도 보내지 않고 같은 힌트로 post를 끝내요. |
 | `rbt_update_bug` | `review update X`는 별칭이나 버그로 요청을 찾고, 피커가 필요한데 없으면 후보를 나열하고 75로 끝나요. 기록의 버그를 `--bug`와 합친 토큰 하나로 보내고, `--no-bugs`면 건너뛰고, 평범한 `rbt post -r`은 그대로 두며, 새 버그는 묻지 않고 배워요. |
+
+스크립트 세 개가 피커와 API 토큰을 더 다뤄요. 셋 다 터미널이 필요 없어요.
+
+| 스크립트 | 증명하는 것 |
+| --- | --- |
+| `rbt_pickers_notty` | 이름 없이, 또는 아무것에도 맞지 않는 이름으로 `alias edit`, `alias rm`, `bug show`, `bug edit`, `bug rm`을 하면 stderr에 후보를 나열하고 75로 끝나며, 아무것도 바뀌지 않아요. 정확한 이름은 `alias:`나 `bug:` 접두사가 있든 없든 묻지 않고 실행되고, 종류가 틀린 접두사는 사용법 오류(종료 코드 2)예요. 아직 기록한 것이 없으면 힌트와 함께 1로 끝나고, 피커는 열리지 않아요. |
+| `rbt_profile_pick` | 이름 없이, 또는 어떤 프로필에도 맞지 않는 이름으로 `profile use`, `profile edit`, `profile rm`을 하면 머리글 아래에 프로필을 나열하고 75로 끝나요. 디렉티브도 없고 `rbt.yaml`도 바이트 하나 바뀌지 않아요. 정확한 이름은 묻지 않고 실행되고, `profile use --auto`는 절대 고르지 않아요. |
+| `rbt_portable_tokens` | 프로필의 `api_token`은 `my-workspace export --with-rbt-tokens`일 때만 컴퓨터 밖으로 나가요. 플래그가 없으면 번들의 `rbt.yaml`에는 토큰이 `""`로 들어가고, export는 프로필마다 한 번 경고하며, 번들 어디에도 토큰이 없어요. 플래그가 있으면 토큰은 암호화된 번들 안에 담겨 가고, 비밀 보고서와 `inspect`는 토큰을 가리키기만 하고 값은 보여 주지 않으며, import가 토큰을 되살려요. 번들 속 빈 토큰은 홈에 이미 있는 토큰을 절대 지우지 않아요. |
 
 같은 약속을 `internal/rbtaddon`의 단위 테스트도 지켜요. 이 테스트는 여러분의 컴퓨터에서 돌아요. `bugs_test.go`에 `TestSplitBugIDs`, `TestListedBugs`, `TestPlanBugs`의 표가 있어요. `TestBugFlagPrefix`는 생성된 옵션 표를 대상으로 접두어 사실을 고정해요. `--bug`와 그 줄임말은 `post`에서만 `--bugs-closed`로 풀리고 다른 동사에서는 풀리지 않으며, `--b`는 계속 모호해요. `oracle_test.go`의 `TestOwnFlagsFree`는 래퍼의 모든 플래그를 rbt의 모든 옵션과 견주고, `post`의 `--bugs-closed`와 `--bug`가 겹치는 딱 한 곳만 허용해요. 한 번도 쓰이지 않은 예외도 실패시키므로 낡을 수가 없어요. `TestAfterPostSaved`와 `TestAfterPostAutoSave`는 저장 경로를 다뤄요. 추가, 교체, 건너뛰기와, 다른 터미널이 별칭을 먼저 가져갔을 때의 재시도예요. `TestUpdateResolve`와 `TestUpdateBugs`는 update를, `TestBranchBugPost`는 브랜치 규칙을, `TestBugLinks`, `TestBugLinker`, `TestOpenURL`은 링크를 다뤄요. 어떤 테스트도 진짜 여는 프로그램을 시작하지 않아요. 검색 환경이 호출되면 테스트를 실패시키는 것을 설치해 둬요.
 
+새로 생긴 흐름에도 각자 단위 테스트가 있어요. 따로 적지 않았으면 모두 `internal/rbtaddon`에 있어요.
+
+- 이름: `names_test.go`의 `TestParseKindPrefix`, `TestNameArg`, `TestResolveName`, `TestConfirmRemove`와 `link_cmd_test.go`의 `TestLinkPick`, `TestUnlinkPick`이에요.
+- 버그 찾기: `detect_test.go`의 `TestCompileBugPatterns`, `TestExtractBugIDs`, `TestNewBugIDPrefix`, `TestGitScan`, `TestDetectBugs`가 있고 git이 필요한 경우는 `newGitRepo`를 써요. 체크리스트는 `detectform_test.go`의 `TestDetectPrompt`가 다뤄요. `TestPostInertWithoutBugs`는 아래에서 설명해요.
+- API 토큰: `caps_test.go`의 `TestProbeRbtCaps`, `TestRbtCapsCache`, `TestUserPassedAPIToken`이에요. 어떤 호스트 테스트도 여러분의 진짜 rbt에게 묻지 않아요. 답이 필요한 테스트는 `rbtAcceptsAPIToken`을 바꿔 끼우고, caps 테스트는 작은 스크립트와 배포되는 가짜로 확인 과정을 돌려요.
+- 폼과 목록: `bug_cmd_test.go`의 `TestBugAddForm`, `TestListingHeaders`, 그리고 `internal/formrun`의 `TestListKeys`, `TestChecklistKeys`, `TestHintedListNoFilter`, `TestHintedListNarrow`예요. `TestTableWrite`와 `TestTableWriteBare`는 `internal/table`을 다뤄요.
+- 키 채우기: `TestRbtFill`, `internal/repoaddon`의 `TestRepoFill`, `internal/addon`의 `TestRunFill`이에요.
+
 ### 가짜 rbt와 RBTools 오라클
 
-테스트는 가짜 rbt를 써요. 진짜 rbt는 Python 2 코드이고 서버가 필요해요. `test/fixtures/bin/mw-fake-argv`를 한 번 설치하고 `kubectl`, `rbt`, `git`라는 이름으로 링크해요. 호출마다 `MW_FAKE_LOG`가 가리키는 파일에 기록 하나(이름과 인자마다 뒤에 NUL 바이트)를 덧붙이고 `MW_FAKE_RC`로 종료해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요. `--version`은 stderr에 `RBTools 0.6.3`을 출력하고, `help`는 `test/fixtures/rbt-help.txt`를 바이트 그대로 출력하고, `post`는 진짜 post의 네 줄을 출력해요. `TestFakeRbt06`과 `TestFakeRbt06Knobs`가 이를 고정해요.
+테스트는 가짜 rbt를 써요. 진짜 rbt는 Python 2 코드이고 서버가 필요해요. `test/fixtures/bin/mw-fake-argv`를 한 번 설치하고 `kubectl`, `rbt`, `git`라는 이름으로 링크해요. 호출마다 `MW_FAKE_LOG`가 가리키는 파일에 기록 하나(이름과 인자마다 뒤에 NUL 바이트)를 덧붙이고 `MW_FAKE_RC`로 종료해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요. `--version`은 stderr에 `RBTools 0.6.3`을 출력하고, `help`는 `test/fixtures/rbt-help.txt`를 바이트 그대로 출력하고, `post`는 진짜 post의 네 줄을 출력해요. `post --help`는 진짜 0.6.3의 post 도움말을 출력하고, `post --api-token x`는 0.6.3이 거부하는 그대로 거부해요. stderr에 사용법 텍스트와 `rbt: error: unrecognized arguments: --api-token`을 출력하고 2로 끝나요. `TestFakeRbt06`과 `TestFakeRbt06Knobs`가 이를 고정해요.
 
 가짜 rbt는 아래 변수로 조종해요.
 
@@ -530,6 +558,10 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 | `MW_FAKE_STDOUT_LOG` | 가짜 rbt가 시작할 때 한 줄을 덧붙이고, `MW_FAKE_RBT_SLEEP` 뒤에 한 줄을 더 덧붙여요. stdout이 터미널이면 `stdout-is-tty ROWS COLS`, 아니면 `stdout-not-tty`예요. |
 | `MW_FAKE_ENV_LOG` | 가짜 rbt가 시작될 때 받은 `PYTHONUNBUFFERED`, `PYTHONIOENCODING`, `MW_RBT_WRAP_ACTIVE`의 값을 덧붙여요. |
 | `MW_FAKE_RBT_SLEEP` | 답하기 전에 기다릴 초예요. 느린 출력과 시그널 테스트에 써요. |
+| `MW_FAKE_RBT_API_TOKEN` | `1`로 두면 가짜 rbt가 `--api-token TOKEN`을 받아들이는 나중 버전의 rbt를 흉내 내요. `post --help`가 서버 옵션 사이에 그 옵션을 보여 주고, `post --api-token`을 받아들여요. 비워 두면 그 옵션을 거부하는 0.6.3을 흉내 내요. |
+| `MW_FAKE_RBT_POST_HELP` | `post --help`가 출력할 텍스트가 든 파일이에요. 기본값은 `/opt/mw/fixtures/rbt-post-help.txt`이고, 레인 이미지가 `test/fixtures/rbt06-real/post-help-0.6.3.txt`에서 복사해 둬요. 호스트 테스트는 이 값을 그 픽스처로 돌려요. |
+
+이 스위치는 `test/fixtures` 아래의 가짜에만 있고, 가짜는 배포되지 않아요. 이 스위치를 쓰는 셸 테스트는 Docker 레인 안에서만 돌기 때문에, 어떤 테스트도 진짜 rbt나 진짜 서버나 여러분의 홈에 닿지 않아요. 가짜는 post 도움말을 `cat`과 `awk`로 출력하므로, 도움말을 묻는 스크립트는 `rbt_inject.txtar`처럼 `PATH`에 `/usr/bin:/bin`을 남겨 둬야 해요. 래퍼는 rbt에 대해 알아낸 것을 애드온 캐시 폴더의 `rbt-caps.json`에 하루 동안 캐시해요. 그래서 두 호출 사이에 `MW_FAKE_RBT_API_TOKEN`을 바꾸는 스크립트는 먼저 그 파일을 지워요.
 
 로그인 안내도 진짜 출력에 고정해 두었어요. `test/fixtures/rbt06-real/auth-banner-*.txt`에는 로그인 쿠키 없이 `rbt post`를 했을 때 진짜 RBTools 0.6과 0.6.3이 stdout에 출력한 내용이 있어요. `TestRealRbt06AuthBanner`가 모든 릴리스를 읽고, `TestFakeMatchesRealRbt06`이 가짜의 `auth` 모드를 그것과 바이트 단위로 비교해요.
 
@@ -537,15 +569,15 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 
 `tools/rbt-oracle`의 `TestSandboxPins`는 `test/sandbox/Dockerfile`과 Makefile을 읽어요. 거기 적힌 RBTools 버전이나 sha256 고정값이 오라클의 것과 다르면 실패해요. `TestRBStackImagesPinned`는 `test/rb`의 Review Board 이미지가 다이제스트로 고정되어 있지 않으면 실패해요.
 
-`test/fixtures/rbt06-real`에는 진짜 RBTools 0.6과 0.6.3이 샌드박스에서 로컬 Review Board를 상대로 출력한 내용이 들어 있어요. 올리기, 거절된 `post -r`, 되풀이한 커밋, `--version`, 로그인 안내예요.
+`test/fixtures/rbt06-real`에는 진짜 RBTools 0.6과 0.6.3이 샌드박스에서 로컬 Review Board를 상대로 출력한 내용이 들어 있어요. 올리기, 거절된 `post -r`, 되풀이한 커밋, `--version`, 로그인 안내예요. `post-help-*.txt`와 `api-token-rejected-*.txt`는 어떤 저장소 밖에서, 서버 없이, 일회용 샌드박스 컨테이너에서 받아 두었어요. `rbt post --help`의 출력과, 마지막에 `exit status:` 줄을 붙인 `rbt post --api-token x`의 stderr예요.
 
-`TestRealRbt06Posted`와 `TestRealRbt06NotPosted`는 래퍼가 그 파일을 제대로 읽는지 확인해요. `TestFakeMatchesRealRbt06`은 가짜가 진짜 rbt가 출력하는 것을 더 이상 출력하지 않으면 실패해요.
+`TestRealRbt06Posted`와 `TestRealRbt06NotPosted`는 래퍼가 그 파일을 제대로 읽는지 확인해요. `TestRealRbt06NoAPIToken`은 0.6과 0.6.3 각각에 대해 post 도움말에 `--server`는 있고 `--api-token`은 없는지, 거부 메시지가 `unrecognized arguments: --api-token`을 말하고 `exit status: 2`로 끝나는지 확인해요. `TestFakeMatchesRealRbt06`은 가짜가 진짜 rbt가 출력하는 것을 더 이상 출력하지 않으면 실패해요. post 도움말과 `--api-token` 거부도 여기에 들어가고, `MW_FAKE_RBT_API_TOKEN=1`이면 도움말의 서버 옵션 사이에 `--api-token TOKEN`이 있어야 해요.
 
 txtar 스크립트에서 `argvlog FILE`은 가짜 rbt가 쓴 기록을 한 줄씩 출력해요. 인자마다 자기 대괄호 안에 넣어서 `rbt [post] [--summary] [a b]`처럼 보여요. 인자 안의 공백이 그대로 보이고, 빈 인자는 `[]`로 보여요. 없는 로그는 `no such log`를 출력하고 실패하므로, `! argvlog FILE`로 가짜 rbt가 실행되지 않았음을 확인할 수 있어요. `rbt_inject.txtar`처럼 먼저 `MW_FAKE_LOG`를 `$WORK` 아래 파일로 정하세요.
 
 RBTools 0.6은 post 뒤에 버그에 대해 아무것도 출력하지 않아요. 네 줄은 `--bugs-closed`가 있든 없든 같아요. 가짜 rbt도 그것에 대해 아무것도 출력하지 않으므로, 테스트는 출력만으로는 rbt가 버그로 무엇을 했는지 알 수 없어요. 대신 인자 기록을 읽어요. 예를 들면 토큰 하나 `--bugs-closed=A-1,A-2`가 있고 `--bug`는 없어야 해요.
 
-버그가 없는 사람에게 아무 변화도 없다는 약속에는 따로 테스트가 있어요. `TestPostInertWithoutBugs`는 흔한 `post` 줄 여덟 개를 프로필 둘 아래에서 입력한 그대로, 그리고 `--dry-run`으로 돌려서 글자 그대로의 기대값과 견줘요. 두 번째 프로필에는 `bug_url`과, 아무것에도 맞지 않는 `bug_from_branch`가 있어요. git은 `bug_from_branch`가 있는 프로필 아래의 평범한 post에서만 물어봐요. 스크립트의 버그 없는 경우도 배포되는 바이너리를 통해 같은 말을 해요.
+브랜치와 커밋에 버그 이름이 없는 사람에게 아무 변화도 없다는 약속에는 따로 테스트가 있어요. `TestPostInertWithoutBugs`는 흔한 `post` 줄 여덟 개를 프로필 둘 아래에서 입력한 그대로, 그리고 `--dry-run`으로 돌려서 글자 그대로의 기대값과 견줘요. 두 번째 프로필에는 `bug_url`과, 아무것에도 맞지 않는 `bug_from_branch`가 있어요. 패턴이 없는 프로필은 기본 패턴을 쓰기 때문에, 두 프로필 모두 새 post에서 브랜치를 한 번 살펴보고, `post -r`, 입력한 `--bugs-closed`, 다른 동사에서는 살펴보지 않아요. 테스트의 브랜치에는 ID가 없어요. 스크립트의 버그 없는 경우도 배포되는 바이너리를 통해 같은 말을 해요.
 
 래퍼는 Python 2.7 argparse가 허용하는 모든 표기로 rbt 0.6이 받는 옵션을 알아야 해요. 이 지식은 진짜 릴리스에서 생성하고 손으로 쓰지 않아요. `make gen-rbt-oracle`은 RBTools 0.6, 0.6.1, 0.6.2, 0.6.3을 내려받고, sha256이 고정된 값과 다른 tarball은 거부해요. 그런 다음 `python:2.7-slim` 컨테이너(네트워크 없음, capability 없음, 읽기 전용 루트, 호스트 마운트 없음)에서 오프라인으로 설치하고, 진짜 argparse 파서를 읽어서 `internal/rbtaddon/optable_gen.go`, `internal/rbtaddon/testdata/oracle/optable.json`, `internal/rbtaddon/testdata/oracle/argparse-corpus.json`, `test/fixtures/rbt-help.txt`를 써요. 네트워크가 한 번 필요해요. 끝나면 `python:2.7-slim` 이미지를 지우고, 이미 있던 이미지이거나 `KEEP_IMAGES=1`이면 지우지 않으며, 다른 이미지는 건드리지 않아요. 일부러 실행하고 결과를 커밋하세요.
 
