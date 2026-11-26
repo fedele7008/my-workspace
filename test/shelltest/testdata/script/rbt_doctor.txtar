@@ -56,6 +56,17 @@ grep '✗ rbt\.yaml line [0-9]+:' out-broken.txt
 grep 'fix: my-workspace config edit rbt' out-broken.txt
 grep 'rbt /.*/bin/rbt \(RBTools 0\.6\.3\)' out-broken.txt
 
+# (e) D-23, D-27, D-28: a profile's api_token is reported as unused on this rbt
+# (its `post --help` has no --api-token, like RBTools 0.6), a bug pattern that
+# does not compile is named by its entry, and the token appears nowhere
+cp cfg/rbt-token.yaml xdg/config/my-workspace/rbt.yaml
+exec sh -c 'my-workspace doctor > out-token.txt 2>&1; true'
+grep '! rbt profile work: api_token is not used: this rbt does not accept --api-token \(RBTools 0\.6 has none\)' out-token.txt
+grep '! rbt profile work: bug_patterns entry 2 is not a valid regular expression' out-token.txt
+grep '! rbt profile work keeps --password in rbt.yaml in plain text; put an API token in api_token instead' out-token.txt
+! grep 's3cret' out-token.txt
+cmp xdg/config/my-workspace/rbt.yaml cfg/rbt-token.yaml
+
 -- bin/rbt --
 #!/bin/sh
 case ${1:-} in
@@ -69,6 +80,18 @@ help)
 	done < /opt/mw/fixtures/rbt-help.txt
 	;;
 esac
+-- cfg/rbt-token.yaml --
+schema: 1
+default: work
+profiles:
+  - name: work
+    server: https://rb.work
+    api_token: s3cret
+    bug_patterns:
+      - '[Bb]ug[ _-]?([0-9]+)'
+      - '('
+    extra:
+      - --password=s3cret
 -- cfg/rbt-broken.yaml --
 schema: 1
 profiles: [work

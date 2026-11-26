@@ -182,6 +182,9 @@ type probeResults struct {
 	truncated                 bool
 	listErr                   error
 	resolveErr                error
+	// tokenAsked is true when some profile has an api_token and rbt was asked
+	// whether it accepts --api-token; tokenAccepted is its answer.
+	tokenAsked, tokenAccepted bool
 }
 
 // Doctor is the add-on's `__doctor` handler. Checks, in order: rbt on PATH with its
@@ -209,8 +212,20 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	// Everything that waits on a program or on the core runs at the same time, so
 	// one doctor run costs the slowest of them and stays inside core.addon_timeout.
 	rbtPath, lookErr := findRealRbt()
+	// rbt.yaml is read first: whether rbt must be asked about --api-token depends
+	// on a profile holding a token (D-27).
+	file, warns, err := (&ProfileStore{Path: ctx.AddonConfig}).Load()
+	profilesOK := err == nil
 	var pr probeResults
 	var wg sync.WaitGroup
+	if lookErr == nil && profilesOK && slices.ContainsFunc(file.Profiles, func(p Profile) bool { return p.APIToken != "" }) {
+		pr.tokenAsked = true
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pr.tokenAccepted = rbtAcceptsAPIToken()
+		}()
+	}
 	if lookErr == nil {
 		wg.Add(2)
 		go func() {
@@ -281,8 +296,6 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	}
 
 	// 3. The files.
-	file, warns, err := (&ProfileStore{Path: ctx.AddonConfig}).Load()
-	profilesOK := err == nil
 	if err != nil {
 		msg := err.Error()
 		if !strings.HasPrefix(msg, "rbt.yaml") {
@@ -305,6 +318,9 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 			}
 			if err := checkBugURL(p.BugURL); err != nil {
 				add("warn", fmt.Sprintf("rbt profile %s: %s", p.Name, bugKeyName(err.Error())), editFix)
+			}
+			for _, msg := range bugPatternProblems(p) {
+				add("warn", fmt.Sprintf("rbt profile %s: %s", p.Name, msg), editFix)
 			}
 		}
 		if len(file.Profiles) == 0 && len(file.Links) == 0 {
@@ -353,13 +369,30 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		}
 		// 5. The links.
 		out = append(out, linkChecks(ctx, rv, file, pr)...)
-		// 6. Extra options whose name looks like a secret; the value is never read out.
+		// 6. Extra options whose name looks like a secret; the value is never read
+		// out. An API token belongs in api_token (D-28).
 		for _, p := range file.Profiles {
+			q := shellarg.Quote(p.Name)
 			for _, x := range p.Extra {
 				if secretLooking(x) {
-					add("warn", fmt.Sprintf("rbt profile %s keeps %s in rbt.yaml in plain text", p.Name, optionName(x)),
-						fmt.Sprintf("remove it: %s profile edit %s --no-extra (then add the others back with --extra), and let rbt ask for it", rv, shellarg.Quote(p.Name)))
+					add("warn", fmt.Sprintf("rbt profile %s keeps %s in rbt.yaml in plain text; %s: %s profile edit %s --api-token=...", p.Name, optionName(x), apiTokenPointer, rv, q),
+						fmt.Sprintf("remove it: %s profile edit %s --no-extra (then add the others back with --extra), and let rbt ask for it", rv, q))
 				}
+			}
+		}
+		// 6b. Whether a stored api_token can be used by this rbt (D-27). The token
+		// itself is never part of a message (D-28).
+		if pr.tokenAsked {
+			for _, p := range file.Profiles {
+				if p.APIToken == "" {
+					continue
+				}
+				if pr.tokenAccepted {
+					add("ok", fmt.Sprintf("rbt profile %s: api_token is sent as --api-token; it travels on rbt's command line, where other processes can see it while rbt runs", p.Name), "")
+					continue
+				}
+				add("warn", fmt.Sprintf("rbt profile %s: api_token is not used: this rbt does not accept --api-token (RBTools 0.6 has none)", p.Name),
+					fmt.Sprintf("nothing to do: rbt logs in as before, and the token is sent once rbt accepts --api-token (see API token in the rbt add-on docs); to remove it: %s profile edit %s --api-token=-", rv, shellarg.Quote(p.Name)))
 			}
 		}
 		// 7. A per-terminal switch that outlived its profile.
@@ -370,6 +403,28 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		}
 	}
 	return out, nil
+}
+
+// bugPatternProblems is what is wrong with a profile's stored bug patterns and
+// bug_detect, which loading keeps without compiling (D-22, D-23): more entries
+// than the cap, and each entry that does not compile or whose template uses a
+// group its regex lacks, named `bug_patterns entry N` from 1. New posts skip such
+// an entry (detectBugs). Nothing is returned for a profile without problems.
+func bugPatternProblems(p Profile) []string {
+	var out []string
+	if len(p.BugPatterns) > maxBugPatterns {
+		out = append(out, fmt.Sprintf("bug_patterns has %d entries; only the first %d are used", len(p.BugPatterns), maxBugPatterns))
+	}
+	for i, bp := range p.BugPatterns {
+		if _, err := compileBugPatterns([]BugPattern{bp}); err != nil {
+			msg := strings.Replace(err.Error(), "bug pattern 1", fmt.Sprintf("bug_patterns entry %d", i+1), 1)
+			out = append(out, msg+"; new posts skip it")
+		}
+	}
+	if err := checkBugDetect(p.BugDetect); err != nil {
+		out = append(out, err.Error())
+	}
+	return out
 }
 
 // bugKeyName turns the flag spelling a check error uses into the rbt.yaml key the
