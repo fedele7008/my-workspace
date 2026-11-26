@@ -133,6 +133,14 @@ func wantNone(t *testing.T, cs []protocol.DoctorCheck, status, sub string) {
 	}
 }
 
+// writeReviews puts text in the doctor environment's rbt.reviews.yaml.
+func writeReviews(t *testing.T, e *doctorEnv, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(e.dir, "rbt.reviews.yaml"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const healthyYAML = `schema: 1
 default: work
 profiles:
@@ -268,6 +276,79 @@ requests:
 			t.Fatal(err)
 		}
 		wantOne(t, e.checks(t), "ok", "rbt.reviews.yaml: 1 alias, 1 bug")
+	})
+
+	t.Run("a bug that names a profile rbt.yaml lacks is a warning; one that names a real profile is not", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		writeReviews(t, e, "schema: 1\nbugs:\n  - id: A-1\n    profile: gone\n  - id: A-2\n    profile: work\n  - id: A-3\n")
+		got := e.checks(t)
+		wantOne(t, got, "warn", "bug A-1: profile gone is not in rbt.yaml; its link uses the active profile's bug_url")
+		wantNone(t, got, "warn", "bug A-2")
+		wantNone(t, got, "warn", "bug A-3")
+	})
+
+	t.Run("a bug ID rbt would split is a warning with the alias fix", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		writeReviews(t, e, "schema: 1\nbugs:\n  - id: A B\n  - id: C,D\n  - id: OK-1\nrequests:\n  - alias: fix1\n    server: https://rb.work\n    id: 12\n    bugs:\n      - A B\n")
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "bug A B holds a space or comma, so review update cannot send it to rbt")
+		if c.Fix != "rv alias edit fix1 --drop-bug 'A B' --bug <new id>" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		c = wantOne(t, got, "warn", "bug C,D holds a space or comma")
+		if c.Fix != "rv alias edit <alias> --drop-bug 'C,D' --bug <new id>" {
+			t.Errorf("fix with no alias = %q", c.Fix)
+		}
+		wantNone(t, got, "warn", "OK-1")
+	})
+
+	t.Run("records with neither problem leave the checks as before", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		writeReviews(t, e, "schema: 1\nbugs:\n  - id: A-1\n    profile: work\n  - id: A-2\nrequests:\n  - alias: fix1\n    server: https://rb.work\n    id: 12\n    bugs:\n      - A-1\n")
+		for _, c := range e.checks(t) {
+			if c.Status != "ok" {
+				t.Errorf("%s check %q in a healthy setup", c.Status, c.Message)
+			}
+		}
+	})
+
+	t.Run("bad profile bug fields are one warning each with the config-edit fix", func(t *testing.T) {
+		e := newDoctorEnv(t, `schema: 1
+profiles:
+  - name: work
+    server: https://rb.work
+    bug_from_branch: "("
+  - name: other
+    server: https://rb.other
+    bug_url: ftp://x/{id}
+  - name: third
+    server: https://rb.third
+    bug_url: https://x/
+  - name: fine
+    server: https://rb.fine
+    bug_from_branch: '^([A-Z]+-[0-9]+)'
+    bug_url: https://jira.example.com/browse/{id}
+`)
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt profile work: bug_from_branch is not a valid regular expression")
+		if !strings.Contains(c.Message, "; new posts ignore it") || c.Fix != "my-workspace config edit rbt" {
+			t.Errorf("check = %+v", c)
+		}
+		c = wantOne(t, got, "warn", "rbt profile other: bug_url must start with http:// or https://")
+		if c.Fix != "my-workspace config edit rbt" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantOne(t, got, "warn", "rbt profile third: bug_url must contain {id}")
+		wantNone(t, got, "warn", "rbt profile fine")
+	})
+
+	t.Run("profiles without bug fields leave the checks as before", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		for _, c := range e.checks(t) {
+			if c.Status != "ok" {
+				t.Errorf("%s check %q in a healthy setup", c.Status, c.Message)
+			}
+		}
 	})
 
 	t.Run("a default that names a missing profile is a warning", func(t *testing.T) {

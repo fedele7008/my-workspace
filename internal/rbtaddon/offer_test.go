@@ -389,6 +389,49 @@ func TestAfterPost(t *testing.T) {
 			t.Errorf("stderr %q says A-1 was created, it existed", e.stderr)
 		}
 	})
+	t.Run("created bugs remember the profile", func(t *testing.T) {
+		bugOf := func(t *testing.T, e *offerEnv, id string) (Bug, bool) {
+			t.Helper()
+			return e.loaded(t).bug(id)
+		}
+		t.Run("the save form", func(t *testing.T) {
+			e := newOfferEnv(t, "")
+			e.withTTY(t, nil)
+			e.a.afterPost(planOf("https://rb.test", 0, "--bugs-closed=A-1"), post("77", "https://rb.test"))
+			if b, ok := bugOf(t, e, "A-1"); !ok || b.Profile != "work" {
+				t.Errorf("bug A-1 = %+v (found %v), want profile work\nstderr: %s", b, ok, e.stderr)
+			}
+		})
+		t.Run("the no-terminal auto-save", func(t *testing.T) {
+			e := newOfferEnv(t, "")
+			e.a.afterPost(planOf("https://rb.test", 0, "--bugs-closed=A-1"), post("77", "https://rb.test"))
+			if b, ok := bugOf(t, e, "A-1"); !ok || b.Profile != "work" {
+				t.Errorf("bug A-1 = %+v (found %v), want profile work\nstderr: %s", b, ok, e.stderr)
+			}
+		})
+		t.Run("a no-terminal append to a saved request: only the new bug gets it", func(t *testing.T) {
+			e := newOfferEnv(t, "")
+			e.seed(t, Request{Alias: "x", Server: "https://rb.test", ID: 9, ServerSource: sourceProfile, Bugs: []string{"A-1"}})
+			e.a.afterPost(planOf("https://rb.test", 0, "-r", "9", "--bugs-closed=A-1,A-2"), post("9", "https://rb.test"))
+			if b, ok := bugOf(t, e, "A-2"); !ok || b.Profile != "work" {
+				t.Errorf("bug A-2 = %+v (found %v), want profile work\nstderr: %s", b, ok, e.stderr)
+			}
+			if b, _ := bugOf(t, e, "A-1"); b.Profile != "" {
+				t.Errorf("bug A-1 = %+v, want it untouched", b)
+			}
+		})
+		t.Run("no selected profile: no key", func(t *testing.T) {
+			e := newOfferEnv(t, "")
+			e.a.afterPost(planOf("", 0, "--bugs-closed=A-1"), post("77", "https://rb.test"))
+			b, ok := bugOf(t, e, "A-1")
+			if !ok || b.Profile != "" {
+				t.Errorf("bug A-1 = %+v (found %v), want it saved with no profile\nstderr: %s", b, ok, e.stderr)
+			}
+			if got, _ := os.ReadFile(e.records); strings.Contains(string(got), "profile:") {
+				t.Errorf("a profile key was written:\n%s", got)
+			}
+		})
+	})
 	t.Run("Esc with prefilled bug IDs creates nothing", func(t *testing.T) {
 		e := newOfferEnv(t, "")
 		if err := e.store().AddBug(Bug{ID: "A-1"}); err != nil {
