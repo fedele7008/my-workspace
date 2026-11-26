@@ -220,15 +220,18 @@ argvlog tok07.log
 stdout '^rbt \[post\] \[--help\]$'
 stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--api-token=s3cret\] \[HEAD\]$'
 
-# --dry-run shows the token masked on both streams and runs nothing (the answer is
-# cached, so not even the probe runs)
+# --dry-run shows the token masked on both streams and runs no rbt (the answer is
+# cached, so not even the probe runs). Bug detection on the new post still reads
+# git, here the logging fake, so the log holds git calls and no rbt call
 env MW_FAKE_LOG=$WORK/tokdry.log
 exec my-workspace run rbt rbt -- --dry-run post HEAD
 stdout '^rbt post --server=https://rb.example.com --api-token=\*\*\*\* HEAD\n$'
 stderr '^injected: --api-token=\*\*\*\* \(profile tok\)$'
 ! stdout s3cret
 ! stderr s3cret
-! argvlog tokdry.log
+argvlog tokdry.log
+stdout '^git '
+! stdout '^rbt'
 
 # a --api-token the user typed goes through as typed, with no second token
 env MW_FAKE_LOG=$WORK/toktyped.log

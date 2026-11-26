@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/shellarg"
 )
@@ -222,8 +223,10 @@ type Plan struct {
 	Secret   string
 	// Detected is every bug ID detection found for a new post, sent or not, in
 	// order of first appearance: the save form after the post pre-fills its new-bug
-	// field with them (D-24), and --dry-run reports them (D-25).
-	Detected []detected
+	// field with them (D-24), and --dry-run reports them (D-25). DetectNote is
+	// detection's line for --dry-run (only the branch name could be read).
+	Detected   []detected
+	DetectNote string
 }
 
 // mask is s with every occurrence of the plan's secret replaced by maskToken's
@@ -407,10 +410,19 @@ func (a *App) wrap(args []string) int {
 			}
 			src.Checked = append(src.Checked, hit.ID)
 		}
+		// The other hits are asked about before rbt runs, on a terminal only and
+		// never in a dry run (D-24, D-25).
+		if len(det.Ask) > 0 && !own.DryRun {
+			ids, code, stop := a.askDetected(det.Ask)
+			if stop {
+				return code
+			}
+			src.Checked = append(src.Checked, ids...)
+		}
 		words, bug = planBugs(words, src)
 	}
 	plan := buildPlanWith(verb, words, sel, bug)
-	plan.Detected = det.All
+	plan.Detected, plan.DetectNote = det.All, det.Note
 	if own.DryRun {
 		return a.printDryRun(plan)
 	}
@@ -474,6 +486,41 @@ func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detecti
 	return d
 }
 
+// askDetected shows the pre-post checklist for the hits in ask, when a terminal
+// can be opened, and returns the IDs the user ticked: none without a terminal (D-24),
+// after Esc or Ctrl-C, or when the checklist cannot run (said in one line; the post
+// goes on). A signal while it is open stops the wrapper before rbt runs: stop is
+// true and code is 128 plus the signal (exitForSignal normally ends the process
+// first). Only IDs that were offered come back.
+func (a *App) askDetected(ask []detected) (ids []string, code int, stop bool) {
+	tty, err := openTTY()
+	if err != nil {
+		return nil, 0, false
+	}
+	defer tty.Close()
+	items := make([]detectItem, len(ask))
+	for i, hit := range ask {
+		items[i] = detectItem{ID: hit.ID, Label: hit.ID + "   (" + hit.Source + ")", Ticked: hit.FromBranch}
+	}
+	interruptName = a.name("rbt")
+	got, err := runDetectPrompt(tty, detectTitle, items)
+	var interrupted *formrun.InterruptedError
+	if errors.As(err, &interrupted) {
+		return nil, signalStatus(interrupted.Signal), true
+	}
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "could not ask about the detected bug IDs: %v; posting without them\n", err)
+		return nil, 0, false
+	}
+	for _, id := range got {
+		offered := slices.ContainsFunc(ask, func(d detected) bool { return d.ID == id })
+		if offered && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, 0, false
+}
+
 // warnBadPatterns prints one line for each pattern of ps that does not compile
 // (detectBugs skips it). The old bug_from_branch keeps its own wording.
 func (a *App) warnBadPatterns(p Profile, ps []BugPattern) {
@@ -533,7 +580,33 @@ func (a *App) printDryRun(p Plan) int {
 	for _, in := range p.Injected {
 		fmt.Fprintf(a.Stderr, "injected: %s (%s)\n", p.mask(in.Token), in.Source)
 	}
+	a.printDetected(p)
 	return 0
+}
+
+// printDetected is the dry run's detection report (D-25): one `detected:` line per
+// ID with where it was found, then the IDs a terminal would be asked about (the
+// branch hit marked ticked), then detection's note. A profile-branch hit is sent
+// without asking, so it is in the planned argv and not in the would-ask line.
+func (a *App) printDetected(p Plan) {
+	var ask []string
+	for _, d := range p.Detected {
+		id := matcher.Sanitize(d.ID)
+		fmt.Fprintf(a.Stderr, "detected: %s (%s)\n", id, d.Source)
+		if d.ByProfile && d.FromBranch {
+			continue
+		}
+		if d.FromBranch {
+			id += " (ticked)"
+		}
+		ask = append(ask, id)
+	}
+	if len(ask) > 0 {
+		fmt.Fprintf(a.Stderr, "would ask: %s\n", strings.Join(ask, ", "))
+	}
+	if p.DetectNote != "" {
+		fmt.Fprintln(a.Stderr, p.DetectNote)
+	}
 }
 
 var plainOptionName = regexp.MustCompile(`^--[a-z][a-z0-9-]*$`)
