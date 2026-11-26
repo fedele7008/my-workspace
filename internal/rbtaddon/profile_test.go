@@ -422,6 +422,301 @@ profiles:
 	})
 }
 
+// TestProfileStoreNewFields: api_token, bug_detect and bug_patterns go to rbt.yaml
+// and come back; bug_detect is read from the node text, so a bare YAML on/off
+// loads as the word it is; a bad hand-written value is a warning and never makes
+// the profile vanish (D-22, D-28, research Pitfall 10).
+func TestProfileStoreNewFields(t *testing.T) {
+	plain := BugPattern{Match: `[Bb]ug[ _-]?([0-9]+)`}
+	tmpl := BugPattern{Match: `(JIRA)-?([0-9]+)`, ID: `{1}-{2}`}
+	t.Run("add writes the three keys and load reads them back", func(t *testing.T) {
+		s := newStore(t)
+		want := Profile{Name: "w", APIToken: "s3cret", BugDetect: "off", BugPatterns: []BugPattern{plain, tmpl}}
+		if err := s.Add(want); err != nil {
+			t.Fatal(err)
+		}
+		// The written form is pinned: bug_detect is a plain `off` (a string node;
+		// the loader reads the text, never a YAML 1.1 boolean).
+		const text = "schema: 1\nprofiles:\n" +
+			"  - name: w\n" +
+			"    api_token: s3cret\n" +
+			"    bug_detect: off\n" +
+			"    bug_patterns:\n" +
+			"      - '[Bb]ug[ _-]?([0-9]+)'\n" +
+			"      - match: (JIRA)-?([0-9]+)\n" +
+			"        id: '{1}-{2}'\n"
+		if got := readFile(t, s); got != text {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, text)
+		}
+		f, warns, err := s.Load()
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("Load: %v, %q", err, warns)
+		}
+		got, ok := f.find("w")
+		if !ok || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
+			t.Errorf("round trip = %+v, want %+v", got, want)
+		}
+		if got.detectOn() {
+			t.Error("bug_detect off loads as on")
+		}
+	})
+	t.Run("a profile without the new keys writes the same bytes as before", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "work", Server: "https://rb.test", BugURL: "https://x/{id}", Extra: []string{"--debug"}}); err != nil {
+			t.Fatal(err)
+		}
+		const text = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.test\n    bug_url: https://x/{id}\n    extra:\n      - --debug\n"
+		if got := readFile(t, s); got != text {
+			t.Errorf("rbt.yaml =\n%s\nwant\n%s", got, text)
+		}
+		f, _, _ := s.Load()
+		if p, _ := f.find("work"); p.APIToken != "" || p.BugDetect != "" || p.BugPatterns != nil || !p.detectOn() {
+			t.Errorf("profile = %+v, want the new fields unset and detection on", p)
+		}
+	})
+	t.Run("bug_detect spellings load as on or off", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n"+
+			"  - name: a\n    bug_detect: on\n"+
+			"  - name: b\n    bug_detect: true\n"+
+			"  - name: c\n    bug_detect: NO\n"+
+			"  - name: d\n    bug_detect: maybe\n"+
+			"  - name: e\n    bug_detect: Off\n"+
+			"  - name: f\n    bug_detect:\n")
+		f, warns, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.Profiles) != 6 {
+			t.Fatalf("usable profiles = %d (%q), want all 6", len(f.Profiles), warns)
+		}
+		for name, want := range map[string]struct {
+			stored string
+			on     bool
+		}{"a": {"on", true}, "b": {"on", true}, "c": {"off", false}, "d": {"", true}, "e": {"off", false}, "f": {"", true}} {
+			p, _ := f.find(name)
+			if p.BugDetect != want.stored || p.detectOn() != want.on {
+				t.Errorf("%s: BugDetect = %q, detectOn = %v; want %q, %v", name, p.BugDetect, p.detectOn(), want.stored, want.on)
+			}
+		}
+		if len(warns) != 1 || !strings.Contains(warns[0], "profiles[3].bug_detect") || !strings.Contains(warns[0], "read as on") {
+			t.Errorf("warnings = %q, want one about d's bug_detect", warns)
+		}
+	})
+	t.Run("a bad bug_patterns entry is skipped with a warning, the rest kept", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n"+
+			"  - name: e\n    bug_patterns:\n"+
+			"      - '[0-9]+'\n"+ // kept
+			"      - regex: 'x'\n"+ // unknown key
+			"      - ['a']\n"+ // a list
+			"      - match: '(A)-([0-9]+)'\n        id: '{1}-{2}'\n"+ // kept
+			"      - match: 12\n"+ // not text
+			"      - match: \"a\\tb\"\n"+ // control character
+			"      - id: '{0}'\n"+ // no match
+			"      - match: 'x'\n        match: 'y'\n"+ // duplicate key
+			"  - name: g\n    bug_patterns: oops\n")
+		f, warns, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.Profiles) != 2 {
+			t.Fatalf("usable profiles = %+v (%q), want both", f.Profiles, warns)
+		}
+		e, _ := f.find("e")
+		if want := []BugPattern{{Match: `[0-9]+`}, {Match: `(A)-([0-9]+)`, ID: `{1}-{2}`}}; fmt.Sprint(e.BugPatterns) != fmt.Sprint(want) {
+			t.Errorf("patterns = %q, want %q", e.BugPatterns, want)
+		}
+		if g, _ := f.find("g"); g.BugPatterns != nil {
+			t.Errorf("g patterns = %q, want none", g.BugPatterns)
+		}
+		if len(warns) != 7 {
+			t.Errorf("warnings = %d, want 7:\n%s", len(warns), strings.Join(warns, "\n"))
+		}
+		for _, want := range []string{"bug_patterns[1]", "regex", "bug_patterns[2]", "bug_patterns[4]", "bug_patterns[5]", "bug_patterns[6]", "bug_patterns[7]", "profiles[1].bug_patterns"} {
+			if !strings.Contains(strings.Join(warns, "\n"), want) {
+				t.Errorf("no warning names %q:\n%s", want, strings.Join(warns, "\n"))
+			}
+		}
+		for _, w := range warns {
+			if strings.Contains(w, "ignored") {
+				t.Errorf("warning %q: a profile was dropped", w)
+			}
+		}
+	})
+	t.Run("a bad hand-written api_token is left out and never quoted", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n    server: https://rb.test\n    api_token: \"tok\\x1bSECRET\"\n")
+		f, warns, err := s.Load()
+		if err != nil || len(f.Profiles) != 1 {
+			t.Fatalf("Load = %+v, %q, %v; the profile must survive", f, warns, err)
+		}
+		if f.Profiles[0].APIToken != "" {
+			t.Errorf("APIToken = %q, want it left out", f.Profiles[0].APIToken)
+		}
+		if len(warns) != 1 || !strings.Contains(warns[0], "api_token") || strings.Contains(warns[0], "SECRET") {
+			t.Errorf("warnings = %q, want one naming api_token without its value", warns)
+		}
+	})
+	t.Run("an unrelated update keeps hand-written spellings and left-out values", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n    server: https://a.test\n    bug_detect: true\n    api_token: \"a\\nb\"\n")
+		if _, err := s.Update("w", func(p *Profile) error { p.Server = "https://b.test"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		got := readFile(t, s)
+		if !strings.Contains(got, "bug_detect: true") || !strings.Contains(got, `api_token: "a\nb"`) || !strings.Contains(got, "https://b.test") {
+			t.Errorf("rbt.yaml after update:\n%s", got)
+		}
+		if _, err := s.Update("w", func(p *Profile) error { p.BugDetect = "off"; p.APIToken = "new"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		got = readFile(t, s)
+		if !strings.Contains(got, "bug_detect: off") || !strings.Contains(got, "api_token: new") {
+			t.Errorf("rbt.yaml after setting both:\n%s", got)
+		}
+	})
+	t.Run("update writes and clears bug_patterns", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "w", Server: "https://rb.test"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Update("w", func(p *Profile) error { p.BugPatterns = []BugPattern{tmpl}; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		f, _, _ := s.Load()
+		if p, _ := f.find("w"); fmt.Sprint(p.BugPatterns) != fmt.Sprint([]BugPattern{tmpl}) {
+			t.Errorf("patterns = %q", p.BugPatterns)
+		}
+		before := readFile(t, s)
+		if _, err := s.Update("w", func(p *Profile) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if readFile(t, s) != before {
+			t.Error("an update that changes nothing wrote the file")
+		}
+		if _, err := s.Update("w", func(p *Profile) error { p.BugPatterns = nil; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(readFile(t, s), "bug_patterns") {
+			t.Error("clearing bug_patterns left the key")
+		}
+	})
+	t.Run("api_token is gated, the bug keys are wrapper-only", func(t *testing.T) {
+		var token, detect fieldFlag
+		for _, f := range profileFields {
+			switch f.key {
+			case "api_token":
+				token = f
+			case "bug_detect":
+				detect = f
+			}
+		}
+		if !token.gated || token.own || token.flag != "--api-token" {
+			t.Errorf("api_token field = %+v, want gated and not own", token)
+		}
+		if !detect.own || detect.gated {
+			t.Errorf("bug_detect field = %+v, want own", detect)
+		}
+		if !(Profile{Name: "t", APIToken: "x"}).hasOptions() {
+			t.Error("a token is an rbt option where rbt accepts it; hasOptions must count it")
+		}
+		if (Profile{Name: "t", BugDetect: "off", BugPatterns: []BugPattern{plain}}).hasOptions() {
+			t.Error("bug_detect and bug_patterns are not rbt options")
+		}
+		p := Profile{Name: "t", Server: "https://rb.test", APIToken: "s3cret", BugDetect: "on", BugPatterns: []BugPattern{plain}}
+		for _, verb := range []string{"post", "status", "diff"} {
+			argv := strings.Join(buildPlan(verb, nil, selected(p)).Argv, " ")
+			if strings.Contains(argv, "s3cret") || strings.Contains(argv, "bug") {
+				t.Errorf("buildPlan(%s) = %q, want no token and no bug option", verb, argv)
+			}
+		}
+	})
+}
+
+// TestProfileBugPatternsLegacy: the old bug_from_branch key is one plain pattern
+// while bug_patterns is empty; bug_patterns wins when both are set (D-22).
+func TestProfileBugPatternsLegacy(t *testing.T) {
+	s := newStore(t)
+	writeFile(t, s, "schema: 1\nprofiles:\n"+
+		"  - name: old\n    bug_from_branch: '[A-Z]+-[0-9]+'\n"+
+		"  - name: both\n    bug_from_branch: '[A-Z]+-[0-9]+'\n    bug_patterns:\n      - 'Bug ([0-9]+)'\n"+
+		"  - name: none\n")
+	f, warns, err := s.Load()
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("Load: %v, %q", err, warns)
+	}
+	for name, want := range map[string][]BugPattern{
+		"old":  {{Match: `[A-Z]+-[0-9]+`}},
+		"both": {{Match: `Bug ([0-9]+)`}},
+		"none": nil,
+	} {
+		p, _ := f.find(name)
+		if got := p.effectivePatterns(); fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", want) {
+			t.Errorf("%s: effectivePatterns = %#v, want %#v", name, got, want)
+		}
+	}
+}
+
+// TestMaskToken: one helper hides a token the same way wherever it is shown (D-28).
+func TestMaskToken(t *testing.T) {
+	for in, want := range map[string]string{"": "", "x": "****", strings.Repeat("t", 200): "****"} {
+		if got := maskToken(in); got != want {
+			t.Errorf("maskToken(%d bytes) = %q, want %q", len(in), got, want)
+		}
+	}
+}
+
+// TestProfileTokenFileMode: rbt.yaml is private after a save that sets a token,
+// also when a hand-made file was readable by others (T-04.4-16).
+func TestProfileTokenFileMode(t *testing.T) {
+	mode := func(t *testing.T, s *ProfileStore) os.FileMode {
+		t.Helper()
+		fi, err := os.Stat(s.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode().Perm()
+	}
+	t.Run("a file the store made", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.Add(Profile{Name: "w"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Update("w", func(p *Profile) error { p.APIToken = "s3cret"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if m := mode(t, s); m != 0o600 {
+			t.Errorf("mode = %o, want 600", m)
+		}
+	})
+	t.Run("a hand-made file readable by others", func(t *testing.T) {
+		s := newStore(t)
+		writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n")
+		if err := os.Chmod(s.Path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Update("w", func(p *Profile) error { p.Server = "https://rb.test"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if m := mode(t, s); m != 0o644 {
+			t.Errorf("a save without a token changed the mode to %o", m)
+		}
+		if _, err := s.Update("w", func(p *Profile) error { p.APIToken = "s3cret"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if m := mode(t, s); m != 0o600 {
+			t.Errorf("mode = %o after saving a token, want 600", m)
+		}
+		if err := s.Add(Profile{Name: "x", APIToken: "t"}); err != nil {
+			t.Fatal(err)
+		}
+		if m := mode(t, s); m != 0o600 {
+			t.Errorf("mode = %o after adding a token profile, want 600", m)
+		}
+	})
+}
+
 // TestProfileCommands drives the verbs the way review and rbt run them.
 func TestProfileCommands(t *testing.T) {
 	newApp := func(t *testing.T) (*App, *bytes.Buffer, *bytes.Buffer) {
