@@ -309,6 +309,77 @@ func TestRecordStore(t *testing.T) {
 			}
 		}
 	})
+	t.Run("bug profile key", func(t *testing.T) {
+		s := newRecStore(t)
+		s.Profile = "work"
+		if err := s.AddRequest(req("one", 1, "A-1")); err != nil {
+			t.Fatal(err)
+		}
+		if got := recRead(t, s); !strings.Contains(got, "  - id: A-1\n    profile: work\n") || !strings.Contains(got, "schema: 1") {
+			t.Errorf("the created bug lacks profile: work after id (schema 1):\n%s", got)
+		}
+		if b, ok := mustLoad(t, s).bug("A-1"); !ok || b.Profile != "work" {
+			t.Errorf("bug A-1 = %+v, want profile work", b)
+		}
+
+		// An existing bug never gets, or loses, a profile from a later request.
+		s.Profile = "other"
+		if err := s.AddRequest(req("two", 2, "A-1", "A-2")); err != nil {
+			t.Fatal(err)
+		}
+		r := mustLoad(t, s)
+		if a1, _ := r.bug("A-1"); a1.Profile != "work" {
+			t.Errorf("A-1 profile = %q after a later request under another profile, want work", a1.Profile)
+		}
+		if a2, _ := r.bug("A-2"); a2.Profile != "other" {
+			t.Errorf("A-2 profile = %q, want other", a2.Profile)
+		}
+		if _, _, err := s.updateRequest("one", func(q *Request) error { q.Bugs = append(q.Bugs, "A-3"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if a3, _ := mustLoad(t, s).bug("A-3"); a3.Profile != "other" {
+			t.Errorf("A-3 (created by an update) profile = %q, want other", a3.Profile)
+		}
+
+		// No profile, no key.
+		n := newRecStore(t)
+		if err := n.AddRequest(req("one", 1, "B-1")); err != nil {
+			t.Fatal(err)
+		}
+		if got := recRead(t, n); strings.Contains(got, "profile") {
+			t.Errorf("a store with no profile wrote a key:\n%s", got)
+		}
+
+		// A file with the key loads it without a warning; one without loads as before.
+		f := newRecStore(t)
+		recWrite(t, f, "schema: 1\nbugs:\n  - id: C-1\n    profile: work\n    flavour: mint\n  - id: C-2\n")
+		r, warns, err := f.Load()
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("Load = %v, warns %q", err, warns)
+		}
+		if c1, _ := r.bug("C-1"); c1.Profile != "work" {
+			t.Errorf("C-1 = %+v", c1)
+		}
+		if c2, _ := r.bug("C-2"); c2.Profile != "" {
+			t.Errorf("C-2 = %+v", c2)
+		}
+		// An unknown key next to it still survives a write.
+		f.Profile = "work"
+		if err := f.AddRequest(req("x", 5, "C-3")); err != nil {
+			t.Fatal(err)
+		}
+		if got := recRead(t, f); !strings.Contains(got, "flavour: mint") || !strings.Contains(got, "profile: work") {
+			t.Errorf("a write lost a key:\n%s", got)
+		}
+
+		// A profile with a control character makes that entry ignored with the usual warning.
+		g := newRecStore(t)
+		recWrite(t, g, "schema: 1\nbugs:\n  - id: D-1\n    profile: \"wo\\x1brk\"\n")
+		r, warns, err = g.Load()
+		if err != nil || len(r.Bugs) != 0 || len(warns) != 1 || !strings.Contains(warns[0], "profile") {
+			t.Errorf("Load = %+v, %q, %v, want the entry ignored with one warning naming profile", r.Bugs, warns, err)
+		}
+	})
 	t.Run("a file that does not parse, or is a newer schema, is refused and untouched", func(t *testing.T) {
 		for name, text := range map[string]string{
 			"unparsable":   "schema: 1\nrequests: [\n",
@@ -682,6 +753,20 @@ func TestRecordCommands(t *testing.T) {
 		}
 		if rc := e.run("bug", "rm", "JIRA-1234"); rc != 2 {
 			t.Errorf("bug rm twice: rc = %d, want 2", rc)
+		}
+	})
+	t.Run("bug edit keeps the profile", func(t *testing.T) {
+		e := newRecEnv(t)
+		if err := e.store.AddBug(Bug{ID: "A-1", Profile: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		e.must(t, "bug", "edit", "A-1", "--title", "x")
+		b, _ := mustLoad(t, e.store).bug("A-1")
+		if b.Title != "x" || b.Profile != "work" {
+			t.Errorf("bug = %+v, want title x and profile work", b)
+		}
+		if got := recRead(t, e.store); !strings.Contains(got, "profile: work") {
+			t.Errorf("the edit dropped the key:\n%s", got)
 		}
 	})
 	t.Run("a bug with no requests shows that", func(t *testing.T) {

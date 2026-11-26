@@ -46,7 +46,12 @@ const (
 const maxBugID = 64
 
 // Bug is one bug (a tracker key) the user files review requests under.
-type Bug struct{ ID, Title, Note string }
+type Bug struct {
+	ID, Title, Note string
+	// Profile is the rbt profile in use when the bug was created; its bug_url
+	// builds the bug's tracker link. Optional: empty means the active profile.
+	Profile string
+}
 
 // Request is one review request the user has named. Server is as the user or the
 // profile gave it (comparison goes through normServer). Bugs are bug ids; none
@@ -251,7 +256,11 @@ func (b Bug) validate() error {
 }
 
 // RecordStore is rbt.reviews.yaml. Path is <config dir>/rbt.reviews.yaml.
-type RecordStore struct{ Path string }
+type RecordStore struct {
+	Path string
+	// Profile is the profile name written on bugs this store creates ("" writes none).
+	Profile string
+}
 
 // recBug and recReq are one element of the bugs and requests sequences: its node,
 // what it decoded to, and ok=false for an entry Load skipped (kept untouched).

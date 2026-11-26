@@ -754,3 +754,80 @@ func TestImportWithoutTheRepoListSaysNothingAboutWaiting(t *testing.T) {
 		}
 	}
 }
+
+func TestImportBugProfile(t *testing.T) {
+	bundle := func(reviews string) []protocol.PayloadFile {
+		return []protocol.PayloadFile{{Path: "rbt.reviews.yaml", Mode: 0o600, Data: []byte(reviews)}}
+	}
+	const withKey = "schema: 1\nbugs:\n  - id: A-1\n    profile: work\n"
+
+	t.Run("a bundle bug lands with its profile in a fresh home", func(t *testing.T) {
+		w := newLCWorld(t)
+		res := w.mustImport(t, bundle(withKey), false)
+		wantChange(t, res, "bug", "A-1", "add", "")
+		recs, _, err := (&RecordStore{Path: w.reviewsYAML()}).Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, ok := recs.bug("A-1"); !ok || b.Profile != "work" {
+			t.Errorf("bug A-1 = %+v, want profile work", b)
+		}
+	})
+
+	t.Run("an existing bug without the key wins and the change names profile", func(t *testing.T) {
+		w := newLCWorld(t)
+		w.put(t, w.reviewsYAML(), "schema: 1\nbugs:\n  - id: A-1\n")
+		res := w.mustImport(t, bundle(withKey), false)
+		wantChange(t, res, "bug", "A-1", "keep", "profile")
+		recs, _, _ := (&RecordStore{Path: w.reviewsYAML()}).Load()
+		if b, _ := recs.bug("A-1"); b.Profile != "" {
+			t.Errorf("bug A-1 = %+v, want the user's entry without a profile", b)
+		}
+		if got := slurp(t, w.reviewsYAML()); strings.Contains(got, "profile") {
+			t.Errorf("the user's bug was changed:\n%s", got)
+		}
+	})
+
+	t.Run("the same bug imports as same", func(t *testing.T) {
+		w := newLCWorld(t)
+		w.mustImport(t, bundle(withKey), false)
+		w.backup = filepath.Join(t.TempDir(), "backups2")
+		res := w.mustImport(t, bundle(withKey), false)
+		wantChange(t, res, "bug", "A-1", "same", "")
+	})
+}
+
+func TestImportBugProfileFields(t *testing.T) {
+	bundle := func(rbt string) []protocol.PayloadFile {
+		return []protocol.PayloadFile{{Path: "rbt.yaml", Mode: 0o600, Data: []byte(rbt)}}
+	}
+	const withFields = "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    bug_from_branch: '^([A-Z]+-[0-9]+)'\n    bug_url: https://jira.example.com/browse/{id}\n"
+
+	t.Run("the fields land in a fresh home intact", func(t *testing.T) {
+		w := newLCWorld(t)
+		res := w.mustImport(t, bundle(withFields), false)
+		wantChange(t, res, "profile", "work", "add", "")
+		file, _, err := (&ProfileStore{Path: w.rbtYAML()}).Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, ok := file.find("work")
+		if !ok || p.BugFromBranch != "^([A-Z]+-[0-9]+)" || p.BugURL != "https://jira.example.com/browse/{id}" {
+			t.Errorf("profile work = %+v", p)
+		}
+	})
+
+	t.Run("an existing profile with another bug_url wins and the change lists bug_url", func(t *testing.T) {
+		w := newLCWorld(t)
+		w.put(t, w.rbtYAML(), "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    bug_from_branch: '^([A-Z]+-[0-9]+)'\n    bug_url: https://mine.example.com/{id}\n")
+		res := w.mustImport(t, bundle(withFields), false)
+		wantChange(t, res, "profile", "work", "keep", "bug_url")
+		if c, _ := changeOf(res, "profile", "work"); strings.Contains(c.Note, "bug_from_branch") {
+			t.Errorf("note %q names bug_from_branch, which is equal", c.Note)
+		}
+		file, _, _ := (&ProfileStore{Path: w.rbtYAML()}).Load()
+		if p, _ := file.find("work"); p.BugURL != "https://mine.example.com/{id}" {
+			t.Errorf("bug_url = %q, want the user's", p.BugURL)
+		}
+	})
+}
