@@ -42,6 +42,151 @@ func itemIDs(req protocol.PickRequest) []string {
 	return ids
 }
 
+// ttyOK makes openTTY succeed (with a file that is not a terminal: confirmRm is
+// stubbed too, so nothing reads it).
+func ttyOK(t *testing.T) {
+	t.Helper()
+	old := openTTY
+	openTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+	t.Cleanup(func() { openTTY = old })
+}
+
+// stubConfirm answers confirmRm with ok and err and records every prompt.
+func stubConfirm(t *testing.T, ok bool, err error) *[]string {
+	t.Helper()
+	var prompts []string
+	old := confirmRm
+	confirmRm = func(prompt string) (bool, error) {
+		prompts = append(prompts, prompt)
+		return ok, err
+	}
+	t.Cleanup(func() { confirmRm = old })
+	return &prompts
+}
+
+// TestRmConfirm (D-08, T-04.4-10): on a terminal `repo rm` asks y/N before it
+// forgets a profile, typed or picked; only a yes removes. Without a terminal an
+// exact target is removed without asking, as before.
+func TestRmConfirm(t *testing.T) {
+	const prompt = "remove q72 (~/work/prod-7.2)? the folder is not touched [y/N]"
+	t.Run("yes removes", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		ttyOK(t)
+		prompts := stubConfirm(t, true, nil)
+		if code := runRm(a, []string{"q72"}); code != 0 {
+			t.Fatalf("rm rc = %d, stderr %q", code, errb.String())
+		}
+		if len(*prompts) != 1 || (*prompts)[0] != prompt {
+			t.Errorf("prompts = %q, want [%q]", *prompts, prompt)
+		}
+		if strings.Contains(fileText(t, file), "q72") {
+			t.Error("q72 is still registered")
+		}
+	})
+	t.Run("no keeps everything", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		dir := filepath.Join(a.Home, "work", "prod-7.2")
+		if err := Touch(a.Ctx.StateDir, dir, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		before := fileText(t, file)
+		ttyOK(t)
+		prompts := stubConfirm(t, false, nil)
+		if code := runRm(a, []string{"q72"}); code != 0 {
+			t.Errorf("rm rc = %d, want 0 (stderr %q)", code, errb.String())
+		}
+		if len(*prompts) != 1 {
+			t.Errorf("asked %d times, want 1", len(*prompts))
+		}
+		if !strings.Contains(errb.String(), "nothing removed") || strings.Contains(errb.String(), "removed q72") {
+			t.Errorf("stderr = %q, want only nothing removed", errb.String())
+		}
+		if fileText(t, file) != before {
+			t.Error("repo.yaml changed")
+		}
+		if rec, err := LoadRecent(a.Ctx.StateDir); err != nil || rec.LastUsed[dir].IsZero() {
+			t.Errorf("the recent entry was dropped: %+v, %v", rec, err)
+		}
+	})
+	t.Run("a confirm error is never a yes", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		before := fileText(t, file)
+		ttyOK(t)
+		stubConfirm(t, true, errors.New("read /dev/tty: input/output error"))
+		if code := runRm(a, []string{"q72"}); code != 1 {
+			t.Errorf("rm rc = %d, want 1", code)
+		}
+		if !strings.Contains(errb.String(), "nothing removed") {
+			t.Errorf("stderr = %q, want nothing removed", errb.String())
+		}
+		if fileText(t, file) != before {
+			t.Error("repo.yaml changed")
+		}
+	})
+	t.Run("no terminal removes an exact target without asking", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		noTTY(t)
+		prompts := stubConfirm(t, false, nil)
+		if code := runRm(a, []string{"q72"}); code != 0 {
+			t.Fatalf("rm rc = %d, stderr %q", code, errb.String())
+		}
+		if len(*prompts) != 0 {
+			t.Errorf("asked without a terminal: %q", *prompts)
+		}
+		if strings.Contains(fileText(t, file), "q72") {
+			t.Error("q72 is still registered")
+		}
+	})
+	t.Run("a picked target always asks", func(t *testing.T) {
+		a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
+		before := fileText(t, file)
+		noTTY(t) // even if the terminal check failed after the pick
+		stubPick(t, func(protocol.PickRequest) (string, error) { return filepath.Join(a.Home, "work", "prod-7.2"), nil })
+		prompts := stubConfirm(t, false, nil)
+		if code := runRm(a, nil); code != 0 {
+			t.Errorf("rm rc = %d, stderr %q", code, errb.String())
+		}
+		if len(*prompts) != 1 || (*prompts)[0] != prompt {
+			t.Errorf("prompts = %q, want [%q]", *prompts, prompt)
+		}
+		if fileText(t, file) != before {
+			t.Error("a picked target was removed without a yes")
+		}
+	})
+	t.Run("values in the prompt are sanitised", func(t *testing.T) {
+		a, _, errb, _ := manageApp(t, "schema: 1\nprofiles:\n  - alias: evil\n    parent: \"~/w\\e[31mork\"\n    dir: d\n    project: p\n    remote: r\n    ref: main\n")
+		ttyOK(t)
+		prompts := stubConfirm(t, false, nil)
+		if code := runRm(a, []string{"evil"}); code != 0 {
+			t.Fatalf("rm rc = %d, stderr %q", code, errb.String())
+		}
+		if len(*prompts) != 1 || strings.ContainsRune((*prompts)[0], 0x1b) {
+			t.Errorf("prompts = %q, want one without ESC", *prompts)
+		}
+	})
+}
+
+// TestAskRmTTY: the real confirmRm reads one line from the terminal; only y or
+// yes, in any case, is a yes, and without a terminal it is an error.
+func TestAskRmTTY(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{{"y\n", true}, {"YES\n", true}, {"Yes \n", true}, {"n\n", false}, {"\n", false}, {"yep\n", false}} {
+		master := fakeTTY(t)
+		if _, err := master.WriteString(tc.in); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := askRm("remove? [y/N]"); err != nil || got != tc.want {
+			t.Errorf("answer %q = %v, %v; want %v", tc.in, got, err, tc.want)
+		}
+	}
+	noTTY(t)
+	if ok, err := askRm("remove? [y/N]"); err == nil || ok {
+		t.Errorf("no terminal = %v, %v; want an error and no yes", ok, err)
+	}
+}
+
 // TestResolveOnePick (D-05, D-04, D-09): a verb that changes one profile asks the
 // core picker when the target is missing, matches nothing, matches several or only
 // matches approximately, and uses the profile whose ID comes back. An exact target

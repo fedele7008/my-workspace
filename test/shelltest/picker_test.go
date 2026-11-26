@@ -478,3 +478,52 @@ func TestRepoPickerUI(t *testing.T) {
 		})
 	}
 }
+
+// TestRepoRmPick (D-05, D-08): `repo rm` with no target opens the core picker on
+// the terminal; Enter on the first row asks `[y/N]` there, and y removes that
+// profile (the folder stays). A second run answered n removes nothing and leaves
+// repo.yaml byte for byte as it was.
+func TestRepoRmPick(t *testing.T) {
+	RequireContainer(t)
+	h := NewHome(t)
+	seedPickerHome(h)
+	s := Start(t, h, Bash, Interactive, StartOpts{})
+	file := h.Path(".config/my-workspace/repo.yaml")
+
+	r := s.RunKeys("repo rm",
+		Key{WaitFor: "3/3", Send: "\r"},
+		Key{WaitFor: "the folder is not touched [y/N]", Send: "y\r"})
+	if r.RC != 0 {
+		t.Fatalf("repo rm rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "p710") || !strings.Contains(string(data), "alias: p72") {
+		t.Fatalf("after y, repo.yaml should lack only p710:\n%s\ntranscript:\n%s", data, s.Transcript())
+	}
+	if _, err := os.Stat(h.Path("work/p710/.git")); err != nil {
+		t.Errorf("the folder was touched: %v", err)
+	}
+	if !strings.Contains(s.Transcript(), "remove p710 (~/work/p710)?") {
+		t.Errorf("the prompt does not name the profile and its folder:\n%s", s.Transcript())
+	}
+
+	r = s.RunKeys("repo rm",
+		Key{WaitFor: "2/2", Send: "\r"},
+		Key{WaitFor: "the folder is not touched [y/N]", Send: "n\r"})
+	if r.RC != 0 {
+		t.Fatalf("repo rm answered n: rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+	}
+	after, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(data) {
+		t.Errorf("n changed repo.yaml:\n%s", after)
+	}
+	if !strings.Contains(s.Transcript(), "nothing removed") {
+		t.Errorf("n did not say nothing removed:\n%s", s.Transcript())
+	}
+}

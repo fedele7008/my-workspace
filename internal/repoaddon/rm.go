@@ -32,6 +32,13 @@ func rmSpec() addonsdk.CommandSpec {
 	}
 }
 
+// confirmRm asks a y/N question on the controlling terminal; a test replaces it.
+// An error means no answer could be asked for (no terminal): never a yes.
+var confirmRm = askRm
+
+// askRm is a compiling stub for the RED step.
+func askRm(prompt string) (bool, error) { return false, nil }
+
 // runRm is `repo rm <target>` (REPO-07, D-04): it removes the profile from
 // repo.yaml and its recent-use entry, and nothing else. It calls no function that
 // removes or changes files outside those two, so the checkout is never touched.
