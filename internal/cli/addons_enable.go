@@ -78,7 +78,11 @@ type configEdit struct {
 	path       []string
 	value, tag string
 	ensure     bool
+	comment    string
 }
+
+// knownKeyEdits is a stub until Plan 04.4-12 Task 1 GREEN.
+func knownKeyEdits() []configEdit { return nil }
 
 func enabledEdit(name string, on bool) configEdit {
 	v := "false"

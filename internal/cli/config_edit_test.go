@@ -3,11 +3,16 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"my-workspace/internal/addon"
+	"my-workspace/internal/config"
 	"my-workspace/internal/paths"
 	"my-workspace/internal/picker"
 	"my-workspace/pkg/addonsdk"
@@ -676,4 +681,222 @@ func TestTargetsFor(t *testing.T) {
 			}
 		}
 	})
+}
+
+// snapshotEditor installs an editor that copies the file it is given, as the
+// editor sees it, to the returned path and changes nothing.
+func (f *editFixture) snapshotEditor() string {
+	f.t.Helper()
+	snap := filepath.Join(f.t.TempDir(), "seen")
+	f.editor("cp \"$f\" '" + snap + "'\n")
+	return snap
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// filledLine is how a filled known key reads on its own line.
+func filledLine(k config.KnownKey) string {
+	return k.Path[len(k.Path)-1] + ": " + k.Literal + " # " + k.Comment + "\n"
+}
+
+// TestConfigEditFillsKnownKeys (D-30, D-32): `config edit` adds every missing
+// fillable key of config.yaml, blank and with its comment, before the editor
+// opens; the user's values and comments stay, the meaning does not change, a
+// complete file is not touched and a broken one is not filled.
+func TestConfigEditFillsKnownKeys(t *testing.T) {
+	t.Run("a minimal file gains every missing key with its comment", func(t *testing.T) {
+		const src = "schema: 1\n# my look\nui:\n  theme: dark # mine\n"
+		f := newEditFixture(t, src)
+		snap := f.snapshotEditor()
+		rc, stdout, stderr := f.run()
+		if rc != 0 || stdout != "" {
+			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, stdout, stderr)
+		}
+		seen := readFile(t, snap)
+		for _, keep := range []string{"schema: 1\n", "# my look\nui:\n  theme: dark # mine\n"} {
+			if !strings.Contains(seen, keep) {
+				t.Errorf("the editor saw a file without %q:\n%s", keep, seen)
+			}
+		}
+		missing := 0
+		for _, k := range config.KnownKeys {
+			leaf := k.Path[len(k.Path)-1]
+			switch {
+			case !k.Fill:
+				if strings.Contains(seen, leaf+": "+k.Literal) {
+					t.Errorf("%s is not fillable but was written:\n%s", strings.Join(k.Path, "."), seen)
+				}
+			case strings.Join(k.Path, ".") == "ui.theme":
+				if strings.Contains(seen, filledLine(k)) {
+					t.Errorf("the present theme got a blank twin:\n%s", seen)
+				}
+			default:
+				missing++
+				if !strings.Contains(seen, filledLine(k)) {
+					t.Errorf("the editor saw no %q:\n%s", filledLine(k), seen)
+				}
+			}
+		}
+		if want := fmt.Sprintf("config.yaml: added %d missing keys (each with a comment)", missing); !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+		if f.config() != seen {
+			t.Errorf("config.yaml = %q, want what the editor saw", f.config())
+		}
+		oldCfg, err := loadConfigBytes([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		newCfg, err := loadConfigBytes([]byte(seen))
+		if err != nil {
+			t.Fatalf("the filled file does not load: %v", err)
+		}
+		if !reflect.DeepEqual(oldCfg, newCfg) {
+			t.Errorf("filling changed the meaning:\n%+v\nwant\n%+v", newCfg, oldCfg)
+		}
+	})
+
+	t.Run("a file with every key is left byte-identical", func(t *testing.T) {
+		f := newEditFixture(t, config.StarterYAML)
+		old := time.Now().Add(-time.Hour).Truncate(time.Second)
+		if err := os.Chtimes(f.cfg, old, old); err != nil {
+			t.Fatal(err)
+		}
+		snap := f.snapshotEditor()
+		rc, _, stderr := f.run()
+		if rc != 0 || strings.Contains(stderr, "added") || !strings.Contains(stderr, "no changes") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if got := readFile(t, snap); got != config.StarterYAML {
+			t.Errorf("the editor saw a changed file:\n%s", got)
+		}
+		fi, err := os.Stat(f.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.ModTime().Equal(old) {
+			t.Errorf("mtime = %v, want %v (the file was rewritten)", fi.ModTime(), old)
+		}
+	})
+
+	t.Run("a broken file is opened as it is", func(t *testing.T) {
+		const broken = "schema: [\n"
+		f := newEditFixture(t, broken)
+		snap := filepath.Join(t.TempDir(), "seen")
+		f.editor("cp \"$f\" '" + snap + "'\nprintf 'schema: 1\\n' > \"$f\"\n")
+		rc, _, stderr := f.run()
+		if rc != 0 || strings.Contains(stderr, "added") {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if got := readFile(t, snap); got != broken {
+			t.Errorf("the editor saw %q, want the broken file untouched", got)
+		}
+	})
+
+	t.Run("an enabled add-on is filled from its cached manifest, with summaries", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\naddons:\n  sumd:\n    enabled: true\n")
+		marker := filepath.Join(t.TempDir(), "ran")
+		exe := writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-sumd", summaryAddon(marker))
+		dirs, _, err := paths.Resolve(os.Getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := addon.LoadManifest("sumd", exe, dirs, nil, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		snap := f.snapshotEditor()
+		if rc, _, stderr := f.run(); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		seen := readFile(t, snap)
+		for _, want := range []string{"    commands: {}\n", "      label: \"\" # text on the label\n", "      quiet: false\n"} {
+			if !strings.Contains(seen, want) {
+				t.Errorf("the editor saw no %q:\n%s", want, seen)
+			}
+		}
+		if strings.Contains(seen, "quiet: false #") {
+			t.Errorf("a setting without a summary got a comment:\n%s", seen)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("the add-on was run although its manifest was cached (err = %v)", err)
+		}
+	})
+
+	t.Run("an enabled add-on without a cached manifest is not run and not filled", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\naddons:\n  sumd:\n    enabled: true\n")
+		marker := filepath.Join(t.TempDir(), "ran")
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-sumd", summaryAddon(marker))
+		snap := f.snapshotEditor()
+		if rc, _, stderr := f.run(); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		seen := readFile(t, snap)
+		if strings.Contains(seen, "label") || !strings.Contains(seen, "entry_name: \"\" # ") {
+			t.Errorf("the editor saw:\n%s", seen)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("the add-on was run (err = %v)", err)
+		}
+	})
+}
+
+// summaryAddon is an add-on whose manifest declares two settings, one with a
+// summary; it touches marker whenever it runs.
+func summaryAddon(marker string) string {
+	return "#!/bin/sh\n: > '" + marker + "'\n" +
+		"if [ \"$1\" = __manifest ]; then\n" +
+		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"sumd\",\"version\":\"1\",\"commands\":[{\"id\":\"s\",\"default_name\":\"sm\"}]," +
+		"\"settings\":[{\"key\":\"label\",\"type\":\"string\",\"summary\":\"text on the label\"},{\"key\":\"quiet\",\"type\":\"bool\"}]}'\n" +
+		"fi\n"
+}
+
+// TestConfigLoadNeverWrites (D-32): reading config.yaml never rewrites it, even
+// when keys are missing: config.Load, doctor and init leave its bytes and mtime
+// as they were, and so does `config edit` of a broken file that is kept.
+func TestConfigLoadNeverWrites(t *testing.T) {
+	const src = "schema: 1\ncore:\n  entry_name: mw\n"
+	f := newEditFixture(t, src)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(f.cfg, old, old); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func(what string) {
+		t.Helper()
+		fi, err := os.Stat(f.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.config() != src || !fi.ModTime().Equal(old) {
+			t.Errorf("%s changed config.yaml: %q, mtime %v", what, f.config(), fi.ModTime())
+		}
+	}
+	if _, _, err := config.Load(f.cfgDir()); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("config.Load")
+	runCLI("doctor")
+	unchanged("doctor")
+	runCLI("init", "zsh")
+	unchanged("init")
+
+	const broken = "schema: 1\ncore: [\n"
+	g := newEditFixture(t, broken)
+	g.choices('k')
+	g.editor("exit 0\n")
+	if rc, _, stderr := g.run(); rc != 0 || !strings.Contains(stderr, "no changes") {
+		t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+	}
+	if g.config() != broken {
+		t.Errorf("config edit changed a broken file: %q", g.config())
+	}
 }

@@ -1704,3 +1704,96 @@ func TestAddonsDisablePick(t *testing.T) {
 		}
 	})
 }
+
+// TestAddonWriteFillsKnownKeys (D-30, D-32): every core write of config.yaml also
+// adds the missing known keys, blank and with their comments, and keeps the
+// user's values; a second enable of the same add-on changes nothing.
+func TestAddonWriteFillsKnownKeys(t *testing.T) {
+	cfg := enableEnv(t)
+	const src = "schema: 1\nui:\n  theme: dark  # mine\n"
+	writeConfig(t, cfg, src)
+	rc, _, errb := runCLI("addons", "enable", "demo", "--yes")
+	if rc != 0 {
+		t.Fatalf("rc = %d, stderr = %q", rc, errb)
+	}
+	got := readConfig(t, cfg)
+	if !strings.HasPrefix(got, "schema: 1\nui:\n  theme: dark  # mine\n") {
+		t.Errorf("the user's lines moved or changed:\n%s", got)
+	}
+	for _, k := range config.KnownKeys {
+		line := k.Path[len(k.Path)-1] + ": " + k.Literal + " # " + k.Comment + "\n"
+		want := k.Fill && strings.Join(k.Path, ".") != "ui.theme"
+		if strings.Contains(got, line) != want {
+			t.Errorf("%s: written = %v, want %v:\n%s", strings.Join(k.Path, "."), !want, want, got)
+		}
+	}
+	a := loadAddon(t, "demo")
+	if !a.Enabled {
+		t.Errorf("demo not enabled: %+v", a)
+	}
+	if c, _, err := config.Load(os.Getenv("MW_CONFIG_DIR")); err != nil || c.UI.Theme != "dark" {
+		t.Errorf("config.Load = %+v, %v", c.UI, err)
+	}
+
+	before := readConfig(t, cfg)
+	if rc, _, errb := runCLI("addons", "enable", "demo", "--yes"); rc != 0 {
+		t.Fatalf("second enable: rc = %d, stderr = %q", rc, errb)
+	}
+	if after := readConfig(t, cfg); after != before {
+		t.Errorf("a second enable changed the file:\n%s\nwas:\n%s", after, before)
+	}
+
+	// disable and rename are core writes too.
+	writeConfig(t, cfg, "schema: 1\naddons:\n  demo:\n    enabled: true\n")
+	if rc, _, errb := runCLI("addons", "disable", "demo"); rc != 0 {
+		t.Fatalf("disable: rc = %d, stderr = %q", rc, errb)
+	}
+	if got := readConfig(t, cfg); !strings.Contains(got, "  entry_name: \"\" # ") || !strings.Contains(got, "    marker: \"\" # ") {
+		t.Errorf("disable did not fill the known keys:\n%s", got)
+	}
+}
+
+// TestFillEditsComments (D-30): a setting's summary becomes the comment of the
+// line the fill writes; a setting without one gets no comment.
+func TestFillEditsComments(t *testing.T) {
+	m := &protocol.Manifest{Settings: []protocol.Setting{
+		{Key: "label", Type: protocol.SettingString, Summary: "text on the label"},
+		{Key: "quiet", Type: protocol.SettingBool},
+	}}
+	edits := fillEdits("demo", m)
+	if len(edits) != 3 || edits[1].comment != "text on the label" || edits[2].comment != "" {
+		t.Fatalf("fillEdits = %+v", edits)
+	}
+	out, _, err := patchBytes([]byte("schema: 1\naddons:\n  demo:\n    enabled: true\n"), edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "schema: 1\naddons:\n  demo:\n    enabled: true\n    commands: {}\n    settings:\n      label: \"\" # text on the label\n      quiet: false\n"
+	if string(out) != want {
+		t.Errorf("patchBytes =\n%s\nwant\n%s", out, want)
+	}
+	// The node-tree fallback writes the same comment on the same line.
+	tree, err := patchViaTree([]byte("schema: 1\naddons: {demo: {enabled: true}}\n"), edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(tree), "label: \"\" # text on the label\n") || strings.Contains(string(tree), "quiet: false #") {
+		t.Errorf("patchViaTree =\n%s", tree)
+	}
+	// knownKeyEdits carries every fillable known key with its comment.
+	kk := knownKeyEdits()
+	n := 0
+	for _, k := range config.KnownKeys {
+		if !k.Fill {
+			continue
+		}
+		if n >= len(kk) || strings.Join(kk[n].path, ".") != strings.Join(k.Path, ".") || kk[n].value != k.Literal || kk[n].comment != k.Comment || !kk[n].ensure {
+			t.Errorf("knownKeyEdits()[%d] = %+v, want %v", n, kk, k)
+			break
+		}
+		n++
+	}
+	if n != len(kk) {
+		t.Errorf("knownKeyEdits has %d edits, want %d", len(kk), n)
+	}
+}

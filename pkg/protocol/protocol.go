@@ -162,8 +162,9 @@ type Manifest struct {
 // listed. The type only decides the empty value the core writes: "" for a
 // string, false for a bool and [] for a list.
 type Setting struct {
-	Key  string `json:"key"`
-	Type string `json:"type"`
+	Key     string `json:"key"`
+	Type    string `json:"type"`
+	Summary string `json:"summary,omitempty"`
 }
 
 // Setting types, and the most settings one manifest may declare.
