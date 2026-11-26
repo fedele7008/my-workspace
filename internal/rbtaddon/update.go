@@ -17,23 +17,24 @@ import (
 func init() {
 	register(subcommand{
 		names:   []string{"update"},
-		summary: "post new changes to the review request an alias names",
+		summary: "post new changes to the review request an alias or bug names",
 		run:     func(a *App, args []string) int { return a.runUpdate(args) },
 		spec:    updateSpec,
 	})
 }
 
 // updateSpec is the one definition of `update`: its help text. The words after the
-// alias are rbt post's own, so there is no flag set to parse them with.
+// alias or bug are rbt post's own, so there is no flag set to parse them with.
 func updateSpec() addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
-		Sub:     "update",
-		Summary: "post new changes to the review request an alias names, refused on any other server",
-		Usage:   "update <alias> [--dry-run] [--no-profile] [--profile NAME] [rbt post options] [revisions]",
+		Sub: "update",
+		Summary: "post new changes to the review request an alias or bug names, refused on any other server; " +
+			"a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)",
+		Usage: "update <alias or bug> [--bug ID]... [--no-bugs] [--dry-run] [--no-profile] [--profile NAME] [rbt post options] [revisions]",
 		Examples: []string{
 			"update p72-fix",
-			"update p72-fix --dry-run",
-			"update p72-fix --summary 'second round' HEAD~2..HEAD",
+			"update JIRA-1234",
+			"update p72-fix --bug JIRA-1240 --dry-run",
 		},
 		Flags:   pflag.NewFlagSet("update", pflag.ContinueOnError),
 		MinArgs: 1,

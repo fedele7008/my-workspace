@@ -55,6 +55,8 @@ func (a *App) wrapperSection(w io.Writer, heading bool) {
 	fmt.Fprintln(w, "  --profile NAME, -P NAME  use this rbt profile for this call")
 	fmt.Fprintln(w, "  --no-profile             add no profile options to this call")
 	fmt.Fprintln(w, "  --dry-run                show the rbt command line and run nothing")
+	fmt.Fprintln(w, "  --bug ID                 file the post under this bug; repeat or use commas (post and update)")
+	fmt.Fprintln(w, "  --no-bugs                no bug IDs from the saved record or the branch this time (post and update)")
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "the original rbt: %s\n", a.Ctx.OriginalName("rbt"))
 }
