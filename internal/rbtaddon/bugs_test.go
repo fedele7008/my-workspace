@@ -102,3 +102,41 @@ func TestBugsLabel(t *testing.T) {
 		t.Errorf("bugsLabel did not sanitise a control character: %q", got)
 	}
 }
+
+// TestBugFlagPrefix pins how rbt 0.6's argparse reads every spelling around
+// --bugs-closed, through the generated option table (which is derived from the real
+// parser). The oracle corpus agrees with it for `post` with `--bu` and
+// `--bugs-close` (both resolve to bugs_closed) and `--b` (ambiguous: basedir,
+// branch, bugs-closed). `--bug` and `--bugs` themselves are not corpus cases: they
+// lie strictly between two resolving corpus entries. Plan 13 can add them with
+// `make gen-rbt-oracle`. --no-bugs is no rbt option, so the wrapper owns it freely.
+func TestBugFlagPrefix(t *testing.T) {
+	p := parserFor("post")
+	for _, tok := range []string{"--bug", "--bug=A", "--bugs", "--bugs-closed", "--bu", "--bugs-close"} {
+		c := p.classify(tok)
+		if !c.opt || c.ambiguous || c.ref == nil {
+			t.Errorf("post %s: opt=%v ambiguous=%v ref=%v, want an unambiguous option", tok, c.opt, c.ambiguous, c.ref)
+			continue
+		}
+		if c.ref.spec.Dest != "bugs_closed" {
+			t.Errorf("post %s resolves to dest %q, want bugs_closed", tok, c.ref.spec.Dest)
+		}
+	}
+	if c := p.classify("--b"); !c.ambiguous {
+		t.Errorf("post --b: ambiguous=%v, want true (basedir, branch, bugs-closed)", c.ambiguous)
+	}
+	if c := p.classify("--no-bugs"); c.ref != nil || c.ambiguous {
+		t.Errorf("post --no-bugs: ref=%v ambiguous=%v, want an option rbt does not have", c.ref, c.ambiguous)
+	}
+	for _, verb := range rbtVerbs {
+		if verb == "post" {
+			continue
+		}
+		vp := parserFor(verb)
+		for _, tok := range []string{"--bug", "--bug=A", "--bugs", "--bugs-closed", "--bu", "--bugs-close"} {
+			if c := vp.classify(tok); c.ref != nil && c.ref.spec.Dest == "bugs_closed" {
+				t.Errorf("%s %s resolves to bugs_closed; only post has that option", verb, tok)
+			}
+		}
+	}
+}

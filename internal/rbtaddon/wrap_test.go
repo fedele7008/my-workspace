@@ -211,6 +211,7 @@ func TestSplitOwnFlags(t *testing.T) {
 		dry, no bool
 		profile string
 		tokens  []string
+		bugs    []string
 	}{
 		{name: "dry run before the verb", args: []string{"--dry-run", "post"}, want: []string{"post"}, dry: true, tokens: []string{"--dry-run"}},
 		{name: "dry run after the verb", args: []string{"post", "--dry-run"}, want: []string{"post"}, dry: true, tokens: []string{"--dry-run"}},
@@ -227,10 +228,19 @@ func TestSplitOwnFlags(t *testing.T) {
 		{name: "an unknown word keeps its flags", args: []string{"frobnicate", "--dry-run"}, want: []string{"frobnicate", "--dry-run"}},
 		{name: "a wrapper verb keeps its flags", args: []string{"profile", "add", "x", "--profile", "y"}, want: []string{"profile", "add", "x", "--profile", "y"}},
 		{name: "nothing", args: nil, want: nil},
+		{name: "--bug repeats, takes lists, and --bug= is one word", args: []string{"post", "--bug", "A-1", "--bug=A-2,A-3", "-r", "9"},
+			want: []string{"post", "-r", "9"}, tokens: []string{"--bug", "A-1", "--bug=A-2,A-3"}, bugs: []string{"A-1", "A-2", "A-3"}},
+		{name: "--bug is rbt's after another verb", args: []string{"close", "--bug", "x", "12"}, want: []string{"close", "--bug", "x", "12"}},
+		{name: "--bug before the verb is a flags-only call", args: []string{"--bug", "x", "post"}, want: []string{"--bug", "x", "post"}},
+		{name: "--bug after the first free argument is rbt's", args: []string{"post", "HEAD", "--bug", "x"}, want: []string{"post", "HEAD", "--bug", "x"}},
+		{name: "--bug after a bare -- is rbt's", args: []string{"post", "--", "--bug", "x"}, want: []string{"post", "--", "--bug", "x"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			o, rest, err := splitOwnFlags(tc.args)
+			if !slices.Equal(o.Bugs, tc.bugs) {
+				t.Errorf("bugs = %q, want %q", o.Bugs, tc.bugs)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,6 +258,12 @@ func TestSplitOwnFlags(t *testing.T) {
 	for _, args := range [][]string{{"--profile"}, {"post", "--profile"}, {"-P"}, {"--profile="}, {"--profile", "--dry-run", "post"}} {
 		if _, _, err := splitOwnFlags(args); err == nil {
 			t.Errorf("splitOwnFlags(%q) accepted a --profile without a name", args)
+		}
+	}
+	for _, args := range [][]string{{"post", "--bug"}, {"post", "--bug", "-r", "5"}, {"post", "--bug="}, {"post", "--bug", ""}, {"post", "--bug=,"}} {
+		_, _, err := splitOwnFlags(args)
+		if err == nil || err.Error() != "--bug needs a bug ID" {
+			t.Errorf("splitOwnFlags(%q) error = %v, want `--bug needs a bug ID`", args, err)
 		}
 	}
 }

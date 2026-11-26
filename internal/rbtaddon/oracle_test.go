@@ -130,11 +130,22 @@ func TestOracleVerbs(t *testing.T) {
 	}
 }
 
+// intendedOverlap is one place where a wrapper flag deliberately overlaps an rbt
+// 0.6 spelling, and the only one TestOwnFlagsFree accepts.
+type intendedOverlap struct{ verb, long, own string }
+
 // TestOwnFlagsFree pins D-04: the wrapper's own flags clash with no rbt 0.6
-// spelling and cannot be read as an abbreviation of one, for any verb.
+// spelling and cannot be read as an abbreviation of one, for any verb, with one
+// documented exception. rbt 0.6 accepts --bug as a unique prefix of post's
+// --bugs-closed; the wrapper takes --bug itself, only after the verb post, and
+// rewrites it into one --bugs-closed= token, so this overlap is intended (CONTEXT
+// D-09). The exemption must be hit exactly once: a second hit would be a new clash,
+// no hit means the exemption is stale.
 func TestOwnFlagsFree(t *testing.T) {
 	ownLongs := []string{"--profile", "--no-profile", "--dry-run", "--bug", "--no-bugs"}
 	ownShort := "-P"
+	allowed := []intendedOverlap{{verb: "post", long: "--bugs-closed", own: "--bug"}}
+	hits := map[intendedOverlap]int{}
 	for _, verb := range rbtVerbs {
 		for _, o := range verbOptions[verb] {
 			for _, s := range o.Shorts {
@@ -148,7 +159,12 @@ func TestOwnFlagsFree(t *testing.T) {
 						t.Errorf("%s: rbt has %s itself", verb, own)
 					}
 					if strings.HasPrefix(long, own) {
-						t.Errorf("%s: rbt option %s starts with the wrapper flag %s", verb, long, own)
+						ov := intendedOverlap{verb: verb, long: long, own: own}
+						if slices.Contains(allowed, ov) {
+							hits[ov]++
+						} else {
+							t.Errorf("%s: rbt option %s starts with the wrapper flag %s", verb, long, own)
+						}
 					}
 					// the other direction: an abbreviation of the wrapper flag that is
 					// itself a full rbt option would be taken by rbt, not the wrapper
@@ -157,6 +173,11 @@ func TestOwnFlagsFree(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+	for _, ov := range allowed {
+		if hits[ov] != 1 {
+			t.Errorf("the intended overlap %+v was hit %d times, want exactly 1 (stale exemption or a new clash)", ov, hits[ov])
 		}
 	}
 }
