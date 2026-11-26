@@ -161,6 +161,12 @@ type Manifest struct {
 // one of SettingString, SettingBool and SettingList. At most MaxSettings are
 // listed. The type only decides the empty value the core writes: "" for a
 // string, false for a bool and [] for a list.
+//
+// Summary (optional, additive within protocol 1) is one short line saying what
+// the setting does. The core writes it as the comment of the key's line when it
+// adds the key blank (`label: "" # text on the label`, D-30). It must be plain
+// text of at most SettingSummaryMax runes without control characters; the core
+// drops a summary that is not, and keeps the setting.
 type Setting struct {
 	Key     string `json:"key"`
 	Type    string `json:"type"`
@@ -173,6 +179,8 @@ const (
 	SettingBool   = "bool"
 	SettingList   = "list"
 	MaxSettings   = 64
+	// SettingSummaryMax is the longest Setting.Summary, in runes, the core writes.
+	SettingSummaryMax = 80
 )
 
 // InitResponse is the add-on's answer to the __init verb.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -73,7 +74,9 @@ var functionName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 // configEdit is one scalar to set in config.yaml: a key path, the plain value and
 // its YAML tag (!!bool or !!str). An ensure edit instead adds the key when it is
 // absent and never changes one that is there: value is then one of the literals
-// yamlio.EnsureKey allows ("" as two double quotes, false, [] or {}).
+// yamlio.EnsureKey allows ("" as two double quotes, false, [] or {}), and comment,
+// when not empty, is written on the added key's own line (`key: "" # comment`,
+// D-30). A present key keeps its line and gets no comment.
 type configEdit struct {
 	path       []string
 	value, tag string
@@ -81,8 +84,22 @@ type configEdit struct {
 	comment    string
 }
 
-// knownKeyEdits is a stub until Plan 04.4-12 Task 1 GREEN.
-func knownKeyEdits() []configEdit { return nil }
+// knownKeyEdits are the ensure edits that add every fillable key of config.yaml
+// (config.KnownKeys with Fill set) that is missing, blank and with its one-line
+// comment (D-30, D-32). A fillable key's blank loads exactly like an absent one,
+// so these edits never change what the file means; schema and core.addon_timeout
+// are not fillable and never written. Every core write (addonSession.write) and
+// `config edit` of config.yaml apply them.
+func knownKeyEdits() []configEdit {
+	var out []configEdit
+	for _, k := range config.KnownKeys {
+		if !k.Fill {
+			continue
+		}
+		out = append(out, configEdit{path: slices.Clone(k.Path), value: k.Literal, ensure: true, comment: k.Comment})
+	}
+	return out
+}
 
 func enabledEdit(name string, on bool) configEdit {
 	v := "false"
@@ -103,6 +120,8 @@ func commandEdit(name, id, fn string) configEdit {
 // Nothing here changes a value that is already in the file; the `wraps` block of an
 // add-on that wraps a command is written by wrapEdits. The keys come from a
 // validated manifest (addon.ParseManifest) and are checked again by yamlio.EnsureKey.
+// A setting's summary, when the manifest declares one (already cleaned by
+// ParseManifest), becomes the comment of the line written for it (D-30).
 func fillEdits(name string, m *protocol.Manifest) []configEdit {
 	base := []string{"addons", name}
 	edits := []configEdit{{path: append(base[:2:2], "commands"), value: "{}", ensure: true}}
@@ -117,7 +136,7 @@ func fillEdits(name string, m *protocol.Manifest) []configEdit {
 		case protocol.SettingList:
 			lit = "[]"
 		}
-		edits = append(edits, configEdit{path: append(base[:2:2], "settings", st.Key), value: lit, ensure: true})
+		edits = append(edits, configEdit{path: append(base[:2:2], "settings", st.Key), value: lit, ensure: true, comment: st.Summary})
 	}
 	return edits
 }
@@ -768,17 +787,19 @@ func runAddonsRename(cmd *cobra.Command, name, pair string, rawShadows []string)
 
 // write applies edits to config.yaml: the starter first when the file is absent,
 // then patchConfig, with the fallback notice when the node tree had to be used.
+// Every write also adds the missing known keys (knownKeyEdits, D-32): the next
+// save by the tool shows the user every key, blank and with its comment.
 func (s *addonSession) write(edits []configEdit) error {
 	path := s.cfgPath()
 	if _, err := config.WriteStarter(s.dirs.Config); err != nil && !errors.Is(err, os.ErrExist) {
 		return s.fail(1, "%v", err)
 	}
-	fellBack, bak, err := patchConfig(path, edits, verifyEdits)
+	res, err := patchConfig(path, append(slices.Clone(edits), knownKeyEdits()...), verifyEdits)
 	if err != nil {
 		return s.fail(1, "config.yaml not changed: %v", err)
 	}
-	if fellBack {
-		fmt.Fprintf(s.cmd.ErrOrStderr(), "my-workspace: comments and key order kept; blank lines normalised (backup: %s)\n", matcher.Sanitize(bak))
+	if res.fellBack {
+		fmt.Fprintf(s.cmd.ErrOrStderr(), "my-workspace: comments and key order kept; blank lines normalised (backup: %s)\n", matcher.Sanitize(res.backup))
 	}
 	return nil
 }
@@ -786,7 +807,10 @@ func (s *addonSession) write(edits []configEdit) error {
 // applyEdits is the Config that results from old plus the edits, and nothing else.
 // An ensure edit adds a key only when it is absent: `commands` and `settings` as
 // the empty maps config.Load decodes `{}` to, a settings key as the value Load
-// decodes its literal to ("" a string, false a bool, [] an empty list).
+// decodes its literal to ("" a string, false a bool, [] an empty list). An ensure
+// edit outside addons is a known key (knownKeyEdits) whose blank loads like an
+// absent key, so it changes nothing here: verify then demands that the file still
+// means the same.
 func applyEdits(old config.Config, edits []configEdit) config.Config {
 	cfg := old
 	cfg.Addons = make(map[string]config.Addon, len(old.Addons)+1)
@@ -794,6 +818,9 @@ func applyEdits(old config.Config, edits []configEdit) config.Config {
 		cfg.Addons[k] = v
 	}
 	for _, e := range edits {
+		if len(e.path) < 3 || e.path[0] != "addons" {
+			continue
+		}
 		name := e.path[1]
 		a := cfg.Addons[name]
 		switch {
@@ -901,12 +928,15 @@ func loadConfigBytes(data []byte) (config.Config, error) {
 // empty keys, so one the positional patch cannot place is left out (WR-05) rather
 // than costing the file its layout. Either way the old and the new bytes are
 // loaded with config.Load and verify, built from the edits that were applied, must
-// accept the pair; if it does not, nothing is written.
-func patchConfig(cfgPath string, edits []configEdit, verify func(applied []configEdit) func(old, new config.Config) error) (fellBack bool, backupPath string, err error) {
+// accept the pair; if it does not, nothing is written. The result also counts the
+// ensure edits that added a key which was not there before; an unchanged file is
+// never rewritten (fsutil.UpdateFile), so its mtime stays.
+func patchConfig(cfgPath string, edits []configEdit, verify func(applied []configEdit) func(old, new config.Config) error) (res patchResult, err error) {
 	err = fsutil.UpdateFile(cfgPath, 0o600, config.MaxFileBytes, func(old []byte) ([]byte, error) {
+		res = patchResult{}
 		next, applied, perr := patchBytes(old, edits)
 		if errors.Is(perr, yamlio.ErrUnsupportedLayout) {
-			fellBack = true
+			res.fellBack = true
 			next, perr = patchViaTree(old, edits)
 			applied = edits
 		}
@@ -927,7 +957,8 @@ func patchConfig(cfgPath string, edits []configEdit, verify func(applied []confi
 		if verr := verify(applied)(oldCfg, newCfg); verr != nil {
 			return nil, verr
 		}
-		if fellBack && !bytes.Equal(old, next) {
+		res.added = countAdded(old, next, applied)
+		if res.fellBack && !bytes.Equal(old, next) {
 			dirs, _, rerr := paths.Resolve(os.Getenv)
 			if rerr != nil {
 				return nil, rerr
@@ -936,11 +967,57 @@ func patchConfig(cfgPath string, edits []configEdit, verify func(applied []confi
 			if _, berr := sess.Save(cfgPath, config.FileName); berr != nil {
 				return nil, berr
 			}
-			backupPath = filepath.Join(sess.Dir(), config.FileName)
+			res.backup = filepath.Join(sess.Dir(), config.FileName)
 		}
 		return next, nil
 	})
-	return fellBack, backupPath, err
+	if err != nil {
+		return patchResult{}, err
+	}
+	return res, nil
+}
+
+// patchResult is what patchConfig did: fellBack when the node tree had to be
+// used (backup is then the saved old file, when it changed), and added, the
+// number of keys the ensure edits added.
+type patchResult struct {
+	fellBack bool
+	backup   string
+	added    int
+}
+
+// countAdded counts the ensure edits whose key is absent in old and present in
+// next. Both were loaded by config.Load already, so a parse failure here only
+// makes the count 0.
+func countAdded(old, next []byte, applied []configEdit) int {
+	oldDoc, err1 := yamlio.UnmarshalNode(old)
+	newDoc, err2 := yamlio.UnmarshalNode(next)
+	if err2 != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range applied {
+		if e.ensure && (err1 != nil || !hasPath(oldDoc, e.path)) && hasPath(newDoc, e.path) {
+			n++
+		}
+	}
+	return n
+}
+
+// hasPath reports whether the mapping path exists under the document node doc.
+func hasPath(doc *yamlio.Node, path []string) bool {
+	if doc == nil || len(doc.Content) == 0 {
+		return false
+	}
+	cur := doc.Content[0]
+	for _, k := range path {
+		_, v, idx := yamlio.MapLookup(cur, k)
+		if idx < 0 {
+			return false
+		}
+		cur = v
+	}
+	return true
 }
 
 // patchBytes applies every edit with the positional patch and returns the edits it
@@ -953,7 +1030,7 @@ func patchBytes(src []byte, edits []configEdit) (out []byte, applied []configEdi
 		var next []byte
 		var err error
 		if e.ensure {
-			next, err = yamlio.EnsureKey(cur, e.path, e.value)
+			next, err = yamlio.EnsureKeyComment(cur, e.path, e.value, e.comment)
 			if errors.Is(err, yamlio.ErrUnsupportedLayout) {
 				continue
 			}
@@ -982,7 +1059,7 @@ func patchViaTree(src []byte, edits []configEdit) ([]byte, error) {
 	for _, e := range edits {
 		var err error
 		if e.ensure {
-			root, err = yamlio.EnsurePath(root, e.path, e.value)
+			root, err = yamlio.EnsurePathComment(root, e.path, e.value, e.comment)
 		} else {
 			root, err = yamlio.SetPathTagged(root, e.path, e.value, e.tag)
 		}

@@ -13,9 +13,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"my-workspace/internal/config"
 	"my-workspace/internal/fsutil"
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
@@ -69,7 +72,9 @@ func supportedList() string {
 // protocol.MaxConfigFiles entries (T-03.2-03). A settings entry is a hint, so one
 // without a key matching ^[a-z][a-z0-9_]{0,63}$, with a type other than string,
 // bool or list, listed twice or beyond protocol.MaxSettings is dropped and the
-// manifest stays valid (usableSettings, WR-06).
+// manifest stays valid (usableSettings, WR-06). A setting's summary that is
+// not one clean line of at most protocol.SettingSummaryMax runes is dropped and
+// the setting kept.
 // features is kept as given: values
 // the core does not know are ignored by whoever reads it. Fields the core does
 // not know are ignored: that is the forward-compatibility rule (ADDON-03).
@@ -175,9 +180,29 @@ func usableSettings(settings []protocol.Setting) []protocol.Setting {
 			continue
 		}
 		keys[s.Key] = true
+		s.Summary = usableSummary(s.Summary)
 		out = append(out, s)
 	}
 	return out
+}
+
+// usableSummary is a setting's summary as the core writes it, as the comment of
+// the key's line in config.yaml (D-30): trimmed, and "" when it is longer than
+// protocol.SettingSummaryMax runes, is not valid UTF-8 or holds a control
+// character, a Unicode line or paragraph separator, a byte order mark or anything
+// else matcher.Sanitize would remove. Like the rest of the settings declaration it
+// is a hint, so a bad summary is dropped, never an error.
+func usableSummary(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > protocol.SettingSummaryMax || matcher.Sanitize(s) != s {
+		return ""
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == '\ufeff' {
+			return ""
+		}
+	}
+	return s
 }
 
 // checkFiles validates the manifest's files declaration. The path is later
@@ -268,8 +293,10 @@ type cacheKey struct {
 // files, 4 adds settings, so an entry cached before Phase 03.2 (or before the
 // settings declaration) is a miss and an add-on that now declares them is read
 // again. 5 adds events, so an entry cached before Phase 4 is a miss and a
-// listener that now declares events is read again.
-const manifestCacheGen = 5
+// listener that now declares events is read again. 6 adds the settings'
+// summary, so an entry cached before Phase 04.4 is read again and the summary
+// reaches the comments the core writes into config.yaml.
+const manifestCacheGen = 6
 
 // cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
 // manifest as compact JSON; a hit parses it again, so an entry written under
@@ -329,6 +356,27 @@ func LoadManifest(name, exe string, dirs paths.Dirs, env []string, timeout time.
 		writeCache(cachePath, key, m, err)
 	}
 	return m, err
+}
+
+// CachedManifest returns name's manifest only when the manifest cache holds a
+// valid entry for the executable as it is now; it never runs the add-on. ok is
+// false for a miss, a stale or foreign entry and a cached failure. `config edit`
+// uses it to fill the settings keys of the enabled add-ons without starting
+// them (D-32).
+func CachedManifest(name, exe string, dirs paths.Dirs) (m protocol.Manifest, ok bool) {
+	fi, err := os.Stat(exe)
+	if err != nil || dirs.Cache == "" || !config.ValidAddonName(name) {
+		return protocol.Manifest{}, false
+	}
+	key, keyed := keyOf(exe, fi)
+	if !keyed {
+		return protocol.Manifest{}, false
+	}
+	m, hit, err := readCache(filepath.Join(dirs.Cache, "manifests", name+".json"), key, name)
+	if !hit || err != nil {
+		return protocol.Manifest{}, false
+	}
+	return m, true
 }
 
 func readCache(path string, key cacheKey, name string) (m protocol.Manifest, hit bool, err error) {

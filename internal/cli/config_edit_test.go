@@ -171,8 +171,10 @@ func TestConfigEditBrokenRestore(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc = %d, stderr = %q", rc, stderr)
 	}
-	if f.config() != editOriginal {
-		t.Errorf("config.yaml = %q, want the original", f.config())
+	// The original as the editor opened it: the missing known keys were added
+	// before the editor ran (D-32), and restore puts that file back.
+	if want := editOriginal + knownTail(false); f.config() != want {
+		t.Errorf("config.yaml = %q, want the original %q", f.config(), want)
 	}
 	if !strings.Contains(stderr, "restored config.yaml from ") {
 		t.Errorf("stderr lacks the restore message:\n%s", stderr)
@@ -712,7 +714,7 @@ func filledLine(k config.KnownKey) string {
 // complete file is not touched and a broken one is not filled.
 func TestConfigEditFillsKnownKeys(t *testing.T) {
 	t.Run("a minimal file gains every missing key with its comment", func(t *testing.T) {
-		const src = "schema: 1\n# my look\nui:\n  theme: dark # mine\n"
+		const src = "schema: 1\n# my look\nui:\n  theme: mono # mine\n"
 		f := newEditFixture(t, src)
 		snap := f.snapshotEditor()
 		rc, stdout, stderr := f.run()
@@ -720,7 +722,7 @@ func TestConfigEditFillsKnownKeys(t *testing.T) {
 			t.Fatalf("rc = %d, stdout = %q, stderr = %q", rc, stdout, stderr)
 		}
 		seen := readFile(t, snap)
-		for _, keep := range []string{"schema: 1\n", "# my look\nui:\n  theme: dark # mine\n"} {
+		for _, keep := range []string{"schema: 1\n", "# my look\nui:\n  theme: mono # mine\n"} {
 			if !strings.Contains(seen, keep) {
 				t.Errorf("the editor saw a file without %q:\n%s", keep, seen)
 			}

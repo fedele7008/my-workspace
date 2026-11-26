@@ -296,7 +296,7 @@ func runConfigEdit(stderr io.Writer, target, fileID string) error {
 			return &exitError{code: 1, msg: "config edit needs a terminal"}
 		}
 		defer tty.Close()
-		return editConfigYAML(stderr, tty, dirs, 0)
+		return editConfigYAML(stderr, tty, dirs, "")
 	}
 
 	if !config.ValidAddonName(target) {
@@ -359,7 +359,7 @@ func runConfigEdit(stderr io.Writer, target, fileID string) error {
 	}
 
 	if picked.Core {
-		return editConfigYAML(stderr, tty, dirs, picked.Line)
+		return editConfigYAML(stderr, tty, dirs, picked.Addon)
 	}
 	return editAddonFile(stderr, tty, dirs, ctx, *picked)
 }
@@ -432,16 +432,30 @@ func loadEditAddon(stderr io.Writer, name string, dirs paths.Dirs) (editAddon, e
 	return ea, nil
 }
 
-// editConfigYAML edits the core's config.yaml, opening the editor at line (0 for
-// the top), and checks it with the core loader.
-func editConfigYAML(stderr io.Writer, tty *os.File, dirs paths.Dirs, line int) error {
+// editConfigYAML edits the core's config.yaml and checks it with the core loader.
+// With settingsOf set (an add-on name) the editor opens at that add-on's settings
+// block, found after the fill below; otherwise at the top.
+//
+// Before the editor opens, a file that loads is completed (D-30, D-32): every
+// missing known key (knownKeyEdits) and the missing settings keys of each enabled
+// add-on whose manifest is in the cache (fillEdits; an add-on is never run for
+// this) are added blank, each with its comment, through patchConfig. A broken
+// file is opened as it is, a complete one is left byte-identical, and a failed
+// fill only warns: the editor still opens.
+func editConfigYAML(stderr io.Writer, tty *os.File, dirs paths.Dirs, settingsOf string) error {
 	cfgPath := filepath.Join(dirs.Config, config.FileName)
 	if _, err := os.Lstat(cfgPath); errors.Is(err, os.ErrNotExist) {
 		if _, err := config.WriteStarter(dirs.Config); err != nil {
 			return err
 		}
 		fmt.Fprintf(stderr, "my-workspace: %s did not exist; wrote the starter file\n", cfgPath)
-		line = 0
+	}
+	fillConfigYAML(stderr, dirs)
+	line := 0
+	if settingsOf != "" {
+		if b, err := fsutil.ReadResolved(cfgPath, config.MaxFileBytes); err == nil {
+			line = settingsLine(b, settingsOf)
+		}
 	}
 	return runEdit(stderr, tty, dirs, editSpec{
 		path:    cfgPath,
@@ -469,6 +483,41 @@ func editConfigYAML(stderr io.Writer, tty *os.File, dirs paths.Dirs, line int) e
 			return false, where, nil
 		},
 	})
+}
+
+// fillConfigYAML adds the missing keys of config.yaml before `config edit` opens
+// it; see editConfigYAML. It reports what it added on stderr.
+func fillConfigYAML(stderr io.Writer, dirs paths.Dirs) {
+	cfg, _, err := config.Load(dirs.Config)
+	if err != nil {
+		return // broken or unreadable: the editor opens on it as it is
+	}
+	var edits []configEdit
+	names := make([]string, 0, len(cfg.Addons))
+	for name, a := range cfg.Addons {
+		if a.Enabled {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		exe, err := addon.Resolve(name, dirs, os.Getenv("PATH"))
+		if err != nil {
+			continue
+		}
+		if m, ok := addon.CachedManifest(name, exe, dirs); ok {
+			edits = append(edits, fillEdits(name, &m)...)
+		}
+	}
+	edits = append(edits, knownKeyEdits()...)
+	res, err := patchConfig(filepath.Join(dirs.Config, config.FileName), edits, verifyEdits)
+	if err != nil {
+		fmt.Fprintf(stderr, "my-workspace: warning: config.yaml: missing keys not added: %v\n", err)
+		return
+	}
+	if res.added > 0 {
+		fmt.Fprintf(stderr, "config.yaml: added %d missing keys (each with a comment)\n", res.added)
+	}
 }
 
 // editAddonFile edits one of the add-on's own files and has the add-on check it.

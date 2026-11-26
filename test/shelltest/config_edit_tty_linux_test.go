@@ -95,8 +95,10 @@ func TestConfigEditTTY(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(got) != editStart {
-			t.Errorf("config.yaml = %q, want the original %q", got, editStart)
+		// Restore puts back the file as the editor opened it: the original with the
+		// missing known keys added blank, each with its comment (D-32).
+		if !strings.HasPrefix(string(got), editStart) || !strings.Contains(string(got), "\n  theme: \"\" # colour theme") {
+			t.Errorf("config.yaml = %q, want the original %q with the known keys filled", got, editStart)
 		}
 		if !strings.Contains(tr, "restored config.yaml from") {
 			t.Errorf("transcript lacks the restore message:\n%s", tr)

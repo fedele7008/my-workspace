@@ -1,6 +1,7 @@
 package addon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -681,5 +682,36 @@ func TestParseManifestSettings(t *testing.T) {
 	// Exactly MaxSettings is fine.
 	if _, err := ParseManifest([]byte(head+`,"settings":[`+strings.Join(many[:protocol.MaxSettings], ",")+`]}`), "example"); err != nil {
 		t.Errorf("%d settings: %v", protocol.MaxSettings, err)
+	}
+}
+
+// TestParseManifestSettingSummary (D-30): a setting's summary is kept when it is
+// one clean line of at most protocol.SettingSummaryMax runes; otherwise it is
+// dropped and the setting stays, because the core writes it as a YAML comment.
+func TestParseManifestSettingSummary(t *testing.T) {
+	long := strings.Repeat("x", protocol.SettingSummaryMax+1)
+	for _, tc := range []struct{ in, want string }{
+		{"text on the label", "text on the label"},
+		{"  padded  ", "padded"},
+		{strings.Repeat("y", protocol.SettingSummaryMax), strings.Repeat("y", protocol.SettingSummaryMax)},
+		{long, ""},
+		{"two\nlines", ""},
+		{"tab\there", ""},
+		{"esc \x1b[31m", ""},
+		{"line\u2028sep", ""},
+		{"bom\ufeff", ""},
+		// JSON decoding already turns invalid UTF-8 into U+FFFD, a harmless rune.
+		{"bad \xff utf8", "bad \ufffd utf8"},
+	} {
+		js, _ := json.Marshal(tc.in)
+		raw := `{"protocol":1,"name":"s","version":"1","commands":[{"id":"c","default_name":"c"}],` +
+			`"settings":[{"key":"label","type":"string","summary":` + string(js) + `}]}`
+		m, err := ParseManifest([]byte(raw), "s")
+		if err != nil {
+			t.Fatalf("summary %q: %v", tc.in, err)
+		}
+		if len(m.Settings) != 1 || m.Settings[0].Summary != tc.want {
+			t.Errorf("summary %q: settings = %+v, want summary %q", tc.in, m.Settings, tc.want)
+		}
 	}
 }

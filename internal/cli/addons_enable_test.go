@@ -89,6 +89,31 @@ func stubConfirm(t *testing.T, f func(prompt string) (bool, bool)) {
 
 const handWritten = "# my own notes\nschema: 1\n\ncore:\n  entry_name: mw   # my entry\n\n# add-ons\naddons:\n  demo:\n    # keep me\n    enabled: false   # off for now\n    commands:\n      jump: jj\n    settings:\n      label: hi\n\n  other:\n    enabled: true\n"
 
+// knownTail is the block every core write appends to a file that has none of the
+// fillable known keys under ui (and, with core set, no core block either): each
+// key blank with its comment, as EnsureKeyComment writes it at the end of the
+// document (D-30, D-32).
+func knownTail(core bool) string {
+	var b strings.Builder
+	var open []string
+	for _, k := range config.KnownKeys {
+		if !k.Fill || (k.Path[0] == "core" && !core) {
+			continue
+		}
+		parents := k.Path[:len(k.Path)-1]
+		i := 0
+		for i < len(open) && i < len(parents) && open[i] == parents[i] {
+			i++
+		}
+		for ; i < len(parents); i++ {
+			b.WriteString(strings.Repeat("  ", i) + parents[i] + ":\n")
+		}
+		open = slices.Clone(parents)
+		b.WriteString(strings.Repeat("  ", len(parents)) + filledLine(k))
+	}
+	return b.String()
+}
+
 func TestAddonsEnableYesOnStarter(t *testing.T) {
 	cfg := enableEnv(t)
 	stubConfirm(t, func(string) (bool, bool) { t.Error("asked although --yes"); return false, true })
@@ -143,7 +168,7 @@ func TestAddonsEnableKeepsEverythingElse(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc = %d, stderr = %q", rc, errb)
 	}
-	want := strings.Replace(handWritten, "enabled: false   # off for now", "enabled: true   # off for now", 1)
+	want := strings.Replace(handWritten, "enabled: false   # off for now", "enabled: true   # off for now", 1) + knownTail(false)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
 	}
@@ -282,7 +307,9 @@ func TestAddonsEnableVerifyRefusesMoreThanIntended(t *testing.T) {
 		t.Errorf("config.yaml changed:\n%s", got)
 	}
 	// A tamper that flips another add-on is refused too.
-	patchTamper = func(b []byte) []byte { return append(b, []byte("  other:\n    enabled: true\n")...) }
+	patchTamper = func(b []byte) []byte {
+		return []byte(strings.Replace(string(b), "addons:\n", "addons:\n  other:\n    enabled: true\n", 1))
+	}
 	rc, _, _ = runCLI("addons", "enable", "demo", "--yes")
 	if rc != 1 || readConfig(t, cfg) != src {
 		t.Errorf("second tamper: rc = %d, config:\n%s", rc, readConfig(t, cfg))
@@ -300,7 +327,7 @@ func TestAddonsDisableKeepsCommandsAndSettings(t *testing.T) {
 	if !strings.Contains(out, "functions stay defined in open shells until you open a new one") {
 		t.Errorf("stdout: %q", out)
 	}
-	want := strings.Replace(on, "enabled: true   # on", "enabled: false   # on", 1)
+	want := strings.Replace(on, "enabled: true   # on", "enabled: false   # on", 1) + knownTail(false)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
 	}
@@ -317,8 +344,8 @@ func TestAddonsDisableKeepsCommandsAndSettings(t *testing.T) {
 	if rc, _, errb := runCLI("addons", "enable", "demo", "--yes"); rc != 0 {
 		t.Fatalf("enable: rc = %d, stderr = %q", rc, errb)
 	}
-	if got := readConfig(t, cfg); got != on {
-		t.Errorf("after enable:\n%s\nwant:\n%s", got, on)
+	if got := readConfig(t, cfg); got != on+knownTail(false) {
+		t.Errorf("after enable:\n%s\nwant:\n%s", got, on+knownTail(false))
 	}
 }
 
@@ -356,7 +383,7 @@ func TestAddonsRename(t *testing.T) {
 	if a.Commands["open"] != "op3" || a.Commands["jump"] != "jj" || a.Enabled {
 		t.Errorf("demo: %+v", a)
 	}
-	want := strings.Replace(handWritten, "    commands:\n      jump: jj\n", "    commands:\n      jump: jj\n      open: op3\n", 1)
+	want := strings.Replace(handWritten, "    commands:\n      jump: jj\n", "    commands:\n      jump: jj\n      open: op3\n", 1) + knownTail(false)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
 	}
@@ -1016,7 +1043,7 @@ func TestAddonsEnableKeepsExistingSettings(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc = %d, stderr = %q", rc, errb)
 	}
-	want := "# mine\nschema: 1\naddons:\n  decl:\n    enabled: true  # off\n    commands:\n      go: mygo\n    settings:\n      work_root: ~/code  # where\n      columns: [path, alias]\n      quiet_jump: false\n"
+	want := "# mine\nschema: 1\naddons:\n  decl:\n    enabled: true  # off\n    commands:\n      go: mygo\n    settings:\n      work_root: ~/code  # where\n      columns: [path, alias]\n      quiet_jump: false\n" + knownTail(true)
 	// The existing values and their comments are untouched; only quiet_jump is new.
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
@@ -1067,7 +1094,7 @@ func TestAddonsRenameAndDisableFill(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rename: rc = %d, stderr = %q", rc, errb)
 	}
-	want := "schema: 1\naddons:\n  decl:\n    enabled: true\n    commands:\n      go: g2\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n"
+	want := "schema: 1\naddons:\n  decl:\n    enabled: true\n    commands:\n      go: g2\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n" + knownTail(true)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("after rename:\n%s\nwant:\n%s", got, want)
 	}
@@ -1078,7 +1105,7 @@ func TestAddonsRenameAndDisableFill(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("disable: rc = %d, stderr = %q", rc, errb)
 	}
-	want = "schema: 1\naddons:\n  decl:\n    enabled: false\n    commands: {}\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n"
+	want = "schema: 1\naddons:\n  decl:\n    enabled: false\n    commands: {}\n    settings:\n      work_root: \"\"\n      quiet_jump: false\n      columns: []\n" + knownTail(true)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("after disable:\n%s\nwant:\n%s", got, want)
 	}
@@ -1090,7 +1117,7 @@ func TestAddonsRenameAndDisableFill(t *testing.T) {
 	if rc != 0 || !strings.Contains(out, "add-on gone disabled") || strings.Contains(errb, "not found") {
 		t.Fatalf("disable of a missing add-on: rc = %d, out = %q, stderr = %q", rc, out, errb)
 	}
-	want = "schema: 1\naddons:\n  gone:\n    enabled: false\n    commands: {}\n    settings: {}\n"
+	want = "schema: 1\naddons:\n  gone:\n    enabled: false\n    commands: {}\n    settings: {}\n" + knownTail(true)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("after disable of a missing add-on:\n%s\nwant:\n%s", got, want)
 	}
@@ -1710,14 +1737,14 @@ func TestAddonsDisablePick(t *testing.T) {
 // user's values; a second enable of the same add-on changes nothing.
 func TestAddonWriteFillsKnownKeys(t *testing.T) {
 	cfg := enableEnv(t)
-	const src = "schema: 1\nui:\n  theme: dark  # mine\n"
+	const src = "schema: 1\nui:\n  theme: mono  # mine\n"
 	writeConfig(t, cfg, src)
 	rc, _, errb := runCLI("addons", "enable", "demo", "--yes")
 	if rc != 0 {
 		t.Fatalf("rc = %d, stderr = %q", rc, errb)
 	}
 	got := readConfig(t, cfg)
-	if !strings.HasPrefix(got, "schema: 1\nui:\n  theme: dark  # mine\n") {
+	if !strings.HasPrefix(got, "schema: 1\nui:\n  theme: mono  # mine\n") {
 		t.Errorf("the user's lines moved or changed:\n%s", got)
 	}
 	for _, k := range config.KnownKeys {
@@ -1731,7 +1758,7 @@ func TestAddonWriteFillsKnownKeys(t *testing.T) {
 	if !a.Enabled {
 		t.Errorf("demo not enabled: %+v", a)
 	}
-	if c, _, err := config.Load(os.Getenv("MW_CONFIG_DIR")); err != nil || c.UI.Theme != "dark" {
+	if c, _, err := config.Load(os.Getenv("MW_CONFIG_DIR")); err != nil || c.UI.Theme != "mono" {
 		t.Errorf("config.Load = %+v, %v", c.UI, err)
 	}
 
