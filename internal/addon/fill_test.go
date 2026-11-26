@@ -82,8 +82,9 @@ func TestRunFill(t *testing.T) {
 		if strings.ContainsAny(got.Problems[0], "\x1b\x07") || !strings.Contains(got.Problems[0], "red") {
 			t.Errorf("problem 0 not cleaned: %q", got.Problems[0])
 		}
-		if n := utf8.RuneCountInString(got.Problems[1]); n > 500 {
-			t.Errorf("problem 1 has %d runes, want at most 500", n)
+		// Cut at 500 runes plus the ellipsis that marks the cut, like __validate.
+		if n := utf8.RuneCountInString(got.Problems[1]); n != 501 || !strings.HasSuffix(got.Problems[1], "…") {
+			t.Errorf("problem 1 has %d runes, want 500 and an ellipsis", n)
 		}
 	})
 }

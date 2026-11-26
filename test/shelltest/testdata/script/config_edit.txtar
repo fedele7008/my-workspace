@@ -27,7 +27,53 @@ stderr 'xdg/config/my-workspace/repo.yaml'
 ! exists xdg/state/my-workspace/backups
 cmp xdg/config/my-workspace/config.yaml config.yaml
 
+# D-32: before `config edit <add-on>` opens one of the add-on's files, an add-on
+# that declares the fill feature is asked to fill it (`__fill`), and the editor
+# opens on the filled file. An add-on without the feature is never asked, so its
+# file stays byte-identical. ttyin gives each run a controlling terminal, which
+# the editor needs; EDITOR=/bin/true changes nothing, so no backup is kept. The
+# script add-ons need sed and cat, hence the system dirs on PATH.
+env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
+env MW_ADDON_DIR=$WORK/addons
+env EDITOR=/bin/true
+chmod 755 addons/my-workspace-filler
+chmod 755 addons/my-workspace-nofill
+cp addon-file.yaml xdg/config/my-workspace/filler.yaml
+cp addon-file.yaml xdg/config/my-workspace/nofill.yaml
+ttyin tty-input
+exec my-workspace config edit filler --file main
+stderr 'filled missing keys in filler\.yaml'
+stderr 'no changes'
+grep '^mine: 1$' xdg/config/my-workspace/filler.yaml
+grep '^added_by_fill: "" # written by __fill$' xdg/config/my-workspace/filler.yaml
+ttyin tty-input
+exec my-workspace config edit nofill --file main
+! stderr 'filled'
+stderr 'no changes'
+cmp xdg/config/my-workspace/nofill.yaml addon-file.yaml
+cmp xdg/config/my-workspace/config.yaml config.yaml
+
 -- config.yaml --
 schema: 1
 core:
   entry_name: mw
+-- addon-file.yaml --
+mine: 1
+-- tty-input --
+
+-- addons/my-workspace-filler --
+#!/bin/sh
+case "$1" in
+__manifest) printf '%s\n' '{"protocol":1,"name":"filler","version":"1","commands":[{"id":"f","default_name":"fl"}],"features":["fill"],"files":[{"id":"main","path":"filler.yaml"}]}';;
+__fill) req=$(cat); p=$(printf '%s' "$req" | sed 's/.*"path":"\([^"]*\)".*/\1/')
+  printf 'added_by_fill: "" # written by __fill\n' >> "$p"
+  printf '%s\n' '{"changed":true}';;
+esac
+-- addons/my-workspace-nofill --
+#!/bin/sh
+case "$1" in
+__manifest) printf '%s\n' '{"protocol":1,"name":"nofill","version":"1","commands":[{"id":"n","default_name":"nf"}],"files":[{"id":"main","path":"nofill.yaml"}]}';;
+__fill) req=$(cat); p=$(printf '%s' "$req" | sed 's/.*"path":"\([^"]*\)".*/\1/')
+  printf 'asked: yes\n' >> "$p"
+  printf '%s\n' '{"changed":true}';;
+esac

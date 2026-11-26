@@ -250,7 +250,14 @@ type Handlers struct {
 	// checks that file and answers its problems (line and message). Setting it
 	// makes the printed manifest list the "validate" feature.
 	Validate func(ctx Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error)
-	// Fill serves `__fill` (stub until Plan 04.4-12 Task 2 GREEN).
+	// Fill serves `__fill` (D-32): before `config edit` opens one of the files
+	// the manifest declares, the core sends its id and the absolute path it
+	// resolved for it. The handler adds every key of that file it knows that is
+	// missing, blank and with a one-line comment, under the add-on's own file
+	// lock, keeping the user's values, comments and key order, and answers
+	// whether it changed the file. It must never change a value, and leaves a
+	// file it cannot parse alone (a problem in the answer says so). Setting it
+	// makes the printed manifest list the "fill" feature.
 	Fill func(ctx Context, req protocol.FillRequest) (protocol.FillAnswer, error)
 	// Event serves `__event <event>` for each event the manifest lists in Events:
 	// data is the sender's JSON object as the core passed it on. The warnings it
@@ -298,7 +305,7 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 		for _, f := range []struct {
 			set     bool
 			feature string
-		}{{h.Complete != nil, protocol.FeatureComplete}, {h.Validate != nil, protocol.FeatureValidate}} {
+		}{{h.Complete != nil, protocol.FeatureComplete}, {h.Validate != nil, protocol.FeatureValidate}, {h.Fill != nil, protocol.FeatureFill}} {
 			if f.set && !slices.Contains(m.Features, f.feature) {
 				m.Features = append(slices.Clone(m.Features), f.feature)
 			}
@@ -347,6 +354,11 @@ func mainArgs(args []string, m protocol.Manifest, h Handlers, stdin io.Reader) i
 			return notSupported(m, protocol.VerbValidate)
 		}
 		return runValidate(m, h.Validate, stdin)
+	case protocol.VerbFill:
+		if h.Fill == nil {
+			return notSupported(m, protocol.VerbFill)
+		}
+		return runFill(m, h.Fill, stdin)
 	case protocol.VerbRun:
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "%s: run needs a command id\n", m.Name)
@@ -423,6 +435,41 @@ func runValidate(m protocol.Manifest, validate func(ctx Context, req protocol.Va
 	out, err := json.Marshal(ans)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: __validate: %v\n", m.Name, err)
+		return 1
+	}
+	fmt.Fprintf(os.Stdout, "%s\n", out)
+	return 0
+}
+
+// runFill serves `__fill`: one FillRequest as JSON on stdin, at most
+// protocol.FillRequestLimit bytes (a larger or invalid request exits 2), and the
+// handler's answer printed as one JSON line. A handler error exits 1.
+func runFill(m protocol.Manifest, fill func(ctx Context, req protocol.FillRequest) (protocol.FillAnswer, error), stdin io.Reader) int {
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	raw, err := io.ReadAll(io.LimitReader(stdin, protocol.FillRequestLimit+1))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __fill: read request: %v\n", m.Name, err)
+		return 1
+	}
+	if len(raw) > protocol.FillRequestLimit {
+		fmt.Fprintf(os.Stderr, "%s: __fill: request larger than 4 KiB\n", m.Name)
+		return 2
+	}
+	var req protocol.FillRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __fill: request is not JSON of the expected shape\n", m.Name)
+		return 2
+	}
+	ans, err := fill(FromEnv().withManifest(m), req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __fill: %v\n", m.Name, err)
+		return 1
+	}
+	out, err := json.Marshal(ans)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: __fill: %v\n", m.Name, err)
 		return 1
 	}
 	fmt.Fprintf(os.Stdout, "%s\n", out)

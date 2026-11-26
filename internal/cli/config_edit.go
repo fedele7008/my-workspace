@@ -520,10 +520,13 @@ func fillConfigYAML(stderr io.Writer, dirs paths.Dirs) {
 	}
 }
 
-// runFill is addon.RunFill behind a seam (stub wiring until Plan 04.4-12 Task 2 GREEN).
+// runFill is addon.RunFill behind a seam, so tests answer without an add-on.
 var runFill = addon.RunFill
 
 // editAddonFile edits one of the add-on's own files and has the add-on check it.
+// Before the editor opens, an add-on that lists protocol.FeatureFill is asked to
+// add the file's missing keys (`__fill`, D-32); a failure is one warning and the
+// editor still opens. An add-on without the feature is never asked.
 func editAddonFile(stderr io.Writer, tty *os.File, dirs paths.Dirs, ea editAddon, t editTarget) error {
 	subject, err := filepath.Rel(dirs.Config, t.Path)
 	if err != nil {
@@ -531,6 +534,21 @@ func editAddonFile(stderr io.Writer, tty *os.File, dirs paths.Dirs, ea editAddon
 	}
 	if err := os.MkdirAll(filepath.Dir(t.Path), 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(t.Path), err)
+	}
+	if ea.exe != "" && slices.Contains(ea.manifest.Features, protocol.FeatureFill) {
+		req := protocol.FillRequest{Schema: 1, File: t.FileID, Path: t.Path}
+		ans, err := runFill(ea.exe, ea.env, req, ea.timeout)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "my-workspace: warning: %s: missing keys not filled: add-on %s __fill: %v\n", subject, ea.name, err)
+		default:
+			for _, p := range ans.Problems {
+				fmt.Fprintf(stderr, "my-workspace: warning: %s: %s\n", subject, p)
+			}
+			if ans.Changed {
+				fmt.Fprintf(stderr, "filled missing keys in %s\n", subject)
+			}
+		}
 	}
 	return runEdit(stderr, tty, dirs, editSpec{
 		path:    t.Path,
