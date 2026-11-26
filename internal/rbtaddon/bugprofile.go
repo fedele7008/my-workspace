@@ -1,6 +1,7 @@
 package rbtaddon
 
 import (
+	"io"
 	"net/url"
 	"regexp"
 	"strings"
@@ -121,5 +122,55 @@ func expandBugURL(tmpl, id string) string {
 }
 
 // bugLinker returns the function that gives a bug its tracker link, or nil when
-// there is nothing to link.
-func (a *App) bugLinker() func(Bug) string { return nil }
+// there is nothing to link: rbt.yaml cannot be read or no profile has a bug_url.
+// Returning nil before anything else means a user who never set a template pays
+// for one file read and nothing more; the active profile is not even resolved
+// (D-16). Per bug (D-15): the profile stored on the bug decides when it still
+// exists (a profile without a template means no link, with no fall-through);
+// otherwise the active profile does, looked up lazily and at most once. A template
+// that fails checkBugURL (a hand-edited file; doctor warns about it) gives no link.
+func (a *App) bugLinker() func(Bug) string {
+	file, _, err := a.profileStore().Load()
+	if err != nil {
+		return nil
+	}
+	have := false
+	for _, p := range file.Profiles {
+		if p.BugURL != "" {
+			have = true
+			break
+		}
+	}
+	if !have {
+		return nil
+	}
+	var (
+		looked   bool
+		fallback string
+	)
+	activeTemplate := func() string {
+		if !looked {
+			looked = true
+			// selectProfile reports its warnings on stderr; a listing must not
+			// repeat them for a link nobody asked for.
+			quiet := *a
+			quiet.Stderr = io.Discard
+			if sel, err := quiet.selectProfile(ownFlags{}); err == nil && sel.Profile != nil {
+				fallback = sel.Profile.BugURL
+			}
+		}
+		return fallback
+	}
+	return func(b Bug) string {
+		var tmpl string
+		if p, ok := file.find(b.Profile); ok {
+			tmpl = p.BugURL
+		} else {
+			tmpl = activeTemplate()
+		}
+		if tmpl == "" || checkBugURL(tmpl) != nil {
+			return ""
+		}
+		return expandBugURL(tmpl, b.ID)
+	}
+}

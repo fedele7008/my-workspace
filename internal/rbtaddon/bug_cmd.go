@@ -116,10 +116,16 @@ func runBugLs(a *App, args []string) int {
 	for _, b := range recs.Bugs {
 		width = max(width, len(matcher.Sanitize(b.ID)))
 	}
+	link := a.bugLinker() // nil without a bug_url template: no link work at all
 	for _, b := range recs.Bugs {
 		line := fmt.Sprintf("%-*s  %s", width, matcher.Sanitize(b.ID), plural(len(recs.under(b.ID)), "request"))
 		if b.Title != "" {
 			line += "  " + matcher.Sanitize(b.Title)
+		}
+		if link != nil {
+			if u := link(b); u != "" {
+				line += "  " + matcher.Sanitize(u)
+			}
 		}
 		fmt.Fprintln(a.Stdout, line)
 	}
@@ -147,15 +153,21 @@ func runBugShow(a *App, args []string) int {
 		return code
 	}
 	id := matcher.Sanitize(rest[0])
-	if _, found := recs.bug(rest[0]); !found {
+	bug, found := recs.bug(rest[0])
+	if !found {
 		return a.recFailure("bug show", refuse("no bug %s; see %s bug ls", id, a.name(a.cmdID())))
 	}
 	reqs := recs.under(rest[0])
 	if len(reqs) == 0 {
 		fmt.Fprintf(a.Stdout, "no review requests under bug %s\n", id)
-		return 0
+	} else {
+		writeRequests(a.Stdout, reqs)
 	}
-	writeRequests(a.Stdout, reqs)
+	if link := a.bugLinker(); link != nil {
+		if u := link(bug); u != "" {
+			fmt.Fprintf(a.Stdout, "link: %s\n", matcher.Sanitize(u))
+		}
+	}
 	return 0
 }
 
