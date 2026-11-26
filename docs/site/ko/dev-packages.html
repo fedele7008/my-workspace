@@ -120,7 +120,7 @@
 <tr>
 <td><code>internal/config</code></td>
 <td><code>config.yaml</code> 불러오기와 검사, <code>ui:</code> 표시 절 포함</td>
-<td><code>Load</code>, <code>Default</code>, <code>StarterYAML</code>, <code>ValidAddonName</code>, <code>BrokenError</code>, <code>LoadUI</code>, <code>ResolveSymbols</code></td>
+<td><code>Load</code>, <code>Default</code>, <code>StarterYAML</code>, <code>KnownKeys</code>, <code>ValidAddonName</code>, <code>BrokenError</code>, <code>LoadUI</code>, <code>ResolveSymbols</code></td>
 </tr>
 <tr>
 <td><code>internal/paths</code></td>
@@ -135,7 +135,7 @@
 <tr>
 <td><code>internal/addon</code></td>
 <td>애드온 찾기와 코어가 애드온에 거는 호출 실행</td>
-<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code>, <code>RunExport</code>, <code>PrepareImport</code>, <code>RunDoctor</code>, <code>RunComplete</code>, <code>RunValidate</code>, <code>NamesEnv</code>, <code>UIEnv</code></td>
+<td><code>Resolve</code>, <code>Discover</code>, <code>LoadManifest</code>, <code>Handshake</code>, <code>InitDirectives</code>, <code>RunQuery</code>, <code>ParseManifest</code>, <code>ContractEnv</code>, <code>RunExport</code>, <code>PrepareImport</code>, <code>RunDoctor</code>, <code>RunComplete</code>, <code>RunValidate</code>, <code>RunFill</code>, <code>NamesEnv</code>, <code>UIEnv</code></td>
 </tr>
 <tr>
 <td><code>internal/directive</code></td>
@@ -170,7 +170,7 @@
 <tr>
 <td><code>internal/yamlio</code></td>
 <td>YAML 라이브러리를 감싸는 유일한 래퍼</td>
-<td><code>Unmarshal</code>, <code>UnmarshalNode</code>, <code>Marshal</code>, <code>Encode</code>, <code>MapSetScalar</code>, <code>SeqAppend</code>, <code>SetScalar</code></td>
+<td><code>Unmarshal</code>, <code>UnmarshalNode</code>, <code>Marshal</code>, <code>Encode</code>, <code>MapSetScalar</code>, <code>SeqAppend</code>, <code>SetScalar</code>, <code>EnsureKey</code></td>
 </tr>
 <tr>
 <td><code>internal/matcher</code></td>
@@ -178,14 +178,19 @@
 <td><code>Find</code>, <code>Join</code>, <code>Sanitize</code></td>
 </tr>
 <tr>
+<td><code>internal/table</code></td>
+<td>목록을 머리글 줄 아래에 맞춰 정렬한 평범한 열로 출력. 저장소 안의 두 애드온이 함께 써요.</td>
+<td><code>Write</code>, <code>WriteBare</code></td>
+</tr>
+<tr>
 <td><code>internal/picker</code></td>
 <td>항목 하나를 고르는 대화형 목록</td>
-<td><code>Run</code>, <code>RunWith</code>, <code>New</code>, <code>NewWith</code>, <code>Options</code>, <code>DefaultOptions</code>, <code>Validate</code>, <code>Sanitized</code>, <code>WritePlain</code></td>
+<td><code>Run</code>, <code>RunWith</code>, <code>New</code>, <code>NewWith</code>, <code>Options</code>, <code>DefaultOptions</code>, <code>Validate</code>, <code>Sanitized</code>, <code>WritePlain</code>, <code>Normalize</code>, <code>Count</code></td>
 </tr>
 <tr>
 <td><code>internal/formrun</code></td>
-<td>코어와 repo 애드온이 함께 쓰는 편집기 실행기와 폼 실행기. Ctrl-Z는 무시하고 미리 친 입력은 버려요.</td>
-<td><code>RunForm</code>, <code>RunFormWith</code>, <code>RunEditor</code>, <code>ChooseEditor</code></td>
+<td>코어와 애드온들이 함께 쓰는 편집기 실행기, 폼 실행기, 폼 필드. Ctrl-Z는 무시하고 미리 친 입력은 버려요.</td>
+<td><code>RunForm</code>, <code>RunFormWith</code>, <code>RunEditor</code>, <code>ChooseEditor</code>, <code>NewHintedList</code>, <code>NewChecklist</code></td>
 </tr>
 <tr>
 <td><code>internal/namecheck</code></td>
@@ -207,23 +212,60 @@
 </div>
 <p>메모:</p>
 <ul>
-<li><strong><code>internal/cli</code></strong>에는 공개 명령 <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code>(<code>enable</code>, <code>disable</code>, <code>rename</code> 포함), <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code>, <code>version</code>과, 생성된 코드가 부르는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>, <code>__complete-fn</code>이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, <code>run</code>은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 <code>completion</code> 명령은 꺼 두었어요. <code>help.go</code>는 <code>mw help</code>와 진입 이름을, <code>complete.go</code>는 <code>__complete-fn</code>을 만들고, <code>complete_entry.go</code>는 진입 함수가 쓰는 cobra <code>__complete</code>의 값 완성기를 붙여요. <code>addons_enable.go</code>에는 enable, disable, rename, 충돌 검사, 설정 패치가, <code>config_edit.go</code>에는 복구 루프가 있는 <code>config edit</code>이 있어요. <code>import.go</code>의 <code>askTree</code>는 작업 트리의 폴더별 질문을 해요. <code>run.go</code>는 생성된 래퍼 함수가 넘기는 숨은 플래그 <code>--wrap COMMAND</code>도 받아요. 이 플래그가 있으면 애드온이 시작되기 전에 실패해도 인자를 그대로 둔 채 진짜 명령을 실행해요(<code>execWrapped</code>). <code>notify.go</code>는 이벤트를 목록에 올린 다른 모든 애드온에게 그 이벤트를 알리는 숨은 <code>notify</code> 명령이에요. <code>addons_enable.go</code>는 감싸는 애드온을 처음 켤 때도 안내해요. 덮어쓰기가 무슨 일을 하는지 알려 주고, 가리게 되는 명령에 대해 한 번 묻거나 <code>--allow-shadow</code>를 받아요. <code>export.go</code>에는 <code>--with-rbt-cookies</code>가 있어요.</li>
-<li><strong><code>internal/config</code></strong>는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요. <code>ui.go</code>에는 <code>ui:</code> 절(<code>UI</code>, <code>DefaultUI</code>, <code>WithDefaults</code>, <code>LoadUI</code>, <code>ResolveSymbols</code>)이 있어요. 이 절은 키 하나씩 파싱해서, 잘못된 표시 값은 경고만 내고 파일을 깨뜨리지 않아요. 애드온 아래의 <code>wraps</code>에는 감싸는 명령마다 <code>mode</code>(<code>override</code> 또는 <code>side-by-side</code>)와 탈출구의 <code>original</code> 이름이 들어가요. 잘못된 명령 이름은 버리고, 알 수 없는 mode는 경고와 함께 그 wrap을 건너뛰어요.</li>
+<li><strong><code>internal/cli</code></strong>에는 공개 명령 <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code>(<code>enable</code>, <code>disable</code>, <code>rename</code> 포함), <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code>, <code>version</code>과, 생성된 코드가 부르는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>, <code>__complete-fn</code>이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, <code>run</code>은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 <code>completion</code> 명령은 꺼 두었어요. <code>help.go</code>는 <code>mw help</code>와 진입 이름을, <code>complete.go</code>는 <code>__complete-fn</code>을 만들고, <code>complete_entry.go</code>는 진입 함수가 쓰는 cobra <code>__complete</code>의 값 완성기를 붙여요. <code>addons_enable.go</code>에는 enable, disable, rename, 충돌 검사, 설정 패치가, <code>config_edit.go</code>에는 복구 루프가 있는 <code>config edit</code>이 있어요. <code>import.go</code>의 <code>askTree</code>는 작업 트리의 폴더별 질문을 해요. <code>run.go</code>는 생성된 래퍼 함수가 넘기는 숨은 플래그 <code>--wrap COMMAND</code>도 받아요. 이 플래그가 있으면 애드온이 시작되기 전에 실패해도 인자를 그대로 둔 채 진짜 명령을 실행해요(<code>execWrapped</code>). <code>notify.go</code>는 이벤트를 목록에 올린 다른 모든 애드온에게 그 이벤트를 알리는 숨은 <code>notify</code> 명령이에요. <code>addons_enable.go</code>는 감싸는 애드온을 처음 켤 때도 안내해요. 덮어쓰기가 무슨 일을 하는지 알려 주고, 가리게 되는 명령에 대해 한 번 묻거나 <code>--allow-shadow</code>를 받아요. <code>export.go</code>에는 <code>--with-rbt-cookies</code>와 <code>--with-rbt-tokens</code>가 있어요. 이름 없이 <code>addons enable</code>이나 <code>addons disable</code>을 실행하면 그 동사가 바꿀 수 있는 애드온 위에 피커가 열려요(<code>pickAddon</code>). 터미널이 없으면 후보를 나열하고 75로 끝나요. <code>config edit</code>은 편집기를 열기 전에 빠진 키를 채워요. <code>config.yaml</code>은 <code>fillConfigYAML</code>이 채우고, 애드온 파일은 <code>editAddonFile</code>이 <code>__fill</code> 호출로 애드온에 부탁해요.</li>
+<li><strong><code>internal/config</code></strong>는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요. <code>ui.go</code>에는 <code>ui:</code> 절(<code>UI</code>, <code>DefaultUI</code>, <code>WithDefaults</code>, <code>LoadUI</code>, <code>ResolveSymbols</code>)이 있어요. 이 절은 키 하나씩 파싱해서, 잘못된 표시 값은 경고만 내고 파일을 깨뜨리지 않아요. 애드온 아래의 <code>wraps</code>에는 감싸는 명령마다 <code>mode</code>(<code>override</code> 또는 <code>side-by-side</code>)와 탈출구의 <code>original</code> 이름이 들어가요. 잘못된 명령 이름은 버리고, 알 수 없는 mode는 경고와 함께 그 wrap을 건너뛰어요. <code>knownkeys.go</code>에는 <code>KnownKeys</code>가 있어요. <code>config.yaml</code>의 모든 키를 빈 값, 한 줄 주석과 함께 담은 하나뿐인 표예요. <code>StarterYAML</code>과 키 채우기가 둘 다 이 표를 읽어요. 빈 값이 키가 없을 때와 똑같이 읽히는 키만 채우기 때문에, 채워도 파일의 뜻은 바뀌지 않아요.</li>
 <li><strong><code>internal/paths</code></strong>는 주입받은 조회 함수로 환경 변수를 읽고, <code>os/user</code>나 <code>os.UserConfigDir</code>은 절대 쓰지 않아요.</li>
 <li><strong><code>internal/initgen</code></strong>은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. <code>Check</code>는 <code>Generate</code>와 같은 일을 하지만 아무것도 쓰지 않아서, <code>doctor</code>가 설정을 바꾸지 않고 살펴볼 수 있어요. <code>names.go</code>에는 애드온에 알려 주는 이름인 <code>ResolvedNames</code>와, 이름 하나를 셸 하나에서 거부하는 문구인 <code>CheckName</code>이 있어요. <code>generate.go</code>는 완성기 prelude도 한 번 쓰고 함수마다 스텁을 뒤에 써요. <code>names.go</code>는 wrap의 이름도 정해요. 덮어쓰기 방식에서는 래퍼가 감싸는 명령의 이름을, 나란히 두기 방식에서는 <code>COMMAND-enhanced</code>를 가져가고, 탈출구 <code>COMMAND-ordinary</code>는 덮어쓰기 방식에만 있어요(<code>wrapMode</code>, <code>commandClaimant</code>, <code>originalClaimant</code>). <code>generate.go</code>는 두 종류(<code>KindWrap</code>, <code>KindOriginal</code>)를 렌더링하고, 그동안 <code>PATH</code>는 보지 않아요.</li>
-<li><strong><code>internal/addon</code></strong>은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요. <code>lifecycle.go</code>에는 export, import 호출과 그 호출이 받는 환경이, <code>doctor.go</code>에는 <code>__doctor</code> 호출이 있어요. <code>names.go</code>는 <code>MW_COMMAND_NAMES</code>를 만들고, <code>complete.go</code>는 <code>__complete</code> 호출(<code>RunComplete</code>, <code>CompleteTimeout</code>이 한도예요)이고, <code>validate.go</code>는 <code>__validate</code> 호출이고, <code>uienv.go</code>는 <code>MW_UI</code>를 만들어요. <code>event.go</code>는 <code>__event</code> 호출(<code>RunEvent</code>)이에요. JSON 답 하나, 크기 한도, 정리된 텍스트이고 최대 한 번만 전달해요.</li>
+<li><strong><code>internal/addon</code></strong>은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요. <code>lifecycle.go</code>에는 export, import 호출과 그 호출이 받는 환경이, <code>doctor.go</code>에는 <code>__doctor</code> 호출이 있어요. <code>names.go</code>는 <code>MW_COMMAND_NAMES</code>를 만들고, <code>complete.go</code>는 <code>__complete</code> 호출(<code>RunComplete</code>, <code>CompleteTimeout</code>이 한도예요)이고, <code>validate.go</code>는 <code>__validate</code> 호출이고, <code>uienv.go</code>는 <code>MW_UI</code>를 만들어요. <code>event.go</code>는 <code>__event</code> 호출(<code>RunEvent</code>)이에요. JSON 답 하나, 크기 한도, 정리된 텍스트이고 최대 한 번만 전달해요. <code>fill.go</code>는 <code>__fill</code> 호출(<code>RunFill</code>)이고, <code>fill</code> 기능을 선언한 애드온에만 걸어요.</li>
 <li><strong><code>internal/directive</code></strong>는 애드온이 셸에 요청하는 변경인 <a href="glossary.html#directive">디렉티브(directive)</a>를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.</li>
 <li><strong><code>internal/dialect</code></strong>는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요. 완성기 스텁도 렌더링하고(<code>RenderCompletePrelude</code>, <code>RenderComplete</code>, <code>RenderEntryComplete</code>), <code>HasCompletion</code>은 어느 셸에 스텁이 있는지 알려 줘요. <code>RenderWrap</code>은 진짜 명령으로 되돌아가는 래퍼 함수를, <code>RenderWrapOriginal</code>은 코어를 거치지 않는 탈출구를 렌더링해요. 세 템플릿 모두 둘을 갖고 있어요.</li>
 <li><strong><code>internal/dialect/shellnames</code></strong>에는 <code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> 또는 <code>-reserved</code>라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 <code>make gen-shell-names</code>로 다시 만드세요.</li>
 <li><strong><code>internal/fsutil</code></strong>은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 <code>UpdateFile</code>을 제공해요.</li>
-<li><strong><code>internal/yamlio</code></strong>는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요. <code>patch.go</code>는 원본 바이트의 스칼라 하나만 바꾸고 나머지는 그대로 둬요(<code>SetScalar</code>는 짐작하는 대신 <code>ErrUnsupportedLayout</code>으로 거부해요). 값에 알맞은 태그를 붙이는 노드 트리 대체 경로도 있어요(<code>SetPathTagged</code>, <code>MapSetTagged</code>).</li>
+<li><strong><code>internal/yamlio</code></strong>는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요. <code>patch.go</code>는 원본 바이트의 스칼라 하나만 바꾸고 나머지는 그대로 둬요(<code>SetScalar</code>는 짐작하는 대신 <code>ErrUnsupportedLayout</code>으로 거부해요). 값에 알맞은 태그를 붙이는 노드 트리 대체 경로도 있어요(<code>SetPathTagged</code>, <code>MapSetTagged</code>). <code>EnsureKey</code>와 <code>EnsureKeyComment</code>는 빠진 키를 빈 값으로 더하고, 원하면 같은 줄에 주석도 달아요. 이미 있는 키는 값이 무엇이든 바이트 하나 바꾸지 않고 그대로 둬요. <code>EnsurePath</code>는 같은 일을 노드 트리로 하는 형태예요.</li>
 <li><strong><code>internal/matcher</code></strong>에는 repo 애드온의 이동과 피커가 함께 쓰는 <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>이 있어요. <code>Sanitize</code>는 제어 문자와 양방향 문자를 없애요.</li>
-<li><strong><code>internal/picker</code></strong>는 Bubble Tea로 만든 코어의 <a href="glossary.html#picker">피커(picker)</a>와 일반 텍스트 대체 출력이에요. 피커는 코어만, <code>/dev/tty</code>에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. <code>typeahead.go</code>의 <code>pendingReader</code>는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. <code>typeahead_linux.go</code>는 터미널을 직접 raw 모드로 바꾸고 <code>TIOCINQ</code>로 이미 큐에 있는 바이트 수를 세요. <code>typeahead_other.go</code>는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요. <code>Options</code>와 <code>DefaultOptions</code>에는 <code>RunWith</code>와 <code>NewWith</code>가 받는 표시 설정(행 수, 레이아웃, 프롬프트, 커서, 표시, 색)이 있고, 요청의 <code>Title</code>은 첫 줄로 그려지며 <code>WritePlain</code>도 가장 먼저 출력해요.</li>
-<li><strong><code>internal/formrun</code></strong>은 코어와 repo 애드온이 편집기나 폼을 열 때 함께 쓰는 곳이에요. <code>editor.go</code>는 <code>$VISUAL</code>이나 <code>$EDITOR</code>를 인자 목록으로 실행하고 셸은 거치지 않아요. <code>form.go</code>는 Ctrl-Z 규칙을 지키며 huh 폼을 실행하고, <code>suspend_linux.go</code>는 터미널의 일시 중지 문자를 꺼 두고, <code>flush_linux.go</code>는 미리 친 입력을 버려요. 아무것도 출력하지 않고 스스로 끝내지도 않아요. 중단된 줄 단위 폼은 호출한 쪽에 <code>InterruptedError</code>를 돌려줘요. <code>cmd/my-workspace-repo/boundary_test.go</code>는 이 패키지를 repo 애드온이 import해도 되는 패키지로 꼽아요. <code>fields.go</code>에는 rbt 애드온의 여러 필드 폼이 쓰는 조각이 있어요. 키 목록(<code>PrevKeys</code>, <code>NextKeys</code>, <code>SubmitKeys</code>, <code>CancelKeys</code>), 힌트 줄 <code>FieldKeys</code>, <code>HintedInput</code>, <code>FieldsFilter</code>예요.</li>
+<li><strong><code>internal/picker</code></strong>는 Bubble Tea로 만든 코어의 <a href="glossary.html#picker">피커(picker)</a>와 일반 텍스트 대체 출력이에요. 피커는 코어만, <code>/dev/tty</code>에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. <code>typeahead.go</code>의 <code>pendingReader</code>는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. <code>typeahead_linux.go</code>는 터미널을 직접 raw 모드로 바꾸고 <code>TIOCINQ</code>로 이미 큐에 있는 바이트 수를 세요. <code>typeahead_other.go</code>는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요. <code>Options</code>와 <code>DefaultOptions</code>에는 <code>RunWith</code>와 <code>NewWith</code>가 받는 표시 설정(행 수, 레이아웃, 프롬프트, 커서, 표시, 색)이 있고, 요청의 <code>Title</code>은 첫 줄로 그려지며 <code>WritePlain</code>도 가장 먼저 출력해요. 요청에는 <code>Sections</code>도 담을 수 있어요. 저마다 제목과 머리글을 가진 항목 묶음이에요. <code>Normalize</code>는 어떤 요청이든 섹션 목록으로 바꾸고, <code>Count</code>는 그 안의 항목 수를 세요. 피커에서는 Tab과 Shift-Tab으로 섹션 사이를 건너뛰고(<code>jumpSection</code>), 일반 텍스트 목록은 비어 있지 않은 섹션마다 앞에 <code>── title ──</code> 줄을 출력해요.</li>
+<li><strong><code>internal/formrun</code></strong>은 코어와 repo 애드온이 편집기나 폼을 열 때 함께 쓰는 곳이에요. <code>editor.go</code>는 <code>$VISUAL</code>이나 <code>$EDITOR</code>를 인자 목록으로 실행하고 셸은 거치지 않아요. <code>form.go</code>는 Ctrl-Z 규칙을 지키며 huh 폼을 실행하고, <code>suspend_linux.go</code>는 터미널의 일시 중지 문자를 꺼 두고, <code>flush_linux.go</code>는 미리 친 입력을 버려요. 아무것도 출력하지 않고 스스로 끝내지도 않아요. 중단된 줄 단위 폼은 호출한 쪽에 <code>InterruptedError</code>를 돌려줘요. <code>cmd/my-workspace-repo/boundary_test.go</code>는 이 패키지를 repo 애드온이 import해도 되는 패키지로 꼽아요. <code>fields.go</code>에는 rbt 애드온의 여러 필드 폼이 쓰는 조각이 있어요. 키 목록(<code>PrevKeys</code>, <code>NextKeys</code>, <code>SubmitKeys</code>, <code>CancelKeys</code>), 힌트 줄 <code>FieldKeys</code>, <code>HintedInput</code>, <code>FieldsFilter</code>예요. <code>lists.go</code>에는 목록 필드가 있어요. <code>NewHintedList</code>는 필드가 여러 개인 폼 안의 다중 선택을 감싸고, <code>NewChecklist</code>는 폼에 혼자 있는 체크리스트(<code>repo scan</code>, export의 작업 트리, 새 post에서 찾은 버그 ID)를 감싸요. 둘 다 huh의 숨은 <code>/</code> 필터를 끄고, 실제로 동작하는 키로 힌트 줄을 만들어요(<code>ListKeys</code>, 좁은 터미널용 <code>ShortListKeys</code>, <code>ChecklistKeys</code>). Ctrl-J와 Ctrl-K는 목록을 떠나 다음 필드나 이전 필드로 가요(<code>ListNextKeys</code>, <code>ListPrevKeys</code>).</li>
+<li><strong><code>internal/table</code></strong>에는 함수가 두 개 있어요. <code>Write</code>는 머리글과 행을 공백 두 칸으로 나눈 열로 출력하고, 앞에 한 글자짜리 표시 열을 둬요(repo 애드온은 없는 폴더를 <code>✗</code>로 표시해요). <code>WriteBare</code>는 표시 열 없이 같은 일을 해요. 모든 칸은 <code>matcher.Sanitize</code>를 거치고, 너비는 화면에 보이는 너비라서 폭이 넓은 문자도 줄이 맞아요. 색은 쓰지 않아요. repo 애드온의 <code>repo ls</code>와 rbt 애드온의 리뷰 요청, 버그, 프로필, 링크 목록이 모두 이 패키지로 출력해요.</li>
 <li><strong><code>internal/namecheck</code></strong>는 텍스트 검사와 stat뿐이에요. 아무것도 source하거나 시작하거나 실행하지 않아요. <code>PathCommand</code>는 시간 제한을 두고 <code>PATH</code>의 명령을 찾고, <code>RCAliasFiles</code>와 <code>FindAlias</code>는 셸별 rc 파일의 별칭을, <code>FishFunctionFile</code>은 fish 함수 파일을 찾아요. <code>doctor</code>(<code>names.go</code>)와 <code>addons enable</code>, <code>addons rename</code>이 함께 써서 무엇이 충돌인지 같게 판단해요.</li>
 <li><strong><code>internal/shellarg</code></strong>에는 함수가 하나 있어요. <code>Quote</code>는 평범한 문자로 된 낱말은 그대로 두고, 맨 앞의 <code>~</code>는 셸이 계속 펼치도록 열어 두고, 나머지는 bash, zsh, fish에서 똑같이 쓰는 작은따옴표로 감싸요. 제어 문자가 든 낱말은 보이는 대로 붙여 넣을 수 없어서 자리 표시자로 대신 보여 줘요. repo 애드온과 rbt 애드온이 사용자에게 붙여 넣으라고 알려 주는 줄에 둘 다 이 함수를 써요.</li>
-<li><strong><code>internal/rbtaddon</code></strong>이 rbt 애드온 전체이고, <code>cmd/my-workspace-rbt</code>는 이를 부르기만 해요. 파일 묶음별로 보면, 디스패치는 <code>app.go</code>(<code>App</code>과 <code>review</code> 동사, 각각 <code>init()</code>에서 등록), <code>handlers.go</code>(매니페스트와 핸들러), <code>repoctx.go</code>(지금 있는 repo, 코어에 <code>repo.resolve</code>로 물어봐요)예요. 래핑과 계획은 <code>wrap.go</code>(래퍼 자신의 플래그를 rbt의 것과 나눈 뒤 더할 옵션을 계획)와 <code>realrbt.go</code>(진짜 rbt를 찾아 터미널을 넘기고, 중첩 호출 가드 <code>MW_RBT_WRAP_ACTIVE</code>를 둠)예요. 옵션 표는 <code>optable_gen.go</code>(생성된 파일이라 손으로 고치지 않음)와 <code>optmatch.go</code>(Python 2.7 argparse가 받아들이는 어떤 표기로든 사용자의 낱말 목록에 이미 옵션이 있는지 판단)예요. 버그 ID는 <code>bugs.go</code>(rbt가 나누는 대로 나누고, 보낸 argv에서 다시 읽고, <code>--bugs-closed</code> 토큰 하나로 합침)와 <code>bugprofile.go</code>(프로필별 버그 패턴과 링크 틀: 그 검사, 브랜치 매칭, 링크 펼치기, <code>bug show</code>, <code>bug ls</code>, 검색이 쓰는 링크 해석기)에 있어요. 프로필 필드 <code>bug_from_branch</code>와 <code>bug_url</code>은 래퍼 전용이라 끼워 넣지 않아요. 프로필, 링크, 기록, 상태는 <code>profile.go</code>와 <code>profile_cmd.go</code>(<code>rbt.yaml</code>), <code>links.go</code>와 <code>link_cmd.go</code>, <code>records.go</code>, <code>alias_cmd.go</code>, <code>bug_cmd.go</code>(<code>rbt.reviews.yaml</code>), <code>resolve.go</code>(호출이 받을 프로필), <code>state.go</code>(<code>state.json</code>, 사용자가 거절한 링크 제안)예요. 캡처와 제안은 <code>capture.go</code>(<code>rbt post</code>를 기다리는 자식으로 실행하고 새 리뷰 요청 번호를 읽음), <code>offer.go</code>(제안한 별칭으로 저장하자고 제안), <code>linkoffer.go</code>(링크되지 않은 repo를 연결하자고 한 번 질문), <code>update.go</code>(별칭이나 버그로 요청을 찾는 <code>review update</code>)예요. <code>search.go</code>는 저장된 리뷰 요청과 버그 위에 코어의 피커를 열고(버그의 링크도 열어 주고), <code>form.go</code>는 프로필 폼을, <code>help.go</code>와 <code>complete.go</code>는 도움말과 Tab에 답하고, <code>doctor.go</code>, <code>validate.go</code>, <code>event.go</code>(<code>repo.renamed</code> 이벤트)는 나머지 동사에 답해요. <code>export.go</code>와 <code>import.go</code>는 애드온의 파일을 다른 홈으로 실어 나르고, 로그인 쿠키는 요청했을 때만 옮겨요.</li>
+<li><strong><code>internal/rbtaddon</code></strong>이 rbt 애드온 전체이고, <code>cmd/my-workspace-rbt</code>는 이를 부르기만 해요. 파일 묶음별로 보면, 디스패치는 <code>app.go</code>(<code>App</code>과 <code>review</code> 동사, 각각 <code>init()</code>에서 등록), <code>handlers.go</code>(매니페스트와 핸들러), <code>repoctx.go</code>(지금 있는 repo, 코어에 <code>repo.resolve</code>로 물어봐요)예요. 래핑과 계획은 <code>wrap.go</code>(래퍼 자신의 플래그를 rbt의 것과 나눈 뒤 더할 옵션을 계획)와 <code>realrbt.go</code>(진짜 rbt를 찾아 터미널을 넘기고, 중첩 호출 가드 <code>MW_RBT_WRAP_ACTIVE</code>를 둠)예요. 옵션 표는 <code>optable_gen.go</code>(생성된 파일이라 손으로 고치지 않음)와 <code>optmatch.go</code>(Python 2.7 argparse가 받아들이는 어떤 표기로든 사용자의 낱말 목록에 이미 옵션이 있는지 판단)예요. 버그 ID는 <code>bugs.go</code>(rbt가 나누는 대로 나누고, 보낸 argv에서 다시 읽고, <code>--bugs-closed</code> 토큰 하나로 합침)와 <code>bugprofile.go</code>(프로필별 버그 패턴과 링크 틀: 그 검사, 브랜치 매칭, 링크 펼치기, <code>bug show</code>, <code>bug ls</code>, 검색이 쓰는 링크 해석기)에 있어요. 프로필 필드 <code>bug_from_branch</code>, <code>bug_url</code>, <code>bug_detect</code>, <code>bug_patterns</code>는 래퍼 전용이라 끼워 넣지 않고, <code>api_token</code>은 설치된 rbt가 받아들일 때만 끼워 넣어요. 프로필, 링크, 기록, 상태는 <code>profile.go</code>와 <code>profile_cmd.go</code>(<code>rbt.yaml</code>), <code>links.go</code>와 <code>link_cmd.go</code>, <code>records.go</code>, <code>alias_cmd.go</code>, <code>bug_cmd.go</code>(<code>rbt.reviews.yaml</code>), <code>resolve.go</code>(호출이 받을 프로필), <code>state.go</code>(<code>state.json</code>, 사용자가 거절한 링크 제안)예요. 캡처와 제안은 <code>capture.go</code>(<code>rbt post</code>를 기다리는 자식으로 실행하고 새 리뷰 요청 번호를 읽음), <code>offer.go</code>(제안한 별칭으로 저장하자고 제안), <code>linkoffer.go</code>(링크되지 않은 repo를 연결하자고 한 번 질문), <code>update.go</code>(별칭이나 버그로 요청을 찾는 <code>review update</code>)예요. <code>search.go</code>는 저장된 리뷰 요청과 버그 위에 코어의 피커를 열고(버그의 링크도 열어 주고), <code>form.go</code>는 프로필 폼을, <code>help.go</code>와 <code>complete.go</code>는 도움말과 Tab에 답하고, <code>doctor.go</code>, <code>validate.go</code>, <code>event.go</code>(<code>repo.renamed</code> 이벤트)는 나머지 동사에 답해요. <code>export.go</code>와 <code>import.go</code>는 애드온의 파일을 다른 홈으로 실어 나르고, 로그인 쿠키와 API 토큰은 요청했을 때만 옮겨요. 새로 생긴 흐름은 파일 여섯 개에 있어요.</li>
 </ul>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>파일</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>names.go</code></td>
+<td>명령이 받는 이름을 해석해요. 정확한 이름이면 바로 실행하고, 아니면 입력한 글자를 채운 채 코어의 피커를 열어요(<code>resolveName</code>). <code>alias:</code>나 <code>bug:</code> 접두사를 떼어 내고(<code>parseKindPrefix</code>), 지우기 전에 y/N을 물어요(<code>confirmRemove</code>).</td>
+</tr>
+<tr>
+<td><code>detect.go</code></td>
+<td>새 post에 쓸 버그 ID를 브랜치 이름과 그 브랜치의 커밋 메시지에서 찾아요. 로컬 git 호출만 써요(<code>scanGitForBugs</code>, <code>detectBugs</code>). 프로필의 <code>bug_patterns</code>를 컴파일하고, 무시 목록이 딸린 기본 패턴도 여기에 있어요.</td>
+</tr>
+<tr>
+<td><code>detectform.go</code></td>
+<td>새 post가 rbt를 실행하기 전에 보여 주는 체크리스트예요. 자동으로 보내지 않는 ID를 보여 줘요(<code>detectPrompt</code>). Enter는 체크한 것을 보내고, Esc는 그것 없이 올려요.</td>
+</tr>
+<tr>
+<td><code>caps.go</code></td>
+<td>설치된 rbt가 <code>--api-token</code>을 받아들이는지 rbt에게 직접 물어요(<code>rbt post --help</code>). 의심스러우면 안 받는 쪽으로 판단해요. 답은 <code>rbt-caps.json</code>에 하루 동안 캐시해요(<code>probeRbtCaps</code>, <code>cachedRbtCaps</code>).</td>
+</tr>
+<tr>
+<td><code>bugform.go</code></td>
+<td>ID 없이 실행한 <code>bug add</code>의 폼이에요. ID, 제목, 메모를 묻고, 버그를 넣을 저장된 리뷰 요청을 보여 줘요. 여러 개를 체크할 수 있는 유일한 목록이에요.</td>
+</tr>
+<tr>
+<td><code>fill.go</code></td>
+<td><code>__fill</code> 핸들러예요. <code>config edit rbt</code>가 <code>rbt.yaml</code>을 열기 전에 빠진 키를 주석과 함께 모두 더하고, 값은 절대 바꾸지 않아요(<code>Fill</code>, <code>ProfileStore.Fill</code>을 거쳐요).</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h2 id="moving-and-checking-a-workspace"><a class="anchor" href="#moving-and-checking-a-workspace">워크스페이스 옮기기와 점검하기</a></h2>
 <p>이 패키지들은 워크스페이스를 다른 컴퓨터로 옮기고, 설정이 건강한지 점검해요. 흐름은 <a href="dev-architecture.html#exporting-a-workspace">아키텍처</a>에서 단계별로 따라가고, 이 표는 각 부분이 어디에 있는지 알려 줘요.</p>
 <div class="table-wrap">
@@ -314,7 +356,9 @@
 <li><code>export.go</code>, <code>import.go</code>, <code>doctor.go</code>는 생명주기 동사 세 개에 답해요. export는 <code>repo.yaml</code>과 최근 기록을 이동 가능한 경로로 써서 보내고, 그 안의 비밀을 나열해요. import는 프로필을 <code>Store.Merge</code>로 합치고, 없는 저장소 가운데 다시 클론할 것을 묻고, <code>repo clone</code>의 코드로 클론해요. doctor는 읽기만 하고 없는 체크아웃을 알려 줘요.</li>
 <li><code>drift.go</code>는 doctor의 git 드리프트 검사예요. 읽기 전용 git 호출 세 개로 체크아웃의 사실을 모으고(<code>gatherFacts</code>), <code>driftChecks</code>가 git을 돌리지 않고 그 사실만으로 판단해요. <code>doctor --online</code>일 때는 <code>git ls-remote</code>로 원격에도 물어봐요.</li>
 <li><code>complete.go</code>는 repo 애드온의 <code>__complete</code>에 답하고(하위 명령, 플래그, 프로필 대상, 폴더이고 <code>CompleteArgs</code>를 바탕으로 해요), <code>validate.go</code>는 저장소 자체의 디코더로 <code>repo.yaml</code>에 대한 <code>__validate</code>에 답해요.</li>
-<li><code>rows.go</code>에는 피커와 <code>repo ls</code>의 열(<code>ParseColumns</code>, <code>CellsFor</code>)과, 사용자의 기호 설정을 따르는 표시가 있어요.</li>
+<li><code>rows.go</code>에는 피커와 <code>repo ls</code>의 열(<code>ParseColumns</code>, <code>CellsFor</code>)과, 사용자의 기호 설정을 따르는 표시가 있어요. <code>repo ls</code>와 <code>repo scan</code> 요약은 <code>internal/table</code>로 출력해요(<code>WriteTable</code>).</li>
+<li><code>edit.go</code>에는 <code>resolveOne</code>도 있어요. <code>repo edit</code>, <code>repo mv</code>, <code>repo rm</code>이 바꿀 프로필 하나를 찾을 때 써요. 이름이 없거나, 맞는 것이 없거나, 여러 개가 맞으면 실패하는 대신 피커를 열어요. <code>rm.go</code>는 프로필을 지우기 전에 터미널에서 y/N을 묻고, 피커로 고른 프로필이면 언제나 물어요.</li>
+<li><code>fill.go</code>는 <code>__fill</code> 핸들러예요. <code>config edit repo</code>가 <code>repo.yaml</code>을 열기 전에 빠진 프로필 키를 주석과 함께 모두 더하고(<code>Store.Fill</code>), 값은 절대 바꾸지 않아요. 파일이 없으면 만들지 않아요.</li>
 <li><code>form.go</code>에는 프로필 폼의 키 처리가 있어요. 폼 실행기, 편집기 실행기, 미리 친 입력을 비우는 코드는 <code>internal/formrun</code>에 있고, <code>editor.go</code>와 <code>runForm</code> 래퍼는 이 애드온의 옛 이름만 남겨 둔 것이에요.</li>
 </ul>
 <h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></h2>
@@ -332,7 +376,7 @@
 <tr>
 <td><code>pkg/protocol</code></td>
 <td>코어와 애드온이 함께 따르는 규칙</td>
-<td><code>Version</code>, <code>Manifest</code>, <code>Directive</code>, <code>PickRequest</code>, <code>RepoResolveRequest</code>, <code>CompleteAnswer</code>, <code>ValidateRequest</code>, <code>Symbols</code>, <code>TreeDecl</code></td>
+<td><code>Version</code>, <code>Manifest</code>, <code>Directive</code>, <code>PickRequest</code>, <code>PickSection</code>, <code>RepoResolveRequest</code>, <code>CompleteAnswer</code>, <code>ValidateRequest</code>, <code>FillRequest</code>, <code>Symbols</code>, <code>TreeDecl</code></td>
 </tr>
 <tr>
 <td><code>pkg/addonsdk</code></td>
@@ -342,8 +386,8 @@
 </tbody>
 </table>
 </div>
-<p><code>pkg/protocol</code>에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. <code>lifecycle.go</code>에는 export, import, doctor 타입(작업 트리 선언도 여기에 있어요)과 서로 맞물리는 한도가 있어요. <code>complete.go</code>에는 <code>__complete</code>와 <code>__validate</code> 동사, <code>help</code>, <code>complete</code>, <code>validate</code> 기능, 선언된 파일, 응답 타입과 그 한도, <code>MW_UI</code>가 싣는 <code>Symbols</code>가 있어요. 바꿀 때는 <a href="dev-addon-protocol.html#compatibility-policy">애드온 프로토콜과 SDK</a>의 호환성 정책을 따르세요.</p>
-<p><code>pkg/addonsdk</code>는 환경 변수를 읽어요. 여기에는 <code>doctor --online</code>이 호출했을 때 true인 <code>Context.DoctorOnline</code>도 있어요(코어가 이를 위해 <code>protocol.EnvDoctorOnline</code>을 설정해요). 또 디렉티브를 덧붙이고, <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>, <code>__export</code>, <code>__import</code>, <code>__doctor</code>, <code>__complete</code>, <code>__validate</code>로 분기해요. <code>Pick</code>, <code>Query</code>, <code>DecodeSettings</code>도 제공해요. <code>Context.CommandName</code>과 <code>Context.Symbols</code>는 애드온에 사용자가 정한 명령 이름과 메시지 기호를 알려 줘요. <code>Handlers.Complete</code>와 <code>Handlers.Validate</code>는 새로 생긴 두 동사에 답하고, SDK가 출력하는 매니페스트에 알맞은 기능을 넣어 줘요. <code>help.go</code>의 <code>CommandSpec</code>은 명령의 플래그를 한 번 정의해서 도움말, 사용법 오류, 플래그 후보를 만들어 내고, <code>completeargs.go</code>의 <code>CompleteArgs</code>는 그 정의로 플래그, 플래그 값, 위치 인자를 완성해요. <code>lifecycle.go</code>의 <code>PortablePaths</code>와 <code>BackupFile</code>은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.</p>
+<p><code>pkg/protocol</code>에는 버전, 동사, 디렉티브 op, 환경 변수 이름, 매니페스트 타입이 있어요. query와 pick의 요청, 응답 타입, 종료 코드, 한도도 여기에 있어요. <code>lifecycle.go</code>에는 export, import, doctor 타입(작업 트리 선언도 여기에 있어요)과 서로 맞물리는 한도가 있어요. <code>complete.go</code>에는 <code>__complete</code>와 <code>__validate</code> 동사, <code>help</code>, <code>complete</code>, <code>validate</code> 기능, 선언된 파일, 응답 타입과 그 한도, <code>MW_UI</code>가 싣는 <code>Symbols</code>가 있어요. <code>__fill</code> 동사와 <code>FillRequest</code>, <code>FillAnswer</code>, <code>fill</code> 기능도 여기에 있어요. <code>pick.go</code>에는 <code>PickSection</code>이 있고, <code>Setting</code>에는 한 줄짜리 <code>Summary</code>를 달 수 있어요. 코어는 키를 더할 때 그 줄의 주석으로 이 요약을 써요. 바꿀 때는 <a href="dev-addon-protocol.html#compatibility-policy">애드온 프로토콜과 SDK</a>의 호환성 정책을 따르세요.</p>
+<p><code>pkg/addonsdk</code>는 환경 변수를 읽어요. 여기에는 <code>doctor --online</code>이 호출했을 때 true인 <code>Context.DoctorOnline</code>도 있어요(코어가 이를 위해 <code>protocol.EnvDoctorOnline</code>을 설정해요). 또 디렉티브를 덧붙이고, <code>__manifest</code>, <code>__init</code>, <code>run</code>, <code>__query</code>, <code>__export</code>, <code>__import</code>, <code>__doctor</code>, <code>__complete</code>, <code>__validate</code>로 분기해요. <code>Pick</code>, <code>Query</code>, <code>DecodeSettings</code>도 제공해요. <code>Context.CommandName</code>과 <code>Context.Symbols</code>는 애드온에 사용자가 정한 명령 이름과 메시지 기호를 알려 줘요. <code>Handlers.Complete</code>, <code>Handlers.Validate</code>, <code>Handlers.Fill</code>은 새로 생긴 동사에 답하고, SDK가 출력하는 매니페스트에 알맞은 기능을 넣어 줘요. <code>help.go</code>의 <code>CommandSpec</code>은 명령의 플래그를 한 번 정의해서 도움말, 사용법 오류, 플래그 후보를 만들어 내고, <code>completeargs.go</code>의 <code>CompleteArgs</code>는 그 정의로 플래그, 플래그 값, 위치 인자를 완성해요. <code>lifecycle.go</code>의 <code>PortablePaths</code>와 <code>BackupFile</code>은 애드온이 경로를 옮기고 파일을 백업하도록 도와줘요.</p>
 <h2 id="tests-and-tools"><a class="anchor" href="#tests-and-tools">테스트와 도구</a></h2>
 <p>실제 셸이 필요한 테스트, 그 테스트가 도는 Docker 이미지, 개발자 도구가 여기에 있어요.</p>
 <div class="table-wrap">
@@ -378,8 +422,8 @@
 </tr>
 <tr>
 <td><code>test/fixtures</code></td>
-<td>테스트용 작은 대역 프로그램</td>
-<td><code>bin/mw-fake-argv</code></td>
+<td>테스트용 작은 대역 프로그램과 진짜 프로그램에서 받아 둔 출력</td>
+<td><code>bin/mw-fake-argv</code>, <code>rbt06-real/</code></td>
 </tr>
 <tr>
 <td><code>tools/shellnames-gen</code></td>
@@ -402,6 +446,7 @@
 <li><code>test/docker</code>는 한 단계에서 바이너리를 빌드하고, <code>latest</code>, <code>min</code>, <code>fish31</code> 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요.</li>
 <li><code>test/sandbox</code>는 <code>latest</code>와 <code>min</code> 샌드박스 이미지(소스만, <code>.git</code> 없음)를 만들고, README가 사용법을 단계별로 안내해요. <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">테스트</a>를 보세요.</li>
 <li><code>bin/mw-fake-argv</code>는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요. <code>rbt</code>라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요(<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">가짜 rbt</a>).</li>
+<li><code>test/fixtures/rbt06-real</code>에는 진짜 RBTools 0.6과 0.6.3이 출력한 내용을 한 번 받아 둔 파일이 있어요. 그래서 테스트가 가짜 rbt와 애드온의 파서를 진짜 텍스트와 비교할 수 있어요(<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">진짜 출력 픽스처</a>).</li>
 <li><code>tools/shellnames-gen</code>은 <code>make gen-shell-names</code>를 통해 호스트에서 돌아요. Go로 만들어서 호스트의 <code>sed</code>나 <code>awk</code>에 기대지 않아요.</li>
 <li><code>tools/rbt-oracle</code>은 <code>make gen-rbt-oracle</code>을 통해 호스트에서 돌아요. RBTools tarball을 받아 sha256을 확인하고, Python 2.7 컨테이너가 진짜 릴리스에서 읽어 낸 것으로 애드온의 옵션 표와 테스트 데이터, 가짜 rbt의 도움말 텍스트를 써요. 여기서 나오는 것은 배포되지 않아요.</li>
 </ul>
