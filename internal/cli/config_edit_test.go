@@ -902,3 +902,96 @@ func TestConfigLoadNeverWrites(t *testing.T) {
 		t.Errorf("config edit changed a broken file: %q", g.config())
 	}
 }
+
+// fakeFilling declares one file and the fill feature; its own __fill is never
+// reached in TestConfigEditCallsFill, which replaces the runFill seam.
+const fakeFilling = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"filler\",\"version\":\"1\",\"commands\":[{\"id\":\"f\",\"default_name\":\"fl\"}]," +
+	"\"features\":[\"fill\"],\"files\":[{\"id\":\"main\",\"path\":\"filler.yaml\"}]}'\n" +
+	"fi\n"
+
+// stubFill replaces the runFill seam and records each call.
+func stubFill(t *testing.T, ans protocol.FillAnswer, err error) *[]protocol.FillRequest {
+	t.Helper()
+	var calls []protocol.FillRequest
+	old := runFill
+	runFill = func(exe string, env []string, req protocol.FillRequest, timeout time.Duration) (protocol.FillAnswer, error) {
+		calls = append(calls, req)
+		return ans, err
+	}
+	t.Cleanup(func() { runFill = old })
+	return &calls
+}
+
+// TestConfigEditCallsFill (D-32): before `config edit <add-on>` opens one of the
+// add-on's files, an add-on that declares the fill feature is asked to fill it;
+// one without the feature is not; a failed fill is one warning and the editor
+// still opens.
+func TestConfigEditCallsFill(t *testing.T) {
+	t.Run("a fill-declaring add-on is asked first, with the file id and path", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\n")
+		f.install("filler", fakeFilling)
+		calls := stubFill(t, protocol.FillAnswer{Changed: true, Problems: []string{"kept the odd key"}}, nil)
+		ran := filepath.Join(t.TempDir(), "ran")
+		f.editor(": > '" + ran + "'\n")
+		rc, _, stderr := f.runWith("filler", "--file", "main")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		want := protocol.FillRequest{Schema: 1, File: "main", Path: filepath.Join(f.cfgDir(), "filler.yaml")}
+		if len(*calls) != 1 || (*calls)[0] != want {
+			t.Errorf("runFill calls = %+v, want one %+v", *calls, want)
+		}
+		for _, w := range []string{"filled missing keys in filler.yaml", "warning: filler.yaml: kept the odd key"} {
+			if !strings.Contains(stderr, w) {
+				t.Errorf("stderr lacks %q:\n%s", w, stderr)
+			}
+		}
+		if _, err := os.Stat(ran); err != nil {
+			t.Errorf("the editor did not run: %v", err)
+		}
+	})
+
+	t.Run("an unchanged file says nothing about filling", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\n")
+		f.install("filler", fakeFilling)
+		calls := stubFill(t, protocol.FillAnswer{}, nil)
+		f.editor("exit 0\n")
+		rc, _, stderr := f.runWith("filler", "--file", "main")
+		if rc != 0 || len(*calls) != 1 || strings.Contains(stderr, "filled") {
+			t.Fatalf("rc = %d, calls = %d, stderr = %q", rc, len(*calls), stderr)
+		}
+	})
+
+	t.Run("an add-on without the feature is not asked", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\n")
+		f.install("plain", fakePlain)
+		calls := stubFill(t, protocol.FillAnswer{Changed: true}, nil)
+		f.editor("exit 0\n")
+		if rc, _, stderr := f.runWith("plain", "--file", "main"); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if len(*calls) != 0 {
+			t.Errorf("runFill was called: %+v", *calls)
+		}
+	})
+
+	t.Run("a failed fill warns once and the editor still opens", func(t *testing.T) {
+		f := newEditFixture(t, "schema: 1\n")
+		f.install("filler", fakeFilling)
+		stubFill(t, protocol.FillAnswer{}, errors.New("timed out after 2s"))
+		ran := filepath.Join(t.TempDir(), "ran")
+		f.editor(": > '" + ran + "'\n")
+		rc, _, stderr := f.runWith("filler", "--file", "main")
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, stderr)
+		}
+		if n := strings.Count(stderr, "warning: filler.yaml: missing keys not filled: add-on filler __fill: timed out after 2s"); n != 1 {
+			t.Errorf("the warning appears %d times, want 1:\n%s", n, stderr)
+		}
+		if _, err := os.Stat(ran); err != nil {
+			t.Errorf("the editor did not run: %v", err)
+		}
+	})
+}

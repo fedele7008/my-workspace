@@ -446,3 +446,111 @@ func TestMainArgsValidate(t *testing.T) {
 		}
 	})
 }
+
+// TestSDKFill (D-32): `__fill` reads one bounded request on stdin, answers one
+// JSON line, refuses what is too large or not a request, is not supported
+// without a handler, and the printed manifest lists "fill" exactly once when
+// the handler is set.
+func TestSDKFill(t *testing.T) {
+	var got protocol.FillRequest
+	h := Handlers{Run: noRun, Fill: func(ctx Context, req protocol.FillRequest) (protocol.FillAnswer, error) {
+		got = req
+		return protocol.FillAnswer{Changed: true, Problems: []string{"note"}}, nil
+	}}
+
+	t.Run("an answer is one JSON line", func(t *testing.T) {
+		rc, out, _ := capture(t, func() int {
+			return mainArgs([]string{"__fill"}, testManifest, h,
+				strings.NewReader(`{"schema":1,"file":"profiles","path":"/c/repo.yaml"}`))
+		})
+		if rc != 0 || out != `{"changed":true,"problems":["note"]}`+"\n" {
+			t.Errorf("rc %d out %q", rc, out)
+		}
+		if got != (protocol.FillRequest{Schema: 1, File: "profiles", Path: "/c/repo.yaml"}) {
+			t.Errorf("handler got %+v", got)
+		}
+	})
+
+	t.Run("an unchanged file answers changed false", func(t *testing.T) {
+		rc, out, _ := capture(t, func() int {
+			return mainArgs([]string{"__fill"}, testManifest, Handlers{Run: noRun,
+				Fill: func(Context, protocol.FillRequest) (protocol.FillAnswer, error) { return protocol.FillAnswer{}, nil }},
+				strings.NewReader(`{"schema":1,"file":"a","path":"/p"}`))
+		})
+		if rc != 0 || out != `{"changed":false}`+"\n" {
+			t.Errorf("rc %d out %q", rc, out)
+		}
+	})
+
+	t.Run("a 5 KiB request exits 2 and the handler is not called", func(t *testing.T) {
+		got = protocol.FillRequest{}
+		big := `{"schema":1,"file":"x","path":"/` + strings.Repeat("a", 5<<10) + `"}`
+		rc, out, errOut := capture(t, func() int {
+			return mainArgs([]string{"__fill"}, testManifest, h, strings.NewReader(big))
+		})
+		if rc != 2 || out != "" || !strings.Contains(errOut, "larger than 4 KiB") {
+			t.Errorf("rc %d out %q err %q", rc, out, errOut)
+		}
+		if got != (protocol.FillRequest{}) {
+			t.Errorf("handler was called with %+v", got)
+		}
+	})
+
+	t.Run("a request that is not JSON exits 2", func(t *testing.T) {
+		rc, out, _ := capture(t, func() int {
+			return mainArgs([]string{"__fill"}, testManifest, h, strings.NewReader("nope"))
+		})
+		if rc != 2 || out != "" {
+			t.Errorf("rc %d out %q", rc, out)
+		}
+	})
+
+	t.Run("a handler error exits 1", func(t *testing.T) {
+		rc, out, errOut := capture(t, func() int {
+			return mainArgs([]string{"__fill"}, testManifest, Handlers{Run: noRun,
+				Fill: func(Context, protocol.FillRequest) (protocol.FillAnswer, error) {
+					return protocol.FillAnswer{}, errors.New("boom")
+				}}, strings.NewReader(`{"schema":1,"file":"a","path":"/p"}`))
+		})
+		if rc != 1 || out != "" || !strings.Contains(errOut, "boom") {
+			t.Errorf("rc %d out %q err %q", rc, out, errOut)
+		}
+	})
+
+	t.Run("without a handler the verb is not supported", func(t *testing.T) {
+		rc, out, errOut := capture(t, func() int {
+			return mainArgs([]string{"__fill"}, testManifest, Handlers{Run: noRun}, strings.NewReader("{}"))
+		})
+		if rc != 2 || out != "" || !strings.Contains(errOut, "__fill: not supported") {
+			t.Errorf("rc %d out %q err %q", rc, out, errOut)
+		}
+	})
+
+	t.Run("the manifest lists fill once", func(t *testing.T) {
+		count := func(m protocol.Manifest, h Handlers) int {
+			_, out, _ := capture(t, func() int { return mainArgs([]string{"__manifest"}, m, h, nil) })
+			var back protocol.Manifest
+			if err := json.Unmarshal([]byte(out), &back); err != nil {
+				t.Fatalf("manifest %q: %v", out, err)
+			}
+			n := 0
+			for _, f := range back.Features {
+				if f == protocol.FeatureFill {
+					n++
+				}
+			}
+			return n
+		}
+		if n := count(testManifest, h); n != 1 {
+			t.Errorf("handler set: fill listed %d times, want 1", n)
+		}
+		declared := testManifest
+		declared.Features = []string{protocol.FeatureFill}
+		if n := count(declared, h); n != 1 {
+			t.Errorf("already declared: fill listed %d times, want 1", n)
+		}
+		if n := count(testManifest, Handlers{Run: noRun}); n != 0 {
+			t.Errorf("no handler: fill listed %d times, want 0", n)
+		}
+	})
+}

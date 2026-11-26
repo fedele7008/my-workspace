@@ -22,9 +22,21 @@ package protocol
 //     stdout, under the hardened runner with core.addon_timeout and
 //     ValidateAnswerLimit on stdout. At most ValidateMaxProblems problems are
 //     shown; the rest are cut.
+//   - VerbFill (Phase 04.4, D-32) reads one FillRequest as JSON on stdin (at most
+//     FillRequestLimit bytes) and answers one FillAnswer as JSON on stdout, under
+//     the hardened runner with core.addon_timeout and FillAnswerLimit on stdout.
+//     The core sends it before `config edit <add-on>` opens one of the files the
+//     add-on declares, and only to an add-on that lists FeatureFill. The add-on
+//     adds every key of that file it knows and that is missing, blank and with a
+//     one-line comment, under its own file lock, keeping the user's values,
+//     comments and key order, and answers whether it changed the file. It must
+//     never change a value that is there, and must leave a file it cannot read
+//     or parse as it is (answering a problem instead). A failure only costs one
+//     warning: the editor still opens.
 const (
 	VerbComplete = "__complete"
 	VerbValidate = "__validate"
+	VerbFill     = "__fill"
 )
 
 // Values of Manifest.Features.
@@ -37,6 +49,9 @@ const (
 	// FeatureValidate: the add-on answers VerbValidate. The SDK adds it by itself
 	// when a Validate handler is set.
 	FeatureValidate = "validate"
+	// FeatureFill: the add-on answers VerbFill. The SDK adds it by itself when a
+	// Fill handler is set.
+	FeatureFill = "fill"
 )
 
 // ConfigFile declares one configuration file an add-on owns.
@@ -87,6 +102,24 @@ type ValidateAnswer struct {
 	Problems []ValidateProblem `json:"problems,omitempty"`
 }
 
+// FillRequest is what the core sends to VerbFill. Schema is 1. File is the
+// ConfigFile id and Path the absolute path the core resolved for it (the file
+// may not exist yet).
+type FillRequest struct {
+	Schema int    `json:"schema"`
+	File   string `json:"file"`
+	Path   string `json:"path"`
+}
+
+// FillAnswer is the add-on's answer to VerbFill: Changed is true when it added
+// at least one key, and Problems are short notes for the user (for example a
+// file it could not parse and so left alone). The core shows at most
+// ValidateMaxProblems of them, sanitised, as warnings.
+type FillAnswer struct {
+	Changed  bool     `json:"changed"`
+	Problems []string `json:"problems,omitempty"`
+}
+
 // Symbols are the four marks that start the add-on's messages. The core resolves
 // them from ui.symbols and the locale (D-24) and hands them over in EnvUI.
 type Symbols struct {
@@ -109,5 +142,7 @@ const (
 	ValidateRequestLimit  = 4 << 10
 	ValidateAnswerLimit   = 64 << 10
 	ValidateMaxProblems   = 50
+	FillRequestLimit      = ValidateRequestLimit
+	FillAnswerLimit       = ValidateAnswerLimit
 	MaxConfigFiles        = 16
 )

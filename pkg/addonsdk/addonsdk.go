@@ -250,6 +250,8 @@ type Handlers struct {
 	// checks that file and answers its problems (line and message). Setting it
 	// makes the printed manifest list the "validate" feature.
 	Validate func(ctx Context, req protocol.ValidateRequest) (protocol.ValidateAnswer, error)
+	// Fill serves `__fill` (stub until Plan 04.4-12 Task 2 GREEN).
+	Fill func(ctx Context, req protocol.FillRequest) (protocol.FillAnswer, error)
 	// Event serves `__event <event>` for each event the manifest lists in Events:
 	// data is the sender's JSON object as the core passed it on. The warnings it
 	// returns are shown to the user on stderr; an error is answered as ok:false

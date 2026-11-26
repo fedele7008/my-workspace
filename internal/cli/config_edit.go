@@ -520,6 +520,9 @@ func fillConfigYAML(stderr io.Writer, dirs paths.Dirs) {
 	}
 }
 
+// runFill is addon.RunFill behind a seam (stub wiring until Plan 04.4-12 Task 2 GREEN).
+var runFill = addon.RunFill
+
 // editAddonFile edits one of the add-on's own files and has the add-on check it.
 func editAddonFile(stderr io.Writer, tty *os.File, dirs paths.Dirs, ea editAddon, t editTarget) error {
 	subject, err := filepath.Rel(dirs.Config, t.Path)
