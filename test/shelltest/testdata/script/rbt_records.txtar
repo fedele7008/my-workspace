@@ -31,8 +31,10 @@ exec my-workspace run rbt review -- bug ls
 stdout '^bug        requests  title\nJIRA-1234  2         fix the thing\nJIRA-2     1\n$'
 exec my-workspace run rbt rbt -- bug show JIRA-1234
 stdout '^alias     id     server           bugs\np72-fix   #4567  https://rb.test  JIRA-1234, JIRA-2\np72-more  #4568  https://rb.test  JIRA-1234\n$'
-! exec my-workspace run rbt review -- bug show NOSUCH
-stderr 'no bug NOSUCH'
+# an unknown bug opens the picker (D-04): without a terminal that is exit 75
+exec /bin/sh -c 'my-workspace run rbt review -- bug show NOSUCH 2> show-nosuch.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no bug NOSUCH' show-nosuch.txt
 
 # D-24: one request in many bugs or none; a bug with no requests shows 0
 exec my-workspace run rbt rbt -- alias edit p72-fix --bug JIRA-9
@@ -62,8 +64,9 @@ exec my-workspace run rbt review -- bug rm JIRA-1234
 stderr 'removed bug JIRA-1234; 2 review requests are now unfiled'
 exec my-workspace run rbt review -- alias ls
 stdout '^alias     id     server           bugs\np72-fix   #4567  https://rb.test  JIRA-9\np72-more  #4568  https://rb.test  unfiled\nloose     #4569  https://rb.test  unfiled\n$'
-! exec my-workspace run rbt review -- bug rm JIRA-1234
-stderr 'no bug JIRA-1234'
+exec /bin/sh -c 'my-workspace run rbt review -- bug rm JIRA-1234 2> rm-again.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no bug JIRA-1234' rm-again.txt
 
 # rename keeps uniqueness; rm forgets only the alias
 cp xdg/config/my-workspace/rbt.reviews.yaml before-rename.yaml
@@ -73,8 +76,9 @@ cmp xdg/config/my-workspace/rbt.reviews.yaml before-rename.yaml
 exec my-workspace run rbt review -- alias edit loose --alias lost
 exec my-workspace run rbt rbt -- alias rm lost
 stderr 'removed review request alias lost'
-! exec my-workspace run rbt review -- alias rm lost
-stderr 'no review request alias lost'
+exec /bin/sh -c 'my-workspace run rbt review -- alias rm lost 2> rm-lost.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no review request alias lost' rm-lost.txt
 exec my-workspace run rbt review -- bug ls
 stdout '^JIRA-9  1$'
 

@@ -735,6 +735,7 @@ func TestRecordCommands(t *testing.T) {
 	})
 	t.Run("alias edit refuses a clash, a missing alias and no flag", func(t *testing.T) {
 		e := newRecEnv(t)
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
 		e.must(t, "alias", "add", "1", "one")
 		e.must(t, "alias", "add", "2", "two")
 		before := recRead(t, e.store)
@@ -743,7 +744,6 @@ func TestRecordCommands(t *testing.T) {
 			want string
 		}{
 			{[]string{"alias", "edit", "two", "--alias", "one"}, "review request alias one is already used"},
-			{[]string{"alias", "edit", "nosuch", "--note", "x"}, "no review request alias nosuch"},
 			{[]string{"alias", "edit", "two"}, "at least one"},
 			{[]string{"alias", "edit", "two", "--alias", "99"}, "only digits"},
 			{[]string{"alias", "edit", "two", "--no-bug", "--drop-bug", "X"}, "cannot be combined"},
@@ -752,6 +752,11 @@ func TestRecordCommands(t *testing.T) {
 			if rc := e.run(tc.args...); rc != 2 || !strings.Contains(e.errb.String(), tc.want) {
 				t.Errorf("%v: rc = %d, stderr = %q, want rc 2 naming %q", tc.args, rc, e.errb, tc.want)
 			}
+		}
+		// An alias that does not exist opens the picker (D-04); without a
+		// terminal that is exit 75 and nothing changes.
+		if rc := e.run("alias", "edit", "nosuch", "--note", "x"); rc != 75 || !strings.Contains(e.errb.String(), "no review request alias nosuch") {
+			t.Errorf("edit nosuch: rc = %d, stderr = %q, want 75 naming the missing alias", rc, e.errb)
 		}
 		if recRead(t, e.store) != before {
 			t.Error("a refused edit changed the file")
@@ -784,12 +789,15 @@ func TestRecordCommands(t *testing.T) {
 		if want := "bug  requests  title\nA    0\n"; e.out.String() != want {
 			t.Errorf("bug ls = %q, want the bug kept with 0 requests: %q", e.out, want)
 		}
-		if rc := e.run("alias", "rm", "one"); rc != 2 || !strings.Contains(e.errb.String(), "no review request alias one") {
+		// With no alias left there is nothing to pick from: a hint and exit 1.
+		if rc := e.run("alias", "rm", "one"); rc != 1 || !strings.Contains(e.errb.String(), "no review request alias one") ||
+			!strings.Contains(e.errb.String(), "no review request aliases yet") {
 			t.Errorf("rm twice: rc = %d, stderr = %q", rc, e.errb)
 		}
 	})
 	t.Run("bug verbs list, show, edit and remove", func(t *testing.T) {
 		e := newRecEnv(t)
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY})
 		e.must(t, "bug", "ls")
 		if e.out.String() != "no bugs\n" {
 			t.Errorf("bug ls with none = %q", e.out)
@@ -807,7 +815,7 @@ func TestRecordCommands(t *testing.T) {
 		if want := "alias     id     server                  bugs\np72-fix   #4567  https://rb.example.com  JIRA-1234, JIRA-2\np72-more  #4568  https://rb.example.com  JIRA-1234\n"; e.out.String() != want {
 			t.Errorf("bug show = %q, want %q", e.out, want)
 		}
-		if rc := e.run("bug", "show", "NOSUCH"); rc != 2 || !strings.Contains(e.errb.String(), "no bug NOSUCH") {
+		if rc := e.run("bug", "show", "NOSUCH"); rc != 75 || !strings.Contains(e.errb.String(), "no bug NOSUCH") {
 			t.Errorf("bug show NOSUCH: rc = %d, stderr = %q", rc, e.errb)
 		}
 		e.must(t, "bug", "edit", "JIRA-2", "--title", "second")
@@ -832,8 +840,8 @@ func TestRecordCommands(t *testing.T) {
 		if want := "alias     id     server                  bugs\np72-fix   #4567  https://rb.example.com  unfiled\np72-more  #4568  https://rb.example.com  unfiled\nloose     #4569  https://rb.example.com  unfiled\n"; e.out.String() != want {
 			t.Errorf("alias ls = %q, want %q", e.out, want)
 		}
-		if rc := e.run("bug", "rm", "JIRA-1234"); rc != 2 {
-			t.Errorf("bug rm twice: rc = %d, want 2", rc)
+		if rc := e.run("bug", "rm", "JIRA-1234"); rc != 1 || !strings.Contains(e.errb.String(), "no bugs yet") {
+			t.Errorf("bug rm twice: rc = %d, stderr %q, want 1 and the hint (no bug is left)", rc, e.errb)
 		}
 	})
 	t.Run("bug edit keeps the profile", func(t *testing.T) {
@@ -883,6 +891,221 @@ func TestRecordCommands(t *testing.T) {
 		}
 		if !strings.Contains(e.errb.String(), "entry ignored") || strings.ContainsRune(e.errb.String(), 0x1b) {
 			t.Errorf("stderr = %q, want a warning that the entry was ignored, without the raw escape", e.errb)
+		}
+	})
+}
+
+// seedPick records p72-fix (4567, under JIRA-1 and JIRA-2), p72-more (4568, under
+// JIRA-1) and loose (4569, unfiled) on the example server.
+func (e *recEnv) seedPick(t *testing.T) {
+	t.Helper()
+	e.must(t, "bug", "add", "JIRA-1", "--title", "fix the login")
+	e.must(t, "alias", "add", "4567", "p72-fix", "--bug", "JIRA-1", "--bug", "JIRA-2")
+	e.must(t, "alias", "add", "4568", "p72-more", "--bug", "JIRA-1")
+	e.must(t, "alias", "add", "4569", "loose")
+}
+
+// TestRecordCommandsPick (D-04, D-08, D-09, D-15): alias edit/rm and bug
+// show/edit/rm pick their target when it is missing or matches nothing, take
+// alias:/bug: prefixes on every typed name, and ask before a removal on a
+// terminal; without a terminal only an exact name runs.
+func TestRecordCommandsPick(t *testing.T) {
+	t.Run("alias rm with no name picks over the aliases, then asks", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		withTerminal(t)
+		asked := stubPicks(t, pickAnswer{id: "r:loose"})
+		prompts := confirmSpy(t, true, nil)
+		e.must(t, "alias", "rm")
+		if len(*asked) != 1 {
+			t.Fatalf("picker asked %d times, want 1", len(*asked))
+		}
+		req := (*asked)[0]
+		if !slices.Equal(req.Header, []string{"alias", "id", "server", "bugs"}) || len(req.Items) != 3 || req.Query != "" {
+			t.Errorf("request = %+v, want the three aliases under alias, id, server, bugs", req)
+		}
+		if want := "remove alias loose (review request 4569 on https://rb.example.com)? [y/N]"; len(*prompts) != 1 || (*prompts)[0] != want {
+			t.Errorf("prompts = %q, want %q", *prompts, want)
+		}
+		if _, found := mustLoad(t, e.store).byAlias("loose"); found {
+			t.Error("loose is still recorded after a yes")
+		}
+	})
+	t.Run("alias rm of a typed name asks on a terminal, and no keeps the file", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		withTerminal(t)
+		stubPicks(t)
+		prompts := confirmSpy(t, false, nil)
+		before := recRead(t, e.store)
+		e.must(t, "alias", "rm", "p72-fix")
+		if len(*prompts) != 1 || !strings.Contains(e.errb.String(), "nothing removed") {
+			t.Errorf("prompts %q stderr %q, want one question and nothing removed", *prompts, e.errb)
+		}
+		if recRead(t, e.store) != before {
+			t.Error("answering no changed the file")
+		}
+	})
+	t.Run("alias rm of an unknown name picks with it as the query", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		withTerminal(t)
+		asked := stubPicks(t, pickAnswer{err: addonsdk.ErrCancelled})
+		if rc := e.run("alias", "rm", "nope"); rc != 130 {
+			t.Errorf("rc = %d, want 130 after the cancel", rc)
+		}
+		if len(*asked) != 1 || (*asked)[0].Query != "nope" {
+			t.Errorf("asked %+v, want one pick with query nope", *asked)
+		}
+	})
+	t.Run("alias edit with no name picks, then applies the flags", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		withTerminal(t)
+		stubPicks(t, pickAnswer{id: "r:p72-more"})
+		e.must(t, "alias", "edit", "--note", "x")
+		if q, _ := mustLoad(t, e.store).byAlias("p72-more"); q.Note != "x" {
+			t.Errorf("note = %q, want x on the picked alias", q.Note)
+		}
+	})
+	t.Run("bug show, edit and rm pick over the bugs", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		withTerminal(t)
+		asked := stubPicks(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{id: "b:JIRA-2"}, pickAnswer{id: "b:JIRA-2"})
+		prompts := confirmSpy(t, true, nil)
+		e.must(t, "bug", "show")
+		if !strings.Contains(e.out.String(), "p72-more") {
+			t.Errorf("bug show = %q, want the requests under JIRA-1", e.out)
+		}
+		req := (*asked)[0]
+		if !slices.Equal(req.Header, []string{"bug", "requests", "title"}) || len(req.Items) != 2 {
+			t.Errorf("request = %+v, want the two bugs under bug, requests, title", req)
+		}
+		if want := []string{"JIRA-1", "2", "fix the login"}; !slices.Equal(req.Items[0].Cells, want) {
+			t.Errorf("first row = %q, want %q", req.Items[0].Cells, want)
+		}
+		e.must(t, "bug", "edit", "--title", "t")
+		if b, _ := mustLoad(t, e.store).bug("JIRA-2"); b.Title != "t" {
+			t.Errorf("JIRA-2 = %+v, want title t", b)
+		}
+		e.must(t, "bug", "rm")
+		if want := "remove bug JIRA-2 (1 review request stays, unfiled if no bug is left)? [y/N]"; len(*prompts) != 1 || (*prompts)[0] != want {
+			t.Errorf("prompts = %q, want %q", *prompts, want)
+		}
+		if _, found := mustLoad(t, e.store).bug("JIRA-2"); found {
+			t.Error("JIRA-2 is still recorded after a yes")
+		}
+	})
+	t.Run("bug rm of a typed ID asks on a terminal", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		withTerminal(t)
+		stubPicks(t)
+		prompts := confirmSpy(t, false, nil)
+		before := recRead(t, e.store)
+		e.must(t, "bug", "rm", "JIRA-1")
+		if want := "remove bug JIRA-1 (2 review requests stay, unfiled if no bug is left)? [y/N]"; len(*prompts) != 1 || (*prompts)[0] != want {
+			t.Errorf("prompts = %q, want %q", *prompts, want)
+		}
+		if recRead(t, e.store) != before {
+			t.Error("answering no changed the file")
+		}
+	})
+	t.Run("prefixes are stripped on every typed name", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		stubPicks(t)
+		e.must(t, "bug", "show", "JIRA-1")
+		plain := e.out.String()
+		e.must(t, "bug", "show", "bug:JIRA-1")
+		if e.out.String() != plain {
+			t.Errorf("bug show bug:JIRA-1 = %q, want %q", e.out, plain)
+		}
+		e.must(t, "bug", "show", "bug:JIRA-1\tfix the login")
+		if e.out.String() != plain {
+			t.Errorf("bug show of a bug pick line = %q, want %q", e.out, plain)
+		}
+		e.must(t, "alias", "add", "77", "alias:rr77", "--bug", "bug:A-1")
+		if q, found := mustLoad(t, e.store).byAlias("rr77"); !found || !slices.Equal(q.Bugs, []string{"A-1"}) {
+			t.Errorf("rr77 = %+v (found %v), want it filed under A-1", q, found)
+		}
+		e.must(t, "alias", "edit", "alias:p72-fix", "--drop-bug", "bug:JIRA-1", "--alias", "alias:p72-new")
+		if q, found := mustLoad(t, e.store).byAlias("p72-new"); !found || !slices.Equal(q.Bugs, []string{"JIRA-2"}) {
+			t.Errorf("p72-new = %+v (found %v), want it renamed and only under JIRA-2", q, found)
+		}
+		e.must(t, "bug", "add", "bug:B-9")
+		if _, found := mustLoad(t, e.store).bug("B-9"); !found {
+			t.Error("bug add bug:B-9 did not add B-9")
+		}
+		e.must(t, "bug", "edit", "bug:B-9", "--title", "nine")
+		e.must(t, "alias", "rm", "alias:p72-new")
+		if _, found := mustLoad(t, e.store).byAlias("p72-new"); found {
+			t.Error("alias rm alias:p72-new did not remove p72-new")
+		}
+		e.must(t, "bug", "rm", "bug:B-9")
+		if _, found := mustLoad(t, e.store).bug("B-9"); found {
+			t.Error("bug rm bug:B-9 did not remove B-9")
+		}
+	})
+	t.Run("a prefix of the wrong kind is a usage error naming both", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		stubPicks(t)
+		before := recRead(t, e.store)
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"bug", "show", "alias:p72-fix"}, "bug show takes a bug ID, but alias:p72-fix names an alias"},
+			{[]string{"bug", "rm", "alias:p72-fix"}, "bug rm takes a bug ID, but alias:p72-fix names an alias"},
+			{[]string{"bug", "edit", "alias:x", "--title", "t"}, "bug edit takes a bug ID, but alias:x names an alias"},
+			{[]string{"bug", "add", "alias:x"}, "bug add takes a bug ID, but alias:x names an alias"},
+			{[]string{"alias", "rm", "bug:JIRA-1"}, "alias rm takes an alias, but bug:JIRA-1 names a bug ID"},
+			{[]string{"alias", "edit", "bug:JIRA-1", "--note", "n"}, "alias edit takes an alias, but bug:JIRA-1 names a bug ID"},
+			{[]string{"alias", "add", "77", "bug:x"}, "alias add takes an alias, but bug:x names a bug ID"},
+			{[]string{"alias", "add", "77", "rr", "--bug", "alias:x"}, "--bug takes a bug ID, but alias:x names an alias"},
+			{[]string{"alias", "edit", "loose", "--drop-bug", "alias:x"}, "--drop-bug takes a bug ID, but alias:x names an alias"},
+			{[]string{"alias", "edit", "loose", "--alias", "bug:x"}, "--alias takes an alias, but bug:x names a bug ID"},
+		} {
+			if rc := e.run(tc.args...); rc != 2 || !strings.Contains(e.errb.String(), tc.want) {
+				t.Errorf("%q: rc = %d, stderr = %q, want rc 2 naming %q", tc.args, rc, e.errb, tc.want)
+			}
+		}
+		if recRead(t, e.store) != before {
+			t.Error("a refused command changed the file")
+		}
+	})
+	t.Run("without a terminal an exact name runs and anything else exits 75", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.seedPick(t)
+		prompts := confirmSpy(t, true, nil)
+		stubPicks(t, pickAnswer{err: addonsdk.ErrNoTTY}, pickAnswer{err: addonsdk.ErrNoTTY}, pickAnswer{err: addonsdk.ErrNoTTY},
+			pickAnswer{err: addonsdk.ErrNoTTY}, pickAnswer{err: addonsdk.ErrNoTTY})
+		before := recRead(t, e.store)
+		for _, args := range [][]string{
+			{"alias", "rm"}, {"alias", "rm", "nope"}, {"bug", "show"}, {"bug", "rm", "nope"}, {"alias", "edit", "--note", "x"},
+		} {
+			if rc := e.run(args...); rc != 75 {
+				t.Errorf("%q: rc = %d, want 75", args, rc)
+			}
+		}
+		if recRead(t, e.store) != before {
+			t.Error("a command without a terminal changed the file")
+		}
+		e.must(t, "alias", "rm", "p72-fix")
+		if _, found := mustLoad(t, e.store).byAlias("p72-fix"); found || len(*prompts) != 0 {
+			t.Errorf("p72-fix found %v, %d questions; want it removed without asking", found, len(*prompts))
+		}
+	})
+	t.Run("nothing recorded is a hint, never a picker", func(t *testing.T) {
+		e := newRecEnv(t)
+		stubPicks(t)
+		if rc := e.run("alias", "rm"); rc != 1 || !strings.Contains(e.errb.String(), "no review request aliases yet; see review alias add") {
+			t.Errorf("alias rm: rc %d stderr %q", rc, e.errb)
+		}
+		if rc := e.run("bug", "show", "X"); rc != 1 || !strings.Contains(e.errb.String(), "no bug X") || !strings.Contains(e.errb.String(), "no bugs yet; see review bug add") {
+			t.Errorf("bug show X: rc %d stderr %q", rc, e.errb)
 		}
 	})
 }

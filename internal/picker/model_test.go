@@ -1316,3 +1316,32 @@ func TestSectionHint(t *testing.T) {
 		t.Errorf("flat footer = %q, want 3/3", got)
 	}
 }
+
+// TestWritePlainNoMatch: when the query matches nothing at all, the no-terminal
+// listing shows every candidate (in request order) instead of a bare header, so a
+// name typed wrong still lists what could have been meant; a query that matches
+// something still filters.
+func TestWritePlainNoMatch(t *testing.T) {
+	var all, none strings.Builder
+	req := threeProfiles()
+	WritePlain(&all, Sanitized(req))
+	req.Query = "zzzz"
+	WritePlain(&none, Sanitized(req))
+	if none.String() != all.String() {
+		t.Errorf("flat listing for a query that matches nothing:\n%s\nwant every row:\n%s", none.String(), all.String())
+	}
+	var allSec, noneSec strings.Builder
+	sec := twoSections()
+	WritePlain(&allSec, Sanitized(sec))
+	sec.Query = "zzzz"
+	WritePlain(&noneSec, Sanitized(sec))
+	if noneSec.String() != allSec.String() {
+		t.Errorf("sectioned listing for a query that matches nothing:\n%s\nwant every section:\n%s", noneSec.String(), allSec.String())
+	}
+	var some strings.Builder
+	req.Query = "p72"
+	WritePlain(&some, Sanitized(req))
+	if strings.Contains(some.String(), "p710") || !strings.Contains(some.String(), "prod-7.2") {
+		t.Errorf("a query that matches still filters:\n%s", some.String())
+	}
+}

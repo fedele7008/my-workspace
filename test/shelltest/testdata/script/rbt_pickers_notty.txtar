@@ -1,0 +1,108 @@
+# D-04, D-08, D-15 through the shipped binaries, without a terminal: alias edit/rm
+# and bug show/edit/rm with a missing name, or one that matches nothing, exit 75
+# after the core lists the candidates on stderr, and nothing changes; an exact
+# name (with or without its alias:/bug: prefix) runs without asking, as before; a
+# prefix of the wrong kind is a usage error (exit 2).
+env MW_ADDON_DIR=/opt/mw/addons
+
+exec my-workspace run rbt review -- profile add work --server https://rb.test
+exec my-workspace run rbt review -- profile use work --global
+
+# nothing recorded yet: a hint and exit 1, never a picker
+exec /bin/sh -c 'my-workspace run rbt review -- alias rm 2> empty-alias.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'no review request aliases yet; see review alias add' empty-alias.txt
+exec /bin/sh -c 'my-workspace run rbt review -- bug show 2> empty-bug.txt; echo rc=$?'
+stdout '^rc=1$'
+grep 'no bugs yet; see review bug add' empty-bug.txt
+
+exec my-workspace run rbt review -- bug add JIRA-1 --title 'fix the login'
+exec my-workspace run rbt review -- alias add 4567 p72-fix --bug JIRA-1 --bug JIRA-2
+exec my-workspace run rbt review -- alias add 4568 p72-more --bug JIRA-1
+exec my-workspace run rbt review -- alias add 4569 loose
+cp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+# alias rm / alias edit with no name: the aliases, under their header; exit 75
+exec /bin/sh -c 'my-workspace run rbt review -- alias rm 2> rm-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review alias rm: which alias\?' rm-none.txt
+grep 'alias +id +server +bugs' rm-none.txt
+grep 'p72-fix +#4567 +rb.test +JIRA-1, JIRA-2' rm-none.txt
+grep 'loose +#4569 +rb.test +unfiled' rm-none.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+exec /bin/sh -c 'my-workspace run rbt review -- alias edit --note x 2> edit-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review alias edit: which alias\?' edit-none.txt
+grep 'alias +id +server +bugs' edit-none.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+# a name that matches nothing says so, then lists every alias
+exec /bin/sh -c 'my-workspace run rbt review -- alias rm nope 2> rm-nope.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no review request alias nope' rm-nope.txt
+grep 'alias +id +server +bugs' rm-nope.txt
+grep 'p72-more +#4568' rm-nope.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+exec /bin/sh -c 'my-workspace run rbt review -- alias edit nope --note x 2> edit-nope.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no review request alias nope' edit-nope.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+# bug show / edit / rm with no name or an unknown one: the bugs, under their header
+exec /bin/sh -c 'my-workspace run rbt review -- bug show 2> show-none.txt; echo rc=$?'
+stdout '^rc=75$'
+! stdout 'p72'
+grep 'review bug show: which bug\?' show-none.txt
+grep 'bug +requests +title' show-none.txt
+grep 'JIRA-1 +2 +fix the login' show-none.txt
+grep 'JIRA-2 +1' show-none.txt
+
+exec /bin/sh -c 'my-workspace run rbt review -- bug show NOSUCH 2> show-nosuch.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no bug NOSUCH' show-nosuch.txt
+grep 'bug +requests +title' show-nosuch.txt
+grep 'JIRA-1 +2' show-nosuch.txt
+
+exec /bin/sh -c 'my-workspace run rbt review -- bug edit --title t 2> bedit-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'bug +requests +title' bedit-none.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+exec /bin/sh -c 'my-workspace run rbt review -- bug rm 2> brm-none.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'review bug rm: which bug\?' brm-none.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+exec /bin/sh -c 'my-workspace run rbt review -- bug rm nope 2> brm-nope.txt; echo rc=$?'
+stdout '^rc=75$'
+grep 'no bug nope' brm-nope.txt
+grep 'bug +requests +title' brm-nope.txt
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+# a prefix of the wrong kind is a usage error, and changes nothing
+! exec my-workspace run rbt review -- bug show alias:p72-fix
+stderr 'bug show takes a bug ID, but alias:p72-fix names an alias'
+! exec my-workspace run rbt review -- alias rm bug:JIRA-1
+stderr 'alias rm takes an alias, but bug:JIRA-1 names a bug ID'
+cmp xdg/config/my-workspace/rbt.reviews.yaml before.yaml
+
+# an exact name runs without a terminal and without asking, prefixed or not
+exec my-workspace run rbt review -- bug show bug:JIRA-1
+stdout '^alias +id +server +bugs\n'
+stdout 'p72-more +#4568'
+exec my-workspace run rbt review -- alias rm p72-fix
+stderr 'removed review request alias p72-fix'
+! stderr 'remove alias'
+exec my-workspace run rbt rbt -- alias rm alias:loose
+stderr 'removed review request alias loose'
+exec my-workspace run rbt review -- bug rm bug:JIRA-2
+stderr 'removed bug JIRA-2'
+exec my-workspace run rbt review -- alias ls
+stdout '^alias +id +server +bugs\np72-more +#4568 +https://rb.test +JIRA-1\n$'
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  rbt:
+    enabled: true
