@@ -1,0 +1,5 @@
+usage: rbt post [options] [revisions]
+
+Uploads diffs to create and update review requests.
+rbt: error: unrecognized arguments: --api-token
+exit status: 2
