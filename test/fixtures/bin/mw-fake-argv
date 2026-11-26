@@ -33,7 +33,36 @@ log=${MW_FAKE_LOG:?MW_FAKE_LOG is not set}
 #                       after the sleep: `stdout-is-tty ROWS COLS` when fd 1 is a
 #                       terminal, else `stdout-not-tty`
 #   MW_FAKE_RBT_SLEEP   seconds to wait before answering
+#   MW_FAKE_RBT_API_TOKEN
+#                       1: play a later rbt that accepts `--api-token TOKEN` (RBTools
+#                       0.7 lists it under `Review Board Server Options`). Unset:
+#                       play 0.6.3, which has no such option, so `rbt post
+#                       --api-token x` is refused by argparse exactly as the real
+#                       program refuses it (usage, `rbt: error: unrecognized
+#                       arguments: --api-token` on stderr, exit 2), before any login
+#                       prompt. `rbt post -h`/`--help` prints the real 0.6.3 post
+#                       help, with the switch plus the one `--api-token TOKEN` line.
+#   MW_FAKE_RBT_POST_HELP
+#                       the real post help to print (default
+#                       /opt/mw/fixtures/rbt-post-help.txt, a copy of
+#                       test/fixtures/rbt06-real/post-help-0.6.3.txt); host tests
+#                       point it at the fixture
 if [ "${0##*/}" = rbt ]; then
+	# What argparse settles before anything else runs: a help request after post,
+	# or an --api-token the played release does not know.
+	_mw_post_help= _mw_post_token=
+	if [ "${1:-}" = post ]; then
+		for _mw_a in "$@"; do
+			case $_mw_a in
+			-h | --help) _mw_post_help=1 ;;
+			--api-token | --api-token=*)
+				if [ "${MW_FAKE_RBT_API_TOKEN:-}" != 1 ] && [ -z "$_mw_post_token" ]; then
+					_mw_post_token=$_mw_a
+				fi
+				;;
+			esac
+		done
+	fi
 	mw_stdout_probe() {
 		[ -n "${MW_FAKE_STDOUT_LOG:-}" ] || return 0
 		if [ -t 1 ]; then
@@ -51,7 +80,11 @@ if [ "${0##*/}" = rbt ]; then
 		printf 'PYTHONUNBUFFERED=%s PYTHONIOENCODING=%s MW_RBT_WRAP_ACTIVE=%s\n' \
 			"${PYTHONUNBUFFERED-}" "${PYTHONIOENCODING-}" "${MW_RBT_WRAP_ACTIVE-}" >> "$MW_FAKE_ENV_LOG"
 	fi
-	case ${MW_FAKE_RBT_PROMPT:-} in
+	_mw_prompt=${MW_FAKE_RBT_PROMPT:-}
+	if [ -n "$_mw_post_help$_mw_post_token" ]; then
+		_mw_prompt=
+	fi
+	case $_mw_prompt in
 	1 | auth)
 		if [ "$MW_FAKE_RBT_PROMPT" = auth ]; then
 			_mw_host=${MW_FAKE_RBT_URL:-https://rb.test}
@@ -83,7 +116,24 @@ if [ "${0##*/}" = rbt ]; then
 		fi
 		;;
 	post)
-		if [ "${MW_FAKE_RC:-0}" = 0 ] && [ -n "${MW_FAKE_RBT_RR:-}" ]; then
+		if [ -n "$_mw_post_help" ]; then
+			_mw_help_file=${MW_FAKE_RBT_POST_HELP:-/opt/mw/fixtures/rbt-post-help.txt}
+			if [ "${MW_FAKE_RBT_API_TOKEN:-}" = 1 ]; then
+				# The option goes after the last server option, before the blank
+				# line that ends the section.
+				awk '
+					/^Review Board Server Options:$/ { s = 1 }
+					s == 1 && /^  --server / { s = 2 }
+					s == 2 && /^$/ { print "  --api-token TOKEN     The API token to use for authentication."; s = 3 }
+					{ print }
+				' "$_mw_help_file"
+			else
+				cat "$_mw_help_file"
+			fi
+		elif [ -n "$_mw_post_token" ]; then
+			printf 'usage: rbt post [options] [revisions]\n\nUploads diffs to create and update review requests.\nrbt: error: unrecognized arguments: %s\n' "$_mw_post_token" >&2
+			exit 2
+		elif [ "${MW_FAKE_RC:-0}" = 0 ] && [ -n "${MW_FAKE_RBT_RR:-}" ]; then
 			if [ "${MW_FAKE_RBT_OUT:-}" = garbage ]; then
 				echo ok
 			else
