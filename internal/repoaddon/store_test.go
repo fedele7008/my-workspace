@@ -394,6 +394,15 @@ func TestStoreUnicodeAndEmpty(t *testing.T) {
 			wantAll(t, name+" bootstrap", fileText(t, file), []string{"schema: 1", "alias: p72"})
 		})
 	}
+	t.Run("flow list", func(t *testing.T) {
+		s, file := newStore(t, "schema: 1\nprofiles: [{alias: a, parent: ~/work, dir: d, project: p}]\n")
+		if changed, err := s.Fill(); err != nil || !changed {
+			t.Fatalf("Fill = %v, %v; want true, nil", changed, err)
+		}
+		if got, want := fileText(t, file), "schema: 1\nprofiles:\n"+commentedEntry; got != want {
+			t.Errorf("Fill wrote:\n%s\nwant:\n%s", got, want)
+		}
+	})
 	t.Run("missing file", func(t *testing.T) {
 		s, file := newStore(t, "")
 		ps, warns, err := s.Load()
@@ -487,9 +496,17 @@ func entryFrom(t *testing.T, text, marker string) string {
 
 // TestStoreNewEntryHasEveryKey: add/register, clone, scan and import all write a
 // new entry through Add or Merge; it carries all eight keys, in the documented
-// order, an unset one as an empty string.
+// order, an unset one as an empty string, each with its comment (D-30).
 func TestStoreNewEntryHasEveryKey(t *testing.T) {
-	const want = "  - alias: \"\"\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"\"\n    remote: \"\"\n    ref: \"\"\n    ref_type: \"\"\n"
+	const want = `  - alias: "" # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: prod-7.2 # checkout folder name
+    project: prod # project name
+    version: "" # project version
+    remote: "" # git remote URL
+    ref: "" # branch, tag or commit to check out
+    ref_type: "" # kind of ref: branch, tag or commit
+`
 	p := Profile{Parent: "~/work", Dir: "prod-7.2", Project: "prod"}
 
 	s, file := newStore(t, "")
@@ -522,7 +539,15 @@ func TestStoreNewEntryHasEveryKey(t *testing.T) {
 	if _, err := s.Add([]Profile{newProfile("a", "prod-7.2")}, AddOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	full := "  - alias: a\n    parent: ~/work\n    dir: prod-7.2\n    project: prod\n    version: \"7.2\"\n    remote: r\n    ref: main\n    ref_type: branch\n"
+	full := `  - alias: a # short name you jump with
+    parent: ~/work # folder that holds the checkout
+    dir: prod-7.2 # checkout folder name
+    project: prod # project name
+    version: "7.2" # project version
+    remote: r # git remote URL
+    ref: main # branch, tag or commit to check out
+    ref_type: branch # kind of ref: branch, tag or commit
+`
 	if got := fileText(t, file); !strings.HasSuffix(got, full) {
 		t.Errorf("full entry wrote:\n%q", got)
 	}
@@ -568,7 +593,7 @@ profiles:
 	got := fileText(t, file)
 	wantAll(t, "after Update", got, []string{
 		"# head", "# the production checkout", "# where", "# end of keep", "# the other one",
-		"version: 7.10\n", "notes: keep me",
+		"version: 7.10 # project version\n", "notes: keep me",
 	})
 	// The first entry now has all eight keys, in order, with the unknown key kept.
 	first := got[:strings.Index(got, "# the other one")]
@@ -633,7 +658,7 @@ func TestStoreClearKeepsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fileText(t, file)
-	wantAll(t, "after clearing", got, []string{`alias: ""`, "# my favourite", "version: 7.10\n", "notes: keep me", `ref_type: ""`})
+	wantAll(t, "after clearing", got, []string{`alias: "" # my favourite`, "version: 7.10 # project version\n", "notes: keep me", `ref_type: ""`})
 	if strings.Contains(got, "alias: keep") {
 		t.Errorf("the alias is still there:\n%s", got)
 	}
@@ -690,7 +715,7 @@ func TestUpdateEach(t *testing.T) {
 		t.Errorf("results = %+v", res)
 	}
 	y := fileText(t, file)
-	wantAll(t, "after UpdateEach", y, []string{"# head", "# line comment", "version: 7.10\n", "notes: keep me", "parent: ~/code\n", "parent: ~/code/team\n", "parent: ~/other\n"})
+	wantAll(t, "after UpdateEach", y, []string{"# head", "# line comment", "version: 7.10 # project version\n", "notes: keep me", "parent: ~/code # folder that holds the checkout\n", "parent: ~/code/team # folder that holds the checkout\n", "parent: ~/other\n"})
 	if strings.Contains(y, "~/work") {
 		t.Errorf("an old parent is left:\n%s", y)
 	}

@@ -24,11 +24,18 @@ const schemaVersion = 1
 // them. Anything else in an entry is kept and warned about.
 var profileKeys = []string{"alias", "parent", "dir", "project", "version", "remote", "ref", "ref_type"}
 
-// profileKeyComments (RED stub).
-var profileKeyComments = map[string]string{}
-
-// Fill (RED stub).
-func (s *Store) Fill() (bool, error) { return false, nil }
+// profileKeyComments is the one-line comment written after each profileKeys
+// entry (D-30), so a user reading repo.yaml sees what every key is for.
+var profileKeyComments = map[string]string{
+	"alias":    "short name you jump with",
+	"parent":   "folder that holds the checkout",
+	"dir":      "checkout folder name",
+	"project":  "project name",
+	"version":  "project version",
+	"remote":   "git remote URL",
+	"ref":      "branch, tag or commit to check out",
+	"ref_type": "kind of ref: branch, tag or commit",
+}
 
 // Store is repo.yaml: the registered profiles. Path is MW_ADDON_CONFIG
 // (<config>/repo.yaml) and Home the user's home directory for "~/" expansion.
@@ -43,6 +50,14 @@ func (s *Store) Fill() (bool, error) { return false, nil }
 // changes nothing leaves the bytes untouched. A file that does not
 // parse, or whose schema is newer than 1, is never rewritten: the command fails
 // with the line and the file stays byte-identical.
+//
+// Every entry the tool writes lists every profileKeys key, blank ("") when unset
+// (a blank loads exactly like an absent key), each followed by its one-line
+// profileKeyComments comment; a key that already has a line comment of its own
+// keeps it and gets none of ours (D-30, D-31). Missing keys and comments are
+// added when the tool saves an entry anyway and, for the whole file, by Fill,
+// which `my-workspace config edit repo` runs through `__fill` before the editor
+// opens. A plain read (Load, ls, jump, doctor, the queries) never writes (D-32).
 type Store struct {
 	Path, Home string
 }
@@ -368,14 +383,41 @@ func (e *registeredError) Error() string {
 }
 
 // profileNode builds a new entry node: every profileKeys entry, in the documented
-// order, an unset one as an empty string. An empty value loads exactly like an
-// absent key, so the file shows each field the entry can have.
+// order, an unset one as an empty string, each with its profileKeyComments
+// comment. An empty value loads exactly like an absent key, so the file shows
+// each field the entry can have.
 func profileNode(p Profile) *yamlio.Node {
 	m := yamlio.NewMapping()
 	for _, key := range profileKeys {
 		yamlio.MapSetScalar(m, key, profileField(p, key))
+		k, v, _ := yamlio.MapLookup(m, key)
+		commentKey(k, v)
 	}
 	return m
+}
+
+// hasLineComment reports whether the key k with value v already carries a line
+// comment: the decoder puts `key: v # c` on the value node, or on the key node
+// when the value is null (`key: # c`).
+func hasLineComment(k, v *yamlio.Node) bool {
+	return k.LineComment != "" || v.LineComment != ""
+}
+
+// commentKey gives the profileKeys key k (value v) its profileKeyComments
+// comment unless it has a line comment already, and reports whether it added
+// one. The comment goes where the decoder would put it, so decoding and
+// re-encoding the file gives the same bytes.
+func commentKey(k, v *yamlio.Node) bool {
+	text := profileKeyComments[k.Value]
+	if text == "" || hasLineComment(k, v) {
+		return false
+	}
+	if v.Kind == yamlio.ScalarNode && v.Tag == "!!null" {
+		k.LineComment = "# " + text
+	} else {
+		v.LineComment = "# " + text
+	}
+	return true
 }
 
 // profileField is the value of the profileKeys entry key.
@@ -403,10 +445,12 @@ func profileField(p Profile, key string) string {
 
 // fillProfileKeys inserts every absent profileKeys entry into the entry mapping
 // node as an empty string, right after the nearest preceding known key that is
-// present (at the start when none is). It never touches a key that is there, an
-// unknown key or a comment, and reports whether it added anything. The tool calls
-// it only on an entry it is writing anyway, so a file the tool does not edit is
-// never rewritten just to show the empty keys.
+// present (at the start when none is), and gives every profileKeys key without a
+// line comment its profileKeyComments comment. It never changes a value, an
+// unknown key or a comment that is there, and reports whether it added anything.
+// A flow entry it changes becomes a block entry (comments do not fit in a flow
+// mapping; the meaning is the same). The tool calls it on an entry it is writing
+// anyway and from Fill, so a plain read never rewrites the file.
 func fillProfileKeys(node *yamlio.Node) bool {
 	if node == nil || node.Kind != yamlio.MappingNode {
 		return false
@@ -414,12 +458,14 @@ func fillProfileKeys(node *yamlio.Node) bool {
 	changed := false
 	after := -1 // index in node.Content of the value of the nearest preceding present key
 	for _, key := range profileKeys {
-		if _, _, idx := yamlio.MapLookup(node, key); idx >= 0 {
+		if k, v, idx := yamlio.MapLookup(node, key); idx >= 0 {
 			after = idx + 1
+			changed = commentKey(k, v) || changed
 			continue
 		}
 		at := after + 1
 		kn, vn := yamlio.NewScalar(key), yamlio.NewScalar("")
+		commentKey(kn, vn)
 		if at == 0 && len(node.Content) > 0 {
 			// A comment above the entry's first key stays above the entry: it moves
 			// to the new first key.
@@ -431,6 +477,9 @@ func fillProfileKeys(node *yamlio.Node) bool {
 		node.Content[at], node.Content[at+1] = kn, vn
 		after = at + 1
 		changed = true
+	}
+	if changed {
+		node.Style &^= yamlio.FlowStyle
 	}
 	return changed
 }
@@ -483,8 +532,53 @@ func (s *Store) edit(fn func(st *state, es []entry) (changed bool, err error)) e
 		if !changed {
 			return old, nil
 		}
+		st.blockSeqForBlockEntries()
 		return yamlio.Encode(st.doc)
 	})
+}
+
+// blockSeqForBlockEntries turns a flow profiles list (`profiles: [{...}]`) into
+// a block list when one of its entries became a block entry (fillProfileKeys
+// does that to add comments): the encoder would otherwise write that entry in
+// flow style with comments inside the braces.
+func (st *state) blockSeqForBlockEntries() {
+	if st.seq == nil || st.seq.Style&yamlio.FlowStyle == 0 {
+		return
+	}
+	for _, item := range st.seq.Content {
+		if item.Kind == yamlio.MappingNode && item.Style&yamlio.FlowStyle == 0 {
+			st.seq.Style &^= yamlio.FlowStyle
+			return
+		}
+	}
+}
+
+// Fill adds, in one locked write, every missing profileKeys key and comment to
+// each usable entry (fillProfileKeys) and reports whether it changed the file
+// (D-32). It never changes a value; entries Load skips, unknown keys and the
+// user's comments are left as they are. Nothing to add means no write, so a
+// second Fill leaves the bytes and the mtime alone. A missing file is no change
+// and creates nothing (not even the directory or the lock file); a file that
+// does not parse, or whose schema is newer, is the error and stays untouched.
+func (s *Store) Fill() (bool, error) {
+	if _, err := fsutil.ReadResolved(s.Path, StoreMax); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	filled := false
+	err := s.edit(func(st *state, es []entry) (bool, error) {
+		for _, e := range es {
+			if e.ok && fillProfileKeys(e.node) {
+				filled = true
+			}
+		}
+		return filled, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return filled, nil
 }
 
 // view is edit without the write: it reads repo.yaml (a missing file is no

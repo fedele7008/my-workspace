@@ -543,7 +543,7 @@ func TestRepoPortable(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := fileText(t, file)
-		for _, want := range []string{"parent: ~/code\n", "parent: ~/code/deeper", "parent: ~/other", "parent: /srv/code"} {
+		for _, want := range []string{"parent: ~/code # folder that holds the checkout\n", "parent: ~/code/deeper", "parent: ~/other", "parent: /srv/code"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("repo.yaml lacks %q:\n%s", want, got)
 			}
@@ -598,7 +598,7 @@ func TestRepoPortable(t *testing.T) {
 				if _, err := Import(portableCtx(file, "", c.settings), req); err != nil {
 					t.Fatal(err)
 				}
-				if got := fileText(t, file); !strings.Contains(got, "parent: "+c.parent+"\n") {
+				if got := fileText(t, file); !strings.Contains(got, "parent: "+c.parent+" # folder that holds the checkout\n") {
 					t.Errorf("repo.yaml lacks `parent: %s`:\n%s", c.parent, got)
 				}
 			})

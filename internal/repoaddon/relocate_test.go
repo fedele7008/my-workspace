@@ -69,7 +69,7 @@ func TestRelocateRepointsAndSkips(t *testing.T) {
 		t.Errorf("stderr = %q, want suffix %q", errb.String(), want)
 	}
 	y := readFile(t, file)
-	for _, w := range []string{"# head", "# line comment", "version: 7.10\n", "notes: keep me", "parent: ~/code\n", "parent: ~/code/team\n", "parent: ~/work\n", "parent: ~/other\n"} {
+	for _, w := range []string{"# head", "# line comment", "version: 7.10 # project version\n", "notes: keep me", "parent: ~/code # folder that holds the checkout\n", "parent: ~/code/team # folder that holds the checkout\n", "parent: ~/work\n", "parent: ~/other\n"} {
 		if !strings.Contains(y, w) {
 			t.Errorf("repo.yaml lacks %q:\n%s", w, y)
 		}

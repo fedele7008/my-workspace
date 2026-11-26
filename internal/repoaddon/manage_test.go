@@ -782,7 +782,7 @@ func TestEditFormFolder(t *testing.T) {
 			t.Errorf("Folder was prefilled with %q, want ~/work/prod-7.2", prefilled)
 		}
 		yaml := fileText(t, file)
-		for _, want := range []string{"parent: ~/work\n", "dir: prod-renamed\n", "alias: q72 # line comment", "notes: keep me", "version: 7.10", "# head"} {
+		for _, want := range []string{"parent: ~/work # folder that holds the checkout\n", "dir: prod-renamed # checkout folder name\n", "alias: q72 # line comment", "notes: keep me", "version: 7.10", "# head"} {
 			if !strings.Contains(yaml, want) {
 				t.Errorf("repo.yaml lacks %q:\n%s", want, yaml)
 			}
@@ -812,7 +812,7 @@ func TestEditFormFolder(t *testing.T) {
 			t.Fatalf("rc = %d, stderr %q", code, errb.String())
 		}
 		yaml := fileText(t, file)
-		for _, want := range []string{"parent: ~/work\n", "dir: prod-7.2\n", `version: "7.11"`, "notes: keep me", "alias: q72 # line comment"} {
+		for _, want := range []string{"parent: ~/work # folder that holds the checkout\n", "dir: prod-7.2 # checkout folder name\n", `version: "7.11" # project version`, "notes: keep me", "alias: q72 # line comment"} {
 			if !strings.Contains(yaml, want) {
 				t.Errorf("repo.yaml lacks %q:\n%s", want, yaml)
 			}
