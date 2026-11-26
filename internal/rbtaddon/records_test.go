@@ -1109,3 +1109,133 @@ func TestRecordCommandsPick(t *testing.T) {
 		}
 	})
 }
+
+// warnSpy sets s.Warn to remember every warning.
+func warnSpy(s *RecordStore) *[]string {
+	var got []string
+	s.Warn = func(msg string) { got = append(got, msg) }
+	return &got
+}
+
+// TestRecordStoreClashWarn (D-16, T-04.4-15): a name that is both an alias and a
+// bug ID warns once on the save that makes it so, and is saved anyway; a failed
+// save warns nothing; a nil Warn is silent.
+func TestRecordStoreClashWarn(t *testing.T) {
+	aliasMsg := "JIRA-1 is also a bug ID; use alias:JIRA-1 to mean the alias"
+	bugMsg := "p72-fix is also an alias; use bug:p72-fix to mean the bug"
+	t.Run("an alias equal to a bug ID warns and is saved", func(t *testing.T) {
+		s := newRecStore(t)
+		if err := s.AddBug(Bug{ID: "JIRA-1"}); err != nil {
+			t.Fatal(err)
+		}
+		got := warnSpy(s)
+		if _, err := s.addRequest(req("JIRA-1", 1)); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(*got, []string{aliasMsg}) {
+			t.Errorf("warnings = %q, want %q", *got, aliasMsg)
+		}
+		if _, found := mustLoad(t, s).byAlias("JIRA-1"); !found {
+			t.Error("the alias was not saved")
+		}
+	})
+	t.Run("a bug ID equal to an alias warns, from bug add and from a request's bugs", func(t *testing.T) {
+		s := newRecStore(t)
+		if err := s.AddRequest(req("p72-fix", 1)); err != nil {
+			t.Fatal(err)
+		}
+		got := warnSpy(s)
+		if err := s.AddBug(Bug{ID: "p72-fix"}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(*got, []string{bugMsg}) {
+			t.Errorf("AddBug warnings = %q, want %q", *got, bugMsg)
+		}
+		*got = nil
+		if _, err := s.addRequest(req("other", 2, "loose")); err != nil {
+			t.Fatal(err)
+		}
+		if len(*got) != 0 {
+			t.Errorf("no clash, warnings = %q", *got)
+		}
+		if _, err := s.addRequest(req("third", 3, "other")); err != nil {
+			t.Fatal(err)
+		}
+		if want := "other is also an alias; use bug:other to mean the bug"; !slices.Equal(*got, []string{want}) {
+			t.Errorf("a bug created by addRequest: warnings = %q, want %q", *got, want)
+		}
+		*got = nil
+		if _, _, err := s.updateRequest("other", func(q *Request) error { q.Bugs = append(q.Bugs, "third"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if want := "third is also an alias; use bug:third to mean the bug"; !slices.Equal(*got, []string{want}) {
+			t.Errorf("a bug created by updateRequest: warnings = %q, want %q", *got, want)
+		}
+	})
+	t.Run("a rename onto a bug ID warns; other edits of that request do not", func(t *testing.T) {
+		s := newRecStore(t)
+		if err := s.AddRequest(req("p72", 1, "JIRA-1")); err != nil {
+			t.Fatal(err)
+		}
+		got := warnSpy(s)
+		if _, _, err := s.updateRequest("p72", func(q *Request) error { q.Alias = "JIRA-1"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(*got, []string{aliasMsg}) {
+			t.Errorf("warnings = %q, want %q", *got, aliasMsg)
+		}
+		*got = nil
+		if _, _, err := s.updateRequest("JIRA-1", func(q *Request) error { q.Note = "n"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if len(*got) != 0 {
+			t.Errorf("a note edit warned again: %q", *got)
+		}
+	})
+	t.Run("an alias filed under a bug of its own name warns once", func(t *testing.T) {
+		s := newRecStore(t)
+		got := warnSpy(s)
+		if _, err := s.addRequest(req("JIRA-1", 1, "JIRA-1")); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(*got, []string{aliasMsg}) {
+			t.Errorf("warnings = %q, want one: %q", *got, aliasMsg)
+		}
+	})
+	t.Run("a failed save warns nothing; a nil Warn is silent", func(t *testing.T) {
+		s := newRecStore(t)
+		if err := s.AddBug(Bug{ID: "JIRA-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddRequest(req("p72", 1)); err != nil {
+			t.Fatal(err)
+		}
+		got := warnSpy(s)
+		if _, err := s.addRequest(req("JIRA-1", 1)); err == nil {
+			t.Fatal("a second request 1 was saved")
+		}
+		if err := s.AddBug(Bug{ID: "JIRA-1"}); err == nil {
+			t.Fatal("JIRA-1 was added twice")
+		}
+		if len(*got) != 0 {
+			t.Errorf("failed saves warned: %q", *got)
+		}
+		s.Warn = nil
+		if _, err := s.addRequest(req("JIRA-1", 2)); err != nil {
+			t.Fatalf("nil Warn: %v", err)
+		}
+	})
+	t.Run("the commands print the warning on stderr", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.must(t, "bug", "add", "JIRA-1")
+		e.must(t, "alias", "add", "4567", "JIRA-1")
+		if !strings.Contains(e.errb.String(), aliasMsg) {
+			t.Errorf("alias add stderr = %q, want %q", e.errb, aliasMsg)
+		}
+		e.must(t, "alias", "add", "4568", "p72-fix")
+		e.must(t, "bug", "add", "p72-fix")
+		if !strings.Contains(e.errb.String(), bugMsg) {
+			t.Errorf("bug add stderr = %q, want %q", e.errb, bugMsg)
+		}
+	})
+}

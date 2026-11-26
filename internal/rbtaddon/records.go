@@ -286,6 +286,9 @@ type RecordStore struct {
 	Path string
 	// Profile is the profile name written on bugs this store creates ("" writes none).
 	Profile string
+	// Warn, when set, is told of every name a save makes both an alias and a bug ID
+	// (D-16); nil is silent.
+	Warn func(string)
 }
 
 // recBug and recReq are one element of the bugs and requests sequences: its node,

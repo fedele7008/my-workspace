@@ -602,3 +602,31 @@ func TestRunRbt(t *testing.T) {
 		}
 	})
 }
+
+// TestDoctorClashes (D-16): every name that is both an alias and a bug ID is one
+// warning naming both kinds, with the way to tell them apart; none adds nothing.
+func TestDoctorClashes(t *testing.T) {
+	t.Run("two clashes are two warnings", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		writeReviews(t, e, "schema: 1\nbugs:\n  - id: JIRA-1\n  - id: OK-1\nrequests:\n"+
+			"  - alias: JIRA-1\n    server: https://rb.work\n    id: 12\n"+
+			"  - alias: fix\n    server: https://rb.work\n    id: 13\n    bugs:\n      - p72\n"+
+			"  - alias: p72\n    server: https://rb.work\n    id: 14\n")
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "JIRA-1 is both a review request alias and a bug ID")
+		if c.Fix != "use alias:JIRA-1 or bug:JIRA-1, or rename one" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		c = wantOne(t, got, "warn", "p72 is both a review request alias and a bug ID")
+		if c.Fix != "use alias:p72 or bug:p72, or rename one" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantNone(t, got, "warn", "OK-1")
+		wantNone(t, got, "warn", "fix is both")
+	})
+	t.Run("no clash adds no check", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		writeReviews(t, e, "schema: 1\nbugs:\n  - id: JIRA-1\nrequests:\n  - alias: fix1\n    server: https://rb.work\n    id: 12\n    bugs:\n      - JIRA-1\n")
+		wantNone(t, e.checks(t), "warn", "is both a review request alias and a bug ID")
+	})
+}
