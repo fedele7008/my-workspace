@@ -6,7 +6,7 @@ import (
 )
 
 // TestBugLinks: bug show and bug ls print the tracker link only when a template
-// applies; with none they print exactly what Phase 4 printed.
+// applies; with none there is no link column.
 func TestBugLinks(t *testing.T) {
 	seed := func(t *testing.T, e *recEnv) {
 		t.Helper()
@@ -15,15 +15,15 @@ func TestBugLinks(t *testing.T) {
 		e.must(t, "alias", "add", "4567", "p72-fix", "--bug", "JIRA-1")
 	}
 
-	t.Run("no template: Phase 4 output, nothing on stderr", func(t *testing.T) {
+	t.Run("no template: no link column, nothing on stderr", func(t *testing.T) {
 		e := newRecEnv(t)
 		seed(t, e)
 		e.must(t, "bug", "ls")
-		if want := "JIRA-1   1 request  login is slow\nJIRA-22  0 requests\n"; e.out.String() != want || e.errb.Len() != 0 {
+		if want := "bug      requests  title\nJIRA-1   1         login is slow\nJIRA-22  0\n"; e.out.String() != want || e.errb.Len() != 0 {
 			t.Errorf("bug ls = %q (stderr %q), want %q", e.out, e.errb, want)
 		}
 		e.must(t, "bug", "show", "JIRA-1")
-		if want := "p72-fix  #4567  https://rb.example.com  JIRA-1\n"; e.out.String() != want || e.errb.Len() != 0 {
+		if want := "alias    id     server                  bugs\np72-fix  #4567  https://rb.example.com  JIRA-1\n"; e.out.String() != want || e.errb.Len() != 0 {
 			t.Errorf("bug show = %q (stderr %q), want %q", e.out, e.errb, want)
 		}
 		e.must(t, "bug", "show", "JIRA-22")
@@ -46,7 +46,9 @@ func TestBugLinks(t *testing.T) {
 			t.Errorf("empty bug show = %q, want %q", e.out, want)
 		}
 		e.must(t, "bug", "ls")
-		want := "JIRA-1   1 request  login is slow  https://jira.example/browse/JIRA-1\nJIRA-22  0 requests  https://jira.example/browse/JIRA-22\n"
+		want := "bug      requests  title          link\n" +
+			"JIRA-1   1         login is slow  https://jira.example/browse/JIRA-1\n" +
+			"JIRA-22  0                        https://jira.example/browse/JIRA-22\n"
 		if e.out.String() != want {
 			t.Errorf("bug ls = %q, want %q", e.out, want)
 		}
@@ -55,7 +57,7 @@ func TestBugLinks(t *testing.T) {
 		}
 	})
 
-	t.Run("a bug whose stored profile has no template keeps its old line", func(t *testing.T) {
+	t.Run("a bug whose stored profile has no template gets an empty link cell", func(t *testing.T) {
 		e := newRecEnv(t)
 		e.must(t, "profile", "add", "plain", "--server", "https://rb2.example.com")
 		e.must(t, "profile", "edit", "work", "--bug-url", jiraTmpl)
@@ -66,8 +68,8 @@ func TestBugLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.must(t, "bug", "ls")
-		if want := "N-1  0 requests\nN-2  0 requests  https://jira.example/browse/N-2\n"; e.out.String() != want {
-			t.Errorf("bug ls = %q, want %q (N-1 keeps its old line, N-2 uses the active profile)", e.out, want)
+		if want := "bug  requests  title  link\nN-1  0\nN-2  0                https://jira.example/browse/N-2\n"; e.out.String() != want {
+			t.Errorf("bug ls = %q, want %q (N-1 has an empty link cell, N-2 uses the active profile)", e.out, want)
 		}
 		e.must(t, "bug", "show", "N-1")
 		if want := "no review requests under bug N-1\n"; e.out.String() != want {

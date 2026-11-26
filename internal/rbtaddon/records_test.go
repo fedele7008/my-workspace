@@ -692,17 +692,17 @@ func TestRecordCommands(t *testing.T) {
 			t.Errorf("stderr = %q, want the note that JIRA-9 was created", e.errb)
 		}
 		e.must(t, "alias", "ls")
-		if want := "p72-fix  #4567  https://rb.example.com  JIRA-1234, JIRA-9\n"; e.out.String() != want {
+		if want := "alias    id     server                  bugs\np72-fix  #4567  https://rb.example.com  JIRA-1234, JIRA-9\n"; e.out.String() != want {
 			t.Errorf("alias ls = %q, want %q", e.out, want)
 		}
 		e.must(t, "alias", "edit", "p72-fix", "--drop-bug", "JIRA-1234")
 		e.must(t, "alias", "ls")
-		if want := "p72-fix  #4567  https://rb.example.com  JIRA-9\n"; e.out.String() != want {
+		if want := "alias    id     server                  bugs\np72-fix  #4567  https://rb.example.com  JIRA-9\n"; e.out.String() != want {
 			t.Errorf("after --drop-bug: %q, want %q", e.out, want)
 		}
 		e.must(t, "alias", "edit", "p72-fix", "--no-bug", "--alias", "p72-second", "--note", "again")
 		e.must(t, "alias", "ls")
-		if want := "p72-second  #4567  https://rb.example.com  unfiled\n"; e.out.String() != want {
+		if want := "alias       id     server                  bugs\np72-second  #4567  https://rb.example.com  unfiled\n"; e.out.String() != want {
 			t.Errorf("after --no-bug and rename: %q, want %q", e.out, want)
 		}
 		if q, _ := mustLoad(t, e.store).byAlias("p72-second"); q.Note != "again" {
@@ -781,7 +781,7 @@ func TestRecordCommands(t *testing.T) {
 			t.Errorf("alias ls = %q", e.out)
 		}
 		e.must(t, "bug", "ls")
-		if want := "A  0 requests\n"; e.out.String() != want {
+		if want := "bug  requests  title\nA    0\n"; e.out.String() != want {
 			t.Errorf("bug ls = %q, want the bug kept with 0 requests: %q", e.out, want)
 		}
 		if rc := e.run("alias", "rm", "one"); rc != 2 || !strings.Contains(e.errb.String(), "no review request alias one") {
@@ -800,11 +800,11 @@ func TestRecordCommands(t *testing.T) {
 		e.must(t, "alias", "add", "4568", "p72-more", "--bug", "JIRA-1234")
 		e.must(t, "alias", "add", "4569", "loose")
 		e.must(t, "bug", "ls")
-		if want := "JIRA-1234  2 requests  fix the thing\nJIRA-2     1 request\n"; e.out.String() != want {
+		if want := "bug        requests  title\nJIRA-1234  2         fix the thing\nJIRA-2     1\n"; e.out.String() != want {
 			t.Errorf("bug ls = %q, want %q", e.out, want)
 		}
 		e.must(t, "bug", "show", "JIRA-1234")
-		if want := "p72-fix   #4567  https://rb.example.com  JIRA-1234, JIRA-2\np72-more  #4568  https://rb.example.com  JIRA-1234\n"; e.out.String() != want {
+		if want := "alias     id     server                  bugs\np72-fix   #4567  https://rb.example.com  JIRA-1234, JIRA-2\np72-more  #4568  https://rb.example.com  JIRA-1234\n"; e.out.String() != want {
 			t.Errorf("bug show = %q, want %q", e.out, want)
 		}
 		if rc := e.run("bug", "show", "NOSUCH"); rc != 2 || !strings.Contains(e.errb.String(), "no bug NOSUCH") {
@@ -829,7 +829,7 @@ func TestRecordCommands(t *testing.T) {
 			t.Errorf("stderr = %q, want how many became unfiled", e.errb)
 		}
 		e.must(t, "alias", "ls")
-		if want := "p72-fix   #4567  https://rb.example.com  unfiled\np72-more  #4568  https://rb.example.com  unfiled\nloose     #4569  https://rb.example.com  unfiled\n"; e.out.String() != want {
+		if want := "alias     id     server                  bugs\np72-fix   #4567  https://rb.example.com  unfiled\np72-more  #4568  https://rb.example.com  unfiled\nloose     #4569  https://rb.example.com  unfiled\n"; e.out.String() != want {
 			t.Errorf("alias ls = %q, want %q", e.out, want)
 		}
 		if rc := e.run("bug", "rm", "JIRA-1234"); rc != 2 {

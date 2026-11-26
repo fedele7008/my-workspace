@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/table"
 	"my-workspace/pkg/addonsdk"
 )
 
@@ -78,25 +79,23 @@ func plural(n int, one string) string {
 	return fmt.Sprintf("%d %ss", n, one)
 }
 
-// writeRequests prints one line per request, in the order given: alias, #id,
-// server, and its bugs or `unfiled`. Every recorded text is sanitised, because the
-// file may have been edited by hand.
+// requestHeader names the columns of writeRequests.
+var requestHeader = []string{"alias", "id", "server", "bugs"}
+
+// writeRequests prints the requests under a header row, one line per request in
+// the order given: alias, #id, server, and its bugs or `unfiled`. The shared
+// table writer sanitises every cell, because the file may have been edited by
+// hand, and pads by display width.
 func writeRequests(w io.Writer, reqs []Request) {
-	width := 0
-	for _, q := range reqs {
-		width = max(width, len(matcher.Sanitize(q.Alias)))
-	}
-	for _, q := range reqs {
+	rows := make([][]string, len(reqs))
+	for i, q := range reqs {
 		bugs := "unfiled"
 		if len(q.Bugs) > 0 {
-			clean := make([]string, len(q.Bugs))
-			for i, b := range q.Bugs {
-				clean[i] = matcher.Sanitize(b)
-			}
-			bugs = strings.Join(clean, ", ")
+			bugs = strings.Join(q.Bugs, ", ")
 		}
-		fmt.Fprintf(w, "%-*s  #%d  %s  %s\n", width, matcher.Sanitize(q.Alias), q.ID, matcher.Sanitize(q.Server), bugs)
+		rows[i] = []string{q.Alias, "#" + strconv.Itoa(q.ID), q.Server, bugs}
 	}
+	table.WriteBare(w, requestHeader, rows)
 }
 
 // runAlias is `review alias <add|ls|edit|rm> ...` (and `rbt alias ...`).
@@ -202,7 +201,7 @@ func runAliasAdd(a *App, args []string) int {
 	return 0
 }
 
-// runAliasLs is `alias ls`: one line per request in file order.
+// runAliasLs is `alias ls`: a header row, then one line per request in file order.
 func runAliasLs(a *App, args []string) int {
 	spec := addonsdk.CommandSpec{
 		Sub:     "alias ls",

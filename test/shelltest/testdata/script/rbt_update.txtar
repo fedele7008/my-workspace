@@ -17,7 +17,7 @@ exec my-workspace run rbt review -- alias add 4567 p72-fix --bug JIRA-1
 stderr 'created bug JIRA-1'
 stderr 'recorded review request 4567 on https://rb.test as p72-fix'
 exec my-workspace run rbt review -- alias ls
-stdout '^p72-fix  #4567  https://rb.test  JIRA-1\n$'
+stdout '^alias    id     server           bugs\np72-fix  #4567  https://rb.test  JIRA-1\n$'
 cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
 
 # RBT-07: update posts to that request, the profile's options right after the verb,
@@ -39,7 +39,7 @@ stdout '^rbt \[post\] \[--server=https://rb.test\] \[--repository=core\] \[--bug
 exec my-workspace run rbt rbt -- --dry-run update p72-fix
 stdout '^rbt post --server=https://rb.test --repository=core --bugs-closed=JIRA-1 -r 4567\n$'
 exec my-workspace run rbt rbt -- alias ls
-stdout '^p72-fix  #4567  https://rb.test  JIRA-1\n$'
+stdout '^alias    id     server           bugs\np72-fix  #4567  https://rb.test  JIRA-1\n$'
 
 # the user's own words follow -r <id>, and a revision range stays one word
 env MW_FAKE_LOG=$WORK/words.log

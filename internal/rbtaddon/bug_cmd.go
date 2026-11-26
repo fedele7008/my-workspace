@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/spf13/pflag"
 
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/table"
 	"my-workspace/pkg/addonsdk"
 )
 
@@ -112,23 +114,25 @@ func runBugLs(a *App, args []string) int {
 		fmt.Fprintln(a.Stdout, "no bugs")
 		return 0
 	}
-	width := 0
-	for _, b := range recs.Bugs {
-		width = max(width, len(matcher.Sanitize(b.ID)))
-	}
 	link := a.bugLinker() // nil without a bug_url template: no link work at all
-	for _, b := range recs.Bugs {
-		line := fmt.Sprintf("%-*s  %s", width, matcher.Sanitize(b.ID), plural(len(recs.under(b.ID)), "request"))
-		if b.Title != "" {
-			line += "  " + matcher.Sanitize(b.Title)
-		}
+	rows := make([][]string, len(recs.Bugs))
+	links := make([]string, len(recs.Bugs))
+	anyLink := false
+	for i, b := range recs.Bugs {
+		rows[i] = []string{b.ID, strconv.Itoa(len(recs.under(b.ID))), b.Title}
 		if link != nil {
-			if u := link(b); u != "" {
-				line += "  " + matcher.Sanitize(u)
-			}
+			links[i] = link(b)
+			anyLink = anyLink || links[i] != ""
 		}
-		fmt.Fprintln(a.Stdout, line)
 	}
+	header := []string{"bug", "requests", "title"}
+	if anyLink {
+		header = append(header, "link")
+		for i := range rows {
+			rows[i] = append(rows[i], links[i])
+		}
+	}
+	table.WriteBare(a.Stdout, header, rows)
 	return 0
 }
 

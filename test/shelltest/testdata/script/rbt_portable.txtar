@@ -61,9 +61,9 @@ stdout '^work \(default\)$'
 exec my-workspace run rbt review -- link
 stdout '^p72 -> work\np7\* -> other  \(glob\)\n$'
 exec my-workspace run rbt review -- alias ls
-stdout '^p72-fix  #4567  https://rb.example.com  JIRA-1\n$'
+stdout '^alias    id     server                  bugs\np72-fix  #4567  https://rb.example.com  JIRA-1\n$'
 exec my-workspace run rbt review -- bug ls
-stdout '^JIRA-1  1 request  the thing\n$'
+stdout '^bug     requests  title\nJIRA-1  1         the thing\n$'
 grep '^      - --depends-on=12$' b/.config/my-workspace/rbt.yaml
 grep '"web"' b/.local/state/my-workspace/rbt/state.json
 

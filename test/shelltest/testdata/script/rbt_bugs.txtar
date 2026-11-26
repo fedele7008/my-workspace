@@ -20,7 +20,7 @@ stderr '^saved review request 77 as rr77 \(bugs A-1, A-2\)$'
 argvlog bugs.log
 stdout '^rbt \[post\] \[--bugs-closed=A-1,A-2\]$'
 exec my-workspace run rbt review -- alias ls
-stdout '^rr77  #77  https://rb.test  A-1, A-2$'
+stdout '^alias  id   server           bugs\nrr77   #77  https://rb.test  A-1, A-2$'
 
 # case 2: the same post again: the request is already recorded, so nothing is saved
 # or said about it, and the records file is byte for byte what it was
@@ -70,7 +70,7 @@ stderr '^saved review request 90 as rr90 \(bugs A-6, A-7\)$'
 argvlog twice.log
 stdout '^rbt \[post\] \[--bugs-closed=A-6,A-7\]$'
 exec my-workspace run rbt review -- alias ls
-stdout '^rr90  #90  https://rb.test  A-6, A-7$'
+stdout '^rr90   #90  https://rb.test  A-6, A-7$'
 
 # case 6 (D-10): --no-bugs is the wrapper's: it never reaches rbt, and the IDs the
 # user passes explicitly still go through

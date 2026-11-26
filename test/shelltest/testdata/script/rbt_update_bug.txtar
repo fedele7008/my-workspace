@@ -70,6 +70,7 @@ stderr '^p72-fix: filed under JIRA-3$'
 argvlog new1.log
 stdout '--bugs-closed=JIRA-1,JIRA-3\] \[-r\] \[4567\]$'
 exec my-workspace run rbt review -- alias ls
+stdout '^alias    id     server           bugs$'
 stdout '^p72-fix  #4567  https://rb.test  JIRA-1, JIRA-3$'
 
 # case 8 (D-06): the same by alias; the record's bugs are all sent, the new one is
