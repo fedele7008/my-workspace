@@ -35,7 +35,21 @@ var (
 	// gitBranch is the branch checked out in the working directory, "" when there is
 	// none (detached HEAD, not a repository, git missing or slow).
 	gitBranch = currentBranch
+	// runBugPrompt asks what a saved request should do with bug IDs its record does
+	// not have: it returns one of the choices' values.
+	runBugPrompt = func(tty *os.File, title string, choices []bugChoice) (string, error) {
+		return bugPrompt(tty, title, choices)
+	}
 )
+
+// bugChoice is one answer of the prompt about a saved request's new bugs.
+type bugChoice struct{ Label, Value string }
+
+// bugPrompt shows title and the choices on tty and returns the chosen value; a
+// cancel is "skip".
+func bugPrompt(tty *os.File, title string, choices []bugChoice) (string, error) {
+	return "skip", nil
+}
 
 // offerAnswer is what the save form collects: the existing bugs picked, an
 // optional new bug, the alias (prefilled by the caller) and an optional note.

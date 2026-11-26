@@ -188,6 +188,78 @@ func TestWrapPostCapture(t *testing.T) {
 	})
 }
 
+// TestWrapPostBugs (RBT-10, RBT-12; D-01, D-05, D-06): on a real terminal a post
+// that carries a bug ID opens the save form with it filled in, and Enter saves the
+// request under it (the bug is created by the save); a post of an already saved
+// request that lists a bug its record lacks asks Append / Replace / Skip: Enter
+// (the default, Append) files the request under the new bug, Esc is Skip and leaves
+// the record alone. rbt's own status is 0 in every case.
+func TestWrapPostBugs(t *testing.T) {
+	RequireContainer(t)
+	sh := postShell()
+	t.Run(Lane()+"/"+string(sh), func(t *testing.T) {
+		t.Run("the form is pre-filled with the post's bug", func(t *testing.T) {
+			h, path := postHome(t)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4567")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post --bug A-1"), Key{WaitFor: "p72-fix-login", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			tr := s.Transcript()[mark:]
+			for _, want := range []string{"new bug (optional)", "created bug A-1", "saved review request 4567 as p72-fix-login"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			rec := reviewRecords(h)
+			for _, want := range []string{"alias: p72-fix-login", "id: 4567", "A-1"} {
+				if !strings.Contains(rec, want) {
+					t.Errorf("rbt.reviews.yaml lacks %q:\n%s", want, rec)
+				}
+			}
+		})
+
+		t.Run("a saved request asks Append / Replace / Skip and Enter appends", func(t *testing.T) {
+			h, path := postHome(t)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4567")
+			savePost(t, s, sh, "4567")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post -r 4567 --bug A-2"), Key{WaitFor: "append", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			tr := s.Transcript()[mark:]
+			for _, want := range []string{"replace", "skip", "Review Board still lists", "p72-fix-login: filed under A-2"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if rec := reviewRecords(h); !strings.Contains(rec, "A-2") {
+				t.Errorf("rbt.reviews.yaml does not list A-2:\n%s", rec)
+			}
+		})
+
+		t.Run("Esc is Skip: the record stays as it was", func(t *testing.T) {
+			h, path := postHome(t)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4567")
+			savePost(t, s, sh, "4567")
+			saved := reviewRecords(h)
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post -r 4567 --bug A-3"), Key{WaitFor: "append", Send: "\x1b"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d after Esc, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if tr := s.Transcript()[mark:]; strings.Contains(tr, "filed under") {
+				t.Errorf("Esc filed something:\n%s", tr)
+			}
+			if got := reviewRecords(h); got != saved || strings.Contains(got, "A-3") {
+				t.Errorf("rbt.reviews.yaml changed by Esc:\n%s\nwas:\n%s", got, saved)
+			}
+		})
+	})
+}
+
 // TestWrapPostRepeat (RBT-09 idempotency and failure edges, RBT-07): once review
 // request 4567 is saved as p72-fix-login, `review update p72-fix-login` posts it
 // again without opening the form or saying anything about saving, and leaves

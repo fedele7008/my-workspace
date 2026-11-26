@@ -83,6 +83,9 @@ type offerEnv struct {
 	askedBugs      []Bug
 	asked          offerAnswer
 	takenSeen      bool
+	promptCalls    int
+	promptTitle    string
+	promptChoices  []bugChoice
 }
 
 // newOfferEnv builds the App over a temporary config dir. core, when not empty, is
@@ -95,8 +98,12 @@ func newOfferEnv(t *testing.T, core string) *offerEnv {
 	ctx.ConfigDir, ctx.AddonConfig, ctx.Core, ctx.CommandID = dir, filepath.Join(dir, "rbt.yaml"), core, "rbt"
 	e := &offerEnv{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, dir: dir, records: filepath.Join(dir, recordsFile)}
 	e.a = &App{Ctx: ctx, Stdout: e.stdout, Stderr: e.stderr, Getenv: func(string) string { return "" }}
-	oldTTY, oldForm, oldBranch := openTTY, runOfferForm, gitBranch
-	t.Cleanup(func() { openTTY, runOfferForm, gitBranch = oldTTY, oldForm, oldBranch })
+	oldTTY, oldForm, oldBranch, oldPrompt := openTTY, runOfferForm, gitBranch, runBugPrompt
+	t.Cleanup(func() { openTTY, runOfferForm, gitBranch, runBugPrompt = oldTTY, oldForm, oldBranch, oldPrompt })
+	runBugPrompt = func(*os.File, string, []bugChoice) (string, error) {
+		t.Error("the bug prompt opened, want it not to")
+		return "skip", nil
+	}
 	openTTY = func() (*os.File, error) { e.ttyOpened++; return nil, errors.New("no controlling terminal") }
 	runOfferForm = func(*os.File, string, []Bug, *offerAnswer) error {
 		t.Error("the form opened, want it not to")
@@ -121,6 +128,18 @@ func (e *offerEnv) withTTY(t *testing.T, fill func(*offerAnswer) error) {
 			return fill(ans)
 		}
 		return nil
+	}
+}
+
+// withPrompt makes a terminal available and the bug prompt answer value (or fail
+// with err), remembering what it was asked.
+func (e *offerEnv) withPrompt(t *testing.T, value string, err error) {
+	t.Helper()
+	openTTY = func() (*os.File, error) { e.ttyOpened++; return os.Open(os.DevNull) }
+	runBugPrompt = func(_ *os.File, title string, choices []bugChoice) (string, error) {
+		e.promptCalls++
+		e.promptTitle, e.promptChoices = title, slices.Clone(choices)
+		return value, err
 	}
 }
 
@@ -436,6 +455,181 @@ func TestAfterPost(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(e.records); string(b) != "schema: 9\n" {
 			t.Errorf("the file was rewritten: %q", b)
+		}
+	})
+}
+
+// TestAfterPostSaved: a post of a request that is already saved (post -r <id>, or
+// the plan `review update` builds) changes its record only when the IDs listed
+// include ones the record lacks: on a terminal the user picks Append, Replace or
+// Skip, without one the new IDs are appended and one line says so; when nothing is
+// new nothing is asked, printed or written; the record is never shortened except by
+// an explicit Replace (D-06, D-07, D-08).
+func TestAfterPostSaved(t *testing.T) {
+	const server = "https://rb.test"
+	seedFix := func(t *testing.T, e *offerEnv, bugs ...string) {
+		t.Helper()
+		e.seed(t, Request{Alias: "p72-fix", Server: server, ID: 4567, ServerSource: sourceProfile, Bugs: bugs})
+	}
+	listed := func(ids string) Plan { return planOf(server, 0, "-r", "4567", "--bugs-closed="+ids) }
+	bugsOf := func(t *testing.T, e *offerEnv) []string {
+		t.Helper()
+		q, ok := e.loaded(t).byAlias("p72-fix")
+		if !ok {
+			t.Fatal("p72-fix is gone")
+		}
+		return q.Bugs
+	}
+
+	t.Run("nothing new: no prompt, no output, the file is byte-identical", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		before, _ := os.ReadFile(e.records)
+		e.a.afterPost(listed("A-1"), post("4567", server))
+		if e.stderr.Len() != 0 || e.stdout.Len() != 0 || e.ttyOpened != 0 {
+			t.Errorf("stderr %q, stdout %q, terminal opened %d times, want silence", e.stderr, e.stdout, e.ttyOpened)
+		}
+		if after, _ := os.ReadFile(e.records); !bytes.Equal(before, after) {
+			t.Errorf("rbt.reviews.yaml changed:\n%s\nwas:\n%s", after, before)
+		}
+	})
+	t.Run("a saved request and no IDs at all stays silent", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		e.a.afterPost(planOf(server, 0, "-r", "4567"), post("4567", server))
+		if e.stderr.Len() != 0 || e.ttyOpened != 0 {
+			t.Errorf("stderr %q, terminal opened %d times, want silence", e.stderr, e.ttyOpened)
+		}
+	})
+	t.Run("no terminal: the new IDs are appended and one line says so", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		e.a.afterPost(listed("A-1,A-2"), post("4567", server))
+		if got := bugsOf(t, e); !slices.Equal(got, []string{"A-1", "A-2"}) {
+			t.Errorf("bugs = %q, want [A-1 A-2]", got)
+		}
+		if _, ok := e.loaded(t).bug("A-2"); !ok {
+			t.Error("bug A-2 was not created")
+		}
+		if want := "created bug A-2 (see rbt bug edit)\np72-fix: filed under A-2\n"; e.stderr.String() != want {
+			t.Errorf("stderr = %q, want %q", e.stderr, want)
+		}
+	})
+	t.Run("terminal, Append: the prompt names the request and the new IDs, in the order append, replace, skip", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		e.withPrompt(t, "append", nil)
+		e.a.afterPost(listed("A-1,A-2"), post("4567", server))
+		if e.promptCalls != 1 {
+			t.Fatalf("the prompt ran %d times, want once", e.promptCalls)
+		}
+		for _, want := range []string{"4567", "p72-fix", "A-2"} {
+			if !strings.Contains(e.promptTitle, want) {
+				t.Errorf("title %q lacks %q", e.promptTitle, want)
+			}
+		}
+		if strings.Contains(e.promptTitle, "A-1") {
+			t.Errorf("title %q names A-1, which the record already has", e.promptTitle)
+		}
+		var values []string
+		for _, c := range e.promptChoices {
+			values = append(values, c.Value)
+		}
+		if !slices.Equal(values, []string{"append", "replace", "skip"}) {
+			t.Fatalf("choices = %+v, want append, replace, skip", e.promptChoices)
+		}
+		if !strings.Contains(e.promptChoices[1].Label, "Review Board still lists") {
+			t.Errorf("the replace label %q does not say Review Board keeps the old bugs", e.promptChoices[1].Label)
+		}
+		if got := bugsOf(t, e); !slices.Equal(got, []string{"A-1", "A-2"}) {
+			t.Errorf("bugs = %q, want [A-1 A-2]", got)
+		}
+		if !strings.Contains(e.stderr.String(), "p72-fix: filed under A-2\n") {
+			t.Errorf("stderr = %q", e.stderr)
+		}
+	})
+	t.Run("Replace sets exactly the listed IDs, says Review Board still lists the old ones, and keeps the bug entries", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1", "OLD-9")
+		e.withPrompt(t, "replace", nil)
+		e.a.afterPost(listed("A-1,A-2"), post("4567", server))
+		if got := bugsOf(t, e); !slices.Equal(got, []string{"A-1", "A-2"}) {
+			t.Errorf("bugs = %q, want exactly [A-1 A-2]", got)
+		}
+		if _, ok := e.loaded(t).bug("OLD-9"); !ok {
+			t.Error("the bug entry OLD-9 was removed; only the request's list may change")
+		}
+		if want := "p72-fix: filed under A-1, A-2 only (Review Board still lists the old bugs)\n"; !strings.Contains(e.stderr.String(), want) {
+			t.Errorf("stderr = %q, want it to hold %q", e.stderr, want)
+		}
+	})
+	t.Run("Skip and a cancel leave the record and the output alone", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1", "OLD-9")
+		before, _ := os.ReadFile(e.records)
+		e.withPrompt(t, "skip", nil)
+		e.a.afterPost(listed("A-2"), post("4567", server))
+		if after, _ := os.ReadFile(e.records); !bytes.Equal(before, after) {
+			t.Errorf("rbt.reviews.yaml changed:\n%s", after)
+		}
+		if e.promptCalls != 1 || e.stderr.Len() != 0 {
+			t.Errorf("prompt calls %d, stderr %q, want one call and no line", e.promptCalls, e.stderr)
+		}
+	})
+	t.Run("a prompt that fails changes nothing and says why", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		before, _ := os.ReadFile(e.records)
+		e.withPrompt(t, "", errors.New("boom"))
+		e.a.afterPost(listed("A-1,A-2"), post("4567", server))
+		if after, _ := os.ReadFile(e.records); !bytes.Equal(before, after) {
+			t.Errorf("rbt.reviews.yaml changed:\n%s", after)
+		}
+		if !strings.Contains(e.stderr.String(), "boom") {
+			t.Errorf("stderr = %q, want the reason", e.stderr)
+		}
+	})
+	t.Run("an update never drops a bug: the record's own IDs never prompt, and no terminal only appends", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1", "OLD-9")
+		e.a.afterPost(listed("A-1"), post("4567", server))
+		if e.stderr.Len() != 0 {
+			t.Errorf("stderr = %q, want silence for IDs the record has", e.stderr)
+		}
+		e.a.afterPost(listed("A-1,A-2"), post("4567", server))
+		if got := bugsOf(t, e); !slices.Equal(got, []string{"A-1", "OLD-9", "A-2"}) {
+			t.Errorf("bugs = %q, want OLD-9 kept: [A-1 OLD-9 A-2]", got)
+		}
+	})
+	t.Run("an update-shaped plan with a new ID asks once, naming only the new ID", func(t *testing.T) {
+		plan := planOf(server, 2, "--server="+server, "--bugs-closed=A-1,A-2", "-r", "4567")
+		plan.Verb = "post"
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		e.withPrompt(t, "append", nil)
+		e.a.afterPost(plan, post("4567", server))
+		if e.promptCalls != 1 || strings.Contains(e.promptTitle, "A-1") || !strings.Contains(e.promptTitle, "A-2") {
+			t.Fatalf("prompt calls %d, title %q, want one call naming A-2 only", e.promptCalls, e.promptTitle)
+		}
+		if got := bugsOf(t, e); !slices.Equal(got, []string{"A-1", "A-2"}) {
+			t.Errorf("bugs = %q, want [A-1 A-2]", got)
+		}
+		e2 := newOfferEnv(t, "")
+		seedFix(t, e2, "A-1")
+		e2.a.afterPost(plan, post("4567", server))
+		if got := bugsOf(t, e2); !slices.Equal(got, []string{"A-1", "A-2"}) || !strings.Contains(e2.stderr.String(), "p72-fix: filed under A-2\n") {
+			t.Errorf("without a terminal: bugs = %q, stderr %q", got, e2.stderr)
+		}
+	})
+	t.Run("an invalid ID is reported and never recorded", func(t *testing.T) {
+		e := newOfferEnv(t, "")
+		seedFix(t, e, "A-1")
+		e.a.afterPost(listed("A-1,B\tC"), post("4567", server))
+		if !strings.Contains(e.stderr.String(), "not recording bug ID: ") {
+			t.Errorf("stderr = %q, want the not-recording line", e.stderr)
+		}
+		if got := bugsOf(t, e); !slices.Equal(got, []string{"A-1"}) {
+			t.Errorf("bugs = %q, want [A-1]", got)
 		}
 	})
 }
