@@ -7,9 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/table"
 )
 
 // Column names one column of the repo lists (the picker, `repo ls`). The user
@@ -105,55 +104,11 @@ func Missing(p Profile, home string) bool {
 
 // WriteTable writes header and rows as plain aligned columns separated by two
 // spaces, with a leading mark column: marks[i] is the mark of rows[i] ("✗" for a
-// missing directory), a space when empty or absent. Widths are display widths (lipgloss.Width), the same as the core picker's plain listing, so wide and combining characters line up. Every
-// cell is sanitised, since the text comes from files the user may have pasted
-// from anywhere (T-02-13). No colour.
+// missing directory), a space when empty or absent. Widths are display widths
+// (lipgloss.Width), the same as the core picker's plain listing, so wide and
+// combining characters line up. Every cell is sanitised, since the text comes
+// from files the user may have pasted from anywhere (T-02-13). No colour. It is
+// the shared table.Write, so both add-ons print tables the same way.
 func WriteTable(w io.Writer, header []string, rows [][]string, marks []string) {
-	clean := func(cells []string) []string {
-		out := make([]string, len(cells))
-		for i, c := range cells {
-			out[i] = matcher.Sanitize(c)
-		}
-		return out
-	}
-	head := clean(header)
-	body := make([][]string, len(rows))
-	for i, r := range rows {
-		body[i] = clean(r)
-	}
-	widths := make([]int, len(head))
-	for i, c := range head {
-		widths[i] = lipgloss.Width(c)
-	}
-	for _, r := range body {
-		for i, c := range r {
-			if i < len(widths) {
-				widths[i] = max(widths[i], lipgloss.Width(c))
-			}
-		}
-	}
-	line := func(mark string, cells []string) {
-		var b strings.Builder
-		b.WriteString(mark)
-		for i, wd := range widths {
-			c := ""
-			if i < len(cells) {
-				c = cells[i]
-			}
-			b.WriteString("  ")
-			b.WriteString(c)
-			if i < len(widths)-1 {
-				b.WriteString(strings.Repeat(" ", wd-lipgloss.Width(c)))
-			}
-		}
-		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
-	}
-	line(" ", head)
-	for i, r := range body {
-		mark := " "
-		if i < len(marks) && marks[i] != "" {
-			mark = matcher.Sanitize(marks[i])
-		}
-		line(mark, r)
-	}
+	table.Write(w, header, rows, marks)
 }
