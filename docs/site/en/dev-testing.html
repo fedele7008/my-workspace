@@ -469,7 +469,7 @@ mv ~/.rbtools-cookies.aside ~/.rbtools-cookies</code></pre>
 <tbody>
 <tr>
 <td><code>sh test/rb/check-stack.sh --destructive</code></td>
-<td>The whole life of the stack: starting twice, stopping, starting again, refused overrides, a taken port, a readiness timeout and <code>make rb-smoke</code>.</td>
+<td>The whole life of the stack: starting twice, stopping, starting again, a browser login, refused overrides, a taken port, a readiness timeout and <code>make rb-smoke</code>.</td>
 <td>It ends with <code>make rb-clean</code>: the stack's data (every review request in it) and the four pulled images.</td>
 </tr>
 <tr>
@@ -485,6 +485,7 @@ mv ~/.rbtools-cookies.aside ~/.rbtools-cookies</code></pre>
 </tbody>
 </table>
 </div>
+<p><code>sh test/rb/check-login.sh</code> runs that browser login on its own, against the stack that is already up, and removes nothing. It logs in as <code>dev</code> the way a browser does, <code>Origin</code> header included, and ends with <code>check-login: OK</code>. nginx reads <code>test/rb/nginx_templates/default.conf.template</code> only when its container is created, so after changing that file run <code>make rb-down</code> and <code>make rb-up</code> (the data stays) before the check.</p>
 <p>The name of the private network, <code>RB_NET</code>, is fixed inside the Makefile, so <code>RB_NET=... make rb-up</code> does nothing. To try another name, run <code>sh test/rb/stack.sh up</code> with <code>RB_NET</code> set, as the checks do.</p>
 <h3 id="trying-a-move-by-hand"><a class="anchor" href="#trying-a-move-by-hand">Trying a move by hand</a></h3>
 <p>The lanes prove a move with scripts and a pty. A person should still do it once with a real terminal, because typing a password and answering a checklist feel different from a test. Use the oldest lane, and a second home folder as the new machine, because the sandbox user has no sudo and cannot add a user.</p>

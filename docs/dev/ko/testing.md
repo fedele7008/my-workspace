@@ -289,9 +289,11 @@ mv ~/.rbtools-cookies.aside ~/.rbtools-cookies
 
 | 명령 | 확인하는 것 | 지우는 것 |
 | --- | --- | --- |
-| `sh test/rb/check-stack.sh --destructive` | 스택의 전체 생애예요. 두 번 시작, 멈춤, 다시 시작, 거부되는 덮어쓰기 값, 이미 쓰는 포트, 준비 시간 초과, `make rb-smoke`를 확인해요. | 마지막에 `make rb-clean`을 해요. 스택의 데이터(그 안의 리뷰 요청 전부)와 받아 온 이미지 네 개가 지워져요. |
+| `sh test/rb/check-stack.sh --destructive` | 스택의 전체 생애예요. 두 번 시작, 멈춤, 다시 시작, 브라우저 로그인, 거부되는 덮어쓰기 값, 이미 쓰는 포트, 준비 시간 초과, `make rb-smoke`를 확인해요. | 마지막에 `make rb-clean`을 해요. 스택의 데이터(그 안의 리뷰 요청 전부)와 받아 온 이미지 네 개가 지워져요. |
 | `sh test/rb/check-net.sh --destructive` | `SANDBOX_NET`의 두 모드의 네트워크 규칙을 `rb-down`, 늦게 실행한 `rb-up`, `rb-clean`과 함께 확인해요. 두 번째 인자로 레인 `latest`(기본)나 `min`을 받고, 인터넷이 필요해요. | 컨테이너 `mw-sandbox-LANE`을 다시 만들어서 그 홈의 내용이 모두 사라지고, 마지막에 `make rb-clean`을 해요. |
 | `sh test/rb/check-clean.sh --destructive` | `make docker-clean`이 스택 전체를 지우면서, 다른 프로젝트의 레이블이 붙은 닮은꼴 컨테이너, 볼륨, 네트워크는 남기는지 확인해요. | `make docker-clean`이 지우는 것 전부예요. 닮은꼴은 `mwx-cleancheck-*`라는 이름이고, 스크립트가 직접 지워요. |
+
+`sh test/rb/check-login.sh`는 그 브라우저 로그인만 따로, 이미 떠 있는 스택에 대해 확인하고 아무것도 지우지 않아요. 브라우저처럼 `Origin` 헤더까지 보내며 `dev`로 로그인하고, 성공하면 `check-login: OK`로 끝나요. nginx는 컨테이너가 만들어질 때만 `test/rb/nginx_templates/default.conf.template`을 읽어요. 그래서 이 파일을 고쳤다면 확인하기 전에 `make rb-down`과 `make rb-up`을 실행하세요(데이터는 남아요).
 
 전용 네트워크의 이름 `RB_NET`은 Makefile 안에 고정돼 있어서, `RB_NET=... make rb-up`은 아무 효과가 없어요. 다른 이름을 쓰려면 검사 스크립트처럼 `RB_NET`을 설정하고 `sh test/rb/stack.sh up`을 직접 실행하세요.
 

@@ -470,7 +470,7 @@ mv ~/.rbtools-cookies.aside ~/.rbtools-cookies</code></pre>
 <tbody>
 <tr>
 <td><code>sh test/rb/check-stack.sh --destructive</code></td>
-<td>스택의 전체 생애예요. 두 번 시작, 멈춤, 다시 시작, 거부되는 덮어쓰기 값, 이미 쓰는 포트, 준비 시간 초과, <code>make rb-smoke</code>를 확인해요.</td>
+<td>스택의 전체 생애예요. 두 번 시작, 멈춤, 다시 시작, 브라우저 로그인, 거부되는 덮어쓰기 값, 이미 쓰는 포트, 준비 시간 초과, <code>make rb-smoke</code>를 확인해요.</td>
 <td>마지막에 <code>make rb-clean</code>을 해요. 스택의 데이터(그 안의 리뷰 요청 전부)와 받아 온 이미지 네 개가 지워져요.</td>
 </tr>
 <tr>
@@ -486,6 +486,7 @@ mv ~/.rbtools-cookies.aside ~/.rbtools-cookies</code></pre>
 </tbody>
 </table>
 </div>
+<p><code>sh test/rb/check-login.sh</code>는 그 브라우저 로그인만 따로, 이미 떠 있는 스택에 대해 확인하고 아무것도 지우지 않아요. 브라우저처럼 <code>Origin</code> 헤더까지 보내며 <code>dev</code>로 로그인하고, 성공하면 <code>check-login: OK</code>로 끝나요. nginx는 컨테이너가 만들어질 때만 <code>test/rb/nginx_templates/default.conf.template</code>을 읽어요. 그래서 이 파일을 고쳤다면 확인하기 전에 <code>make rb-down</code>과 <code>make rb-up</code>을 실행하세요(데이터는 남아요).</p>
 <p>전용 네트워크의 이름 <code>RB_NET</code>은 Makefile 안에 고정돼 있어서, <code>RB_NET=... make rb-up</code>은 아무 효과가 없어요. 다른 이름을 쓰려면 검사 스크립트처럼 <code>RB_NET</code>을 설정하고 <code>sh test/rb/stack.sh up</code>을 직접 실행하세요.</p>
 <h3 id="trying-a-move-by-hand"><a class="anchor" href="#trying-a-move-by-hand">옮기기를 직접 해 보기</a></h3>
 <p>레인은 스크립트와 pty로 옮기기를 증명해요. 그래도 사람이 실제 터미널로 한 번은 해 봐야 해요. 비밀번호를 입력하고 체크리스트에 답하는 느낌은 테스트와 다르기 때문이에요. 가장 오래된 레인을 쓰고, 새 컴퓨터는 두 번째 홈 폴더로 대신해요. 샌드박스 사용자에게는 sudo가 없어서 사용자를 추가할 수 없어요.</p>

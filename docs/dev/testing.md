@@ -287,9 +287,11 @@ Three scripts drive the real thing, for contributors who change `test/rb` or the
 
 | Command | What it checks | What it removes |
 | --- | --- | --- |
-| `sh test/rb/check-stack.sh --destructive` | The whole life of the stack: starting twice, stopping, starting again, refused overrides, a taken port, a readiness timeout and `make rb-smoke`. | It ends with `make rb-clean`: the stack's data (every review request in it) and the four pulled images. |
+| `sh test/rb/check-stack.sh --destructive` | The whole life of the stack: starting twice, stopping, starting again, a browser login, refused overrides, a taken port, a readiness timeout and `make rb-smoke`. | It ends with `make rb-clean`: the stack's data (every review request in it) and the four pulled images. |
 | `sh test/rb/check-net.sh --destructive` | The network rules of both `SANDBOX_NET` modes, with `rb-down`, a late `rb-up` and `rb-clean`. It takes the lane `latest` (default) or `min` as a second argument and needs the internet. | It recreates the container `mw-sandbox-LANE`, so everything in its home is lost, and it ends with `make rb-clean`. |
 | `sh test/rb/check-clean.sh --destructive` | That `make docker-clean` removes the whole stack and keeps lookalike containers, volumes and networks that carry another project's label. | Everything `make docker-clean` removes. The lookalikes, named `mwx-cleancheck-*`, are removed by the script itself. |
+
+`sh test/rb/check-login.sh` runs that browser login on its own, against the stack that is already up, and removes nothing. It logs in as `dev` the way a browser does, `Origin` header included, and ends with `check-login: OK`. nginx reads `test/rb/nginx_templates/default.conf.template` only when its container is created, so after changing that file run `make rb-down` and `make rb-up` (the data stays) before the check.
 
 The name of the private network, `RB_NET`, is fixed inside the Makefile, so `RB_NET=... make rb-up` does nothing. To try another name, run `sh test/rb/stack.sh up` with `RB_NET` set, as the checks do.
 
