@@ -121,6 +121,7 @@
 <li><a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></li>
 <li><a href="#checking-with-doctor">doctor로 점검하기</a></li>
 <li><a href="#common-problems">자주 만나는 문제</a></li>
+<li><a href="#practice-server">로컬 Review Board에서 연습하기</a></li>
 <li><a href="#safety-notes">안전에 관한 참고</a></li>
 </ul>
 </nav>
@@ -615,6 +616,7 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 </ul>
 <p>Enter는 저장하고 Esc는 건너뛰어요. 서버도 요청과 함께 저장돼요. 내가 준 <code>--server</code>, 없으면 프로필의 서버, 그것도 없으면 rbt가 출력한 주소이고, 이때는 출력에서 알아낸 값이라고 표시해요.</p>
 <p>터미널이 없으면 아무것도 저장하지 않고, stderr의 한 줄이 저장하는 명령을 알려 줘요. rbt의 출력에서 번호를 읽지 못했을 때도 같은 안내가 나와요.</p>
+<p>여기서 터미널은 진짜 터미널을 뜻해요. 애드온이 <code>/dev/tty</code>를 열 수 있어야 해요. 터미널 창에서 명령의 입력과 출력을 리다이렉트하는 것만으로는 터미널이 사라지지 않아요. 창이 셸에 터미널을 계속 주기 때문이에요. 스크립트, cron, CI, <code>setsid</code>로 시작한 명령에는 터미널이 없어요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rbt post
 <span class="e">→ rbt profile work (linked to p72)</span>
@@ -1018,6 +1020,21 @@ rbt
 </tbody>
 </table>
 </div>
+<h2 id="practice-server"><a class="anchor" href="#practice-server">로컬 Review Board에서 연습하기</a></h2>
+<p>회사 서버를 건드리지 않고 래퍼를 써 볼 수 있어요. my-workspace 소스 체크아웃과 Docker가 있으면, 내 컴퓨터에 쓰고 버릴 Review Board를 띄우고 샌드박스 컨테이너 안에서 진짜 rbt로 리뷰 요청을 올려 볼 수 있어요. 진짜 내 컴퓨터는 아무것도 바뀌지 않아요. 셸 설정 파일도, 로그인도, 저장소도 그대로예요.</p>
+<p>세 단계로 해요. 앞의 두 단계는 내 컴퓨터의 소스 체크아웃에서 실행하고, 세 번째는 두 번째 단계가 열어 주는 샌드박스 안에서 실행해요.</p>
+<pre><code>make rb-up
+make sandbox
+cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... &amp;&amp; mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons &amp;&amp; install -m 0755 bin/my-workspace ~/.local/bin/ &amp;&amp; install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/</code></pre>
+<p>처음 <code>make rb-up</code>이 가장 오래 걸려요. Docker가 약 1 GB를 받기 때문이에요. 끝나면 이런 것들이 생겨요.</p>
+<ul>
+<li>샌드박스 안에서는 <code>http://reviewboard.test/</code>, 브라우저에서는 <code>http://127.0.0.1:18088/</code>로 열리는 Review Board예요.</li>
+<li>데모 로그인 <code>dev/dev</code>, <code>alice/alice</code>, <code>admin/admin</code>이에요.</li>
+<li>클론해 볼 데모 저장소 두 개, <code>git://git.test/demo-core.git</code>과 <code>git://git.test/demo-tools.git</code>이에요.</li>
+</ul>
+<p>이 로그인은 쓰고 버리는 거예요. 이 연습 서버에서만 통하고, 서버도 내 컴퓨터에서만 접속할 수 있어요. 진짜 로그인 정보는 절대 여기에 입력하지 마세요.</p>
+<p>그다음은 <a href="../../../test/sandbox/README.md">샌드박스 README</a>가 단계별로 안내해요. 애드온 켜기, 진짜 게시, 별칭 저장, 업데이트, 로그인 프롬프트에서 Ctrl-C 누르기까지 다뤄요. 서버 자체는 기여자 가이드의 <a href="dev-testing.html#a-local-review-board-server">로컬 Review Board 서버</a>에서 설명해요.</p>
+<p>다 해 봤으면 <code>make rb-clean</code>이 서버와 그 데이터, 이미지를 지워요. <code>make docker-clean</code>은 이 프로젝트가 Docker에 만든 것을 전부 지워요.</p>
 <p class="deep-note">여기부터는 자세한 참고 내용이에요. 평소에 쓸 때는 몰라도 괜찮아요.</p>
 <h2 id="safety-notes"><a class="anchor" href="#safety-notes">안전에 관한 참고</a></h2>
 <ul>
@@ -1026,7 +1043,7 @@ rbt
 <li><strong>명령줄에 로그인 정보가 없어요.</strong> 프로필에는 사용자 이름이나 비밀번호 항목이 없어요. 비밀처럼 보이는 extra 옵션은 경고를 하고, <code>--dry-run</code>에 출력되며 <code>rbt.yaml</code>에 평문으로 저장돼요.</li>
 <li><strong>export할 때의 로그인.</strong> 쿠키 파일은 <code>--with-rbt-cookies</code>를 줄 때만 담겨요. 암호화된 번들 안에만 있고, import는 이미 있는 <code>~/.rbtools-cookies</code>를 바꾸지도 따라가지도 않아요.</li>
 <li><strong>업데이트는 알맞은 서버로 가요.</strong> <code>review update</code>는 다른 서버의 별칭이거나 서버를 알 수 없으면 거부해요.</li>
-<li><strong>질문에는 사람이 필요해요.</strong> 저장 양식과 연결 질문은 터미널에서만 열리고, 미리 입력한 키는 버리고, Ctrl-C는 답으로 치지 않아요. 터미널이 없으면 아무것도 저장하거나 연결하지 않아요.</li>
+<li><strong>질문에는 사람이 필요해요.</strong> 저장 양식과 연결 질문은 터미널에서만 열리고, 미리 입력한 키는 버리고, Ctrl-C는 답으로 치지 않아요. 터미널이 없으면 아무것도 저장하거나 연결하지 않아요. 터미널이란 <code>/dev/tty</code>를 열 수 있다는 뜻이라서, 스크립트, cron, CI, <code>setsid</code>에는 터미널이 없어요.</li>
 <li><strong>여러 터미널.</strong> <code>rbt.yaml</code>과 <code>rbt.reviews.yaml</code>에 쓸 때는 <code>repo.yaml</code>처럼 항상 파일 잠금을 걸어요. <code>review profile rm --force</code>는 먼저 <code>rbt.yaml</code>을 상태 디렉터리에 백업해요.</li>
 <li><strong>터미널 출력.</strong> 저장한 이름과 메모에 든 제어 문자는 출력하기 전에 지워요.</li>
 </ul>

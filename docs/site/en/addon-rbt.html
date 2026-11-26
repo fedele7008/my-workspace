@@ -121,6 +121,7 @@
 <li><a href="#moving-to-another-machine">Moving to another machine</a></li>
 <li><a href="#checking-with-doctor">Checking with doctor</a></li>
 <li><a href="#common-problems">Common problems</a></li>
+<li><a href="#practice-server">Practising against a local Review Board</a></li>
 <li><a href="#safety-notes">Safety notes</a></li>
 </ul>
 </nav>
@@ -615,6 +616,7 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 </ul>
 <p>Enter saves and Esc skips. The server is saved with the request: the <code>--server</code> you gave, else your profile's server, else the address rbt printed, marked as worked out from the output.</p>
 <p>Without a terminal nothing is saved, and a line on stderr tells you the command that saves it. The same hint appears when the number cannot be read from rbt's output:</p>
+<p>A terminal here means a real one: the add-on can open <code>/dev/tty</code>. Redirecting a command's input and output inside a terminal window is not enough to remove it, because the window still gives your shell a terminal. Scripts, cron, CI and a command started with <code>setsid</code> have none.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rbt post
 <span class="e">→ rbt profile work (linked to p72)</span>
@@ -1018,6 +1020,21 @@ rbt
 </tbody>
 </table>
 </div>
+<h2 id="practice-server"><a class="anchor" href="#practice-server">Practising against a local Review Board</a></h2>
+<p>You can try the wrapper without touching your work server. If you have the my-workspace source checkout and Docker, you can start a throwaway Review Board on your own machine and post to it with the real rbt, from inside a sandbox container. Nothing on your real machine changes: no shell file, no login, no repo.</p>
+<p>There are three moves. The first two run on your machine, in the source checkout. The third runs inside the sandbox, which the second move opens:</p>
+<pre><code>make rb-up
+make sandbox
+cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... &amp;&amp; mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons &amp;&amp; install -m 0755 bin/my-workspace ~/.local/bin/ &amp;&amp; install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/</code></pre>
+<p>The first <code>make rb-up</code> is the slow one, because Docker pulls about 1 GB. After it you have:</p>
+<ul>
+<li>A Review Board at <code>http://reviewboard.test/</code> inside the sandbox, and at <code>http://127.0.0.1:18088/</code> in your browser.</li>
+<li>The demo logins <code>dev/dev</code>, <code>alice/alice</code> and <code>admin/admin</code>.</li>
+<li>Two demo repositories to clone: <code>git://git.test/demo-core.git</code> and <code>git://git.test/demo-tools.git</code>.</li>
+</ul>
+<p>The logins are throwaway. They work only on this practice server, which can be reached only from your machine. Never type a real login there.</p>
+<p>The <a href="../../../test/sandbox/README.md">sandbox README</a> takes it from here, step by step: turning the add-on on, a real post, saving the alias, an update, and Ctrl-C at the login prompt. The contributor guide explains the server itself, in <a href="dev-testing.html#a-local-review-board-server">A local Review Board server</a>.</p>
+<p>When you are done, <code>make rb-clean</code> removes the server, its data and its images. <code>make docker-clean</code> removes everything this project put in Docker.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="safety-notes"><a class="anchor" href="#safety-notes">Safety notes</a></h2>
 <ul>
@@ -1026,7 +1043,7 @@ rbt
 <li><strong>No logins on the command line.</strong> Profiles have no user name or password field. An extra option that looks like a secret warns, and is printed by <code>--dry-run</code> and kept in plain text in <code>rbt.yaml</code>.</li>
 <li><strong>Your login on export.</strong> The cookie file is left out unless you pass <code>--with-rbt-cookies</code>. It stays inside the encrypted bundle, and import never replaces or follows an existing <code>~/.rbtools-cookies</code>.</li>
 <li><strong>Updates go to the right server.</strong> <code>review update</code> refuses an alias on another server, and when it cannot tell the server.</li>
-<li><strong>Questions need a person.</strong> The save form and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal, nothing is saved or linked.</li>
+<li><strong>Questions need a person.</strong> The save form and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal, nothing is saved or linked. A terminal means <code>/dev/tty</code> can be opened, so scripts, cron, CI and <code>setsid</code> have none.</li>
 <li><strong>Several terminals.</strong> Every write to <code>rbt.yaml</code> and <code>rbt.reviews.yaml</code> happens under a file lock, like <code>repo.yaml</code>. <code>review profile rm --force</code> backs up <code>rbt.yaml</code> into the state directory first.</li>
 <li><strong>Terminal output.</strong> Control characters in saved names and notes are removed before anything is printed.</li>
 </ul>
