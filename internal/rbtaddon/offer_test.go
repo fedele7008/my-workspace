@@ -927,6 +927,22 @@ func TestPostBugsNoTTY(t *testing.T) {
 			t.Error("the core was asked for the repo on a post without bug IDs")
 		}
 	})
+	t.Run("--bugs-closed twice: merged into one token and the record gets every ID (WR-01)", func(t *testing.T) {
+		e := newPostWrapEnv(t, "77", "https://rb.test")
+		if rc := e.a.wrap([]string{"post", "--bugs-closed", "A-1", "--bugs=A-2"}); rc != 0 {
+			t.Fatalf("rc = %d, want 0\nstderr: %s", rc, e.stderr)
+		}
+		if want := [][]string{{"rbt", "post", "--bugs-closed=A-1,A-2"}}; !slices.EqualFunc(e.argv, want, slices.Equal[[]string]) {
+			t.Fatalf("rbt was called with %q, want %q", e.argv, want)
+		}
+		q, ok := e.loaded(t).byID("https://rb.test", 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"A-1", "A-2"}) {
+			t.Errorf("record = %+v (found %v), want it under A-1, A-2\nstderr: %s", q, ok, e.stderr)
+		}
+		if !strings.Contains(e.stderr.String(), "saved review request 77 as rr77 (bugs A-1, A-2)\n") {
+			t.Errorf("stderr = %q, want the save line naming both bugs", e.stderr)
+		}
+	})
 	t.Run("an invalid ID is reported and not recorded, rbt's argv is untouched by it", func(t *testing.T) {
 		e := newPostWrapEnv(t, "77", "https://rb.test")
 		if rc := e.a.wrap([]string{"post", "--bugs-closed=A\tB,C"}); rc != 0 {

@@ -58,6 +58,19 @@ stderr '^injected: --bugs-closed=X,A-1 \(--bugs-closed \+ --bug\)$'
 exec my-workspace run rbt rbt -- --dry-run post --bugs-closed=X
 stdout '^rbt post --bugs-closed=X\n$'
 ! stderr 'injected:'
+# ... but two of the user's own --bugs-closed (any spelling) are merged as next to
+# --bug, so rbt's last-wins drops none, and the saved record is filed under all
+exec my-workspace run rbt rbt -- --dry-run post --bugs-closed X --bu=Y
+stdout '^rbt post --bugs-closed=X,Y\n$'
+stderr '^injected: --bugs-closed=X,Y \(--bugs-closed\)$'
+env MW_FAKE_LOG=$WORK/twice.log
+env MW_FAKE_RBT_RR=90
+exec my-workspace run rbt rbt -- post --bugs-closed A-6 --bugs-closed A-7
+stderr '^saved review request 90 as rr90 \(bugs A-6, A-7\)$'
+argvlog twice.log
+stdout '^rbt \[post\] \[--bugs-closed=A-6,A-7\]$'
+exec my-workspace run rbt review -- alias ls
+stdout '^rr90  #90  https://rb.test  A-6, A-7$'
 
 # case 6 (D-10): --no-bugs is the wrapper's: it never reaches rbt, and the IDs the
 # user passes explicitly still go through

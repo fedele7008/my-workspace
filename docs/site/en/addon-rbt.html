@@ -738,7 +738,7 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 <span class="e">injected: --target-groups=core (profile work)</span>
 <span class="e">injected: --publish (profile work)</span>
 <span class="e">injected: --bugs-closed=JIRA-1234,JIRA-1240 (--bugs-closed + --bug)</span></code></pre>
-<figcaption>Both sources are named. Without <code>--bug</code>, your <code>--bugs-closed</code> goes to rbt as you typed it.</figcaption>
+<figcaption>Both sources are named. Without <code>--bug</code>, a single <code>--bugs-closed</code> goes to rbt as you typed it; two or more are joined into one the same way, so none is lost.</figcaption>
 </figure>
 <p>A profile with <code>--extra --bugs-closed=7</code> keeps working, but only as a default. It applies when you give no bug ID, and any <code>--bug</code> or <code>--bugs-closed</code> you type replaces it.</p>
 <p>A profile can also find the bug ID for you. With <code>bug_from_branch</code> set, a branch such as <code>JIRA-1234-fix-login</code> gives the ID <code>JIRA-1234</code> on a new post. This happens only when you gave no bug ID and no <code>-r</code> or <code>-u</code>, so an update never guesses:</p>

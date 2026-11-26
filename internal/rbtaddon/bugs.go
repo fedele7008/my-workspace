@@ -142,18 +142,21 @@ func userBugValues(rest []string) (values []string, drop []int) {
 }
 
 // planBugs merges every source of bug IDs into the one --bugs-closed token rbt
-// gets (D-09). With no wrapper source (Own, Record and Branch all empty) the user's
-// line comes back untouched and there is no Injection, so a call that never asks for
-// the wrapper's help stays byte-identical and rbt's last-wins applies as ever (D-03,
-// D-16). Otherwise the user's own bug tokens are removed from the line, because rbt
-// keeps only the last one, and their values join the others: record IDs first, then
-// the user's --bugs-closed values, then --bug, then the branch ID. Every other word
-// keeps its order and content (T-04.3-05). rest is never changed.
+// gets (D-09). With no wrapper source (Own, Record and Branch all empty) and at most
+// one --bugs-closed value typed by the user, the line comes back untouched and there
+// is no Injection, so a call that never asks for the wrapper's help stays
+// byte-identical (D-03, D-16). Two or more typed --bugs-closed values (any spelling)
+// count as a source of their own: rbt would keep only the last and silently lose the
+// others, so they are merged exactly as next to --bug. Otherwise the user's own bug
+// tokens are removed from the line, because rbt keeps only the last one, and their
+// values join the others: record IDs first, then the user's --bugs-closed values,
+// then --bug, then the branch ID. Every other word keeps its order and content
+// (T-04.3-05). rest is never changed.
 func planBugs(rest []string, src bugSources) (out []string, inj *Injection) {
-	if len(src.Own) == 0 && len(src.Record) == 0 && src.Branch == "" {
+	values, drop := userBugValues(rest)
+	if len(src.Own) == 0 && len(src.Record) == 0 && src.Branch == "" && len(values) < 2 {
 		return rest, nil
 	}
-	values, drop := userBugValues(rest)
 	var user []string
 	for _, v := range values {
 		user = append(user, splitBugIDs(v)...)

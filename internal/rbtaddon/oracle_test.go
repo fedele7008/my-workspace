@@ -352,6 +352,24 @@ func TestOracleCorpusValues(t *testing.T) {
 		default:
 			fail(c, "bugs_closed assigned but the corpus has no value for it")
 		}
+		// Two or more values: rbt keeps the last, the wrapper merges them all into
+		// one token, so the ID argparse kept is sent along with the ones it dropped
+		// (WR-01).
+		if len(got) >= 2 {
+			_, inj := planBugs(c.Args, bugSources{})
+			if inj == nil {
+				fail(c, "%d --bugs-closed values left unmerged", len(got))
+			} else {
+				sent := splitBugIDs(strings.TrimPrefix(inj.Token, "--bugs-closed="))
+				for _, v := range got {
+					for _, id := range splitBugIDs(v) {
+						if !slices.Contains(sent, id) {
+							fail(c, "merged token %q lacks %q", inj.Token, id)
+						}
+					}
+				}
+			}
+		}
 		// the explicit cases of the generator, by name
 		if slices.Equal(c.Args, []string{"--bug", "val"}) {
 			if !slices.Equal(c.Dests, []string{"bugs_closed"}) || want != "val" {
