@@ -364,6 +364,135 @@ func TestWrapPostBugs(t *testing.T) {
 	})
 }
 
+// detectCheckout turns the post home's checkout into one detection reads: a base
+// commit on main, then branch JIRA-77-fix with one commit whose body names
+// JIRA-78. The base is found as `main` (no tracking branch, no upstream).
+func detectCheckout(t *testing.T, h *Home) {
+	t.Helper()
+	repo := h.Path("work/prod-7.2")
+	env := h.Env()
+	steps := [][]string{
+		{"symbolic-ref", "HEAD", "refs/heads/main"},
+		{"commit", "-q", "--allow-empty", "-m", "base"},
+		{"checkout", "-q", "-b", "JIRA-77-fix"},
+		{"commit", "-q", "--allow-empty", "-m", "fix the crash", "-m", "Also closes JIRA-78."},
+	}
+	for _, args := range steps {
+		if err := gitIn(repo, env, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestWrapPostDetect (RBT-21, RBT-23; D-19, D-24): a new post finds its bug IDs
+// in the branch name and the commits since the base, on a real terminal and in
+// the lane's own git. With the built-in default the checklist opens before rbt
+// runs: the branch's JIRA-77 ticked, the commit's JIRA-78 not. Enter posts with
+// --bugs-closed=JIRA-77 and the save form then has both detected IDs in its
+// new-bug field, so Enter saves the request under both. Esc on the checklist posts
+// without them (the form is still pre-filled with them). A profile pattern's
+// branch hit is sent with no checklist at all. rbt's status is 0 in every case.
+func TestWrapPostDetect(t *testing.T) {
+	RequireContainer(t)
+	sh := postShell()
+	t.Run(Lane()+"/"+string(sh), func(t *testing.T) {
+		t.Run("Enter posts the ticked branch ID and the save form has every detected ID", func(t *testing.T) {
+			h, path := postHome(t)
+			detectCheckout(t, h)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4601")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
+				Key{WaitFor: "Detected bug IDs", Send: "\r"},
+				Key{WaitFor: "p72-JIRA-77-fix", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			tr := plainText(s.Transcript()[mark:])
+			for _, want := range []string{
+				"✓ JIRA-77 (branch JIRA-77-fix)",
+				"• JIRA-78 (commit ",
+				": fix the crash)",
+				"JIRA-77, JIRA-78",
+				"saved review request 4601 as p72-JIRA-77-fix",
+			} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if i, j := strings.Index(tr, "Detected bug IDs"), strings.Index(tr, "Review request #4601 posted."); i < 0 || j < i {
+				t.Errorf("the checklist is not shown before rbt runs (at %d and %d)\ntranscript:\n%s", i, j, tr)
+			}
+			log := fakeLog(t, h.Path("fake.log"))
+			if !strings.Contains(log, "\x00--bugs-closed=JIRA-77\x00") || strings.Contains(log, "JIRA-78") {
+				t.Errorf("fake rbt log does not carry --bugs-closed=JIRA-77 alone:\n%q", log)
+			}
+			rec := reviewRecords(h)
+			for _, want := range []string{"alias: p72-JIRA-77-fix", "id: 4601", "JIRA-77", "JIRA-78"} {
+				if !strings.Contains(rec, want) {
+					t.Errorf("rbt.reviews.yaml lacks %q:\n%s", want, rec)
+				}
+			}
+		})
+
+		t.Run("Esc on the checklist posts without the IDs; the form still offers them", func(t *testing.T) {
+			h, path := postHome(t)
+			detectCheckout(t, h)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4602")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
+				Key{WaitFor: "Detected bug IDs", Send: "\x1b"},
+				Key{WaitFor: "p72-JIRA-77-fix", Send: "\x1b"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d after Esc, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			tr := plainText(s.Transcript()[mark:])
+			for _, want := range []string{"Review request #4602 posted.", "JIRA-77, JIRA-78"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if log := fakeLog(t, h.Path("fake.log")); strings.Contains(log, "--bugs-closed") {
+				t.Errorf("Esc still sent the bug IDs:\n%q", log)
+			}
+			if rec := reviewRecords(h); rec != "" {
+				t.Errorf("rbt.reviews.yaml exists after Esc on the save form:\n%s", rec)
+			}
+		})
+
+		t.Run("a profile pattern's branch hit is sent with no checklist", func(t *testing.T) {
+			h, path := postHome(t)
+			repo := h.Path("work/prod-7.2")
+			if err := gitIn(repo, h.Env(), "symbolic-ref", "HEAD", "refs/heads/bug-123456-fix"); err != nil {
+				t.Fatal(err)
+			}
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4603")
+			if r := s.Run("review profile edit work --bug-pattern '[Bb]ug[ _-]?([0-9]+)'"); r.RC != 0 {
+				t.Fatalf("profile edit rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post"), Key{WaitFor: "p72-bug-123456-fix", Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			tr := plainText(s.Transcript()[mark:])
+			if strings.Contains(tr, "Detected bug IDs") {
+				t.Errorf("the checklist opened for a profile pattern's branch hit\ntranscript:\n%s", tr)
+			}
+			for _, want := range []string{"created bug 123456", "saved review request 4603 as p72-bug-123456-fix"} {
+				if !strings.Contains(tr, want) {
+					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if log := fakeLog(t, h.Path("fake.log")); !strings.Contains(log, "\x00--bugs-closed=123456\x00") {
+				t.Errorf("fake rbt log lacks --bugs-closed=123456:\n%q", log)
+			}
+			if rec := reviewRecords(h); !strings.Contains(rec, "alias: p72-bug-123456-fix") || !strings.Contains(rec, "123456") {
+				t.Errorf("rbt.reviews.yaml does not file p72-bug-123456-fix under 123456:\n%s", rec)
+			}
+		})
+	})
+}
+
 // TestWrapPostRepeat (RBT-09 idempotency and failure edges, RBT-07): once review
 // request 4567 is saved as p72-fix-login, `review update p72-fix-login` posts it
 // again without opening the form or saying anything about saving, and leaves

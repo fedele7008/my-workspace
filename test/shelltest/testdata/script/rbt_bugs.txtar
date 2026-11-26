@@ -250,6 +250,32 @@ stdout '^rbt post --server=https://rb.test\n$'
 ! stderr 'detected:'
 ! stderr 'would ask'
 exec my-workspace run rbt review -- profile rm d --force
+
+# case 13 (D-24, T-04.4-39): a commit hit only. On branch plain-fix (no ID in its
+# name) the one commit since the base names JIRA-15; with no terminal it is not
+# asked, not sent and not filed, and the hint is Phase 4's text, without the ID
+exec git -C $WORK/det checkout -q -b plain-fix jira-88-fix
+exec my-workspace run rbt review -- profile add e --server https://rb.test
+exec my-workspace run rbt review -- profile use e --global
+cp $WORK/xdg/config/my-workspace/rbt.reviews.yaml $WORK/records88.yaml
+env MW_FAKE_LOG=$WORK/det-c.log
+env MW_FAKE_RBT_RR=89
+exec my-workspace run rbt rbt -- post
+stderr '^review request 89 created — save with: review alias add 89 <alias> --bug …$'
+! stderr 'saved review request'
+! stderr 'created bug'
+! stderr 'JIRA-15'
+argvlog $WORK/det-c.log
+stdout '^rbt \[post\] \[--server=https://rb.test\]$'
+cmp $WORK/xdg/config/my-workspace/rbt.reviews.yaml $WORK/records88.yaml
+exec my-workspace run rbt review -- bug ls
+! stdout 'JIRA-15'
+# the dry run reports the commit hit and that it would be asked, unticked
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://rb.test\n$'
+stderr '^detected: JIRA-15 \(commit [0-9a-f]+: fix null deref\)$'
+stderr '^would ask: JIRA-15$'
+exec my-workspace run rbt review -- profile rm e --force
 cd $WORK
 env PATH=/opt/mw/fixtures/bin:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
 
