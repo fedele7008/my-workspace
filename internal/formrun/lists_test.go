@@ -2,11 +2,13 @@ package formrun
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type helpPair struct{ key, desc string }
@@ -208,6 +210,10 @@ func TestHintedListNarrow(t *testing.T) {
 		f.Update(tea.WindowSizeMsg{Width: c.width, Height: 40})
 		if h := helps(w.KeyBinds()); !slices.Equal(h, c.want) {
 			t.Errorf("width %d: KeyBinds = %v, want %v", c.width, h, c.want)
+		}
+		// The footer huh draws for the focused list keeps save and cancel.
+		if view := ansi.Strip(f.View()); !strings.Contains(view, "enter save") || !strings.Contains(view, "esc cancel") {
+			t.Errorf("width %d: the footer lost save or cancel:\n%s", c.width, view)
 		}
 	}
 }

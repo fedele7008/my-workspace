@@ -3,9 +3,11 @@ package formrun
 import (
 	"slices"
 
+	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // The help line under a list field must describe the bindings that really act
@@ -46,6 +48,29 @@ func ListKeys(fields int) []key.Binding {
 	)
 }
 
+// ShortListKeys is ListKeys for a terminal too narrow to show it in full (huh
+// cuts a footer at the terminal width, so the full hint would lose `enter save`
+// and `esc cancel` on 80 columns): the field moves in short words and no
+// move-in-list entry (the arrows and Ctrl-N/P still act). Every entry binds the
+// same keys as its ListKeys entry. With one field ListKeys fits and is returned.
+func ShortListKeys(fields int) []key.Binding {
+	if fields <= 1 {
+		return ListKeys(fields)
+	}
+	return []key.Binding{
+		key.NewBinding(key.WithKeys(listToggleKeys...), key.WithHelp("space", "pick")),
+		key.NewBinding(key.WithKeys(slices.Concat([]string{"tab"}, ListNextKeys)...), key.WithHelp("tab/ctrl+j", "next")),
+		key.NewBinding(key.WithKeys(slices.Concat([]string{"shift+tab"}, ListPrevKeys)...), key.WithHelp("shift+tab/ctrl+k", "prev")),
+		key.NewBinding(key.WithKeys(SubmitKeys...), key.WithHelp("enter", "save")),
+		key.NewBinding(key.WithKeys(CancelKeys...), key.WithHelp("esc", "cancel")),
+	}
+}
+
+// HintWidth is the number of columns huh's footer needs to show bs in full.
+func HintWidth(bs []key.Binding) int {
+	return lipgloss.Width(help.New().ShortHelpView(bs))
+}
+
 // ChecklistKeys is the hint line of a checklist alone in its form (repo scan,
 // export working trees): pick, move, select all or none (huh keeps Ctrl-A enabled
 // with the filter off: SelectAll when not every row is ticked, SelectNone when
@@ -62,16 +87,20 @@ func ChecklistKeys(enter string) []key.Binding {
 
 // HintedList is a huh multi-select whose footer is Keys (ListKeys or
 // ChecklistKeys) and whose hidden filter is off. Like HintedInput, it overrides
-// KeyBinds and delegates everything else to the field.
+// KeyBinds and delegates everything else to the field. When Short is set and the
+// form is narrower than Keys, the footer is Short instead.
 type HintedList struct {
 	*huh.MultiSelect[string]
-	Keys []key.Binding
+	Keys  []key.Binding
+	Short []key.Binding
+	width int
 }
 
 // NewHintedList wraps ms, a list field of a form with fields fields: its filter
-// is switched off and its footer is ListKeys(fields).
+// is switched off and its footer is ListKeys(fields), or ShortListKeys(fields)
+// on a terminal too narrow for it.
 func NewHintedList(ms *huh.MultiSelect[string], fields int) *HintedList {
-	return &HintedList{MultiSelect: noFilter(ms), Keys: ListKeys(fields)}
+	return &HintedList{MultiSelect: noFilter(ms), Keys: ListKeys(fields), Short: ShortListKeys(fields)}
 }
 
 // NewChecklist wraps ms, a checklist alone in its form: its filter is switched
@@ -89,8 +118,22 @@ func noFilter(ms *huh.MultiSelect[string]) *huh.MultiSelect[string] {
 	return ms
 }
 
-// KeyBinds is the hint line of the field.
-func (h *HintedList) KeyBinds() []key.Binding { return h.Keys }
+// KeyBinds is the hint line of the field: Keys, or Short when the field (as wide
+// as the form's footer) is too narrow for Keys.
+func (h *HintedList) KeyBinds() []key.Binding {
+	if h.Short != nil && h.width > 0 && HintWidth(h.Keys) > h.width {
+		return h.Short
+	}
+	return h.Keys
+}
+
+// WithWidth sizes the multi-select and records the width for KeyBinds. huh's
+// group gives its fields and its footer the same width.
+func (h *HintedList) WithWidth(width int) huh.Field {
+	h.MultiSelect.WithWidth(width)
+	h.width = width
+	return h
+}
 
 // Update delegates to the multi-select and returns the wrapper itself, so huh
 // keeps the wrapper (and its hint) in the group.
@@ -101,8 +144,3 @@ func (h *HintedList) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
 	}
 	return h, cmd
 }
-
-// RED scaffold (replaced in the GREEN commit).
-func ShortListKeys(int) []key.Binding { return nil }
-
-func HintWidth([]key.Binding) int { return 0 }
