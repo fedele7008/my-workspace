@@ -626,7 +626,7 @@ func TestProfileAddBugFlags(t *testing.T) {
 			t.Errorf("rbt.yaml exists after a refused add (err %v)", err)
 		}
 		e.errb.Reset()
-		if rc := runProfile(e.a, []string{"add", "w", "--bug-pattern", "x", "--bug-pattern", " => {1}"}); rc != 2 || !strings.Contains(e.errb.String(), "bug pattern 2") {
+		if rc := runProfile(e.a, []string{"add", "w", "--bug-pattern", "x", "--bug-pattern", "  "}); rc != 2 || !strings.Contains(e.errb.String(), "bug pattern 2") {
 			t.Errorf("an empty regex: rc = %d, stderr = %q", rc, e.errb)
 		}
 	})

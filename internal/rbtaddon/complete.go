@@ -364,10 +364,12 @@ func (a *App) completeGroup(group string, words []string) protocol.CompleteAnswe
 	switch group + " " + sub {
 	case "profile add":
 		spec = addSpec(&addOptions{})
+		flagValues["bug-detect"] = onOffValues
 	case "profile use":
 		spec, positional = useSpec(new(bool), new(bool)), first(a.profileNames)
 	case "profile edit":
-		spec, positional = editSpec(&addOptions{}, new(bool)), first(a.profileNames)
+		spec, positional = editSpec(&addOptions{}, &editFlags{}), first(a.profileNames)
+		flagValues["bug-detect"] = onOffValues
 	case "profile rm":
 		spec, positional = profileRmSpec(new(bool)), first(a.profileNames)
 	case "alias add":
@@ -389,6 +391,13 @@ func (a *App) completeGroup(group string, words []string) protocol.CompleteAnswe
 		return answer(nil)
 	}
 	return addonsdk.CompleteArgs(addonsdk.ArgSpec{Spec: spec, FlagValues: flagValues, Positional: positional}, words[1:])
+}
+
+// onOffValues are the values of --bug-detect.
+func onOffValues(prefix string) []protocol.CompleteCandidate {
+	return withPrefix([]protocol.CompleteCandidate{
+		cand("on", "look for bug IDs on a new post"), cand("off", "do not look for bug IDs"),
+	}, prefix)
 }
 
 // profileNames are the profiles of rbt.yaml starting with prefix, each described by

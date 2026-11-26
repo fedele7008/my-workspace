@@ -306,6 +306,10 @@ func checkExtra(s string) error {
 		}
 	}
 	if !found {
+		if secretLooking(name) {
+			// D-28: a token has its own field; the caller adds the command that sets it.
+			return refuse("extra option %s is not an rbt 0.6 option; %s", matcher.Sanitize(name), apiTokenPointer)
+		}
 		return refuse("extra option %s is not an rbt 0.6 option", matcher.Sanitize(name))
 	}
 	switch {
@@ -316,6 +320,12 @@ func checkExtra(s string) error {
 	}
 	return nil
 }
+
+// apiTokenPointer ends every message about a secret-looking extra option: an API
+// token belongs in the profile's api_token field, which is masked everywhere and
+// sent only to an rbt that accepts --api-token (D-28). The command layer adds the
+// exact command that sets it (tokenPointerHint).
+const apiTokenPointer = "put an API token in api_token instead"
 
 // secretLooking reports whether the extra option's name suggests a secret; adding
 // such an extra warns, because rbt.yaml keeps it in plain text and --dry-run

@@ -95,8 +95,37 @@ type addOptions struct {
 	targetGroups, targetPeople, submitAs, branch      string
 	trackingBranch, parent                            string
 	bugFromBranch, bugURL                             string
+	bugDetect, apiToken                               string
 	markdown, publish, open, disableProxy             bool
 	extra                                             []string
+	// bugPatterns are the --bug-pattern values as typed: `REGEX` or `REGEX =>
+	// TEMPLATE` (patterns parses them).
+	bugPatterns []string
+}
+
+// patterns reads the --bug-pattern values with the form's one-line rule
+// (parsePatternLine: split on the last ` => `). An entry that has no regex is
+// refused naming it, from 1; whether each compiles is checked on save
+// (checkBugFields), with the same numbering.
+func (o *addOptions) patterns() ([]BugPattern, error) {
+	var ps []BugPattern
+	for i, v := range o.bugPatterns {
+		bp, err := parsePatternLine(v)
+		if err != nil {
+			return nil, refuse("bug pattern %d: %v", i+1, err)
+		}
+		ps = append(ps, bp)
+	}
+	return ps, nil
+}
+
+// token is the --api-token value as it is stored: "" for none, `-` included
+// (`-` clears the token on edit, D-29).
+func (o *addOptions) token() string {
+	if t := strings.TrimSpace(o.apiToken); t != "-" {
+		return t
+	}
+	return ""
 }
 
 // profile is the Profile the flags describe, named name.
@@ -106,8 +135,9 @@ func (o *addOptions) profile(name string) Profile {
 		RepositoryURL: o.repositoryURL, TargetGroups: o.targetGroups, TargetPeople: o.targetPeople,
 		SubmitAs: o.submitAs, Branch: o.branch, TrackingBranch: o.trackingBranch, Parent: o.parent,
 		Markdown: o.markdown, Publish: o.publish, Open: o.open, DisableProxy: o.disableProxy,
-		BugFromBranch: o.bugFromBranch, BugURL: o.bugURL,
-		Extra: o.extra,
+		BugFromBranch: o.bugFromBranch, BugURL: o.bugURL, BugDetect: o.bugDetect,
+		APIToken: o.token(),
+		Extra:    o.extra,
 	}
 }
 
@@ -130,6 +160,33 @@ func bindProfileFlags(fs *pflag.FlagSet, o *addOptions) {
 	// The two bug fields belong to the wrapper: they are never given to rbt.
 	fs.StringVar(&o.bugFromBranch, "bug-from-branch", "", "regular expression that finds the bug ID in the branch name on a new post, for example '[A-Z]+-[0-9]+' (wrapper only)")
 	fs.StringVar(&o.bugURL, "bug-url", "", "link to a bug in your tracker, with {id} where the ID goes, for example https://jira.example/browse/{id} (wrapper only)")
+	fs.StringArrayVar(&o.bugPatterns, "bug-pattern", nil, "a pattern that finds bug IDs in the branch name and commit messages on a new post: a regular expression whose first group is the ID, "+
+		"or 'REGEX => TEMPLATE' with {1}, {2}... for its groups, for example '[Bb]ug[ _-]?([0-9]+)' or '(JIRA)-?([0-9]+) => {1}-{2}'; repeat for more (wrapper only; supersedes --bug-from-branch)")
+	fs.StringVar(&o.bugDetect, "bug-detect", "", "on or off: look for bug IDs on a new post (unset means on; wrapper only)")
+	fs.StringVar(&o.apiToken, "api-token", "", "Review Board API token, sent only if the installed rbt accepts --api-token and shown only as ****; "+
+		"a value here is visible to other processes while the command runs, so prefer the hidden field of the form (edit with no flag); - clears it on edit")
+}
+
+// noteTokenFlag says once, on stderr, that a token given with --api-token sits on
+// this command's own command line, and where the hidden field is (D-29). The
+// value is never printed.
+func (a *App) noteTokenFlag(fs *pflag.FlagSet, o *addOptions, profile string) {
+	if !fs.Changed("api-token") || o.token() == "" {
+		return
+	}
+	fmt.Fprintf(a.Stderr, "note: a token given with --api-token is visible to other processes while the command runs; "+
+		"to keep it off the command line, type it in the hidden field of: %s profile edit %s\n", a.name(a.cmdID()), profile)
+}
+
+// tokenPointerHint completes a refusal that ends with apiTokenPointer (an extra
+// --api-token) with the command that sets the token: `<name> profile <verb>
+// <profile> --api-token=...` (D-28). Any other error is returned as it is.
+func (a *App) tokenPointerHint(err error, verb, profile string) error {
+	var r *refusal
+	if errors.As(err, &r) && strings.HasSuffix(r.msg, apiTokenPointer) {
+		return refuse("%s: %s profile %s %s --api-token=...", r.msg, a.name(a.cmdID()), verb, profile)
+	}
+	return err
 }
 
 // addSpec is the one definition of `profile add`: its flag set bound to o and the
@@ -142,11 +199,13 @@ func addSpec(o *addOptions) addonsdk.CommandSpec {
 	return addonsdk.CommandSpec{
 		Sub:     "profile add",
 		Summary: "create a profile: rbt options added to every rbt call that accepts them",
-		Usage:   "profile add <name> [--server URL] [--repository NAME] [--target-groups G] [--target-people P] [--publish] [--bug-url URL] [--bug-from-branch REGEX] [--extra --option=value ...]",
+		Usage: "profile add <name> [--server URL] [--repository NAME] [--target-groups G] [--target-people P] [--publish] [--bug-url URL] " +
+			"[--bug-pattern 'REGEX [=> TEMPLATE]' ...] [--bug-detect on|off] [--api-token=TOKEN] [--extra --option=value ...]",
 		Examples: []string{
 			"profile add work --server https://rb.example.com --repository core --target-groups core",
 			"profile add draft --server https://rb.example.com --extra --depends-on=12",
-			"profile add jira --server https://rb.example.com --bug-url https://jira.example/browse/{id} --bug-from-branch '[A-Z]+-[0-9]+'",
+			"profile add jira --server https://rb.example.com --bug-url https://jira.example/browse/{id} --bug-pattern '[A-Z]+-[0-9]+'",
+			"profile add bugs --server https://rb.example.com --bug-pattern '[Bb]ug[ _-]?([0-9]+)' --bug-pattern '(JIRA)-?([0-9]+) => {1}-{2}'",
 		},
 		Flags:   fs,
 		MinArgs: 1,
@@ -172,14 +231,20 @@ func runProfileAdd(a *App, args []string) int {
 		}
 	}
 	p := o.profile(rest[0])
-	if err := a.profileStore().Add(p); err != nil {
+	ps, err := o.patterns()
+	if err != nil {
 		return a.profileFailure("add", err)
+	}
+	p.BugPatterns = ps
+	a.noteTokenFlag(spec.Flags, &o, p.Name)
+	if err := a.profileStore().Add(p); err != nil {
+		return a.profileFailure("add", a.tokenPointerHint(err, "add", p.Name))
 	}
 	fmt.Fprintf(a.Stderr, "added rbt profile %s\n", p.Name)
 	if !p.hasOptions() {
 		fmt.Fprintf(a.Stderr, "rbt profile %s injects nothing yet\n", p.Name)
 	}
-	a.warnSecretExtras(p.Extra)
+	a.warnSecretExtras(p.Name, p.Extra)
 	return 0
 }
 
@@ -206,6 +271,13 @@ func runProfileLs(a *App, args []string) int {
 		fmt.Fprintln(a.Stdout, "no rbt profiles")
 		return 0
 	}
+	// The token column shows only whether a token is stored, as ****, and only when
+	// some profile has one (D-28).
+	withToken := slices.ContainsFunc(file.Profiles, func(p Profile) bool { return p.APIToken != "" })
+	header := []string{"profile", "server", "default"}
+	if withToken {
+		header = append(header, "token")
+	}
 	rows := make([][]string, 0, len(file.Profiles))
 	for _, p := range file.Profiles {
 		server, def := p.Server, ""
@@ -215,9 +287,13 @@ func runProfileLs(a *App, args []string) int {
 		if p.Name == file.Default {
 			def = "yes"
 		}
-		rows = append(rows, []string{p.Name, server, def})
+		row := []string{p.Name, server, def}
+		if withToken {
+			row = append(row, maskToken(p.APIToken))
+		}
+		rows = append(rows, row)
 	}
-	table.WriteBare(a.Stdout, []string{"profile", "server", "default"}, rows)
+	table.WriteBare(a.Stdout, header, rows)
 	return 0
 }
 
@@ -296,13 +372,14 @@ func (a *App) pickProfile(verb, typed string) (file File, name string, picked bo
 	return file, c.Key, picked, 0, true
 }
 
-// warnSecretExtras warns about every extra that looks like a secret, without
-// echoing its value.
-func (a *App) warnSecretExtras(extras []string) {
+// warnSecretExtras warns about every extra of profile that looks like a secret,
+// without echoing its value, and points to the api_token field (D-28).
+func (a *App) warnSecretExtras(profile string, extras []string) {
 	for _, x := range extras {
 		if secretLooking(x) {
 			name, _, _ := strings.Cut(x, "=")
-			fmt.Fprintf(a.Stderr, "warning: extra option %s looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run\n", matcher.Sanitize(name))
+			fmt.Fprintf(a.Stderr, "warning: extra option %s looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run; %s: %s profile edit %s --api-token=...\n",
+				matcher.Sanitize(name), apiTokenPointer, a.name(a.cmdID()), profile)
 		}
 	}
 }
@@ -407,22 +484,32 @@ func runProfileUse(a *App, args []string) int {
 	return 0
 }
 
-// editSpec is the one definition of `profile edit`: the add flags plus --no-extra.
-func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
+// editFlags are the flags only `profile edit` has.
+type editFlags struct {
+	noExtra, noBugPatterns bool
+}
+
+// editSpec is the one definition of `profile edit`: the add flags plus --no-extra
+// and --no-bug-patterns.
+func editSpec(o *addOptions, ef *editFlags) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet("profile edit", pflag.ContinueOnError)
 	fs.SetInterspersed(true)
 	bindProfileFlags(fs, o)
 	fs.StringArrayVar(&o.extra, "extra", nil, "replace the other rbt options with these, as --option=value; repeat for more")
-	fs.BoolVar(noExtra, "no-extra", false, "remove every other rbt option")
+	fs.BoolVar(&ef.noExtra, "no-extra", false, "remove every other rbt option")
+	fs.BoolVar(&ef.noBugPatterns, "no-bug-patterns", false, "remove every bug pattern (and the old bug_from_branch): the built-in pattern applies again")
 	return addonsdk.CommandSpec{
 		Sub: "profile edit",
 		Summary: "change the options given and leave the others (an empty value clears an option);\n" +
-			"without a name, or with one that is not a profile, pick it",
-		Usage: "profile edit [<name>] [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--bug-url URL] [--bug-from-branch REGEX] [--extra --option=value ... | --no-extra]",
+			"--bug-pattern replaces the bug patterns; without a name, or with one that is not a profile, pick it",
+		Usage: "profile edit [<name>] [--server URL] [--repository NAME] [--target-groups G] [--publish=false] [--bug-url URL] " +
+			"[--bug-pattern 'REGEX [=> TEMPLATE]' ... | --no-bug-patterns] [--bug-detect on|off] [--api-token=TOKEN|-] [--extra --option=value ... | --no-extra]",
 		Examples: []string{
 			"profile edit work --server https://rb2.example.com",
 			"profile edit work --publish=false --no-extra",
 			`profile edit work --target-groups ""`,
+			"profile edit work --bug-pattern '[Bb]ug[ _-]?([0-9]+)' --bug-detect on",
+			"profile edit work --api-token=-",
 			"profile edit --server https://rb2.example.com",
 		},
 		Flags:   fs,
@@ -438,8 +525,8 @@ func editSpec(o *addOptions, noExtra *bool) addonsdk.CommandSpec {
 // profile, is picked first (D-04).
 func runProfileEdit(a *App, args []string) int {
 	var o addOptions
-	var noExtra bool
-	spec := editSpec(&o, &noExtra)
+	var ef editFlags
+	spec := editSpec(&o, &ef)
 	rest, code, done := spec.Parse(a.Ctx, a.cmdID(), args, a.Stdout, a.Stderr)
 	if done {
 		return code
@@ -463,19 +550,28 @@ func runProfileEdit(a *App, args []string) int {
 		}
 		return a.editByForm(tty, file, name)
 	}
-	if fs.Changed("extra") && noExtra {
+	if fs.Changed("extra") && ef.noExtra {
 		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--extra and --no-extra cannot be combined"))
+	}
+	if fs.Changed("bug-pattern") && ef.noBugPatterns {
+		return spec.UsageError(a.Stderr, a.Ctx, a.cmdID(), errors.New("--bug-pattern and --no-bug-patterns cannot be combined"))
+	}
+	ps, err := o.patterns()
+	if err != nil {
+		return a.profileFailure("edit", err)
 	}
 	_, name, _, code, ok := a.pickProfile("profile edit", typed)
 	if !ok {
 		return code
 	}
+	a.noteTokenFlag(fs, &o, name)
 	given := o.profile("")
 	changed := false
 	p, err := a.profileStore().Update(name, func(p *Profile) error {
 		before := *p
 		for _, f := range profileFields {
-			if !fs.Changed(strings.TrimPrefix(f.flag, "--")) {
+			// api_token is set below: `-` clears it.
+			if f.key == "api_token" || !fs.Changed(strings.TrimPrefix(f.flag, "--")) {
 				continue
 			}
 			if f.boolean {
@@ -484,8 +580,22 @@ func runProfileEdit(a *App, args []string) int {
 				*p.strField(f.key) = *given.strField(f.key)
 			}
 		}
+		if fs.Changed("api-token") {
+			p.APIToken = o.token()
+		}
 		switch {
-		case noExtra:
+		case ef.noBugPatterns:
+			p.BugPatterns, p.BugFromBranch = nil, ""
+		case fs.Changed("bug-pattern"):
+			// Like the form, saving patterns moves the profile off the old
+			// bug_from_branch (D-22), unless this call sets that too.
+			p.BugPatterns = ps
+			if !fs.Changed("bug-from-branch") {
+				p.BugFromBranch = ""
+			}
+		}
+		switch {
+		case ef.noExtra:
 			p.Extra = nil
 		case fs.Changed("extra"):
 			p.Extra = o.extra
@@ -494,7 +604,7 @@ func runProfileEdit(a *App, args []string) int {
 		return nil
 	})
 	if err != nil {
-		return a.profileFailure("edit", a.missingHint(err))
+		return a.profileFailure("edit", a.tokenPointerHint(a.missingHint(err), "edit", name))
 	}
 	if !changed {
 		fmt.Fprintf(a.Stderr, "rbt profile %s is already as given\n", p.Name)
@@ -502,7 +612,7 @@ func runProfileEdit(a *App, args []string) int {
 	}
 	fmt.Fprintf(a.Stderr, "updated rbt profile %s\n", p.Name)
 	if fs.Changed("extra") {
-		a.warnSecretExtras(p.Extra)
+		a.warnSecretExtras(p.Name, p.Extra)
 	}
 	return 0
 }
@@ -701,7 +811,7 @@ func (a *App) addByForm(tty *os.File, name string) int {
 	if !p.hasOptions() {
 		fmt.Fprintf(a.Stderr, "rbt profile %s injects nothing yet\n", p.Name)
 	}
-	a.warnSecretExtras(p.Extra)
+	a.warnSecretExtras(p.Name, p.Extra)
 	_, rc := a.applyLinks(store, name, repos, picked, nil)
 	return rc
 }
@@ -762,7 +872,7 @@ func (a *App) editByForm(tty *os.File, file File, name string) int {
 		if err != nil {
 			return a.profileFailure("edit", a.missingHint(err))
 		}
-		a.warnSecretExtras(edited.Extra)
+		a.warnSecretExtras(name, edited.Extra)
 	}
 	n, rc := a.applyLinks(store, name, repos, picked, current)
 	if rc != 0 {
