@@ -694,18 +694,36 @@ func syncRequest(n *yamlio.Node, old, q Request) bool {
 	return changed
 }
 
+// errAliasUsed and errAlreadyRecorded are what errors.Is finds in the two refusals
+// of clash, so a caller can tell them apart without reading their text.
+var (
+	errAliasUsed       = errors.New("review request alias is already used")
+	errAlreadyRecorded = errors.New("review request is already recorded")
+)
+
+// clashRefusal is a refusal of clash: the same text and the same *refusal for
+// errors.As (the commands exit 2 on it), plus the kind errors.Is can see.
+type clashRefusal struct {
+	*refusal
+	kind error
+}
+
+func (e *clashRefusal) Unwrap() error        { return e.refusal }
+func (e *clashRefusal) Is(target error) bool { return target == e.kind }
+
 // clash refuses a request whose alias or (server, id) another usable request
 // already holds; skip is the index of the request being changed (-1 for a new one).
+// The error is errAliasUsed or errAlreadyRecorded to errors.Is.
 func (m *recModel) clash(q Request, skip int) error {
 	for i, e := range m.reqs {
 		if !e.ok || i == skip {
 			continue
 		}
 		if e.q.Alias == q.Alias {
-			return refuse("review request alias %s is already used (review request %d on %s)", q.Alias, e.q.ID, matcher.Sanitize(e.q.Server))
+			return &clashRefusal{refuse("review request alias %s is already used (review request %d on %s)", q.Alias, e.q.ID, matcher.Sanitize(e.q.Server)).(*refusal), errAliasUsed}
 		}
 		if e.q.ID == q.ID && normServer(e.q.Server) == normServer(q.Server) {
-			return refuse("review request %d on %s is already recorded as alias %s", q.ID, matcher.Sanitize(q.Server), e.q.Alias)
+			return &clashRefusal{refuse("review request %d on %s is already recorded as alias %s", q.ID, matcher.Sanitize(q.Server), e.q.Alias).(*refusal), errAlreadyRecorded}
 		}
 	}
 	return nil

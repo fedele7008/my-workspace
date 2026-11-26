@@ -182,9 +182,19 @@ func postServers(p Plan, derived string) (servers, sources []string) {
 	return servers, sources
 }
 
-// hint tells the user how to save the review request by hand.
-func (a *App) postHint(id int) {
-	fmt.Fprintf(a.Stderr, "review request %d created — save with: %s alias add %d <alias> --bug …\n", id, a.name("review"), id)
+// postHint tells the user how to save the review request by hand. With bug IDs the
+// line is a command that can be pasted as it is: one `--bug <ID>` per ID, each
+// quoted for bash, zsh and fish; without them it is Phase 4's line, `--bug …`.
+func (a *App) postHint(id int, ids []string) {
+	bugs := "--bug …"
+	if len(ids) > 0 {
+		words := make([]string, len(ids))
+		for i, b := range ids {
+			words[i] = "--bug " + QuoteWord(b)
+		}
+		bugs = strings.Join(words, " ")
+	}
+	fmt.Fprintf(a.Stderr, "review request %d created — save with: %s alias add %d <alias> %s\n", id, a.name("review"), id, bugs)
 }
 
 // afterPost is what follows a post that rbt finished with status 0. It reads the
@@ -224,7 +234,7 @@ func (a *App) afterPost(p Plan, tail []byte) {
 		}
 	}
 	if len(servers) == 0 {
-		a.postHint(id) // no server it could be recorded on
+		a.postHint(id, ids) // no server it could be recorded on
 		return
 	}
 	a.reportInvalidBugs(invalid)
@@ -234,7 +244,7 @@ func (a *App) afterPost(p Plan, tail []byte) {
 			a.autoSavePost(store, recs, id, servers[0], sources[0], ids)
 			return
 		}
-		a.postHint(id)
+		a.postHint(id, ids)
 		return
 	}
 	defer tty.Close()
@@ -274,7 +284,7 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	created, err := store.addRequest(q)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "review request %d created, not saved: %s\n", id, matcher.Sanitize(err.Error()))
-		a.postHint(id)
+		a.postHint(id, ids)
 		return
 	}
 	a.noteCreatedBugs(created)
@@ -365,27 +375,53 @@ func (a *App) fileUnder(store *RecordStore, rec Request, ids []string, replace b
 	fmt.Fprintf(a.Stderr, "%s: filed under %s\n", alias, joinBugIDs(ids))
 }
 
+// maxSaveAttempts bounds the no-terminal save: another terminal can take the
+// suggested alias between the read and the write, and each retry reads again.
+const maxSaveAttempts = 3
+
 // autoSavePost saves a new review request without asking, which is what a post that
 // carried bug IDs gets when there is no terminal (D-04). The alias is the one the
 // form would offer, the bugs are the IDs rbt was sent (unknown ones are created in
-// the same locked edit, D-02), and one stderr line says what was saved. A refused
-// save prints the usual not-saved line and the hint.
+// the same locked edit, D-02), and one stderr line says what was saved.
+//
+// Another terminal may write between the read and the write (D-04): when the
+// suggested alias was taken meanwhile the save is tried again on a fresh read, at
+// most maxSaveAttempts times in all; when the request itself was saved meanwhile
+// nothing is said, since it is already recorded. A save that cannot be done prints
+// the usual not-saved line and the hint, which carries the IDs.
 func (a *App) autoSavePost(store *RecordStore, recs Records, id int, server, source string, ids []string) {
 	repo, _ := a.currentRepo()
 	key := repoKey(repo)
-	taken := func(alias string) bool { _, used := recs.byAlias(alias); return used }
-	q := Request{
-		Alias: suggestAlias(key, gitBranch(), id, taken), Server: server, ID: id, ServerSource: source,
-		Repo: key, Bugs: ids, Created: time.Now().UTC(),
-	}
-	created, err := store.addRequest(q)
-	if err != nil {
+	for attempt := 1; ; attempt++ {
+		taken := func(alias string) bool { _, used := recs.byAlias(alias); return used }
+		q := Request{
+			Alias: suggestAlias(key, gitBranch(), id, taken), Server: server, ID: id, ServerSource: source,
+			Repo: key, Bugs: ids, Created: time.Now().UTC(),
+		}
+		created, err := store.addRequest(q)
+		if err == nil {
+			a.noteCreatedBugs(created)
+			fmt.Fprintf(a.Stderr, "saved review request %d as %s (%s)\n", id, q.Alias, bugsLabel(ids))
+			return
+		}
+		if errors.Is(err, errAlreadyRecorded) {
+			return // saved by another terminal meanwhile
+		}
+		if errors.Is(err, errAliasUsed) && attempt < maxSaveAttempts {
+			fresh, _, loadErr := store.Load()
+			if loadErr == nil {
+				if _, saved := fresh.byID(server, id); saved {
+					return
+				}
+				recs = fresh
+				continue
+			}
+			err = loadErr
+		}
 		fmt.Fprintf(a.Stderr, "review request %d created, not saved: %s\n", id, matcher.Sanitize(err.Error()))
-		a.postHint(id)
+		a.postHint(id, ids)
 		return
 	}
-	a.noteCreatedBugs(created)
-	fmt.Fprintf(a.Stderr, "saved review request %d as %s (%s)\n", id, q.Alias, bugsLabel(ids))
 }
 
 // validNewBugs checks the new-bug field: empty, or a list (comma and space, as rbt
