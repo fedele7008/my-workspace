@@ -112,6 +112,7 @@
 <li><a href="#review-requests">Review requests, bugs and aliases</a>
 <ul>
 <li><a href="#saving-review-requests">Saving review requests</a></li>
+<li><a href="#bug-ids-on-a-post">Bug IDs on a post</a></li>
 <li><a href="#bugs-and-aliases">Bugs and aliases</a></li>
 <li><a href="#updating-a-review">Updating a review</a></li>
 <li><a href="#searching">Searching</a></li>
@@ -161,7 +162,7 @@
 </tr>
 <tr>
 <td>bug</td>
-<td>A bug or ticket ID, such as <code>JIRA-1234</code>, that review requests are filed under.</td>
+<td>A <a href="glossary.html#bug-id">bug ID</a>, a ticket number such as <code>JIRA-1234</code>, that review requests are filed under. Optional.</td>
 <td><code>rbt.reviews.yaml</code></td>
 </tr>
 </tbody>
@@ -248,6 +249,7 @@ https://rb.example.com/r/4567/diff/
 <span class="e">created bug JIRA-1234 (see review bug edit)</span>
 <span class="e">recorded review request 4567 on https://rb.example.com as p72-fix</span></code></pre>
 </figure>
+<p>If you already know the bug, post with <code>--bug JIRA-1234</code> and the add-on files the request under it for you, see <a href="#bug-ids-on-a-post">Bug IDs on a post</a>. If you do not track bugs, ignore all of this. Nothing changes for you.</p>
 <p>See <a href="#saving-review-requests">Saving review requests</a> and <a href="#bugs-and-aliases">Bugs and aliases</a>.</p>
 <h3 id="walk-update"><a class="anchor" href="#walk-update">Update it later</a></h3>
 <p>After new commits, post them to the same review request by its alias:</p>
@@ -260,7 +262,7 @@ Review request #4567 posted.
 https://rb.example.com/r/4567/
 https://rb.example.com/r/4567/diff/</code></pre>
 </figure>
-<p>Before it posts, the add-on checks that the alias belongs to the server you would post to, so an update never lands on another server's review. See <a href="#updating-a-review">Updating a review</a>.</p>
+<p>Before it posts, the add-on checks that the alias belongs to the server you would post to, so an update never lands on another server's review. You can also name the review request by a bug, as in <code>review update JIRA-1234</code>. See <a href="#updating-a-review">Updating a review</a>.</p>
 <h2 id="how-the-wrapper-works"><a class="anchor" href="#how-the-wrapper-works">The wrapper and the escape hatch</a></h2>
 <p>The <code>rbt</code> you type is a small shell function. Each call goes like this:</p>
 <ol>
@@ -356,12 +358,14 @@ rbt applies your rbt profile to every rbt command and adds these:
   rbt profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
   rbt search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
   rbt unlink   remove the link of this repo, or of the key given
-  rbt update   post new changes to the review request an alias names, refused on any other server
+  rbt update   post new changes to the review request an alias or bug names, refused on any other server; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
 wrapper flags (taken out before rbt sees the line):
   --profile NAME, -P NAME  use this rbt profile for this call
   --no-profile             add no profile options to this call
   --dry-run                show the rbt command line and run nothing
+  --bug ID                 file the post under this bug; repeat or use commas (post and update)
+  --no-bugs                no bug IDs from the saved record or the branch this time (post and update)
 
 the original rbt: rbt-ordinary</code></pre>
 <figcaption>Only the section the add-on adds is shown. Real rbt's own help comes before it.</figcaption>
@@ -428,10 +432,21 @@ the original rbt: rbt-ordinary</code></pre>
 <td>any other rbt 0.6 option, written as <code>--option=value</code></td>
 <td>each command whose option list has it</td>
 </tr>
+<tr>
+<td><code>bug_from_branch</code></td>
+<td>nothing: rbt never sees it. The add-on uses it to find a bug ID in the branch name.</td>
+<td>a new <code>post</code>, when you gave no bug ID</td>
+</tr>
+<tr>
+<td><code>bug_url</code></td>
+<td>nothing: rbt never sees it. The add-on uses it to turn a bug ID into a link.</td>
+<td>the add-on's own commands</td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>Each option is added only to the commands that accept it, checked against the option lists of RBTools 0.6. That is why <code>--target-groups</code> shows up for <code>post</code> and not for <code>diff</code>.</p>
+<p>The last two fields are optional and only for people who track bugs. <code>bug_from_branch</code> is a regular expression that is matched against your git branch. The first group, or the whole match, becomes the bug ID of a new post. <code>bug_url</code> is a link with <code>{id}</code> where the bug ID goes, such as <code>https://jira.example/browse/{id}</code>. See <a href="#bug-ids-on-a-post">Bug IDs on a post</a> and <a href="#bugs-and-aliases">Bugs and aliases</a>.</p>
 <p>There is no field for a user name or password: they would sit on the command line where other users of the machine can read them. An extra option that looks like a secret still works, but adding one prints a warning, because it is stored in <code>rbt.yaml</code> in plain text.</p>
 <h3 id="creating-and-changing-profiles"><a class="anchor" href="#creating-and-changing-profiles">Creating and changing profiles</a></h3>
 <p>Profiles live in <code>rbt.yaml</code>, next to <code>config.yaml</code> in your config directory. You rarely edit it by hand.</p>
@@ -462,6 +477,17 @@ profiles:
 <figcaption>What rbt.yaml holds now. An extra option is stored as you wrote it.</figcaption>
 </figure>
 <p>Names are lower-case letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, start with a letter or digit, and have at most 32 characters.</p>
+<p>The two bug fields have their own flags, <code>--bug-from-branch</code> and <code>--bug-url</code>, and their own lines in the form. Both are optional. A value that cannot work is refused when you save it:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review profile add jira --server https://rb.example.com --bug-from-branch '[A-Z]+-[0-9]+' --bug-url 'https://jira.example/browse/{id}'
+<span class="e">added rbt profile jira</span>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-url jira.example
+<span class="e">review profile add: bug-url must start with http:// or https://</span>
+<span class="p">$ </span>review profile add bad --server https://rb.example.com --bug-from-branch '([A-Z'
+<span class="e">review profile add: bug-from-branch is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`</span></code></pre>
+<figcaption>The branch pattern and the link are checked when you add the profile. Both mistakes exit with 2.</figcaption>
+</figure>
+<p>A link is saved in <code>rbt.yaml</code> in plain text and printed on your screen. Never put a password or a token in it.</p>
 <p><code>review profile edit NAME</code> reopens the form with the current values, or changes only the options you give. An empty value clears an option, <code>--extra</code> replaces all the extra options with the ones you give, and <code>--no-extra</code> removes them all. Esc or Ctrl-C closes a form with nothing written and exit 130.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
@@ -607,16 +633,34 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 <p>A review request number is easy to lose. The add-on keeps a small record of your review requests, so you can find one again and post to it by name. It never changes anything on the review server itself.</p>
 <h3 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">Saving review requests</a></h3>
 <p>After a successful <code>rbt post</code> that gives a review request the add-on has not seen before, it offers to save it under a short name, an alias. That covers a new request and also <code>rbt post -r NUMBER</code> with a number you never saved.</p>
-<p>A number that is already saved is not offered again. The offer happens after rbt has finished, and rbt's own output and exit status are never changed. The add-on reads rbt's output on its way to your terminal, and on a terminal rbt still writes to a terminal, so its login message and its <code>Username:</code> prompt appear in the same order as without the add-on.</p>
+<p>The offer happens after rbt has finished, and rbt's own output and exit status are never changed. The add-on reads rbt's output on its way to your terminal. On a terminal rbt still writes to a terminal, so its login message and its <code>Username:</code> prompt appear in the same order as without the add-on.</p>
 <p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>:</p>
 <ul>
-<li>bugs: tick bugs you saved before, or type a new one. You can leave it empty.</li>
-<li>alias: filled in with a suggestion, the repo's name plus the current git branch, like <code>p72-fix-login</code>. A number such as <code>-2</code> is added to keep it unique. You can edit it.</li>
-<li>note: anything you want to remember. Optional.</li>
+<li><code>existing bugs (space picks)</code>: tick bugs you saved before. This line shows only when you have saved some.</li>
+<li><code>new bug (optional)</code>: type a bug that is new. Several are allowed, separated by commas.</li>
+<li><code>alias</code>: filled in with a suggestion, the repo's name plus the current git branch, like <code>p72-fix-login</code>. A number such as <code>-2</code> is added to keep it unique. You can edit it.</li>
+<li><code>note (optional)</code>: anything you want to remember.</li>
 </ul>
+<p>If your post carried bug IDs, the form opens with them filled in. A bug you saved before is ticked, and a new one is typed into the new bug line. See <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
 <p>Enter saves and Esc skips. The server is saved with the request: the <code>--server</code> you gave, else your profile's server, else the address rbt printed, marked as worked out from the output.</p>
-<p>Without a terminal nothing is saved, and a line on stderr tells you the command that saves it. The same hint appears when the number cannot be read from rbt's output:</p>
+<p>Without a terminal there is no form, and what happens depends on bug IDs:</p>
+<ul>
+<li>A post that carries bug IDs is saved by itself. The alias is the one the form would suggest, the request is filed under those bugs, and one line on stderr says so.</li>
+<li>A post without bug IDs saves nothing. A line on stderr tells you the command that saves it by hand. The same hint appears when the number cannot be read from rbt's output.</li>
+</ul>
 <p>A terminal here means a real one: the add-on can open <code>/dev/tty</code>. Redirecting a command's input and output inside a terminal window is not enough to remove it, because the window still gives your shell a terminal. Scripts, cron, CI and a command started with <code>setsid</code> have none.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post --bug JIRA-1234
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/
+<span class="e">created bug JIRA-1234 (see rbt bug edit)</span>
+<span class="e">saved review request 4567 as p72-fix (bug JIRA-1234)</span></code></pre>
+<figcaption>No terminal here, so nothing was asked. The bug was new, so it was created too. If the save fails, the hint that follows lists your bug IDs, one <code>--bug</code> each.</figcaption>
+</figure>
+<p>Without bug IDs the post only gets the hint:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rbt post
 <span class="e">→ rbt profile work (linked to p72)</span>
@@ -627,7 +671,7 @@ https://rb.example.com/r/4567/diff/
 <span class="e">review request 4567 created — save with: review alias add 4567 &lt;alias&gt; --bug …</span></code></pre>
 <figcaption>The fake rbt used for these samples prints the line a real RBTools 0.6 prints after a post. The hint is the add-on's own.</figcaption>
 </figure>
-<p>An already saved number stays quiet, and a new one handed to <code>post -r</code> is offered like any other:</p>
+<p>A number that is already saved is not offered again, and a new one handed to <code>post -r</code> is offered like any other:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rbt post -r 4567
 <span class="e">→ rbt profile work (linked to p72)</span>
@@ -643,6 +687,79 @@ https://rb.example.com/r/9999/
 https://rb.example.com/r/9999/diff/
 <span class="e">review request 9999 created — save with: review alias add 9999 &lt;alias&gt; --bug …</span></code></pre>
 </figure>
+<p>A saved request can still learn a bug. Say you post to a saved request and add a bug it does not have yet. On a terminal the add-on asks what to do:</p>
+<figure class="term" data-ui>
+<pre><code>review request 4567 (p72-fix) lists bug JIRA-1240, which its record does not have
+append: file p72-fix under JIRA-1240 too
+replace: file p72-fix under exactly JIRA-1240, here only; Review Board still lists the old bugs because rbt can only add
+skip: leave p72-fix as it is</code></pre>
+<figcaption>Append is the default. Skip, Esc and Ctrl-C change nothing.</figcaption>
+</figure>
+<p>Replace changes only your saved record. Review Board keeps the old bugs, because rbt can add bugs to a review request and never remove them.</p>
+<p>Without a terminal nothing is asked. The new bug is added, with one line. When the post has nothing new, the add-on says nothing at all and does not touch your records:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post -r 4567 --bug JIRA-1240
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/
+<span class="e">created bug JIRA-1240 (see rbt bug edit)</span>
+<span class="e">p72-fix: filed under JIRA-1240</span>
+<span class="p">$ </span>rbt post -r 4567 --bug JIRA-1240
+<span class="e">→ rbt profile work (linked to p72)</span>
+Review request #4567 posted.
+
+https://rb.example.com/r/4567/
+https://rb.example.com/r/4567/diff/</code></pre>
+<figcaption>The first post adds JIRA-1240 to p72-fix. The second has nothing new.</figcaption>
+</figure>
+<h3 id="bug-ids-on-a-post"><a class="anchor" href="#bug-ids-on-a-post">Bug IDs on a post</a></h3>
+<p>A <a href="glossary.html#bug-id">bug ID</a> is the number of a ticket in your tracker, such as <code>JIRA-1234</code>. Bug IDs are optional. If you never use them, nothing in this guide changes for you.</p>
+<p>To file a review request under a bug, add <code>--bug ID</code> to <code>rbt post</code>. Repeat it, or separate the IDs with commas. Put it before the revisions, because words after the first revision are rbt's own. The add-on hands rbt one <code>--bugs-closed</code> option with all the IDs:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run post --bug JIRA-1234 --bug JIRA-1240
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish --bugs-closed=JIRA-1234,JIRA-1240
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">injected: --bugs-closed=JIRA-1234,JIRA-1240 (--bug)</span></code></pre>
+<figcaption>The last line says where the bug IDs came from.</figcaption>
+</figure>
+<p>You can still type rbt's own <code>--bugs-closed</code>. rbt keeps only the last one it reads, so the add-on joins yours and every <code>--bug</code> into one option:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --dry-run post --bugs-closed=JIRA-1234 --bug JIRA-1240
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish --bugs-closed=JIRA-1234,JIRA-1240
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">injected: --bugs-closed=JIRA-1234,JIRA-1240 (--bugs-closed + --bug)</span></code></pre>
+<figcaption>Both sources are named. Without <code>--bug</code>, your <code>--bugs-closed</code> goes to rbt as you typed it.</figcaption>
+</figure>
+<p>A profile with <code>--extra --bugs-closed=7</code> keeps working, but only as a default. It applies when you give no bug ID, and any <code>--bug</code> or <code>--bugs-closed</code> you type replaces it.</p>
+<p>A profile can also find the bug ID for you. With <code>bug_from_branch</code> set, a branch such as <code>JIRA-1234-fix-login</code> gives the ID <code>JIRA-1234</code> on a new post. This happens only when you gave no bug ID and no <code>-r</code> or <code>-u</code>, so an update never guesses:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>git branch --show-current
+JIRA-1234-fix-login
+<span class="p">$ </span>rbt --profile jira --dry-run post
+<span class="e">→ rbt profile jira (--profile)</span>
+rbt post --server=https://rb.example.com --bugs-closed=JIRA-1234
+<span class="e">injected: --server=https://rb.example.com (profile jira)</span>
+<span class="e">injected: --bugs-closed=JIRA-1234 (branch JIRA-1234-fix-login)</span></code></pre>
+<figcaption>The profile jira has <code>bug_from_branch</code> set to <code>[A-Z]+-[0-9]+</code>.</figcaption>
+</figure>
+<p><code>--no-bugs</code> turns off the IDs the add-on would add by itself: the branch's, and on <code>review update</code> the saved request's. IDs you type yourself stay.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt --profile jira --dry-run post --no-bugs
+<span class="e">→ rbt profile jira (--profile)</span>
+rbt post --server=https://rb.example.com
+<span class="e">injected: --server=https://rb.example.com (profile jira)</span></code></pre>
+</figure>
+<p>What happens after the post is in <a href="#saving-review-requests">Saving review requests</a>: a form that opens filled in on a terminal, and a save by itself without one. The add-on never reads <code>.reviewboardrc</code> and never talks to Review Board. rbt sends the bugs, and the add-on only keeps your own record of them.</p>
 <h3 id="bugs-and-aliases"><a class="anchor" href="#bugs-and-aliases">Bugs and aliases</a></h3>
 <p>Two kinds of record help you find a review request again. An alias names one review request. A bug is a bug or ticket number, free text like <code>JIRA-1234</code>, with an optional title and note, that review requests are filed under. A review request can belong to several bugs, or to none, so the same fix can sit under two tickets.</p>
 <p>Aliases are unique across all servers, so <code>review update p72-fix</code> never needs a server name. The records are kept in <code>rbt.reviews.yaml</code>.</p>
@@ -691,8 +808,54 @@ hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
 <span class="p">$ </span>review bug rm JIRA-9
 <span class="e">removed bug JIRA-9</span></code></pre>
 </figure>
+<p>A profile with a <code>bug_url</code> gives its bugs a link to your tracker. The command <code>review bug ls</code> shows the link after each bug. The command <code>review bug show</code> ends with a <code>link:</code> line. A bug uses the link of the profile it was created under. If that profile is gone, it uses the profile in use. Without a <code>bug_url</code> nothing is added.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review bug ls
+JIRA-1234  2 requests  https://jira.example/browse/JIRA-1234
+JIRA-1240  1 request  https://jira.example/browse/JIRA-1240
+<span class="p">$ </span>review bug show JIRA-1234
+p72-fix  #4567  https://rb.example.com  JIRA-1234, JIRA-1240
+hotfix   #4570  https://rb.example.com  JIRA-1234
+link: https://jira.example/browse/JIRA-1234</code></pre>
+<figcaption>The profile work has <code>bug_url</code> set to <code>https://jira.example/browse/{id}</code>.</figcaption>
+</figure>
 <h3 id="updating-a-review"><a class="anchor" href="#updating-a-review">Updating a review</a></h3>
-<p><code>review update NAME</code> posts your new changes to the review request the alias names. It runs <code>rbt post -r NUMBER</code> with the profile that applies, and it never uses rbt's <code>-u</code>, which tries to work out the request for you. Everything you add goes to <code>rbt post</code>: other options, and the revisions to post.</p>
+<p><code>review update NAME</code> posts your new changes to a saved review request. NAME is an alias, or a bug ID such as <code>JIRA-1234</code>. It runs <code>rbt post -r NUMBER</code> with the profile that applies, and it never uses rbt's <code>-u</code>, which tries to work out the request for you. Everything you add goes to <code>rbt post</code>: other options, and the revisions to post.</p>
+<p>The add-on looks for an alias of that name first, then for a bug. When exactly one request matches, it updates that one. When several match, or none does, a picker opens so you can choose. Without a terminal the picker cannot open, so the add-on lists the candidates on stderr, runs nothing and exits 75:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update JIRA-1234
+<span class="e">review update: which review request?</span>
+<span class="e">   alias or bug  id     server          bugs</span>
+<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix        #4570  rb.example.com  JIRA-1234</span>
+<span class="p">$ </span>review update fix
+<span class="e">no review request alias or bug fix</span>
+<span class="e">review update: which review request?</span>
+<span class="e">   alias or bug  id     server          bugs</span>
+<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix        #4570  rb.example.com  JIRA-1234</span></code></pre>
+<figcaption>Two requests are filed under JIRA-1234, so it is not clear which one you mean. Nothing matches fix, so the picker opens with fix typed in. Without a terminal both exit 75. Use the alias instead.</figcaption>
+</figure>
+<p>A request that is filed under bugs sends them to rbt on its own, as one <code>--bugs-closed</code> option. You do not have to type them again. A <code>--bug</code> you add is joined to them, and <code>--no-bugs</code> sends none of the saved ones. A plain <code>rbt post -r</code> never does this, only <code>review update</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update JIRA-1240 --dry-run
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish --bugs-closed=JIRA-1234,JIRA-1240 -r 4567
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">injected: --bugs-closed=JIRA-1234,JIRA-1240 (record p72-fix)</span>
+<span class="p">$ </span>review update p72-fix --no-bugs --dry-run
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish -r 4567
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span></code></pre>
+<figcaption>JIRA-1240 names one request, p72-fix. Its bugs go along, and the last line says they came from the record. With <code>--no-bugs</code> they stay home.</figcaption>
+</figure>
+<p>A bug ID that holds a space or a comma is not sent, because rbt would split it in two. The add-on says so in one line, and <a href="#what-doctor-checks">doctor</a> reports it too.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review update p72-fix --dry-run --summary 'second round' HEAD~2..HEAD
 <span class="e">→ rbt profile work (linked to p72)</span>
@@ -719,10 +882,8 @@ https://rb.example.com/r/4567/diff/</code></pre>
 <pre><code><span class="p">$ </span>review update p72-fix --profile other --dry-run
 <span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); the active rbt profile other posts to https://rb2.example.com</span>
 <span class="p">$ </span>review update p72-fix --server https://rb2.example.com --dry-run
-<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); --server on the line posts to https://rb2.example.com</span>
-<span class="p">$ </span>review update nope --dry-run
-<span class="e">review update: no review request alias nope; see review alias ls</span></code></pre>
-<figcaption>A profile for another server, a different --server and an unknown name are all refused.</figcaption>
+<span class="e">review update: p72-fix belongs to https://rb.example.com (review request 4567); --server on the line posts to https://rb2.example.com</span></code></pre>
+<figcaption>A profile for another server and a different --server are both refused with exit 2.</figcaption>
 </figure>
 <p>When the add-on cannot tell the server at all, because the profile has no <code>server</code> and you gave no <code>--server</code>, it refuses too, and says what to do. <code>-r</code> and <code>-u</code> after the alias are refused, because <code>update</code> sets <code>-r</code> itself.</p>
 <figure class="term" data-ui>
@@ -732,6 +893,7 @@ https://rb.example.com/r/4567/diff/</code></pre>
 <h3 id="searching"><a class="anchor" href="#searching">Searching</a></h3>
 <p><code>review search</code> opens the <a href="glossary.html#picker">picker</a> over your aliases and bugs, and what you type narrows the list by fuzzy matching. Words after the command pre-fill the search, so <code>review search login</code> opens it already filtered.</p>
 <p>Picking an alias prints one line on stdout: the alias, server, number and review address, separated by tabs, so the result can be used by another command. Picking a bug lists the requests under it. The picker only opens in a real terminal, see <a href="addon-repo.html#the-picker">The picker</a> for its keys.</p>
+<p>When the bug has a link, because its profile has a <code>bug_url</code>, a pick also prints the link on stderr, as <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>. It goes to stderr, so <code>review update "$(review search ...)"</code> still gets only request lines.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
 p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
@@ -745,6 +907,7 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 <span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234</span></code></pre>
 </figure>
 <p>Add <code>--action</code> and a menu follows your pick: update it, print its address, edit its alias, bugs and note in a form, or remove the alias after a y/N confirmation. Editing and removing need a terminal and change nothing without one.</p>
+<p>With <code>--action</code>, a bug that has a link gets an <code>open bug</code> choice. It opens the link with <code>xdg-open</code> when you have a desktop session. Without one it prints the link on stdout, so you can copy it.</p>
 <h2 id="commands"><a class="anchor" href="#commands">Command reference</a></h2>
 <p>These are all the add-on's commands. Each works under both names: <code>review VERB</code> or <code>rbt VERB</code>. Every one accepts <code>-h</code>, and <code>profile</code>, <code>alias</code> and <code>bug</code> show an overview of their sub-commands with it. Any other word after <code>rbt</code> goes to the real rbt.</p>
 <h3 id="commands-profiles"><a class="anchor" href="#commands-profiles">Profile commands</a></h3>
@@ -763,7 +926,7 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </tr>
 <tr>
 <td><code>review profile add NAME [options]</code></td>
-<td>Creates a profile: a form on a terminal when you give no options, otherwise from the options.</td>
+<td>Creates a profile: a form on a terminal when you give no options, otherwise from the options. <code>--bug-from-branch</code> and <code>--bug-url</code> are optional.</td>
 </tr>
 <tr>
 <td><code>review profile ls</code></td>
@@ -829,11 +992,11 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </tr>
 <tr>
 <td><code>review bug add ID</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
-<td>Records a bug, lists bugs with the number of requests, lists the requests under one, changes or removes one.</td>
+<td>Records a bug, lists bugs with the number of requests, lists the requests under one, changes or removes one. With a <code>bug_url</code>, bugs show a link.</td>
 </tr>
 <tr>
 <td><code>review update NAME</code></td>
-<td>Posts new changes to the review request an alias names.</td>
+<td>Posts new changes to the review request an alias or a bug names. A picker opens when it is not clear which one; without a terminal it exits 75.</td>
 </tr>
 <tr>
 <td><code>review search [WORDS]</code></td>
@@ -843,7 +1006,9 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </table>
 </div>
 <h3 id="wrapper-flags"><a class="anchor" href="#wrapper-flags">Wrapper flags and help</a></h3>
-<p>The wrapper flags are <code>--profile NAME</code> (<code>-P NAME</code>), <code>--no-profile</code> and <code>--dry-run</code>. They go before the rbt command and are taken out before rbt sees the line. <code>review update</code> accepts them after the alias. Tab completion knows the commands, profile names, aliases, bug numbers, repo names and rbt's own options.</p>
+<p>The wrapper flags are <code>--profile NAME</code> (<code>-P NAME</code>), <code>--no-profile</code> and <code>--dry-run</code>. They go before the rbt command and are taken out before rbt sees the line. <code>review update</code> accepts them after the alias or bug.</p>
+<p>Two more flags are for bug IDs, and both work with <code>post</code> and <code>update</code>. Use <code>--bug ID</code> to file the post under a bug. Use <code>--no-bugs</code> to skip the IDs the add-on would add by itself. Like the others, they are taken out before rbt sees the line. See <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
+<p>Tab completion knows the commands, profile names, aliases, bug numbers, repo names and rbt's own options. It offers the bug flags only after <code>post</code> and in <code>update</code>, and bug numbers after <code>update</code> and after <code>--bug</code>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review -h
 usage: review &lt;verb&gt; [args]
@@ -855,7 +1020,7 @@ verbs:
   review profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
   review search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
   review unlink   remove the link of this repo, or of the key given
-  review update   post new changes to the review request an alias names, refused on any other server
+  review update   post new changes to the review request an alias or bug names, refused on any other server; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
 these also work as rbt &lt;verb&gt;</code></pre>
 <figcaption>The overview. Exit 0.</figcaption>
@@ -968,8 +1133,22 @@ rbt
 <li><code>rbt.yaml</code> and <code>rbt.reviews.yaml</code>: how many profiles, links, aliases and bugs they hold, and a file that cannot be read.</li>
 <li>Whether the repo add-on can say which repo you are in. It warns about a missing repo add-on only when you have links.</li>
 <li>Links to repos that no longer exist, with the commands that fix them. A rename that was missed shows up here too, because the saved data and the repo list are what count.</li>
+<li>Bug settings, only when you use them: an invalid <code>bug_from_branch</code>, a bad <code>bug_url</code>, a bug that names a missing profile, and a bug ID with a space or comma.</li>
 <li>A switch of this terminal that names a profile that is gone, when the add-on is run by hand.</li>
 </ul>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 '^  ! .*\(bug\|profile odd\)'
+  ! rbt profile odd: bug_from_branch is not a valid regular expression: error parsing regexp: missing closing ]: `[A-Z`; new posts ignore it
+    fix: my-workspace config edit rbt
+  ! rbt profile odd: bug_url must start with http:// or https://
+    fix: my-workspace config edit rbt
+--
+  ! bug JIRA 7: profile gone is not in rbt.yaml; its link uses the active profile's bug_url
+    fix: run my-workspace addons to check add-on rbt
+  ! bug JIRA 7 holds a space or comma, so review update cannot send it to rbt
+    fix: review alias edit p72-fix --drop-bug 'JIRA 7' --bug &lt;new id&gt;</code></pre>
+<figcaption>Only the bug warnings are shown. Each warning comes with a fix line, and none of them stops anything from working.</figcaption>
+</figure>
 <h2 id="common-problems"><a class="anchor" href="#common-problems">Common problems</a></h2>
 <p>Each message has an entry on the Troubleshooting page with what it means and how to fix it.</p>
 <div class="table-wrap">
@@ -1014,6 +1193,14 @@ rbt
 <td><a href="troubleshooting.html#update-refused-for-another-server">review update refuses another server</a>, <a href="troubleshooting.html#update-cannot-check-the-server">review update cannot tell the server</a></td>
 </tr>
 <tr>
+<td><code>review update</code> printed a list and exited 75</td>
+<td><a href="#updating-a-review">Updating a review</a>: without a terminal the picker cannot open. Use the alias, or run it in a terminal.</td>
+</tr>
+<tr>
+<td>The old bug still shows on Review Board after <code>Replace</code></td>
+<td><a href="#saving-review-requests">Saving review requests</a>: rbt only adds bugs, so Replace changes your saved record and nothing else.</td>
+</tr>
+<tr>
 <td>A link keeps a repo's old name after a rename</td>
 <td><a href="troubleshooting.html#other-add-ons-were-not-told">Other add-ons were not told</a></td>
 </tr>
@@ -1043,7 +1230,8 @@ cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... 
 <li><strong>No logins on the command line.</strong> Profiles have no user name or password field. An extra option that looks like a secret warns, and is printed by <code>--dry-run</code> and kept in plain text in <code>rbt.yaml</code>.</li>
 <li><strong>Your login on export.</strong> The cookie file is left out unless you pass <code>--with-rbt-cookies</code>. It stays inside the encrypted bundle, and import never replaces or follows an existing <code>~/.rbtools-cookies</code>.</li>
 <li><strong>Updates go to the right server.</strong> <code>review update</code> refuses an alias on another server, and when it cannot tell the server.</li>
-<li><strong>Questions need a person.</strong> The save form and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal, nothing is saved or linked. A terminal means <code>/dev/tty</code> can be opened, so scripts, cron, CI and <code>setsid</code> have none.</li>
+<li><strong>Questions need a person.</strong> The save form, the bug question and the link question open only on a terminal, discard keys typed ahead, and treat Ctrl-C as no answer. Without a terminal nothing is asked and no repo is linked. A post with bug IDs is saved, and a saved request only gains bugs, each with one line on stderr. A terminal means <code>/dev/tty</code> can be opened, so scripts, cron, CI and <code>setsid</code> have none.</li>
+<li><strong>Bugs are your own record.</strong> The add-on never talks to Review Board: rbt sends the bugs, and rbt can add them but never remove them. If you do not use bugs, you see no change.</li>
 <li><strong>Several terminals.</strong> Every write to <code>rbt.yaml</code> and <code>rbt.reviews.yaml</code> happens under a file lock, like <code>repo.yaml</code>. <code>review profile rm --force</code> backs up <code>rbt.yaml</code> into the state directory first.</li>
 <li><strong>Terminal output.</strong> Control characters in saved names and notes are removed before anything is printed.</li>
 </ul>
