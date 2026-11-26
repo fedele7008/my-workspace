@@ -17,14 +17,40 @@ import (
 // columns, widths by display width, the last column unpadded. A request Title is
 // printed first, on a line of its own. No escape sequences and no styling (D-13).
 // req should already be Sanitized.
+//
+// A sectioned request prints, for each section with at least one matching item,
+// the line `── <title> ──` (when the section has a title), then that section's
+// header and rows with widths of its own (D-12); a section the query leaves
+// empty is left out, title and header included (D-14). A flat request prints
+// exactly as before sections existed, its header even when nothing matches.
 func WritePlain(w io.Writer, req protocol.PickRequest) {
-	ids := visibleOrder(req)
-	widths := make([]int, len(req.Header))
-	for i, h := range req.Header {
+	if req.Title != "" {
+		fmt.Fprintln(w, req.Title)
+	}
+	sectioned := len(req.Sections) > 0
+	for _, sec := range Normalize(req) {
+		ids := visibleOrder(sec.Items, req.Query)
+		if sectioned && len(ids) == 0 {
+			continue
+		}
+		if sec.Title != "" {
+			fmt.Fprintln(w, sectionLine(sec.Title))
+		}
+		writePlainSection(w, sec, ids)
+	}
+}
+
+// sectionLine is how a section title is drawn, in the picker and in the listing.
+func sectionLine(title string) string { return "── " + title + " ──" }
+
+// writePlainSection writes sec's header and its items ids, in that order.
+func writePlainSection(w io.Writer, sec protocol.PickSection, ids []int) {
+	widths := make([]int, len(sec.Header))
+	for i, h := range sec.Header {
 		widths[i] = lipgloss.Width(h)
 	}
 	for _, idx := range ids {
-		for i, c := range req.Items[idx].Cells {
+		for i, c := range sec.Items[idx].Cells {
 			if i < len(widths) {
 				widths[i] = max(widths[i], lipgloss.Width(c))
 			}
@@ -46,12 +72,9 @@ func WritePlain(w io.Writer, req protocol.PickRequest) {
 		}
 		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 	}
-	if req.Title != "" {
-		fmt.Fprintln(w, req.Title)
-	}
-	line(" ", req.Header)
+	line(" ", sec.Header)
 	for _, idx := range ids {
-		it := req.Items[idx]
+		it := sec.Items[idx]
 		mark := it.Mark
 		if mark == "" {
 			mark = " "
@@ -60,14 +83,14 @@ func WritePlain(w io.Writer, req protocol.PickRequest) {
 	}
 }
 
-// visibleOrder returns the indexes of req.Items that match req.Query, best match
-// first, request order on equal scores and for a blank query.
-func visibleOrder(req protocol.PickRequest) []int {
-	hays := make([]string, len(req.Items))
-	for i, it := range req.Items {
+// visibleOrder returns the indexes of items that match query, best match first,
+// request order on equal scores and for a blank query.
+func visibleOrder(items []protocol.PickItem, query string) []int {
+	hays := make([]string, len(items))
+	for i, it := range items {
 		hays[i] = matcher.Join(it.Search)
 	}
-	found := matcher.Find(req.Query, hays)
+	found := matcher.Find(query, hays)
 	out := make([]int, len(found))
 	for i, m := range found {
 		out[i] = m.Index

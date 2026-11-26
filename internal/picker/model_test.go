@@ -632,9 +632,9 @@ func TestRunRefusesInvalidRequest(t *testing.T) {
 }
 
 func TestJoinCellsToleratesRaggedInput(t *testing.T) {
-	m := Model{widths: []int{1}}
+	var m Model
 	// More cells than columns and a cell wider than its column must not panic.
-	got := m.joinCells([]string{"wide-cell", "b", "c"}, []string{"wide-cell", "b", "c"})
+	got := m.joinCells([]int{1}, []string{"wide-cell", "b", "c"}, []string{"wide-cell", "b", "c"})
 	if !strings.Contains(got, "wide-cell") {
 		t.Errorf("joinCells = %q", got)
 	}

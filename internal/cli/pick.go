@@ -53,7 +53,7 @@ func runPick(stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := picker.Validate(req); err != nil {
 		return err
 	}
-	if len(req.Items) == 0 {
+	if picker.Count(req) == 0 {
 		return errors.New("nothing to pick")
 	}
 	clean := picker.Sanitized(req)

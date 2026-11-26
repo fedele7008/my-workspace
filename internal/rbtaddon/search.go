@@ -115,7 +115,9 @@ func serverHost(server string) string {
 	return server
 }
 
-// searchHeader names the picker's columns.
+// searchHeader names the columns of the flat request pickers that still mix
+// requests and bugs under one header (update, the bug request picker); search
+// itself sends sections (searchSections).
 var searchHeader = []string{"alias or bug", "id", "server", "bugs"}
 
 // requestRow is the picker row of one request.
@@ -142,7 +144,7 @@ func cleanAll(texts ...string) []string {
 	return out
 }
 
-// searchRows are the picker's rows: every request in file order, then every bug.
+// searchRows are the flat picker rows: every request in file order, then every bug.
 // Recorded text may have been edited by hand, so every cell and search part is
 // sanitised; a row whose id repeats an earlier one is dropped (the picker needs
 // unique ids).
@@ -166,6 +168,62 @@ func searchRows(r Records) []protocol.PickItem {
 		})
 	}
 	return rows
+}
+
+// Section titles and headers of the search picker (D-12): review requests and
+// bugs can always be told apart, each kind under its own columns.
+var (
+	requestSectionHeader = []string{"alias", "id", "server", "bugs"}
+	bugSectionHeader     = []string{"bug", "requests", "title"}
+)
+
+// searchSections are the search picker's rows as two sections: "review requests"
+// (every request in file order, the cells of requestRow) and "bugs" (every bug in
+// file order: its ID, how many requests are filed under it, its title). Recorded
+// text may have been edited by hand, so every cell and search part is sanitised;
+// a row whose id repeats an earlier one is dropped (the picker needs unique ids
+// across sections). The picker returns only an id, which runSearch maps back
+// through these records (`r:<alias>`, `b:<ID>`).
+func searchSections(r Records) []protocol.PickSection {
+	seen := map[string]bool{}
+	var reqs, bugs []protocol.PickItem
+	add := func(to *[]protocol.PickItem, it protocol.PickItem) {
+		if !seen[it.ID] {
+			seen[it.ID] = true
+			*to = append(*to, it)
+		}
+	}
+	for _, q := range r.Requests {
+		add(&reqs, requestRow(q))
+	}
+	for _, b := range r.Bugs {
+		add(&bugs, protocol.PickItem{
+			ID:     "b:" + b.ID,
+			Cells:  cleanAll(b.ID, strconv.Itoa(len(r.under(b.ID))), b.Title),
+			Search: cleanAll(b.ID, b.Title, b.Note),
+		})
+	}
+	return []protocol.PickSection{
+		{Title: "review requests", Header: requestSectionHeader, Items: reqs},
+		{Title: "bugs", Header: bugSectionHeader, Items: bugs},
+	}
+}
+
+// capSections keeps at most limit items over all sections, cutting from the end
+// (bugs first), and reports how many there were.
+func capSections(secs []protocol.PickSection, limit int) (kept []protocol.PickSection, total int) {
+	for _, s := range secs {
+		total += len(s.Items)
+	}
+	left := limit
+	for _, s := range secs {
+		if len(s.Items) > left {
+			s.Items = s.Items[:left]
+		}
+		left -= len(s.Items)
+		kept = append(kept, s)
+	}
+	return kept, total
 }
 
 // pickIn asks the picker and returns its answer, or the exit code to end with: 130
@@ -207,17 +265,15 @@ func (a *App) runSearch(args []string) int {
 		fmt.Fprintln(a.Stderr, "no bugs or review request aliases yet")
 		return 1
 	}
-	rows := searchRows(recs)
-	if len(rows) > protocol.PickMaxItems {
-		fmt.Fprintf(a.Stderr, "%s search: showing the first %d of %d entries\n", a.name("review"), protocol.PickMaxItems, len(rows))
-		rows = rows[:protocol.PickMaxItems]
+	sections, total := capSections(searchSections(recs), protocol.PickMaxItems)
+	if total > protocol.PickMaxItems {
+		fmt.Fprintf(a.Stderr, "%s search: showing the first %d of %d entries\n", a.name("review"), protocol.PickMaxItems, total)
 	}
 	id, code, ok := a.pickIn("search", protocol.PickRequest{
-		Title:  a.name("review") + " search",
-		Header: searchHeader,
-		Items:  rows,
-		Query:  strings.Join(rest, " "),
-		Prompt: "> ",
+		Title:    a.name("review") + " search",
+		Sections: sections,
+		Query:    strings.Join(rest, " "),
+		Prompt:   "> ",
 	})
 	if !ok {
 		return code

@@ -98,17 +98,21 @@ type hit struct {
 // returns the next Model, and no slice is shared between a Model and its
 // successor in a way that a later Update mutates.
 type Model struct {
-	req    protocol.PickRequest
-	hays   []string // per item: matcher.Join(item.Search)
-	widths []int    // per column: widest of the header and every item
-	query  string
-	shown  []hit
-	cursor int // index into shown
-	offset int // first visible row of shown
-	width  int // terminal width in cells, 0 until known
-	height int // terminal height in rows, 0 until known
-	opts   Options
-	st     styles
+	req       protocol.PickRequest
+	sections  []protocol.PickSection // Normalize(req): one untitled section for a flat request
+	sectioned bool                   // the request has Sections (titles and per-section headers are drawn)
+	items     []protocol.PickItem    // every section's items, in request order
+	sectionOf []int                  // per item: the index of its section
+	hays      []string               // per item: matcher.Join(item.Search)
+	widths    [][]int                // per section, per column: widest of the header and every item
+	query     string
+	shown     []hit
+	cursor    int // index into shown
+	offset    int // first visible row of shown
+	width     int // terminal width in cells, 0 until known
+	height    int // terminal height in rows, 0 until known
+	opts      Options
+	st        styles
 
 	done      bool
 	cancelled bool
@@ -132,20 +136,27 @@ func NewWith(req protocol.PickRequest, o Options) Model {
 		o.Cursor = def.Cursor
 	}
 	m := Model{req: req, query: req.Query, opts: o, st: newStyles(o)}
-	m.hays = make([]string, len(req.Items))
-	for i, it := range req.Items {
-		m.hays[i] = matcher.Join(it.Search)
-	}
-	m.widths = make([]int, len(req.Header))
-	for i, h := range req.Header {
-		m.widths[i] = lipgloss.Width(h)
-	}
-	for _, it := range req.Items {
-		for i, c := range it.Cells {
-			if i < len(m.widths) {
-				m.widths[i] = max(m.widths[i], lipgloss.Width(c))
-			}
+	m.sections = Normalize(req)
+	m.sectioned = len(req.Sections) > 0
+	m.widths = make([][]int, len(m.sections))
+	// One flat haystack over every section (sectionOf maps an item back), so one
+	// matcher.Find ranks them all.
+	for s, sec := range m.sections {
+		w := make([]int, len(sec.Header))
+		for i, h := range sec.Header {
+			w[i] = lipgloss.Width(h)
 		}
+		for _, it := range sec.Items {
+			for i, c := range it.Cells {
+				if i < len(w) {
+					w[i] = max(w[i], lipgloss.Width(c))
+				}
+			}
+			m.items = append(m.items, it)
+			m.sectionOf = append(m.sectionOf, s)
+			m.hays = append(m.hays, matcher.Join(it.Search))
+		}
+		m.widths[s] = w
 	}
 	return m.refilter()
 }
@@ -236,7 +247,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if len(m.shown) == 0 {
 			return m, nil
 		}
-		m.chosen = m.req.Items[m.shown[m.cursor].index].ID
+		m.chosen = m.items[m.shown[m.cursor].index].ID
 		m.done = true
 		return m, tea.Quit
 	case "esc", "ctrl+c":
@@ -300,17 +311,33 @@ func (m Model) View() tea.View {
 		out = append(out, promptLine)
 	}
 
-	headCells := make([]string, len(m.req.Header))
-	for i, h := range m.req.Header {
-		headCells[i] = m.st.faint.Render(h)
+	head := func(s int) string {
+		h := m.sections[s].Header
+		cells := make([]string, len(h))
+		for i, c := range h {
+			cells[i] = m.st.faint.Render(c)
+		}
+		return lead + m.joinCells(m.widths[s], cells, h)
 	}
-	out = append(out, lead+m.joinCells(headCells, m.req.Header))
+	if !m.sectioned {
+		out = append(out, head(0))
+	}
 
 	end := min(m.offset+m.visibleRows(), len(m.shown))
+	prev := -1
 	for row := m.offset; row < end; row++ {
+		// A sectioned request draws a section's title line and its own header
+		// before the section's first row (D-12).
+		if s := m.sectionOf[m.shown[row].index]; m.sectioned && s != prev {
+			if t := m.sections[s].Title; t != "" {
+				out = append(out, m.st.title.Render(sectionLine(t)))
+			}
+			out = append(out, head(s))
+			prev = s
+		}
 		out = append(out, m.row(row))
 	}
-	out = append(out, lead+m.st.faint.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.req.Items))))
+	out = append(out, lead+m.st.faint.Render(fmt.Sprintf("%d/%d", len(m.shown), len(m.items))))
 	if m.opts.PromptBottom {
 		out = append(out, promptLine)
 	}
@@ -341,17 +368,18 @@ func validCursor(c string) bool {
 // least one cell. Rows without the cursor are padded to it.
 func (m Model) gutterWidth() int { return max(lipgloss.Width(m.opts.Cursor), 1) }
 
-// joinCells pads each rendered cell to its column width (measured on the plain
-// text), joins them with two spaces and leaves the last column unpadded.
-func (m Model) joinCells(rendered, plain []string) string {
+// joinCells pads each rendered cell to its column width in widths (measured on
+// the plain text), joins them with two spaces and leaves the last column
+// unpadded.
+func (m Model) joinCells(widths []int, rendered, plain []string) string {
 	var b strings.Builder
 	for i, r := range rendered {
 		if i > 0 {
 			b.WriteString("  ")
 		}
 		b.WriteString(r)
-		if i < len(rendered)-1 && i < len(m.widths) && i < len(plain) {
-			b.WriteString(strings.Repeat(" ", max(0, m.widths[i]-lipgloss.Width(plain[i]))))
+		if i < len(rendered)-1 && i < len(widths) && i < len(plain) {
+			b.WriteString(strings.Repeat(" ", max(0, widths[i]-lipgloss.Width(plain[i]))))
 		}
 	}
 	return b.String()
@@ -361,7 +389,7 @@ func (m Model) joinCells(rendered, plain []string) string {
 // mark, else the item's own mark, else blank), then the highlighted cells.
 func (m Model) row(row int) string {
 	h := m.shown[row]
-	it := m.req.Items[h.index]
+	it := m.items[h.index]
 	base, matchStyle := m.st.plain, m.st.match
 	if row == m.cursor {
 		base, matchStyle = m.st.selected, m.st.matchSel
@@ -387,7 +415,7 @@ func (m Model) row(row int) string {
 			cells[i] = base.Render(c)
 		}
 	}
-	return gutter + " " + m.joinCells(cells, it.Cells)
+	return gutter + " " + m.joinCells(m.widths[m.sectionOf[h.index]], cells, it.Cells)
 }
 
 // cellHighlights maps matched rune offsets in the joined haystack back to the
