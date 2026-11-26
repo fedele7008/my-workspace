@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/shellarg"
 )
 
@@ -322,7 +323,9 @@ func (a *App) wrap(args []string) int {
 	}
 	words, bug := rest[1:], (*Injection)(nil)
 	if verb == "post" {
-		words, bug = planBugs(words, bugSources{Own: own.Bugs})
+		src := bugSources{Own: own.Bugs}
+		src.Branch, src.BranchName = a.branchBugSource(sel, own, words)
+		words, bug = planBugs(words, src)
 	}
 	plan := buildPlanWith(verb, words, sel, bug)
 	if own.DryRun {
@@ -330,6 +333,40 @@ func (a *App) wrap(args []string) int {
 	}
 	a.announce(plan)
 	return a.runPlan(plan)
+}
+
+// branchBugSource is the opt-in branch source of a new post (D-14): the bug ID the
+// selected profile's bug_from_branch finds in the current branch name, and that
+// branch name. It finds nothing, and git is not even asked, unless the profile sets
+// the rule and the user has given no bug ID of any kind: no --bug, no --no-bugs, and
+// none of --bugs-closed, -r or -u in the words after the verb (passed() is wider
+// than the option scan on purpose: never add a bug next to one the user mentioned,
+// and never to an update of an existing request). A rule that does not compile, as
+// after a hand edit, is ignored with one line and the post goes on unchanged.
+// update builds its own plan and never calls this, so the branch is never used there.
+func (a *App) branchBugSource(sel Selection, own ownFlags, words []string) (id, branch string) {
+	if sel.Profile == nil || sel.Profile.BugFromBranch == "" || own.NoBugs || len(own.Bugs) > 0 {
+		return "", ""
+	}
+	for _, dest := range []string{"bugs_closed", "rid", "update"} {
+		if passed("post", words, dest) {
+			return "", ""
+		}
+	}
+	name := gitBranch()
+	if name == "" {
+		return "", ""
+	}
+	got, ok, err := branchBug(sel.Profile.BugFromBranch, name)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "rbt profile %s: bug_from_branch is not a valid regular expression; ignored (see %s doctor)\n",
+			matcher.Sanitize(sel.Profile.Name), a.name("review"))
+		return "", ""
+	}
+	if !ok {
+		return "", ""
+	}
+	return got, name
 }
 
 // announce prints the one stderr line that says which profile the call uses
