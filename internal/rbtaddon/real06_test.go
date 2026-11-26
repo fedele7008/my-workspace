@@ -2,6 +2,7 @@ package rbtaddon
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -234,4 +235,86 @@ func TestFakeMatchesRealRbt06(t *testing.T) {
 	if !bytes.Equal(stderr, realVersion) {
 		t.Errorf("fake `rbt --version` stderr differs from real 0.6.3:\n fake: %q\n real: %q", stderr, realVersion)
 	}
+
+	// --api-token: real 0.6.3 has no such option. The fake reads the real post help
+	// from MW_FAKE_RBT_POST_HELP (the lanes install it as
+	// /opt/mw/fixtures/rbt-post-help.txt), and MW_FAKE_RBT_API_TOKEN=1 makes it play a
+	// later rbt that lists `--api-token TOKEN` among its server options.
+	helpPath, err := filepath.Abs(filepath.Join(real06Dir, "post-help-0.6.3.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	realHelp := readReal06(t, "post-help-0.6.3.txt")
+	realRejected := readReal06(t, "api-token-rejected-0.6.3.txt")
+	statusAt := bytes.LastIndex(realRejected, []byte("exit status: "))
+	if statusAt < 0 {
+		t.Fatalf("api-token-rejected-0.6.3.txt has no `exit status:` line:\n%s", realRejected)
+	}
+	realRejectedStderr := realRejected[:statusAt]
+	tokenEnv := append(append([]string(nil), env...), "MW_FAKE_RBT_POST_HELP="+helpPath)
+	runRC := func(extra []string, args ...string) (stdout, stderr []byte, rc int) {
+		t.Helper()
+		var so, se bytes.Buffer
+		cmd := exec.Command(rbt, args...)
+		cmd.Env = append(append([]string(nil), tokenEnv...), extra...)
+		cmd.Stdout, cmd.Stderr = &so, &se
+		err := cmd.Run()
+		var ee *exec.ExitError
+		switch {
+		case err == nil:
+		case errors.As(err, &ee):
+			rc = ee.ExitCode()
+		default:
+			t.Fatalf("fake rbt %s: %v", strings.Join(args, " "), err)
+		}
+		return so.Bytes(), se.Bytes(), rc
+	}
+
+	so, se, rc := runRC(nil, "post", "--api-token", "x")
+	if rc != 2 || len(so) != 0 || !bytes.Equal(se, realRejectedStderr) {
+		t.Errorf("fake `rbt post --api-token x` = rc %d, stdout %q, stderr %q; want rc 2, no stdout, stderr of real 0.6.3 %q", rc, so, se, realRejectedStderr)
+	}
+	so, se, rc = runRC(nil, "post", "--help")
+	if rc != 0 || len(se) != 0 || !bytes.Equal(so, realHelp) {
+		t.Errorf("fake `rbt post --help` = rc %d, stderr %q, stdout differs from real 0.6.3:\n fake: %q\n real: %q", rc, se, so, realHelp)
+	}
+
+	so, se, rc = runRC([]string{"MW_FAKE_RBT_API_TOKEN=1"}, "post", "-h")
+	if rc != 0 || len(se) != 0 {
+		t.Errorf("fake `rbt post -h` with MW_FAKE_RBT_API_TOKEN=1 = rc %d, stderr %q; want rc 0, no stderr", rc, se)
+	}
+	block := serverOptionsBlock(so)
+	if block == "" {
+		t.Fatalf("fake `rbt post -h` with MW_FAKE_RBT_API_TOKEN=1 has no `Review Board Server Options:` block:\n%s", so)
+	}
+	if !regexp.MustCompile(`(?m)^  --api-token TOKEN +\S`).MatchString(block) {
+		t.Errorf("server options of the later rbt lack the line `  --api-token TOKEN ...`:\n%s", block)
+	}
+	serverLine := regexp.MustCompile(`(?m)^  --server SERVER .*$`).Find(realHelp)
+	if serverLine == nil {
+		t.Fatalf("post-help-0.6.3.txt has no `--server SERVER` line:\n%s", realHelp)
+	}
+	if !strings.Contains(block, string(serverLine)+"\n") {
+		t.Errorf("server options of the later rbt lack the real --server line %q:\n%s", serverLine, block)
+	}
+	if got, want := bytes.Count(so, []byte("\n")), bytes.Count(realHelp, []byte("\n"))+1; got != want {
+		t.Errorf("later rbt help has %d lines, want the real %d plus the --api-token line", got, want-1)
+	}
+	so, se, rc = runRC([]string{"MW_FAKE_RBT_API_TOKEN=1"}, "post", "--api-token", "x")
+	if rc != 0 || len(se) != 0 || !bytes.Equal(so, realPost) {
+		t.Errorf("fake `rbt post --api-token x` with MW_FAKE_RBT_API_TOKEN=1 = rc %d, stderr %q, stdout %q; want the normal post", rc, se, so)
+	}
+}
+
+// serverOptionsBlock returns the `Review Board Server Options:` section of a post
+// help, up to the next section heading (a line that starts with a letter), or "".
+func serverOptionsBlock(help []byte) string {
+	_, rest, ok := strings.Cut(string(help), "\nReview Board Server Options:\n")
+	if !ok {
+		return ""
+	}
+	if loc := regexp.MustCompile(`(?m)^[A-Za-z]`).FindStringIndex(rest); loc != nil {
+		rest = rest[:loc[0]]
+	}
+	return rest
 }
