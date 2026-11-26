@@ -26,7 +26,7 @@ my-workspace는 짧은 명령 하나로 셸을 원하는 저장소 체크아웃�
 | `make test` | 호스트에서 `go test ./...`를 실행해요. 어느 머신에서나 안전해요. 셸 테스트는 레인 밖이라는 걸 알아채고 건너뛰어요. |
 | `make test-docker` | 레인(`min`, `fish31`, `latest`)마다 이미지를 빌드하고, 권한을 제한한 non-root 컨테이너에서 셸 테스트를 실행해요. 한 레인이 실패해도 나머지 레인을 모두 돌리고, 하나라도 실패하면 종료 코드 1로 끝나요. |
 | `make sandbox` | 이 저장소의 소스만 담은 일회용 Linux 컨테이너에서 셸을 열어요. 그 안에서 my-workspace를 직접 빌드하고 설치해서 써 볼 수 있어요. |
-| `make docker-clean` | 이 프로젝트가 Docker에 남긴 컨테이너, 이미지, 빌더를 모두 지우고, 그 밖의 것은 건드리지 않아요. |
+| `make docker-clean` | 이 프로젝트가 Docker에 남긴 컨테이너, 이미지, 볼륨, 네트워크, 빌더를 로컬 Review Board와 그것이 쓰는 고정 이미지까지 모두 지우고, 그 밖의 것은 건드리지 않아요. |
 | `sh docs/check-docs.sh` | 문서를 검사해요. 문서를 고칠 때마다 실행하세요. 문제가 없으면 `docs check: OK`를 출력해요. |
 
 자세한 내용은 [테스트 가이드](docs/dev/ko/testing.md)에 있어요.
@@ -79,5 +79,9 @@ sh docs/check-docs.sh
 | `make test-docker SHELLTEST_RUN=TestRepoPicker` | 각 레인의 셸 테스트에 Go `-run` 패턴을 넘겨요. |
 | `make test-docker-amd64` | 회사 호스트가 amd64라서, `latest` 레인을 `linux/amd64` 에뮬레이션으로 한 번 실행해요. 더 느려요. |
 | `make gen-shell-names` | 모든 레인의 실제 셸에서 내장 명령과 예약어 목록을 다시 만들어요. 결과는 커밋하세요. |
+| `make rb-up` | rbt 래퍼를 직접 써 볼 로컬 Review Board를 시작해요. [로컬 Review Board 서버](docs/dev/ko/testing.md#a-local-review-board-server)를 보세요. |
+| `make rb-down` | 멈추고 데이터는 남겨요. |
+| `make rb-clean` | 데이터와 받아 온 이미지까지 함께 지워요. |
+| `make rb-smoke` | 진짜 rbt로 하는, 직접 골라서 하는 끝에서 끝까지 확인이에요. 네트워크가 필요하고 `make test-docker`에는 들어가지 않아요. |
 
 `DOCKER`, `IMAGE`, `DOCKER_PLATFORM`도 Makefile 변수예요. 테스트 가이드에 전부 정리되어 있어요.

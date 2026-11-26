@@ -97,7 +97,7 @@
 </tr>
 <tr>
 <td><code>make docker-clean</code></td>
-<td>Removes every container, image and builder this project left in Docker, and nothing else.</td>
+<td>Removes every container, image, volume, network and builder this project left in Docker, including the local Review Board and its pinned images, and nothing else.</td>
 </tr>
 <tr>
 <td><code>sh docs/check-docs.sh</code></td>
@@ -160,6 +160,22 @@
 <tr>
 <td><code>make gen-shell-names</code></td>
 <td>Regenerates the committed lists of shell builtins and reserved words from the real shells in every lane. Commit the result.</td>
+</tr>
+<tr>
+<td><code>make rb-up</code></td>
+<td>Starts a local Review Board for trying the rbt wrapper by hand. See <a href="dev-testing.html#a-local-review-board-server">A local Review Board server</a>.</td>
+</tr>
+<tr>
+<td><code>make rb-down</code></td>
+<td>Stops it and keeps its data.</td>
+</tr>
+<tr>
+<td><code>make rb-clean</code></td>
+<td>Removes it with its data and its pulled images.</td>
+</tr>
+<tr>
+<td><code>make rb-smoke</code></td>
+<td>An opt-in end-to-end check with the real rbt. It needs the network and is not part of <code>make test-docker</code>.</td>
 </tr>
 </tbody>
 </table>

@@ -26,7 +26,7 @@ The shell tests run in lanes. A lane is a Docker image with pinned versions of b
 | `make test` | Runs `go test ./...` on the host. Safe on any machine: the shell tests notice they are not in a lane and skip. |
 | `make test-docker` | Builds each lane image (`min`, `fish31`, `latest`) and runs the shell tests in a locked-down, non-root container. Every lane runs even after one fails, and the exit status is 1 if any lane failed. |
 | `make sandbox` | Opens a shell in a throwaway Linux container that holds only this repository's source, so you can build, install and try my-workspace by hand. |
-| `make docker-clean` | Removes every container, image and builder this project left in Docker, and nothing else. |
+| `make docker-clean` | Removes every container, image, volume, network and builder this project left in Docker, including the local Review Board and its pinned images, and nothing else. |
 | `sh docs/check-docs.sh` | Checks the documentation. Run it after every docs change; it prints `docs check: OK` when all is well. |
 
 The [testing guide](docs/dev/testing.md) explains all of this in detail. It also shows [how to try the tool in the sandbox](docs/dev/testing.md#trying-my-workspace-by-hand-in-a-sandbox) and [how to keep Docker tidy](docs/dev/testing.md#keeping-docker-tidy). Less frequent targets are listed under [Other make targets](#other-make-targets) at the end of this page.
@@ -77,5 +77,9 @@ You need these less often. Each one is described in full in the testing guide.
 | `make test-docker SHELLTEST_RUN=TestRepoPicker` | Passes a Go `-run` pattern to the shell tests in each lane. |
 | `make test-docker-amd64` | Runs the `latest` lane once under `linux/amd64` emulation, because company hosts are amd64. Slower. |
 | `make gen-shell-names` | Regenerates the committed lists of shell builtins and reserved words from the real shells in every lane. Commit the result. |
+| `make rb-up` | Starts a local Review Board for trying the rbt wrapper by hand. See [A local Review Board server](docs/dev/testing.md#a-local-review-board-server). |
+| `make rb-down` | Stops it and keeps its data. |
+| `make rb-clean` | Removes it with its data and its pulled images. |
+| `make rb-smoke` | An opt-in end-to-end check with the real rbt. It needs the network and is not part of `make test-docker`. |
 
 `DOCKER`, `IMAGE` and `DOCKER_PLATFORM` are Makefile variables too; the testing guide lists them all.
