@@ -33,6 +33,12 @@ type MergeReport struct {
 // only when, something is added; a merge that adds nothing returns the existing
 // bytes unchanged. An existing file with no content takes the incoming bytes
 // as they are. An incoming schema above 1 is an error.
+//
+// Since D-30 config files carry every known key, blank when unset, and a blank
+// means unset on both sides: an existing blank (an empty string, an empty list
+// or an empty mapping, like a null) is filled by the bundle's value and listed in
+// Added, with the key's own comment kept; an incoming blank or null never
+// overwrites a value and is counted Same, never Kept (T-04.4-20).
 func MergeConfig(existing, incoming []byte) ([]byte, MergeReport, error) {
 	if len(bytes.TrimSpace(existing)) == 0 {
 		return incoming, MergeReport{Written: true}, nil
@@ -96,8 +102,12 @@ func mergeMapping(ex, in *yamlio.Node, prefix string, rep *MergeReport) {
 			rep.Added = append(rep.Added, path)
 		case exV.Kind == yamlio.MappingNode && v.Kind == yamlio.MappingNode:
 			mergeMapping(exV, v, path, rep)
-		case exV.Kind == yamlio.ScalarNode && isNull(exV) && !isNull(v):
-			// `settings:` with nothing after it holds no value: the bundle's fills it.
+		case isUnset(v):
+			// A blank or null in the bundle is unset: it never blocks or overwrites.
+			rep.Same++
+		case isUnset(exV):
+			// `settings:` with nothing after it, `theme: ""`, `columns: []` hold no
+			// value: the bundle's fills it, the key's comment stays.
 			keepComments(cloneNode(v), exV)
 			rep.Added = append(rep.Added, path)
 		case sameValue(exV, v):
@@ -155,6 +165,18 @@ func cloneNode(n *yamlio.Node) *yamlio.Node {
 
 func isNull(n *yamlio.Node) bool {
 	return n.Kind == yamlio.ScalarNode && n.Tag == "!!null"
+}
+
+// isUnset reports whether a node holds no value (D-30): a null, an empty string
+// (quoted either way), an empty list or an empty mapping.
+func isUnset(n *yamlio.Node) bool {
+	switch n.Kind {
+	case yamlio.ScalarNode:
+		return isNull(n) || (n.ShortTag() == "!!str" && n.Value == "")
+	case yamlio.SequenceNode, yamlio.MappingNode:
+		return len(n.Content) == 0
+	}
+	return false
 }
 
 // topMapping is the top-level mapping of a parsed document.

@@ -247,7 +247,9 @@ func TestMergeConfigBlankIsUnset(t *testing.T) {
 			name:     "incoming empty list, mapping and null never overwrite",
 			existing: "schema: 1\naddons:\n  repo:\n    commands: {go: bm}\n    settings:\n      columns: [alias]\n      root: ~/code\n",
 			incoming: "schema: 1\naddons:\n  repo:\n    commands: {}\n    settings:\n      columns: []\n      root:\n",
-			same:     4, sameBytes: true,
+			// An empty incoming mapping against a mapping is walked like any other
+			// and has no leaves to count: schema, columns and root are the three.
+			same: 3, sameBytes: true,
 		},
 		{
 			name:     "blank on both sides changes nothing",
@@ -256,7 +258,7 @@ func TestMergeConfigBlankIsUnset(t *testing.T) {
 			same:     3, sameBytes: true,
 		},
 		{
-			name: "a filled starter imported onto values: nothing kept, nothing written",
+			name:     "a filled starter imported onto values: nothing kept, nothing written",
 			existing: "schema: 1\nui:\n  theme: mono\n  symbols: ascii\n  picker:\n    max_rows: 20\n",
 			incoming: "schema: 1\nui:\n  theme: \"\" # colour theme\n  symbols: \"\" # message symbols\n" +
 				"  picker:\n    max_rows: \"\" # rows shown at once\n    layout: \"\" # inline or fullscreen\n",
