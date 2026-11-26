@@ -1154,6 +1154,8 @@ func TestDetectForPost(t *testing.T) {
 		{"-r 5", selected(builtin), ownFlags{}, []string{"-r", "5"}},
 		{"-u", selected(builtin), ownFlags{}, []string{"-u"}},
 		{"bug_detect off", selected(off), ownFlags{}, nil},
+		{"post --help", selected(builtin), ownFlags{}, []string{"--help"}},
+		{"post -h", selected(builtin), ownFlags{}, []string{"--summary", "s", "-h"}},
 	} {
 		t.Run("skipped: "+tc.name, func(t *testing.T) {
 			w := newWrapEnv(t, nil, nil, nil)

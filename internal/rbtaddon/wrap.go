@@ -452,7 +452,8 @@ var scanForPost = scanGitForBugs
 // kind: no --bug, no --no-bugs, and none of --bugs-closed, -r or -u in the words
 // after the verb in any spelling. passed() is wider than the option scan on
 // purpose: never add a bug next to one the user mentioned, and never to an update
-// of an existing request. update builds its own plan and never calls this.
+// of an existing request. A help call (-h, --help) is skipped too. update builds
+// its own plan and never calls this.
 //
 // Otherwise the branch and the commits since the base (the profile's tracking
 // branch first) are scanned and matched with the profile's patterns, or the
@@ -460,7 +461,9 @@ var scanForPost = scanGitForBugs
 // after a hand edit, is ignored with one line and the post goes on (doctor names
 // it).
 func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detection {
-	if sel.Profile == nil || !sel.Profile.detectOn() || own.NoBugs || len(own.Bugs) > 0 {
+	// A help call (post -h, post --help) posts nothing, so it is never asked about.
+	if sel.Profile == nil || !sel.Profile.detectOn() || own.NoBugs || len(own.Bugs) > 0 ||
+		helpAsked(slices.Concat([]string{"rbt", "post"}, words)) {
 		return detection{}
 	}
 	for _, dest := range []string{"bugs_closed", "rid", "update"} {
