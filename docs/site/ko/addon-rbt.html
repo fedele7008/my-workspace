@@ -114,11 +114,17 @@
 <li><a href="#saving-review-requests">리뷰 요청 저장하기</a></li>
 <li><a href="#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a></li>
 <li><a href="#bugs-and-aliases">버그와 별칭</a></li>
+<li><a href="#telling-aliases-from-bugs">별칭과 버그 구별하기</a></li>
 <li><a href="#updating-a-review">리뷰 업데이트하기</a></li>
 <li><a href="#searching">검색하기</a></li>
 </ul>
 </li>
-<li><a href="#commands">명령 참조</a></li>
+<li><a href="#commands">명령 참조</a>
+<ul>
+<li><a href="#picking-a-name">이름이 없거나 분명하지 않을 때</a></li>
+<li><a href="#form-keys">양식의 키</a></li>
+</ul>
+</li>
 <li><a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></li>
 <li><a href="#checking-with-doctor">doctor로 점검하기</a></li>
 <li><a href="#common-problems">자주 만나는 문제</a></li>
@@ -354,11 +360,11 @@ usage: rbt [--profile NAME | -P NAME] [--no-profile] [--dry-run] &lt;rbt command
 rbt applies your rbt profile to every rbt command and adds these:
   rbt alias    name review requests so `update` can post to them: add, ls, edit, rm
   rbt bug      bugs that hold review requests: add, ls, show, edit, rm
-  rbt link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  rbt link     link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links
   rbt profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
-  rbt search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
-  rbt unlink   remove the link of this repo, or of the key given
-  rbt update   post new changes to the review request an alias or bug names, refused on any other server; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
+  rbt search   pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
+  rbt unlink   remove the link of this repo, or of the key given; else pick it
+  rbt update   post new changes to the review request an alias or bug names, refused on any other server; no name, or one that names nothing or both kinds, picks it; alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
 wrapper flags (taken out before rbt sees the line):
   --profile NAME, -P NAME  use this rbt profile for this call
@@ -457,9 +463,10 @@ the original rbt: rbt-ordinary</code></pre>
 <span class="p">$ </span>review profile add draft --server https://rb.example.com --extra --depends-on=12
 <span class="e">added rbt profile draft</span>
 <span class="p">$ </span>review profile ls
-work   https://rb.example.com
-draft  https://rb.example.com</code></pre>
-<figcaption>프로필 두 개예요. 목록에는 프로필마다 서버가 파일 순서대로 나와요.</figcaption>
+profile  server                  default
+work     https://rb.example.com
+draft    https://rb.example.com</code></pre>
+<figcaption>프로필 두 개가 파일 순서대로 나와요. 애드온의 다른 목록처럼 첫 줄은 열 이름을 알려 줘요. default 열은 기본 프로필을 표시해요.</figcaption>
 </figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cat ~/.config/my-workspace/rbt.yaml
@@ -488,7 +495,7 @@ profiles:
 <figcaption>브랜치 패턴과 링크는 프로필을 추가할 때 검사해요. 두 실수 모두 종료 코드 2로 끝나요.</figcaption>
 </figure>
 <p>링크는 <code>rbt.yaml</code>에 평문으로 저장되고 화면에도 출력돼요. 링크에 비밀번호나 토큰을 넣지 마세요.</p>
-<p><code>review profile edit NAME</code>은 현재 값이 채워진 양식을 다시 열거나, 준 옵션만 바꿔요. 빈 값은 그 옵션을 지우고, <code>--extra</code>는 extra 옵션 전체를 준 값들로 바꾸고, <code>--no-extra</code>는 extra 옵션을 모두 지워요. Esc나 Ctrl-C로 양식을 닫으면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</p>
+<p><code>review profile edit [NAME]</code>은 현재 값이 채워진 양식을 다시 열거나, 준 옵션만 바꿔요. 이름이 없거나 어느 프로필과도 맞지 않으면, 터미널에서는 먼저 프로필을 고를 수 있어요. <a href="#picking-a-name">이름이 없거나 분명하지 않을 때</a>를 보세요. 빈 값은 그 옵션을 지우고, <code>--extra</code>는 extra 옵션 전체를 준 값들로 바꾸고, <code>--no-extra</code>는 extra 옵션을 모두 지워요. Esc나 Ctrl-C로 양식을 닫으면 아무것도 쓰지 않고 종료 코드 130으로 끝나요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
 <span class="e">review profile add: rbt profile draft already exists</span>
@@ -499,7 +506,7 @@ profiles:
 <span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run</span></code></pre>
 <figcaption>이미 있는 이름과 rbt 0.6에 없는 옵션은 종료 코드 2로 거부해요. 비밀번호 경고는 추가를 막지 않아요.</figcaption>
 </figure>
-<p><code>review profile rm NAME</code>은 프로필을 지워요. 저장소가 연결되어 있는 동안에는 거부하고 그 연결을 보여 줘요. <code>--force</code>를 주면 먼저 <code>rbt.yaml</code>을 백업하고, 프로필과 그 연결, 기본 프로필 자리를 한꺼번에 지워요. <a href="#linking-repos">저장소 연결하기</a>를 보세요.</p>
+<p><code>review profile rm [NAME]</code>은 프로필을 지워요. 터미널에서는 먼저 <code>remove rbt profile draft? [y/N]</code>라고 묻고, <code>y</code>나 <code>yes</code>라고 답해야만 지워요. 터미널이 없으면 입력한 이름은 묻지 않고 지워서 스크립트가 계속 동작해요. 저장소가 연결되어 있는 동안에는 거부하고 그 연결을 보여 줘요. <code>--force</code>를 주면 먼저 <code>rbt.yaml</code>을 백업하고, 프로필과 그 연결, 기본 프로필 자리를 한꺼번에 지워요. <a href="#linking-repos">저장소 연결하기</a>를 보세요.</p>
 <h3 id="choosing-a-profile"><a class="anchor" href="#choosing-a-profile">프로필 고르기</a></h3>
 <p>호출 하나에 쓸 프로필은 여러 가지가 정할 수 있어요. 가장 먼저 해당하는 것이 이겨요.</p>
 <ol>
@@ -543,7 +550,7 @@ rbt post
 <span class="e">rbt: rbt profile nope does not exist (from --profile); see review profile ls</span></code></pre>
 <figcaption>한 번의 호출만 다른 프로필을 써요. 없는 프로필은 종료 코드 2로 거부하고 아무것도 실행하지 않아요.</figcaption>
 </figure>
-<p><code>review profile use NAME --global</code>은 모든 터미널의 기본 프로필을 정하고, <code>review profile use --auto --global</code>은 기본 프로필을 없애요. <code>review profile use --auto</code>만 실행하면 이 터미널의 전환이 끝나요. 터미널의 상태는 셸 함수만 바꿀 수 있기 때문에, 이 명령들은 평범한 셸에서 입력하도록 만들어졌어요.</p>
+<p><code>review profile use NAME --global</code>은 모든 터미널의 기본 프로필을 정하고, <code>review profile use --auto --global</code>은 기본 프로필을 없애요. <code>review profile use --auto</code>만 실행하면 이 터미널의 전환이 끝나요. 터미널의 상태는 셸 함수만 바꿀 수 있기 때문에, 이 명령들은 평범한 셸에서 입력하도록 만들어졌어요. 이름 없이 <code>review profile use</code>를 실행하면 터미널에서 프로필을 고를 수 있고, 터미널이 없으면 프로필 목록을 보여 주고 종료 코드 75로 끝나요.</p>
 <p>프로필을 적용하는 호출은 먼저 stderr로 <code>→ rbt profile work (linked to p72)</code> 같은 줄을 한 줄 출력해서, 어떤 설정이 쓰였는지 항상 볼 수 있어요. 파이프에는 여전히 rbt 자신의 출력만 흘러요. 이 터미널의 전환이 이미 지운 프로필을 가리키고 있으면, 호출은 종료 코드 2와 해결 방법을 알려 주며 멈추고 조용히 기본 프로필로 돌아가는 일은 절대 없어요.</p>
 <h3 id="rbt-0-6-and-your-own-options"><a class="anchor" href="#rbt-0-6-and-your-own-options">RBTools 0.6과 내가 준 옵션</a></h3>
 <p>애드온은 내가 입력한 것을 덮어쓰지 않아요. 프로필 옵션은 내가 그 옵션을 직접 주지 않았을 때만 붙여요. 긴 형태, <code>--option=value</code>, 짧은 형태, rbt가 같은 옵션으로 읽을 줄임 표기 중 어떤 모양이든 마찬가지예요. 내가 준 <code>--target-groups qa</code>가 프로필의 <code>target_groups</code>보다 우선하고, 프로필의 나머지는 그대로 적용돼요. 옵션은 명령 이름 바로 뒤에, 하나씩 <code>--option=value</code> 한 단어로 붙어요.</p>
@@ -552,19 +559,21 @@ rbt post
 <p>RBTools 0.6에는 JSON 출력도 없고 별칭 명령도 없어요. 애드온은 <code>rbt post</code>가 출력하는 <code>Review request #N posted.</code> 줄에서 리뷰 요청 번호를 읽어요. <a href="#saving-review-requests">리뷰 요청 저장하기</a>를 보세요.</p>
 <h2 id="linking-repos"><a class="anchor" href="#linking-repos">저장소를 프로필에 연결하기</a></h2>
 <p>연결(link)은 저장소를 rbt 프로필에 묶어 두는 거예요. 그러면 그 저장소 안의 모든 rbt 명령이 말하지 않아도 그 프로필을 써요. 연결은 <code>rbt.yaml</code>에 저장돼요. repo 애드온 자체의 목록은 바뀌지 않아요. 지금 어느 저장소에 있는지는 애드온이 repo 애드온에 물어서 알기 때문에 repo 애드온이 켜져 있어야 해요. <a href="addon-repo.html#used-by-other-add-ons">다른 애드온에서 쓰는 방식</a>을 보세요.</p>
-<p><code>review link PROFILE</code>은 지금 있는 저장소를 연결해요. <code>review link REPO PROFILE</code>은 이름으로 저장소를 연결하고, 인자 없는 <code>review link</code>는 연결 목록을 보여 주고, <code>review unlink</code>는 연결을 지워요.</p>
+<p><code>review link PROFILE</code>은 지금 있는 저장소를 연결해요. <code>review link REPO PROFILE</code>은 이름으로 저장소를 연결하고, <code>review link ls</code>는 연결 목록을 보여 주고, <code>review unlink</code>는 연결을 지워요. 없는 프로필 이름을 써도 터미널에서는 막다른 길이 아니에요. 입력한 이름이 필터에 채워진 채로 프로필 피커가 열려요. 인자 없는 <code>review link</code>는 저장소를 고른 뒤 프로필을 고르게 해 줘요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>review link
+<pre><code><span class="p">$ </span>review link ls
 no rbt profile links
 <span class="p">$ </span>review link work
 <span class="e">linked p72 -&gt; work</span>
-<span class="p">$ </span>review link
-p72 -&gt; work
+<span class="p">$ </span>review link ls
+repo  profile
+p72   work
 <span class="p">$ </span>review link p73 draft
 <span class="e">linked p73 -&gt; draft</span>
-<span class="p">$ </span>review link
-p72 -&gt; work
-p73 -&gt; draft
+<span class="p">$ </span>review link ls
+repo  profile
+p72   work
+p73   draft
 <span class="p">$ </span>review profile
 work (linked to p72)
 <span class="p">$ </span>rbt --dry-run diff
@@ -573,6 +582,17 @@ rbt diff --server=https://rb.example.com --repository=core
 <span class="e">injected: --server=https://rb.example.com (profile work)</span>
 <span class="e">injected: --repository=core (profile work)</span></code></pre>
 <figcaption>연결 두 개와, 지금 있는 저장소의 연결을 골라 쓰는 래퍼예요.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review link p72 nope
+<span class="e">no rbt profile nope</span>
+<span class="e">review link: which profile?</span>
+<span class="e">   profile  server                  default</span>
+<span class="e">   work     https://rb.example.com</span>
+<span class="e">   draft    https://rb.example.com</span>
+<span class="p">$ </span>review link
+<span class="e">review link: name the repo and profile, or list the links with review link ls</span></code></pre>
+<figcaption>여기에는 터미널이 없어서 아무것도 고르지 않았고 연결하지도 않았으며, 둘 다 종료 코드 75로 끝났어요. 터미널에서는 첫 번째 명령이 nope를 입력한 채로 프로필 피커를 열고, 두 번째 명령은 저장소를 고른 뒤 프로필을 고르게 해 줘요.</figcaption>
 </figure>
 <p>repo 애드온이 꺼져 있거나 제때 답하지 않으면, 호출은 저장소에 연결이 없는 것처럼 계속 진행하고 이유를 알려 주는 안내를 한 줄 출력해요. rbt가 막힐 만큼 중요한 일은 아니기 때문이에요.</p>
 <h3 id="link-patterns"><a class="anchor" href="#link-patterns">패턴</a></h3>
@@ -586,37 +606,40 @@ rbt diff --server=https://rb.example.com --repository=core
 <span class="p">$ </span>review link 'p*' draft
 <span class="e">linked p* -&gt; draft</span>
 <span class="e">p72 now matches two links: p7* and p*; add an exact link (review link p72 &lt;profile&gt;)</span>
-<span class="p">$ </span>review link
-p73 -&gt; draft
-p7* -&gt; work  (glob)
-p*  -&gt; draft  (glob)
+<span class="p">$ </span>review link ls
+repo  profile  note
+p73   draft
+p7*   work     glob
+p*    draft    glob
 <span class="p">$ </span>rbt --dry-run diff
 <span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span>
 <span class="p">$ </span>review link p72 work
 <span class="e">linked p72 -&gt; work</span>
 <span class="p">$ </span>review unlink 'p*'
 <span class="e">unlinked p*</span>
-<span class="p">$ </span>review link
-p73 -&gt; draft
-p7* -&gt; work  (glob)
-p72 -&gt; work
+<span class="p">$ </span>review link ls
+repo  profile  note
+p73   draft
+p7*   work     glob
+p72   work
 <span class="p">$ </span>review profile
 work (linked to p72)</code></pre>
 <figcaption>패턴 두 개가 p72와 맞아요. 정확한 연결이나 --profile로 정리할 수 있어요.</figcaption>
 </figure>
 <h3 id="renamed-repos"><a class="anchor" href="#renamed-repos">저장소 이름을 바꿀 때</a></h3>
-<p>저장소 이름을 바꿔도 연결은 계속 동작해요. <code>repo edit p72 --alias p72b</code>나 <code>repo mv</code>를 하면 repo 애드온이 rbt 애드온에 알리고, rbt 애드온이 정확한 연결을 고쳐 써요. 패턴은 적은 그대로 두고, 이름 변경 때문에 패턴이 주는 프로필이 달라지면 경고해요. 이미 없는 저장소로의 연결은 그대로 남겨 두고, <code>review link</code>와 doctor가 끊어진(dangling) 연결로 보여 줘요.</p>
+<p>저장소 이름을 바꿔도 연결은 계속 동작해요. <code>repo edit p72 --alias p72b</code>나 <code>repo mv</code>를 하면 repo 애드온이 rbt 애드온에 알리고, rbt 애드온이 정확한 연결을 고쳐 써요. 패턴은 적은 그대로 두고, 이름 변경 때문에 패턴이 주는 프로필이 달라지면 경고해요. 이미 없는 저장소로의 연결은 그대로 남겨 두고, <code>review link ls</code>와 doctor가 끊어진(dangling) 연결로 보여 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review link p72 work
 <span class="e">linked p72 -&gt; work (already linked)</span>
 <span class="p">$ </span>repo edit p72 --alias p72b
 <span class="e">updated p72b</span>
 <span class="e">my-workspace: rbt: repo.renamed: renamed rbt profile link p72 -&gt; p72b</span>
-<span class="p">$ </span>review link
-p73     -&gt; draft
-p7*     -&gt; work  (glob)
-p72b    -&gt; work
-nothere -&gt; work  (dangling: no repo nothere)</code></pre>
+<span class="p">$ </span>review link ls
+repo     profile  note
+p73      draft
+p7*      work     glob
+p72b     work
+nothere  work     dangling: no repo nothere</code></pre>
 <figcaption>이름 변경으로 p72 연결이 p72b로 옮겨 갔어요. nothere 연결은 그 이름의 저장소가 생길 때까지 기다려요.</figcaption>
 </figure>
 <h3 id="the-link-question"><a class="anchor" href="#the-link-question">연결 질문</a></h3>
@@ -634,14 +657,32 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 <h3 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">리뷰 요청 저장하기</a></h3>
 <p><code>rbt post</code>가 성공해서 애드온이 처음 보는 리뷰 요청이 생기면, 애드온이 짧은 이름인 별칭(alias)으로 저장할지 물어봐요. 새 요청뿐 아니라 저장한 적 없는 번호를 준 <code>rbt post -r NUMBER</code>도 해당돼요.</p>
 <p>이 질문은 rbt가 끝난 뒤에 나오고, rbt 자신의 출력과 종료 상태는 절대 바뀌지 않아요. 애드온은 rbt의 출력이 터미널로 가는 길에 읽어요. 터미널에서는 rbt가 여전히 터미널에 쓰기 때문에, 로그인 안내와 <code>Username:</code> 프롬프트가 애드온 없이 쓸 때와 같은 순서로 나타나요.</p>
-<p>터미널에서는 <code>save review request #5001 (https://rb.example.com)</code> 같은 제목의 작은 양식이 열려요.</p>
+<p>터미널에서는 <code>save review request #5001 (https://rb.example.com)</code> 같은 제목의 작은 양식이 열려요. 칸은 이 순서로 나와요.</p>
 <ul>
-<li><code>existing bugs (space picks)</code>: 전에 저장한 버그를 골라요. 저장한 버그가 있을 때만 이 줄이 나와요.</li>
-<li><code>new bug (optional)</code>: 새 버그를 입력해요. 쉼표로 구분하면 여러 개도 돼요.</li>
+<li><code>new bug (optional)</code>: 맨 처음에 있고 커서도 여기서 시작해요. 새 버그를 입력해요. 쉼표로 구분하면 여러 개도 돼요. 이 게시물의 버그 ID 가운데 아직 저장하지 않은 것은 미리 채워져 있어요.</li>
+<li><code>existing bugs (space picks)</code>: 전에 저장한 버그를 골라요. 이 게시물의 버그가 체크된 채 맨 앞에 오고, 나머지는 최근에 쓴 것부터 나와요. 저장한 버그가 있을 때만 이 목록이 나와요.</li>
 <li><code>alias</code>: 제안이 미리 채워져 있어요. 저장소 이름에 현재 git 브랜치를 붙인 <code>p72-fix-login</code> 같은 이름이에요. 겹치지 않게 <code>-2</code> 같은 번호가 붙고, 고칠 수 있어요.</li>
 <li><code>note (optional)</code>: 기억해 두고 싶은 내용이에요.</li>
 </ul>
-<p>게시할 때 버그 ID를 붙였다면 양식이 그 ID로 미리 채워진 채 열려요. 전에 저장한 버그는 체크돼 있고, 새 버그는 새 버그 줄에 입력돼 있어요. <a href="#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a>를 보세요.</p>
+<p>지금 있는 칸 아래에는 그 칸에서 동작하는 키를 알려 주는 줄이 있어요. 목록에서는 <code>space pick</code>, <code>tab/ctrl+j next field</code> 같은 내용이에요. <a href="#form-keys">양식의 키</a>를 보세요. 게시할 때 버그 ID를 붙였다면 양식이 그 ID로 미리 채워진 채 열려요. <a href="#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a>를 보세요.</p>
+<figure class="term" data-ui>
+<pre><code>save review request #5012 (https://rb.example.com)
+  new bug (optional)
+  &gt;
+
+┃ existing bugs (space picks)
+┃ &gt; ✓ JIRA-1240
+┃   • JIRA-1234
+
+  alias
+  &gt; p72-main
+
+  note (optional)
+  &gt;
+
+space pick • tab/ctrl+j next • shift+tab/ctrl+k prev • enter save • esc cancel</code></pre>
+<figcaption>너비 80칸 터미널에서 <code>rbt post --bug JIRA-1240</code>을 실행한 뒤 Tab을 한 번 눌러 목록으로 옮긴 모습이에요. 왼쪽의 막대는 지금 있는 칸을 표시해요. JIRA-1240은 게시물에 붙어 왔기 때문에 체크된 채 맨 앞에 있어요. 터미널이 더 넓으면 <code>move in list</code>가 들어간 더 긴 안내가 나와요.</figcaption>
+</figure>
 <p>Enter는 저장하고 Esc는 건너뛰어요. 서버도 요청과 함께 저장돼요. 내가 준 <code>--server</code>, 없으면 프로필의 서버, 그것도 없으면 rbt가 출력한 주소이고, 이때는 출력에서 알아낸 값이라고 표시해요.</p>
 <p>터미널이 없으면 양식이 없고, 무슨 일이 일어나는지는 버그 ID에 따라 달라요.</p>
 <ul>
@@ -768,12 +809,15 @@ rbt post --server=https://rb.example.com
 <span class="e">created bug JIRA-1234 (see review bug edit)</span>
 <span class="e">recorded review request 4567 on https://rb.example.com as p72-fix</span>
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234
 <span class="p">$ </span>review bug ls
-JIRA-1234  1 request
+bug        requests  title
+JIRA-1234  1
 <span class="p">$ </span>review bug show JIRA-1234
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
-<figcaption>아직 없는 버그는 그 아래에 요청을 분류할 때 만들어져요.</figcaption>
+<figcaption>아직 없는 버그는 그 아래에 요청을 분류할 때 만들어져요. 목록마다 첫 줄은 열 이름을 알려 줘요.</figcaption>
 </figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review bug add JIRA-9 --title 'login redirect'
@@ -781,19 +825,42 @@ p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
 <span class="p">$ </span>review alias add 4570 hotfix --bug JIRA-9 --bug JIRA-1234
 <span class="e">recorded review request 4570 on https://rb.example.com as hotfix</span>
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234
 hotfix   #4570  https://rb.example.com  JIRA-9, JIRA-1234
 <span class="p">$ </span>review bug ls
-JIRA-1234  2 requests
-JIRA-9     1 request  login redirect
+bug        requests  title
+JIRA-1234  2
+JIRA-9     1         login redirect
 <span class="p">$ </span>review alias edit hotfix --drop-bug JIRA-9
 <span class="e">updated review request alias hotfix</span>
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234
 hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
 <figcaption>요청 하나를 버그 두 개 아래에 두었다가 하나에서 뺐어요. 마지막 열은 버그이고, 없으면 unfiled예요.</figcaption>
 </figure>
-<p><code>review alias add NUMBER NAME</code>은 리뷰 요청을 손으로 저장해요. <code>--server</code>가 없으면 적용되는 프로필의 서버를 써요. <code>review alias edit NAME</code>은 이름을 바꾸고, <code>--bug</code>로 버그를 더 추가하고, <code>--drop-bug</code>로 한 버그에서 빼고, <code>--no-bug</code>로 모든 버그에서 빼요. <code>--note</code>는 메모를 정하거나 지워요. <code>review bug edit</code>은 버그의 제목과 메모를 바꿔요.</p>
+<p><code>review alias add NUMBER NAME</code>은 리뷰 요청을 손으로 저장해요. <code>--server</code>가 없으면 적용되는 프로필의 서버를 써요. <code>review alias edit [NAME]</code>은 이름을 바꾸고, <code>--bug</code>로 버그를 더 추가하고, <code>--drop-bug</code>로 한 버그에서 빼고, <code>--no-bug</code>로 모든 버그에서 빼요. <code>--note</code>는 메모를 정하거나 지워요. 이런 플래그를 하나도 주지 않으면, 터미널에서는 게시 뒤에 나오는 것과 같은 양식이 그 별칭의 버그, 이름, 메모로 채워진 채 열려요. 터미널이 없으면 플래그가 적어도 하나 있어야 해요. <code>review bug edit</code>은 버그의 제목과 메모를 바꿔요.</p>
+<p><code>review bug add [ID]</code>는 버그를 기록해요. ID를 주지 않으면 터미널에서 ID, 제목, 메모를 묻는 작은 양식이 열리고, 그 아래에 새 버그를 분류해 넣을 리뷰 요청 목록이 이어져요. 여러 개를 골라도 되고 하나도 고르지 않아도 돼요. <code>--title</code>처럼 명령줄에서 준 옵션은 양식에서 그 칸을 건너뛰게 해요. 터미널이 없으면 ID가 꼭 있어야 해요.</p>
+<figure class="term" data-ui>
+<pre><code>add a bug
+┃ bug ID
+┃ &gt;
+
+  title (optional)
+  &gt;
+
+  note (optional)
+  &gt;
+
+  file it under review requests (space picks; none leaves it unfiled)
+  &gt; • p72-fix    #4567  JIRA-1234, JIRA-1240
+    • hotfix     #4570  JIRA-1234
+    • JIRA-1240  #4580  unfiled
+
+↑/↓ ctrl+n/p ctrl+j/k move • enter save • esc cancel</code></pre>
+<figcaption>터미널에서 실행한 <code>review bug add</code>예요. ID가 비어 있으면 Tab으로 넘어가지 않고, 양식이 <code>a bug id must not be empty</code>라고 알려 줘요.</figcaption>
+</figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review alias add 4567 again
 <span class="e">review alias add: review request 4567 on https://rb.example.com is already recorded as alias p72-fix</span>
@@ -801,40 +868,99 @@ hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
 <span class="e">review alias add: review request alias p72-fix is already used (review request 4567 on https://rb.example.com)</span></code></pre>
 <figcaption>요청은 한 번만 저장하고, 이름은 한 번만 써요. 둘 다 종료 코드 2로 거부해요.</figcaption>
 </figure>
-<p>지우는 일은 언제나 기록에만 해당해요. <code>review alias rm NAME</code>은 별칭을 잊고, <code>review bug rm ID</code>는 버그를 잊되 그 요청은 남겨 둬요. 둘 다 서버에 있는 리뷰는 건드리지 않아요.</p>
+<p>지우는 일은 언제나 기록에만 해당해요. <code>review alias rm [NAME]</code>은 별칭을 잊고, <code>review bug rm [ID]</code>는 버그를 잊되 그 요청은 남겨 둬요. 둘 다 서버에 있는 리뷰는 건드리지 않아요. 터미널에서는 둘 다 <code>remove alias hotfix (review request 4570 on https://rb.example.com)? [y/N]</code>처럼 먼저 물어보고, <code>y</code>나 <code>yes</code>가 아닌 답에는 <code>nothing removed</code>를 출력해요. 터미널이 없으면 입력한 이름은 묻지 않고 지워서 스크립트가 계속 동작해요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review alias rm hotfix
 <span class="e">removed review request alias hotfix</span>
 <span class="p">$ </span>review bug rm JIRA-9
 <span class="e">removed bug JIRA-9</span></code></pre>
 </figure>
-<p><code>bug_url</code>이 있는 프로필은 그 버그에 트래커 링크를 붙여 줘요. <code>review bug ls</code>는 버그마다 링크를 뒤에 보여 주고, <code>review bug show</code>는 마지막에 <code>link:</code> 줄을 보여 줘요. 버그는 자신이 만들어질 때의 프로필 링크를 써요. 그 프로필이 없어졌다면 지금 쓰는 프로필의 링크를 써요. <code>bug_url</code>이 없으면 아무것도 더해지지 않아요.</p>
+<p><code>bug_url</code>이 있는 프로필은 그 버그에 트래커 링크를 붙여 줘요. <code>review bug ls</code>는 마지막 열에 링크를 보여 주고, <code>review bug show</code>는 마지막에 <code>link:</code> 줄을 보여 줘요. 버그는 자신이 만들어질 때의 프로필 링크를 써요. 그 프로필이 없어졌다면 지금 쓰는 프로필의 링크를 써요. <code>bug_url</code>이 없으면 아무것도 더해지지 않아요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review bug ls
-JIRA-1234  2 requests  https://jira.example/browse/JIRA-1234
-JIRA-1240  1 request  https://jira.example/browse/JIRA-1240
+bug        requests  title  link
+JIRA-1234  2                https://jira.example/browse/JIRA-1234
+JIRA-1240  1                https://jira.example/browse/JIRA-1240
 <span class="p">$ </span>review bug show JIRA-1234
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234, JIRA-1240
 hotfix   #4570  https://rb.example.com  JIRA-1234
 link: https://jira.example/browse/JIRA-1234</code></pre>
 <figcaption>work 프로필은 <code>bug_url</code>이 <code>https://jira.example/browse/{id}</code>로 설정돼 있어요.</figcaption>
 </figure>
+<h3 id="telling-aliases-from-bugs"><a class="anchor" href="#telling-aliases-from-bugs">별칭과 버그 구별하기</a></h3>
+<p>별칭과 버그 ID는 둘 다 짧은 이름이라서, 한 단어가 둘 다일 수 있어요. 어떤 리뷰 요청의 별칭 <code>JIRA-1240</code>과, 다른 요청들을 담은 버그 <code>JIRA-1240</code>처럼요. 애드온은 세 가지 방법으로 두 종류를 구별해요.</p>
+<p><strong>이름이 겹치면 경고해요.</strong> 버그 ID와 같은 별칭이나 별칭과 같은 버그 ID도 저장은 되지만, 각각을 가리키는 방법을 알려 주는 경고를 출력해요. <a href="#checking-with-doctor">doctor</a>는 이렇게 겹치는 쌍을 모두 보여 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4580 JIRA-1240
+<span class="e">JIRA-1240 is also a bug ID; use alias:JIRA-1240 to mean the alias</span>
+<span class="e">recorded review request 4580 on https://rb.example.com as JIRA-1240</span></code></pre>
+</figure>
+<p><strong>접두어를 붙일 수 있어요.</strong> 이름 앞에 <code>alias:</code>나 <code>bug:</code>를 붙이면 어느 종류인지 정할 수 있어요. 저장한 이름을 받는 모든 명령이 받아 주고, 한 종류만 받는 명령도 받아 줘서 복사한 이름은 언제나 동작해요. 종류가 맞지 않는 접두어는 종료 코드 2로 거부해요. 새 버그 ID는 <code>alias:</code>나 <code>bug:</code>로 시작할 수 없고 별칭에는 <code>:</code>가 들어갈 수 없어서, 접두어가 이름의 일부가 되는 일은 없어요. 탭 자동 완성은 접두어 없는 이름과 접두어 붙은 이름을 모두 보여 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update alias:JIRA-1240 --dry-run
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish -r 4580
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="p">$ </span>review update bug:JIRA-1240 --dry-run
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish --bugs-closed=JIRA-1234,JIRA-1240 -r 4567
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">injected: --bugs-closed=JIRA-1234,JIRA-1240 (record p72-fix)</span>
+<span class="p">$ </span>review bug show alias:p72-fix
+<span class="e">review bug show: bug show takes a bug ID, but alias:p72-fix names an alias</span>
+<span class="e">usage: review bug show [&lt;id&gt;]</span>
+<span class="e">run 'review bug show -h' for help</span></code></pre>
+<figcaption>별칭 JIRA-1240은 리뷰 요청 4580이에요. 버그 JIRA-1240은 리뷰 요청 4567인 p72-fix를 담고 있어서, 그 요청의 버그가 함께 가요. bug show는 버그만 받기 때문에 alias:는 거부돼요.</figcaption>
+</figure>
+<p><strong>피커에서는 두 구역으로 나뉘어요.</strong> <code>review search</code>와 <code>review update</code>처럼 두 종류를 함께 보여 주는 피커는 리뷰 요청과 버그를 두 구역(section)으로 나누고, 구역마다 열 이름 줄이 따로 있어요. Tab이나 오른쪽 화살표는 커서를 다음 구역의 첫 줄로, Shift-Tab이나 왼쪽 화살표는 이전 구역으로 옮겨요. 입력하는 글자는 두 구역을 함께 거르고, 맞는 것이 없는 구역은 열 이름 줄까지 통째로 숨겨요. 한 종류만 보여 주는 피커는 열 이름 줄이 하나인 목록 하나예요.</p>
+<figure class="term" data-ui>
+<pre><code>review update: which review request or bug?
+&gt;
+── review requests ──
+  alias      id     server          bugs
+▸ p72-fix    #4567  rb.example.com  JIRA-1234, JIRA-1240
+  hotfix     #4570  rb.example.com  JIRA-1234
+  JIRA-1240  #4580  rb.example.com  unfiled
+── bugs ──
+  bug        requests  title
+  JIRA-1234  2
+  JIRA-1240  1
+  5/5  tab/←→ section</code></pre>
+<figcaption>터미널에서 이름 없이 실행한 <code>review update</code>예요. 맨 아래 줄은 맞는 줄의 수를 세고, 두 구역이 보이는 동안에는 구역 사이를 옮기는 키를 알려 줘요.</figcaption>
+</figure>
+<p>여기의 <code>JIRA-1240</code>처럼 접두어 없는 이름이 별칭이면서 버그이면, 피커가 구역마다 한 줄씩 보여 주며 열리고 내가 골라요. 리뷰 요청이 하나도 없는 버그는 치지 않기 때문에, 그럴 때는 별칭이 바로 실행돼요.</p>
 <h3 id="updating-a-review"><a class="anchor" href="#updating-a-review">리뷰 업데이트하기</a></h3>
 <p><code>review update NAME</code>은 저장해 둔 리뷰 요청에 새 변경분을 올려요. NAME은 별칭이거나 <code>JIRA-1234</code> 같은 버그 ID예요. 적용되는 프로필로 <code>rbt post -r NUMBER</code>를 실행하고, 요청을 알아서 찾아 주는 rbt의 <code>-u</code>는 절대 쓰지 않아요. 덧붙이는 것은 모두 <code>rbt post</code>로 넘어가요. 다른 옵션과 올릴 리비전이 그래요.</p>
-<p>애드온은 그 이름의 별칭을 먼저 찾고, 그다음에 버그를 찾아요. 맞는 요청이 정확히 하나면 그 요청을 업데이트해요. 여럿이거나 하나도 없으면 피커가 열려서 고를 수 있어요. 터미널이 없으면 피커를 열 수 없어서, 애드온이 후보를 stderr로 나열하고, 아무것도 실행하지 않고, 종료 코드 75로 끝나요.</p>
+<p>애드온은 그 이름의 별칭과 버그를 찾아요. 맞는 요청이 정확히 하나면 그 요청을 업데이트해요. 여럿이 맞을 때, 하나도 맞지 않을 때, 이름이 별칭이면서 버그일 때, 이름을 아예 주지 않았을 때는 피커가 열려서 고를 수 있어요. 피커의 두 구역과 <code>alias:</code>, <code>bug:</code> 접두어는 <a href="#telling-aliases-from-bugs">별칭과 버그 구별하기</a>에서 설명해요. 터미널이 없으면 피커를 열 수 없어서, 애드온이 후보를 stderr로 나열하고, 아무것도 실행하지 않고, 종료 코드 75로 끝나요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review update JIRA-1234
-<span class="e">review update: which review request?</span>
-<span class="e">   alias or bug  id     server          bugs</span>
-<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
-<span class="e">   hotfix        #4570  rb.example.com  JIRA-1234</span>
+<span class="e">JIRA-1234 requests</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span>
 <span class="p">$ </span>review update fix
 <span class="e">no review request alias or bug fix</span>
-<span class="e">review update: which review request?</span>
-<span class="e">   alias or bug  id     server          bugs</span>
-<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
-<span class="e">   hotfix        #4570  rb.example.com  JIRA-1234</span></code></pre>
-<figcaption>JIRA-1234 아래에 요청이 둘이라서 어느 쪽인지 분명하지 않아요. fix와 맞는 것은 없어서 피커가 fix를 입력한 채로 열려요. 터미널이 없으면 둘 다 종료 코드 75로 끝나요. 대신 별칭을 쓰세요.</figcaption>
+<span class="e">review update: which review request or bug?</span>
+<span class="e">── review requests ──</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span>
+<span class="p">$ </span>review update JIRA-1240
+<span class="e">review update: JIRA-1240 is an alias and a bug</span>
+<span class="e">── review requests ──</span>
+<span class="e">   alias      id     server          bugs</span>
+<span class="e">   JIRA-1240  #4580  rb.example.com  unfiled</span>
+<span class="e">── bugs ──</span>
+<span class="e">   bug        requests  title</span>
+<span class="e">   JIRA-1240  1</span></code></pre>
+<figcaption>JIRA-1234 아래에 요청이 둘이라서 어느 쪽인지 분명하지 않아요. fix라는 이름은 없어서 목록을 fix로 거르고, 맞는 것이 없는 bugs 구역은 빠졌어요. JIRA-1240은 별칭이면서 버그예요. 터미널이 없으면 셋 다 종료 코드 75로 끝나고, 터미널에서는 셋 다 피커를 열어요. 대신 별칭이나 접두어를 쓰세요.</figcaption>
 </figure>
 <p>버그 아래에 분류된 요청은 그 버그를 <code>--bugs-closed</code> 옵션 하나로 rbt에 알아서 보내요. 다시 입력할 필요가 없어요. 내가 덧붙인 <code>--bug</code>는 거기에 합쳐지고, <code>--no-bugs</code>를 쓰면 저장된 버그는 하나도 보내지 않아요. 그냥 <code>rbt post -r</code>는 이렇게 하지 않고, <code>review update</code>만 그래요.</p>
 <figure class="term" data-ui>
@@ -891,25 +1017,161 @@ https://rb.example.com/r/4567/diff/</code></pre>
 <span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span></code></pre>
 </figure>
 <h3 id="searching"><a class="anchor" href="#searching">검색하기</a></h3>
-<p><code>review search</code>는 별칭과 버그 위에서 <a href="glossary.html#picker">피커(picker)</a>를 열고, 입력하는 글자로 퍼지 매칭해서 목록을 좁혀 줘요. 명령 뒤에 단어를 쓰면 검색어가 미리 채워지기 때문에 <code>review search login</code>은 이미 걸러진 채로 열려요.</p>
-<p>별칭을 고르면 stdout으로 한 줄을 출력해요. 별칭, 서버, 번호, 리뷰 주소를 탭으로 구분한 줄이라서 다른 명령에서 쓸 수 있어요. 버그를 고르면 그 아래의 요청을 나열해요. 피커는 진짜 터미널에서만 열려요. 키는 <a href="addon-repo.html#the-picker">피커</a>를 보세요.</p>
-<p>버그에 링크가 있으면, 곧 그 프로필에 <code>bug_url</code>이 있으면, 고를 때 링크도 <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>처럼 stderr로 출력해요. 링크는 stderr로 가기 때문에 <code>review update "$(review search ...)"</code>는 여전히 요청 줄만 받아요.</p>
+<p><code>review search</code>는 별칭과 버그 위에서 <a href="glossary.html#picker">피커(picker)</a>를 열고, 입력하는 글자로 퍼지 매칭해서 목록을 좁혀 줘요. 명령 뒤에 단어를 쓰면 검색어가 미리 채워지기 때문에 <code>review search login</code>은 이미 걸러진 채로 열려요. 단어 앞에 <code>alias:</code>나 <code>bug:</code>를 붙이면 <code>review search bug:JIRA</code>처럼 그 종류만 찾아요.</p>
+<p>피커는 리뷰 요청과 버그를 두 구역으로 나눠 보여 줘요. <a href="#telling-aliases-from-bugs">별칭과 버그 구별하기</a>를 보세요. 리뷰 요청을 고르면 stdout으로 한 줄을 출력해요. 별칭, 서버, 번호, 리뷰 주소를 탭으로 구분한 줄이에요. 버그를 고르면 <code>bug:</code>와 그 ID, 탭, 그리고 제목을 출력해요. 어느 줄이든 다른 명령에 넘길 수 있어요. 피커는 진짜 터미널에서만 열려요. 키는 <a href="#picking-a-name">이름이 없거나 분명하지 않을 때</a>에 있어요.</p>
+<p>버그에 링크가 있으면, 곧 그 프로필에 <code>bug_url</code>이 있으면, 고를 때 링크도 <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>처럼 stderr로 출력해요. 링크는 stderr로 가기 때문에 <code>review update "$(review search ...)"</code>는 여전히 필요한 줄만 받아요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
-p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
-<figcaption>피커가 열렸고, Enter로 p72-fix를 골랐고, 피커는 사라졌어요. 네 값 사이는 진짜 탭이에요.</figcaption>
+p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/
+<span class="p">$ </span>review search 1240
+<span class="e">bug JIRA-1240: https://jira.example/browse/JIRA-1240</span>
+bug:JIRA-1240	second login bug</code></pre>
+<figcaption>두 번 모두 피커가 열렸고, Enter로 한 줄을 골랐고, 피커는 사라졌어요. 두 번째에는 먼저 Tab으로 bugs 구역으로 옮겼어요. 값 사이는 진짜 탭이에요.</figcaption>
 </figure>
-<p>이 줄은 <code>review update "$(review search fix)"</code>를 위해 만든 거예요. <code>update</code>가 줄의 맨 앞에서 별칭을 읽어요. 터미널이 없으면 명령은 가진 내용을 stderr로 나열하고, stdout에는 아무것도 출력하지 않고, 종료 코드 75로 끝나요.</p>
+<p>두 줄 모두 <code>review update "$(review search fix)"</code>를 위해 만든 거예요. <code>update</code>가 줄의 맨 앞에서 이름을 읽고, <code>bug:</code>는 그 이름이 버그라고 알려 줘요. 터미널이 없으면 명령은 가진 내용을 stderr로 나열하고, stdout에는 아무것도 출력하지 않고, 종료 코드 75로 끝나요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
 <span class="e">review search</span>
-<span class="e">   alias or bug  id     server          bugs</span>
-<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234</span></code></pre>
+<span class="e">── review requests ──</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span>
+<span class="p">$ </span>review search bug:JIRA
+<span class="e">review search</span>
+<span class="e">── bugs ──</span>
+<span class="e">   bug        requests  title</span>
+<span class="e">   JIRA-1234  2</span>
+<span class="e">   JIRA-1240  1</span></code></pre>
+<figcaption>bug:를 붙이면 bugs 구역만 남아요.</figcaption>
 </figure>
 <p><code>--action</code>을 붙이면 고른 뒤에 메뉴가 이어져요. 업데이트, 주소 출력, 양식으로 별칭·버그·메모 고치기, y/N 확인 뒤 별칭 지우기를 고를 수 있어요. 고치기와 지우기는 터미널이 필요하고, 터미널이 없으면 아무것도 바꾸지 않아요.</p>
 <p><code>--action</code>을 쓰면 링크가 있는 버그에 <code>open bug</code> 선택지가 생겨요. 데스크톱 세션이 있으면 <code>xdg-open</code>으로 링크를 열어요. 없으면 링크를 stdout으로 출력해서, 복사해 쓸 수 있어요.</p>
 <h2 id="commands"><a class="anchor" href="#commands">명령 참조</a></h2>
 <p>애드온의 명령은 이것이 전부예요. 모두 두 이름으로 쓸 수 있어요. <code>review VERB</code>나 <code>rbt VERB</code>예요. 모든 명령이 <code>-h</code>를 받고, <code>profile</code>, <code>alias</code>, <code>bug</code>는 <code>-h</code>로 하위 명령 개요를 보여 줘요. <code>rbt</code> 뒤의 그 밖의 단어는 진짜 rbt로 넘어가요.</p>
+<h3 id="picking-a-name"><a class="anchor" href="#picking-a-name">이름이 없거나 분명하지 않을 때</a></h3>
+<p>많은 명령이 별칭, 버그, 프로필, 연결처럼 저장해 둔 것의 이름을 받아요. 이름을 정확히 기억하지 않아도 돼요. 이름을 빼먹거나, 아무것과도 맞지 않는 이름을 쓰거나, 여럿과 맞는 이름을 쓰면 명령이 실패하는 대신 <a href="glossary.html#picker">피커(picker)</a>를 열어요. 이름이 없으면 피커가 전부를 보여 주고, 이름이 있으면 입력한 내용이 필터에 채워진 채로 열려요. 정확히 맞는 이름은 바로 실행돼요.</p>
+<p><code>alias edit</code>, <code>alias rm</code>, <code>bug show</code>, <code>bug edit</code>, <code>bug rm</code>, <code>profile use</code>, <code>profile edit</code>, <code>profile rm</code>, <code>link</code>, <code>unlink</code>, <code>update</code>가 이렇게 동작해요. 피커에서도 목록 출력에서도 모든 목록의 첫 줄은 열 이름을 알려 줘요.</p>
+<p>피커는 stdout이 아니라 터미널에 그려지기 때문에 <code>$(...)</code> 안에서도 고를 수 있어요. 피커에서는 이런 키가 동작해요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>키</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>글자 입력</td>
+<td>퍼지 매칭으로 목록을 좁혀요. Backspace는 한 글자를 지워요.</td>
+</tr>
+<tr>
+<td>위 화살표, Ctrl-P, Ctrl-K</td>
+<td>커서를 위로 옮겨요.</td>
+</tr>
+<tr>
+<td>아래 화살표, Ctrl-N, Ctrl-J</td>
+<td>커서를 아래로 옮겨요.</td>
+</tr>
+<tr>
+<td>Tab, 오른쪽 화살표</td>
+<td>구역이 둘일 때 다음 구역의 첫 줄로 옮겨요.</td>
+</tr>
+<tr>
+<td>Shift-Tab, 왼쪽 화살표</td>
+<td>이전 구역으로 옮겨요.</td>
+</tr>
+<tr>
+<td>Enter</td>
+<td>강조된 줄을 골라요.</td>
+</tr>
+<tr>
+<td>Esc, Ctrl-C</td>
+<td>취소해요. 아무것도 실행하지 않고 종료 코드 130으로 끝나요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>터미널이 없으면 피커도 없어요. 명령은 고를 수 있는 것을 stderr로 나열하고, 아무것도 실행하지 않고, 종료 코드 75로 끝나요. 그래서 스크립트가 짐작으로 무언가를 하는 일은 없어요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review unlink zzz
+<span class="e">no rbt profile link for zzz</span>
+<span class="e">review unlink: which link?</span>
+<span class="e">   repo     profile</span>
+<span class="e">   p7*      work</span>
+<span class="e">   p73      draft</span>
+<span class="e">   p72      work</span>
+<span class="e">   nothere  work</span>
+<span class="p">$ </span>review alias rm
+<span class="e">review alias rm: which alias?</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span></code></pre>
+<figcaption>둘 다 열 이름과 함께 후보를 나열하고 종료 코드 75로 끝나요. 터미널에서는 첫 번째가 zzz를 입력한 채로, 두 번째가 아무것도 입력하지 않은 채로 피커를 열어요.</figcaption>
+</figure>
+<p>지우는 명령은 이름을 입력했든 골랐든 터미널에서 먼저 물어봐요. <code>y</code>나 <code>yes</code>라고 답해야만 지우고, 다른 답에는 <code>nothing removed</code>를 출력하고 종료 코드 0으로 끝나요. 터미널이 없으면 정확히 입력한 이름은 묻지 않고 지워서 스크립트가 계속 동작해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias rm hotfix
+remove alias hotfix (review request 4570 on https://rb.example.com)? [y/N] n
+nothing removed</code></pre>
+<figcaption>터미널에서 실행했어요. n이라고 답해서 별칭이 남았어요.</figcaption>
+</figure>
+<h3 id="form-keys"><a class="anchor" href="#form-keys">양식의 키</a></h3>
+<p>애드온의 양식은 키를 함께 써요. 프로필 양식, 리뷰 요청을 저장하거나 고치는 양식, <code>review bug add</code>의 양식이 그래요. 맨 아래 줄은 언제나 지금 있는 칸에서 동작하는 키를 알려 주고, 그 내용은 사실이에요. 안내에 나온 키는 말한 대로 동작해요. 터미널이 좁으면 <code>next field</code> 대신 <code>next</code>처럼 더 짧은 말을 써요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>키</th>
+<th>어디에서</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tab, 아래 화살표, Ctrl-N, Ctrl-J</td>
+<td>글자를 입력하는 줄</td>
+<td>다음 칸으로 가요.</td>
+</tr>
+<tr>
+<td>Shift-Tab, 위 화살표, Ctrl-P, Ctrl-K</td>
+<td>글자를 입력하는 줄</td>
+<td>이전 칸으로 가요.</td>
+</tr>
+<tr>
+<td>Space</td>
+<td>목록</td>
+<td>강조된 줄을 체크하거나 체크를 풀어요.</td>
+</tr>
+<tr>
+<td>위·아래 화살표, Ctrl-P, Ctrl-N</td>
+<td>목록</td>
+<td>목록 안에서 움직여요.</td>
+</tr>
+<tr>
+<td>Tab, Ctrl-J</td>
+<td>목록</td>
+<td>목록을 떠나 다음 칸으로 가요.</td>
+</tr>
+<tr>
+<td>Shift-Tab, Ctrl-K</td>
+<td>목록</td>
+<td>목록을 떠나 이전 칸으로 가요.</td>
+</tr>
+<tr>
+<td>Enter</td>
+<td>어디서나</td>
+<td>모든 칸이 올바르면 저장해요.</td>
+</tr>
+<tr>
+<td>Esc, Ctrl-C</td>
+<td>어디서나</td>
+<td>취소해요. 아무것도 쓰지 않아요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>목록에서는 화살표가 목록 안에서만 움직이고 목록을 떠나지 않아요. 그래서 Tab과 Ctrl-J, 또는 Shift-Tab과 Ctrl-K로 빠져나와요. 목록의 안내는 <code>space pick • ↑/↓ ctrl+n/p move in list • tab/ctrl+j next field • shift+tab/ctrl+k previous field • enter save • esc cancel</code>이에요.</p>
 <h3 id="commands-profiles"><a class="anchor" href="#commands-profiles">프로필 명령</a></h3>
 <div class="table-wrap">
 <table>
@@ -926,27 +1188,27 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </tr>
 <tr>
 <td><code>review profile add NAME [options]</code></td>
-<td>프로필을 만들어요. 옵션이 없으면 터미널에서 양식이 열리고, 옵션이 있으면 그 옵션으로 만들어요. <code>--bug-from-branch</code>와 <code>--bug-url</code>은 선택 사항이에요.</td>
+<td>프로필을 만들어요. 옵션이 없으면 터미널에서 양식이 열리고, 옵션이 있으면 그 옵션으로 만들어요. <code>--bug-pattern</code>, <code>--bug-detect</code>, <code>--bug-url</code>, <code>--api-token</code>은 선택 사항이에요.</td>
 </tr>
 <tr>
 <td><code>review profile ls</code></td>
-<td>프로필과 서버를 나열하고 기본 프로필을 표시해요.</td>
+<td>프로필과 서버를 나열하고, 기본 프로필을 표시하고, API 토큰이 있는 프로필에는 <code>****</code>를 보여 줘요.</td>
 </tr>
 <tr>
-<td><code>review profile use NAME</code></td>
-<td>이 터미널을 프로필로 전환해요. <code>--global</code>을 주면 그 프로필을 기본으로 만들어요.</td>
+<td><code>review profile use [NAME]</code></td>
+<td>이 터미널을 프로필로 전환해요. 이름이 없으면 골라요. <code>--global</code>을 주면 그 프로필을 기본으로 만들어요.</td>
 </tr>
 <tr>
 <td><code>review profile use --auto</code></td>
 <td>이 터미널의 전환을 끝내요. <code>--global</code>을 주면 기본 프로필을 없애요.</td>
 </tr>
 <tr>
-<td><code>review profile edit NAME [options]</code></td>
+<td><code>review profile edit [NAME] [options]</code></td>
 <td>준 옵션만 바꾸거나 양식을 다시 열어요.</td>
 </tr>
 <tr>
-<td><code>review profile rm NAME</code></td>
-<td>프로필을 지워요. <code>--force</code>는 그 연결도 함께 지워요.</td>
+<td><code>review profile rm [NAME]</code></td>
+<td>터미널에서 y/N으로 물은 뒤 프로필을 지워요. <code>--force</code>는 그 연결도 함께 지워요.</td>
 </tr>
 </tbody>
 </table>
@@ -963,11 +1225,15 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 <tbody>
 <tr>
 <td><code>review link [REPO] PROFILE</code></td>
-<td>저장소나 패턴을 프로필에 연결해요. 인자 없이 쓰면 연결을 나열해요.</td>
+<td>저장소나 패턴을 프로필에 연결해요. 인자 없이 쓰거나 없는 프로필을 쓰면 고르게 해 줘요.</td>
+</tr>
+<tr>
+<td><code>review link ls</code></td>
+<td>연결을 나열하고, 패턴과 끊어진 연결에는 설명을 붙여요.</td>
 </tr>
 <tr>
 <td><code>review unlink [REPO]</code></td>
-<td>지금 저장소의 연결, 또는 이름을 준 저장소나 패턴의 연결을 지워요.</td>
+<td>지금 저장소의 연결, 또는 이름을 준 저장소나 패턴의 연결을 지워요. 그런 연결이 없으면 하나를 골라요.</td>
 </tr>
 </tbody>
 </table>
@@ -988,19 +1254,19 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </tr>
 <tr>
 <td><code>review alias ls</code>, <code>edit</code>, <code>rm</code></td>
-<td>별칭을 나열하거나, 바꾸거나, 잊어요.</td>
+<td>별칭을 나열하거나, 바꾸거나, 잊어요. 플래그 없는 <code>edit</code>은 양식을 열고, <code>rm</code>은 터미널에서 y/N으로 물어요.</td>
 </tr>
 <tr>
-<td><code>review bug add ID</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
-<td>버그를 기록하고, 요청 수와 함께 나열하고, 한 버그 아래의 요청을 나열하고, 바꾸거나 지워요. <code>bug_url</code>이 있으면 버그에 링크가 보여요.</td>
+<td><code>review bug add [ID]</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
+<td>버그를 기록하고(ID가 없으면 양식), 요청 수와 함께 나열하고, 한 버그 아래의 요청을 나열하고, 바꾸거나 지워요. <code>bug_url</code>이 있으면 버그에 링크가 보여요.</td>
 </tr>
 <tr>
-<td><code>review update NAME</code></td>
-<td>별칭이나 버그가 가리키는 리뷰 요청에 새 변경분을 올려요. 어느 것인지 분명하지 않으면 피커가 열리고, 터미널이 없으면 종료 코드 75로 끝나요.</td>
+<td><code>review update [NAME]</code></td>
+<td>별칭이나 버그가 가리키는 리뷰 요청에 새 변경분을 올려요. 이름이 없거나 어느 것인지 분명하지 않으면 피커가 열리고, <code>alias:</code>와 <code>bug:</code>로 종류를 정할 수 있어요. 터미널이 없으면 종료 코드 75로 끝나요.</td>
 </tr>
 <tr>
 <td><code>review search [WORDS]</code></td>
-<td>퍼지 검색으로 별칭이나 버그를 골라요. <code>--action</code>은 메뉴를 더해요.</td>
+<td>퍼지 검색으로 리뷰 요청이나 버그를 두 구역에서 골라요. 단어 앞의 <code>alias:</code>나 <code>bug:</code>는 한 종류만 남겨요. <code>--action</code>은 메뉴를 더해요.</td>
 </tr>
 </tbody>
 </table>
@@ -1008,7 +1274,7 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 <h3 id="wrapper-flags"><a class="anchor" href="#wrapper-flags">래퍼 플래그와 도움말</a></h3>
 <p>래퍼 플래그는 <code>--profile NAME</code>(<code>-P NAME</code>), <code>--no-profile</code>, <code>--dry-run</code>이에요. rbt 명령 앞에 쓰고, rbt가 명령줄을 보기 전에 빠져요. <code>review update</code>는 별칭이나 버그 뒤에서도 받아요.</p>
 <p>플래그 두 개는 버그 ID를 위한 것이고, 둘 다 <code>post</code>와 <code>update</code>에서 동작해요. 게시물을 버그 아래에 분류하려면 <code>--bug ID</code>를 쓰세요. 애드온이 스스로 붙일 ID를 건너뛰려면 <code>--no-bugs</code>를 쓰세요. 다른 플래그처럼 rbt가 명령줄을 보기 전에 빠져요. <a href="#bug-ids-on-a-post">게시할 때 버그 ID 붙이기</a>를 보세요.</p>
-<p>탭 자동 완성은 명령, 프로필 이름, 별칭, 버그 번호, 저장소 이름, rbt 자체의 옵션을 알아요. 버그 플래그는 <code>post</code> 뒤와 <code>update</code>에서만 보여 주고, 버그 번호는 <code>update</code> 뒤와 <code>--bug</code> 뒤에서 보여 줘요.</p>
+<p>탭 자동 완성은 명령, 프로필 이름, 별칭, 버그 번호, 저장소 이름, rbt 자체의 옵션을 알아요. 버그 플래그는 <code>post</code> 뒤와 <code>update</code>에서만 보여 주고, 버그 번호는 <code>update</code> 뒤와 <code>--bug</code> 뒤에서 보여 줘요. 이름은 접두어 없이도, <code>alias:</code>나 <code>bug:</code> 접두어를 붙여서도 보여 주고, <code>link</code> 뒤에서는 <code>ls</code>도 보여 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review -h
 usage: review &lt;verb&gt; [args]
@@ -1016,11 +1282,11 @@ usage: review &lt;verb&gt; [args]
 verbs:
   review alias    name review requests so `update` can post to them: add, ls, edit, rm
   review bug      bugs that hold review requests: add, ls, show, edit, rm
-  review link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  review link     link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links
   review profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
-  review search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
-  review unlink   remove the link of this repo, or of the key given
-  review update   post new changes to the review request an alias or bug names, refused on any other server; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
+  review search   pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
+  review unlink   remove the link of this repo, or of the key given; else pick it
+  review update   post new changes to the review request an alias or bug names, refused on any other server; no name, or one that names nothing or both kinds, picks it; alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
 these also work as rbt &lt;verb&gt;</code></pre>
 <figcaption>개요예요. 종료 코드는 0이에요.</figcaption>
@@ -1072,9 +1338,11 @@ shells:    none recorded</code></pre>
 <span class="e">import: repo: profiles from the bundle's work root were placed under ~/work</span>
 <span class="e">import: no shell hook recorded in the bundle; add one with: my-workspace hook install &lt;shell&gt;</span>
 <span class="p">$ </span>review profile ls
-work   https://rb.example.com
-draft  https://rb.example.com
+profile  server                  default
+work     https://rb.example.com
+draft    https://rb.example.com
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
 <figcaption>새 컴퓨터에 rbt 애드온이 이미 켜져 있어서 모두 추가됐어요. 연결 하나는 저장소가 생기기를 기다려요.</figcaption>
 </figure>
@@ -1193,8 +1461,8 @@ rbt
 <td><a href="troubleshooting.html#update-refused-for-another-server">review update가 다른 서버를 거부할 때</a>, <a href="troubleshooting.html#update-cannot-check-the-server">review update가 서버를 알 수 없을 때</a></td>
 </tr>
 <tr>
-<td><code>review update</code>가 목록을 출력하고 종료 코드 75로 끝났어요</td>
-<td><a href="#updating-a-review">리뷰 업데이트하기</a>: 터미널이 없으면 피커를 열 수 없어요. 별칭을 쓰거나 터미널에서 실행하세요.</td>
+<td><code>review update</code> 같은 명령이 목록을 출력하고 종료 코드 75로 끝났어요</td>
+<td><a href="#picking-a-name">이름이 없거나 분명하지 않을 때</a>: 터미널이 없으면 피커를 열 수 없어요. 정확한 이름이나 접두어를 쓰거나 터미널에서 실행하세요.</td>
 </tr>
 <tr>
 <td><code>Replace</code> 뒤에도 Review Board에 예전 버그가 보여요</td>

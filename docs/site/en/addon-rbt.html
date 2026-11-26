@@ -114,11 +114,17 @@
 <li><a href="#saving-review-requests">Saving review requests</a></li>
 <li><a href="#bug-ids-on-a-post">Bug IDs on a post</a></li>
 <li><a href="#bugs-and-aliases">Bugs and aliases</a></li>
+<li><a href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a></li>
 <li><a href="#updating-a-review">Updating a review</a></li>
 <li><a href="#searching">Searching</a></li>
 </ul>
 </li>
-<li><a href="#commands">Command reference</a></li>
+<li><a href="#commands">Command reference</a>
+<ul>
+<li><a href="#picking-a-name">When a name is missing or unclear</a></li>
+<li><a href="#form-keys">Keys in the forms</a></li>
+</ul>
+</li>
 <li><a href="#moving-to-another-machine">Moving to another machine</a></li>
 <li><a href="#checking-with-doctor">Checking with doctor</a></li>
 <li><a href="#common-problems">Common problems</a></li>
@@ -354,11 +360,11 @@ usage: rbt [--profile NAME | -P NAME] [--no-profile] [--dry-run] &lt;rbt command
 rbt applies your rbt profile to every rbt command and adds these:
   rbt alias    name review requests so `update` can post to them: add, ls, edit, rm
   rbt bug      bugs that hold review requests: add, ls, show, edit, rm
-  rbt link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  rbt link     link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links
   rbt profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
-  rbt search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
-  rbt unlink   remove the link of this repo, or of the key given
-  rbt update   post new changes to the review request an alias or bug names, refused on any other server; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
+  rbt search   pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
+  rbt unlink   remove the link of this repo, or of the key given; else pick it
+  rbt update   post new changes to the review request an alias or bug names, refused on any other server; no name, or one that names nothing or both kinds, picks it; alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
 wrapper flags (taken out before rbt sees the line):
   --profile NAME, -P NAME  use this rbt profile for this call
@@ -457,9 +463,10 @@ the original rbt: rbt-ordinary</code></pre>
 <span class="p">$ </span>review profile add draft --server https://rb.example.com --extra --depends-on=12
 <span class="e">added rbt profile draft</span>
 <span class="p">$ </span>review profile ls
-work   https://rb.example.com
-draft  https://rb.example.com</code></pre>
-<figcaption>Two profiles. The list shows the server of each, in the order of the file.</figcaption>
+profile  server                  default
+work     https://rb.example.com
+draft    https://rb.example.com</code></pre>
+<figcaption>Two profiles, in the order of the file. Like every list of the add-on, it starts with a row that names its columns. The default column marks the default profile.</figcaption>
 </figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cat ~/.config/my-workspace/rbt.yaml
@@ -488,7 +495,7 @@ profiles:
 <figcaption>The branch pattern and the link are checked when you add the profile. Both mistakes exit with 2.</figcaption>
 </figure>
 <p>A link is saved in <code>rbt.yaml</code> in plain text and printed on your screen. Never put a password or a token in it.</p>
-<p><code>review profile edit NAME</code> reopens the form with the current values, or changes only the options you give. An empty value clears an option, <code>--extra</code> replaces all the extra options with the ones you give, and <code>--no-extra</code> removes them all. Esc or Ctrl-C closes a form with nothing written and exit 130.</p>
+<p><code>review profile edit [NAME]</code> reopens the form with the current values, or changes only the options you give. Without a name, or with one that matches no profile, a terminal lets you pick the profile first, see <a href="#picking-a-name">When a name is missing or unclear</a>. An empty value clears an option, <code>--extra</code> replaces all the extra options with the ones you give, and <code>--no-extra</code> removes them all. Esc or Ctrl-C closes a form with nothing written and exit 130.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review profile add draft --server https://rb.example.com
 <span class="e">review profile add: rbt profile draft already exists</span>
@@ -499,7 +506,7 @@ profiles:
 <span class="e">warning: extra option --password looks like a secret; it is stored in rbt.yaml in plain text and printed by --dry-run</span></code></pre>
 <figcaption>A taken name and an option rbt 0.6 does not have are refused with exit 2. The password warning does not stop the add.</figcaption>
 </figure>
-<p><code>review profile rm NAME</code> removes a profile. It refuses while a repo is linked to it and lists the links. With <code>--force</code> it backs up <code>rbt.yaml</code> first and removes the profile, its links and its place as the default in one step, see <a href="#linking-repos">Linking repos</a>.</p>
+<p><code>review profile rm [NAME]</code> removes a profile. On a terminal it first asks <code>remove rbt profile draft? [y/N]</code>, and only <code>y</code> or <code>yes</code> removes it. Without a terminal a name you typed is removed without asking, so scripts keep working. It refuses while a repo is linked to the profile and lists the links. With <code>--force</code> it backs up <code>rbt.yaml</code> first and removes the profile, its links and its place as the default in one step, see <a href="#linking-repos">Linking repos</a>.</p>
 <h3 id="choosing-a-profile"><a class="anchor" href="#choosing-a-profile">Choosing a profile</a></h3>
 <p>Several things can pick the profile for a call. The first one that applies wins:</p>
 <ol>
@@ -543,7 +550,7 @@ rbt post
 <span class="e">rbt: rbt profile nope does not exist (from --profile); see review profile ls</span></code></pre>
 <figcaption>One call with another profile. A profile that does not exist is refused with exit 2 and nothing runs.</figcaption>
 </figure>
-<p><code>review profile use NAME --global</code> makes a profile the default for every terminal, and <code>review profile use --auto --global</code> removes the default. <code>review profile use --auto</code> on its own ends this terminal's switch. Only the shell function can change your terminal, so these commands are meant to be typed in an ordinary shell.</p>
+<p><code>review profile use NAME --global</code> makes a profile the default for every terminal, and <code>review profile use --auto --global</code> removes the default. <code>review profile use --auto</code> on its own ends this terminal's switch. Only the shell function can change your terminal, so these commands are meant to be typed in an ordinary shell. With no name, <code>review profile use</code> lets you pick the profile on a terminal; without one it lists the profiles and exits 75.</p>
 <p>Every call that applies a profile prints one line on stderr first, like <code>→ rbt profile work (linked to p72)</code>, so you always see which settings were used. Pipes still carry only rbt's own output. If this terminal's switch names a profile you have since removed, the call stops with exit 2 and the fix, and never quietly falls back to the default.</p>
 <h3 id="rbt-0-6-and-your-own-options"><a class="anchor" href="#rbt-0-6-and-your-own-options">RBTools 0.6 and your own options</a></h3>
 <p>The add-on never overrides what you type. It adds a profile option only when you have not given that option yourself, in any spelling: the long form, <code>--option=value</code>, a short form, or an abbreviation that rbt would read as the same option. Your <code>--target-groups qa</code> wins over the profile's <code>target_groups</code>, and the rest of the profile still applies. The options are added right after the command name, as one <code>--option=value</code> word each.</p>
@@ -552,19 +559,21 @@ rbt post
 <p>RBTools 0.6 also has no JSON output and no command for aliases. The add-on reads the review request number from the line <code>Review request #N posted.</code> that <code>rbt post</code> prints, see <a href="#saving-review-requests">Saving review requests</a>.</p>
 <h2 id="linking-repos"><a class="anchor" href="#linking-repos">Linking repos to profiles</a></h2>
 <p>A link ties a repo to an rbt profile, so every rbt command in that repo uses the profile without you saying so. Links are kept in <code>rbt.yaml</code>. The repo add-on's own list is never changed. To know which repo you are in, the add-on asks the repo add-on, which is why it has to be turned on, see <a href="addon-repo.html#used-by-other-add-ons">Used by other add-ons</a>.</p>
-<p><code>review link PROFILE</code> links the repo you are in. <code>review link REPO PROFILE</code> links a repo by its name, <code>review link</code> alone lists the links, and <code>review unlink</code> removes one.</p>
+<p><code>review link PROFILE</code> links the repo you are in. <code>review link REPO PROFILE</code> links a repo by its name, <code>review link ls</code> lists the links, and <code>review unlink</code> removes one. A profile name that does not exist is not a dead end on a terminal: a picker of your profiles opens, with what you typed already in its filter. <code>review link</code> alone lets you pick the repo and then the profile.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>review link
+<pre><code><span class="p">$ </span>review link ls
 no rbt profile links
 <span class="p">$ </span>review link work
 <span class="e">linked p72 -&gt; work</span>
-<span class="p">$ </span>review link
-p72 -&gt; work
+<span class="p">$ </span>review link ls
+repo  profile
+p72   work
 <span class="p">$ </span>review link p73 draft
 <span class="e">linked p73 -&gt; draft</span>
-<span class="p">$ </span>review link
-p72 -&gt; work
-p73 -&gt; draft
+<span class="p">$ </span>review link ls
+repo  profile
+p72   work
+p73   draft
 <span class="p">$ </span>review profile
 work (linked to p72)
 <span class="p">$ </span>rbt --dry-run diff
@@ -573,6 +582,17 @@ rbt diff --server=https://rb.example.com --repository=core
 <span class="e">injected: --server=https://rb.example.com (profile work)</span>
 <span class="e">injected: --repository=core (profile work)</span></code></pre>
 <figcaption>Two links, and the wrapper picking the one for the repo you are in.</figcaption>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review link p72 nope
+<span class="e">no rbt profile nope</span>
+<span class="e">review link: which profile?</span>
+<span class="e">   profile  server                  default</span>
+<span class="e">   work     https://rb.example.com</span>
+<span class="e">   draft    https://rb.example.com</span>
+<span class="p">$ </span>review link
+<span class="e">review link: name the repo and profile, or list the links with review link ls</span></code></pre>
+<figcaption>No terminal here, so nothing was picked, nothing was linked, and both exit 75. On a terminal the first opens a picker of the profiles with nope typed in, and the second picks the repo, then the profile.</figcaption>
 </figure>
 <p>When the repo add-on is off, or does not answer in time, the call carries on as if the repo had no link, with one note saying why. rbt is not worth blocking over.</p>
 <h3 id="link-patterns"><a class="anchor" href="#link-patterns">Patterns</a></h3>
@@ -586,37 +606,40 @@ rbt diff --server=https://rb.example.com --repository=core
 <span class="p">$ </span>review link 'p*' draft
 <span class="e">linked p* -&gt; draft</span>
 <span class="e">p72 now matches two links: p7* and p*; add an exact link (review link p72 &lt;profile&gt;)</span>
-<span class="p">$ </span>review link
-p73 -&gt; draft
-p7* -&gt; work  (glob)
-p*  -&gt; draft  (glob)
+<span class="p">$ </span>review link ls
+repo  profile  note
+p73   draft
+p7*   work     glob
+p*    draft    glob
 <span class="p">$ </span>rbt --dry-run diff
 <span class="e">rbt: repo p72 matches two rbt profile links: p7* -&gt; work, p* -&gt; draft; add an exact link (review link p72 &lt;profile&gt;) or pass --profile</span>
 <span class="p">$ </span>review link p72 work
 <span class="e">linked p72 -&gt; work</span>
 <span class="p">$ </span>review unlink 'p*'
 <span class="e">unlinked p*</span>
-<span class="p">$ </span>review link
-p73 -&gt; draft
-p7* -&gt; work  (glob)
-p72 -&gt; work
+<span class="p">$ </span>review link ls
+repo  profile  note
+p73   draft
+p7*   work     glob
+p72   work
 <span class="p">$ </span>review profile
 work (linked to p72)</code></pre>
 <figcaption>Two patterns match p72. An exact link, or --profile, settles it.</figcaption>
 </figure>
 <h3 id="renamed-repos"><a class="anchor" href="#renamed-repos">When a repo is renamed</a></h3>
-<p>A link keeps working when you rename the repo: after <code>repo edit p72 --alias p72b</code> or <code>repo mv</code>, the repo add-on tells the rbt add-on, which rewrites the exact link. Patterns stay as you wrote them, and you are warned if a rename changes which profile a pattern gives you. A link to a repo that no longer exists is kept, and <code>review link</code> and doctor list it as dangling.</p>
+<p>A link keeps working when you rename the repo: after <code>repo edit p72 --alias p72b</code> or <code>repo mv</code>, the repo add-on tells the rbt add-on, which rewrites the exact link. Patterns stay as you wrote them, and you are warned if a rename changes which profile a pattern gives you. A link to a repo that no longer exists is kept, and <code>review link ls</code> and doctor list it as dangling.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review link p72 work
 <span class="e">linked p72 -&gt; work (already linked)</span>
 <span class="p">$ </span>repo edit p72 --alias p72b
 <span class="e">updated p72b</span>
 <span class="e">my-workspace: rbt: repo.renamed: renamed rbt profile link p72 -&gt; p72b</span>
-<span class="p">$ </span>review link
-p73     -&gt; draft
-p7*     -&gt; work  (glob)
-p72b    -&gt; work
-nothere -&gt; work  (dangling: no repo nothere)</code></pre>
+<span class="p">$ </span>review link ls
+repo     profile  note
+p73      draft
+p7*      work     glob
+p72b     work
+nothere  work     dangling: no repo nothere</code></pre>
 <figcaption>The rename moved the link p72 to p72b. The link to nothere waits for a repo of that name.</figcaption>
 </figure>
 <h3 id="the-link-question"><a class="anchor" href="#the-link-question">The link question</a></h3>
@@ -634,14 +657,32 @@ nothere -&gt; work  (dangling: no repo nothere)</code></pre>
 <h3 id="saving-review-requests"><a class="anchor" href="#saving-review-requests">Saving review requests</a></h3>
 <p>After a successful <code>rbt post</code> that gives a review request the add-on has not seen before, it offers to save it under a short name, an alias. That covers a new request and also <code>rbt post -r NUMBER</code> with a number you never saved.</p>
 <p>The offer happens after rbt has finished, and rbt's own output and exit status are never changed. The add-on reads rbt's output on its way to your terminal. On a terminal rbt still writes to a terminal, so its login message and its <code>Username:</code> prompt appear in the same order as without the add-on.</p>
-<p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>:</p>
+<p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>. Its fields come in this order:</p>
 <ul>
-<li><code>existing bugs (space picks)</code>: tick bugs you saved before. This line shows only when you have saved some.</li>
-<li><code>new bug (optional)</code>: type a bug that is new. Several are allowed, separated by commas.</li>
+<li><code>new bug (optional)</code>: first, and the cursor starts here. Type a bug that is new. Several are allowed, separated by commas. Bug IDs of this post that you have not saved before are already filled in.</li>
+<li><code>existing bugs (space picks)</code>: tick bugs you saved before. The bugs of this post come first, already ticked, then the others, the most recently used first. This list shows only when you have saved some.</li>
 <li><code>alias</code>: filled in with a suggestion, the repo's name plus the current git branch, like <code>p72-fix-login</code>. A number such as <code>-2</code> is added to keep it unique. You can edit it.</li>
 <li><code>note (optional)</code>: anything you want to remember.</li>
 </ul>
-<p>If your post carried bug IDs, the form opens with them filled in. A bug you saved before is ticked, and a new one is typed into the new bug line. See <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
+<p>Under the field you are in, a line names the keys that work there, such as <code>space pick</code> and <code>tab/ctrl+j next field</code> in the list; see <a href="#form-keys">Keys in the forms</a>. If your post carried bug IDs, the form opens with them filled in, see <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
+<figure class="term" data-ui>
+<pre><code>save review request #5012 (https://rb.example.com)
+  new bug (optional)
+  &gt;
+
+┃ existing bugs (space picks)
+┃ &gt; ✓ JIRA-1240
+┃   • JIRA-1234
+
+  alias
+  &gt; p72-main
+
+  note (optional)
+  &gt;
+
+space pick • tab/ctrl+j next • shift+tab/ctrl+k prev • enter save • esc cancel</code></pre>
+<figcaption>After <code>rbt post --bug JIRA-1240</code> on a terminal 80 columns wide, with Tab pressed once to reach the list. The bar on the left marks the field you are in. JIRA-1240 came with the post, so it is ticked and first. A wider terminal shows the longer hint, with <code>move in list</code>.</figcaption>
+</figure>
 <p>Enter saves and Esc skips. The server is saved with the request: the <code>--server</code> you gave, else your profile's server, else the address rbt printed, marked as worked out from the output.</p>
 <p>Without a terminal there is no form, and what happens depends on bug IDs:</p>
 <ul>
@@ -768,12 +809,15 @@ rbt post --server=https://rb.example.com
 <span class="e">created bug JIRA-1234 (see review bug edit)</span>
 <span class="e">recorded review request 4567 on https://rb.example.com as p72-fix</span>
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234
 <span class="p">$ </span>review bug ls
-JIRA-1234  1 request
+bug        requests  title
+JIRA-1234  1
 <span class="p">$ </span>review bug show JIRA-1234
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
-<figcaption>A bug that does not exist yet is created when you file a request under it.</figcaption>
+<figcaption>A bug that does not exist yet is created when you file a request under it. Each list starts with a row that names its columns.</figcaption>
 </figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review bug add JIRA-9 --title 'login redirect'
@@ -781,19 +825,42 @@ p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
 <span class="p">$ </span>review alias add 4570 hotfix --bug JIRA-9 --bug JIRA-1234
 <span class="e">recorded review request 4570 on https://rb.example.com as hotfix</span>
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234
 hotfix   #4570  https://rb.example.com  JIRA-9, JIRA-1234
 <span class="p">$ </span>review bug ls
-JIRA-1234  2 requests
-JIRA-9     1 request  login redirect
+bug        requests  title
+JIRA-1234  2
+JIRA-9     1         login redirect
 <span class="p">$ </span>review alias edit hotfix --drop-bug JIRA-9
 <span class="e">updated review request alias hotfix</span>
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234
 hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
 <figcaption>One request under two bugs, then taken out of one. The last column is the bugs, or unfiled.</figcaption>
 </figure>
-<p><code>review alias add NUMBER NAME</code> saves a request by hand. Without <code>--server</code> it uses the server of the profile that applies. <code>review alias edit NAME</code> renames it, files it under more bugs with <code>--bug</code>, takes it out of a bug with <code>--drop-bug</code>, or out of all of them with <code>--no-bug</code>. <code>--note</code> sets or clears the note. <code>review bug edit</code> changes a bug's title and note.</p>
+<p><code>review alias add NUMBER NAME</code> saves a request by hand. Without <code>--server</code> it uses the server of the profile that applies. <code>review alias edit [NAME]</code> renames it, files it under more bugs with <code>--bug</code>, takes it out of a bug with <code>--drop-bug</code>, or out of all of them with <code>--no-bug</code>. <code>--note</code> sets or clears the note. Without any of these flags, a terminal opens the same form as after a post, filled in with the alias's bugs, name and note; without a terminal at least one flag is needed. <code>review bug edit</code> changes a bug's title and note.</p>
+<p><code>review bug add [ID]</code> records a bug. With no ID, a terminal opens a small form for the ID, a title and a note, followed by a list of your saved review requests to file the new bug under. You can tick several, or none. An option you give on the command line, such as <code>--title</code>, skips its line of the form. Without a terminal the ID is required.</p>
+<figure class="term" data-ui>
+<pre><code>add a bug
+┃ bug ID
+┃ &gt;
+
+  title (optional)
+  &gt;
+
+  note (optional)
+  &gt;
+
+  file it under review requests (space picks; none leaves it unfiled)
+  &gt; • p72-fix    #4567  JIRA-1234, JIRA-1240
+    • hotfix     #4570  JIRA-1234
+    • JIRA-1240  #4580  unfiled
+
+↑/↓ ctrl+n/p ctrl+j/k move • enter save • esc cancel</code></pre>
+<figcaption><code>review bug add</code> on a terminal. Tab does not leave an empty ID: the form says <code>a bug id must not be empty</code>.</figcaption>
+</figure>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review alias add 4567 again
 <span class="e">review alias add: review request 4567 on https://rb.example.com is already recorded as alias p72-fix</span>
@@ -801,40 +868,99 @@ hotfix   #4570  https://rb.example.com  JIRA-1234</code></pre>
 <span class="e">review alias add: review request alias p72-fix is already used (review request 4567 on https://rb.example.com)</span></code></pre>
 <figcaption>A request is saved once, and a name is used once. Both are refused with exit 2.</figcaption>
 </figure>
-<p>Removing is always about the record. <code>review alias rm NAME</code> forgets the alias, and <code>review bug rm ID</code> forgets the bug and keeps its requests. Neither touches the review on the server.</p>
+<p>Removing is always about the record. <code>review alias rm [NAME]</code> forgets the alias, and <code>review bug rm [ID]</code> forgets the bug and keeps its requests. Neither touches the review on the server. On a terminal both ask first, such as <code>remove alias hotfix (review request 4570 on https://rb.example.com)? [y/N]</code>, and any answer but <code>y</code> or <code>yes</code> prints <code>nothing removed</code>. Without a terminal a name you typed is removed without asking, so scripts keep working:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review alias rm hotfix
 <span class="e">removed review request alias hotfix</span>
 <span class="p">$ </span>review bug rm JIRA-9
 <span class="e">removed bug JIRA-9</span></code></pre>
 </figure>
-<p>A profile with a <code>bug_url</code> gives its bugs a link to your tracker. The command <code>review bug ls</code> shows the link after each bug. The command <code>review bug show</code> ends with a <code>link:</code> line. A bug uses the link of the profile it was created under. If that profile is gone, it uses the profile in use. Without a <code>bug_url</code> nothing is added.</p>
+<p>A profile with a <code>bug_url</code> gives its bugs a link to your tracker. The command <code>review bug ls</code> shows the link in its last column. The command <code>review bug show</code> ends with a <code>link:</code> line. A bug uses the link of the profile it was created under. If that profile is gone, it uses the profile in use. Without a <code>bug_url</code> nothing is added.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review bug ls
-JIRA-1234  2 requests  https://jira.example/browse/JIRA-1234
-JIRA-1240  1 request  https://jira.example/browse/JIRA-1240
+bug        requests  title  link
+JIRA-1234  2                https://jira.example/browse/JIRA-1234
+JIRA-1240  1                https://jira.example/browse/JIRA-1240
 <span class="p">$ </span>review bug show JIRA-1234
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234, JIRA-1240
 hotfix   #4570  https://rb.example.com  JIRA-1234
 link: https://jira.example/browse/JIRA-1234</code></pre>
 <figcaption>The profile work has <code>bug_url</code> set to <code>https://jira.example/browse/{id}</code>.</figcaption>
 </figure>
+<h3 id="telling-aliases-from-bugs"><a class="anchor" href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a></h3>
+<p>An alias and a bug ID are both short names, so one word can be both: the alias <code>JIRA-1240</code> of one review request, and the bug <code>JIRA-1240</code> that holds others. The add-on keeps the two kinds apart in three ways.</p>
+<p><strong>A warning when names clash.</strong> Saving an alias that is also a bug ID, or a bug ID that is also an alias, works, but prints a warning that says how to mean each one. <a href="#checking-with-doctor">Doctor</a> lists every such pair.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4580 JIRA-1240
+<span class="e">JIRA-1240 is also a bug ID; use alias:JIRA-1240 to mean the alias</span>
+<span class="e">recorded review request 4580 on https://rb.example.com as JIRA-1240</span></code></pre>
+</figure>
+<p><strong>A prefix you can type.</strong> Put <code>alias:</code> or <code>bug:</code> in front of a name to say which kind you mean. Every command that takes a saved name accepts it, also the ones that take only one kind, so a name you copied always works. A prefix of the wrong kind is refused with exit 2. A new bug ID cannot start with <code>alias:</code> or <code>bug:</code>, and an alias can never hold a <code>:</code>, so the prefix is never part of a name. Tab completion offers the plain and the prefixed names.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review update alias:JIRA-1240 --dry-run
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish -r 4580
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="p">$ </span>review update bug:JIRA-1240 --dry-run
+<span class="e">→ rbt profile work (linked to p72)</span>
+rbt post --server=https://rb.example.com --repository=core --target-groups=core --publish --bugs-closed=JIRA-1234,JIRA-1240 -r 4567
+<span class="e">injected: --server=https://rb.example.com (profile work)</span>
+<span class="e">injected: --repository=core (profile work)</span>
+<span class="e">injected: --target-groups=core (profile work)</span>
+<span class="e">injected: --publish (profile work)</span>
+<span class="e">injected: --bugs-closed=JIRA-1234,JIRA-1240 (record p72-fix)</span>
+<span class="p">$ </span>review bug show alias:p72-fix
+<span class="e">review bug show: bug show takes a bug ID, but alias:p72-fix names an alias</span>
+<span class="e">usage: review bug show [&lt;id&gt;]</span>
+<span class="e">run 'review bug show -h' for help</span></code></pre>
+<figcaption>The alias JIRA-1240 is review request 4580. The bug JIRA-1240 holds p72-fix, review request 4567, whose bugs go along. bug show takes only bugs, so alias: is refused.</figcaption>
+</figure>
+<p><strong>Two sections in the picker.</strong> A picker that offers both kinds, as in <code>review search</code> and <code>review update</code>, shows review requests and bugs as two sections, each with its own header row. Tab or Right moves the cursor to the first row of the next section, Shift-Tab or Left to the previous one. What you type filters both sections, and a section with no match is hidden, header and all. A picker of one kind is a single list with one header.</p>
+<figure class="term" data-ui>
+<pre><code>review update: which review request or bug?
+&gt;
+── review requests ──
+  alias      id     server          bugs
+▸ p72-fix    #4567  rb.example.com  JIRA-1234, JIRA-1240
+  hotfix     #4570  rb.example.com  JIRA-1234
+  JIRA-1240  #4580  rb.example.com  unfiled
+── bugs ──
+  bug        requests  title
+  JIRA-1234  2
+  JIRA-1240  1
+  5/5  tab/←→ section</code></pre>
+<figcaption><code>review update</code> with no name, on a terminal. The bottom line counts the rows that match and, while two sections are shown, names the keys that jump between them.</figcaption>
+</figure>
+<p>When a plain name is both an alias and a bug, as <code>JIRA-1240</code> is here, the picker opens with one row in each section so you choose. A bug that holds no review request does not count, so then the alias runs at once.</p>
 <h3 id="updating-a-review"><a class="anchor" href="#updating-a-review">Updating a review</a></h3>
 <p><code>review update NAME</code> posts your new changes to a saved review request. NAME is an alias, or a bug ID such as <code>JIRA-1234</code>. It runs <code>rbt post -r NUMBER</code> with the profile that applies, and it never uses rbt's <code>-u</code>, which tries to work out the request for you. Everything you add goes to <code>rbt post</code>: other options, and the revisions to post.</p>
-<p>The add-on looks for an alias of that name first, then for a bug. When exactly one request matches, it updates that one. When several match, or none does, a picker opens so you can choose. Without a terminal the picker cannot open, so the add-on lists the candidates on stderr, runs nothing and exits 75:</p>
+<p>The add-on looks for an alias and for a bug of that name. When exactly one request matches, it updates that one. A picker opens so you can choose when several match, when none does, when the name is both an alias and a bug, and when you give no name at all. Its two sections and the <code>alias:</code> and <code>bug:</code> prefixes are explained in <a href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a>. Without a terminal the picker cannot open, so the add-on lists the candidates on stderr, runs nothing and exits 75:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review update JIRA-1234
-<span class="e">review update: which review request?</span>
-<span class="e">   alias or bug  id     server          bugs</span>
-<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
-<span class="e">   hotfix        #4570  rb.example.com  JIRA-1234</span>
+<span class="e">JIRA-1234 requests</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span>
 <span class="p">$ </span>review update fix
 <span class="e">no review request alias or bug fix</span>
-<span class="e">review update: which review request?</span>
-<span class="e">   alias or bug  id     server          bugs</span>
-<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
-<span class="e">   hotfix        #4570  rb.example.com  JIRA-1234</span></code></pre>
-<figcaption>Two requests are filed under JIRA-1234, so it is not clear which one you mean. Nothing matches fix, so the picker opens with fix typed in. Without a terminal both exit 75. Use the alias instead.</figcaption>
+<span class="e">review update: which review request or bug?</span>
+<span class="e">── review requests ──</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span>
+<span class="p">$ </span>review update JIRA-1240
+<span class="e">review update: JIRA-1240 is an alias and a bug</span>
+<span class="e">── review requests ──</span>
+<span class="e">   alias      id     server          bugs</span>
+<span class="e">   JIRA-1240  #4580  rb.example.com  unfiled</span>
+<span class="e">── bugs ──</span>
+<span class="e">   bug        requests  title</span>
+<span class="e">   JIRA-1240  1</span></code></pre>
+<figcaption>Two requests are filed under JIRA-1234, so it is not clear which one you mean. Nothing is called fix, so the list is filtered by fix, and the bugs section, with no match, is left out. JIRA-1240 is an alias and a bug. Without a terminal all three exit 75; on a terminal each opens the picker. Use an alias, or a prefix, instead.</figcaption>
 </figure>
 <p>A request that is filed under bugs sends them to rbt on its own, as one <code>--bugs-closed</code> option. You do not have to type them again. A <code>--bug</code> you add is joined to them, and <code>--no-bugs</code> sends none of the saved ones. A plain <code>rbt post -r</code> never does this, only <code>review update</code>:</p>
 <figure class="term" data-ui>
@@ -891,25 +1017,161 @@ https://rb.example.com/r/4567/diff/</code></pre>
 <span class="e">review update: cannot check the server for p72-fix: set server in rbt profile work or pass --server</span></code></pre>
 </figure>
 <h3 id="searching"><a class="anchor" href="#searching">Searching</a></h3>
-<p><code>review search</code> opens the <a href="glossary.html#picker">picker</a> over your aliases and bugs, and what you type narrows the list by fuzzy matching. Words after the command pre-fill the search, so <code>review search login</code> opens it already filtered.</p>
-<p>Picking an alias prints one line on stdout: the alias, server, number and review address, separated by tabs, so the result can be used by another command. Picking a bug lists the requests under it. The picker only opens in a real terminal, see <a href="addon-repo.html#the-picker">The picker</a> for its keys.</p>
-<p>When the bug has a link, because its profile has a <code>bug_url</code>, a pick also prints the link on stderr, as <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>. It goes to stderr, so <code>review update "$(review search ...)"</code> still gets only request lines.</p>
+<p><code>review search</code> opens the <a href="glossary.html#picker">picker</a> over your aliases and bugs, and what you type narrows the list by fuzzy matching. Words after the command pre-fill the search, so <code>review search login</code> opens it already filtered. Put <code>alias:</code> or <code>bug:</code> before the words to search only that kind, as in <code>review search bug:JIRA</code>.</p>
+<p>The picker shows review requests and bugs in two sections, see <a href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a>. Picking a review request prints one line on stdout: the alias, server, number and review address, separated by tabs. Picking a bug prints <code>bug:</code> and its ID, a tab and its title. Either line can be handed to another command. The picker only opens in a real terminal; its keys are in <a href="#picking-a-name">When a name is missing or unclear</a>.</p>
+<p>When the bug has a link, because its profile has a <code>bug_url</code>, a pick also prints the link on stderr, as <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>. It goes to stderr, so <code>review update "$(review search ...)"</code> still gets only the line it needs.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
-p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
-<figcaption>The picker opened, Enter picked p72-fix, and the picker went away. The tabs between the four values are real tabs.</figcaption>
+p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/
+<span class="p">$ </span>review search 1240
+<span class="e">bug JIRA-1240: https://jira.example/browse/JIRA-1240</span>
+bug:JIRA-1240	second login bug</code></pre>
+<figcaption>Each time the picker opened, Enter picked a row and the picker went away. The second time Tab moved to the bugs section first. The gaps are real tabs.</figcaption>
 </figure>
-<p>That line is made for <code>review update "$(review search fix)"</code>: <code>update</code> reads the alias from the start of the line. Without a terminal the command lists what it holds on stderr, prints nothing on stdout, and exits 75:</p>
+<p>Both lines are made for <code>review update "$(review search fix)"</code>: <code>update</code> reads the name from the start of the line, and <code>bug:</code> tells it the name is a bug. Without a terminal the command lists what it holds on stderr, prints nothing on stdout, and exits 75:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
 <span class="e">review search</span>
-<span class="e">   alias or bug  id     server          bugs</span>
-<span class="e">   p72-fix       #4567  rb.example.com  JIRA-1234</span></code></pre>
+<span class="e">── review requests ──</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234, JIRA-1240</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span>
+<span class="p">$ </span>review search bug:JIRA
+<span class="e">review search</span>
+<span class="e">── bugs ──</span>
+<span class="e">   bug        requests  title</span>
+<span class="e">   JIRA-1234  2</span>
+<span class="e">   JIRA-1240  1</span></code></pre>
+<figcaption>With bug: only the bugs section is left.</figcaption>
 </figure>
 <p>Add <code>--action</code> and a menu follows your pick: update it, print its address, edit its alias, bugs and note in a form, or remove the alias after a y/N confirmation. Editing and removing need a terminal and change nothing without one.</p>
 <p>With <code>--action</code>, a bug that has a link gets an <code>open bug</code> choice. It opens the link with <code>xdg-open</code> when you have a desktop session. Without one it prints the link on stdout, so you can copy it.</p>
 <h2 id="commands"><a class="anchor" href="#commands">Command reference</a></h2>
 <p>These are all the add-on's commands. Each works under both names: <code>review VERB</code> or <code>rbt VERB</code>. Every one accepts <code>-h</code>, and <code>profile</code>, <code>alias</code> and <code>bug</code> show an overview of their sub-commands with it. Any other word after <code>rbt</code> goes to the real rbt.</p>
+<h3 id="picking-a-name"><a class="anchor" href="#picking-a-name">When a name is missing or unclear</a></h3>
+<p>Many commands take the name of something you saved: an alias, a bug, a profile or a link. You do not have to remember it exactly. When you leave the name out, type one that matches nothing, or type one that matches several, the command opens the <a href="glossary.html#picker">picker</a> instead of failing. With no name the picker shows everything; otherwise it opens with what you typed already in its filter. A name that matches exactly runs at once.</p>
+<p>This works for <code>alias edit</code> and <code>alias rm</code>; <code>bug show</code>, <code>bug edit</code> and <code>bug rm</code>; <code>profile use</code>, <code>profile edit</code> and <code>profile rm</code>; <code>link</code> and <code>unlink</code>; and <code>update</code>. Every list has a header row that names its columns, in the picker and in the listings.</p>
+<p>The picker draws on your terminal, never on stdout, so a pick works inside <code>$(...)</code>. These keys work in it:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Type</td>
+<td>Narrow the list by fuzzy matching. Backspace takes a character back.</td>
+</tr>
+<tr>
+<td>Up, Ctrl-P, Ctrl-K</td>
+<td>Move the cursor up.</td>
+</tr>
+<tr>
+<td>Down, Ctrl-N, Ctrl-J</td>
+<td>Move the cursor down.</td>
+</tr>
+<tr>
+<td>Tab, Right</td>
+<td>Jump to the first row of the next section, when there are two.</td>
+</tr>
+<tr>
+<td>Shift-Tab, Left</td>
+<td>Jump to the previous section.</td>
+</tr>
+<tr>
+<td>Enter</td>
+<td>Pick the highlighted row.</td>
+</tr>
+<tr>
+<td>Esc, Ctrl-C</td>
+<td>Cancel. Nothing runs, and the command exits 130.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Without a terminal there is no picker. The command lists what you could pick on stderr, runs nothing and exits 75, so a script never acts on a guess:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review unlink zzz
+<span class="e">no rbt profile link for zzz</span>
+<span class="e">review unlink: which link?</span>
+<span class="e">   repo     profile</span>
+<span class="e">   p7*      work</span>
+<span class="e">   p73      draft</span>
+<span class="e">   p72      work</span>
+<span class="e">   nothere  work</span>
+<span class="p">$ </span>review alias rm
+<span class="e">review alias rm: which alias?</span>
+<span class="e">   alias    id     server          bugs</span>
+<span class="e">   p72-fix  #4567  rb.example.com  JIRA-1234</span>
+<span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span></code></pre>
+<figcaption>Both list the candidates with a header and exit 75. On a terminal the first opens the picker with zzz typed in, the second with nothing typed.</figcaption>
+</figure>
+<p>Removing asks first on a terminal, whether you typed the name or picked it. Only <code>y</code> or <code>yes</code> removes, and any other answer prints <code>nothing removed</code> and exits 0. Without a terminal, a name you typed exactly is removed without asking, so scripts keep working.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias rm hotfix
+remove alias hotfix (review request 4570 on https://rb.example.com)? [y/N] n
+nothing removed</code></pre>
+<figcaption>On a terminal. The answer n kept the alias.</figcaption>
+</figure>
+<h3 id="form-keys"><a class="anchor" href="#form-keys">Keys in the forms</a></h3>
+<p>The add-on's forms share their keys: the profile form, the form that saves or edits a review request, and the form of <code>review bug add</code>. A line at the bottom always names the keys that work in the field you are in, and it tells the truth: a key it names does what it says. On a narrow terminal the line uses shorter words, such as <code>next</code> for <code>next field</code>.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Where</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tab, Down, Ctrl-N, Ctrl-J</td>
+<td>a line you type in</td>
+<td>Go to the next field.</td>
+</tr>
+<tr>
+<td>Shift-Tab, Up, Ctrl-P, Ctrl-K</td>
+<td>a line you type in</td>
+<td>Go to the previous field.</td>
+</tr>
+<tr>
+<td>Space</td>
+<td>a list</td>
+<td>Tick or untick the highlighted row.</td>
+</tr>
+<tr>
+<td>Up, Down, Ctrl-P, Ctrl-N</td>
+<td>a list</td>
+<td>Move inside the list.</td>
+</tr>
+<tr>
+<td>Tab, Ctrl-J</td>
+<td>a list</td>
+<td>Leave the list for the next field.</td>
+</tr>
+<tr>
+<td>Shift-Tab, Ctrl-K</td>
+<td>a list</td>
+<td>Leave the list for the previous field.</td>
+</tr>
+<tr>
+<td>Enter</td>
+<td>anywhere</td>
+<td>Save, once every field is valid.</td>
+</tr>
+<tr>
+<td>Esc, Ctrl-C</td>
+<td>anywhere</td>
+<td>Cancel. Nothing is written.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>In a list, the arrows move inside the list and never leave it, so Tab and Ctrl-J, or Shift-Tab and Ctrl-K, are the way out. In a list the hint reads <code>space pick • ↑/↓ ctrl+n/p move in list • tab/ctrl+j next field • shift+tab/ctrl+k previous field • enter save • esc cancel</code>.</p>
 <h3 id="commands-profiles"><a class="anchor" href="#commands-profiles">Profile commands</a></h3>
 <div class="table-wrap">
 <table>
@@ -926,27 +1188,27 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </tr>
 <tr>
 <td><code>review profile add NAME [options]</code></td>
-<td>Creates a profile: a form on a terminal when you give no options, otherwise from the options. <code>--bug-from-branch</code> and <code>--bug-url</code> are optional.</td>
+<td>Creates a profile: a form on a terminal when you give no options, otherwise from the options. <code>--bug-pattern</code>, <code>--bug-detect</code>, <code>--bug-url</code> and <code>--api-token</code> are optional.</td>
 </tr>
 <tr>
 <td><code>review profile ls</code></td>
-<td>Lists the profiles and their servers, and marks the default.</td>
+<td>Lists the profiles and their servers, marks the default, and shows <code>****</code> for a profile that holds an API token.</td>
 </tr>
 <tr>
-<td><code>review profile use NAME</code></td>
-<td>Switches this terminal to a profile. With <code>--global</code> it makes the profile the default.</td>
+<td><code>review profile use [NAME]</code></td>
+<td>Switches this terminal to a profile, picked when you give no name. With <code>--global</code> it makes the profile the default.</td>
 </tr>
 <tr>
 <td><code>review profile use --auto</code></td>
 <td>Ends this terminal's switch. With <code>--global</code> it removes the default.</td>
 </tr>
 <tr>
-<td><code>review profile edit NAME [options]</code></td>
+<td><code>review profile edit [NAME] [options]</code></td>
 <td>Changes the options you give, or reopens the form.</td>
 </tr>
 <tr>
-<td><code>review profile rm NAME</code></td>
-<td>Removes a profile. <code>--force</code> also removes its links.</td>
+<td><code>review profile rm [NAME]</code></td>
+<td>Removes a profile, after a y/N question on a terminal. <code>--force</code> also removes its links.</td>
 </tr>
 </tbody>
 </table>
@@ -963,11 +1225,15 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 <tbody>
 <tr>
 <td><code>review link [REPO] PROFILE</code></td>
-<td>Links a repo or a pattern to a profile. Alone it lists the links.</td>
+<td>Links a repo or a pattern to a profile. Alone, or with a profile that does not exist, it lets you pick.</td>
+</tr>
+<tr>
+<td><code>review link ls</code></td>
+<td>Lists the links, with a note for patterns and dangling links.</td>
 </tr>
 <tr>
 <td><code>review unlink [REPO]</code></td>
-<td>Removes the link of this repo, or of the repo or pattern you name.</td>
+<td>Removes the link of this repo, or of the repo or pattern you name; without such a link, you pick one.</td>
 </tr>
 </tbody>
 </table>
@@ -988,19 +1254,19 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 </tr>
 <tr>
 <td><code>review alias ls</code>, <code>edit</code>, <code>rm</code></td>
-<td>Lists, changes or forgets aliases.</td>
+<td>Lists, changes or forgets aliases. <code>edit</code> with no flags opens a form, and <code>rm</code> asks y/N on a terminal.</td>
 </tr>
 <tr>
-<td><code>review bug add ID</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
-<td>Records a bug, lists bugs with the number of requests, lists the requests under one, changes or removes one. With a <code>bug_url</code>, bugs show a link.</td>
+<td><code>review bug add [ID]</code>, <code>ls</code>, <code>show</code>, <code>edit</code>, <code>rm</code></td>
+<td>Records a bug (a form when you give no ID), lists bugs with the number of requests, lists the requests under one, changes or removes one. With a <code>bug_url</code>, bugs show a link.</td>
 </tr>
 <tr>
-<td><code>review update NAME</code></td>
-<td>Posts new changes to the review request an alias or a bug names. A picker opens when it is not clear which one; without a terminal it exits 75.</td>
+<td><code>review update [NAME]</code></td>
+<td>Posts new changes to the review request an alias or a bug names. A picker opens when you give no name or it is not clear which one; <code>alias:</code> and <code>bug:</code> decide the kind. Without a terminal it exits 75.</td>
 </tr>
 <tr>
 <td><code>review search [WORDS]</code></td>
-<td>Picks an alias or bug by fuzzy search. <code>--action</code> adds a menu.</td>
+<td>Picks a review request or a bug by fuzzy search, in two sections. <code>alias:</code> or <code>bug:</code> before the words keeps one kind. <code>--action</code> adds a menu.</td>
 </tr>
 </tbody>
 </table>
@@ -1008,7 +1274,7 @@ p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/</code></pre>
 <h3 id="wrapper-flags"><a class="anchor" href="#wrapper-flags">Wrapper flags and help</a></h3>
 <p>The wrapper flags are <code>--profile NAME</code> (<code>-P NAME</code>), <code>--no-profile</code> and <code>--dry-run</code>. They go before the rbt command and are taken out before rbt sees the line. <code>review update</code> accepts them after the alias or bug.</p>
 <p>Two more flags are for bug IDs, and both work with <code>post</code> and <code>update</code>. Use <code>--bug ID</code> to file the post under a bug. Use <code>--no-bugs</code> to skip the IDs the add-on would add by itself. Like the others, they are taken out before rbt sees the line. See <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
-<p>Tab completion knows the commands, profile names, aliases, bug numbers, repo names and rbt's own options. It offers the bug flags only after <code>post</code> and in <code>update</code>, and bug numbers after <code>update</code> and after <code>--bug</code>.</p>
+<p>Tab completion knows the commands, profile names, aliases, bug numbers, repo names and rbt's own options. It offers the bug flags only after <code>post</code> and in <code>update</code>, and bug numbers after <code>update</code> and after <code>--bug</code>. Names are offered plain and with their <code>alias:</code> or <code>bug:</code> prefix, and after <code>link</code> it offers <code>ls</code> too.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review -h
 usage: review &lt;verb&gt; [args]
@@ -1016,11 +1282,11 @@ usage: review &lt;verb&gt; [args]
 verbs:
   review alias    name review requests so `update` can post to them: add, ls, edit, rm
   review bug      bugs that hold review requests: add, ls, show, edit, rm
-  review link     link a repo (or a pattern like 'p7*') to a rbt profile; alone it lists the links
+  review link     link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links
   review profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
-  review search   pick a saved review request or bug by fuzzy search; the pick is printed as alias, server, id and URL
-  review unlink   remove the link of this repo, or of the key given
-  review update   post new changes to the review request an alias or bug names, refused on any other server; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
+  review search   pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
+  review unlink   remove the link of this repo, or of the key given; else pick it
+  review update   post new changes to the review request an alias or bug names, refused on any other server; no name, or one that names nothing or both kinds, picks it; alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
 these also work as rbt &lt;verb&gt;</code></pre>
 <figcaption>The overview. Exit 0.</figcaption>
@@ -1072,9 +1338,11 @@ shells:    none recorded</code></pre>
 <span class="e">import: repo: profiles from the bundle's work root were placed under ~/work</span>
 <span class="e">import: no shell hook recorded in the bundle; add one with: my-workspace hook install &lt;shell&gt;</span>
 <span class="p">$ </span>review profile ls
-work   https://rb.example.com
-draft  https://rb.example.com
+profile  server                  default
+work     https://rb.example.com
+draft    https://rb.example.com
 <span class="p">$ </span>review alias ls
+alias    id     server                  bugs
 p72-fix  #4567  https://rb.example.com  JIRA-1234</code></pre>
 <figcaption>The new machine already had the rbt add-on turned on, so everything was added. A link waits for its repo.</figcaption>
 </figure>
@@ -1193,8 +1461,8 @@ rbt
 <td><a href="troubleshooting.html#update-refused-for-another-server">review update refuses another server</a>, <a href="troubleshooting.html#update-cannot-check-the-server">review update cannot tell the server</a></td>
 </tr>
 <tr>
-<td><code>review update</code> printed a list and exited 75</td>
-<td><a href="#updating-a-review">Updating a review</a>: without a terminal the picker cannot open. Use the alias, or run it in a terminal.</td>
+<td>A command such as <code>review update</code> printed a list and exited 75</td>
+<td><a href="#picking-a-name">When a name is missing or unclear</a>: without a terminal the picker cannot open. Give the exact name, use a prefix, or run it in a terminal.</td>
 </tr>
 <tr>
 <td>The old bug still shows on Review Board after <code>Replace</code></td>
