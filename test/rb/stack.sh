@@ -54,8 +54,11 @@ RB_PORT=${RB_PORT:-18088}
 RB_SMOKE_PORT=${RB_SMOKE_PORT:-18089}
 RB_WAIT=${RB_WAIT:-240}
 RB_NET=${RB_NET:-mw-rb-net}
-RB_PROJECT=${RB_PROJECT:-mw-rb}
-RB_PUB_NET=${RB_PUB_NET:-mw-rb-pub}
+# The compose project and its public network are fixed, never read from the environment: a
+# stray RB_PROJECT in the caller's shell must not point `down -v --remove-orphans` at another
+# compose project. (The smoke verb switches to its own fixed names below.)
+RB_PROJECT=mw-rb
+RB_PUB_NET=mw-rb-pub
 
 # int NAME VALUE MIN MAX MAXDIGITS
 int() {
@@ -248,7 +251,21 @@ release_net() {
   done
 }
 
+# project_is_ours: every container of the compose project carries the project label. Fails safe:
+# when the containers cannot be listed, the project is not treated as ours.
+project_is_ours() {
+  pall=$(dk ps -aq --filter "label=com.docker.compose.project=$RB_PROJECT") || return 1
+  pours=$(dk ps -aq --filter "label=com.docker.compose.project=$RB_PROJECT" --filter "label=$RB_LABEL") || return 1
+  [ "$(printf '%s\n' "$pall" | sort)" = "$(printf '%s\n' "$pours" | sort)" ]
+}
+
+# remove_stack: returns 1 without removing anything when the compose project holds a container
+# that is not this project's (defence in depth behind the fixed project name).
 remove_stack() {
+  if ! project_is_ours; then
+    say "refusing to remove compose project $RB_PROJECT: it holds a container without the label $RB_LABEL (or its containers cannot be listed)"
+    return 1
+  fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   release_net
   if [ "$KEEP_NET" != 1 ] && dk network inspect "$RB_NET" >/dev/null 2>&1; then
@@ -384,7 +401,7 @@ EOF_SUMMARY
     compose down
     ;;
   clean)
-    remove_stack
+    remove_stack || exit 1
     remove_images
     ;;
   smoke)
@@ -398,7 +415,7 @@ EOF_SUMMARY
     done
     smoke_cleanup() {
       rm -f "$sout" "$serr"
-      remove_stack
+      remove_stack || return 0
       for ref in $(image_refs); do
         case " $pre_present " in *" $ref "*) ;; *) remove_image "$ref" ;; esac
       done
