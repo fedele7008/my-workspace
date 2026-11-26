@@ -2,6 +2,8 @@ package picker
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -911,5 +913,184 @@ func TestWritePlainTitle(t *testing.T) {
 	WritePlain(&esc, Sanitized(req))
 	if strings.ContainsRune(esc.String(), '\x1b') {
 		t.Errorf("escape byte in the plain listing: %q", esc.String())
+	}
+}
+
+// twoSections is `review search`'s shape: two review requests, then one bug, each
+// section with its own header.
+func twoSections() protocol.PickRequest {
+	return protocol.PickRequest{Sections: []protocol.PickSection{
+		{Title: "review requests", Header: []string{"alias", "id", "server", "bugs"}, Items: []protocol.PickItem{
+			{ID: "r:p72-fix", Cells: []string{"p72-fix", "#4567", "rb.test", "JIRA-1"}, Search: []string{"p72-fix", "4567", "rb.test", "JIRA-1"}},
+			{ID: "r:p73-ui", Cells: []string{"p73-ui", "#4570", "rb.test", "unfiled"}, Search: []string{"p73-ui", "4570", "rb.test"}},
+		}},
+		{Title: "bugs", Header: []string{"bug", "requests", "title"}, Items: []protocol.PickItem{
+			{ID: "b:JIRA-1", Cells: []string{"JIRA-1", "1", "login is slow"}, Search: []string{"JIRA-1", "login is slow"}},
+		}},
+	}}
+}
+
+// TestValidateSections (D-12, research Pitfall 1): every section is checked like
+// a flat request, with the section index in the message, item IDs are unique
+// across sections and PickMaxItems counts every section.
+func TestValidateSections(t *testing.T) {
+	if err := Validate(twoSections()); err != nil {
+		t.Fatalf("valid sectioned request rejected: %v", err)
+	}
+	split := func(a, b int) protocol.PickRequest {
+		r := twoSections()
+		mk := func(prefix string, n, cols int) []protocol.PickItem {
+			out := make([]protocol.PickItem, n)
+			for i := range out {
+				out[i] = protocol.PickItem{ID: fmt.Sprint(prefix, i), Cells: make([]string, cols)}
+			}
+			return out
+		}
+		r.Sections[0].Items = mk("r", a, 4)
+		r.Sections[1].Items = mk("b", b, 3)
+		return r
+	}
+	if err := Validate(split(5000, 5000)); err != nil {
+		t.Errorf("exactly %d items over two sections rejected: %v", protocol.PickMaxItems, err)
+	}
+	cases := []struct {
+		name    string
+		mutate  func(r *protocol.PickRequest)
+		section string
+	}{
+		{"no header", func(r *protocol.PickRequest) { r.Sections[1].Header = nil }, "section 1"},
+		{"nine columns", func(r *protocol.PickRequest) { r.Sections[0].Header = make([]string, 9) }, "section 0"},
+		{"wrong cell count", func(r *protocol.PickRequest) { r.Sections[1].Items[0].Cells = []string{"JIRA-1", "1"} }, "section 1"},
+		{"id repeated across sections", func(r *protocol.PickRequest) { r.Sections[1].Items[0].ID = "r:p72-fix" }, "section 1"},
+		{"empty id", func(r *protocol.PickRequest) { r.Sections[0].Items[1].ID = "" }, "section 0"},
+		{"two-rune mark", func(r *protocol.PickRequest) { r.Sections[1].Items[0].Mark = "ab" }, "section 1"},
+		{"10001 items over two sections", func(r *protocol.PickRequest) { *r = split(5001, 5000) }, "section 1"},
+	}
+	for _, tc := range cases {
+		r := twoSections()
+		tc.mutate(&r)
+		err := Validate(r)
+		if err == nil {
+			t.Errorf("%s: Validate accepted the request", tc.name)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.section) {
+			t.Errorf("%s: error %q does not name %s", tc.name, err, tc.section)
+		}
+	}
+	// A flat request is checked exactly as before, messages included.
+	flat := threeProfiles()
+	flat.Header = nil
+	if err := Validate(flat); err == nil || err.Error() != "pick request header has 0 columns, want 1..8" {
+		t.Errorf("flat request without a header: %v", err)
+	}
+}
+
+// TestSanitizedKeepsEveryField (research Pitfall 1): Sanitized builds a new
+// request field by field, so a field it forgets is silently dropped. Every
+// exported field of PickRequest (found by reflect) set on its own must survive,
+// and a request with every field set and nothing to clean comes back unchanged.
+func TestSanitizedKeepsEveryField(t *testing.T) {
+	full := twoSections()
+	full.Header = []string{"h"}
+	full.Items = []protocol.PickItem{{ID: "x", Cells: []string{"x"}, Search: []string{"x"}, Dim: true, Mark: "✗"}}
+	full.Query, full.Prompt, full.Title = "q", ": ", "title"
+	full.Sections[1].Items[0].Dim, full.Sections[1].Items[0].Mark = true, "✗"
+	fv := reflect.ValueOf(full)
+	typ := fv.Type()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if fv.Field(i).IsZero() {
+			t.Fatalf("the fixture does not set PickRequest.%s: set it here, and copy it in Sanitized", f.Name)
+		}
+		one := reflect.New(typ).Elem()
+		one.Field(i).Set(fv.Field(i))
+		got := reflect.ValueOf(Sanitized(one.Interface().(protocol.PickRequest))).Field(i)
+		if got.IsZero() {
+			t.Errorf("Sanitized dropped PickRequest.%s", f.Name)
+		}
+	}
+	if got := Sanitized(full); !reflect.DeepEqual(got, full) {
+		t.Errorf("Sanitized changed a clean request:\n got %+v\nwant %+v", got, full)
+	}
+
+	dirty := twoSections()
+	dirty.Sections[0].Title = "review\x1b[31m requests"
+	dirty.Sections[0].Header = []string{"al\x1bias", "id", "server", "bugs"}
+	dirty.Sections[1].Items[0].Cells[2] = "login\x1b]0;x\x07 is slow"
+	dirty.Sections[1].Items[0].Search[1] = "lo\x1bgin"
+	dirty.Sections[1].Items[0].Mark = "\x1b"
+	got := Sanitized(dirty)
+	if len(got.Sections) != 2 {
+		t.Fatalf("Sanitized kept %d sections, want 2", len(got.Sections))
+	}
+	s0, s1 := got.Sections[0], got.Sections[1]
+	for _, s := range append(append(append([]string{s0.Title, s1.Items[0].Mark}, s0.Header...), s1.Items[0].Cells...), s1.Items[0].Search...) {
+		if strings.ContainsAny(s, "\x1b\x07") {
+			t.Errorf("control character survived Sanitized: %q", s)
+		}
+	}
+	if s0.Title != "review[31m requests" || s1.Items[0].ID != "b:JIRA-1" {
+		t.Errorf("title %q, id %q: want only the ESC removed and the id verbatim", s0.Title, s1.Items[0].ID)
+	}
+	if dirty.Sections[0].Title == s0.Title {
+		t.Error("Sanitized changed nothing, or aliased the input")
+	}
+}
+
+// TestWritePlainSections (D-12): the no-terminal listing prints each section as
+// its `── title ──` line, its own header and its rows, each with its own widths.
+func TestWritePlainSections(t *testing.T) {
+	var b strings.Builder
+	WritePlain(&b, Sanitized(twoSections()))
+	want := "── review requests ──\n" +
+		"   alias    id     server   bugs\n" +
+		"   p72-fix  #4567  rb.test  JIRA-1\n" +
+		"   p73-ui   #4570  rb.test  unfiled\n" +
+		"── bugs ──\n" +
+		"   bug     requests  title\n" +
+		"   JIRA-1  1         login is slow\n"
+	if got := b.String(); got != want {
+		t.Errorf("listing:\n%s\nwant:\n%s", got, want)
+	}
+	// A flat request prints as before: the title line, then the plain columns.
+	var flat strings.Builder
+	req := threeProfiles()
+	req.Title = "go2: choose a repo"
+	WritePlain(&flat, Sanitized(req))
+	if !strings.HasPrefix(flat.String(), "go2: choose a repo\n   alias") || strings.Contains(flat.String(), "──") {
+		t.Errorf("flat listing changed:\n%s", flat.String())
+	}
+}
+
+// TestSectionsView (D-12): the drawn picker shows each section's title line and
+// its own header row, with each section's rows under its title.
+func TestSectionsView(t *testing.T) {
+	m := send(t, New(twoSections()), resize(120, 40))
+	l := lines(m)
+	find := func(prefix string) int {
+		t.Helper()
+		for i, line := range l {
+			if strings.HasPrefix(strings.TrimLeft(line, " ▸"), prefix) {
+				return i
+			}
+		}
+		t.Fatalf("no line starts with %q in:\n%s", prefix, strings.Join(l, "\n"))
+		return -1
+	}
+	reqTitle, reqHead := find("── review requests ──"), find("alias    id     server   bugs")
+	p72, p73 := find("p72-fix  #4567"), find("p73-ui   #4570")
+	bugTitle, bugHead, bug := find("── bugs ──"), find("bug     requests  title"), find("JIRA-1  1")
+	if order := []int{reqTitle, reqHead, p72, p73, bugTitle, bugHead, bug}; !slices.IsSorted(order) || reqTitle != 1 {
+		t.Errorf("line order = %v, want title, header, rows per section after the prompt:\n%s", order, strings.Join(l, "\n"))
+	}
+	if !strings.HasPrefix(l[p72], "▸ ") {
+		t.Errorf("cursor row = %q, want the first request", l[p72])
+	}
+	if got := chosen(t, m); got != "r:p72-fix" {
+		t.Errorf("Enter chose %q, want r:p72-fix", got)
 	}
 }

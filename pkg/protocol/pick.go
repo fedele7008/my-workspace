@@ -12,6 +12,8 @@ package protocol
 // controlling terminal (the items matching Query are listed as plain aligned
 // columns on stderr, nothing on stdout), 1 any other failure (invalid request,
 // nothing to pick). Fields may be added compatibly; unknown fields are ignored.
+// A field that changes what is drawn (Sections) is refused by a core that
+// predates it, never silently dropped: core and add-ons ship in one release.
 
 // PickRequest is what an add-on asks the core to let the user choose from.
 type PickRequest struct {
@@ -27,6 +29,25 @@ type PickRequest struct {
 	// no-terminal listing). The core sanitises it. Add-ons put the user's own
 	// command name in it (Context.CommandName), never the manifest default.
 	Title string `json:"title,omitempty"`
+	// Sections, when non-empty, replace Header and Items (both are then ignored):
+	// the picker draws one block per section, a `── <title> ──` line, the
+	// section's own header and its rows, and hides a section the filter leaves
+	// empty. Each section has its own header of 1..PickMaxColumns columns; item
+	// IDs are unique across all sections; PickMaxItems counts the items of every
+	// section. A core that predates Sections reads such a request as one without
+	// a header and refuses it (no fallback is built: core and add-ons ship
+	// together).
+	Sections []PickSection `json:"sections,omitempty"`
+}
+
+// PickSection is one titled group of rows in a PickRequest.
+type PickSection struct {
+	// Title is drawn as `── <title> ──` above the section; the core sanitises it.
+	Title string `json:"title"`
+	// Header names this section's columns, 1..PickMaxColumns of them.
+	Header []string `json:"header"`
+	// Items are this section's rows, each with one cell per Header column.
+	Items []PickItem `json:"items"`
 }
 
 // PickItem is one candidate row.

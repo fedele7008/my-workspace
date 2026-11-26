@@ -30,9 +30,11 @@ func searchHome(t *testing.T) (*Home, *Session) {
 	return h, s
 }
 
-// searchPicker is a string only the picker draws (its header), so the pty's echo of
-// the typed command can never satisfy a wait for it.
-const searchPicker = "alias or bug"
+// searchPicker is a string only the picker draws, so the pty's echo of the typed
+// command can never satisfy a wait for it. The search picker is sectioned (D-12):
+// "bugs" is the review request section's last column and the bug section's title,
+// so it is on screen whichever section a query leaves visible.
+const searchPicker = "bugs"
 
 // searchMenu is a string only the --action menu draws (its header).
 const searchMenu = "what it does"

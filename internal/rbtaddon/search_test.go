@@ -160,11 +160,11 @@ func TestRunSearch(t *testing.T) {
 			t.Fatalf("the picker was asked %d times, want 1", len(e.asked))
 		}
 		req := e.asked[0]
-		if req.Query != "fix" || req.Title != "rv search" || len(req.Items) != 3 || len(req.Header) != 4 {
-			t.Errorf("request = query %q, title %q, %d items, header %q; want fix, rv search, 3 items, 4 columns", req.Query, req.Title, len(req.Items), req.Header)
+		if req.Query != "fix" || req.Title != "rv search" || len(req.Sections) != 2 || len(req.Sections[0].Items)+len(req.Sections[1].Items) != 3 {
+			t.Fatalf("request = query %q, title %q, %d sections; want fix, rv search, 2 sections holding 3 items", req.Query, req.Title, len(req.Sections))
 		}
-		if req.Items[0].ID != "r:p72-fix" {
-			t.Errorf("first row = %s, want the first request in file order", req.Items[0].ID)
+		if req.Sections[0].Items[0].ID != "r:p72-fix" {
+			t.Errorf("first row = %s, want the first request in file order", req.Sections[0].Items[0].ID)
 		}
 	})
 	t.Run("query words are joined by a space", func(t *testing.T) {
@@ -829,4 +829,69 @@ func TestSearchAction(t *testing.T) {
 			t.Fatalf("code = %d, asked %d times", code, len(e.asked))
 		}
 	})
+}
+
+// TestSearchSections (D-12): search sends its candidates as two sections, review
+// requests and bugs, each with its own header, and no top-level header or items;
+// a picked r: or b: id still prints what it printed before.
+func TestSearchSections(t *testing.T) {
+	seed := func(t *testing.T, e *searchEnv) {
+		t.Helper()
+		if err := e.store().AddBug(Bug{ID: "JIRA-1", Title: "fix the login crash"}); err != nil {
+			t.Fatal(err)
+		}
+		e.seed(t, Request{Alias: "p72-fix", Server: "https://rb.test", ID: 4567, ServerSource: sourceProfile, Bugs: []string{"JIRA-1"}})
+		e.seed(t, Request{Alias: "p74", Server: "https://rb.test:8080", ID: 4571, ServerSource: sourceProfile, Bugs: []string{"JIRA-1"}})
+		e.seed(t, Request{Alias: "p73-ui", Server: "https://rb.test", ID: 4570, ServerSource: sourceProfile})
+	}
+	e := newSearchEnv(t, pickAnswer{id: "r:p74"})
+	seed(t, e)
+	if code := e.a.runSearch([]string{"p7"}); code != 0 {
+		t.Fatalf("code = %d, stderr %q", code, e.stderr)
+	}
+	if want := "p74\thttps://rb.test:8080\t4571\thttps://rb.test:8080/r/4571/\n"; e.stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", e.stdout, want)
+	}
+	req := e.asked[0]
+	if req.Header != nil || req.Items != nil {
+		t.Errorf("top-level header %q and %d items, want none (sections replace them)", req.Header, len(req.Items))
+	}
+	if req.Title != "rv search" || req.Query != "p7" || req.Prompt != "> " {
+		t.Errorf("title %q, query %q, prompt %q", req.Title, req.Query, req.Prompt)
+	}
+	if len(req.Sections) != 2 {
+		t.Fatalf("%d sections, want 2", len(req.Sections))
+	}
+	rs, bs := req.Sections[0], req.Sections[1]
+	if rs.Title != "review requests" || !reflect.DeepEqual(rs.Header, []string{"alias", "id", "server", "bugs"}) {
+		t.Errorf("first section %q with header %q", rs.Title, rs.Header)
+	}
+	if bs.Title != "bugs" || !reflect.DeepEqual(bs.Header, []string{"bug", "requests", "title"}) {
+		t.Errorf("second section %q with header %q", bs.Title, bs.Header)
+	}
+	if got := idsOf(protocol.PickRequest{Items: rs.Items}); !reflect.DeepEqual(got, []string{"r:p72-fix", "r:p74", "r:p73-ui"}) {
+		t.Errorf("request ids = %v, want file order", got)
+	}
+	if !reflect.DeepEqual(rs.Items[1].Cells, []string{"p74", "#4571", "rb.test:8080", "JIRA-1"}) || rs.Items[2].Cells[3] != "unfiled" {
+		t.Errorf("request cells = %q and %q", rs.Items[1].Cells, rs.Items[2].Cells)
+	}
+	if len(bs.Items) != 1 || bs.Items[0].ID != "b:JIRA-1" || !reflect.DeepEqual(bs.Items[0].Cells, []string{"JIRA-1", "2", "fix the login crash"}) {
+		t.Errorf("bug rows = %+v, want b:JIRA-1 with cells [JIRA-1 2 fix the login crash]", bs.Items)
+	}
+
+	b := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"})
+	seed(t, b)
+	if code := b.a.runSearch(nil); code != 0 {
+		t.Fatalf("bug pick code = %d, stderr %q", code, b.stderr)
+	}
+	want := "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\np74\thttps://rb.test:8080\t4571\thttps://rb.test:8080/r/4571/\n"
+	if b.stdout.String() != want {
+		t.Errorf("bug pick stdout = %q, want %q", b.stdout, want)
+	}
+
+	u := newSearchEnv(t, pickAnswer{id: "x:nope"})
+	seed(t, u)
+	if code := u.a.runSearch(nil); code != 1 || u.stdout.Len() != 0 || !strings.Contains(u.stderr.String(), "unknown choice") {
+		t.Errorf("unknown answer: code %d, stdout %q, stderr %q", code, u.stdout, u.stderr)
+	}
 }

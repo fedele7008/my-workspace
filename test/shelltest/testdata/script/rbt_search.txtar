@@ -1,7 +1,8 @@
 # RBT-08, D-27 through the shipped binaries, with no terminal (testscript has none):
 # `review search` cannot open the picker, so the core lists the candidates on stderr
 # and the command exits 75 with nothing on stdout; with no records at all it says so
-# and exits 1.
+# and exits 1. The listing has two sections (D-12), review requests and bugs, each
+# with its own title line and header; a filter hides a section it leaves empty (D-14).
 env MW_ADDON_DIR=/opt/mw/addons
 env PATH=/opt/mw/bin:/usr/local/bin:/usr/bin:/bin
 
@@ -18,20 +19,41 @@ exec my-workspace run rbt review -- alias add 4567 p72-fix --bug JIRA-1
 exec my-workspace run rbt review -- alias add 4570 p73-ui
 cp xdg/config/my-workspace/rbt.reviews.yaml records.yaml
 
-# no terminal: exit 75, stdout empty, the candidates are on stderr
+# no terminal: exit 75, stdout empty, the candidates are on stderr in two sections
+! exec my-workspace run rbt review -- search
+! stdout .
+stderr '^review search$'
+stderr '^── review requests ──$'
+stderr '^ +alias +id +server +bugs$'
+stderr '^ +p72-fix +#4567 +rb\.test +JIRA-1$'
+stderr '^ +p73-ui +#4570 +rb\.test +unfiled$'
+stderr '^── bugs ──$'
+stderr '^ +bug +requests +title$'
+stderr '^ +JIRA-1 +1 +login is slow$'
+! stderr 'alias or bug'
 exec sh -c 'my-workspace run rbt review -- search > out.txt 2> err.txt; echo rc=$?'
 stdout '^rc=75$'
 ! grep . out.txt
-grep 'p72-fix' err.txt
-grep 'JIRA-1' err.txt
-grep 'p73-ui' err.txt
 
-# the query narrows the listing the core prints, and the same under the wrapper's name
+# the query narrows the listing the core prints, and the same under the wrapper's name;
+# a section with no match is hidden with its title and header
 exec sh -c 'my-workspace run rbt rbt -- search fix > out2.txt 2> err2.txt; echo rc=$?'
 stdout '^rc=75$'
 ! grep . out2.txt
 grep 'p72-fix' err2.txt
 ! grep 'p73-ui' err2.txt
+grep '^── review requests ──$' err2.txt
+! grep '── bugs ──' err2.txt
+! grep 'requests  title' err2.txt
+
+# a query only a bug matches shows only the bugs section
+exec sh -c 'my-workspace run rbt review -- search login > out3.txt 2> err3.txt; echo rc=$?'
+stdout '^rc=75$'
+! grep . out3.txt
+grep '^── bugs ──$' err3.txt
+grep 'JIRA-1 +1 +login is slow' err3.txt
+! grep '── review requests ──' err3.txt
+! grep 'server' err3.txt
 
 # nothing was changed
 cmp xdg/config/my-workspace/rbt.reviews.yaml records.yaml

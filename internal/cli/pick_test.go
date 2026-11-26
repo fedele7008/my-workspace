@@ -260,3 +260,49 @@ func TestPickReadsUITolerantly(t *testing.T) {
 		t.Errorf("no HOME gave %+v, want the defaults", u)
 	}
 }
+
+// sectionedRequest is a two-section pick request as `review search` sends it.
+func sectionedRequest(t *testing.T, mutate func(*protocol.PickRequest)) string {
+	t.Helper()
+	req := protocol.PickRequest{Title: "rv search", Sections: []protocol.PickSection{
+		{Title: "review requests", Header: []string{"alias", "id", "server", "bugs"}, Items: []protocol.PickItem{
+			{ID: "r:p72-fix", Cells: []string{"p72-fix", "#4567", "rb.test", "JIRA-1"}, Search: []string{"p72-fix"}},
+		}},
+		{Title: "bugs", Header: []string{"bug", "requests", "title"}, Items: []protocol.PickItem{
+			{ID: "b:JIRA-1", Cells: []string{"JIRA-1", "1", "login is slow"}, Search: []string{"JIRA-1", "login is slow"}},
+		}},
+	}}
+	if mutate != nil {
+		mutate(&req)
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// TestPickSections (D-12): the pick command accepts a sectioned request, refuses
+// one whose sections hold no item, and without a terminal lists both sections on
+// stderr and exits 75.
+func TestPickSections(t *testing.T) {
+	rc, stdout, stderr := runPickCmd(t, sectionedRequest(t, nil))
+	if rc != protocol.PickExitNoTTY {
+		t.Fatalf("rc = %d, want %d; stderr %q", rc, protocol.PickExitNoTTY, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	for _, want := range []string{"rv search\n", "── review requests ──\n", "   alias    id     server   bugs\n", "── bugs ──\n", "   bug     requests  title\n", "JIRA-1  1         login is slow"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q lacks %q", stderr, want)
+		}
+	}
+	empty := sectionedRequest(t, func(r *protocol.PickRequest) {
+		r.Sections[0].Items, r.Sections[1].Items = nil, nil
+	})
+	rc, stdout, stderr = runPickCmd(t, empty)
+	if rc != 1 || stdout != "" || !strings.Contains(stderr, "nothing to pick") {
+		t.Errorf("empty sections: rc %d, stdout %q, stderr %q; want 1 and nothing to pick", rc, stdout, stderr)
+	}
+}
