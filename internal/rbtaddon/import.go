@@ -184,6 +184,7 @@ func importProfiles(req protocol.ImportRequest, store *ProfileStore, bundle *mod
 		return nil
 	}
 	var p planned
+	var token bool
 	err := store.mutate(func(m *model) (bool, error) {
 		var changed bool
 		var err error
@@ -194,8 +195,15 @@ func importProfiles(req protocol.ImportRequest, store *ProfileStore, bundle *mod
 		if err := backUp(req, store.Path, "rbt.yaml", res); err != nil {
 			return false, err
 		}
+		for _, e := range m.entries {
+			token = token || e.ok && e.p.APIToken != ""
+		}
 		return true, nil
 	})
+	if err == nil && token {
+		// A bundled token makes rbt.yaml private, as `profile add` does (D-28).
+		err = store.keepPrivate()
+	}
 	if err != nil {
 		return err
 	}
@@ -253,10 +261,14 @@ func backUp(req protocol.ImportRequest, path, rel string, res *protocol.ImportRe
 }
 
 // profileDiff names the fields in which two profiles differ, by their rbt.yaml
-// keys; it never prints a value.
+// keys; it never prints a value. A blank api_token in the bundle is unset, not a
+// difference: an export without --with-rbt-tokens sends every token blank (D-28).
 func profileDiff(have, want Profile) []string {
 	var out []string
 	for _, f := range profileFields {
+		if f.key == "api_token" && want.APIToken == "" {
+			continue
+		}
 		if f.boolean && *have.boolField(f.key) != *want.boolField(f.key) ||
 			!f.boolean && *have.strField(f.key) != *want.strField(f.key) {
 			out = append(out, f.key)

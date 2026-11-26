@@ -884,6 +884,19 @@ func loadPayload(t *testing.T, data []byte) File {
 }
 
 // lineOfRef is the text of the payload line a `line N` reference points at.
+// viewDetail is the detail column of the export view's row for a profile.
+func viewDetail(res protocol.ExportResult, name string) string {
+	if res.View == nil {
+		return ""
+	}
+	for _, row := range res.View.Rows {
+		if row[0] == "profile" && row[1] == name {
+			return row[3]
+		}
+	}
+	return ""
+}
+
 func lineOfRef(t *testing.T, data []byte, where string) string {
 	t.Helper()
 	var n int
@@ -938,6 +951,12 @@ func TestExportTokenLeftOut(t *testing.T) {
 			t.Errorf("a token left out is declared as a secret: %+v", s)
 		}
 	}
+	if d := viewDetail(res, "work"); !strings.Contains(d, "api token left out") {
+		t.Errorf("view detail for work = %q, want it to say the api token is left out", d)
+	}
+	if d := viewDetail(res, "other"); strings.Contains(d, "api token") {
+		t.Errorf("view detail for other = %q, which has no token", d)
+	}
 	// The extra option's reference follows the bytes sent, not the file's lines.
 	var pw []protocol.SecretRef
 	for _, s := range res.Secrets {
@@ -987,6 +1006,9 @@ func TestExportTokenWithExtra(t *testing.T) {
 		if strings.Contains(w, "api_token") {
 			t.Errorf("a token that travels is warned about: %q", w)
 		}
+	}
+	if d := viewDetail(res, "work"); !strings.Contains(d, "api token") || strings.Contains(d, "left out") {
+		t.Errorf("view detail for work = %q, want it to say the api token travels", d)
 	}
 	// Outside the payload file the token appears nowhere.
 	f.Data = nil
