@@ -771,6 +771,53 @@ func (m *recModel) clash(q Request, skip int) error {
 	return nil
 }
 
+// clashNotes collects the warnings of one edit (D-16): each name the edit made
+// both an alias and a bug ID, once. They are printed only after the edit was
+// written (RecordStore.warn), never for a save that failed.
+type clashNotes struct {
+	seen map[string]bool
+	msgs []string
+}
+
+func (n *clashNotes) note(name, msg string) {
+	if n.seen[name] {
+		return
+	}
+	if n.seen == nil {
+		n.seen = map[string]bool{}
+	}
+	n.seen[name] = true
+	n.msgs = append(n.msgs, msg)
+}
+
+// alias notes a saved alias that is also a bug ID.
+func (n *clashNotes) alias(m *recModel, alias string) {
+	if m.findBug(alias) >= 0 {
+		a := matcher.Sanitize(alias)
+		n.note(alias, fmt.Sprintf("%s is also a bug ID; use %s%s to mean the alias", a, aliasPrefix, a))
+	}
+}
+
+// bugs notes every saved bug ID that is also an alias.
+func (n *clashNotes) bugs(m *recModel, ids []string) {
+	for _, id := range ids {
+		if m.findReq(id) >= 0 {
+			b := matcher.Sanitize(id)
+			n.note(id, fmt.Sprintf("%s is also an alias; use %s%s to mean the bug", b, bugPrefix, b))
+		}
+	}
+}
+
+// warn hands every collected warning to Warn (nothing when Warn is nil).
+func (s *RecordStore) warn(n clashNotes) {
+	if s.Warn == nil {
+		return
+	}
+	for _, msg := range n.msgs {
+		s.Warn(msg)
+	}
+}
+
 // AddRequest records a review request. An alias already used (on any server) and a
 // (server, id) already recorded are refused, servers compared after normalisation,
 // and the file stays as it was. A bug the request names that does not exist yet is
@@ -791,7 +838,9 @@ func (s *RecordStore) addRequest(q Request) (created []string, err error) {
 			return nil, err
 		}
 	}
+	var notes clashNotes
 	err = s.mutate(func(m *recModel) (bool, error) {
+		notes = clashNotes{}
 		if err := m.clash(q, -1); err != nil {
 			return false, err
 		}
@@ -799,12 +848,15 @@ func (s *RecordStore) addRequest(q Request) (created []string, err error) {
 		node := requestNode(q)
 		yamlio.SeqAppend(m.seqFor("requests"), node)
 		m.reqs = append(m.reqs, recReq{node: node, q: q, ok: true})
+		notes.alias(m, q.Alias)
+		notes.bugs(m, created)
 		return true, nil
 	})
 	if err != nil {
-		created = nil
+		return nil, err
 	}
-	return created, err
+	s.warn(notes)
+	return created, nil
 }
 
 // FindByAlias finds the request an argument names; text from the first tab on is
@@ -847,7 +899,9 @@ func (s *RecordStore) UpdateRequest(alias string, mutate func(*Request) error) (
 
 // updateRequest is UpdateRequest that also returns the ids of the bugs it created.
 func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (out Request, created []string, err error) {
+	var notes clashNotes
 	err = s.mutate(func(m *recModel) (bool, error) {
+		notes = clashNotes{}
 		i := m.findReq(alias)
 		if i < 0 {
 			return false, refuse("no review request alias %s", matcher.Sanitize(alias))
@@ -878,12 +932,17 @@ func (s *RecordStore) updateRequest(alias string, mutate func(*Request) error) (
 		changed := syncRequest(m.reqs[i].node, orig, q)
 		m.reqs[i].q = q
 		out = q
+		if q.Alias != orig.Alias {
+			notes.alias(m, q.Alias)
+		}
+		notes.bugs(m, created)
 		return changed || len(created) > 0, nil
 	})
 	if err != nil {
-		created = nil
+		return out, nil, err
 	}
-	return out, created, err
+	s.warn(notes)
+	return out, created, nil
 }
 
 // RemoveRequest removes the request called alias. The bugs it was filed under stay.
@@ -916,15 +975,22 @@ func (s *RecordStore) AddBug(b Bug) error {
 	if err := newBugID(b.ID); err != nil {
 		return err
 	}
-	return s.mutate(func(m *recModel) (bool, error) {
+	var notes clashNotes
+	err := s.mutate(func(m *recModel) (bool, error) {
+		notes = clashNotes{}
 		if m.findBug(b.ID) >= 0 {
 			return false, refuse("bug %s already exists", matcher.Sanitize(b.ID))
 		}
 		node := bugNode(b)
 		yamlio.SeqAppend(m.seqFor("bugs"), node)
 		m.bugs = append(m.bugs, recBug{node: node, b: b, ok: true})
+		notes.bugs(m, []string{b.ID})
 		return true, nil
 	})
+	if err == nil {
+		s.warn(notes)
+	}
+	return err
 }
 
 // UpdateBug applies mutate to the bug called id and writes back only the fields

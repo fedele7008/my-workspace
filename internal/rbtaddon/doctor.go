@@ -328,6 +328,9 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		for _, w := range recWarns {
 			add("warn", w, editFix)
 		}
+		for _, c := range clashChecks(recs) {
+			add(c.Status, c.Message, c.Fix)
+		}
 		if profilesOK {
 			for _, c := range bugRecordChecks(recs, file, rv) {
 				add(c.Status, c.Message, c.Fix)
@@ -419,6 +422,35 @@ func bugRecordChecks(recs Records, file File, rv string) []protocol.DoctorCheck 
 		}
 		add("warn", fmt.Sprintf("bug %s holds a space or comma, so review update cannot send it to rbt", id),
 			fmt.Sprintf("%s alias edit %s --drop-bug %s --bug <new id>", rv, alias, shellarg.Quote(id)))
+	}
+	return out
+}
+
+// clashChecks lists every name that is both a review request alias and a bug ID
+// (D-16), in the order of the requests: the save that made it so warned once, and
+// doctor keeps saying so. A bug ID only a request names (a hand-edited file)
+// counts too.
+func clashChecks(recs Records) []protocol.DoctorCheck {
+	ids := map[string]bool{}
+	for _, b := range recs.Bugs {
+		ids[b.ID] = true
+	}
+	for _, q := range recs.Requests {
+		for _, id := range q.Bugs {
+			ids[id] = true
+		}
+	}
+	var out []protocol.DoctorCheck
+	for _, q := range recs.Requests {
+		if !ids[q.Alias] {
+			continue
+		}
+		n := matcher.Sanitize(q.Alias)
+		out = append(out, protocol.DoctorCheck{
+			Status:  "warn",
+			Message: fmt.Sprintf("%s is both a review request alias and a bug ID", n),
+			Fix:     fmt.Sprintf("use %s%s or %s%s, or rename one", aliasPrefix, n, bugPrefix, n),
+		})
 	}
 	return out
 }

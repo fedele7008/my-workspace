@@ -33,10 +33,14 @@ func (a *App) recordStore() *RecordStore {
 	if dir == "" && a.Ctx.AddonConfig != "" {
 		dir = filepath.Dir(a.Ctx.AddonConfig)
 	}
+	// Every save through this store, the save form and the auto-save after a post
+	// included, prints the warning when a name becomes both an alias and a bug ID
+	// (D-16).
+	warn := func(msg string) { fmt.Fprintln(a.Stderr, msg) }
 	if dir == "" {
-		return &RecordStore{}
+		return &RecordStore{Warn: warn}
 	}
-	return &RecordStore{Path: filepath.Join(dir, recordsFile)}
+	return &RecordStore{Path: filepath.Join(dir, recordsFile), Warn: warn}
 }
 
 // recFailure reports a failed record call under the user's command name and returns
