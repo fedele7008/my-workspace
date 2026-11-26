@@ -31,6 +31,12 @@ func newSearchEnv(t *testing.T, answers ...pickAnswer) *searchEnv {
 	e := &searchEnv{offerEnv: newOfferEnv(t, ""), answers: answers}
 	pickStub = nil
 	t.Cleanup(func() { pickStub = nil })
+	oldOpen := openURL
+	t.Cleanup(func() { openURL = oldOpen })
+	openURL = func(_ *App, u string) error {
+		t.Errorf("openURL(%q) was called, want no opener started", u)
+		return errNoOpener
+	}
 	pickStub = func(req protocol.PickRequest) (string, error) {
 		e.asked = append(e.asked, req)
 		if len(e.answers) == 0 {
@@ -243,6 +249,249 @@ func TestRunSearch(t *testing.T) {
 		line := requestLine(Request{Alias: "p72-fix", Server: "https://rb.test", ID: 4567})
 		if got := aliasArg(strings.TrimSuffix(line, "\n")); got != "p72-fix" {
 			t.Errorf("aliasArg(line) = %q, want p72-fix", got)
+		}
+	})
+}
+
+// withBugURL gives the env a default profile whose bug_url is jiraTmpl.
+func (e *searchEnv) withBugURL(t *testing.T) {
+	t.Helper()
+	ps := &ProfileStore{Path: e.a.Ctx.AddonConfig}
+	if err := ps.Add(Profile{Name: "work", Server: "https://rb.test", BugURL: jiraTmpl}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.SetDefault("work"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRunSearchBugLink: a picked bug with a tracker link shows it on stderr and leaves
+// stdout as the request lines; without a template stderr stays empty.
+func TestRunSearchBugLink(t *testing.T) {
+	t.Run("a bug pick shows its link on stderr", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		if code := e.a.runSearch(nil); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		if want := "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"; e.stdout.String() != want {
+			t.Errorf("stdout = %q, want only the request lines %q", e.stdout, want)
+		}
+		if want := "bug JIRA-1: https://jira.example/browse/JIRA-1\n"; e.stderr.String() != want {
+			t.Errorf("stderr = %q, want %q", e.stderr, want)
+		}
+	})
+	t.Run("no template: stderr stays empty", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"})
+		e.seedSearch(t)
+		if code := e.a.runSearch(nil); code != 0 || e.stderr.Len() != 0 {
+			t.Errorf("code = %d, stderr %q, want 0 and empty", code, e.stderr)
+		}
+	})
+	t.Run("a request pick never looks at the templates", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "r:p72-fix"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		if code := e.a.runSearch(nil); code != 0 || e.stderr.Len() != 0 {
+			t.Errorf("code = %d, stderr %q, want 0 and empty", code, e.stderr)
+		}
+	})
+	t.Run("a bug with a link but no requests shows the link, then says so and exits 1", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-2"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		if err := e.store().AddBug(Bug{ID: "JIRA-2"}); err != nil {
+			t.Fatal(err)
+		}
+		if code := e.a.runSearch(nil); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "bug JIRA-2: https://jira.example/browse/JIRA-2") || !strings.Contains(got, "bug JIRA-2 has no review requests") || e.stdout.Len() != 0 {
+			t.Errorf("stderr %q, stdout %q", got, e.stdout)
+		}
+	})
+}
+
+// TestSearchActionOpenBug: --action on a bug with a link offers open bug first.
+func TestSearchActionOpenBug(t *testing.T) {
+	const link = "https://jira.example/browse/JIRA-1"
+
+	t.Run("open bug hands the link to the opener", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{id: "open"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		var opened []string
+		openURL = func(_ *App, u string) error { opened = append(opened, u); return nil }
+		if code := e.a.runSearch([]string{"--action"}); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		if !reflect.DeepEqual(opened, []string{link}) {
+			t.Errorf("opened %q, want %q", opened, link)
+		}
+		if want := "opened " + link + "\n"; e.stderr.String() != want || e.stdout.Len() != 0 {
+			t.Errorf("stderr %q (want %q), stdout %q", e.stderr, want, e.stdout)
+		}
+		if len(e.asked) != 2 || !reflect.DeepEqual(idsOf(e.asked[1]), []string{"open", "requests"}) {
+			t.Fatalf("asked %d times, menu rows %v, want 2 and [open requests]", len(e.asked), idsOf(e.asked[len(e.asked)-1]))
+		}
+		menu := e.asked[1]
+		if len(menu.Header) != 2 || menu.Header[1] != "what it does" {
+			t.Errorf("menu header = %q, want the shared action header", menu.Header)
+		}
+		for _, it := range menu.Items {
+			if len(it.Cells) != len(menu.Header) {
+				t.Errorf("menu row %s has %d cells for %d columns", it.ID, len(it.Cells), len(menu.Header))
+			}
+		}
+		if menu.Items[0].Cells[0] != "open bug" {
+			t.Errorf("first row = %q, want open bug", menu.Items[0].Cells[0])
+		}
+	})
+
+	t.Run("no way to open: the link is printed on stdout", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{id: "open"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		openURL = func(*App, string) error { return errNoOpener }
+		if code := e.a.runSearch([]string{"--action"}); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		if want := link + "\n"; e.stdout.String() != want {
+			t.Errorf("stdout = %q, want %q", e.stdout, want)
+		}
+	})
+
+	t.Run("another opener error says why and still prints the link", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{id: "open"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		openURL = func(*App, string) error { return errors.New("boom\x1b[31m") }
+		if code := e.a.runSearch([]string{"--action"}); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if got := e.stderr.String(); !strings.Contains(got, "rv search: cannot open the link: boom") || strings.Contains(got, "\x1b") {
+			t.Errorf("stderr = %q", got)
+		}
+		if e.stdout.String() != link+"\n" {
+			t.Errorf("stdout = %q, want the link", e.stdout)
+		}
+	})
+
+	t.Run("requests leads to the old request pick and request menu", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{id: "requests"}, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "url"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		if code := e.a.runSearch([]string{"--action"}); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		if len(e.asked) != 4 || !reflect.DeepEqual(idsOf(e.asked[2]), []string{"r:p72-fix"}) || !reflect.DeepEqual(idsOf(e.asked[3]), menuIDs) {
+			t.Fatalf("asked %d times; third rows %v", len(e.asked), idsOf(e.asked[len(e.asked)-2]))
+		}
+		if got := e.stdout.String(); got != "https://rb.test/r/4567/\n" {
+			t.Errorf("stdout = %q", got)
+		}
+	})
+
+	t.Run("a bug without requests offers only open bug", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-2"}, pickAnswer{id: "open"})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		if err := e.store().AddBug(Bug{ID: "JIRA-2"}); err != nil {
+			t.Fatal(err)
+		}
+		var opened []string
+		openURL = func(_ *App, u string) error { opened = append(opened, u); return nil }
+		if code := e.a.runSearch([]string{"--action"}); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		if !reflect.DeepEqual(idsOf(e.asked[1]), []string{"open"}) || !reflect.DeepEqual(opened, []string{"https://jira.example/browse/JIRA-2"}) {
+			t.Errorf("menu rows %v, opened %q", idsOf(e.asked[1]), opened)
+		}
+	})
+
+	t.Run("cancelling the bug menu exits 130 with nothing printed or opened", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{err: addonsdk.ErrCancelled})
+		e.seedSearch(t)
+		e.withBugURL(t)
+		if code := e.a.runSearch([]string{"--action"}); code != 130 || e.stdout.Len() != 0 {
+			t.Errorf("code = %d, stdout %q", code, e.stdout)
+		}
+	})
+
+	t.Run("no template: the bug pick goes straight to the second pick", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"}, pickAnswer{id: "r:p72-fix"}, pickAnswer{id: "url"})
+		e.seedSearch(t)
+		if code := e.a.runSearch([]string{"--action"}); code != 0 {
+			t.Fatalf("code = %d, stderr %q", code, e.stderr)
+		}
+		if len(e.asked) != 3 || !reflect.DeepEqual(idsOf(e.asked[1]), []string{"r:p72-fix"}) {
+			t.Errorf("asked %d times, second rows %v, want the Phase 4 flow", len(e.asked), idsOf(e.asked[1]))
+		}
+		if e.stderr.Len() != 0 {
+			t.Errorf("stderr = %q, want empty", e.stderr)
+		}
+	})
+}
+
+// TestOpenURL: the default opener refuses anything but http(s), and starts the
+// real opener only with xdg-open on PATH and a display.
+func TestOpenURL(t *testing.T) {
+	oldLook, oldStart := lookPath, startOpener
+	t.Cleanup(func() { lookPath, startOpener = oldLook, oldStart })
+	var started []string
+	startOpener = func(u string) error { started = append(started, u); return nil }
+	lookPath = func(string) (string, error) { return "/usr/bin/xdg-open", nil }
+	env := func(m map[string]string) *App {
+		return &App{Getenv: func(k string) string { return m[k] }}
+	}
+	// openURL may be replaced by another test's cleanup only; use the original.
+	open := defaultOpenURL
+
+	t.Run("a scheme that is not http or https is refused and nothing runs", func(t *testing.T) {
+		started = nil
+		for _, u := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://x/y", "-x", "x/y", ""} {
+			err := open(env(map[string]string{"DISPLAY": ":0"}), u)
+			if err == nil || errors.Is(err, errNoOpener) {
+				t.Errorf("open(%q) = %v, want a refusal that is not errNoOpener", u, err)
+			}
+		}
+		if len(started) != 0 {
+			t.Errorf("started %q, want nothing", started)
+		}
+	})
+
+	t.Run("no DISPLAY or WAYLAND_DISPLAY is errNoOpener", func(t *testing.T) {
+		started = nil
+		if err := open(env(nil), "https://x/1"); !errors.Is(err, errNoOpener) {
+			t.Errorf("err = %v, want errNoOpener", err)
+		}
+		if len(started) != 0 {
+			t.Errorf("started %q", started)
+		}
+	})
+
+	t.Run("xdg-open missing is errNoOpener", func(t *testing.T) {
+		started = nil
+		lookPath = func(string) (string, error) { return "", errors.New("not found") }
+		defer func() { lookPath = func(string) (string, error) { return "/usr/bin/xdg-open", nil } }()
+		if err := open(env(map[string]string{"DISPLAY": ":0"}), "https://x/1"); !errors.Is(err, errNoOpener) {
+			t.Errorf("err = %v, want errNoOpener", err)
+		}
+		if len(started) != 0 {
+			t.Errorf("started %q", started)
+		}
+	})
+
+	t.Run("with a display and xdg-open the link is the one argument", func(t *testing.T) {
+		for _, k := range []string{"DISPLAY", "WAYLAND_DISPLAY"} {
+			started = nil
+			if err := open(env(map[string]string{k: "x"}), "HTTPS://x.example/a%20b"); err != nil {
+				t.Errorf("%s: err = %v", k, err)
+			}
+			if !reflect.DeepEqual(started, []string{"HTTPS://x.example/a%20b"}) {
+				t.Errorf("%s: started %q", k, started)
+			}
 		}
 	})
 }

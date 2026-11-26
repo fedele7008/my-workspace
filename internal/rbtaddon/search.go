@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -394,3 +395,18 @@ func (a *App) removeRequest(q Request) int {
 	fmt.Fprintf(a.Stderr, "removed alias %s (the review request itself is untouched)\n", matcher.Sanitize(q.Alias))
 	return 0
 }
+
+// errNoOpener means there is no way to open a link here (no opener, or no display).
+var errNoOpener = errors.New("no way to open a link here")
+
+// lookPath and startOpener are the seams under the default openURL; only a test
+// replaces them.
+var (
+	lookPath    = exec.LookPath
+	startOpener = func(u string) error { return errNoOpener }
+)
+
+func defaultOpenURL(a *App, u string) error { return errNoOpener }
+
+// openURL opens u with the system opener; a test replaces it.
+var openURL = defaultOpenURL
