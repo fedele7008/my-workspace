@@ -7,6 +7,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -573,7 +574,26 @@ func pathExists(root *Node, path []string) bool {
 // and compared with the original tree plus the one new key; a mismatch is
 // ErrUnsupportedLayout, and the caller falls back to EnsurePath.
 func EnsureKey(src []byte, path []string, literal string) ([]byte, error) {
+	return EnsureKeyComment(src, path, literal, "")
+}
+
+// EnsureKeyComment is EnsureKey with a one-line comment on the inserted key's
+// own line: `key: "" # comment` (D-30). Only the line of the key being ensured
+// carries it; parents created on the way do not. An empty comment writes no
+// `#`, so EnsureKey is EnsureKeyComment with "". A present key is left
+// byte-identical whatever comment is asked for: the comment is written only
+// together with the key it describes.
+//
+// The comment is refused when it holds a line break, a control character, a
+// Unicode line or paragraph separator, a byte order mark or invalid UTF-8, so
+// it can never end its line early or smuggle in a key. The positional result
+// is verified like EnsureKey's: comments are ignored by the comparison.
+func EnsureKeyComment(src []byte, path []string, literal, comment string) ([]byte, error) {
 	if err := checkEnsure(path, literal); err != nil {
+		return nil, err
+	}
+	comment, err := checkComment(comment)
+	if err != nil {
 		return nil, err
 	}
 	if err := checkLayout(src); err != nil {
@@ -586,7 +606,11 @@ func EnsureKey(src []byte, path []string, literal string) ([]byte, error) {
 	if pathExists(&root, path) {
 		return src, nil
 	}
-	out, err := patchScalar(src, &root, path, literal)
+	value := literal
+	if comment != "" {
+		value += " # " + comment
+	}
+	out, err := patchScalar(src, &root, path, value)
 	if err != nil {
 		return nil, err
 	}
@@ -596,13 +620,40 @@ func EnsureKey(src []byte, path []string, literal string) ([]byte, error) {
 	return out, nil
 }
 
+// checkComment returns the comment with surrounding spaces trimmed, or an error
+// for text that could break the line it is written on.
+func checkComment(comment string) (string, error) {
+	if !utf8.ValidString(comment) {
+		return "", errors.New("yamlio: comment is not valid UTF-8")
+	}
+	for _, r := range comment {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == '\ufeff' {
+			return "", fmt.Errorf("yamlio: comment holds the character %U", r)
+		}
+	}
+	return strings.TrimSpace(comment), nil
+}
+
 // EnsurePath is the node-tree twin of EnsureKey for the fallback: it adds the key
 // at path under root (a document or mapping node, or a zero Node for an empty
 // file) when it is absent, creating mappings as needed and turning an empty flow
 // mapping or a null on the way into a block mapping. A path that exists is left
 // alone, styles included. It returns the root to encode.
 func EnsurePath(root *Node, path []string, literal string) (*Node, error) {
+	return EnsurePathComment(root, path, literal, "")
+}
+
+// EnsurePathComment is EnsurePath with a one-line comment for the inserted key:
+// it becomes the LineComment of the new value node (where the decoder puts a
+// comment read from `key: "" # text`, so it encodes on the key's line). The
+// comment rules are EnsureKeyComment's; a present path is left alone and gets
+// no comment.
+func EnsurePathComment(root *Node, path []string, literal, comment string) (*Node, error) {
 	if err := checkEnsure(path, literal); err != nil {
+		return nil, err
+	}
+	comment, err := checkComment(comment)
+	if err != nil {
 		return nil, err
 	}
 	if root == nil || root.Kind == 0 || (root.Kind == yaml.DocumentNode && len(root.Content) == 0) {
@@ -620,7 +671,11 @@ func EnsurePath(root *Node, path []string, literal string) (*Node, error) {
 			return nil, fmt.Errorf("yamlio: %s is not a mapping", strings.Join(path[:i], "."))
 		}
 		if i == len(path)-1 {
-			m.Content = append(m.Content, NewScalar(key), literalNode(literal))
+			leaf := literalNode(literal)
+			if comment != "" {
+				leaf.LineComment = "# " + comment
+			}
+			m.Content = append(m.Content, NewScalar(key), leaf)
 			return root, nil
 		}
 		_, v, idx := MapLookup(m, key)
@@ -641,16 +696,6 @@ func EnsurePath(root *Node, path []string, literal string) (*Node, error) {
 		}
 	}
 	return root, nil
-}
-
-// EnsureKeyComment is not implemented yet: it ignores the comment.
-func EnsureKeyComment(src []byte, path []string, literal, comment string) ([]byte, error) {
-	return EnsureKey(src, path, literal)
-}
-
-// EnsurePathComment is not implemented yet: it ignores the comment.
-func EnsurePathComment(root *Node, path []string, literal, comment string) (*Node, error) {
-	return EnsurePath(root, path, literal)
 }
 
 // literalNode builds the node of one of the ensureLiterals.

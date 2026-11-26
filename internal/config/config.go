@@ -535,7 +535,9 @@ func (w *walker) typeBroken(err error) *BrokenError {
 // StarterYAML is the commented starter config.yaml written by `config init`
 // (D-09). It loads with zero warnings. Every key the core knows is in it: the
 // ui block is written with empty values, and an empty value means the default
-// (it loads exactly like an absent key).
+// (it loads exactly like an absent key). KnownKeys lists the same keys with
+// their one-line comments; TestKnownKeysMatchStarter keeps the two in step, so a
+// key added here must be added there too.
 const StarterYAML = `# my-workspace configuration (schema 1).
 # Written by "my-workspace config init". Edit freely: unknown keys only warn.
 
