@@ -421,8 +421,8 @@ func (a *App) linkKeys(prefix string) []protocol.CompleteCandidate {
 
 // Kind prefixes a name may carry to force what it names (D-15).
 const (
-	aliasPrefix = "alias:"
-	bugPrefix   = "bug:"
+	aliasPrefix = kindAlias + ":"
+	bugPrefix   = kindBug + ":"
 )
 
 // withKind is the plain candidates starting with cur and, when cur starts with
