@@ -177,29 +177,42 @@ func TestRunSearch(t *testing.T) {
 			t.Errorf("query = %q, want %q", e.asked[0].Query, "p73 ui")
 		}
 	})
-	t.Run("a picked bug prints a line for each request under it, in file order", func(t *testing.T) {
+	t.Run("a picked bug prints one line, bug:<ID> and its title (D-17)", func(t *testing.T) {
 		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"})
 		e.seedSearch(t)
 		e.seed(t, Request{Alias: "p74", Server: "https://rb.test", ID: 4571, ServerSource: sourceProfile, Bugs: []string{"JIRA-1"}})
 		if code := e.a.runSearch(nil); code != 0 {
 			t.Fatalf("code = %d, stderr %q", code, e.stderr)
 		}
-		want := "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\np74\thttps://rb.test\t4571\thttps://rb.test/r/4571/\n"
-		if e.stdout.String() != want {
+		if want := "bug:JIRA-1\tlogin is slow\n"; e.stdout.String() != want {
 			t.Errorf("stdout = %q, want %q", e.stdout, want)
 		}
+		if e.stderr.Len() != 0 {
+			t.Errorf("stderr = %q, want empty", e.stderr)
+		}
 	})
-	t.Run("a bug with no requests says so and exits 1", func(t *testing.T) {
+	t.Run("a bug without a title prints bug:<ID> and an empty title; no requests is fine", func(t *testing.T) {
 		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-2"})
 		e.seedSearch(t)
 		if err := e.store().AddBug(Bug{ID: "JIRA-2"}); err != nil {
 			t.Fatal(err)
 		}
-		if code := e.a.runSearch(nil); code != 1 {
-			t.Fatalf("code = %d, want 1", code)
+		if code := e.a.runSearch(nil); code != 0 {
+			t.Fatalf("code = %d, want 0 (stderr %q)", code, e.stderr)
 		}
-		if e.stdout.Len() != 0 || !strings.Contains(e.stderr.String(), "bug JIRA-2 has no review requests") {
-			t.Errorf("stdout %q, stderr %q", e.stdout, e.stderr)
+		if want := "bug:JIRA-2\t\n"; e.stdout.String() != want {
+			t.Errorf("stdout = %q, want %q", e.stdout, want)
+		}
+	})
+	t.Run("the bug line composes with update: its first field is bug:<ID>", func(t *testing.T) {
+		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-1"})
+		e.seedSearch(t)
+		if code := e.a.runSearch(nil); code != 0 {
+			t.Fatalf("code = %d", code)
+		}
+		name, kind, err := e.a.nameArg("update", strings.TrimSuffix(e.stdout.String(), "\n"), kindAlias, kindBug)
+		if err != nil || name != "JIRA-1" || kind != kindBug {
+			t.Errorf("nameArg(line) = %q, %q, %v; want JIRA-1, bug", name, kind, err)
 		}
 	})
 	t.Run("cancelled: 130, nothing on stdout, no file changed", func(t *testing.T) {
@@ -275,8 +288,8 @@ func TestRunSearchBugLink(t *testing.T) {
 		if code := e.a.runSearch(nil); code != 0 {
 			t.Fatalf("code = %d, stderr %q", code, e.stderr)
 		}
-		if want := "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"; e.stdout.String() != want {
-			t.Errorf("stdout = %q, want only the request lines %q", e.stdout, want)
+		if want := "bug:JIRA-1\tlogin is slow\n"; e.stdout.String() != want {
+			t.Errorf("stdout = %q, want only the bug line %q", e.stdout, want)
 		}
 		if want := "bug JIRA-1: https://jira.example/browse/JIRA-1\n"; e.stderr.String() != want {
 			t.Errorf("stderr = %q, want %q", e.stderr, want)
@@ -297,17 +310,17 @@ func TestRunSearchBugLink(t *testing.T) {
 			t.Errorf("code = %d, stderr %q, want 0 and empty", code, e.stderr)
 		}
 	})
-	t.Run("a bug with a link but no requests shows the link, then says so and exits 1", func(t *testing.T) {
+	t.Run("a bug with a link but no requests shows the link and prints its line", func(t *testing.T) {
 		e := newSearchEnv(t, pickAnswer{id: "b:JIRA-2"})
 		e.seedSearch(t)
 		e.withBugURL(t)
 		if err := e.store().AddBug(Bug{ID: "JIRA-2"}); err != nil {
 			t.Fatal(err)
 		}
-		if code := e.a.runSearch(nil); code != 1 {
-			t.Fatalf("code = %d, want 1", code)
+		if code := e.a.runSearch(nil); code != 0 {
+			t.Fatalf("code = %d, want 0", code)
 		}
-		if got := e.stderr.String(); !strings.Contains(got, "bug JIRA-2: https://jira.example/browse/JIRA-2") || !strings.Contains(got, "bug JIRA-2 has no review requests") || e.stdout.Len() != 0 {
+		if got := e.stderr.String(); got != "bug JIRA-2: https://jira.example/browse/JIRA-2\n" || e.stdout.String() != "bug:JIRA-2\t\n" {
 			t.Errorf("stderr %q, stdout %q", got, e.stdout)
 		}
 	})
@@ -884,7 +897,7 @@ func TestSearchSections(t *testing.T) {
 	if code := b.a.runSearch(nil); code != 0 {
 		t.Fatalf("bug pick code = %d, stderr %q", code, b.stderr)
 	}
-	want := "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\np74\thttps://rb.test:8080\t4571\thttps://rb.test:8080/r/4571/\n"
+	want := "bug:JIRA-1\tfix the login crash\n"
 	if b.stdout.String() != want {
 		t.Errorf("bug pick stdout = %q, want %q", b.stdout, want)
 	}
@@ -894,4 +907,50 @@ func TestSearchSections(t *testing.T) {
 	if code := u.a.runSearch(nil); code != 1 || u.stdout.Len() != 0 || !strings.Contains(u.stderr.String(), "unknown choice") {
 		t.Errorf("unknown answer: code %d, stdout %q, stderr %q", code, u.stdout, u.stderr)
 	}
+}
+
+// TestSearchPrefixQuery (D-15): an alias: or bug: prefix on the first query word
+// keeps only that kind's section, and the rest of the word joins the query; any
+// other spelling is a plain query.
+func TestSearchPrefixQuery(t *testing.T) {
+	titles := func(req protocol.PickRequest) []string {
+		var out []string
+		for _, s := range req.Sections {
+			out = append(out, s.Title)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		args          []string
+		titles        []string
+		query, answer string
+	}{
+		{[]string{"bug:JIRA"}, []string{"bugs"}, "JIRA", "b:JIRA-1"},
+		{[]string{"alias:p7", "fix"}, []string{"review requests"}, "p7 fix", "r:p72-fix"},
+		{[]string{"bug:"}, []string{"bugs"}, "", "b:JIRA-1"},
+		{[]string{"Bug:X"}, []string{"review requests", "bugs"}, "Bug:X", "r:p72-fix"},
+		{[]string{"login", "bug:x"}, []string{"review requests", "bugs"}, "login bug:x", "r:p72-fix"},
+	} {
+		e := newSearchEnv(t, pickAnswer{id: tc.answer})
+		e.seedSearch(t)
+		if code := e.a.runSearch(tc.args); code != 0 {
+			t.Errorf("%q: code = %d, stderr %q", tc.args, code, e.stderr)
+			continue
+		}
+		req := e.asked[0]
+		if got := titles(req); !slices.Equal(got, tc.titles) || req.Query != tc.query {
+			t.Errorf("%q: sections %v query %q, want %v %q", tc.args, got, req.Query, tc.titles, tc.query)
+		}
+	}
+
+	t.Run("a forced kind with nothing of that kind says so and exits 1", func(t *testing.T) {
+		e := newSearchEnv(t)
+		e.seed(t, Request{Alias: "p73-ui", Server: "https://rb.test", ID: 4570, ServerSource: sourceProfile})
+		if code := e.a.runSearch([]string{"bug:x"}); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if got := e.stderr.String(); got != "no bugs yet\n" || len(e.asked) != 0 {
+			t.Errorf("stderr = %q, asked %d times", got, len(e.asked))
+		}
+	})
 }

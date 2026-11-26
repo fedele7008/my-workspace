@@ -39,10 +39,11 @@ const searchPicker = "bugs"
 // searchMenu is a string only the --action menu draws (its header).
 const searchMenu = "what it does"
 
-// TestRbtSearch (RBT-08; D-27): `review search fix` opens the core picker over the
-// saved review requests and bugs, pre-filtered with fix; Enter prints the pick as
-// alias, server, id and URL, tab separated, on stdout; that line composes into
-// `review update "$(review search fix)"`; Esc prints nothing and exits 130.
+// TestRbtSearch (RBT-08; D-27, D-17): `review search fix` opens the core picker over
+// the saved review requests and bugs, pre-filtered with fix; Enter prints a picked
+// request as alias, server, id and URL, tab separated, on stdout, and a picked bug
+// as bug:<ID> and its title; either line composes into
+// `review update "$(review search ...)"`; Esc prints nothing and exits 130.
 func TestRbtSearch(t *testing.T) {
 	RequireContainer(t)
 	t.Run(Lane()+"/bash", func(t *testing.T) {
@@ -72,14 +73,25 @@ func TestRbtSearch(t *testing.T) {
 			}
 		})
 
-		t.Run("a bug prints a line for each request under it", func(t *testing.T) {
+		t.Run("a bug prints bug:<ID> and its title", func(t *testing.T) {
 			h, s := searchHome(t)
 			r := s.RunKeys(`review search login > "$MW_OUT/bug"`, Key{WaitFor: searchPicker, Send: "\r"})
 			if r.RC != 0 {
 				t.Fatalf("review search login rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
 			}
-			if got, want := readOut(t, h, "bug"), "p72-fix\thttps://rb.test\t4567\thttps://rb.test/r/4567/\n"; got != want {
+			if got, want := readOut(t, h, "bug"), "bug:JIRA-1\tlogin is slow\n"; got != want {
 				t.Errorf("stdout = %q, want %q\ntranscript:\n%s", got, want, s.Transcript())
+			}
+		})
+
+		t.Run("a picked bug composes with update through its prefix", func(t *testing.T) {
+			h, s := searchHome(t)
+			r := s.RunKeys(`review update "$(review search login)"`, Key{WaitFor: searchPicker, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review update \"$(review search login)\" rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			if log := fakeLog(t, h.Path("fake.log")); !strings.Contains(log, "\x00-r\x004567\x00") {
+				t.Errorf("the fake rbt was not asked to post -r 4567: %q\ntranscript:\n%s", log, s.Transcript())
 			}
 		})
 
