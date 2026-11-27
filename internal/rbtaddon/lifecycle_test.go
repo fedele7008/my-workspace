@@ -1218,3 +1218,34 @@ func TestImportExportFilled(t *testing.T) {
 		}
 	})
 }
+
+// TestImportDiffBugPatterns (B-WR-03): a bundle profile that differs only in its
+// bug patterns is reported as kept and different in bug_patterns, not as the
+// same profile; the old bug_from_branch X and bug_patterns [X] mean the same
+// patterns (D-22), so they are not a difference.
+func TestImportDiffBugPatterns(t *testing.T) {
+	base := named("work")
+	withPatterns := base
+	withPatterns.BugPatterns = []BugPattern{{Match: "[Bb]ug[ _-]?([0-9]+)"}}
+	if got := profileDiff(base, withPatterns); !slices.Equal(got, []string{"bug_patterns"}) {
+		t.Errorf("profileDiff = %q, want [bug_patterns]", got)
+	}
+	old := base
+	old.BugFromBranch = "[A-Z]+-[0-9]+"
+	moved := base
+	moved.BugPatterns = []BugPattern{{Match: "[A-Z]+-[0-9]+"}}
+	if got := profileDiff(old, moved); len(got) != 0 {
+		t.Errorf("bug_from_branch X vs bug_patterns [X]: profileDiff = %q, want none", got)
+	}
+	templated := base
+	templated.BugPatterns = []BugPattern{{Match: "[A-Z]+-[0-9]+", ID: "{0}"}}
+	if got := profileDiff(moved, templated); !slices.Equal(got, []string{"bug_patterns"}) {
+		t.Errorf("another template: profileDiff = %q, want [bug_patterns]", got)
+	}
+
+	w := newLCWorld(t)
+	w.put(t, w.rbtYAML(), "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n")
+	bundle := "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.example.com\n    bug_patterns:\n      - '[Bb]ug[ _-]?([0-9]+)'\n"
+	res := w.mustImport(t, []protocol.PayloadFile{{Path: "rbt.yaml", Mode: 0o600, Data: []byte(bundle)}}, false)
+	wantChange(t, res, "profile", "work", "keep", "differs in bug_patterns")
+}

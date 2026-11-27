@@ -257,16 +257,22 @@ func backUp(req protocol.ImportRequest, path, rel string, res *protocol.ImportRe
 // profileDiff names the fields in which two profiles differ, by their rbt.yaml
 // keys; it never prints a value. A blank api_token in the bundle is unset, not a
 // difference: an export without --with-rbt-tokens sends every token blank (D-28).
+// The bug patterns are compared as the patterns they mean (effectivePatterns):
+// an old bug_from_branch X equals bug_patterns [X] (D-22), and any other
+// difference in either key is named bug_patterns (B-WR-03).
 func profileDiff(have, want Profile) []string {
 	var out []string
 	for _, f := range profileFields {
-		if f.key == "api_token" && want.APIToken == "" {
+		if f.key == "api_token" && want.APIToken == "" || f.key == "bug_from_branch" {
 			continue
 		}
 		if f.boolean && *have.boolField(f.key) != *want.boolField(f.key) ||
 			!f.boolean && *have.strField(f.key) != *want.strField(f.key) {
 			out = append(out, f.key)
 		}
+	}
+	if !slices.Equal(have.effectivePatterns(), want.effectivePatterns()) {
+		out = append(out, "bug_patterns")
 	}
 	if !slices.Equal(have.Extra, want.Extra) {
 		out = append(out, "extra")
