@@ -125,6 +125,7 @@
 <ul>
 <li><a href="#picking-a-name">이름이 없거나 분명하지 않을 때</a></li>
 <li><a href="#form-keys">양식의 키</a></li>
+<li><a href="#exit-codes">종료 코드</a></li>
 </ul>
 </li>
 <li><a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></li>
@@ -1259,6 +1260,7 @@ bug:JIRA-1240	second login bug</code></pre>
 <span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span></code></pre>
 <figcaption>둘 다 열 이름과 함께 후보를 나열하고 종료 코드 75로 끝나요. 터미널에서는 첫 번째가 zzz를 입력한 채로, 두 번째가 아무것도 입력하지 않은 채로 피커를 열어요.</figcaption>
 </figure>
+<p>그 종류로 저장된 것이 아직 없으면 고를 것도 없어요. 명령은 <code>review update: no review request aliases yet; see review alias add</code> 같은 한 줄을 출력하고, 터미널이 있든 없든 종료 코드 1로 끝나요. <a href="#exit-codes">종료 코드</a>를 보세요.</p>
 <p>지우는 명령은 이름을 입력했든 골랐든 터미널에서 먼저 물어봐요. <code>y</code>나 <code>yes</code>라고 답해야만 지우고, 다른 답에는 <code>nothing removed</code>를 출력하고 종료 코드 0으로 끝나요. 터미널이 없으면 정확히 입력한 이름은 묻지 않고 지워서 스크립트가 계속 동작해요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review alias rm hotfix
@@ -1446,6 +1448,57 @@ verbs:
 these also work as rbt &lt;verb&gt;</code></pre>
 <figcaption>개요예요. 종료 코드는 0이에요.</figcaption>
 </figure>
+<h3 id="exit-codes"><a class="anchor" href="#exit-codes">종료 코드</a></h3>
+<p>애드온의 모든 명령은 <code>review</code>라는 이름으로 부르든 <code>rbt</code>라는 이름으로 부르든 아래 <a href="glossary.html#exit-code">종료 코드</a> 중 하나로 끝나요. 스크립트에서는 <code>$?</code>(fish에서는 <code>$status</code>)로 읽을 수 있어요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>코드</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>끝났어요. <code>-h</code>로 연 도움말도 0으로 끝나고, 지울지 묻는 질문에 아니요라고 답해서 <code>nothing removed</code>가 나올 때도 0이에요.</td>
+</tr>
+<tr>
+<td>1</td>
+<td>무언가 실패했어요. 읽거나 쓸 수 없는 파일, 실행하지 못한 피커가 그 예예요. 고를 것이 없다는 뜻이기도 해요. 그 종류의 별칭, 버그, 프로필, 연결이 아직 하나도 저장되지 않았을 때예요. 예를 들면 <code>review alias rm: no review request aliases yet; see review alias add</code>예요. 이때는 터미널이 있어도 도움이 안 되니, 터미널이 있든 없든 1이에요.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>사용법 오류이거나, rbt가 시작하기 전의 거부예요. 알 수 없는 명령이나 옵션, <code>review</code>만 입력한 경우, 애드온이 거부하는 값(이미 쓰고 있는 별칭, 종류가 맞지 않는 접두사), 그리고 래퍼의 거부가 여기에 들어가요. 래퍼는 저장소 하나에 맞는 연결이 두 개일 때, 없는 프로필일 때, 다른 서버로 가는 <code>review update</code>일 때 거부해요.</td>
+</tr>
+<tr>
+<td>75</td>
+<td>터미널이 없어요. 명령에 피커가 필요했거나, 피커로 고를 이름에 대해 물어봐야 했는데 보여 줄 터미널이 없었어요. 후보를 stderr에 나열하고 아무것도 실행하지 않아요.</td>
+</tr>
+<tr>
+<td>126</td>
+<td>rbt를 찾았지만 시작하지 못했어요(<code>cannot run rbt</code>).</td>
+</tr>
+<tr>
+<td>127</td>
+<td>rbt가 <code>PATH</code>에 없어요(<code>rbt not found on PATH</code>). 코어를 거친 <code>review</code>는 애드온 프로그램을 찾지 못할 때도 127로 끝나요.</td>
+</tr>
+<tr>
+<td>130</td>
+<td>내가 취소했어요. 피커나 양식에서 Esc나 Ctrl-C를 눌렀거나, 게시 전 체크리스트에서 Ctrl-C를 눌렀을 때예요. 체크리스트에서 Ctrl-C를 누르면 rbt는 실행되지 않고 리뷰 요청도 만들어지지 않아요. 그 체크리스트에서 Esc는 취소가 아니에요. 감지한 ID를 빼고 게시해요.</td>
+</tr>
+<tr>
+<td>128 + N</td>
+<td>Ctrl-C가 아닌 시그널이 rbt 실행 전에 양식이나 체크리스트를 끝냈어요. 예를 들어 <code>SIGTERM</code>이면 143이에요. 아무것도 쓰지 않아요.</td>
+</tr>
+<tr>
+<td>rbt의 코드</td>
+<td>rbt가 실행된 뒤에는 rbt의 종료 상태가 바뀌지 않고 그대로 내 것이 돼요. <code>rbt post</code>를 실행하는 <code>review update</code>도 마찬가지예요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code>review</code>는 셸 설정이나 <code>config.yaml</code>이 망가졌을 때 코어가 65, 70, 78로 끝낼 수도 있어요. <a href="authoring.html#output-exit-codes-and-timeouts">출력, 종료 코드, 시간 제한</a>을 보세요. <code>rbt</code> 래퍼는 그렇지 않아요. 애드온이나 코어가 망가지면 원래 rbt를 실행해요. <a href="troubleshooting.html#the-wrapper-ran-the-original-rbt">래퍼가 원래 rbt를 실행했을 때</a>를 보세요.</p>
 <h2 id="moving-to-another-machine"><a class="anchor" href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></h2>
 <p>애드온이 가진 모든 것은 워크스페이스의 나머지와 같은 암호화된 번들에 담겨 옮겨져요. 프로필, 연결, 버그, 별칭, 그리고 연결 질문에 대한 기억이에요. 번들 자체는 <a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>를, 모든 옵션은 <a href="configuration.html#cmd-export">export</a>와 <a href="configuration.html#cmd-import">import</a>를 보세요.</p>
 <figure class="term" data-ui>

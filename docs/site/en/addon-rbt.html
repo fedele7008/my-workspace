@@ -125,6 +125,7 @@
 <ul>
 <li><a href="#picking-a-name">When a name is missing or unclear</a></li>
 <li><a href="#form-keys">Keys in the forms</a></li>
+<li><a href="#exit-codes">Exit codes</a></li>
 </ul>
 </li>
 <li><a href="#moving-to-another-machine">Moving to another machine</a></li>
@@ -1259,6 +1260,7 @@ bug:JIRA-1240	second login bug</code></pre>
 <span class="e">   hotfix   #4570  rb.example.com  JIRA-1234</span></code></pre>
 <figcaption>Both list the candidates with a header and exit 75. On a terminal the first opens the picker with zzz typed in, the second with nothing typed.</figcaption>
 </figure>
+<p>When nothing of that kind is saved yet, there is nothing to pick from. The command prints one line, such as <code>review update: no review request aliases yet; see review alias add</code>, and exits 1, with or without a terminal. See <a href="#exit-codes">Exit codes</a>.</p>
 <p>Removing asks first on a terminal, whether you typed the name or picked it. Only <code>y</code> or <code>yes</code> removes, and any other answer prints <code>nothing removed</code> and exits 0. Without a terminal, a name you typed exactly is removed without asking, so scripts keep working.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review alias rm hotfix
@@ -1446,6 +1448,57 @@ verbs:
 these also work as rbt &lt;verb&gt;</code></pre>
 <figcaption>The overview. Exit 0.</figcaption>
 </figure>
+<h3 id="exit-codes"><a class="anchor" href="#exit-codes">Exit codes</a></h3>
+<p>Every command of the add-on ends with one of these <a href="glossary.html#exit-code">exit codes</a>, under the name <code>review</code> and under the name <code>rbt</code>. A script can read them from <code>$?</code> (in fish, <code>$status</code>).</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Done. A help page asked for with <code>-h</code> ends with 0, and so does a remove question you answered with no, which prints <code>nothing removed</code>.</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Something failed: a file that cannot be read or written, or a picker that could not run. It also means there is nothing to pick from: no alias, bug, profile or link of that kind is saved yet, for example <code>review alias rm: no review request aliases yet; see review alias add</code>. A terminal would not help then, so it is 1 with or without one.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>A usage error, or a refusal before rbt starts. That covers an unknown command or option, <code>review</code> alone, a value the add-on refuses (an alias already in use, a prefix of the wrong kind), and the wrapper's refusals: two links that match one repo, a profile that does not exist, and <code>review update</code> for another server.</td>
+</tr>
+<tr>
+<td>75</td>
+<td>No terminal. The command needed the picker, or a question about a name it would have picked, and there was no terminal to show it on. It lists the candidates on stderr and runs nothing.</td>
+</tr>
+<tr>
+<td>126</td>
+<td>rbt was found but could not be started (<code>cannot run rbt</code>).</td>
+</tr>
+<tr>
+<td>127</td>
+<td>rbt is not on <code>PATH</code> (<code>rbt not found on PATH</code>). Through the core, <code>review</code> also ends with 127 when the add-on program is not found.</td>
+</tr>
+<tr>
+<td>130</td>
+<td>You cancelled: Esc or Ctrl-C in a picker or a form, or Ctrl-C in the checklist before a post. After that Ctrl-C, rbt does not run and no review request is created. Esc in that checklist is not a cancel: it posts without the detected IDs.</td>
+</tr>
+<tr>
+<td>128 + N</td>
+<td>A signal other than Ctrl-C ended a form or the checklist before rbt ran, for example 143 for <code>SIGTERM</code>. Nothing is written.</td>
+</tr>
+<tr>
+<td>rbt's own</td>
+<td>Once rbt runs, its exit status is yours, unchanged. That includes <code>review update</code>, which runs <code>rbt post</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>For <code>review</code>, the core can also end a call with 65, 70 or 78 when the shell setup or <code>config.yaml</code> is broken, see <a href="authoring.html#output-exit-codes-and-timeouts">Output, exit codes and timeouts</a>. The <code>rbt</code> wrapper does not: when the add-on or the core is broken it runs the original rbt, see <a href="troubleshooting.html#the-wrapper-ran-the-original-rbt">The wrapper ran the original rbt</a>.</p>
 <h2 id="moving-to-another-machine"><a class="anchor" href="#moving-to-another-machine">Moving to another machine</a></h2>
 <p>Everything the add-on keeps travels in the same encrypted bundle as the rest of your workspace: your profiles, links, bugs, aliases and the memory of the link question. See <a href="install.html#move-to-a-new-machine">Move to a new machine</a> for the bundle itself, and <a href="configuration.html#cmd-export">export</a> and <a href="configuration.html#cmd-import">import</a> for every option.</p>
 <figure class="term" data-ui>
