@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"my-workspace/internal/yamlio"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -1027,12 +1028,12 @@ func TestExportTokenWithExtra(t *testing.T) {
 // TestRedactTokens pins the redaction pass on its own: no token, no re-encode.
 func TestRedactTokens(t *testing.T) {
 	for name, in := range map[string]string{
-		"no token key":    lcBundleRbt,
-		"blank tokens":    "schema: 1\nprofiles:\n  - name: a\n    api_token: \"\"\n\n  - name: b\n    api_token:\n  - name: c\n    api_token: ~\n",
-		"empty file":      "",
-		"comments only":   "# nothing yet\n",
-		"no profiles":     "schema: 1\ndefault: a\n",
-		"token elsewhere": "schema: 1\napi_token: not-a-profile\nprofiles: []\n",
+		"no token key":   lcBundleRbt,
+		"blank tokens":   "schema: 1\nprofiles:\n  - name: a\n    api_token: \"\"\n\n  - name: b\n    api_token:\n  - name: c\n    api_token: ~\n",
+		"empty file":     "",
+		"comments only":  "# nothing yet\n",
+		"no profiles":    "schema: 1\ndefault: a\n",
+		"blank by alias": "schema: 1\nx-none: &n \"\"\nprofiles:\n  - name: a\n    api_token: *n\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, names, err := redactTokens([]byte(in))
@@ -1056,6 +1057,55 @@ func TestRedactTokens(t *testing.T) {
 			t.Errorf("names = %q, want %q", names, want)
 		}
 	})
+	// B-WR-02: every api_token in the tree is blanked, not only those under the
+	// first profiles list, and a token reached through an alias is blanked where
+	// the anchor holds it.
+	for _, c := range []struct {
+		name, in, secret string
+		names            []string
+	}{
+		{"a token anchored elsewhere", "schema: 1\nx-tok: &t sekrit-anchor\nprofiles:\n  - name: w\n    api_token: *t\n", "sekrit-anchor", []string{"w"}},
+		{"a duplicate profiles key", "schema: 1\nprofiles:\n  - name: a\nprofiles:\n  - name: b\n    api_token: sekrit-dup\n", "sekrit-dup", []string{"b"}},
+		{"an anchored token used elsewhere", "schema: 1\nprofiles:\n  - name: a\n    api_token: &t sekrit-own\n  - name: b\n    server: *t\n", "sekrit-own", []string{"a"}},
+		{"a token at the top level", "schema: 1\napi_token: sekrit-top\nprofiles: []\n", "sekrit-top", []string{"(top level)"}},
+		{"a token at any depth", "schema: 1\nprofiles:\n  - name: a\n    more:\n      - deep:\n          api_token: sekrit-deep\n", "sekrit-deep", []string{"profiles[0].more[0].deep"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, names, err := redactTokens([]byte(c.in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), c.secret) {
+				t.Errorf("the token survived:\n%s", out)
+			}
+			if !slices.Equal(names, c.names) {
+				t.Errorf("names = %q, want %q", names, c.names)
+			}
+			if _, err := yamlio.UnmarshalNode(out); err != nil {
+				t.Errorf("the redacted bytes do not parse: %v\n%s", err, out)
+			}
+		})
+	}
+	// B-WR-02: what is sent is scanned again; a token still in it (a copy in a
+	// comment or in another value) refuses the export, without quoting it.
+	for name, in := range map[string]string{
+		"a copy in a comment":     "schema: 1\nprofiles:\n  - name: a\n    api_token: sekrit-copy # was sekrit-copy\n",
+		"a copy in another value": "schema: 1\nprofiles:\n  - name: a\n    api_token: sekrit-copy\n    submit_as: sekrit-copy\n",
+		"an alias inside a list":  "schema: 1\nx: &t sekrit-copy\nprofiles:\n  - name: a\n    api_token: [*t]\n",
+	} {
+		t.Run("refused: "+name, func(t *testing.T) {
+			out, _, err := redactTokens([]byte(in))
+			if err == nil {
+				t.Fatalf("no error; sent:\n%s", out)
+			}
+			if strings.Contains(err.Error(), "sekrit-copy") {
+				t.Errorf("the error quotes the token: %v", err)
+			}
+			if !strings.Contains(err.Error(), "--with-rbt-tokens") {
+				t.Errorf("err = %v, want it to name --with-rbt-tokens", err)
+			}
+		})
+	}
 	t.Run("a file that does not parse is an error", func(t *testing.T) {
 		if _, _, err := redactTokens([]byte("profiles: [unclosed\n")); err == nil {
 			t.Errorf("no error")

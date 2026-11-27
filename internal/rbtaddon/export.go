@@ -1,6 +1,7 @@
 package rbtaddon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -272,57 +273,126 @@ func modelOf(data []byte) (*model, error) {
 	return buildModel(doc.Content[0])
 }
 
-// tokenItems calls fn for each api_token of a profile entry in rbt.yaml whose
-// value is not blank, entries Load would skip included (a token in an ignored
-// entry is still in the file). name is the entry's name, or profiles[i] when it
-// has none; v is the value node. A blank value is an empty or null scalar.
+// tokenItems calls fn for every api_token in the rbt.yaml tree whose value is
+// not blank: the value of each mapping key api_token at any depth, under every
+// profiles key (a duplicate one too), in entries Load would skip and outside the
+// profiles alike, since a token anywhere in the file is still in the file
+// (B-WR-02). name is the name of the mapping that holds the key, or its path
+// (profiles[2], profiles[0].more[0].deep, "(top level)") when it has none; v is the value
+// node, which may be an alias. A blank value is an empty or null scalar, also
+// through an alias. Aliases are not followed while walking: an anchored node is
+// visited where it is defined, so the walk always ends.
 func tokenItems(root *yamlio.Node, fn func(name string, v *yamlio.Node)) {
-	_, seq, idx := yamlio.MapLookup(root, "profiles")
-	if idx < 0 || seq.Kind != yamlio.SequenceNode {
-		return
+	var walk func(n *yamlio.Node, path string)
+	walk = func(n *yamlio.Node, path string) {
+		switch n.Kind {
+		case yamlio.DocumentNode:
+			for _, c := range n.Content {
+				walk(c, path)
+			}
+		case yamlio.SequenceNode:
+			for i, c := range n.Content {
+				walk(c, fmt.Sprintf("%s[%d]", path, i))
+			}
+		case yamlio.MappingNode:
+			name := path
+			if name == "" {
+				name = "(top level)"
+			}
+			if _, v, at := yamlio.MapLookup(n, "name"); at >= 0 {
+				if s, ok := scalarOf(resolveAlias(v)); ok && s != "" {
+					name = matcher.Sanitize(s)
+				}
+			}
+			for j := 0; j+1 < len(n.Content); j += 2 {
+				k, v := n.Content[j], n.Content[j+1]
+				key := resolveAlias(k).Value
+				if key == "api_token" {
+					if s, ok := scalarOf(resolveAlias(v)); !ok || s != "" {
+						fn(name, v)
+					}
+					continue
+				}
+				child := key
+				if path != "" {
+					child = path + "." + key
+				}
+				walk(v, child)
+			}
+		}
 	}
-	for i, item := range seq.Content {
-		if item.Kind != yamlio.MappingNode {
-			continue
-		}
-		name := fmt.Sprintf("profiles[%d]", i)
-		if _, v, at := yamlio.MapLookup(item, "name"); at >= 0 {
-			if s, ok := scalarOf(v); ok && s != "" {
-				name = matcher.Sanitize(s)
-			}
-		}
-		for j := 0; j+1 < len(item.Content); j += 2 {
-			k, v := item.Content[j], item.Content[j+1]
-			if k.Value != "api_token" {
-				continue
-			}
-			if s, ok := scalarOf(v); ok && s == "" {
-				continue
-			}
-			fn(name, v)
-		}
-	}
+	walk(root, "")
 }
 
-// redactTokens blanks every non-blank api_token of a profile in rbt.yaml (D-28)
-// and returns the bytes to send with the names of the profiles whose token was
-// left out, in file order. A file with no such token comes back unchanged, byte
+// resolveAlias is the node an alias stands for (n itself when it is not one).
+// The chain is bounded, so a malformed tree cannot loop.
+func resolveAlias(n *yamlio.Node) *yamlio.Node {
+	for i := 0; i < 16 && n != nil && n.Kind == yamlio.AliasNode && n.Alias != nil; i++ {
+		n = n.Alias
+	}
+	return n
+}
+
+// tokenTexts is every non-empty scalar text inside a token value, through
+// aliases (bounded), for the scan of what is sent.
+func tokenTexts(n *yamlio.Node, depth int) []string {
+	if n == nil || depth > 16 {
+		return nil
+	}
+	switch n.Kind {
+	case yamlio.AliasNode:
+		return tokenTexts(n.Alias, depth+1)
+	case yamlio.ScalarNode:
+		if n.Value != "" {
+			return []string{n.Value}
+		}
+		return nil
+	}
+	var out []string
+	for _, c := range n.Content {
+		out = append(out, tokenTexts(c, depth+1)...)
+	}
+	return out
+}
+
+// blankValue makes n an empty string scalar. An anchor on n stays, so every
+// alias of it still resolves (to "", which leaves the token out there too).
+func blankValue(n *yamlio.Node) {
+	anchor := n.Anchor
+	if n.Kind == yamlio.AliasNode {
+		anchor = ""
+	}
+	*n = yamlio.Node{Kind: yamlio.ScalarNode, Tag: "!!str", Value: "", Anchor: anchor,
+		HeadComment: n.HeadComment, LineComment: n.LineComment, FootComment: n.FootComment,
+		Line: n.Line, Column: n.Column}
+}
+
+// errTokenStillSent refuses an export whose redacted rbt.yaml still holds a
+// token text (a copy in a comment or in another value). It never quotes it.
+var errTokenStillSent = errors.New("rbt.yaml: an api_token is also written elsewhere in the file " +
+	"(another value or a comment), so it cannot be left out; remove the copy, " +
+	"or export --with-rbt-tokens to include the tokens")
+
+// redactTokens blanks every non-blank api_token in rbt.yaml (tokenItems, D-28)
+// and returns the bytes to send with the names of the entries whose token was
+// left out, in file order. A token reached through an alias is blanked where its
+// anchor holds it as well. A file with no such token comes back unchanged, byte
 // for byte; otherwise the node tree is re-encoded, which keeps comments (also the
-// one on the token line) but not blank lines. A file that does not parse is an
-// error.
+// one on the token line) but not blank lines, and the encoded bytes are scanned
+// for every token text: one still there refuses the export (errTokenStillSent),
+// so the redaction fails safe (B-WR-02). A file that does not parse is an error.
 func redactTokens(data []byte) (out []byte, names []string, err error) {
 	doc, _, err := parseDoc(data)
 	if err != nil || doc == nil {
 		return data, nil, err
 	}
+	var secrets []string
 	tokenItems(doc.Content[0], func(name string, v *yamlio.Node) {
-		v.Kind = yamlio.ScalarNode
-		v.Tag = "!!str"
-		v.Value = ""
-		v.Style = 0
-		v.Content = nil
-		v.Alias = nil
-		v.Anchor = ""
+		secrets = append(secrets, tokenTexts(v, 0)...)
+		if v.Kind == yamlio.AliasNode && v.Alias != nil {
+			blankValue(resolveAlias(v))
+		}
+		blankValue(v)
 		names = append(names, name)
 	})
 	if len(names) == 0 {
@@ -331,6 +401,11 @@ func redactTokens(data []byte) (out []byte, names []string, err error) {
 	out, err = yamlio.Encode(doc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("leave the api_token out of rbt.yaml: %w", err)
+	}
+	for _, s := range secrets {
+		if bytes.Contains(out, []byte(s)) {
+			return nil, nil, errTokenStillSent
+		}
 	}
 	return out, names, nil
 }

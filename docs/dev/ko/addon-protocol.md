@@ -291,7 +291,7 @@ SDK 쪽은 `runEvent`예요. 요청을 최대 4 KiB까지 읽고(더 크거나 �
 
 `rbt-tokens`를 아는 것도 rbt 애드온뿐이에요. 이 추가 항목에 따라 `rbt.yaml`에 있는 프로필마다 `api_token`이 어떻게 될지 정해져요(`internal/rbtaddon/export.go`의 `Export`).
 
-- 추가 항목이 없으면 비어 있지 않은 토큰은 모두 `""`로 바뀌어 실리고(`redactTokens`), 응답에는 프로필마다 경고가 하나씩 붙어요. `api_token of rbt profile NAME left out; export --with-rbt-tokens to include it`이에요. 다시 쓴 바이트를 한 번 더 파싱하므로, 다른 비밀 참조도 모두 실제로 보내는 내용의 줄을 가리켜요. 토큰이 없는 파일은 바이트 그대로 실려요.
+- 추가 항목이 없으면 비어 있지 않은 토큰은 모두 `""`로 바뀌어 실리고(`redactTokens`), 응답에는 프로필마다 경고가 하나씩 붙어요. `api_token of rbt profile NAME left out; export --with-rbt-tokens to include it`이에요. 파일 안의 `api_token` 키는 깊이와 상관없이, 중복된 `profiles` 키 아래에 있어도 모두 해당되고, 별칭으로 가리킨 토큰은 앵커가 있는 자리에서도 비워요. 다시 쓴 바이트에서 토큰 글자를 모두 다시 찾아서, 하나라도 남아 있으면(주석이나 다른 값에 있는 사본) 보내지 않고 내보내기를 실패시켜요. 다시 쓴 바이트를 한 번 더 파싱하므로, 다른 비밀 참조도 모두 실제로 보내는 내용의 줄을 가리켜요. 토큰이 없는 파일은 바이트 그대로 실려요.
 - 추가 항목이 있으면 `rbt.yaml`은 저장된 그대로 실리고, 토큰마다 그 줄에서 종류가 `token`인 비밀로 `ExportResult.Secrets`에 선언돼요(`tokenSecretRefs`). 그래서 코어의 보고서와 `inspect`가 이름을 알려 주고, `inspect`는 값을 가려요. 번들은 암호화돼 있어서 토큰도 암호화 안에서 이동해요.
 - 보기(view)에는 토큰이 절대 실리지 않아요. 토큰이 있는 프로필은 `api token`이나 `api token left out`만 보여 줘요.
 

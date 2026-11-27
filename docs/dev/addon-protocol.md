@@ -287,7 +287,7 @@ On import, the rbt add-on accepts that one path for a cookie. Any other bundle f
 
 Only the rbt add-on knows `rbt-tokens` too. It decides what happens to the `api_token` of each profile in `rbt.yaml` (`Export` in `internal/rbtaddon/export.go`):
 
-- Without the extra, every token that is not blank travels as `""` (`redactTokens`), and the answer carries one warning per profile, `api_token of rbt profile NAME left out; export --with-rbt-tokens to include it`. The rewritten bytes are parsed again, so every other secret reference still names a line of what is sent. A file without a token travels byte for byte.
+- Without the extra, every token that is not blank travels as `""` (`redactTokens`), and the answer carries one warning per profile, `api_token of rbt profile NAME left out; export --with-rbt-tokens to include it`. Every `api_token` key in the file counts, at any depth and under a duplicate `profiles` key too, and a token reached through an alias is blanked where its anchor holds it. The rewritten bytes are scanned for every token text; one still there (a copy in a comment or in another value) fails the export instead of sending it. The rewritten bytes are parsed again, so every other secret reference still names a line of what is sent. A file without a token travels byte for byte.
 - With the extra, `rbt.yaml` travels as stored, and each token is declared in `ExportResult.Secrets` as a secret of the kind `token` at its line (`tokenSecretRefs`), so the core's report and `inspect` name it and `inspect` masks it. The bundle is encrypted, so the token travels inside the encryption.
 - The view never carries a token. A profile that has one shows only `api token` or `api token left out`.
 
