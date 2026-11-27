@@ -236,6 +236,30 @@ func TestMergeConfigBlankIsUnset(t *testing.T) {
 			added:    []string{"addons.repo.settings.columns"}, same: 1,
 			contains: []string{"alias", "path", "# columns of ls"}, lacks: []string{"columns: []"},
 		},
+		// B-WR-04: a blank filled with a block list or mapping keeps the key's
+		// comment on the key's own line (yaml.v3 writes a block value's line
+		// comment nowhere, so it moves to the key).
+		{
+			name:     "an existing empty flow list filled by an incoming block list keeps its comment",
+			existing: "schema: 1\naddons:\n  repo:\n    settings:\n      columns: [] # which columns\n",
+			incoming: "schema: 1\naddons:\n  repo:\n    settings:\n      columns:\n        - a\n        - b\n",
+			added:    []string{"addons.repo.settings.columns"}, same: 1,
+			contains: []string{"columns: # which columns\n", "- a", "- b"},
+		},
+		{
+			name:     "an existing empty mapping filled by an incoming block mapping keeps its comment",
+			existing: "schema: 1\naddons:\n  repo:\n    commands: {} # command names\n",
+			incoming: "schema: 1\naddons:\n  repo:\n    commands:\n      go: bm\n",
+			added:    []string{"addons.repo.commands.go"}, same: 1,
+			contains: []string{"commands: # command names\n", "go: bm"},
+		},
+		{
+			name:     "a null with a comment filled by a scalar keeps the comment on its line",
+			existing: "schema: 1\nui:\n  theme: # colour theme\n",
+			incoming: "schema: 1\nui:\n  theme: dark\n",
+			added:    []string{"ui.theme"}, same: 1,
+			contains: []string{"theme: dark # colour theme\n"},
+		},
 		{
 			name:     "an existing empty flow mapping is filled by an incoming scalar",
 			existing: "schema: 1\naddons:\n  repo:\n    commands: {}\n",

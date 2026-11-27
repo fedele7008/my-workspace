@@ -102,6 +102,8 @@ func mergeMapping(ex, in *yamlio.Node, prefix string, rep *MergeReport) {
 			rep.Added = append(rep.Added, path)
 		case exV.Kind == yamlio.MappingNode && v.Kind == yamlio.MappingNode:
 			mergeMapping(exV, v, path, rep)
+			// `commands: {} # names` that gained children is a block mapping now.
+			settleKeyComment(ex.Content[idx], exV)
 		case isUnset(v):
 			// A blank or null in the bundle is unset: it never blocks or overwrites.
 			rep.Same++
@@ -109,6 +111,7 @@ func mergeMapping(ex, in *yamlio.Node, prefix string, rep *MergeReport) {
 			// `settings:` with nothing after it, `theme: ""`, `columns: []` hold no
 			// value: the bundle's fills it, the key's comment stays.
 			keepComments(cloneNode(v), exV)
+			settleKeyComment(ex.Content[idx], exV)
 			rep.Added = append(rep.Added, path)
 		case sameValue(exV, v):
 			rep.Same++
@@ -140,6 +143,30 @@ func sameValue(a, b *yamlio.Node) bool {
 		return true
 	}
 	return false
+}
+
+// settleKeyComment moves the line comment of `k: v` to the node yaml.v3 writes
+// it from after v changed shape: the key when v is a null or a non-empty block
+// list or mapping, the value otherwise. A comment left on the other node would
+// be dropped or written on the wrong line (B-WR-04; the rbt store's
+// settleComment follows the same rule).
+func settleKeyComment(k, v *yamlio.Node) {
+	if v.Kind == yamlio.AliasNode {
+		return
+	}
+	onKey := false
+	switch v.Kind {
+	case yamlio.ScalarNode:
+		onKey = v.Tag == "!!null"
+	case yamlio.SequenceNode, yamlio.MappingNode:
+		onKey = v.Style&yamlio.FlowStyle == 0 && len(v.Content) > 0
+	}
+	switch {
+	case onKey && k.LineComment == "" && v.LineComment != "":
+		k.LineComment, v.LineComment = v.LineComment, ""
+	case !onKey && v.LineComment == "" && k.LineComment != "":
+		v.LineComment, k.LineComment = k.LineComment, ""
+	}
 }
 
 // keepComments replaces *dst with src, keeping dst's own comments.
