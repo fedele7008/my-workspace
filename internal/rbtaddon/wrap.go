@@ -351,6 +351,15 @@ func (pl *Plan) addToken(p Profile, verb string, rest []string, serverInjected b
 		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: this rbt does not accept --api-token", matcher.Sanitize(p.Name)))
 		return
 	}
+	// The token travels in rbt's argv (A-WR-07, accepted and documented): while rbt
+	// runs, /proc/<pid>/cmdline and ps show it to other local users unless /proc is
+	// mounted with hidepid. A temporary 0600 .reviewboardrc holding only API_TOKEN,
+	// found through RBTOOLS_CONFIG_PATH, would keep it out of argv, but that
+	// transport is unverified for RBTools 0.7+ (research A1: no 0.7+ in any project
+	// image) and 0.6 has no token at all. So the transport stays as it is until it
+	// can be checked against a real 0.7+; doctor's ok line and the docs state the
+	// risk, and the profile form's hidden field keeps the token off the profile
+	// commands' own command line.
 	add(Injection{Token: "--api-token=" + p.APIToken, Source: "profile " + p.Name})
 	pl.Secret = p.APIToken
 }
