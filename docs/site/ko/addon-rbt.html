@@ -1069,7 +1069,7 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 <span class="e">run 'review bug show -h' for help</span></code></pre>
 <figcaption>별칭 JIRA-1240은 리뷰 요청 4580이에요. 버그 JIRA-1240은 리뷰 요청 4567인 p72-fix를 담고 있어서, 그 요청의 버그가 함께 가요. bug show는 버그만 받기 때문에 alias:는 거부돼요.</figcaption>
 </figure>
-<p><strong>피커에서는 두 구역으로 나뉘어요.</strong> <code>review search</code>와 <code>review update</code>처럼 두 종류를 함께 보여 주는 피커는 리뷰 요청과 버그를 두 구역(section)으로 나누고, 구역마다 열 이름 줄이 따로 있어요. Tab이나 오른쪽 화살표는 커서를 다음 구역의 첫 줄로, Shift-Tab이나 왼쪽 화살표는 이전 구역으로 옮겨요. 입력하는 글자는 두 구역을 함께 거르고, 맞는 것이 없는 구역은 열 이름 줄까지 통째로 숨겨요. 한 종류만 보여 주는 피커는 열 이름 줄이 하나인 목록 하나예요.</p>
+<p><strong>피커에서는 두 구역으로 나뉘어요.</strong> <code>review search</code>와 <code>review update</code>처럼 두 종류를 함께 보여 주는 피커는 리뷰 요청과 버그를 두 구역(section)으로 나누고, 구역마다 열 이름 줄이 따로 있어요. Tab이나 오른쪽 화살표는 커서를 다음 구역의 첫 줄로, Shift-Tab이나 왼쪽 화살표는 이전 구역으로 옮겨요. 긴 구역 깊이 스크롤해도 그 구역의 제목과 열 이름 줄은 맨 위에 남아요. 입력하는 글자는 두 구역을 함께 거르고, 맞는 것이 없는 구역은 열 이름 줄까지 통째로 숨겨요. 한 종류만 보여 주는 피커는 열 이름 줄이 하나인 목록 하나예요.</p>
 <figure class="term" data-ui>
 <pre><code>review update: which review request or bug?
 &gt;

@@ -332,7 +332,9 @@ func (m Model) move(delta int) Model {
 // (research Pitfall 2). When the cursor is on the first row of a section, the
 // window starts no lower than that section's title line, so its title and header
 // come into view with it, as far as the window is tall enough: the cursor row
-// itself always wins.
+// itself always wins. A window that starts inside a section has that section's
+// title and header pinned above it (see pinned), and they take lines of the
+// window, so the offset moves down until the cursor row fits below them.
 func (m Model) scroll() Model {
 	if len(m.shown) == 0 {
 		m.offset = 0
@@ -351,7 +353,34 @@ func (m Model) scroll() Model {
 		m.offset = cur - vis + 1
 	}
 	m.offset = max(m.offset, 0)
+	// Ends by offset == cur at the latest: pinned leaves at least one line.
+	for cur >= m.offset+vis-len(m.pinned(m.offset, vis)) {
+		m.offset++
+	}
 	return m
+}
+
+// pinned are the lines drawn above a window of room lines that starts at line
+// offset (C-WR-02): when the window starts inside a section, that section's
+// title (if it has one and the window starts below it) and its header (if the
+// window starts on a row), so the kind and the columns of every drawn row stay
+// named however far the user scrolls (D-12). They never take the last line of
+// the window, which belongs to the cursor row: with room for one pinned line the
+// title is kept, being what tells the sections apart. A flat request pins
+// nothing; its header is chrome.
+func (m Model) pinned(offset, room int) []line {
+	if !m.sectioned || offset <= 0 || offset >= len(m.lines) {
+		return nil
+	}
+	ln := m.lines[offset]
+	var out []line
+	if ln.kind != lineTitle && m.sections[ln.section].Title != "" {
+		out = append(out, line{kind: lineTitle, section: ln.section})
+	}
+	if ln.kind == lineItem {
+		out = append(out, line{kind: lineHeader, section: ln.section})
+	}
+	return out[:min(len(out), max(room-1, 0))]
 }
 
 // Init implements tea.Model.
@@ -475,9 +504,9 @@ func (m Model) View() tea.View {
 	}
 
 	// The window: item rows and, in a sectioned request, each visible section's
-	// title line and its own header before its rows (D-12).
-	end := min(m.offset+m.visibleRows(), len(m.lines))
-	for _, ln := range m.lines[min(m.offset, end):end] {
+	// title line and its own header before its rows (D-12). A window that starts
+	// inside a section has that section's title and header pinned on top.
+	draw := func(ln line) {
 		switch ln.kind {
 		case lineTitle:
 			out = append(out, m.st.title.Render(sectionLine(m.sections[ln.section].Title)))
@@ -486,6 +515,15 @@ func (m Model) View() tea.View {
 		default:
 			out = append(out, m.row(ln.row))
 		}
+	}
+	vis := m.visibleRows()
+	pin := m.pinned(m.offset, vis)
+	for _, ln := range pin {
+		draw(ln)
+	}
+	end := min(m.offset+vis-len(pin), len(m.lines))
+	for _, ln := range m.lines[min(m.offset, end):end] {
+		draw(ln)
 	}
 	// The footer counts the rows, and names the section keys only while more than
 	// one section is visible (D-13).

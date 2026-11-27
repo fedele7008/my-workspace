@@ -494,7 +494,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 <li>코어는 요청을 섹션별로 검사하고, 오류에는 <code>pick request section 1 item 0 repeats an id</code>처럼 섹션과 항목 번호가 나와요. 이때는 아무것도 그리지 않고 종료 코드 1로 끝나요.</li>
 <li><code>sections</code>가 없는 요청은 예전과 똑같이 동작해요.</li>
 </ul>
-<p>필터는 모든 섹션에 한꺼번에 적용돼요. 섹션 안에서는 순위가 유지되고, 섹션은 주신 순서를 지키며, 맞는 항목이 없는 섹션은 숨겨져요. 보이는 섹션은 <code>── title ──</code> 줄과 자기 헤더로 시작해요. 섹션이 두 개 이상 보이는 동안에는 아래쪽 숫자 옆에 <code>tab/←→ section</code>이 붙어요. Tab이나 Right는 다음 섹션의 첫 줄로, Shift-Tab이나 Left는 이전 섹션으로 가고, 끝에서는 처음으로 돌아가요. 보이는 섹션이 하나뿐이면 이 키들은 아무 일도 하지 않아요.</p>
+<p>필터는 모든 섹션에 한꺼번에 적용돼요. 섹션 안에서는 순위가 유지되고, 섹션은 주신 순서를 지키며, 맞는 항목이 없는 섹션은 숨겨져요. 보이는 섹션은 <code>── title ──</code> 줄과 자기 헤더로 시작하고, 사용자가 그 섹션을 스크롤하는 동안 둘 다 맨 위에 고정돼요. 섹션이 두 개 이상 보이는 동안에는 아래쪽 숫자 옆에 <code>tab/←→ section</code>이 붙어요. Tab이나 Right는 다음 섹션의 첫 줄로, Shift-Tab이나 Left는 이전 섹션으로 가고, 끝에서는 처음으로 돌아가요. 보이는 섹션이 하나뿐이면 이 키들은 아무 일도 하지 않아요.</p>
 <p>터미널이 없으면 stderr에 나오는 목록에도 같은 제목 줄, 헤더, 줄이 나오고, 종료 코드는 75예요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace pick &lt;request.json

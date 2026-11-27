@@ -1402,3 +1402,81 @@ func TestInitialQueryNoMatch(t *testing.T) {
 		t.Errorf("a matching query shows %q first, want the prompt", l[0])
 	}
 }
+
+// longSections is two sections of n one-column rows each.
+func longSections(n int) protocol.PickRequest {
+	sec := func(title, head, prefix string) protocol.PickSection {
+		s := protocol.PickSection{Title: title, Header: []string{head}}
+		for i := range n {
+			id := fmt.Sprintf("%s%02d", prefix, i)
+			s.Items = append(s.Items, protocol.PickItem{ID: id, Cells: []string{id}, Search: []string{id}})
+		}
+		return s
+	}
+	return protocol.PickRequest{Sections: []protocol.PickSection{sec("review requests", "alias", "r"), sec("bugs", "bug", "b")}}
+}
+
+// TestSectionsStickyHeader (D-12, C-WR-02): deep in a long section, that
+// section's title and header stay pinned at the top of the window, so the kind
+// of the cursor row and its columns are always named. The pinned lines count
+// against the window, so the frame keeps its height and the cursor row stays in
+// view; a short terminal gives up the pinned lines before the cursor row.
+func TestSectionsStickyHeader(t *testing.T) {
+	m := NewWith(longSections(20), Options{MaxRows: 6})
+	for step := range 39 {
+		l := lines(m)
+		if len(l) != 8 {
+			t.Fatalf("step %d: %d lines, want 8:\n%s", step, len(l), strings.Join(l, "\n"))
+		}
+		title, head, want := "── review requests ──", "alias", fmt.Sprintf("r%02d", step)
+		if step >= 20 {
+			title, head, want = "── bugs ──", "bug", fmt.Sprintf("b%02d", step-20)
+		}
+		if !strings.Contains(cursorLine(t, m), want) {
+			t.Fatalf("step %d: cursor line %q, want %s", step, cursorLine(t, m), want)
+		}
+		// The cursor row's own section title and header are drawn above it, the
+		// title directly over the header.
+		cur, ti := slices.IndexFunc(l, func(s string) bool { return strings.HasPrefix(s, "▸") }), -1
+		for i := cur - 1; i >= 0; i-- {
+			if strings.TrimSpace(l[i]) == title {
+				ti = i
+				break
+			}
+		}
+		if ti < 0 || strings.TrimSpace(l[ti+1]) != head {
+			t.Fatalf("step %d: the cursor row's section is not named above it:\n%s", step, strings.Join(l, "\n"))
+		}
+		if n := strings.Count(strings.Join(l, "\n"), title); n != 1 {
+			t.Fatalf("step %d: %q drawn %d times:\n%s", step, title, n, strings.Join(l, "\n"))
+		}
+		m = send(t, m, keyDown)
+	}
+	// Back up through the bugs into the requests: still pinned, never doubled.
+	for range 30 {
+		m = send(t, m, keyUp)
+	}
+	if l := lines(m); len(l) != 8 || indexOf(m, "── review requests ──") != 1 || indexOf(m, "alias") != 2 || !strings.Contains(cursorLine(t, m), "r09") {
+		t.Errorf("after moving back up into the requests:\n%s", strings.Join(l, "\n"))
+	}
+
+	// Short terminals: never more lines than the terminal has, the cursor row
+	// always drawn, and the title is kept before the header when only one fits.
+	for _, height := range []int{3, 4, 5} {
+		s := send(t, New(longSections(20)), resize(80, height))
+		for step := range 25 {
+			l := lines(s)
+			if len(l) > height {
+				t.Fatalf("height %d, step %d: %d lines:\n%s", height, step, len(l), strings.Join(l, "\n"))
+			}
+			_ = cursorLine(t, s)
+			if height == 4 && step == 10 && indexOf(s, "── review requests ──") < 0 {
+				t.Errorf("height 4 deep in the requests drops the title:\n%s", strings.Join(l, "\n"))
+			}
+			if height == 5 && step == 10 && (indexOf(s, "── review requests ──") < 0 || indexOf(s, "alias") < 0) {
+				t.Errorf("height 5 deep in the requests drops the title or header:\n%s", strings.Join(l, "\n"))
+			}
+			s = send(t, s, keyDown)
+		}
+	}
+}
