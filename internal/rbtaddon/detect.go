@@ -99,14 +99,29 @@ func alnumAt(text string, i int) bool {
 }
 
 // builtinBugIgnore holds the keys (the part before the hyphen, upper case) that
-// look like a tracker key but name an encoding, a hash, a standard, a protocol or
-// a platform: UTF-8, SHA-256, ISO-8601, MD-5, CRC-32, RFC-2616, PEP-8, X86-64...
+// look like a tracker key but name an encoding, a hash, a standard, a protocol, a
+// platform or a kind of branch: UTF-8, SHA-256, ISO-8601, MD-5, CRC-32, RFC-2616,
+// PEP-8, X86-64, release-2026, fix-1234...
 var builtinBugIgnore = []string{
 	"UTF", "UCS", "SHA", "SHA1", "SHA2", "SHA3", "ISO", "IEC", "IEEE", "ECMA",
 	"MD", "AES", "RSA", "DSA", "ECDSA", "CRC", "RFC", "CVE", "CWE", "PEP",
 	"TLS", "SSL", "HTTP", "IPV", "TCP", "UDP", "ASCII", "BASE", "LATIN",
 	"WIN", "WINDOWS", "COVID", "X86", "AMD", "ARM", "GPT", "MPEG", "USB",
 	"UTC", "GMT",
+	// Branch vocabulary (A-WR-03): the branch name is matched case-insensitively
+	// (D-33), so release-2026 or fix-1234 would read as a tracker key and be
+	// pre-ticked.
+	"RELEASE", "FIX", "HOTFIX", "BUGFIX", "FEATURE", "FEAT", "CHORE", "WIP",
+}
+
+// builtinVersionKey is a key that is a version prefix rather than a tracker key:
+// v2-3 or py3-8 in a branch name (A-WR-03).
+var builtinVersionKey = regexp.MustCompile(`^(?:V|PY)[0-9]+$`)
+
+// ignoredBuiltinKey reports whether key (upper case) is on the built-in ignore
+// list or is version-like.
+func ignoredBuiltinKey(key string) bool {
+	return slices.Contains(builtinBugIgnore, key) || builtinVersionKey.MatchString(key)
 }
 
 // builtinBugMatcher is the pattern used when a profile sets none.
@@ -157,7 +172,7 @@ func (m bugMatcher) hits(text string, onBranch bool) []bugHit {
 			}
 			id = strings.ToUpper(group(0))
 			key, _, _ := strings.Cut(id, "-")
-			if slices.Contains(builtinBugIgnore, key) {
+			if ignoredBuiltinKey(key) {
 				continue
 			}
 		case m.tmpl != "":

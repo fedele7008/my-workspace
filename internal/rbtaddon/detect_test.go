@@ -111,6 +111,14 @@ func TestExtractBugIDs(t *testing.T) {
 		{"builtin_branch_underscore_lower", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "john_jira-123_fix", true, []string{"JIRA-123"}},
 		{"builtin_commit_underscore", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "see JIRA-12_followup", false, []string{"JIRA-12"}},
 		{"builtin_adjacent_share_delimiter", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "JIRA-1_JIRA-2", false, []string{"JIRA-1", "JIRA-2"}},
+		// A-WR-03: the case-insensitive branch match would pre-tick common branch
+		// words and version prefixes as bug IDs.
+		{"builtin_branch_words_ignored", func(*testing.T) bugMatcher { return builtinBugMatcher() },
+			"release-2026 hotfix-12-crash fix-1234 bugfix-9 feature-7 feat-3 chore-1 wip-2", true, nil},
+		{"builtin_branch_versions_ignored", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "py3-8-upgrade v2-3 V10-1 PY27-2", true, nil},
+		{"builtin_branch_word_then_id", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "feature/jira-12-fix release-2026-OPS-5", true, []string{"JIRA-12", "OPS-5"}},
+		{"builtin_commit_words_ignored", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "RELEASE-2026 FIX-1 V2-3 ABC-1", false, []string{"ABC-1"}},
+		{"builtin_version_like_needs_digits", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "VX-1 PYX-2", false, []string{"VX-1", "PYX-2"}},
 		{"builtin_letter_or_digit_is_no_boundary", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "aJIRA-1 9JIRA-2 JIRA-3b JIRA-4_", false, []string{"JIRA-4"}},
 	}
 	for _, c := range cases {
