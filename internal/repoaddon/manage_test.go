@@ -601,6 +601,45 @@ func TestEditAmbiguous(t *testing.T) {
 	}
 }
 
+// TestEditFlagsBeforePick (C-WR-04): every check that does not depend on the
+// target runs before the profile is resolved, so a bad flag never makes the user
+// pick first, and without a terminal the real usage error (exit 2) is reported
+// instead of the picker's 75 and a candidate listing.
+func TestEditFlagsBeforePick(t *testing.T) {
+	a, _, errb, file := manageApp(t, adjacentYAML, "work/prod", "work2/prod")
+	before := fileText(t, file)
+	reqs := stubPick(t, func(protocol.PickRequest) (string, error) {
+		t.Error("the picker opened before the flags were checked")
+		return "", addonsdk.ErrNoTTY
+	})
+	for _, c := range []struct {
+		name string
+		args []string
+		rc   int
+		want string
+	}{
+		{"empty project, no target", []string{"--project", ""}, 2, "--project must not be empty"},
+		{"empty ref, ambiguous target", []string{"prod", "--ref", ""}, 2, "--ref must not be empty"},
+		{"empty path, no-match target", []string{"zzz", "--path", ""}, 2, "--path must not be empty"},
+		{"editor with a field flag", []string{"--editor", "--ref", "x"}, 2, "--editor cannot be combined with field flags"},
+		{"path that is no directory", []string{"--path", filepath.Join(a.Home, "nothere")}, 1, "not a directory"},
+	} {
+		errb.Reset()
+		if code := runEdit(a, c.args); code != c.rc {
+			t.Errorf("%s: rc = %d, want %d; stderr %q", c.name, code, c.rc, errb.String())
+		}
+		if !strings.Contains(errb.String(), c.want) {
+			t.Errorf("%s: stderr = %q, want %q", c.name, errb.String(), c.want)
+		}
+		if fileText(t, file) != before {
+			t.Errorf("%s: repo.yaml changed", c.name)
+		}
+	}
+	if len(*reqs) != 0 {
+		t.Errorf("pick requests = %d, want none", len(*reqs))
+	}
+}
+
 func TestEditIdentical(t *testing.T) {
 	a, _, errb, file := manageApp(t, manageYAML, "work/prod-7.2", "work/other")
 	before := fileText(t, file)

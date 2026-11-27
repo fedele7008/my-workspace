@@ -74,19 +74,13 @@ func runEdit(a *App, args []string) int {
 		return code
 	}
 	fs := spec.Flags
-	target, code := resolveOne(a, "edit", rest)
-	if code != 0 {
-		return code
+	// Every check that does not depend on the target runs before resolveOne,
+	// which may open the picker (C-WR-04): a bad flag must not cost the user a
+	// pick, and without a terminal the usage error must win over exit 75.
+	if o.editor && fs.NFlag() > 1 {
+		a.errSub("edit", "--editor cannot be combined with field flags\n")
+		return 2
 	}
-	if o.editor || fs.NFlag() == 0 {
-		// D-03: no flags opens the form on a terminal, --editor the editor.
-		if o.editor && fs.NFlag() > 1 {
-			a.errSub("edit", "--editor cannot be combined with field flags\n")
-			return 2
-		}
-		return a.editInteractive(target, o.editor)
-	}
-
 	// Values that can never be empty are checked before the lock is taken.
 	for _, m := range []struct{ flag, value string }{
 		{"project", o.project}, {"remote", o.remote}, {"ref", o.ref}, {"ref-type", o.refType}, {"path", o.path},
@@ -104,6 +98,15 @@ func runEdit(a *App, args []string) int {
 			a.errRepo("%v\n", err)
 			return 1
 		}
+	}
+
+	target, code := resolveOne(a, "edit", rest)
+	if code != 0 {
+		return code
+	}
+	if o.editor || fs.NFlag() == 0 {
+		// D-03: no flags opens the form on a terminal, --editor the editor.
+		return a.editInteractive(target, o.editor)
 	}
 
 	return a.applyEdit(target, func(p *Profile) error {
