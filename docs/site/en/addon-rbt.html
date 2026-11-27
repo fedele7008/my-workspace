@@ -1299,6 +1299,11 @@ nothing removed</code></pre>
 <td>Move inside the list.</td>
 </tr>
 <tr>
+<td>Ctrl-A</td>
+<td>a list</td>
+<td>Tick every row, or untick them all when all are ticked.</td>
+</tr>
+<tr>
 <td>Tab, Ctrl-J</td>
 <td>a list</td>
 <td>Leave the list for the next field.</td>
@@ -1321,7 +1326,7 @@ nothing removed</code></pre>
 </tbody>
 </table>
 </div>
-<p>In a list, the arrows move inside the list and never leave it, so Tab and Ctrl-J, or Shift-Tab and Ctrl-K, are the way out. In a list the hint reads <code>space pick • ↑/↓ ctrl+n/p move in list • tab/ctrl+j next field • shift+tab/ctrl+k previous field • enter save • esc cancel</code>. A list that is the last field of its form leaves out <code>tab/ctrl+j next field</code>, and one that is the first field leaves out <code>shift+tab/ctrl+k previous field</code>, because those keys do nothing there.</p>
+<p>In a list, the arrows move inside the list and never leave it, so Tab and Ctrl-J, or Shift-Tab and Ctrl-K, are the way out. In a list the hint reads <code>space pick • ↑/↓ ctrl+n/p move in list • ctrl+a all/none • tab/ctrl+j next field • shift+tab/ctrl+k previous field • enter save • esc cancel</code>. A list that is the last field of its form leaves out <code>tab/ctrl+j next field</code>, and one that is the first field leaves out <code>shift+tab/ctrl+k previous field</code>, because those keys do nothing there. When the terminal is too narrow for the whole line, <code>ctrl+a all/none</code> is left out first; Ctrl-A still works.</p>
 <h3 id="commands-profiles"><a class="anchor" href="#commands-profiles">Profile commands</a></h3>
 <div class="table-wrap">
 <table>

@@ -28,8 +28,11 @@ var (
 )
 
 // ListKeys is the hint line under a list field at position pos (0-based) of a
-// form with fields fields: pick, move in the list, next field (unless the list is
-// the last field), previous field (unless it is the first), save and cancel. On
+// form with fields fields: pick, move in the list, select all or none (huh keeps
+// Ctrl-A enabled with the filter off and FieldsFilter lets it through), next
+// field (unless the list is the last field), previous field (unless it is the
+// first), save and cancel. HintedList drops the Ctrl-A entry first when the
+// terminal is too narrow for the whole line (C-IN-07). On
 // the last field FieldsFilter swallows Ctrl-J and huh's Tab does nothing, and on
 // the first one the same holds for Ctrl-K and Shift-Tab, so naming them there
 // would describe keys that do not act (D-03). The field-move entries hold exactly
@@ -39,6 +42,7 @@ func ListKeys(fields, pos int) []key.Binding {
 	out := []key.Binding{
 		key.NewBinding(key.WithKeys(listToggleKeys...), key.WithHelp("space", "pick")),
 		key.NewBinding(key.WithKeys(listMoveKeys...), key.WithHelp("↑/↓ ctrl+n/p", "move in list")),
+		key.NewBinding(key.WithKeys(listAllKeys...), key.WithHelp("ctrl+a", "all/none")),
 	}
 	out = append(out, fieldMoves(fields, pos, "next field", "previous field")...)
 	return append(out,
@@ -63,12 +67,12 @@ func fieldMoves(fields, pos int, next, prev string) []key.Binding {
 // ShortListKeys is ListKeys for a terminal too narrow to show it in full (huh
 // cuts a footer at the terminal width, so the full hint would lose `enter save`
 // and `esc cancel` on 80 columns): the field moves in short words and no
-// move-in-list entry (the arrows and Ctrl-N/P still act). Every entry binds the
+// move-in-list or Ctrl-A entry (those keys still act). Every entry binds the
 // same keys as its ListKeys entry, and a move that does not act at pos is left
-// out the same way. With one field ListKeys fits and is returned.
+// out the same way. With one field ListKeys without Ctrl-A fits and is returned.
 func ShortListKeys(fields, pos int) []key.Binding {
 	if fields <= 1 {
-		return ListKeys(fields, pos)
+		return withoutAll(ListKeys(fields, pos))
 	}
 	out := []key.Binding{key.NewBinding(key.WithKeys(listToggleKeys...), key.WithHelp("space", "pick"))}
 	out = append(out, fieldMoves(fields, pos, "next", "prev")...)
@@ -76,6 +80,11 @@ func ShortListKeys(fields, pos int) []key.Binding {
 		key.NewBinding(key.WithKeys(SubmitKeys...), key.WithHelp("enter", "save")),
 		key.NewBinding(key.WithKeys(CancelKeys...), key.WithHelp("esc", "cancel")),
 	)
+}
+
+// withoutAll is bs without the Ctrl-A (select all or none) entry.
+func withoutAll(bs []key.Binding) []key.Binding {
+	return slices.DeleteFunc(slices.Clone(bs), func(b key.Binding) bool { return slices.Equal(b.Keys(), listAllKeys) })
 }
 
 // HintWidth is the number of columns huh's footer needs to show bs in full.
@@ -131,13 +140,18 @@ func noFilter(ms *huh.MultiSelect[string]) *huh.MultiSelect[string] {
 	return ms
 }
 
-// KeyBinds is the hint line of the field: Keys, or Short when the field (as wide
-// as the form's footer) is too narrow for Keys.
+// KeyBinds is the hint line of the field: Keys when the field (as wide as the
+// form's footer) has room for it or its width is not known yet. A form list
+// (Short set) that is too narrow first drops the Ctrl-A entry (C-IN-07), and
+// shows Short when even that does not fit.
 func (h *HintedList) KeyBinds() []key.Binding {
-	if h.Short != nil && h.width > 0 && HintWidth(h.Keys) > h.width {
-		return h.Short
+	if h.Short == nil || h.width <= 0 || HintWidth(h.Keys) <= h.width {
+		return h.Keys
 	}
-	return h.Keys
+	if mid := withoutAll(h.Keys); len(mid) < len(h.Keys) && HintWidth(mid) <= h.width {
+		return mid
+	}
+	return h.Short
 }
 
 // WithWidth sizes the multi-select and records the width for KeyBinds. huh's

@@ -23,9 +23,12 @@ func helps(bs []key.Binding) []helpPair {
 
 func TestListKeys(t *testing.T) {
 	four := ListKeys(4, 1)
+	// C-IN-07: Ctrl-A (huh's SelectAll / SelectNone, which FieldsFilter lets
+	// through) is named too.
 	want := []helpPair{
 		{"space", "pick"},
 		{"↑/↓ ctrl+n/p", "move in list"},
+		{"ctrl+a", "all/none"},
 		{"tab/ctrl+j", "next field"},
 		{"shift+tab/ctrl+k", "previous field"},
 		{"enter", "save"},
@@ -34,16 +37,19 @@ func TestListKeys(t *testing.T) {
 	if got := helps(four); !slices.Equal(got, want) {
 		t.Fatalf("ListKeys(4, 1) = %v, want %v", got, want)
 	}
-	if got, want := four[2].Keys(), slices.Concat([]string{"tab"}, ListNextKeys); !slices.Equal(got, want) {
+	if got := four[2].Keys(); !slices.Equal(got, listAllKeys) {
+		t.Errorf("all/none keys = %v, want %v", got, listAllKeys)
+	}
+	if got, want := four[3].Keys(), slices.Concat([]string{"tab"}, ListNextKeys); !slices.Equal(got, want) {
 		t.Errorf("next-field keys = %v, want %v", got, want)
 	}
-	if got, want := four[3].Keys(), slices.Concat([]string{"shift+tab"}, ListPrevKeys); !slices.Equal(got, want) {
+	if got, want := four[4].Keys(), slices.Concat([]string{"shift+tab"}, ListPrevKeys); !slices.Equal(got, want) {
 		t.Errorf("previous-field keys = %v, want %v", got, want)
 	}
-	if got := four[4].Keys(); !slices.Equal(got, SubmitKeys) {
+	if got := four[5].Keys(); !slices.Equal(got, SubmitKeys) {
 		t.Errorf("save keys = %v, want %v", got, SubmitKeys)
 	}
-	if got := four[5].Keys(); !slices.Equal(got, CancelKeys) {
+	if got := four[6].Keys(); !slices.Equal(got, CancelKeys) {
 		t.Errorf("cancel keys = %v, want %v", got, CancelKeys)
 	}
 	// The keys that move in the list are none of the keys that leave it.
@@ -53,16 +59,16 @@ func TestListKeys(t *testing.T) {
 		}
 	}
 	one := ListKeys(1, 0)
-	wantOne := []helpPair{want[0], want[1], want[4], want[5]}
+	wantOne := []helpPair{want[0], want[1], want[2], want[5], want[6]}
 	if got := helps(one); !slices.Equal(got, wantOne) {
 		t.Errorf("ListKeys(1, 0) = %v, want %v", got, wantOne)
 	}
 	// C-WR-03 (D-03): the first field has no previous field and the last no next
 	// one (FieldsFilter swallows those keys there), so the hint leaves them out.
-	if got, w := helps(ListKeys(4, 0)), []helpPair{want[0], want[1], want[2], want[4], want[5]}; !slices.Equal(got, w) {
+	if got, w := helps(ListKeys(4, 0)), []helpPair{want[0], want[1], want[2], want[3], want[5], want[6]}; !slices.Equal(got, w) {
 		t.Errorf("ListKeys(4, 0) = %v, want %v", got, w)
 	}
-	if got, w := helps(ListKeys(4, 3)), []helpPair{want[0], want[1], want[3], want[4], want[5]}; !slices.Equal(got, w) {
+	if got, w := helps(ListKeys(4, 3)), []helpPair{want[0], want[1], want[2], want[4], want[5], want[6]}; !slices.Equal(got, w) {
 		t.Errorf("ListKeys(4, 3) = %v, want %v", got, w)
 	}
 	for pos, w := range map[int][]helpPair{
@@ -210,14 +216,24 @@ func TestHintedListNarrow(t *testing.T) {
 			t.Errorf("short entry %v binds %v, which no ListKeys entry binds", b.Help(), b.Keys())
 		}
 	}
-	if one := helps(ShortListKeys(1, 0)); !slices.Equal(one, helps(ListKeys(1, 0))) {
-		t.Errorf("ShortListKeys(1, 0) = %v, want ListKeys(1, 0) (it fits)", one)
+	// One field: the short hint is the full one without Ctrl-A, which fits 80.
+	one := helps(ShortListKeys(1, 0))
+	if w := HintWidth(ShortListKeys(1, 0)); w > 78 || !slices.Equal(one, []helpPair{{"space", "pick"}, {"↑/↓ ctrl+n/p", "move in list"}, {"enter", "save"}, {"esc", "cancel"}}) {
+		t.Errorf("ShortListKeys(1, 0) = %v (%d columns), want ListKeys(1, 0) without ctrl+a within 78", one, w)
+	}
+	// Ctrl-A is named only while it fits (C-IN-07): between the widths of the
+	// full hint with and without it, the hint drops just that entry.
+	var mid []helpPair
+	for _, p := range full {
+		if p.key != "ctrl+a" {
+			mid = append(mid, p)
+		}
 	}
 
 	for _, c := range []struct {
 		width int
 		want  []helpPair
-	}{{80, got}, {200, full}} {
+	}{{80, got}, {130, mid}, {200, full}} {
 		var v []string
 		var s string
 		ms := huh.NewMultiSelect[string]().Title("t").Options(huh.NewOption("a", "a")).Value(&v)
