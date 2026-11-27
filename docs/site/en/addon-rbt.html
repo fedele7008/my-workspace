@@ -578,7 +578,7 @@ rbt diff --server=https://rb.example.com --api-token=**** --repository=core
 <span class="e">api_token of rbt profile work not sent: --server was typed</span></code></pre>
 <figcaption>A profile without a server says <code>the profile has no server</code> instead.</figcaption>
 </figure>
-<p>A token you type on the rbt line yourself wins, and the profile's token is not added then. <a href="#checking-with-doctor">Doctor</a> says when the token cannot be used on this rbt, and <code>review profile edit work --api-token=-</code> removes it. An export leaves tokens out unless you ask for them, see <a href="#moving-to-another-machine">Moving to another machine</a>.</p>
+<p>A token you type on the rbt line yourself wins, and the profile's token is not added then. A dry run shows a typed token as <code>****</code> too. <a href="#checking-with-doctor">Doctor</a> says when the token cannot be used on this rbt, and <code>review profile edit work --api-token=-</code> removes it. An export leaves tokens out unless you ask for them, see <a href="#moving-to-another-machine">Moving to another machine</a>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 api_token
   ! rbt profile work: api_token is not used: this rbt does not accept --api-token (RBTools 0.6 has none)

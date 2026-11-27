@@ -578,7 +578,7 @@ rbt diff --server=https://rb.example.com --api-token=**** --repository=core
 <span class="e">api_token of rbt profile work not sent: --server was typed</span></code></pre>
 <figcaption>서버가 없는 프로필이면 대신 <code>the profile has no server</code>라고 나와요.</figcaption>
 </figure>
-<p>rbt 명령줄에 내가 직접 토큰을 쓰면 그것이 이기고, 그때는 프로필의 토큰을 붙이지 않아요. 이 rbt에서 토큰을 쓸 수 없으면 <a href="#checking-with-doctor">doctor</a>가 알려 주고, <code>review profile edit work --api-token=-</code>로 지울 수 있어요. 내보내기는 따로 요청하지 않으면 토큰을 빼요. <a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a>를 보세요.</p>
+<p>rbt 명령줄에 내가 직접 토큰을 쓰면 그것이 이기고, 그때는 프로필의 토큰을 붙이지 않아요. 미리 보기는 내가 입력한 토큰도 <code>****</code>로 가려요. 이 rbt에서 토큰을 쓸 수 없으면 <a href="#checking-with-doctor">doctor</a>가 알려 주고, <code>review profile edit work --api-token=-</code>로 지울 수 있어요. 내보내기는 따로 요청하지 않으면 토큰을 빼요. <a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a>를 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 api_token
   ! rbt profile work: api_token is not used: this rbt does not accept --api-token (RBTools 0.6 has none)

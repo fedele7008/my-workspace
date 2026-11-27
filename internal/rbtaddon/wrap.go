@@ -647,10 +647,32 @@ func (a *App) announce(p Plan) {
 // The token is shown as `--api-token=****` on both streams, never as itself
 // (D-28): the masked word is printed as it is, not quoted, because it is a
 // placeholder and not something to paste.
+//
+// A token the user typed is masked the same way (A-IN-04): in every spelling
+// userPassedAPIToken recognises before a bare --, the =value or the next word is
+// shown as ****.
 func (a *App) printDryRun(p Plan) int {
 	a.announce(p)
 	words := make([]string, len(p.Argv))
+	maskNext, ended := false, false
 	for i, w := range p.Argv {
+		switch {
+		case maskNext:
+			words[i], maskNext = maskToken(w), false
+			if words[i] == "" {
+				words[i] = QuoteWord(w)
+			}
+			continue
+		case i > 0 && w == "--":
+			ended = true
+		case i > 0 && !ended && userPassedAPIToken([]string{w}):
+			if name, value, ok := strings.Cut(w, "="); ok {
+				words[i] = name + "=" + maskToken(value)
+			} else {
+				words[i], maskNext = w, true
+			}
+			continue
+		}
 		if p.Secret != "" && w == "--api-token="+p.Secret {
 			words[i] = p.mask(w)
 			continue

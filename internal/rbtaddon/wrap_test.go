@@ -1141,6 +1141,52 @@ func TestDryRunMasksToken(t *testing.T) {
 			t.Errorf("stdout %q, stderr %q: want no token and the note once", stdout, stderr)
 		}
 	})
+	// A-IN-04: a token the user typed is masked in the dry run too, in every
+	// spelling userPassedAPIToken recognises; words after a bare -- are not options.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--api-token=XYZ-typed", "HEAD"}, "--api-token=**** HEAD"},
+		{[]string{"--api-token", "XYZ-typed", "HEAD"}, "--api-token **** HEAD"},
+		{[]string{"--api-tok", "XYZ-typed"}, "--api-tok ****"},
+		{[]string{"--ap=XYZ-typed"}, "--ap=****"},
+	} {
+		t.Run("typed "+strings.Join(tc.args, " "), func(t *testing.T) {
+			stubAccepts(t, true)
+			w := newWrapEnv(t, nil, nil, nil)
+			w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+			if rc := w.a.safeWrap(slices.Concat([]string{"--dry-run", "post"}, tc.args)); rc != 0 {
+				t.Fatalf("rc = %d\n%s", rc, w.stderr)
+			}
+			stdout := w.a.Stdout.(interface{ String() string }).String()
+			want := "rbt post --server=https://rb.example.com --repository=core --target-groups=core " + tc.want + "\n"
+			if stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+		})
+	}
+	t.Run("after a bare -- the word is not an option: the profile token is sent, masked", func(t *testing.T) {
+		stubAccepts(t, true)
+		w := newWrapEnv(t, nil, nil, nil)
+		w.a.Ctx.AddonConfig = storeWith(t, tokenProfile()).Path
+		if rc := w.a.safeWrap([]string{"--dry-run", "post", "--", "--api-token=XYZ-typed"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		want := "rbt post --server=https://rb.example.com --api-token=**** --repository=core --target-groups=core -- --api-token=XYZ-typed\n"
+		if got := w.a.Stdout.(interface{ String() string }).String(); got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+	t.Run("a typed token is masked on a flags-only line too", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		if rc := w.a.safeWrap([]string{"--dry-run", "--api-token", "XYZ-typed"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, w.stderr)
+		}
+		if got := w.a.Stdout.(interface{ String() string }).String(); got != "rbt --api-token ****\n" {
+			t.Errorf("stdout = %q, want the token masked", got)
+		}
+	})
 	t.Run("a user value holding the token is masked too", func(t *testing.T) {
 		stubAccepts(t, true)
 		w := newWrapEnv(t, nil, nil, nil)
