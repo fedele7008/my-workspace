@@ -180,7 +180,7 @@ func usableBugID(id string) bool {
 const (
 	gitTimeout       = 2 * time.Second // per git call
 	maxGitOutput     = 1 << 20         // stdout kept from one git call, in bytes
-	maxScanCommits   = 50              // commits read (the --max-count=50 below)
+	maxScanCommits   = 50              // commits read (git log --max-count)
 	maxCommitMessage = 4 << 10         // subject and body of one commit together, in bytes
 	maxSourceSubject = 60              // subject shown in a source label, in characters
 )
@@ -244,46 +244,79 @@ func gitLine(ctx context.Context, args ...string) string {
 // option, and --end-of-options needs git 2.24), the branch's upstream,
 // origin/HEAD, origin/main, origin/master, main, master. When none resolves only
 // the branch name is read: the scan never walks the whole history.
+//
+// An upstream that leaves nothing to read is usually the branch's own remote copy
+// (after `git push -u origin feature`, merge-base..HEAD holds only the unpushed
+// commits), so it is not taken as the base (A-WR-01): the scan reads from the
+// merge-base with the remote default branch (origin/HEAD) instead, and without
+// one the last maxScanCommits commits of HEAD (Base "HEAD"). Every step is
+// bounded and none can fail the post.
 func scanGitForBugs(trackingBranch string) gitScan {
 	ctx := context.Background()
 	s := gitScan{Branch: gitLine(ctx, "symbolic-ref", "--short", "-q", "HEAD")}
-	base, mergeBase := scanBase(ctx, trackingBranch)
+	base, mergeBase, upstream := scanBase(ctx, trackingBranch)
 	if base == "" {
 		return s
 	}
 	s.Base = base
-	// --no-show-signature: a repository's log.showSignature would run gpg.
-	out, _ := runGit(ctx, "log", "--no-show-signature", "--max-count=50", "--format=%h%x1f%s%x1f%b%x1e", mergeBase+"..HEAD")
-	s.Commits = parseCommits(out)
+	s.Commits = scanLog(ctx, mergeBase+"..HEAD")
+	if !upstream || len(s.Commits) > 0 {
+		return s
+	}
+	if mb, ok := mergeBaseWith(ctx, "origin/HEAD"); ok {
+		s.Base, s.Commits = "origin/HEAD", scanLog(ctx, mb+"..HEAD")
+		return s
+	}
+	s.Base, s.Commits = "HEAD", scanLog(ctx, "HEAD")
 	return s
 }
 
+// scanLog reads at most maxScanCommits commits of rev (a range or a start
+// commit), newest first; nothing on any error.
+func scanLog(ctx context.Context, rev string) []commitText {
+	// --no-show-signature: a repository's log.showSignature would run gpg.
+	out, _ := runGit(ctx, "log", "--no-show-signature", "--max-count="+strconv.Itoa(maxScanCommits), "--format=%h%x1f%s%x1f%b%x1e", rev)
+	return parseCommits(out)
+}
+
+// mergeBaseWith is the merge-base of HEAD and c, when c resolves to a commit that
+// shares history with HEAD. A c starting with "-" is never passed to git.
+func mergeBaseWith(ctx context.Context, c string) (string, bool) {
+	if c == "" || strings.HasPrefix(c, "-") {
+		return "", false
+	}
+	if _, err := runGit(ctx, "rev-parse", "--verify", "--quiet", c+"^{commit}"); err != nil {
+		return "", false
+	}
+	mb := gitLine(ctx, "merge-base", "HEAD", c)
+	return mb, mb != ""
+}
+
 // scanBase returns the first base candidate that resolves to a commit sharing
-// history with HEAD, and that merge-base. The upstream is asked for only when the
-// tracking branch did not resolve.
-func scanBase(ctx context.Context, trackingBranch string) (base, mergeBase string) {
-	candidates := []func() string{
-		func() string { return trackingBranch },
-		func() string {
+// history with HEAD, and that merge-base; upstream is true when the candidate is
+// the branch's upstream. The upstream is asked for only when the tracking branch
+// did not resolve.
+func scanBase(ctx context.Context, trackingBranch string) (base, mergeBase string, upstream bool) {
+	type candidate struct {
+		name     func() string
+		upstream bool
+	}
+	candidates := []candidate{
+		{name: func() string { return trackingBranch }},
+		{name: func() string {
 			return gitLine(ctx, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-		},
+		}, upstream: true},
 	}
 	for _, name := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
-		candidates = append(candidates, func() string { return name })
+		candidates = append(candidates, candidate{name: func() string { return name }})
 	}
 	for _, next := range candidates {
-		c := next()
-		if c == "" || strings.HasPrefix(c, "-") {
-			continue
-		}
-		if _, err := runGit(ctx, "rev-parse", "--verify", "--quiet", c+"^{commit}"); err != nil {
-			continue
-		}
-		if mb := gitLine(ctx, "merge-base", "HEAD", c); mb != "" {
-			return c, mb
+		c := next.name()
+		if mb, ok := mergeBaseWith(ctx, c); ok {
+			return c, mb, next.upstream
 		}
 	}
-	return "", ""
+	return "", "", false
 }
 
 // parseCommits splits `git log --format=%h%x1f%s%x1f%b%x1e` output. Only whole

@@ -175,6 +175,43 @@ func TestGitScan(t *testing.T) {
 			t.Fatalf("scan = %+v, want base origin/bug-77-fix and only the local change", s)
 		}
 	})
+	// A-WR-01: after `git push -u`, the upstream is the branch's own remote copy, so
+	// merge-base..HEAD is empty. The scan then falls back to the merge-base with the
+	// remote default branch (origin/HEAD), and without one to a bounded log of HEAD.
+	pushed := func(t *testing.T, commits int) *gitRepo {
+		r := newGitRepo(t)
+		r.branch("bug-77-fix")
+		r.commit("first JIRA-1", "")
+		for i := 2; i <= commits; i++ {
+			r.commit(fmt.Sprintf("c%d", i), "")
+		}
+		r.remoteTracking("bug-77-fix")
+		r.chdir()
+		return r
+	}
+	t.Run("pushed_branch_falls_back_to_origin_HEAD", func(t *testing.T) {
+		r := pushed(t, 2)
+		r.git("update-ref", "refs/remotes/origin/main", "main")
+		r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+		s := scanGitForBugs("")
+		if s.Base != "origin/HEAD" || !slices.Equal(subjects(s.Commits), []string{"c2", "first JIRA-1"}) {
+			t.Fatalf("scan = %+v, want base origin/HEAD and the branch's two commits", s)
+		}
+	})
+	t.Run("pushed_branch_without_origin_HEAD_reads_a_bounded_log", func(t *testing.T) {
+		pushed(t, 2)
+		s := scanGitForBugs("")
+		if s.Base == "" || !slices.Equal(subjects(s.Commits), []string{"c2", "first JIRA-1", "initial"}) {
+			t.Fatalf("scan = %+v, want a base and the last commits of HEAD", s)
+		}
+	})
+	t.Run("pushed_branch_bounded_log_stops_at_50", func(t *testing.T) {
+		pushed(t, 60)
+		s := scanGitForBugs("")
+		if len(s.Commits) != 50 || s.Commits[0].Subject != "c60" {
+			t.Fatalf("got %d commits (%q...), want 50 from c60 down", len(s.Commits), subjects(s.Commits))
+		}
+	})
 	t.Run("tracking_branch_first", func(t *testing.T) {
 		r := newGitRepo(t)
 		r.git("branch", "release")
