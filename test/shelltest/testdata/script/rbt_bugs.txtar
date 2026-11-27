@@ -243,6 +243,17 @@ stderr '^created bug 123456 \(see rbt bug edit\)$'
 stderr '^saved review request 88 as bug-123456-fix \(bug 123456\)$'
 argvlog $WORK/det-p.log
 stdout '^rbt \[post\] \[--server=https://rb.test\] \[--bugs-closed=123456\]$'
+# A-WR-04: only a lone ID goes without asking. A commit naming a second bug puts
+# both on the checklist, the branch one ticked, so with no terminal neither is sent
+exec git -C $WORK/det -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m 'also Bug 7'
+exec my-workspace run rbt rbt -- --dry-run post
+stdout '^rbt post --server=https://rb.test\n$'
+stderr '^would ask: 123456 \(ticked\), 7$'
+env MW_FAKE_LOG=$WORK/det-p2.log
+env MW_FAKE_RBT_RR=90
+exec my-workspace run rbt rbt -- post
+argvlog $WORK/det-p2.log
+stdout '^rbt \[post\] \[--server=https://rb.test\]$'
 # bug_detect: off turns detection off: no bug option and no report
 exec my-workspace run rbt review -- profile edit d --bug-detect off
 exec my-workspace run rbt rbt -- --dry-run post

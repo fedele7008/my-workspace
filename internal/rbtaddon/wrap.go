@@ -450,9 +450,9 @@ func (a *App) wrap(args []string) int {
 }
 
 // detection is what detectForPost found for one new post. All is every ID in order
-// of first appearance; Auto are the hits sent without asking (the profile's own
-// patterns, in the branch name: 04.3 D-14); Ask are the rest (the built-in default,
-// every commit hit), which only a ticked checklist sends (D-24). Branch is the
+// of first appearance; Auto is the hit sent without asking (a lone ID from the
+// profile's own patterns in the branch name: 04.3 D-14, splitDetected); Ask are
+// the rest, which only a ticked checklist sends (D-24). Branch is the
 // branch name that was read. Note is a line for --dry-run when the commits could
 // not be read (no base branch resolved), "" otherwise.
 type detection struct {
@@ -495,17 +495,24 @@ func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detecti
 	a.warnBadPatterns(*p, ps)
 	scan := scanForPost(p.TrackingBranch)
 	d := detection{All: detectBugs(ps, scan), Branch: scan.Branch}
-	for _, hit := range d.All {
-		if hit.ByProfile && hit.FromBranch {
-			d.Auto = append(d.Auto, hit)
-		} else {
-			d.Ask = append(d.Ask, hit)
-		}
-	}
+	d.Auto, d.Ask = splitDetected(d.All)
 	if scan.Branch != "" && scan.Base == "" {
 		d.Note = "bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)"
 	}
 	return d
+}
+
+// splitDetected splits the hits of one detection into the ones sent without
+// asking and the ones the checklist asks about (D-24). Only a lone ID is sent
+// without asking, and only when it is a hit of the profile's own patterns in the
+// branch name (04.3 D-14 sent one ID). As soon as a second ID turns up, from the
+// commits or from the branch name itself, every ID is asked about, the branch
+// ones ticked (A-WR-04), so a second match is never sent unseen.
+func splitDetected(all []detected) (auto, ask []detected) {
+	if len(all) == 1 && all[0].ByProfile && all[0].FromBranch {
+		return all, nil
+	}
+	return nil, all
 }
 
 // askDetected shows the pre-post checklist for the hits in ask, when a terminal
@@ -608,14 +615,15 @@ func (a *App) printDryRun(p Plan) int {
 
 // printDetected is the dry run's detection report (D-25): one `detected:` line per
 // ID with where it was found, then the IDs a terminal would be asked about (the
-// branch hit marked ticked), then detection's note. A profile-branch hit is sent
-// without asking, so it is in the planned argv and not in the would-ask line.
+// branch hits marked ticked), then detection's note. A hit sent without asking
+// (splitDetected) is in the planned argv and not in the would-ask line.
 func (a *App) printDetected(p Plan) {
 	var ask []string
+	auto, _ := splitDetected(p.Detected)
 	for _, d := range p.Detected {
 		id := matcher.Sanitize(d.ID)
 		fmt.Fprintf(a.Stderr, "detected: %s (%s)\n", id, d.Source)
-		if d.ByProfile && d.FromBranch {
+		if len(auto) > 0 {
 			continue
 		}
 		if d.FromBranch {

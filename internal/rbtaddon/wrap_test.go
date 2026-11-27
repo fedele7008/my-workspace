@@ -1242,18 +1242,39 @@ func TestDetectForPost(t *testing.T) {
 			t.Errorf("All = %+v, want %+v", d.All, want)
 		}
 	})
-	t.Run("a profile pattern's commit hit is asked about", func(t *testing.T) {
+	// A-WR-04: only a lone ID is sent without asking. A second ID, from the commits
+	// or from the branch name, puts every ID on the checklist, the branch ones ticked.
+	t.Run("a profile pattern's commit hit makes the branch hit asked too", func(t *testing.T) {
 		w := newWrapEnv(t, nil, nil, nil)
 		stubScan(t, gitScan{Branch: "bug-1-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 2 fixed"}}})
 		d := w.a.detectForPost(selected(bugPatternProfile()), ownFlags{}, nil)
-		if got := detectedIDs(d.Auto); !slices.Equal(got, []string{"1"}) {
-			t.Errorf("Auto = %q, want [1]", got)
+		if len(d.Auto) != 0 {
+			t.Errorf("Auto = %+v, want none", d.Auto)
 		}
-		if got := detectedIDs(d.Ask); !slices.Equal(got, []string{"2"}) {
-			t.Errorf("Ask = %q, want [2]", got)
+		if got := detectedIDs(d.Ask); !slices.Equal(got, []string{"1", "2"}) {
+			t.Errorf("Ask = %q, want [1 2]", got)
 		}
 		if got := detectedIDs(d.All); !slices.Equal(got, []string{"1", "2"}) {
 			t.Errorf("All = %q, want [1 2]", got)
+		}
+	})
+	t.Run("two profile matches in the branch name are both asked", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		stubScan(t, gitScan{Branch: "123-fix-2fa", Base: "main"})
+		d := w.a.detectForPost(selected(withBranchRule(`([0-9]+)`)), ownFlags{}, nil)
+		if len(d.Auto) != 0 {
+			t.Errorf("Auto = %+v, want none", d.Auto)
+		}
+		if got := detectedIDs(d.Ask); !slices.Equal(got, []string{"123", "2"}) {
+			t.Errorf("Ask = %q, want [123 2]", got)
+		}
+	})
+	t.Run("a commit repeating the branch ID is still one ID, sent", func(t *testing.T) {
+		w := newWrapEnv(t, nil, nil, nil)
+		stubScan(t, gitScan{Branch: "bug-1-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 1 fixed"}}})
+		d := w.a.detectForPost(selected(bugPatternProfile()), ownFlags{}, nil)
+		if got := detectedIDs(d.Auto); !slices.Equal(got, []string{"1"}) || len(d.Ask) != 0 {
+			t.Errorf("Auto = %q, Ask = %+v; want [1] and none", got, d.Ask)
 		}
 	})
 	t.Run("the old bug_from_branch counts as a profile pattern", func(t *testing.T) {
@@ -1321,7 +1342,20 @@ func TestPostDetectNoTTY(t *testing.T) {
 			t.Errorf("Plan.Detected = %q, want [JIRA-12 JIRA-15]", got)
 		}
 	})
-	t.Run("a profile-branch hit is sent, commit hits are not", func(t *testing.T) {
+	t.Run("a lone profile-branch hit is sent", func(t *testing.T) {
+		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
+		scanForPost = func(string) gitScan { e.asked++; return gitScan{Branch: "bug-123456-fix", Base: "main"} }
+		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--bugs-closed=123456"}
+		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
+			t.Fatalf("execs = %q, want one call with %q", execArgvs(e.execs), want)
+		}
+	})
+	// A-WR-04: with a second ID the branch hit is asked too, and without a terminal
+	// nothing detected is sent.
+	t.Run("a profile-branch hit next to a commit hit is not sent", func(t *testing.T) {
 		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
 		scanForPost = func(string) gitScan {
 			e.asked++
@@ -1331,7 +1365,7 @@ func TestPostDetectNoTTY(t *testing.T) {
 		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
 			t.Fatalf("rc = %d\n%s", rc, e.stderr)
 		}
-		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core", "--bugs-closed=123456"}
+		want := []string{"rbt", "post", "--server=https://rb.test", "--repository=core"}
 		if len(e.execs) != 1 || !slices.Equal(e.execs[0].argv, want) {
 			t.Fatalf("execs = %q, want one call with %q", execArgvs(e.execs), want)
 		}
@@ -1438,16 +1472,19 @@ func TestPostDetectAsk(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a profile-branch hit is sent without asking; commit hits are asked unticked", func(t *testing.T) {
+	t.Run("a profile-branch hit next to a commit hit is asked ticked; the commit hit unticked", func(t *testing.T) {
 		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
 		scanForPost = func(string) gitScan {
 			return gitScan{Branch: "bug-123456-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 2 fixed"}}}
 		}
-		calls := stubDetectPrompt(t, []string{"2"}, nil)
+		calls := stubDetectPrompt(t, []string{"123456", "2"}, nil)
 		if rc := e.a.safeWrap([]string{"post"}); rc != 0 {
 			t.Fatalf("rc = %d\n%s", rc, e.stderr)
 		}
-		want := []detectItem{{ID: "2", Label: "2   (commit abc: Bug 2 fixed)"}}
+		want := []detectItem{
+			{ID: "123456", Label: "123456   (branch bug-123456-fix)", Ticked: true},
+			{ID: "2", Label: "2   (commit abc: Bug 2 fixed)"},
+		}
 		if len(*calls) != 1 || !slices.Equal((*calls)[0].items, want) {
 			t.Fatalf("checklist calls = %+v, want one with %+v", *calls, want)
 		}
@@ -1537,6 +1574,21 @@ func TestDryRunDetected(t *testing.T) {
 		}
 		if strings.Contains(got, "would ask") {
 			t.Errorf("stderr = %q, want no would-ask line", got)
+		}
+	})
+	t.Run("a profile-branch hit next to a commit hit would be asked, ticked", func(t *testing.T) {
+		e := newBranchEnv(t, "bug-123456-fix", bugPatternProfile())
+		scanForPost = func(string) gitScan {
+			return gitScan{Branch: "bug-123456-fix", Base: "main", Commits: []commitText{{Short: "abc", Subject: "Bug 2 fixed"}}}
+		}
+		if rc := e.a.safeWrap([]string{"--dry-run", "post"}); rc != 0 {
+			t.Fatalf("rc = %d\n%s", rc, e.stderr)
+		}
+		if got := e.stdout(); got != head+"\n" {
+			t.Errorf("stdout = %q, want %q", got, head+"\n")
+		}
+		if got := e.stderr.String(); !strings.HasSuffix(got, "would ask: 123456 (ticked), 2\n") {
+			t.Errorf("stderr = %q, want both IDs in the would-ask line", got)
 		}
 	})
 	t.Run("no base: the dry run says only the branch was read", func(t *testing.T) {
