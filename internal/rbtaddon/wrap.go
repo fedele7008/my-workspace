@@ -471,9 +471,34 @@ type detection struct {
 	Branch         string
 }
 
-// scanForPost reads the git facts detection works on; a variable so host tests
-// never run git against the developer's checkout.
-var scanForPost = scanGitForBugs
+// scanForPost reads the git facts detection works on: the branch name and the
+// commits since the base, or the branch name alone when branchOnly; a variable so
+// host tests never run git against the developer's checkout.
+var scanForPost = func(trackingBranch string, branchOnly bool) gitScan {
+	if branchOnly {
+		return scanGitBranch()
+	}
+	return scanGitForBugs(trackingBranch)
+}
+
+// typedRangeNote is detection's --dry-run line when the post line chooses its own
+// diff, so only the branch name was read (A-WR-08); it is shown only when the
+// branch name gave an ID.
+const typedRangeNote = "bug detection read the branch name only: the post line names its revisions"
+
+// typedRange reports whether the words after post choose the diff themselves: a
+// revision (any free argument, as rbt's argparse reads the line), or
+// --tracking-branch, --parent or --revision-range in any spelling. The commit scan
+// reads merge-base..HEAD, which may then hold commits that are not in the posted
+// diff, and ticking one of their IDs would close an unrelated bug (A-WR-08).
+func typedRange(words []string) bool {
+	for _, dest := range []string{"tracking", "parent_branch", "revision_range"} {
+		if passed("post", words, dest) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(scan("post", words), func(t scanned) bool { return t.Kind == tokPositional })
+}
 
 // detectForPost finds the bug IDs of a new post (D-20..D-24, D-34). It finds
 // nothing, and git is not even asked, unless an rbt profile is selected, the
@@ -486,7 +511,9 @@ var scanForPost = scanGitForBugs
 //
 // Otherwise the branch and the commits since the base (the profile's tracking
 // branch first) are scanned and matched with the profile's patterns, or the
-// built-in default when it sets none. A profile pattern that does not compile, as
+// built-in default when it sets none. When the line chooses its own diff
+// (typedRange: revisions, --tracking-branch, --parent, --revision-range), only the
+// branch name is read (A-WR-08). A profile pattern that does not compile, as
 // after a hand edit, is ignored with one line and the post goes on (doctor names
 // it).
 func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detection {
@@ -503,10 +530,21 @@ func (a *App) detectForPost(sel Selection, own ownFlags, words []string) detecti
 	p := sel.Profile
 	ps := p.effectivePatterns()
 	a.warnBadPatterns(*p, ps)
-	scan := scanForPost(p.TrackingBranch)
-	d := detection{All: detectBugs(ps, scan), Branch: scan.Branch}
+	branchOnly := typedRange(words)
+	gs := scanForPost(p.TrackingBranch, branchOnly)
+	if branchOnly {
+		gs.Base, gs.Commits = "", nil
+	}
+	d := detection{All: detectBugs(ps, gs), Branch: gs.Branch}
 	d.Auto, d.Ask = splitDetected(d.All)
-	if scan.Branch != "" && scan.Base == "" {
+	switch {
+	case branchOnly:
+		// Said only next to a report, so a user without bugs still sees nothing
+		// new (04.3 D-16).
+		if len(d.All) > 0 {
+			d.Note = typedRangeNote
+		}
+	case gs.Branch != "" && gs.Base == "":
 		d.Note = "bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)"
 	}
 	return d

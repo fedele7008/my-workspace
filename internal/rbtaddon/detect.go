@@ -304,6 +304,12 @@ func scanGitForBugs(trackingBranch string) gitScan {
 	return s
 }
 
+// scanGitBranch reads the branch name only, for a post whose line chooses its own
+// diff (A-WR-08): no base is resolved and no commit is read.
+func scanGitBranch() gitScan {
+	return gitScan{Branch: gitLine(context.Background(), "symbolic-ref", "--short", "-q", "HEAD")}
+}
+
 // scanLog reads at most maxScanCommits commits of rev (a range or a start
 // commit), newest first; nothing on any error.
 func scanLog(ctx context.Context, rev string) []commitText {

@@ -227,6 +227,13 @@ stdout '^rbt post --server=https://rb.test\n$'
 stderr '^detected: JIRA-88 \(branch jira-88-fix\)$'
 stderr '^detected: JIRA-15 \(commit [0-9a-f]+: fix null deref\)$'
 stderr '^would ask: JIRA-88 \(ticked\), JIRA-15$'
+# A-WR-08: revisions typed on the line choose the diff, so the commits since the
+# base are not read: only the branch name's ID is offered, and a note says why
+exec my-workspace run rbt rbt -- --dry-run post HEAD
+stdout '^rbt post --server=https://rb.test HEAD\n$'
+stderr '^would ask: JIRA-88 \(ticked\)$'
+! stderr 'JIRA-15'
+stderr '^bug detection read the branch name only: the post line names its revisions$'
 # a profile pattern's hit in the branch name is sent without asking, and the new
 # request is saved under it by itself
 exec git -C $WORK/det checkout -q -b bug-123456-fix

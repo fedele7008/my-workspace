@@ -279,6 +279,25 @@ func TestGitScan(t *testing.T) {
 			t.Fatalf("scan = %+v, want the branch only, no base and no commits", s)
 		}
 	})
+	t.Run("branch_only_runs_no_log", func(t *testing.T) {
+		feature(t)
+		var calls [][]string
+		old := runGit
+		t.Cleanup(func() { runGit = old })
+		runGit = func(ctx context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, args)
+			return old(ctx, args...)
+		}
+		s := scanGitBranch()
+		if s.Branch != "bug-77-fix" || s.Base != "" || len(s.Commits) != 0 {
+			t.Fatalf("scan = %+v, want the branch only", s)
+		}
+		for _, c := range calls {
+			if c[0] != "symbolic-ref" {
+				t.Errorf("git was run as %q, want only symbolic-ref", c)
+			}
+		}
+	})
 	t.Run("not_a_repository", func(t *testing.T) {
 		isolateGit(t)
 		t.Chdir(t.TempDir())
