@@ -696,31 +696,51 @@ func TestProfileTokenFileMode(t *testing.T) {
 			t.Errorf("mode = %o, want 600", m)
 		}
 	})
-	t.Run("a hand-made file readable by others", func(t *testing.T) {
-		s := newStore(t)
-		writeFile(t, s, "schema: 1\nprofiles:\n  - name: w\n")
-		if err := os.Chmod(s.Path, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Update("w", func(p *Profile) error { p.Server = "https://rb.test"; return nil }); err != nil {
-			t.Fatal(err)
-		}
-		if m := mode(t, s); m != 0o644 {
-			t.Errorf("a save without a token changed the mode to %o", m)
-		}
-		if _, err := s.Update("w", func(p *Profile) error { p.APIToken = "s3cret"; return nil }); err != nil {
-			t.Fatal(err)
-		}
-		if m := mode(t, s); m != 0o600 {
-			t.Errorf("mode = %o after saving a token, want 600", m)
-		}
-		if err := s.Add(Profile{Name: "x", APIToken: "t"}); err != nil {
-			t.Fatal(err)
-		}
-		if m := mode(t, s); m != 0o600 {
-			t.Errorf("mode = %o after adding a token profile, want 600", m)
-		}
-	})
+	// B-WR-01: every write of rbt.yaml is 0600 from the first byte (the store
+	// writes a 0600 temp file and renames it), not chmodded after the token is
+	// published; so a hand-made 0644 file is private after any save, Fill and the
+	// default and link writes included.
+	writes := []struct {
+		name string
+		do   func(s *ProfileStore) error
+	}{
+		{"Update without a token", func(s *ProfileStore) error {
+			_, err := s.Update("w", func(p *Profile) error { p.Server = "https://rb.test"; return nil })
+			return err
+		}},
+		{"Update setting a token", func(s *ProfileStore) error {
+			_, err := s.Update("w", func(p *Profile) error { p.APIToken = "n3w-s3cret"; return nil })
+			return err
+		}},
+		{"Add of a token profile", func(s *ProfileStore) error { return s.Add(Profile{Name: "x", APIToken: "t"}) }},
+		{"Fill", func(s *ProfileStore) error {
+			if changed, err := s.Fill(); err != nil || !changed {
+				return fmt.Errorf("Fill = %v, %v; want a change", changed, err)
+			}
+			return nil
+		}},
+		{"SetDefault", func(s *ProfileStore) error { return s.SetDefault("w") }},
+		{"ClearDefault", func(s *ProfileStore) error { return s.ClearDefault() }},
+		{"AddLink", func(s *ProfileStore) error { _, err := s.AddLink("p72", "w"); return err }},
+		{"RemoveLink", func(s *ProfileStore) error { return s.RemoveLink("old") }},
+		{"Remove", func(s *ProfileStore) error { _, err := s.Remove("v"); return err }},
+	}
+	const handMade = "schema: 1\ndefault: v\nprofiles:\n  - name: w\n    api_token: s3cret\n  - name: v\nlinks:\n  - repo: old\n    profile: w\n"
+	for _, w := range writes {
+		t.Run("a hand-made file readable by others: "+w.name, func(t *testing.T) {
+			s := newStore(t)
+			writeFile(t, s, handMade)
+			if err := os.Chmod(s.Path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.do(s); err != nil {
+				t.Fatal(err)
+			}
+			if m := mode(t, s); m != 0o600 {
+				t.Errorf("mode = %o after %s, want 600", m, w.name)
+			}
+		})
+	}
 }
 
 // TestProfileCommands drives the verbs the way review and rbt run them.

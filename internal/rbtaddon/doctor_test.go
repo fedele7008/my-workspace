@@ -774,3 +774,45 @@ func TestDoctorNeverPrintsToken(t *testing.T) {
 		}
 	}
 }
+
+// TestDoctorTokenFileMode (B-WR-01, D-28): doctor warns when rbt.yaml holds an
+// api_token and others can read it, with the chmod that fixes it, and says
+// nothing about the mode of a private file or of a file without a token.
+func TestDoctorTokenFileMode(t *testing.T) {
+	const withToken = "schema: 1\nprofiles:\n  - name: w\n    server: https://rb.w\n    api_token: s3cret\n"
+	chmod := func(t *testing.T, e *doctorEnv, m os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(e.ctx.AddonConfig, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("a token in a file others can read", func(t *testing.T) {
+		e := newDoctorEnv(t, withToken)
+		stubAccepts(t, false)
+		chmod(t, e, 0o644)
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt.yaml holds an api_token and others can read it (mode 644)")
+		if !strings.Contains(c.Fix, "chmod 600 ") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		if strings.Contains(allText(got), "s3cret") {
+			t.Errorf("the token appears in the report:\n%s", allText(got))
+		}
+	})
+	t.Run("group-readable counts too, and rbt being gone does not hide it", func(t *testing.T) {
+		e := newDoctorEnv(t, withToken)
+		lookRbt = func() (string, error) { return "", errors.New("not found") }
+		chmod(t, e, 0o640)
+		wantOne(t, e.checks(t), "warn", "rbt.yaml holds an api_token and others can read it (mode 640)")
+	})
+	t.Run("a private file", func(t *testing.T) {
+		e := newDoctorEnv(t, withToken)
+		stubAccepts(t, false)
+		wantNone(t, e.checks(t), "warn", "others can read it")
+	})
+	t.Run("no token", func(t *testing.T) {
+		e := newDoctorEnv(t, healthyYAML)
+		chmod(t, e, 0o644)
+		wantNone(t, e.checks(t), "warn", "others can read it")
+	})
+}

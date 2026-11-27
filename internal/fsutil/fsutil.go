@@ -20,7 +20,9 @@ import (
 // crash mid-write leaves the old file intact. The parent directory is created
 // with mode 0700. When the file already holds exactly data with mode perm the
 // call returns without touching it. The temp file lives in the same directory
-// (a rename never crosses a filesystem) and is removed on any error.
+// (a rename never crosses a filesystem) and is removed on any error. It is
+// created 0600 (os.CreateTemp) and gets perm only after the data is written,
+// so with perm 0600 the data is never in a file others can read.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

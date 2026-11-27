@@ -402,6 +402,14 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 					fmt.Sprintf("nothing to do: rbt logs in as before, and the token is sent once rbt accepts --api-token (see API token in the rbt add-on docs); to remove it: %s profile edit %s --api-token=-", rv, shellarg.Quote(p.Name)))
 			}
 		}
+		// 6c. A token in an rbt.yaml others can read (D-28, B-WR-01). Every save
+		// makes the file 0600; a hand-made or copied file may still be wider.
+		if slices.ContainsFunc(file.Profiles, func(p Profile) bool { return p.APIToken != "" }) {
+			if fi, err := os.Stat(ctx.AddonConfig); err == nil && fi.Mode().Perm()&0o077 != 0 {
+				add("warn", fmt.Sprintf("rbt.yaml holds an api_token and others can read it (mode %o)", fi.Mode().Perm()),
+					"make it private: chmod 600 "+shellarg.Quote(ctx.AddonConfig))
+			}
+		}
 		// 7. A per-terminal switch that outlived its profile.
 		if sw := os.Getenv(envTerminal); sw != "" {
 			if _, ok := file.find(sw); !ok {

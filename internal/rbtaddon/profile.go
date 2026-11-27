@@ -864,7 +864,9 @@ func (s *ProfileStore) edit(fn func(root *yamlio.Node) (bool, error)) error {
 // editDoc is edit with fresh telling fn that the file was missing, empty or
 // comment-only (root is then the bootstrap).
 func (s *ProfileStore) editDoc(fn func(root *yamlio.Node, fresh bool) (bool, error)) error {
-	return fsutil.UpdateFile(s.Path, 0o600, StoreMax, func(old []byte) ([]byte, error) {
+	// rbt.yaml may hold an api_token, so every write is 0600 from its first byte,
+	// whatever mode a hand-made file had (D-28, B-WR-01).
+	return fsutil.UpdatePrivateFile(s.Path, StoreMax, func(old []byte) ([]byte, error) {
 		doc, comment, err := parseDoc(old)
 		if err != nil {
 			return nil, err
@@ -1204,19 +1206,6 @@ func sameField(p, q Profile, f fieldFlag) bool {
 	return *p.strField(f.key) == *q.strField(f.key)
 }
 
-// keepPrivate makes rbt.yaml readable by its owner only once it holds a token: a
-// file the store created is 0600 already, a hand-made one may not be (D-28).
-func (s *ProfileStore) keepPrivate() error {
-	fi, err := os.Stat(s.Path)
-	if err != nil || fi.Mode().Perm()&0o077 == 0 {
-		return nil
-	}
-	if err := os.Chmod(s.Path, fi.Mode().Perm()&^0o077); err != nil {
-		return fmt.Errorf("rbt.yaml holds an api_token but could not be made private: %w", err)
-	}
-	return nil
-}
-
 // find returns the index of the usable entry with this name, or -1.
 func (m *model) find(name string) int {
 	for i, e := range m.entries {
@@ -1236,7 +1225,7 @@ func (s *ProfileStore) Add(p Profile) error {
 	if err := checkBugFields(p, Profile{}); err != nil {
 		return err
 	}
-	err := s.mutate(func(m *model) (bool, error) {
+	return s.mutate(func(m *model) (bool, error) {
 		if m.find(p.Name) >= 0 {
 			return false, refuse("rbt profile %s already exists", p.Name)
 		}
@@ -1244,10 +1233,6 @@ func (s *ProfileStore) Add(p Profile) error {
 		yamlio.SeqAppend(m.seq, profileNode(p))
 		return true, nil
 	})
-	if err == nil && p.APIToken != "" {
-		err = s.keepPrivate()
-	}
-	return err
 }
 
 // Update applies mutate to the profile called name and writes back only the
@@ -1301,9 +1286,6 @@ func (s *ProfileStore) Update(name string, mutate func(*Profile) error) (Profile
 		}
 		return changed, nil
 	})
-	if err == nil && out.APIToken != "" {
-		err = s.keepPrivate()
-	}
 	return out, err
 }
 

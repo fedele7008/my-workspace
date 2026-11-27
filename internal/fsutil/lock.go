@@ -126,6 +126,21 @@ func OpenResolved(path string) (*os.File, error) {
 // file keeps its permission bits; perm applies only to a new file. The lock file
 // is never removed.
 func UpdateFile(path string, perm os.FileMode, max int64, fn func(old []byte) ([]byte, error)) error {
+	return updateFile(path, perm, true, max, fn)
+}
+
+// UpdatePrivateFile is UpdateFile for a file that holds, or may come to hold, a
+// secret (rbt.yaml with an api_token, D-28): every write is mode 0600, an
+// existing file's group and other bits included. WriteFileAtomic writes the new
+// bytes into a temp file created 0600 and renames it, so the new bytes are never
+// in a file others can read, not even for a moment, and no chmod after the write
+// can fail and leave them exposed. Same bytes are still no write.
+func UpdatePrivateFile(path string, max int64, fn func(old []byte) ([]byte, error)) error {
+	return updateFile(path, 0o600, false, max, fn)
+}
+
+// updateFile is UpdateFile; keepMode false writes perm over an existing file's mode.
+func updateFile(path string, perm os.FileMode, keepMode bool, max int64, fn func(old []byte) ([]byte, error)) error {
 	resolved, err := ResolveForWrite(path)
 	if err != nil {
 		return err
@@ -155,7 +170,7 @@ func UpdateFile(path string, perm os.FileMode, max int64, fn func(old []byte) ([
 	switch data, err := ReadOwnedRegular(resolved, max); {
 	case err == nil:
 		old = data
-		if fi, serr := os.Stat(resolved); serr == nil {
+		if fi, serr := os.Stat(resolved); serr == nil && keepMode {
 			mode = fi.Mode().Perm()
 		}
 	case errors.Is(err, os.ErrNotExist):

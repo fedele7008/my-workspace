@@ -250,3 +250,42 @@ func TestUpdateFileConcurrent(t *testing.T) {
 		t.Fatalf("file has %d lines, %d distinct, want %d of each:\n%s", len(lines), len(seen), n, data)
 	}
 }
+
+// TestUpdatePrivateFile (B-WR-01): the private variant writes mode 0600 whatever
+// the old file's mode was, so new bytes (a token) never sit in a file others can
+// read; same bytes are still no write, and a new file is 0600.
+func TestUpdatePrivateFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rbt.yaml")
+	must(t, os.WriteFile(path, []byte("content\n"), 0o644))
+	must(t, os.Chmod(path, 0o644)) // umask-proof
+
+	t.Run("same bytes write nothing", func(t *testing.T) {
+		must(t, UpdatePrivateFile(path, testMax, replaceWith("content\n")))
+		fi, err := os.Stat(path)
+		must(t, err)
+		if fi.Mode().Perm() != 0o644 {
+			t.Errorf("mode = %v, want 0644 (no write)", fi.Mode().Perm())
+		}
+	})
+	t.Run("a change drops group and other bits", func(t *testing.T) {
+		must(t, UpdatePrivateFile(path, testMax, replaceWith("token: s3cret\n")))
+		fi, err := os.Stat(path)
+		must(t, err)
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
+		}
+		if got, _ := os.ReadFile(path); string(got) != "token: s3cret\n" {
+			t.Errorf("file = %q", got)
+		}
+	})
+	t.Run("a new file is 0600", func(t *testing.T) {
+		np := filepath.Join(dir, "new.yaml")
+		must(t, UpdatePrivateFile(np, testMax, replaceWith("fresh\n")))
+		fi, err := os.Stat(np)
+		must(t, err)
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
+		}
+	})
+}

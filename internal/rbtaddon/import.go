@@ -184,7 +184,8 @@ func importProfiles(req protocol.ImportRequest, store *ProfileStore, bundle *mod
 		return nil
 	}
 	var p planned
-	var token bool
+	// The store writes rbt.yaml 0600, so a bundled token is private from the
+	// first byte (D-28, B-WR-01).
 	err := store.mutate(func(m *model) (bool, error) {
 		var changed bool
 		var err error
@@ -195,15 +196,8 @@ func importProfiles(req protocol.ImportRequest, store *ProfileStore, bundle *mod
 		if err := backUp(req, store.Path, "rbt.yaml", res); err != nil {
 			return false, err
 		}
-		for _, e := range m.entries {
-			token = token || e.ok && e.p.APIToken != ""
-		}
 		return true, nil
 	})
-	if err == nil && token {
-		// A bundled token makes rbt.yaml private, as `profile add` does (D-28).
-		err = store.keepPrivate()
-	}
 	if err != nil {
 		return err
 	}
