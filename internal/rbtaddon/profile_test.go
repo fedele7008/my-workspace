@@ -624,8 +624,10 @@ func TestProfileStoreNewFields(t *testing.T) {
 		if !detect.own || detect.gated {
 			t.Errorf("bug_detect field = %+v, want own", detect)
 		}
-		if !(Profile{Name: "t", APIToken: "x"}).hasOptions() {
-			t.Error("a token is an rbt option where rbt accepts it; hasOptions must count it")
+		// B-IN-04: the token goes only with the profile's own --server and only to an
+		// rbt that accepts it, so it does not count by itself.
+		if (Profile{Name: "t", APIToken: "x"}).hasOptions() {
+			t.Error("a token-only profile injects nothing; hasOptions must not count the token")
 		}
 		if (Profile{Name: "t", BugDetect: "off", BugPatterns: []BugPattern{plain}}).hasOptions() {
 			t.Error("bug_detect and bug_patterns are not rbt options")

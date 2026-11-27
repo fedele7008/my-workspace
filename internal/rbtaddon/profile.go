@@ -84,7 +84,7 @@ type fieldFlag struct {
 	own bool
 	// gated marks an rbt option that is injected only after checking that the
 	// installed rbt accepts it (api_token, D-27), never by the generic option
-	// loop. It counts as an option the profile injects.
+	// loop. It does not count as an option the profile injects (hasOptions).
 	gated bool
 }
 
@@ -254,10 +254,12 @@ func (p Profile) effectivePatterns() []BugPattern {
 }
 
 // hasOptions reports whether the profile would inject anything at all. A gated
-// option (api_token) counts: it is an rbt option where rbt accepts it.
+// option (api_token) does not count (B-IN-04): it goes only with the profile's
+// own --server, which counts by itself, and only to an rbt that accepts it,
+// which RBTools 0.6 never does; a token-only profile injects nothing.
 func (p Profile) hasOptions() bool {
 	for _, f := range profileFields {
-		if !f.own && p.isSet(f) {
+		if !f.own && !f.gated && p.isSet(f) {
 			return true
 		}
 	}

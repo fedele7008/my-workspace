@@ -581,6 +581,21 @@ func TestProfileAddBugFlags(t *testing.T) {
 			t.Errorf("stderr = %q", e.errb)
 		}
 	})
+	// B-IN-04: the token is sent only with the profile's own --server and only to
+	// an rbt that accepts it (never on RBTools 0.6), so a token-only profile
+	// injects nothing either.
+	t.Run("a profile of only an api_token still injects nothing yet", func(t *testing.T) {
+		e := newCmdEnv(t, "review", nil)
+		if rc := runProfile(e.a, []string{"add", "tok", "--api-token=s3cret-1234"}); rc != 0 {
+			t.Fatalf("rc = %d: %s", rc, e.errb)
+		}
+		if !strings.Contains(e.errb.String(), "rbt profile tok injects nothing yet") {
+			t.Errorf("stderr = %q", e.errb)
+		}
+		if strings.Contains(e.errb.String(), "s3cret-1234") {
+			t.Errorf("stderr shows the token: %q", e.errb)
+		}
+	})
 	t.Run("the help lists both flags", func(t *testing.T) {
 		e := newCmdEnv(t, "review", nil)
 		if rc := runProfile(e.a, []string{"add", "-h"}); rc != 0 {
