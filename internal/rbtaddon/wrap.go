@@ -517,10 +517,11 @@ func splitDetected(all []detected) (auto, ask []detected) {
 
 // askDetected shows the pre-post checklist for the hits in ask, when a terminal
 // can be opened, and returns the IDs the user ticked: none without a terminal (D-24),
-// after Esc or Ctrl-C, or when the checklist cannot run (said in one line; the post
-// goes on). A signal while it is open stops the wrapper before rbt runs: stop is
-// true and code is 128 plus the signal (exitForSignal normally ends the process
-// first). Only IDs that were offered come back.
+// after Esc, or when the checklist cannot run (said in one line; the post goes on).
+// Ctrl-C aborts the post (A-WR-05): stop is true and code is 130, so rbt never
+// runs and no review request is created. A signal while it is open stops the
+// wrapper before rbt runs too: code is 128 plus the signal (exitForSignal normally
+// ends the process first). Only IDs that were offered come back.
 func (a *App) askDetected(ask []detected) (ids []string, code int, stop bool) {
 	tty, err := openTTY()
 	if err != nil {
@@ -536,6 +537,9 @@ func (a *App) askDetected(ask []detected) (ids []string, code int, stop bool) {
 	var interrupted *formrun.InterruptedError
 	if errors.As(err, &interrupted) {
 		return nil, signalStatus(interrupted.Signal), true
+	}
+	if errors.Is(err, errDetectAborted) || errors.Is(err, formrun.ErrFormAborted) {
+		return nil, 130, true
 	}
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "could not ask about the detected bug IDs: %v; posting without them\n", err)

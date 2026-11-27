@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"charm.land/bubbles/v2/key"
@@ -20,8 +21,35 @@ import (
 // write nothing.
 var ErrFormCancelled = errors.New("cancelled")
 
+// ErrFormAborted is the cancellation by Ctrl-C (A-WR-05): Ctrl-C in the
+// full-screen form, SIGINT in line mode. It is a kind of ErrFormCancelled, with
+// the same text, so a caller that only knows cancellation treats it as before;
+// a form whose Esc has a meaning of its own (the pre-post checklist's "post
+// without") tests for it first, so Ctrl-C there still means "stop".
+var ErrFormAborted error = abortedError{}
+
+type abortedError struct{}
+
+func (abortedError) Error() string        { return ErrFormCancelled.Error() }
+func (abortedError) Is(target error) bool { return target == ErrFormCancelled }
+
+// trackAbort wraps a full-screen form's filter: aborted reports whether the last
+// key the form received after filter was Ctrl-C, which is huh's Quit key as well
+// as Esc. A Ctrl-C the filter swallows does not count.
+func trackAbort(filter func(tea.Model, tea.Msg) tea.Msg) (wrapped func(tea.Model, tea.Msg) tea.Msg, aborted func() bool) {
+	var last atomic.Bool
+	wrapped = func(m tea.Model, msg tea.Msg) tea.Msg {
+		out := filter(m, msg)
+		if k, ok := out.(tea.KeyPressMsg); ok {
+			last.Store(k.String() == "ctrl+c")
+		}
+		return out
+	}
+	return wrapped, last.Load
+}
+
 // InterruptedError is returned by a line-mode form that was ended by SIGQUIT,
-// SIGTERM or SIGHUP (SIGINT is a cancellation, ErrFormCancelled). The terminal
+// SIGTERM or SIGHUP (SIGINT is a cancellation, ErrFormAborted). The terminal
 // has been restored when it is returned. The runner prints nothing itself: the
 // caller words the message with the name the user typed and ends the process
 // with 128 plus the signal number, which is what core run reports for an add-on
@@ -162,11 +190,15 @@ func runBody(tty *os.File, f *huh.Form, filter func(tea.Model, tea.Msg) tea.Msg)
 		// huh quits on Ctrl-C only; Esc cancels too (D-03).
 		km := huh.NewDefaultKeyMap()
 		km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("esc", "cancel"))
+		filter, aborted := trackAbort(filter)
 		// The order matters: huh v2.0.3 Form.WithProgramOptions replaces the whole
 		// option list while WithInput and WithOutput append to it, so calling it
 		// after them would drop the terminal and run the form on stdin and stdout.
 		err := f.WithKeyMap(km).WithProgramOptions(tea.WithFilter(filter)).WithInput(tty).WithOutput(tty).Run()
 		if errors.Is(err, huh.ErrUserAborted) {
+			if aborted() {
+				return ErrFormAborted
+			}
 			return ErrFormCancelled
 		}
 		return err
@@ -194,15 +226,15 @@ func runBody(tty *os.File, f *huh.Form, filter func(tea.Model, tea.Msg) tea.Msg)
 	}
 	restore = sync.OnceFunc(restore)
 	defer restore()
-	// ended is the way out when a signal arrives: Ctrl-C is a cancellation like
-	// any other; the rest restore the terminal and are reported to the caller,
-	// which ends the process.
+	// ended is the way out when a signal arrives: Ctrl-C is a cancellation
+	// (ErrFormAborted, a kind of ErrFormCancelled); the rest restore the terminal
+	// and are reported to the caller, which ends the process.
 	ended := func(sig os.Signal) error {
 		if sig != syscall.SIGINT {
 			restore()
 			return &InterruptedError{Signal: sig}
 		}
-		return ErrFormCancelled
+		return ErrFormAborted
 	}
 	select {
 	case sig := <-sigs: // arrived between the catch and the hold

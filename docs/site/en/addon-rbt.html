@@ -897,14 +897,14 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 <figcaption>The branch has two commits. One mentions JIRA-15. The other mentions UTF-8 and SHA-256, which are not tickets, so they are skipped.</figcaption>
 </figure>
 <p>When no base branch can be found, only the branch name is read, and the dry run adds the line <code>bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)</code>.</p>
-<p><strong>What is sent, and what is asked.</strong> What the built-in pattern finds, and every ID found in a commit message, is only a suggestion. On a terminal a short checklist appears before rbt starts. An ID from the branch name is ticked, and IDs from commits are not, each with where it was found. Enter posts with the ticked IDs as one <code>--bugs-closed</code>, and Esc posts without them; the post happens either way.</p>
+<p><strong>What is sent, and what is asked.</strong> What the built-in pattern finds, and every ID found in a commit message, is only a suggestion. On a terminal a short checklist appears before rbt starts. An ID from the branch name is ticked, and IDs from commits are not, each with where it was found. Enter posts with the ticked IDs as one <code>--bugs-closed</code>, and Esc posts without them. Ctrl-C stops: rbt does not run, no review request is created, and the command ends with status 130.</p>
 <figure class="term" data-ui>
 <pre><code>┃ Detected bug IDs — add to --bugs-closed?
 ┃ &gt; ✓ JIRA-12   (branch jira-12-fix-login)
 ┃   • JIRA-15   (commit 5b9ae24: fix null deref in the login handler (JIRA-15))
 
-space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without</code></pre>
-<figcaption><code>rbt post</code> on the branch above. Space ticks or unticks, Enter posts.</figcaption>
+space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without • ctrl+c abort</code></pre>
+<figcaption><code>rbt post</code> on the branch above. Space ticks or unticks, Enter posts. On a narrow terminal the hint leaves out ctrl+a and ctrl+c, which still work.</figcaption>
 </figure>
 <p>Every ID found, ticked or not, is filled in the <code>new bug (optional)</code> field of the save form after the post, so you can still keep it in your own record. Without a terminal nothing is asked and nothing found this way is sent.</p>
 <p><strong>Your own patterns.</strong> If your tracker's IDs look different, give the profile its own <a href="glossary.html#bug-pattern">bug patterns</a> in <code>bug_patterns</code>. Each entry is a regular expression, matched against the branch name and the commit messages, as written. The first group in parentheses is the ID, or the whole match when the pattern has no group. Once a profile has any pattern of its own, the built-in one is not used for it. An ID that your own pattern finds in the branch name is sent without asking, as long as it is the only ID found. When a second one turns up, in the branch name or in a commit, all of them go on the checklist, with the branch ones ticked. For a tracker that writes <code>Bug 123456</code>, where the ID is the number:</p>

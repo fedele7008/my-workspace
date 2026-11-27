@@ -897,14 +897,14 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 <figcaption>브랜치에 커밋이 둘 있어요. 하나는 JIRA-15를 언급해요. 다른 하나는 UTF-8과 SHA-256을 언급하지만 티켓이 아니라서 건너뛰었어요.</figcaption>
 </figure>
 <p>기준 브랜치를 찾을 수 없으면 브랜치 이름만 읽고, 미리 보기에 <code>bug detection read the branch name only: no base branch to read commits from (set tracking_branch in the rbt profile)</code> 줄이 더해져요.</p>
-<p><strong>보내는 것과 묻는 것.</strong> 기본 패턴이 찾은 ID와 커밋 메시지에서 찾은 모든 ID는 제안일 뿐이에요. 터미널에서는 rbt가 시작하기 전에 짧은 체크리스트가 나와요. 브랜치 이름에서 찾은 ID는 체크돼 있고 커밋에서 찾은 ID는 체크돼 있지 않으며, 줄마다 찾은 곳이 붙어 있어요. Enter는 체크한 ID를 <code>--bugs-closed</code> 하나로 붙여 게시하고, Esc는 붙이지 않고 게시해요. 어느 쪽이든 게시는 돼요.</p>
+<p><strong>보내는 것과 묻는 것.</strong> 기본 패턴이 찾은 ID와 커밋 메시지에서 찾은 모든 ID는 제안일 뿐이에요. 터미널에서는 rbt가 시작하기 전에 짧은 체크리스트가 나와요. 브랜치 이름에서 찾은 ID는 체크돼 있고 커밋에서 찾은 ID는 체크돼 있지 않으며, 줄마다 찾은 곳이 붙어 있어요. Enter는 체크한 ID를 <code>--bugs-closed</code> 하나로 붙여 게시하고, Esc는 붙이지 않고 게시해요. Ctrl-C는 멈춰요. rbt가 실행되지 않고, 리뷰 요청도 만들어지지 않으며, 명령은 상태 130으로 끝나요.</p>
 <figure class="term" data-ui>
 <pre><code>┃ Detected bug IDs — add to --bugs-closed?
 ┃ &gt; ✓ JIRA-12   (branch jira-12-fix-login)
 ┃   • JIRA-15   (commit 5b9ae24: fix null deref in the login handler (JIRA-15))
 
-space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without</code></pre>
-<figcaption>위 브랜치에서 실행한 <code>rbt post</code>예요. Space로 체크하거나 풀고, Enter로 게시해요.</figcaption>
+space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without • ctrl+c abort</code></pre>
+<figcaption>위 브랜치에서 실행한 <code>rbt post</code>예요. Space로 체크하거나 풀고, Enter로 게시해요. 좁은 터미널에서는 안내 줄에서 ctrl+a와 ctrl+c가 빠지지만, 두 키 모두 그대로 동작해요.</figcaption>
 </figure>
 <p>찾은 ID는 체크했든 안 했든 게시 뒤 저장 양식의 <code>new bug (optional)</code> 칸에 모두 채워져서, 내 기록에는 여전히 남길 수 있어요. 터미널이 없으면 아무것도 묻지 않고, 이렇게 찾은 ID는 보내지 않아요.</p>
 <p><strong>내 패턴 쓰기.</strong> 트래커의 ID 모양이 다르다면 프로필의 <code>bug_patterns</code>에 <a href="glossary.html#bug-pattern">버그 패턴</a>을 직접 정해요. 항목마다 정규식 하나이고, 브랜치 이름과 커밋 메시지에 적힌 그대로 맞춰 봐요. 괄호로 묶은 첫 번째 그룹이 ID이고, 그룹이 없으면 일치한 부분 전체가 ID예요. 프로필에 내 패턴이 하나라도 있으면 그 프로필에는 기본 패턴을 쓰지 않아요. 내 패턴이 브랜치 이름에서 찾은 ID는, 찾은 ID가 그것 하나뿐이면 묻지 않고 보내요. 브랜치 이름이나 커밋에서 두 번째 ID가 나오면 모두 체크리스트에 올라가고, 브랜치에서 찾은 것만 체크돼 있어요. <code>Bug 123456</code>처럼 쓰고 숫자가 ID인 트래커라면 이렇게 해요.</p>

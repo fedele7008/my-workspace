@@ -911,7 +911,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tr>
 <tr>
 <td><code>TestWrapPostDetect</code></td>
-<td>A new post finds bug IDs in the branch name and in the commits since the base, using the lane's own git. With the built-in default the checklist opens before rbt runs, with the branch's ID ticked and the commit's ID not. Enter posts with <code>--bugs-closed</code> and the ticked ID, and the save form then holds both IDs. Esc on the checklist posts without them. A lone branch hit of a profile's own pattern is sent with no checklist at all.</td>
+<td>A new post finds bug IDs in the branch name and in the commits since the base, using the lane's own git. With the built-in default the checklist opens before rbt runs, with the branch's ID ticked and the commit's ID not. Enter posts with <code>--bugs-closed</code> and the ticked ID, and the save form then holds both IDs. Esc on the checklist posts without them, and Ctrl-C ends with status 130 before rbt runs. A lone branch hit of a profile's own pattern is sent with no checklist at all.</td>
 </tr>
 </tbody>
 </table>

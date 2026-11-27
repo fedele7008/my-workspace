@@ -48,6 +48,46 @@ func TestRunFormDropSuspend(t *testing.T) {
 	}
 }
 
+// TestFormAborted (A-WR-05): ErrFormAborted is a kind of ErrFormCancelled, with
+// the same text, so every caller that only knows cancellation keeps working, and
+// the full-screen runner flags it only for a Ctrl-C the form actually received.
+func TestFormAborted(t *testing.T) {
+	if !errors.Is(ErrFormAborted, ErrFormCancelled) || errors.Is(ErrFormCancelled, ErrFormAborted) {
+		t.Error("ErrFormAborted must be a kind of ErrFormCancelled, not the other way round")
+	}
+	if ErrFormAborted.Error() != ErrFormCancelled.Error() {
+		t.Errorf("text = %q, want %q", ErrFormAborted.Error(), ErrFormCancelled.Error())
+	}
+	pass := func(_ tea.Model, msg tea.Msg) tea.Msg { return msg }
+	swallow := func(_ tea.Model, msg tea.Msg) tea.Msg {
+		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+c" {
+			return nil
+		}
+		return msg
+	}
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	esc := tea.KeyPressMsg{Code: tea.KeyEscape}
+	for _, tc := range []struct {
+		name   string
+		filter func(tea.Model, tea.Msg) tea.Msg
+		keys   []tea.Msg
+		want   bool
+	}{
+		{"ctrl+c", pass, []tea.Msg{ctrlC}, true},
+		{"esc", pass, []tea.Msg{esc}, false},
+		{"esc after a swallowed ctrl+c", swallow, []tea.Msg{ctrlC, esc}, false},
+		{"nothing", pass, nil, false},
+	} {
+		f, aborted := trackAbort(tc.filter)
+		for _, k := range tc.keys {
+			f(nil, k)
+		}
+		if aborted() != tc.want {
+			t.Errorf("%s: aborted = %v, want %v", tc.name, aborted(), tc.want)
+		}
+	}
+}
+
 // TestRunFormFilter: Ctrl-Z is dropped, a window size reaches onResize and is
 // passed on, every other key is passed on unchanged.
 func TestRunFormFilter(t *testing.T) {
@@ -219,8 +259,10 @@ func TestRunFormSignals(t *testing.T) {
 					var ie *InterruptedError
 					switch {
 					case c.sig == syscall.SIGINT:
-						if !errors.Is(err, ErrFormCancelled) {
-							t.Errorf("err = %v, want ErrFormCancelled", err)
+						// Ctrl-C is a cancellation that a caller can tell apart
+						// from end of input (A-WR-05).
+						if !errors.Is(err, ErrFormCancelled) || !errors.Is(err, ErrFormAborted) {
+							t.Errorf("err = %v, want ErrFormAborted (a kind of ErrFormCancelled)", err)
 						}
 					case !errors.As(err, &ie) || ie.Signal != c.sig:
 						t.Errorf("err = %v, want *InterruptedError for %s", err, c.name)

@@ -459,6 +459,29 @@ func TestWrapPostDetect(t *testing.T) {
 			}
 		})
 
+		// A-WR-05: Ctrl-C is the universal abort key, so it never creates the request.
+		t.Run("Ctrl-C on the checklist aborts: rc 130, rbt never runs", func(t *testing.T) {
+			h, path := postHome(t)
+			detectCheckout(t, h)
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4604")
+			mark := len(s.Transcript())
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
+				Key{WaitFor: "Detected bug IDs", Send: "\x03"})
+			if r.RC != 130 {
+				t.Fatalf("rbt post rc = %d after Ctrl-C, want 130\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			if tr := plainText(s.Transcript()[mark:]); strings.Contains(tr, "Review request #4604 posted.") {
+				t.Errorf("rbt posted after Ctrl-C\ntranscript:\n%s", tr)
+			}
+			// The fake writes its log only when it runs; no log is the expected case.
+			if log, err := os.ReadFile(h.Path("fake.log")); err == nil && strings.Contains(string(log), "\x00post\x00") {
+				t.Errorf("fake rbt post was run after Ctrl-C:\n%q", log)
+			}
+			if rec := reviewRecords(h); rec != "" {
+				t.Errorf("rbt.reviews.yaml exists after Ctrl-C:\n%s", rec)
+			}
+		})
+
 		t.Run("a profile pattern's branch hit is sent with no checklist", func(t *testing.T) {
 			h, path := postHome(t)
 			repo := h.Path("work/prod-7.2")

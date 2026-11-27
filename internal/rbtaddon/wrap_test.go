@@ -1515,6 +1515,21 @@ func TestPostDetectAsk(t *testing.T) {
 			t.Errorf("rbt ran after the interrupt: %q", execArgvs(e.execs))
 		}
 	})
+	// A-WR-05: Ctrl-C is the universal abort key, so it never creates the request.
+	t.Run("ctrl+c aborts: no rbt, exit 130", func(t *testing.T) {
+		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
+		scanForPost = func(string) gitScan { return detectScan }
+		stubDetectPrompt(t, nil, formrun.ErrFormAborted)
+		if rc := e.a.safeWrap([]string{"post"}); rc != 130 {
+			t.Errorf("rc = %d, want 130", rc)
+		}
+		if len(e.execs) != 0 {
+			t.Errorf("rbt ran after Ctrl-C: %q", execArgvs(e.execs))
+		}
+		if strings.Contains(e.stderr.String(), "posting without") {
+			t.Errorf("stderr = %q, want no posting-without line", e.stderr)
+		}
+	})
 	t.Run("a checklist that fails posts without and says so", func(t *testing.T) {
 		e := newBranchEnv(t, "JIRA-12-fix", profileOn("work", "https://rb.test"))
 		scanForPost = func(string) gitScan { return detectScan }

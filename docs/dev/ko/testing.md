@@ -512,7 +512,7 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 | `TestEnableRbtGuided` | 터미널에서 `addons enable rbt`는 덮어쓰기가 무슨 일을 하는지 알려 주고 물은 뒤, 진짜 rbt를 가리는 일을 일부러 하는 것이라고 말하는 질문 하나로 보여 줘요. |
 | `TestRbtPickers` | 이미 있는 이름을 받는 명령에 이름을 주지 않으면 코어의 피커가 열려요. `review alias rm`은 별칭을 고르고 `[y/N]`을 물은 뒤 `y`면 지워요. 이름을 입력해도 묻고, `n`이면 아무것도 바뀌지 않아요. 이름 없는 `review update`는 리뷰 요청 섹션과 버그 섹션을 보여 주고, Tab은 버그로 건너뛰며, 요청이 하나인 버그에서 Enter를 누르면 그 번호로 `-r`을 붙여 올려요. 어떤 repo 밖에서든 `review link`는 repo를 고른 다음 프로필을 골라요. 이름 없는 `review profile use`는 프로필을 골라 이 터미널을 바꿔요. |
 | `TestRbtBugAddForm` | ID 없이 `review bug add`를 하면 ID, 제목, 메모를 묻는 폼이 열리고, 그 아래에 저장된 리뷰 요청이 목록으로 나와요. Ctrl-J로 목록까지 내려가면 힌트에 `tab/ctrl+j`가 보이고, Space로 요청을 체크하고 Enter로 저장해요. 그러면 `review bug show`가 새 버그 아래에 그 요청을 보여 줘요. Esc는 아무것도 쓰지 않고 130으로 끝나요. |
-| `TestWrapPostDetect` | 새 post는 브랜치 이름과, 기준점 이후의 커밋에서 버그 ID를 찾아요. 레인 자체의 git을 써요. 기본 패턴이면 rbt가 실행되기 전에 체크리스트가 열리고, 브랜치의 ID는 체크되어 있고 커밋의 ID는 체크되어 있지 않아요. Enter는 체크한 ID를 `--bugs-closed`에 담아 올리고, 그 뒤의 저장 폼에는 두 ID가 다 들어 있어요. 체크리스트에서 Esc를 누르면 그것 없이 올려요. 프로필 자신의 패턴이 브랜치에서 찾은 ID가 하나뿐이면 체크리스트 없이 보내요. |
+| `TestWrapPostDetect` | 새 post는 브랜치 이름과, 기준점 이후의 커밋에서 버그 ID를 찾아요. 레인 자체의 git을 써요. 기본 패턴이면 rbt가 실행되기 전에 체크리스트가 열리고, 브랜치의 ID는 체크되어 있고 커밋의 ID는 체크되어 있지 않아요. Enter는 체크한 ID를 `--bugs-closed`에 담아 올리고, 그 뒤의 저장 폼에는 두 ID가 다 들어 있어요. 체크리스트에서 Esc를 누르면 그것 없이 올리고, Ctrl-C를 누르면 rbt가 실행되기 전에 상태 130으로 끝나요. 프로필 자신의 패턴이 브랜치에서 찾은 ID가 하나뿐이면 체크리스트 없이 보내요. |
 
 `internal/rbtaddon`의 `TestRunChildPTY`는 의사 터미널 한 쌍만으로 같은 보장을 확인해요. rbt가 쓰는 순서, rbt의 세션과 제어 터미널, 터미널 설정, 창 크기, rbt가 남긴 프로세스, 파이프로의 되돌아감이에요. Linux에서만 돌고 건너뛰는 일이 없으며, 레인 이미지를 만들 때마다 실행돼요.
 

@@ -25,8 +25,9 @@ func detectItems() []detectItem {
 
 // TestDetectPrompt: the pre-post checklist lists each detected ID with its source,
 // the branch hit ticked, under its title; its hint names the keys that act (Enter
-// posts, Esc posts without), / opens no filter, Esc and Ctrl-C post without, and a
-// signal ends the wrapper before rbt runs (D-24).
+// posts, Esc posts without, Ctrl-C aborts), / opens no filter, Esc posts without,
+// Ctrl-C aborts the post (A-WR-05), and a signal ends the wrapper before rbt runs
+// (D-24).
 func TestDetectPrompt(t *testing.T) {
 	if detectTitle != "Detected bug IDs — add to --bugs-closed?" {
 		t.Errorf("title = %q", detectTitle)
@@ -55,7 +56,7 @@ func TestDetectPrompt(t *testing.T) {
 	t.Run("the hint names the keys that act", func(t *testing.T) {
 		f := buildDetectForm(detectTitle, detectItems())
 		f.list.WithWidth(200)
-		full := []string{"space pick", "↑/↓ ctrl+n/p move", "ctrl+a all/none", "enter post", "esc post without"}
+		full := []string{"space pick", "↑/↓ ctrl+n/p move", "ctrl+a all/none", "enter post", "esc post without", "ctrl+c abort"}
 		if got := helpTexts(f.list.KeyBinds()); !slices.Equal(got, full) {
 			t.Errorf("wide hint = %q, want %q", got, full)
 		}
@@ -68,9 +69,14 @@ func TestDetectPrompt(t *testing.T) {
 		if w := formrun.HintWidth(f.list.KeyBinds()); w > 70 {
 			t.Errorf("narrow hint is %d columns wide, want at most 70", w)
 		}
+		// A-WR-05: Esc posts without; Ctrl-C aborts the post.
+		f.list.WithWidth(200)
 		for _, b := range f.list.KeyBinds() {
-			if b.Help().Desc == "post without" && !slices.Equal(b.Keys(), formrun.CancelKeys) {
-				t.Errorf("post without binds %q, want the cancel keys %q", b.Keys(), formrun.CancelKeys)
+			if b.Help().Desc == "post without" && !slices.Equal(b.Keys(), []string{"esc"}) {
+				t.Errorf("post without binds %q, want [esc]", b.Keys())
+			}
+			if b.Help().Desc == "abort" && !slices.Equal(b.Keys(), []string{"ctrl+c"}) {
+				t.Errorf("abort binds %q, want [ctrl+c]", b.Keys())
 			}
 		}
 	})
@@ -97,7 +103,8 @@ func TestDetectPrompt(t *testing.T) {
 		signal  os.Signal
 	}{
 		{name: "enter posts the ticked IDs", err: nil, want: []string{"JIRA-12"}},
-		{name: "esc or ctrl+c posts without", err: formrun.ErrFormCancelled, want: nil},
+		{name: "esc posts without", err: formrun.ErrFormCancelled, want: nil},
+		{name: "ctrl+c aborts the post", err: formrun.ErrFormAborted, wantErr: true},
 		{name: "a signal ends the wrapper", err: &formrun.InterruptedError{Signal: syscall.SIGTERM}, wantErr: true, signal: syscall.SIGTERM},
 		{name: "another error is returned", err: errors.New("boom"), wantErr: true},
 	} {

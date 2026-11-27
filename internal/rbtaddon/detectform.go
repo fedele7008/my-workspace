@@ -16,8 +16,9 @@ import (
 // This file is the checklist a new post shows before rbt runs (D-24): the bug IDs
 // detection found that are not sent automatically (the built-in default's hits and
 // every commit hit), each with where it was found. Enter sends the ticked ones in
-// the post's one --bugs-closed token; Esc and Ctrl-C post without them. It runs
-// only on a terminal and never in a dry run.
+// the post's one --bugs-closed token; Esc posts without them; Ctrl-C, the
+// universal abort key, stops the post so no review request is created (A-WR-05).
+// It runs only on a terminal and never in a dry run.
 
 // detectItem is one row of the checklist: the ID, the label shown (`<ID>   (<source>)`)
 // and whether it starts ticked (a branch hit does, a commit hit does not).
@@ -54,18 +55,23 @@ type detectForm struct {
 }
 
 // detectKeys is the checklist's hint: the shared checklist keys with Enter "post"
-// and the cancel keys named for what they do here, "post without". short drops
-// Ctrl-A (it still acts) so a terminal of 80 columns keeps enter and esc in view.
+// and the two cancel keys named for what they do here: Esc "post without", Ctrl-C
+// "abort". short drops Ctrl-A and Ctrl-C (both still act) so a terminal of 80
+// columns keeps enter and esc in view.
 func detectKeys() (full, short []key.Binding) {
 	full = formrun.ChecklistKeys("post")
-	full[len(full)-1] = key.NewBinding(key.WithKeys(formrun.CancelKeys...), key.WithHelp("esc", "post without"))
+	full[len(full)-1] = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "post without"))
+	full = append(full, key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "abort")))
 	for _, b := range full {
-		if b.Help().Key != "ctrl+a" {
+		if k := b.Help().Key; k != "ctrl+a" && k != "ctrl+c" {
 			short = append(short, b)
 		}
 	}
 	return full, short
 }
+
+// errDetectAborted is detectPrompt's answer to Ctrl-C: the post must not run.
+var errDetectAborted = errors.New("aborted")
 
 // buildDetectForm builds the checklist for items under title. Labels go through
 // matcher.Sanitize: a source quotes a commit subject, which anyone can write.
@@ -91,9 +97,10 @@ func buildDetectForm(title string, items []detectItem) detectForm {
 
 // detectPrompt shows the checklist on tty and returns the ticked IDs. It runs
 // through formrun.RunFormWith, so keys typed ahead are discarded and Ctrl-Z is
-// dropped. Esc and Ctrl-C are "post without": nil and no error, and rbt still
-// runs. A signal ends the add-on (exitForSignal, 128 plus the signal) before rbt
-// has run; the error is returned too, so a caller never runs rbt after it.
+// dropped. Esc is "post without": nil and no error, and rbt still runs. Ctrl-C
+// (SIGINT in line mode) is errDetectAborted: the caller stops before rbt runs. A
+// signal ends the add-on (exitForSignal, 128 plus the signal) before rbt has run;
+// the error is returned too, so a caller never runs rbt after it.
 func detectPrompt(tty *os.File, title string, items []detectItem) ([]string, error) {
 	f := buildDetectForm(title, items)
 	if formrun.IsAccessible() && tty != nil {
@@ -106,6 +113,8 @@ func detectPrompt(tty *os.File, title string, items []detectItem) ([]string, err
 	case errors.As(err, &interrupted):
 		exitForSignal(interruptName, interrupted.Signal)
 		return nil, err
+	case errors.Is(err, formrun.ErrFormAborted):
+		return nil, errDetectAborted
 	case errors.Is(err, formrun.ErrFormCancelled):
 		return nil, nil
 	case err != nil:
