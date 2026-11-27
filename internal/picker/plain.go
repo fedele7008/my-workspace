@@ -29,6 +29,12 @@ import (
 // (D-04), and without a terminal this listing is the user's only way to see what
 // could have been meant.
 func WritePlain(w io.Writer, req protocol.PickRequest) {
+	WritePlainWith(w, req, DefaultOptions())
+}
+
+// WritePlainWith is WritePlain with the display options o; only o.ASCII is
+// used: with the ASCII symbol set (D-24) a section title is drawn `-- title --`.
+func WritePlainWith(w io.Writer, req protocol.PickRequest, o Options) {
 	if req.Title != "" {
 		fmt.Fprintln(w, req.Title)
 	}
@@ -44,14 +50,30 @@ func WritePlain(w io.Writer, req protocol.PickRequest) {
 			continue
 		}
 		if sec.Title != "" {
-			fmt.Fprintln(w, sectionLine(sec.Title))
+			fmt.Fprintln(w, sectionLine(sec.Title, o.ASCII))
 		}
 		writePlainSection(w, sec, ids)
 	}
 }
 
-// sectionLine is how a section title is drawn, in the picker and in the listing.
-func sectionLine(title string) string { return "── " + title + " ──" }
+// sectionLine is how a section title is drawn, in the picker and in the
+// listing: between box-drawing rules, or ASCII dashes with the ASCII symbol set
+// (D-24), which a terminal without Unicode can draw.
+func sectionLine(title string, ascii bool) string {
+	if ascii {
+		return "-- " + title + " --"
+	}
+	return "── " + title + " ──"
+}
+
+// sectionHint is the footer entry naming the section keys (D-13), in ASCII with
+// the ASCII symbol set.
+func sectionHint(ascii bool) string {
+	if ascii {
+		return "tab/<- -> section"
+	}
+	return "tab/←→ section"
+}
 
 // writePlainSection writes sec's header and its items ids, in that order.
 func writePlainSection(w io.Writer, sec protocol.PickSection, ids []int) {

@@ -1480,3 +1480,68 @@ func TestSectionsStickyHeader(t *testing.T) {
 		}
 	}
 }
+
+// isASCII reports whether s holds only ASCII bytes.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// TestASCIISymbols (D-24, C-WR-05): with the ASCII symbol set, the section rules
+// and the section-key footer are plain ASCII, in the picker and in the plain
+// listing, so a terminal without Unicode still draws them; the Unicode set keeps
+// the box-drawing look.
+func TestASCIISymbols(t *testing.T) {
+	m := send(t, NewWith(twoSections(), Options{ASCII: true, Cursor: ">"}), resize(120, 40))
+	if indexOf(m, "-- review requests --") < 0 || indexOf(m, "-- bugs --") < 0 {
+		t.Errorf("ASCII section rules missing:\n%s", strings.Join(lines(m), "\n"))
+	}
+	if got := footer(m); got != "3/3  tab/<- -> section" {
+		t.Errorf("ASCII footer = %q, want %q", got, "3/3  tab/<- -> section")
+	}
+	for _, l := range lines(m) {
+		if !isASCII(l) {
+			t.Errorf("ASCII frame has a non-ASCII line %q", l)
+		}
+	}
+	// Deep in a long section the pinned title is ASCII too.
+	long := NewWith(longSections(20), Options{ASCII: true, Cursor: ">", MaxRows: 6})
+	for range 10 {
+		long = send(t, long, keyDown)
+	}
+	if indexOf(long, "-- review requests --") < 0 {
+		t.Errorf("pinned ASCII title missing:\n%s", strings.Join(lines(long), "\n"))
+	}
+	// An ASCII picker with no usable cursor glyph falls back to ">", not "▸".
+	if l := cursorLine0(NewWith(twoSections(), Options{ASCII: true})); !strings.HasPrefix(l, "> ") {
+		t.Errorf("ASCII default cursor line = %q, want it to start with \"> \"", l)
+	}
+
+	var plain strings.Builder
+	WritePlainWith(&plain, Sanitized(twoSections()), Options{ASCII: true})
+	if p := plain.String(); !strings.HasPrefix(p, "-- review requests --\n") || !strings.Contains(p, "\n-- bugs --\n") || !isASCII(p) {
+		t.Errorf("ASCII listing:\n%s", plain.String())
+	}
+	var uni strings.Builder
+	WritePlainWith(&uni, Sanitized(twoSections()), Options{})
+	var def strings.Builder
+	WritePlain(&def, Sanitized(twoSections()))
+	if !strings.Contains(uni.String(), "── bugs ──") || uni.String() != def.String() {
+		t.Errorf("Unicode listing:\n%s\nWritePlain:\n%s", uni.String(), def.String())
+	}
+}
+
+// cursorLine0 is the first stripped line that is not the prompt and starts with
+// a cursor glyph followed by a space, or "".
+func cursorLine0(m Model) string {
+	for _, l := range lines(m)[1:] {
+		if strings.HasPrefix(l, "> ") || strings.HasPrefix(l, "▸ ") {
+			return l
+		}
+	}
+	return ""
+}

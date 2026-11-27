@@ -28,6 +28,7 @@ type Options struct {
 	Selected     string // cursor row text colour
 	Mono         bool   // no colours at all: bold, underline and reverse only
 	HighContrast bool
+	ASCII        bool // the ASCII symbol set (ui.symbols, D-24): section rules and hints in ASCII only
 }
 
 // DefaultOptions is the built-in look: ten rows inline, prompt on top, a "▸"
@@ -158,6 +159,9 @@ func NewWith(req protocol.PickRequest, o Options) Model {
 	}
 	if !validCursor(o.Cursor) {
 		o.Cursor = def.Cursor
+		if o.ASCII {
+			o.Cursor = ">"
+		}
 	}
 	m := Model{req: req, query: req.Query, opts: o, st: newStyles(o)}
 	m.sections = Normalize(req)
@@ -509,7 +513,7 @@ func (m Model) View() tea.View {
 	draw := func(ln line) {
 		switch ln.kind {
 		case lineTitle:
-			out = append(out, m.st.title.Render(sectionLine(m.sections[ln.section].Title)))
+			out = append(out, m.st.title.Render(sectionLine(m.sections[ln.section].Title, m.opts.ASCII)))
 		case lineHeader:
 			out = append(out, head(ln.section))
 		default:
@@ -529,7 +533,7 @@ func (m Model) View() tea.View {
 	// one section is visible (D-13).
 	foot := fmt.Sprintf("%d/%d", len(m.shown), len(m.items))
 	if len(m.sectionStarts()) > 1 {
-		foot += "  tab/←→ section"
+		foot += "  " + sectionHint(m.opts.ASCII)
 	}
 	out = append(out, lead+m.st.faint.Render(foot))
 	if m.opts.PromptBottom {

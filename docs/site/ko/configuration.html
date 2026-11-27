@@ -325,7 +325,7 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 </table>
 </div>
 <p>색은 0부터 255까지의 ANSI 번호이거나 여섯 자리 16진수 색이에요. 16진수는 따옴표로 감싸세요. 따옴표 없는 <code>#</code>은 YAML 주석이 시작되기 때문이에요. 표시는 문자 정확히 하나여야 하고, 너비가 한 칸이나 두 칸이며, 제어 문자가 없어야 해요. 색은 <code>default</code>와 <code>high-contrast</code> 테마에만 적용돼요. <code>mono</code>는 색 설정을 무시해요.</p>
-<p><code>ui.symbols</code>의 기호 규칙은 이래요. <code>unicode</code>는 항상 <code>→</code>, <code>✓</code>, <code>!</code>, <code>✗</code>를 써요. <code>ascii</code>는 항상 <code>-&gt;</code>, <code>ok</code>, <code>!</code>, <code>x</code>를 써요. <code>auto</code>는 로케일을 봐요. <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LANG</code> 중 값이 있는 첫 번째 변수가 결정해요. 그 값에 UTF-8이 들어 있으면 유니코드 기호를, 아니면 ASCII 기호를 써요. 셋 다 없으면 ASCII 기호를 써요.</p>
+<p><code>ui.symbols</code>의 기호 규칙은 이래요. <code>unicode</code>는 항상 <code>→</code>, <code>✓</code>, <code>!</code>, <code>✗</code>를 써요. <code>ascii</code>는 항상 <code>-&gt;</code>, <code>ok</code>, <code>!</code>, <code>x</code>를 써요. <code>auto</code>는 로케일을 봐요. <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LANG</code> 중 값이 있는 첫 번째 변수가 결정해요. 그 값에 UTF-8이 들어 있으면 유니코드 기호를, 아니면 ASCII 기호를 써요. 셋 다 없으면 ASCII 기호를 써요. ASCII 기호를 쓰면 피커도 ASCII만 그려요. 기본 커서는 <code>&gt;</code>가 되고, 구역 제목은 <code>── title ──</code> 대신 <code>-- title --</code>로, 구역 안내는 <code>tab/←→ section</code> 대신 <code>tab/&lt;- -&gt; section</code>으로 나와요.</p>
 <p>환경 변수 <code>NO_COLOR</code>가 여전히 우선이에요. 이 변수가 설정돼 있으면 테마나 색을 전혀 그리지 않아요.</p>
 <p>값이 틀려도 아무것도 망가지지 않아요. 코어는 그 옵션 하나만 기본값을 쓰고, 키 이름과 줄 번호를 알려 주는 경고를 stderr에 한 줄 출력해요. 예를 들면 <code>ui.picker.max_rows</code>처럼요. 값 자체는 출력하지 않아요. <code>my-workspace doctor</code>도 고칠 줄과 함께 같은 경고를 보여 줘요. 셸은 평소처럼 시작하고, 다른 옵션은 모두 그대로 동작해요.</p>
 <p>모든 키를 설정한 <code>ui</code> 섹션 예시예요.</p>

@@ -228,7 +228,7 @@ func pickAddon(cmd *cobra.Command, enable bool) (string, error) {
 	req := picker.Sanitized(addonPickRequest("which add-on to "+verb+"?", choices))
 	tty, err := openEnableTTY()
 	if err != nil || tty == nil {
-		picker.WritePlain(cmd.ErrOrStderr(), req)
+		picker.WritePlainWith(cmd.ErrOrStderr(), req, pickerOptions(loadPickUI(), os.Getenv))
 		return "", s.fail(exitNoTerminal, "no terminal to pick on; name the add-on: addons %s <name>", verb)
 	}
 	id, err := chooseAddon(tty, req)

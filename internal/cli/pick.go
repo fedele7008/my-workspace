@@ -59,7 +59,7 @@ func runPick(stdin io.Reader, stdout, stderr io.Writer) error {
 	clean := picker.Sanitized(req)
 	tty, err := openTTY()
 	if err != nil {
-		picker.WritePlain(stderr, clean)
+		picker.WritePlainWith(stderr, clean, pickerOptions(loadPickUI(), os.Getenv))
 		return &exitError{code: protocol.PickExitNoTTY}
 	}
 	defer tty.Close()
@@ -89,8 +89,9 @@ func loadPickUI() config.UI {
 
 // pickerOptions maps the ui settings to picker options. Every field is read
 // from u, never from a constant: the former built-ins are DefaultUI values. With
-// the ASCII symbol set an unchanged default cursor becomes ">", so the picker
-// stays readable on a terminal without Unicode (D-24). NO_COLOR is not handled
+// the ASCII symbol set an unchanged default cursor becomes ">" and the section
+// rules and hints are ASCII, so the picker stays readable on a terminal without
+// Unicode (D-24). NO_COLOR is not handled
 // here: the picker's colour profile detection wins over any colour set here.
 func pickerOptions(u config.UI, getenv func(string) string) picker.Options {
 	u = u.WithDefaults()
@@ -104,8 +105,9 @@ func pickerOptions(u config.UI, getenv func(string) string) picker.Options {
 		Selected:     u.Colors.Selected,
 		Mono:         u.Theme == config.ThemeMono,
 		HighContrast: u.Theme == config.ThemeHighContrast,
+		ASCII:        config.ResolveSymbols(u.Symbols, getenv).IsASCII(),
 	}
-	if o.Cursor == config.DefaultCursor && config.ResolveSymbols(u.Symbols, getenv).IsASCII() {
+	if o.Cursor == config.DefaultCursor && o.ASCII {
 		o.Cursor = ">"
 	}
 	return o

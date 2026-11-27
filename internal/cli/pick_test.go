@@ -220,6 +220,20 @@ func TestPickerOptions(t *testing.T) {
 			t.Errorf("unicode symbols cursor = %q, want ▸", o.Cursor)
 		}
 	})
+	t.Run("the symbol set reaches the picker (C-WR-05)", func(t *testing.T) {
+		if o := pickerOptions(config.DefaultUI(), none); !o.ASCII {
+			t.Errorf("POSIX locale: ASCII = false, want true")
+		}
+		if o := pickerOptions(config.DefaultUI(), utf8); o.ASCII {
+			t.Errorf("UTF-8 locale: ASCII = true, want false")
+		}
+		u := config.DefaultUI()
+		u.Symbols = config.SymbolsASCII
+		u.Picker.Cursor = "»"
+		if o := pickerOptions(u, utf8); !o.ASCII || o.Cursor != "»" {
+			t.Errorf("ascii symbols: %+v, want ASCII with the explicit cursor kept", o)
+		}
+	})
 	t.Run("an explicit cursor is kept", func(t *testing.T) {
 		u := config.DefaultUI()
 		u.Picker.Cursor = "»"
@@ -286,6 +300,7 @@ func sectionedRequest(t *testing.T, mutate func(*protocol.PickRequest)) string {
 // one whose sections hold no item, and without a terminal lists both sections on
 // stderr and exits 75.
 func TestPickSections(t *testing.T) {
+	t.Setenv("LC_ALL", "C.UTF-8")
 	rc, stdout, stderr := runPickCmd(t, sectionedRequest(t, nil))
 	if rc != protocol.PickExitNoTTY {
 		t.Fatalf("rc = %d, want %d; stderr %q", rc, protocol.PickExitNoTTY, stderr)
@@ -297,6 +312,12 @@ func TestPickSections(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q lacks %q", stderr, want)
 		}
+	}
+	// C-WR-05: with the ASCII symbol set (here a POSIX locale) the listing's
+	// section rules are ASCII.
+	t.Setenv("LC_ALL", "C")
+	if rc, _, stderr := runPickCmd(t, sectionedRequest(t, nil)); rc != protocol.PickExitNoTTY || !strings.Contains(stderr, "-- review requests --\n") || !strings.Contains(stderr, "-- bugs --\n") || strings.Contains(stderr, "──") {
+		t.Errorf("ASCII listing: rc %d, stderr %q", rc, stderr)
 	}
 	empty := sectionedRequest(t, func(r *protocol.PickRequest) {
 		r.Sections[0].Items, r.Sections[1].Items = nil, nil

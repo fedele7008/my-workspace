@@ -333,7 +333,7 @@ func runConfigEdit(stderr io.Writer, target, fileID string) error {
 			where = targets[0].Path
 		}
 		if picked == nil && len(targets) > 1 {
-			picker.WritePlain(stderr, picker.Sanitized(targetPickRequest(target, targets)))
+			picker.WritePlainWith(stderr, picker.Sanitized(targetPickRequest(target, targets)), pickerOptions(loadPickUI(), os.Getenv))
 			fmt.Fprintln(stderr, "use --file <id> to pick one")
 		}
 		fmt.Fprintf(stderr, "my-workspace: config edit needs a terminal; edit %s directly\n", where)
