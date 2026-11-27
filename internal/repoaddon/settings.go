@@ -51,11 +51,25 @@ type rawSettings struct {
 	Columns      []string `json:"columns"`
 }
 
+// settingSummaries is the one-line summary of each setting, by json name. The
+// core writes it as the comment of the key's line when it adds the key blank
+// (`work_root: "" # ...`, D-30), so a user reading config.yaml sees what every key
+// is for. Each fits protocol.SettingSummaryMax and keeps the filled line within
+// 80 columns (TestSettingSummaries).
+var settingSummaries = map[string]string{
+	"work_root":     "folder clones go to and scan searches; default ~/work",
+	"dir_template":  "checkout folder name from {project}, {version}, {ref}",
+	"version_regex": "regex that finds the version in the ref",
+	"quiet_jump":    "no line naming where a jump went: true/false",
+	"single_branch": "clones fetch only their ref: true/false",
+	"columns":       "columns shown: alias, project, version, ref, path",
+}
+
 // SettingKeys is the settings declaration of the manifest: every key of
-// addons.repo.settings with its type, in rawSettings field order. The core writes
-// them into config.yaml, empty, when it enables the add-on. It is derived from
-// rawSettings' json tags, so the manifest cannot drift from what LoadSettings
-// reads.
+// addons.repo.settings with its type and summary, in rawSettings field order. The
+// core writes them into config.yaml, empty and commented, when it enables the
+// add-on or config edit fills the file. It is derived from rawSettings' json
+// tags, so the manifest cannot drift from what LoadSettings reads.
 var SettingKeys = settingKeysOf(reflect.TypeOf(rawSettings{}))
 
 // settingKeysOf lists the json-named fields of t. A field type other than string,
@@ -80,7 +94,7 @@ func settingKeysOf(t reflect.Type) []protocol.Setting {
 		default:
 			panic("repoaddon: rawSettings." + f.Name + " has a type with no manifest setting type")
 		}
-		out = append(out, protocol.Setting{Key: name, Type: typ})
+		out = append(out, protocol.Setting{Key: name, Type: typ, Summary: settingSummaries[name]})
 	}
 	return out
 }

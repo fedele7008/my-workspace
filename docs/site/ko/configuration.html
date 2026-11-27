@@ -599,11 +599,11 @@ addons:
     enabled: true   # my repos
     settings:
       work_root: ~/src
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path
     commands: {}
 core:
   entry_name: "" # name of the entry function: mw &lt;command&gt;
@@ -716,15 +716,15 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
     enabled: true
     commands: {}
     settings:
-      work_root: ""
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []</code></pre>
+      work_root: "" # folder clones go to and scan searches; default ~/work
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path</code></pre>
 <p><strong>참고</strong></p>
 <ul>
-<li>도구는 항목 전체를 써 줘요. <code>enabled</code>, <code>commands</code>, 그리고 애드온이 아는 모든 키가 든 <code>settings</code> 블록이에요. 각 설정은 비어 있는 값(<code>""</code>, <code>false</code>, <code>[]</code>)으로 시작하고, 빈 값은 애드온의 기본값이라는 뜻이에요. 이미 파일에 있는 값은 절대 바꾸지 않아요.</li>
+<li>도구는 항목 전체를 써 줘요. <code>enabled</code>, <code>commands</code>, 그리고 애드온이 아는 모든 키가 든 <code>settings</code> 블록이에요. 각 설정은 비어 있는 값(<code>""</code>, <code>false</code>, <code>[]</code>)으로 시작하고, 빈 값은 애드온의 기본값이라는 뜻이에요. repo 애드온처럼 애드온이 설정에 한 줄 요약을 주면, 그 요약이 그 줄의 주석으로 써져요. 이미 파일에 있는 값은 절대 바꾸지 않아요.</li>
 <li>이전 버전이 쓴 항목은 도구가 그 항목을 다시 쓸 때, 즉 <code>addons enable</code>, <code>addons rename</code>, <code>addons disable</code>을 실행할 때 빠진 키를 채워 줘요. 파일을 열거나 읽는 것만으로는 바뀌지 않아요.</li>
 <li>터미널에서 <code>y</code>라고 답하면 함수마다 기본 이름이 채워진 짧은 폼이 열려요. Enter는 이름을 그대로 두고, Esc는 취소예요. 취소하면 아무것도 바뀌지 않아요. <code>config.yaml</code>이 아직 없으면 시작용 파일을 먼저 만들어요.</li>
 <li>터미널이 없고 <code>--yes</code>도 없으면 <code>run again with --yes to enable without a terminal</code>이라고 알리고, 종료 코드 1로 끝나며, 아무것도 쓰지 않아요.</li>

@@ -121,12 +121,12 @@ open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
     enabled: true
     commands: {}
     settings:
-      work_root: ""
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []</code></pre>
+      work_root: "" # folder clones go to and scan searches; default ~/work
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path</code></pre>
 <p>The command writes every key the add-on knows. An empty value means the add-on's default, so you fill in only what you want to change.</p>
 <p>The repo add-on gives you two commands: <code>repo</code>, which manages your list of repositories, and <code>rj</code>, which only jumps. To turn the add-on off again, run <code>my-workspace addons disable repo</code>, see <a href="configuration.html#cmd-addons-disable">addons disable</a>. Your names and settings stay in the file, so enabling it later restores them. To rename a function later, see <a href="configuration.html#cmd-addons-rename">addons rename</a> and <a href="configuration.html#function-names">Function names</a>.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. Add one line to your rc file</a></h2>

@@ -5,7 +5,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
+	"my-workspace/internal/matcher"
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
@@ -143,12 +146,12 @@ func TestLoadSettings(t *testing.T) {
 // rawSettings field order, each with the type that decides its empty value.
 func TestSettingKeys(t *testing.T) {
 	want := []protocol.Setting{
-		{Key: "work_root", Type: protocol.SettingString},
-		{Key: "dir_template", Type: protocol.SettingString},
-		{Key: "version_regex", Type: protocol.SettingString},
-		{Key: "quiet_jump", Type: protocol.SettingBool},
-		{Key: "single_branch", Type: protocol.SettingBool},
-		{Key: "columns", Type: protocol.SettingList},
+		{Key: "work_root", Type: protocol.SettingString, Summary: "folder clones go to and scan searches; default ~/work"},
+		{Key: "dir_template", Type: protocol.SettingString, Summary: "checkout folder name from {project}, {version}, {ref}"},
+		{Key: "version_regex", Type: protocol.SettingString, Summary: "regex that finds the version in the ref"},
+		{Key: "quiet_jump", Type: protocol.SettingBool, Summary: "no line naming where a jump went: true/false"},
+		{Key: "single_branch", Type: protocol.SettingBool, Summary: "clones fetch only their ref: true/false"},
+		{Key: "columns", Type: protocol.SettingList, Summary: "columns shown: alias, project, version, ref, path"},
 	}
 	if !reflect.DeepEqual(SettingKeys, want) {
 		t.Errorf("SettingKeys = %+v, want %+v", SettingKeys, want)
@@ -165,6 +168,37 @@ func TestSettingKeys(t *testing.T) {
 	raw, _ := json.Marshal(obj)
 	if _, warns := LoadSettings(settingsOf(string(raw)), "/home/u"); len(warns) != 0 {
 		t.Errorf("declared keys warn: %v", warns)
+	}
+}
+
+// TestSettingSummaries: every setting carries a summary, the comment the core
+// writes on the key's line when it adds the key blank (addons enable, config
+// edit). Each is one plain line the core keeps (at most SettingSummaryMax runes,
+// nothing matcher.Sanitize would strip, no control character), and the filled
+// line under addons.repo.settings fits 80 columns.
+func TestSettingSummaries(t *testing.T) {
+	empty := map[string]string{protocol.SettingString: `""`, protocol.SettingBool: "false", protocol.SettingList: "[]"}
+	for _, k := range SettingKeys {
+		s := k.Summary
+		if strings.TrimSpace(s) == "" {
+			t.Errorf("%s has no summary", k.Key)
+			continue
+		}
+		if n := utf8.RuneCountInString(s); n > protocol.SettingSummaryMax {
+			t.Errorf("%s summary is %d runes, more than %d", k.Key, n, protocol.SettingSummaryMax)
+		}
+		if matcher.Sanitize(s) != s || strings.TrimSpace(s) != s {
+			t.Errorf("%s summary %q is not plain text", k.Key, s)
+		}
+		for _, r := range s {
+			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == '\ufeff' {
+				t.Errorf("%s summary holds %U", k.Key, r)
+			}
+		}
+		line := "      " + k.Key + ": " + empty[k.Type] + " # " + s
+		if n := utf8.RuneCountInString(line); n > 80 {
+			t.Errorf("filled line is %d columns, more than 80: %q", n, line)
+		}
 	}
 }
 

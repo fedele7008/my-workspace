@@ -167,12 +167,12 @@ addons:
     enabled: true
     commands: {}
     settings:
-      work_root: ""
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []
+      work_root: "" # folder clones go to and scan searches; default ~/work
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path
 #  example:
 #    enabled: true
 #    # Rename the add-on's commands: <command id>: <function name>.

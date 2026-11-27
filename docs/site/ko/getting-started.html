@@ -121,12 +121,12 @@ open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
     enabled: true
     commands: {}
     settings:
-      work_root: ""
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []</code></pre>
+      work_root: "" # folder clones go to and scan searches; default ~/work
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path</code></pre>
 <p>명령은 애드온이 아는 키를 모두 써 줘요. 빈 값은 애드온의 기본값이라는 뜻이라서, 바꾸고 싶은 것만 채우면 돼요.</p>
 <p>repo 애드온이 명령 두 개를 만들어 줘요. 저장소 목록을 관리하는 <code>repo</code>와, 이동만 하는 <code>rj</code>예요. 애드온을 다시 끄려면 <code>my-workspace addons disable repo</code>를 실행하세요. <a href="configuration.html#cmd-addons-disable">addons disable</a>을 보세요. 이름과 설정은 파일에 그대로 남아서, 나중에 다시 켜면 되살아나요. 함수 이름을 나중에 바꾸는 방법은 <a href="configuration.html#cmd-addons-rename">addons rename</a>과 <a href="configuration.html#function-names">함수 이름</a>을 보세요.</p>
 <h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. rc 파일에 한 줄 추가하기</a></h2>

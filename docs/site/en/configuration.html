@@ -599,11 +599,11 @@ addons:
     enabled: true   # my repos
     settings:
       work_root: ~/src
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path
     commands: {}
 core:
   entry_name: "" # name of the entry function: mw &lt;command&gt;
@@ -716,15 +716,15 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
     enabled: true
     commands: {}
     settings:
-      work_root: ""
-      dir_template: ""
-      version_regex: ""
-      quiet_jump: false
-      single_branch: false
-      columns: []</code></pre>
+      work_root: "" # folder clones go to and scan searches; default ~/work
+      dir_template: "" # checkout folder name from {project}, {version}, {ref}
+      version_regex: "" # regex that finds the version in the ref
+      quiet_jump: false # no line naming where a jump went: true/false
+      single_branch: false # clones fetch only their ref: true/false
+      columns: [] # columns shown: alias, project, version, ref, path</code></pre>
 <p><strong>Notes</strong></p>
 <ul>
-<li>The tool writes the whole entry: <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every key the add-on knows. Each setting starts empty (<code>""</code>, <code>false</code> or <code>[]</code>), and an empty value means the add-on's default. A value that is already in the file is never changed.</li>
+<li>The tool writes the whole entry: <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every key the add-on knows. Each setting starts empty (<code>""</code>, <code>false</code> or <code>[]</code>), and an empty value means the add-on's default. When the add-on gives a setting a one-line summary, as the repo add-on does, the summary is written as the comment of that line. A value that is already in the file is never changed.</li>
 <li>An entry written by an older version gets the missing keys the next time the tool writes it: <code>addons enable</code>, <code>addons rename</code> and <code>addons disable</code>. Opening or loading the file never changes it.</li>
 <li>On a terminal, after you answer <code>y</code>, a small form shows one line per function with its default name. Enter keeps a name and Esc cancels, and then nothing changes. If there is no <code>config.yaml</code> yet, the starter file is written first.</li>
 <li>Without a terminal and without <code>--yes</code>, the command says <code>run again with --yes to enable without a terminal</code>, exits with 1 and writes nothing.</li>
