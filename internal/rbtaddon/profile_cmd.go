@@ -852,6 +852,7 @@ func (a *App) editByForm(tty *os.File, file File, name string) int {
 	}
 	edited := orig
 	edited.Extra = slices.Clone(orig.Extra)
+	edited.BugPatterns = slices.Clone(orig.BugPatterns)
 	picked, code, ok := a.runForm(tty, "edit", "edit rbt profile "+matcher.Sanitize(name), &edited, repos, current)
 	if !ok {
 		return code
@@ -859,14 +860,12 @@ func (a *App) editByForm(tty *os.File, file File, name string) int {
 	changed := !sameProfile(orig, edited)
 	if changed {
 		_, err := store.Update(name, func(p *Profile) error {
-			for _, f := range profileFields {
-				if f.boolean {
-					*p.boolField(f.key) = *edited.boolField(f.key)
-				} else {
-					*p.strField(f.key) = *edited.strField(f.key)
-				}
-			}
-			p.Extra = edited.Extra
+			// The whole edited profile goes back, not a list of fields, so no
+			// field the form edits (bug_patterns, B-CR-01) can be left behind.
+			// Update keeps the name and writes only the fields that changed.
+			*p = edited
+			p.Extra = slices.Clone(edited.Extra)
+			p.BugPatterns = slices.Clone(edited.BugPatterns)
 			return nil
 		})
 		if err != nil {
