@@ -1111,6 +1111,40 @@ func TestRedactTokens(t *testing.T) {
 			t.Errorf("no error")
 		}
 	})
+	// X-1: only the first YAML document is read, so a token in a later one could
+	// neither be found nor left out. A file of more than one document is refused,
+	// whatever the later ones hold, and the error never quotes a token.
+	for name, in := range map[string]string{
+		"a token in the second document": "schema: 1\nprofiles:\n  - name: a\n---\nprofiles:\n  - name: b\n    api_token: sekrit-doc2\n",
+		"tokens in both documents":       "schema: 1\nprofiles:\n  - name: a\n    api_token: sekrit-doc1\n---\nprofiles:\n  - name: b\n    api_token: sekrit-doc2\n",
+		"a comment-only second document": "schema: 1\nprofiles:\n  - name: a\n---\n# api_token: sekrit-doc2\n",
+		"an empty second document":       "schema: 1\nprofiles:\n  - name: a\n    api_token: sekrit-doc1\n---\n",
+		"a scalar third document":        "schema: 1\n---\nx: 1\n---\nsekrit-doc3\n",
+	} {
+		t.Run("refused: "+name, func(t *testing.T) {
+			out, names, err := redactTokens([]byte(in))
+			if err == nil {
+				t.Fatalf("no error; names %v, sent:\n%s", names, out)
+			}
+			if out != nil || names != nil {
+				t.Errorf("refusal returned bytes %q, names %v", out, names)
+			}
+			for _, s := range []string{"sekrit-doc1", "sekrit-doc2", "sekrit-doc3"} {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("the error quotes %q: %v", s, err)
+				}
+			}
+			if !strings.Contains(err.Error(), "more than one YAML document") {
+				t.Errorf("err = %v, want it to say the file has more than one YAML document", err)
+			}
+		})
+	}
+	t.Run("a single document with a leading --- is read as before", func(t *testing.T) {
+		in := "---\nschema: 1\nprofiles:\n  - name: a\n    server: https://rb.test\n"
+		if out, names, err := redactTokens([]byte(in)); err != nil || string(out) != in || len(names) != 0 {
+			t.Errorf("redactTokens = %q %v %v, want the input unchanged", out, names, err)
+		}
+	})
 }
 
 // TestImportTokenRoundTrip: a bundled token lands like any other profile field; a

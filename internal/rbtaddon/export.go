@@ -373,6 +373,13 @@ var errTokenStillSent = errors.New("rbt.yaml: an api_token is also written elsew
 	"(another value or a comment), so it cannot be left out; remove the copy, " +
 	"or export --with-rbt-tokens to include the tokens")
 
+// errManyDocuments refuses to redact an rbt.yaml of more than one YAML document:
+// only the first is read (parseDoc), so a token in another could be neither
+// found nor left out (X-1). It never quotes the file.
+var errManyDocuments = errors.New("rbt.yaml holds more than one YAML document (a line `---` starts another), " +
+	"and only the first is read, so an api_token in the others cannot be left out; " +
+	"keep a single document in rbt.yaml")
+
 // redactTokens blanks every non-blank api_token in rbt.yaml (tokenItems, D-28)
 // and returns the bytes to send with the names of the entries whose token was
 // left out, in file order. A token reached through an alias is blanked where its
@@ -380,8 +387,15 @@ var errTokenStillSent = errors.New("rbt.yaml: an api_token is also written elsew
 // for byte; otherwise the node tree is re-encoded, which keeps comments (also the
 // one on the token line) but not blank lines, and the encoded bytes are scanned
 // for every token text: one still there refuses the export (errTokenStillSent),
-// so the redaction fails safe (B-WR-02). A file that does not parse is an error.
+// so the redaction fails safe (B-WR-02). A file that does not parse is an error,
+// and so is a file of more than one YAML document (errManyDocuments), whatever
+// the later documents hold, since they would be sent unread.
 func redactTokens(data []byte) (out []byte, names []string, err error) {
+	if n, err := yamlio.CountDocuments(data); err != nil {
+		return nil, nil, parseError(err)
+	} else if n > 1 {
+		return nil, nil, errManyDocuments
+	}
 	doc, _, err := parseDoc(data)
 	if err != nil || doc == nil {
 		return data, nil, err

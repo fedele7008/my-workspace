@@ -5,6 +5,10 @@
 package yamlio
 
 import (
+	"bytes"
+	"errors"
+	"io"
+
 	"go.yaml.in/yaml/v3"
 )
 
@@ -35,6 +39,26 @@ func UnmarshalNode(data []byte) (*Node, error) {
 		return nil, err
 	}
 	return &n, nil
+}
+
+// CountDocuments is the number of YAML documents in data: UnmarshalNode reads
+// only the first, so a caller that must see the whole file (a redaction) checks
+// that there is no other. An empty or comment-only input counts 0. A document
+// that does not parse is an error.
+func CountDocuments(data []byte) (int, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	n := 0
+	for {
+		var node Node
+		err := dec.Decode(&node)
+		if errors.Is(err, io.EOF) {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+		n++
+	}
 }
 
 // Marshal encodes v as YAML.
