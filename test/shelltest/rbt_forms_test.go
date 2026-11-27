@@ -394,8 +394,10 @@ requests:
 			t.Fatalf("review bug add rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 		}
 		tr := s.Transcript()[mark:]
-		if !strings.Contains(plainText(tr), "tab/ctrl+j next field") {
-			t.Errorf("no list hint with tab/ctrl+j next field\ntranscript:\n%s", tr)
+		// The request list is the form's last field: its hint names the way back
+		// and no next field, whose keys do nothing there (C-WR-03, D-03).
+		if pt := plainText(tr); !strings.Contains(pt, "shift+tab/ctrl+k previous field") || strings.Contains(pt, "tab/ctrl+j next field") {
+			t.Errorf("the last-field list hint is not previous-only\ntranscript:\n%s", tr)
 		}
 		if !strings.Contains(tr, "added bug B-9 (filed: p72-fix)") {
 			t.Errorf("the save was not reported\ntranscript:\n%s", tr)

@@ -395,7 +395,7 @@ func buildProfileForm(out io.Writer, title string, p *Profile, repos []protocol.
 	// title from an options-only height and would draw one row too few.
 	optSel := huh.NewMultiSelect[string]().Title("options (space picks)").Options(onOffOpts...).Value(&s.onOff).
 		Height(len(onOffOpts) + 1)
-	add(formrun.NewHintedList(optSel, total), nil, true)
+	add(formrun.NewHintedList(optSel, total, len(s.fields)), nil, true)
 
 	s.extra = strings.Join(p.Extra, "\n")
 	extraField := huh.NewText().Title("extra options (one per line, alt+enter adds a line)").
@@ -412,7 +412,7 @@ func buildProfileForm(out io.Writer, title string, p *Profile, repos []protocol.
 		}
 		sel := huh.NewMultiSelect[string]().Title("linked repos (space picks)").Options(ro...).Value(&s.picks).
 			Height(min(len(ro), 8) + 1)
-		add(formrun.NewHintedList(sel, total), nil, true)
+		add(formrun.NewHintedList(sel, total, len(s.fields)), nil, true)
 	}
 
 	if accessible {

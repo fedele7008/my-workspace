@@ -572,7 +572,7 @@ func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet {
 		// title from an options-only height and would draw one row too few.
 		sel := huh.NewMultiSelect[string]().Title(title).Options(opts...).Value(&a.Bugs).
 			Height(min(len(opts), 8) + 1)
-		set.bugList = formrun.NewHintedList(sel, total)
+		set.bugList = formrun.NewHintedList(sel, total, len(set.fields))
 		set.fields = append(set.fields, set.bugList)
 		set.titles = append(set.titles, title)
 		set.checks = append(set.checks, nil)

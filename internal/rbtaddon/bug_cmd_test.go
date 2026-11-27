@@ -332,7 +332,8 @@ func TestBugAddForm(t *testing.T) {
 		if set.reqList == nil || !slices.Equal(set.list, []bool{false, false, false, true}) {
 			t.Fatalf("list flags %v (list %v), want the request list last", set.list, set.reqList != nil)
 		}
-		if got, want := helpTexts(set.reqList.KeyBinds()), helpTexts(formrun.ListKeys(4)); !slices.Equal(got, want) {
+		// C-WR-03: the list is the last field, so its hint has no next field.
+		if got, want := helpTexts(set.reqList.KeyBinds()), helpTexts(formrun.ListKeys(4, 3)); !slices.Equal(got, want) || slices.Contains(got, "tab/ctrl+j next field") {
 			t.Errorf("KeyBinds = %q, want %q", got, want)
 		}
 		if want := []string{"p72-fix  #4567  JIRA-1", "p73-ui   #4570  unfiled"}; !slices.Equal(set.labels, want) {

@@ -373,10 +373,15 @@ func TestProfileFormPieces(t *testing.T) {
 		if len(lists) != 2 {
 			t.Fatalf("the form has %d wrapped lists, want 2 (options, linked repos)", len(lists))
 		}
-		want := helpTexts(formrun.ListKeys(len(st.fields)))
 		for _, hl := range lists {
+			pos := slices.Index(st.fields, huh.Field(hl))
+			// C-WR-03: linked repos is the last field, so its hint has no next field.
+			want := helpTexts(formrun.ListKeys(len(st.fields), pos))
 			if got := helpTexts(hl.KeyBinds()); !slices.Equal(got, want) {
-				t.Errorf("list hint = %v, want %v", got, want)
+				t.Errorf("list hint at field %d = %v, want %v", pos, got, want)
+			}
+			if hasNext := slices.Contains(helpTexts(hl.KeyBinds()), "tab/ctrl+j next field"); hasNext == (pos == len(st.fields)-1) {
+				t.Errorf("field %d of %d: hint %v, want next field on every list but the last field", pos, len(st.fields), helpTexts(hl.KeyBinds()))
 			}
 			for _, b := range hl.MultiSelect.KeyBinds() {
 				if b.Enabled() && slices.Contains(b.Keys(), "/") {

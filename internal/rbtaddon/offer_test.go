@@ -1226,7 +1226,7 @@ func TestOfferFormHint(t *testing.T) {
 	if set.bugList == nil {
 		t.Fatal("no bug list")
 	}
-	if got, want := helpTexts(set.bugList.KeyBinds()), helpTexts(formrun.ListKeys(4)); !slices.Equal(got, want) {
+	if got, want := helpTexts(set.bugList.KeyBinds()), helpTexts(formrun.ListKeys(4, 1)); !slices.Equal(got, want) {
 		t.Errorf("KeyBinds = %q, want %q", got, want)
 	}
 	huh.NewForm(huh.NewGroup(set.fields...)).Init()

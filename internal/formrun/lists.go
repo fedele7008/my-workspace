@@ -27,43 +27,55 @@ var (
 	listAllKeys    = []string{"ctrl+a"} // huh's SelectAll / SelectNone
 )
 
-// ListKeys is the hint line under a list field of a multi-field form: pick, move
-// in the list, next and previous field (only when there is more than one field),
-// save and cancel. The field-move entries hold exactly the keys FieldsFilter
-// treats as leaving a list: Tab and ListNextKeys, Shift-Tab and ListPrevKeys.
-func ListKeys(fields int) []key.Binding {
+// ListKeys is the hint line under a list field at position pos (0-based) of a
+// form with fields fields: pick, move in the list, next field (unless the list is
+// the last field), previous field (unless it is the first), save and cancel. On
+// the last field FieldsFilter swallows Ctrl-J and huh's Tab does nothing, and on
+// the first one the same holds for Ctrl-K and Shift-Tab, so naming them there
+// would describe keys that do not act (D-03). The field-move entries hold exactly
+// the keys FieldsFilter treats as leaving a list: Tab and ListNextKeys,
+// Shift-Tab and ListPrevKeys.
+func ListKeys(fields, pos int) []key.Binding {
 	out := []key.Binding{
 		key.NewBinding(key.WithKeys(listToggleKeys...), key.WithHelp("space", "pick")),
 		key.NewBinding(key.WithKeys(listMoveKeys...), key.WithHelp("↑/↓ ctrl+n/p", "move in list")),
 	}
-	if fields > 1 {
-		out = append(out,
-			key.NewBinding(key.WithKeys(slices.Concat([]string{"tab"}, ListNextKeys)...), key.WithHelp("tab/ctrl+j", "next field")),
-			key.NewBinding(key.WithKeys(slices.Concat([]string{"shift+tab"}, ListPrevKeys)...), key.WithHelp("shift+tab/ctrl+k", "previous field")),
-		)
-	}
+	out = append(out, fieldMoves(fields, pos, "next field", "previous field")...)
 	return append(out,
 		key.NewBinding(key.WithKeys(SubmitKeys...), key.WithHelp("enter", "save")),
 		key.NewBinding(key.WithKeys(CancelKeys...), key.WithHelp("esc", "cancel")),
 	)
 }
 
+// fieldMoves are the next and previous field entries that act for a list at pos
+// of fields fields, worded next and prev.
+func fieldMoves(fields, pos int, next, prev string) []key.Binding {
+	var out []key.Binding
+	if fields > 1 && pos < fields-1 {
+		out = append(out, key.NewBinding(key.WithKeys(slices.Concat([]string{"tab"}, ListNextKeys)...), key.WithHelp("tab/ctrl+j", next)))
+	}
+	if fields > 1 && pos > 0 {
+		out = append(out, key.NewBinding(key.WithKeys(slices.Concat([]string{"shift+tab"}, ListPrevKeys)...), key.WithHelp("shift+tab/ctrl+k", prev)))
+	}
+	return out
+}
+
 // ShortListKeys is ListKeys for a terminal too narrow to show it in full (huh
 // cuts a footer at the terminal width, so the full hint would lose `enter save`
 // and `esc cancel` on 80 columns): the field moves in short words and no
 // move-in-list entry (the arrows and Ctrl-N/P still act). Every entry binds the
-// same keys as its ListKeys entry. With one field ListKeys fits and is returned.
-func ShortListKeys(fields int) []key.Binding {
+// same keys as its ListKeys entry, and a move that does not act at pos is left
+// out the same way. With one field ListKeys fits and is returned.
+func ShortListKeys(fields, pos int) []key.Binding {
 	if fields <= 1 {
-		return ListKeys(fields)
+		return ListKeys(fields, pos)
 	}
-	return []key.Binding{
-		key.NewBinding(key.WithKeys(listToggleKeys...), key.WithHelp("space", "pick")),
-		key.NewBinding(key.WithKeys(slices.Concat([]string{"tab"}, ListNextKeys)...), key.WithHelp("tab/ctrl+j", "next")),
-		key.NewBinding(key.WithKeys(slices.Concat([]string{"shift+tab"}, ListPrevKeys)...), key.WithHelp("shift+tab/ctrl+k", "prev")),
+	out := []key.Binding{key.NewBinding(key.WithKeys(listToggleKeys...), key.WithHelp("space", "pick"))}
+	out = append(out, fieldMoves(fields, pos, "next", "prev")...)
+	return append(out,
 		key.NewBinding(key.WithKeys(SubmitKeys...), key.WithHelp("enter", "save")),
 		key.NewBinding(key.WithKeys(CancelKeys...), key.WithHelp("esc", "cancel")),
-	}
+	)
 }
 
 // HintWidth is the number of columns huh's footer needs to show bs in full.
@@ -96,11 +108,12 @@ type HintedList struct {
 	width int
 }
 
-// NewHintedList wraps ms, a list field of a form with fields fields: its filter
-// is switched off and its footer is ListKeys(fields), or ShortListKeys(fields)
-// on a terminal too narrow for it.
-func NewHintedList(ms *huh.MultiSelect[string], fields int) *HintedList {
-	return &HintedList{MultiSelect: noFilter(ms), Keys: ListKeys(fields), Short: ShortListKeys(fields)}
+// NewHintedList wraps ms, the list field at position pos (0-based) of a form
+// with fields fields: its filter is switched off and its footer is
+// ListKeys(fields, pos), or ShortListKeys(fields, pos) on a terminal too narrow
+// for it.
+func NewHintedList(ms *huh.MultiSelect[string], fields, pos int) *HintedList {
+	return &HintedList{MultiSelect: noFilter(ms), Keys: ListKeys(fields, pos), Short: ShortListKeys(fields, pos)}
 }
 
 // NewChecklist wraps ms, a checklist alone in its form: its filter is switched

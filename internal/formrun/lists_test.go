@@ -22,7 +22,7 @@ func helps(bs []key.Binding) []helpPair {
 }
 
 func TestListKeys(t *testing.T) {
-	four := ListKeys(4)
+	four := ListKeys(4, 1)
 	want := []helpPair{
 		{"space", "pick"},
 		{"↑/↓ ctrl+n/p", "move in list"},
@@ -32,7 +32,7 @@ func TestListKeys(t *testing.T) {
 		{"esc", "cancel"},
 	}
 	if got := helps(four); !slices.Equal(got, want) {
-		t.Fatalf("ListKeys(4) = %v, want %v", got, want)
+		t.Fatalf("ListKeys(4, 1) = %v, want %v", got, want)
 	}
 	if got, want := four[2].Keys(), slices.Concat([]string{"tab"}, ListNextKeys); !slices.Equal(got, want) {
 		t.Errorf("next-field keys = %v, want %v", got, want)
@@ -52,10 +52,27 @@ func TestListKeys(t *testing.T) {
 			t.Errorf("move-in-list binding holds %q, which leaves the list", k)
 		}
 	}
-	one := ListKeys(1)
+	one := ListKeys(1, 0)
 	wantOne := []helpPair{want[0], want[1], want[4], want[5]}
 	if got := helps(one); !slices.Equal(got, wantOne) {
-		t.Errorf("ListKeys(1) = %v, want %v", got, wantOne)
+		t.Errorf("ListKeys(1, 0) = %v, want %v", got, wantOne)
+	}
+	// C-WR-03 (D-03): the first field has no previous field and the last no next
+	// one (FieldsFilter swallows those keys there), so the hint leaves them out.
+	if got, w := helps(ListKeys(4, 0)), []helpPair{want[0], want[1], want[2], want[4], want[5]}; !slices.Equal(got, w) {
+		t.Errorf("ListKeys(4, 0) = %v, want %v", got, w)
+	}
+	if got, w := helps(ListKeys(4, 3)), []helpPair{want[0], want[1], want[3], want[4], want[5]}; !slices.Equal(got, w) {
+		t.Errorf("ListKeys(4, 3) = %v, want %v", got, w)
+	}
+	for pos, w := range map[int][]helpPair{
+		0: {{"space", "pick"}, {"tab/ctrl+j", "next"}, {"enter", "save"}, {"esc", "cancel"}},
+		1: {{"space", "pick"}, {"tab/ctrl+j", "next"}, {"shift+tab/ctrl+k", "prev"}, {"enter", "save"}, {"esc", "cancel"}},
+		3: {{"space", "pick"}, {"shift+tab/ctrl+k", "prev"}, {"enter", "save"}, {"esc", "cancel"}},
+	} {
+		if got := helps(ShortListKeys(4, pos)); !slices.Equal(got, w) {
+			t.Errorf("ShortListKeys(4, %d) = %v, want %v", pos, got, w)
+		}
 	}
 }
 
@@ -119,7 +136,7 @@ func TestHintedListNoFilter(t *testing.T) {
 		wrap func(*huh.MultiSelect[string]) *HintedList
 		keys []key.Binding
 	}{
-		{"NewHintedList", func(ms *huh.MultiSelect[string]) *HintedList { return NewHintedList(ms, 3) }, ListKeys(3)},
+		{"NewHintedList", func(ms *huh.MultiSelect[string]) *HintedList { return NewHintedList(ms, 3, 1) }, ListKeys(3, 1)},
 		{"NewChecklist", func(ms *huh.MultiSelect[string]) *HintedList { return NewChecklist(ms, "export") }, ChecklistKeys("export")},
 	}
 	for _, c := range cases {
@@ -167,24 +184,24 @@ func TestHintedListNoFilter(t *testing.T) {
 // with `enter save` and `esc cancel` instead of losing them to huh's ellipsis;
 // on a wide terminal it shows the full ListKeys.
 func TestHintedListNarrow(t *testing.T) {
-	short := ShortListKeys(4)
+	short := ShortListKeys(4, 1)
 	if w := HintWidth(short); w == 0 || w > 78 {
-		t.Errorf("ShortListKeys(4) is %d columns wide, want 1..78", w)
+		t.Errorf("ShortListKeys(4, 1) is %d columns wide, want 1..78", w)
 	}
-	if w := HintWidth(ListKeys(4)); w <= 80 {
-		t.Errorf("ListKeys(4) is %d columns wide; the test assumes it does not fit 80", w)
+	if w := HintWidth(ListKeys(4, 1)); w <= 80 {
+		t.Errorf("ListKeys(4, 1) is %d columns wide; the test assumes it does not fit 80", w)
 	}
 	got := helps(short)
 	for _, want := range []helpPair{{"space", "pick"}, {"tab/ctrl+j", "next"}, {"shift+tab/ctrl+k", "prev"}, {"enter", "save"}, {"esc", "cancel"}} {
 		if !slices.Contains(got, want) {
-			t.Errorf("ShortListKeys(4) = %v, lacks %v", got, want)
+			t.Errorf("ShortListKeys(4, 1) = %v, lacks %v", got, want)
 		}
 	}
-	full := helps(ListKeys(4))
+	full := helps(ListKeys(4, 1))
 	// Every key the short hint names is a key the full hint binds to the same act.
 	for _, b := range short {
 		var bound bool
-		for _, f := range ListKeys(4) {
+		for _, f := range ListKeys(4, 1) {
 			if slices.Equal(f.Keys(), b.Keys()) {
 				bound = true
 			}
@@ -193,8 +210,8 @@ func TestHintedListNarrow(t *testing.T) {
 			t.Errorf("short entry %v binds %v, which no ListKeys entry binds", b.Help(), b.Keys())
 		}
 	}
-	if one := helps(ShortListKeys(1)); !slices.Equal(one, helps(ListKeys(1))) {
-		t.Errorf("ShortListKeys(1) = %v, want ListKeys(1) (it fits)", one)
+	if one := helps(ShortListKeys(1, 0)); !slices.Equal(one, helps(ListKeys(1, 0))) {
+		t.Errorf("ShortListKeys(1, 0) = %v, want ListKeys(1, 0) (it fits)", one)
 	}
 
 	for _, c := range []struct {
@@ -204,7 +221,7 @@ func TestHintedListNarrow(t *testing.T) {
 		var v []string
 		var s string
 		ms := huh.NewMultiSelect[string]().Title("t").Options(huh.NewOption("a", "a")).Value(&v)
-		w := NewHintedList(ms, 4)
+		w := NewHintedList(ms, 4, 1)
 		f := huh.NewForm(huh.NewGroup(w, huh.NewInput().Title("i").Value(&s)))
 		f.Init()
 		f.Update(tea.WindowSizeMsg{Width: c.width, Height: 40})
