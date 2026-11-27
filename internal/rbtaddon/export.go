@@ -96,7 +96,11 @@ func Export(ctx addonsdk.Context, req protocol.ExportRequest) (protocol.ExportRe
 			file = m.file
 			res.Warnings = append(res.Warnings, m.warns...)
 			if slices.Contains(req.Extras, protocol.ExportExtraRbtTokens) {
-				res.Secrets = append(res.Secrets, tokenSecretRefs(data)...)
+				refs, err := tokenSecretRefs(data)
+				if err != nil {
+					return protocol.ExportResult{}, err
+				}
+				res.Secrets = append(res.Secrets, refs...)
 			} else {
 				var names []string
 				if data, names, err = redactTokens(data); err != nil {
@@ -373,9 +377,10 @@ var errTokenStillSent = errors.New("rbt.yaml: an api_token is also written elsew
 	"(another value or a comment), so it cannot be left out; remove the copy, " +
 	"or export --with-rbt-tokens to include the tokens")
 
-// errManyDocuments refuses to redact an rbt.yaml of more than one YAML document:
+// errManyDocuments refuses to export an rbt.yaml of more than one YAML document:
 // only the first is read (parseDoc), so a token in another could be neither
-// found nor left out (X-1). It never quotes the file.
+// found nor left out (X-1), nor declared as a secret with --with-rbt-tokens
+// (X-3). It never quotes the file.
 var errManyDocuments = errors.New("rbt.yaml holds more than one YAML document (a line `---` starts another), " +
 	"and only the first is read, so an api_token in the others cannot be left out; " +
 	"keep a single document in rbt.yaml")
@@ -426,12 +431,19 @@ func redactTokens(data []byte) (out []byte, names []string, err error) {
 
 // tokenSecretRefs declares each non-blank api_token of a profile in data, the
 // rbt.yaml bytes that are sent, as a secret at its line (T-04.4-31). A reference
-// never holds the value. Bytes that do not parse declare nothing: Export has
-// parsed them already.
-func tokenSecretRefs(data []byte) []protocol.SecretRef {
+// never holds the value. A file of more than one YAML document is refused
+// (errManyDocuments), as redactTokens refuses it: only the first is read, so a
+// token in a later one would travel undeclared (X-3). Bytes whose first
+// document does not parse declare nothing: Export has parsed them already.
+func tokenSecretRefs(data []byte) ([]protocol.SecretRef, error) {
+	if n, err := yamlio.CountDocuments(data); err != nil {
+		return nil, parseError(err)
+	} else if n > 1 {
+		return nil, errManyDocuments
+	}
 	doc, _, err := parseDoc(data)
 	if err != nil || doc == nil {
-		return nil
+		return nil, nil
 	}
 	var refs []protocol.SecretRef
 	tokenItems(doc.Content[0], func(name string, v *yamlio.Node) {
@@ -440,5 +452,5 @@ func tokenSecretRefs(data []byte) []protocol.SecretRef {
 			Kind: "token", Subject: "rbt api_token (profile " + name + ")",
 		})
 	})
-	return refs
+	return refs, nil
 }

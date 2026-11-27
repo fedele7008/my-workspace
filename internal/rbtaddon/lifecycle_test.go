@@ -1025,6 +1025,69 @@ func TestExportTokenWithExtra(t *testing.T) {
 	}
 }
 
+// TestExportTokensManyDocuments: with the rbt-tokens extra only the first YAML
+// document is read too, so a token in a later one would travel in the bundle
+// without being declared as a secret. A file of more than one document is
+// refused on this path as well, with the X-1 wording, and the error never
+// quotes the file (X-3).
+func TestExportTokensManyDocuments(t *testing.T) {
+	for name, in := range map[string]string{
+		"a token in the second document": "schema: 1\nprofiles:\n  - name: a\n---\nprofiles:\n  - name: b\n    api_token: sekrit-doc2\n",
+		"tokens in both documents":       "schema: 1\nprofiles:\n  - name: a\n    api_token: sekrit-doc1\n---\nprofiles:\n  - name: b\n    api_token: sekrit-doc2\n",
+		"a comment-only second document": "schema: 1\nprofiles:\n  - name: a\n---\n# api_token: sekrit-doc2\n",
+		"an empty second document":       "schema: 1\nprofiles:\n  - name: a\n    api_token: sekrit-doc1\n---\n",
+	} {
+		t.Run("refused: "+name, func(t *testing.T) {
+			w := newLCWorld(t)
+			w.put(t, w.rbtYAML(), in)
+			res, err := Export(w.ctx, w.exportReq(protocol.ExportExtraRbtTokens))
+			if err == nil {
+				t.Fatalf("no error; files %d, secrets %+v", len(res.Files), res.Secrets)
+			}
+			if err.Error() != errManyDocuments.Error() {
+				t.Errorf("err = %v, want the X-1 wording %q", err, errManyDocuments)
+			}
+			for _, s := range []string{"sekrit-doc1", "sekrit-doc2"} {
+				if strings.Contains(err.Error(), s) {
+					t.Errorf("the error quotes %q: %v", s, err)
+				}
+			}
+		})
+	}
+	t.Run("a later document that does not parse is an error", func(t *testing.T) {
+		w := newLCWorld(t)
+		w.put(t, w.rbtYAML(), "schema: 1\nprofiles:\n  - name: a\n---\nprofiles: [sekrit-doc2\n")
+		_, err := Export(w.ctx, w.exportReq(protocol.ExportExtraRbtTokens))
+		if err == nil {
+			t.Fatal("no error")
+		}
+		if strings.Contains(err.Error(), "sekrit-doc2") {
+			t.Errorf("the error quotes the file: %v", err)
+		}
+	})
+	t.Run("a single document with a leading --- travels as stored", func(t *testing.T) {
+		in := "---\nschema: 1\nprofiles:\n  - name: a\n    server: https://rb.test\n    api_token: s3cret\n"
+		w := newLCWorld(t)
+		w.put(t, w.rbtYAML(), in)
+		res, err := Export(w.ctx, w.exportReq(protocol.ExportExtraRbtTokens))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f, ok := fileOf(res, "rbt.yaml"); !ok || string(f.Data) != in {
+			t.Errorf("rbt.yaml present %v, want the file byte for byte, got:\n%s", ok, f.Data)
+		}
+		var toks int
+		for _, s := range res.Secrets {
+			if s.Kind == "token" {
+				toks++
+			}
+		}
+		if toks != 1 {
+			t.Errorf("token secrets = %d, want 1: %+v", toks, res.Secrets)
+		}
+	})
+}
+
 // TestRedactTokens pins the redaction pass on its own: no token, no re-encode.
 func TestRedactTokens(t *testing.T) {
 	for name, in := range map[string]string{

@@ -1493,7 +1493,7 @@ shells:    none recorded</code></pre>
 <span class="e">export: bundle contains 1 secrets (rbt: rbt api_token (profile work))</span>
 <span class="e">export:   token in rbt/rbt.yaml line 19 (rbt api_token (profile work))</span>
 /home/you/bundles/work-token.mwbundle</code></pre>
-<figcaption>첫 번째 내보내기는 work 프로필의 토큰을 빼고, 두 번째는 담아요. 토큰이 <code>rbt.yaml</code>의 다른 곳, 예를 들어 주석에도 적혀 있으면 내보내기는 토큰을 보내지 않고 멈추며, 토큰을 보여 주지 않은 채 그렇다고 알려 줘요. <code>rbt.yaml</code>에 YAML 문서가 둘 이상 있을 때(<code>---</code> 줄이 다음 문서를 시작해요)도 멈춰요. 첫 문서만 읽기 때문이에요.</figcaption>
+<figcaption>첫 번째 내보내기는 work 프로필의 토큰을 빼고, 두 번째는 담아요. 토큰이 <code>rbt.yaml</code>의 다른 곳, 예를 들어 주석에도 적혀 있으면 내보내기는 토큰을 보내지 않고 멈추며, 토큰을 보여 주지 않은 채 그렇다고 알려 줘요. <code>rbt.yaml</code>에 YAML 문서가 둘 이상 있을 때(<code>---</code> 줄이 다음 문서를 시작해요)도 멈춰요. <code>--with-rbt-tokens</code>를 붙였든 안 붙였든 두 내보내기 모두 그래요. 첫 문서만 읽기 때문이에요.</figcaption>
 </figure>
 <p>새 컴퓨터에서 import는 다른 곳과 똑같이 병합해요. 새 컴퓨터에 이미 있는 것이 이기고, import가 무엇을 그대로 두었는지 알려 줘요. 쿠키 파일은 새 컴퓨터에 없을 때만, 권한 600으로 쓰고, 이미 있는 로그인을 절대 바꾸지 않아요.</p>
 <figure class="term" data-ui>
