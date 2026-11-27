@@ -75,13 +75,28 @@ func compileBugPatterns(ps []BugPattern) ([]bugMatcher, error) {
 	return ms, nil
 }
 
-// The built-in default (D-22): a JIRA-style key at word boundaries. builtinBugFold
-// is its case-insensitive twin for the branch name (D-33); commit messages use the
-// upper-case form only, so prose such as utf-8 stays quiet.
+// The built-in default (D-22): a JIRA-style key. builtinBugFold is its
+// case-insensitive twin for the branch name (D-33); commit messages use the
+// upper-case form only, so prose such as utf-8 stays quiet. The key must stand
+// alone: hits checks that the characters on either side of a match are not ASCII
+// letters or digits (A-WR-02). RE2's \b would not do: "_" is a word character to
+// it, so JIRA-123_fix and john_JIRA-123 would match nothing. The check is done
+// outside the expression so a delimiter is never consumed, and two IDs that share
+// one (JIRA-1_JIRA-2) are both found.
 var (
-	builtinBugRE   = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-[0-9]+\b`)
-	builtinBugFold = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9]+-[0-9]+\b`)
+	builtinBugRE   = regexp.MustCompile(`[A-Z][A-Z0-9]+-[0-9]+`)
+	builtinBugFold = regexp.MustCompile(`(?i)[A-Z][A-Z0-9]+-[0-9]+`)
 )
+
+// alnumAt reports whether text has an ASCII letter or digit at byte i; outside
+// the text it is false.
+func alnumAt(text string, i int) bool {
+	if i < 0 || i >= len(text) {
+		return false
+	}
+	c := text[i]
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
+}
 
 // builtinBugIgnore holds the keys (the part before the hyphen, upper case) that
 // look like a tracker key but name an encoding, a hash, a standard, a protocol or
@@ -137,6 +152,9 @@ func (m bugMatcher) hits(text string, onBranch bool) []bugHit {
 		var id string
 		switch {
 		case m.builtin:
+			if alnumAt(text, idx[0]-1) || alnumAt(text, idx[1]) {
+				continue
+			}
 			id = strings.ToUpper(group(0))
 			key, _, _ := strings.Cut(id, "-")
 			if slices.Contains(builtinBugIgnore, key) {

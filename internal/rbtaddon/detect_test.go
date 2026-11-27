@@ -104,6 +104,14 @@ func TestExtractBugIDs(t *testing.T) {
 		{"builtin_commit_upper_only", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "jira-123", false, nil},
 		{"builtin_word_boundary", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "XJIRA-12Y", false, nil},
 		{"builtin_two_ids", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "PROJ-1 and OPS-22.", false, []string{"PROJ-1", "OPS-22"}},
+		// A-WR-02: "_" is a word character for \b, so underscore-separated names
+		// matched nothing; the boundary is any character that is not a letter or digit.
+		{"builtin_branch_underscore_after", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "JIRA-123_fix_login", true, []string{"JIRA-123"}},
+		{"builtin_branch_underscore_before", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "john_JIRA-123", true, []string{"JIRA-123"}},
+		{"builtin_branch_underscore_lower", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "john_jira-123_fix", true, []string{"JIRA-123"}},
+		{"builtin_commit_underscore", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "see JIRA-12_followup", false, []string{"JIRA-12"}},
+		{"builtin_adjacent_share_delimiter", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "JIRA-1_JIRA-2", false, []string{"JIRA-1", "JIRA-2"}},
+		{"builtin_letter_or_digit_is_no_boundary", func(*testing.T) bugMatcher { return builtinBugMatcher() }, "aJIRA-1 9JIRA-2 JIRA-3b JIRA-4_", false, []string{"JIRA-4"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
