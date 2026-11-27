@@ -465,7 +465,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>query</code>, <code>prompt</code></td>
-<td>Optional. The <code>query</code> pre-fills the filter, and <code>prompt</code> defaults to <code>&gt; </code>.</td>
+<td>Optional. The <code>query</code> pre-fills the filter. A query that matches no row opens the picker over every row with an empty filter, under a faint line <code>no match for "..."</code>. <code>prompt</code> defaults to <code>&gt; </code>.</td>
 </tr>
 <tr>
 <td><code>title</code></td>

@@ -127,6 +127,7 @@ type Model struct {
 	hays      []string               // per item: matcher.Join(item.Search)
 	widths    [][]int                // per section, per column: widest of the header and every item
 	query     string
+	noMatch   string // the pre-filled query that matched nothing, shown as a note until the user edits
 	shown     []hit
 	lines     []line // the scrolling window's lines for shown (see layout)
 	lineOf    []int  // per row of shown: its index in lines
@@ -181,7 +182,25 @@ func NewWith(req protocol.PickRequest, o Options) Model {
 		}
 		m.widths[s] = w
 	}
-	return m.refilter()
+	m = m.refilter()
+	if len(m.shown) == 0 && m.query != "" {
+		// D-04: a pre-filled name that matches nothing opens over every candidate,
+		// as WritePlain lists them, and says so; the query starts empty.
+		m.noMatch, m.query = m.query, ""
+		m = m.refilter()
+	}
+	return m
+}
+
+// noteWidth is the widest the no-match note may be, in cells.
+const noteWidth = 80
+
+// noMatchNote is the line shown when the pre-filled query q matched nothing:
+// `no match for "<q>"`, the query cut short so the line fits noteWidth.
+func noMatchNote(q string) string {
+	const head, tail = "no match for \"", "\""
+	room := noteWidth - lipgloss.Width(head+tail)
+	return head + ansi.Truncate(q, room, "...") + tail
 }
 
 // Result is the chosen id, or cancelled when the user pressed Esc or Ctrl-C. An
@@ -242,16 +261,33 @@ func (m Model) layout() (lines []line, lineOf []int) {
 func (m Model) visibleRows() int {
 	n := m.opts.MaxRows
 	if m.height > 0 {
-		chrome := 3
-		if m.sectioned {
-			chrome = 2
-		}
-		if m.req.Title != "" {
+		chrome := m.chrome()
+		if m.showNote() {
 			chrome++
 		}
 		n = min(n, max(m.height-chrome, 1))
 	}
 	return n
+}
+
+// chrome is the number of terminal lines a frame draws besides the scrolling
+// window and the no-match note (see visibleRows).
+func (m Model) chrome() int {
+	chrome := 3
+	if m.sectioned {
+		chrome = 2
+	}
+	if m.req.Title != "" {
+		chrome++
+	}
+	return chrome
+}
+
+// showNote reports whether the no-match note is drawn: there is one, and the
+// terminal (when its height is known) has room for it besides the chrome and at
+// least one window line; on a shorter terminal the rows win.
+func (m Model) showNote() bool {
+	return m.noMatch != "" && (m.height == 0 || m.height-m.chrome() > 1)
 }
 
 // sectionStarts are the rows of m.shown where a drawn section begins; a flat
@@ -380,6 +416,7 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		_, size := utf8.DecodeLastRuneInString(m.query)
 		m.query = m.query[:len(m.query)-size]
+		m.noMatch = ""
 		return m.refilter(), nil
 	}
 	if msg.Text != "" && msg.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
@@ -394,6 +431,7 @@ func (m Model) typeText(text string) Model {
 		return m
 	}
 	m.query += text
+	m.noMatch = ""
 	return m.refilter()
 }
 
@@ -414,6 +452,11 @@ func (m Model) View() tea.View {
 	// sanitised with the rest of the request; it is never a row or in the filter.
 	if m.req.Title != "" {
 		out = append(out, m.st.title.Render(m.req.Title))
+	}
+	// A pre-filled name that matched nothing (D-04) is named on a faint line of
+	// its own until the user edits the query (and when the terminal has room).
+	if m.showNote() {
+		out = append(out, m.st.faint.Render(noMatchNote(m.noMatch)))
 	}
 	if !m.opts.PromptBottom {
 		out = append(out, promptLine)

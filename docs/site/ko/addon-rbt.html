@@ -1199,7 +1199,7 @@ bug:JIRA-1240	second login bug</code></pre>
 <h2 id="commands"><a class="anchor" href="#commands">명령 참조</a></h2>
 <p>애드온의 명령은 이것이 전부예요. 모두 두 이름으로 쓸 수 있어요. <code>review VERB</code>나 <code>rbt VERB</code>예요. 모든 명령이 <code>-h</code>를 받고, <code>profile</code>, <code>alias</code>, <code>bug</code>는 <code>-h</code>로 하위 명령 개요를 보여 줘요. <code>rbt</code> 뒤의 그 밖의 단어는 진짜 rbt로 넘어가요.</p>
 <h3 id="picking-a-name"><a class="anchor" href="#picking-a-name">이름이 없거나 분명하지 않을 때</a></h3>
-<p>많은 명령이 별칭, 버그, 프로필, 연결처럼 저장해 둔 것의 이름을 받아요. 이름을 정확히 기억하지 않아도 돼요. 이름을 빼먹거나, 아무것과도 맞지 않는 이름을 쓰거나, 여럿과 맞는 이름을 쓰면 명령이 실패하는 대신 <a href="glossary.html#picker">피커(picker)</a>를 열어요. 이름이 없으면 피커가 전부를 보여 주고, 이름이 있으면 입력한 내용이 필터에 채워진 채로 열려요. 정확히 맞는 이름은 바로 실행돼요.</p>
+<p>많은 명령이 별칭, 버그, 프로필, 연결처럼 저장해 둔 것의 이름을 받아요. 이름을 정확히 기억하지 않아도 돼요. 이름을 빼먹거나, 아무것과도 맞지 않는 이름을 쓰거나, 여럿과 맞는 이름을 쓰면 명령이 실패하는 대신 <a href="glossary.html#picker">피커(picker)</a>를 열어요. 이름이 없으면 피커가 전부를 보여 줘요. 여럿과 맞는 이름이면 입력한 내용이 필터에 채워진 채로 열려요. 아무것과도 맞지 않는 이름이면 필터를 비운 채 전부를 보여 주고, 그 위에 흐린 줄 <code>no match for "..."</code>가 나와요. 정확히 맞는 이름은 바로 실행돼요.</p>
 <p><code>alias edit</code>, <code>alias rm</code>, <code>bug show</code>, <code>bug edit</code>, <code>bug rm</code>, <code>profile use</code>, <code>profile edit</code>, <code>profile rm</code>, <code>link</code>, <code>unlink</code>, <code>update</code>가 이렇게 동작해요. 피커에서도 목록 출력에서도 모든 목록의 첫 줄은 열 이름을 알려 줘요.</p>
 <p>피커는 stdout이 아니라 터미널에 그려지기 때문에 <code>$(...)</code> 안에서도 고를 수 있어요. 피커에서는 이런 키가 동작해요.</p>
 <div class="table-wrap">

@@ -1345,3 +1345,60 @@ func TestWritePlainNoMatch(t *testing.T) {
 		t.Errorf("a query that matches still filters:\n%s", some.String())
 	}
 }
+
+// TestInitialQueryNoMatch (D-04, C-WR-01): a pre-filled name that matches
+// nothing opens the picker with the query cleared and every candidate shown, as
+// WritePlain lists them, under one faint `no match for "<q>"` line of at most 80
+// columns. Typing drops the note and filters as usual.
+func TestInitialQueryNoMatch(t *testing.T) {
+	req := threeProfiles()
+	req.Query = "zzzz"
+	m := send(t, New(req), resize(120, 40))
+	l := lines(m)
+	if l[0] != `no match for "zzzz"` || l[1] != "> " {
+		t.Fatalf("first lines = %q, want the note then an empty prompt:\n%s", l[:2], strings.Join(l, "\n"))
+	}
+	if !sgr(styled(m), "2") {
+		t.Errorf("the note is not faint:\n%q", styled(m))
+	}
+	if got := footer(m); got != "3/3" {
+		t.Errorf("footer = %q, want 3/3 (every candidate)", got)
+	}
+	if got := chosen(t, m); got != "p710" {
+		t.Errorf("Enter chose %q, want p710 (the first candidate)", got)
+	}
+	narrowed := send(t, m, typed("p72")...)
+	if l := lines(narrowed); strings.HasPrefix(l[0], "no match") || l[0] != "> p72" || footer(narrowed) != "1/3" {
+		t.Errorf("after typing, the note stays or the filter does not act:\n%s", strings.Join(l, "\n"))
+	}
+
+	// A long name keeps the note within 80 columns.
+	req.Query = strings.Repeat("q", 200)
+	if w := lipgloss.Width(lines(New(req))[0]); w > 80 {
+		t.Errorf("note is %d columns wide, want at most 80", w)
+	}
+	// The note is chrome: it never makes a frame taller than the same picker
+	// without it (a terminal too short for the note and a row drops the note).
+	req.Query = "zzzz"
+	for _, h := range []int{3, 4, 6} {
+		got := lines(send(t, New(req), resize(80, h)))
+		if plain := len(lines(send(t, New(threeProfiles()), resize(80, h)))); len(got) > max(h, plain) {
+			t.Errorf("height %d: %d lines, the same picker without a query draws %d:\n%s", h, len(got), plain, strings.Join(got, "\n"))
+		}
+		if h == 6 && got[0] != `no match for "zzzz"` {
+			t.Errorf("height 6 has room for the note, got %q first", got[0])
+		}
+	}
+	// A sectioned request shows every section.
+	sec := twoSections()
+	sec.Query = "zzzz"
+	s := send(t, New(sec), resize(120, 40))
+	if indexOf(s, "── review requests ──") < 0 || indexOf(s, "── bugs ──") < 0 || footer(s) != "3/3  tab/←→ section" {
+		t.Errorf("sectioned no-match frame:\n%s", strings.Join(lines(s), "\n"))
+	}
+	// A name that matches keeps filtering, with no note.
+	req.Query = "p72"
+	if l := lines(New(req)); l[0] != "> p72" {
+		t.Errorf("a matching query shows %q first, want the prompt", l[0])
+	}
+}
