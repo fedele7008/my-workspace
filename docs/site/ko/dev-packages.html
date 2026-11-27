@@ -253,7 +253,7 @@
 </tr>
 <tr>
 <td><code>caps.go</code></td>
-<td>설치된 rbt가 <code>--api-token</code>을 받아들이는지 rbt에게 직접 물어요(<code>rbt post --help</code>). 의심스러우면 안 받는 쪽으로 판단해요. 답은 <code>rbt-caps.json</code>에 하루 동안 캐시해요(<code>probeRbtCaps</code>, <code>cachedRbtCaps</code>).</td>
+<td>설치된 rbt가 지금 실행하는 동사에서 <code>--api-token</code>을 받아들이는지 rbt에게 직접 물어요(<code>rbt &lt;verb&gt; --help</code>). 의심스러우면 안 받는 쪽으로 판단해요. 답은 동사마다 <code>rbt-caps.json</code>에 하루 동안 캐시하고, <code>rbt --version</code> 줄도 키에 넣어요(<code>probeRbtCaps</code>, <code>rbtVersionLine</code>, <code>cachedRbtCaps</code>).</td>
 </tr>
 <tr>
 <td><code>bugform.go</code></td>

@@ -70,7 +70,7 @@ Notes:
 | `names.go` | Resolves a name that a command takes: an exact name runs at once, otherwise the core's picker opens with the typed text filled in (`resolveName`). It also strips an `alias:` or `bug:` prefix (`parseKindPrefix`) and asks y/N before a removal (`confirmRemove`). |
 | `detect.go` | Finds bug IDs for a new post in the branch name and the branch's commit messages, through local git calls only (`scanGitForBugs`, `detectBugs`). It compiles the profile's `bug_patterns` and holds the built-in default with its ignore list. |
 | `detectform.go` | The checklist a new post shows before rbt runs, for the detected IDs that are not sent automatically (`detectPrompt`). Enter sends the ticked ones and Esc posts without them. |
-| `caps.go` | Asks the installed rbt whether it accepts `--api-token` (`rbt post --help`) and fails closed. The answer is cached in `rbt-caps.json` for a day (`probeRbtCaps`, `cachedRbtCaps`). |
+| `caps.go` | Asks the installed rbt whether it accepts `--api-token` for the verb being run (`rbt <verb> --help`) and fails closed. The answer is cached per verb in `rbt-caps.json` for a day, keyed by the `rbt --version` line too (`probeRbtCaps`, `rbtVersionLine`, `cachedRbtCaps`). |
 | `bugform.go` | The form of `bug add` without an ID: ID, title and note, then the saved review requests to file the bug under, the only list where you tick several. |
 | `fill.go` | The `__fill` handler. Before `config edit rbt` opens `rbt.yaml`, it adds every missing key with its comment and never changes a value (`Fill`, through `ProfileStore.Fill`). |
 

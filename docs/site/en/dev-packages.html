@@ -252,7 +252,7 @@
 </tr>
 <tr>
 <td><code>caps.go</code></td>
-<td>Asks the installed rbt whether it accepts <code>--api-token</code> (<code>rbt post --help</code>) and fails closed. The answer is cached in <code>rbt-caps.json</code> for a day (<code>probeRbtCaps</code>, <code>cachedRbtCaps</code>).</td>
+<td>Asks the installed rbt whether it accepts <code>--api-token</code> for the verb being run (<code>rbt &lt;verb&gt; --help</code>) and fails closed. The answer is cached per verb in <code>rbt-caps.json</code> for a day, keyed by the <code>rbt --version</code> line too (<code>probeRbtCaps</code>, <code>rbtVersionLine</code>, <code>cachedRbtCaps</code>).</td>
 </tr>
 <tr>
 <td><code>bugform.go</code></td>

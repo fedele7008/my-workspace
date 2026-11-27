@@ -895,18 +895,32 @@ func TestPostInertWithoutBugs(t *testing.T) {
 	})
 }
 
-// stubAccepts makes rbtAcceptsAPIToken answer accepted and counts how often it is
-// asked.
+// stubAccepts makes rbtAcceptsAPIToken answer accepted for every verb and counts
+// how often it is asked.
 func stubAccepts(t *testing.T, accepted bool) *int {
 	t.Helper()
 	old := rbtAcceptsAPIToken
 	t.Cleanup(func() { rbtAcceptsAPIToken = old })
 	calls := 0
-	rbtAcceptsAPIToken = func() bool {
+	rbtAcceptsAPIToken = func(string) bool {
 		calls++
 		return accepted
 	}
 	return &calls
+}
+
+// stubAcceptsVerbs makes rbtAcceptsAPIToken answer accepted only for the verbs in
+// accepted, and records the verbs it was asked about.
+func stubAcceptsVerbs(t *testing.T, accepted ...string) *[]string {
+	t.Helper()
+	old := rbtAcceptsAPIToken
+	t.Cleanup(func() { rbtAcceptsAPIToken = old })
+	var asked []string
+	rbtAcceptsAPIToken = func(verb string) bool {
+		asked = append(asked, verb)
+		return slices.Contains(accepted, verb)
+	}
+	return &asked
 }
 
 // tokenProfile is the D-10 profile with an api_token.
@@ -1005,6 +1019,23 @@ func TestBuildPlanAPIToken(t *testing.T) {
 			}
 		})
 	}
+	// A-WR-06: the verb being run is asked about, and only a verb whose own help
+	// lists --api-token gets the token.
+	t.Run("the verb being run is asked; only an accepting verb gets the token", func(t *testing.T) {
+		asked := stubAcceptsVerbs(t, "post")
+		post := buildPlan("post", []string{"HEAD"}, selected(tokenProfile()))
+		status := buildPlan("status", nil, selected(tokenProfile()))
+		if !slices.Equal(*asked, []string{"post", "status"}) {
+			t.Errorf("asked about %q, want [post status]", *asked)
+		}
+		if post.Secret != "s3cret" || !slices.Contains(post.Argv, "--api-token=s3cret") {
+			t.Errorf("post argv %q, secret %q; want the token", post.Argv, post.Secret)
+		}
+		if status.Secret != "" || slices.ContainsFunc(status.Argv, func(w string) bool { return strings.Contains(w, "api-token") }) ||
+			!slices.Equal(status.Notes, []string{tokenNote}) {
+			t.Errorf("status argv %q, secret %q, notes %q; want no token and the note", status.Argv, status.Secret, status.Notes)
+		}
+	})
 	t.Run("a verb without --server in 0.6 never asks", func(t *testing.T) {
 		calls := stubAccepts(t, true)
 		pl := buildPlan("list-repo-types", nil, selected(tokenProfile()))

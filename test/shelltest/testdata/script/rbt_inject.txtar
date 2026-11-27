@@ -177,7 +177,8 @@ cmp home/.reviewboardrc home/rc.orig
 ! exists xdg/config/my-workspace/.reviewboardrc
 
 # D-27, D-28 (RBT-24, RBT-25): a profile's api_token reaches rbt only when rbt itself
-# says it takes --api-token (the wrapper asks `rbt post --help`), as one token right
+# says it takes --api-token for the verb being run (the wrapper asks `rbt <verb>
+# --help`, A-WR-06, and keys its cache by `rbt --version` too), as one token right
 # after --server, and it is never printed. The default fake plays rbt 0.6.3, which
 # has no such option; MW_FAKE_RBT_API_TOKEN=1 makes it play a later rbt that has.
 # The fake prints its post help with cat and awk, so this part keeps /usr/bin and
@@ -194,17 +195,25 @@ stderr '^api_token of rbt profile tok not sent: this rbt does not accept --api-t
 ! stderr s3cret
 ! stdout s3cret
 argvlog tok06.log
+stdout '^rbt \[--version\]$'
 stdout '^rbt \[post\] \[--help\]$'
 stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[HEAD\]$'
 ! stdout 'api-token'
 exists cache3/my-workspace/rbt-caps.json
-# the answer is cached for this rbt: the next call does not ask again
+# the answer is cached for this rbt and verb: the next post does not ask again
 env MW_FAKE_LOG=$WORK/tok06b.log
-exec my-workspace run rbt rbt -- status
+exec my-workspace run rbt rbt -- post HEAD
 stderr '^api_token of rbt profile tok not sent: this rbt does not accept --api-token$'
 argvlog tok06b.log
-stdout '^rbt \[status\] \[--server=https://rb.example.com\]$'
 ! stdout 'help|api-token'
+# another verb asks its own help
+env MW_FAKE_LOG=$WORK/tok06c.log
+exec my-workspace run rbt rbt -- status
+stderr '^api_token of rbt profile tok not sent: this rbt does not accept --api-token$'
+argvlog tok06c.log
+stdout '^rbt \[status\] \[--help\]$'
+stdout '^rbt \[status\] \[--server=https://rb.example.com\]$'
+! stdout 'api-token'
 
 # a later rbt (the switch on, the cached answer removed) gets the token right after
 # --server, and the wrapper prints it nowhere
@@ -220,9 +229,21 @@ argvlog tok07.log
 stdout '^rbt \[post\] \[--help\]$'
 stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--api-token=s3cret\] \[HEAD\]$'
 
-# --dry-run shows the token masked on both streams and runs no rbt (the answer is
-# cached, so not even the probe runs). Bug detection on the new post still reads
-# git, here the logging fake, so the log holds git calls and no rbt call
+# A-WR-06: only a verb whose own help lists --api-token gets the token. The fake's
+# later rbt lists it for post only, so status goes without it
+env MW_FAKE_LOG=$WORK/tok07s.log
+exec my-workspace run rbt rbt -- status
+stderr '^api_token of rbt profile tok not sent: this rbt does not accept --api-token$'
+! stderr s3cret
+argvlog tok07s.log
+stdout '^rbt \[status\] \[--help\]$'
+stdout '^rbt \[status\] \[--server=https://rb.example.com\]$'
+! stdout 'api-token=|s3cret'
+
+# --dry-run shows the token masked on both streams and runs no rbt post (the answer
+# is cached, so the help probe does not run; only `rbt --version`, the cache key,
+# is asked). Bug detection on the new post still reads git, here the logging fake,
+# so the log holds git calls
 env MW_FAKE_LOG=$WORK/tokdry.log
 exec my-workspace run rbt rbt -- --dry-run post HEAD
 stdout '^rbt post --server=https://rb.example.com --api-token=\*\*\*\* HEAD\n$'
@@ -231,7 +252,8 @@ stderr '^injected: --api-token=\*\*\*\* \(profile tok\)$'
 ! stderr s3cret
 argvlog tokdry.log
 stdout '^git '
-! stdout '^rbt'
+stdout '^rbt \[--version\]$'
+! stdout '^rbt \[post'
 
 # a --api-token the user typed goes through as typed, with no second token
 env MW_FAKE_LOG=$WORK/toktyped.log

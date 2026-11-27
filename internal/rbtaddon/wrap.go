@@ -323,7 +323,8 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 // add when the profile has one, the verb takes --server in rbt 0.6, the user did
 // not type --api-token, the wrapper itself injected the profile's own --server
 // (serverInjected) and rbt accepts the option; when rbt does not, a note says it
-// was not sent. A user without a token never makes rbt be asked.
+// was not sent. rbt is asked about the verb being run (A-WR-06). A user without a
+// token never makes rbt be asked.
 //
 // The token is bound to the profile's server (A-CR-01): without the profile's
 // --server on the line, rbt talks to the server the user typed or the one the
@@ -346,7 +347,7 @@ func (pl *Plan) addToken(p Profile, verb string, rest []string, serverInjected b
 		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: %s", matcher.Sanitize(p.Name), why))
 		return
 	}
-	if !rbtAcceptsAPIToken() {
+	if !rbtAcceptsAPIToken(verb) {
 		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: this rbt does not accept --api-token", matcher.Sanitize(p.Name)))
 		return
 	}

@@ -551,7 +551,7 @@ work     https://rb.example.com           ****
 draft    https://rb.example.com</code></pre>
 <figcaption>The token is a made-up example. Lists show it only as <code>****</code>, and the token column appears once a profile has one.</figcaption>
 </figure>
-<p><strong>RBTools 0.6 has no <code>--api-token</code>.</strong> The option came with RBTools 0.7. The add-on never guesses from a version number: it asks rbt itself, by reading <code>rbt post --help</code>, and remembers the answer for a day, or until rbt is replaced. When rbt does not have the option, the token is left out, rbt logs in as it always did, and one line says so:</p>
+<p><strong>RBTools 0.6 has no <code>--api-token</code>.</strong> The option came with RBTools 0.7. The add-on never guesses from a version number: it asks rbt itself, by reading the help of the command you run (such as <code>rbt post --help</code>), and remembers the answer for each command for a day, or until rbt or its version changes. Only a command whose help lists the option gets the token. When rbt does not have the option, the token is left out, rbt logs in as it always did, and one line says so:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rbt --dry-run diff
 <span class="e">→ rbt profile work (linked to p72)</span>

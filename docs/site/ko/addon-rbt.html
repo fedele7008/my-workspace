@@ -551,7 +551,7 @@ work     https://rb.example.com           ****
 draft    https://rb.example.com</code></pre>
 <figcaption>토큰은 지어낸 예시예요. 목록에는 <code>****</code>로만 보이고, token 열은 토큰이 있는 프로필이 생겨야 나타나요.</figcaption>
 </figure>
-<p><strong>RBTools 0.6에는 <code>--api-token</code>이 없어요.</strong> 이 옵션은 RBTools 0.7에 생겼어요. 애드온은 버전 번호로 짐작하지 않고 <code>rbt post --help</code>를 읽어서 rbt에게 직접 물어보고, 그 답을 하루 동안, 또는 rbt가 바뀔 때까지 기억해요. rbt에 이 옵션이 없으면 토큰을 빼고, rbt는 늘 하던 대로 로그인하며, 그렇다고 알려 주는 줄이 하나 나와요.</p>
+<p><strong>RBTools 0.6에는 <code>--api-token</code>이 없어요.</strong> 이 옵션은 RBTools 0.7에 생겼어요. 애드온은 버전 번호로 짐작하지 않고 실행하는 명령의 도움말(예: <code>rbt post --help</code>)을 읽어서 rbt에게 직접 물어보고, 그 답을 명령마다 하루 동안, 또는 rbt나 그 버전이 바뀔 때까지 기억해요. 도움말에 그 옵션이 있는 명령에만 토큰이 붙어요. rbt에 이 옵션이 없으면 토큰을 빼고, rbt는 늘 하던 대로 로그인하며, 그렇다고 알려 주는 줄이 하나 나와요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>rbt --dry-run diff
 <span class="e">→ rbt profile work (linked to p72)</span>

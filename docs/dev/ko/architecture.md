@@ -174,7 +174,7 @@ rbt가 종료 코드 0으로 끝나면 애드온은 보관한 출력에서 rbt 0
 
 그러면 `--server` 토큰 바로 뒤에 `--api-token=TOKEN` 토큰 하나로 들어가요. 토큰은 프로필의 서버에 묶여 있어요. 명령줄에 프로필의 `--server`가 없으면 rbt는 사용자가 입력한 서버나 저장소의 `.reviewboardrc`가 가리키는 서버와 이야기하고, 토큰이 그 호스트로 가게 돼요. 그래서 이때는 rbt에 묻지도 않고, 이유를 한 줄로 알려요. `api_token of rbt profile NAME not sent: --server was typed`나 `...: the profile has no server`예요. rbt가 받지 않으면 아무것도 보내지 않고, `api_token of rbt profile NAME not sent: this rbt does not accept --api-token` 한 줄로 알려요.
 
-기능 확인(`caps.go`)은 버전 번호를 절대 믿지 않아요. 진짜 rbt에서 `rbt post --help`를 실행하는데, 래퍼 표시를 켜고 stdin은 null 장치로, 시간은 5초로 묶고, `--api-token`이라는 단어가 따로 있는지 찾아요(`--api-token-file`은 치지 않아요). 0이 아닌 종료를 포함해 어떤 실패든 '아니요'로 봐요. 확인이 닫힌 쪽으로 실패하므로, 조금이라도 의심스러우면 토큰은 밖으로 나가지 않아요. 답은 코어의 캐시 디렉터리(`MW_CACHE_DIR`)의 `rbt-caps.json`에 원자적으로, 모드 0600으로 24시간 동안 캐시해요. 키는 프로그램의 풀어 낸 경로, 크기, 수정 시각이라서 제자리 업그레이드도 알아채고, rbt 프로그램을 최대 8개까지 기억해요. 실패한 확인은 캐시하지 않아요. 토큰이 없는 사용자는 rbt에 묻게 만드는 일이 없고, `doctor`도 토큰을 가진 프로필이 있을 때만 같은 캐시된 질문을 해요.
+기능 확인(`caps.go`)은 버전 번호를 절대 믿지 않아요. 진짜 rbt에서 지금 실행하는 동사의 `rbt <verb> --help`를 실행하는데(doctor는 `post`로 물어요), 래퍼 표시를 켜고 stdin은 null 장치로, 시간은 5초로 묶고, `--api-token`이라는 단어가 따로 있는지 찾아요(`--api-token-file`은 치지 않아요). 0이 아닌 종료를 포함해 어떤 실패든 '아니요'로 봐요. 확인이 닫힌 쪽으로 실패하므로, 조금이라도 의심스러우면 토큰은 밖으로 나가지 않아요. 답은 코어의 캐시 디렉터리(`MW_CACHE_DIR`)의 `rbt-caps.json`에 원자적으로, 모드 0600으로 24시간 동안 캐시해요. 키는 프로그램의 풀어 낸 경로, 크기, 수정 시각, 동사, 그리고 `rbt --version`이 출력한 첫 줄(또는 그것이 없음)이라서, pip로 rbtools를 올려 진입 스크립트가 그대로여도 제자리 업그레이드를 알아채요. `rbt --version`은 토큰을 보낼 수 있는 호출마다 묻고, 답은 (프로그램, 동사) 단위로 최대 32개까지 기억해요. 토큰은 자기 도움말에 그 옵션이 있는 동사에만 붙어요. 잘못 '예'라고 하면 argparse가 그 옵션을 거부하면서 토큰째 출력하기 때문이에요. 실패한 확인은 캐시하지 않아요. 토큰이 없는 사용자는 rbt에 묻게 만드는 일이 없고, `doctor`도 토큰을 가진 프로필이 있을 때만 같은 캐시된 질문을 해요.
 
 토큰은 절대 출력하지 않아요. `profile.go`의 `maskToken`이 어떤 토큰이든 `****`로 바꾸고, 출력하는 모든 곳이 이 도우미 하나를 써요. `profile ls`의 토큰 열, `--dry-run`의 두 스트림에 나오는 `--api-token=****`, 그리고 계획에서 출력하는 모든 줄이 거치는 `Plan.mask`(실행 실패 메시지 포함)가 그래요. 새로 출력하는 곳도 이 둘 중 하나를 거쳐야 해요. 토큰이 나타나는 다른 유일한 곳은 rbt의 argv인데, 여기에는 애드온이 없앨 수 없는 한계가 있어요. rbt가 도는 동안 토큰을 포함한 명령줄이 같은 컴퓨터의 다른 프로세스에 보여요. 예를 들어 `ps`로요. 프로필 명령에서 `--api-token=`으로 입력한 토큰도 마찬가지이고, 그 명령이 한 번 알려 줘요. 그래서 rbt 안내는 폼의 숨김 칸을 권해요. 내보내기는 사용자가 `--with-rbt-tokens`로 요청하지 않으면 모든 토큰을 빼요([내보내기 추가 항목](addon-protocol.md#export-extras)).
 
@@ -488,7 +488,7 @@ repo 애드온의 `__doctor`는 체크아웃을 프로필과 견주어 보기도
 | `rbt.yaml` | config | rbt 애드온의 프로필, 기본 프로필, repo 링크. 애드온 자신의 파일이에요(`MW_ADDON_CONFIG`). |
 | `rbt.reviews.yaml` | config | rbt 애드온의 버그와 리뷰 요청 별칭. 설정 디렉터리에서 `rbt.yaml` 옆에 있어요. |
 | `rbt/state.json` | state | 사용자가 rbt 링크 제안을 거절한 repo. 편의 기능이라서 파일이 없거나 깨져도 경고만 나와요. |
-| `rbt-caps.json` | cache | rbt 프로그램마다 `--api-token`을 받는지에 대한 답. 경로, 크기, 수정 시각으로 구분하고 24시간 동안 믿어요. `api_token`이 있는 프로필이 있을 때만 써요. |
+| `rbt-caps.json` | cache | rbt 프로그램과 동사마다 `--api-token`을 받는지에 대한 답. 경로, 크기, 수정 시각, 동사, `rbt --version` 줄로 구분하고 24시간 동안 믿어요. `api_token`이 있는 프로필이 있을 때만 써요. |
 | `init-last-good-<shell>.json` | cache | 셸 하나의 마지막 정상 init 스크립트와 유효 설정 |
 | `manifests/<name>.json` | cache | 애드온 실행 파일 하나의 캐시된 매니페스트, 또는 결정적인 실패 결과. 항목에 세대 번호(`manifestCacheGen`, 지금은 6)가 있어서, 필드가 생기기 전에 캐시된 매니페스트는 다시 읽어요. |
 | `backups/<timestamp>/` | state | import, `doctor --fix`, `config edit`, `addons enable`의 대체 경로가 바꾼 모든 파일과 import가 덮어쓴 작업 트리 폴더의 옛 사본: `core/`, 애드온마다 폴더 하나, `rc/<shell>/`. 첫 복사 때 만들어지고, 도구가 지우지는 않아요. |

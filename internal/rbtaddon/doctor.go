@@ -223,7 +223,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pr.tokenAccepted = rbtAcceptsAPIToken()
+			pr.tokenAccepted = rbtAcceptsAPIToken("post")
 		}()
 	}
 	if lookErr == nil {

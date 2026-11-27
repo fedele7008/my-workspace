@@ -263,7 +263,7 @@
 <li>설치된 rbt가 이 옵션을 받는다고 답해요.</li>
 </ul>
 <p>그러면 <code>--server</code> 토큰 바로 뒤에 <code>--api-token=TOKEN</code> 토큰 하나로 들어가요. 토큰은 프로필의 서버에 묶여 있어요. 명령줄에 프로필의 <code>--server</code>가 없으면 rbt는 사용자가 입력한 서버나 저장소의 <code>.reviewboardrc</code>가 가리키는 서버와 이야기하고, 토큰이 그 호스트로 가게 돼요. 그래서 이때는 rbt에 묻지도 않고, 이유를 한 줄로 알려요. <code>api_token of rbt profile NAME not sent: --server was typed</code>나 <code>...: the profile has no server</code>예요. rbt가 받지 않으면 아무것도 보내지 않고, <code>api_token of rbt profile NAME not sent: this rbt does not accept --api-token</code> 한 줄로 알려요.</p>
-<p>기능 확인(<code>caps.go</code>)은 버전 번호를 절대 믿지 않아요. 진짜 rbt에서 <code>rbt post --help</code>를 실행하는데, 래퍼 표시를 켜고 stdin은 null 장치로, 시간은 5초로 묶고, <code>--api-token</code>이라는 단어가 따로 있는지 찾아요(<code>--api-token-file</code>은 치지 않아요). 0이 아닌 종료를 포함해 어떤 실패든 '아니요'로 봐요. 확인이 닫힌 쪽으로 실패하므로, 조금이라도 의심스러우면 토큰은 밖으로 나가지 않아요. 답은 코어의 캐시 디렉터리(<code>MW_CACHE_DIR</code>)의 <code>rbt-caps.json</code>에 원자적으로, 모드 0600으로 24시간 동안 캐시해요. 키는 프로그램의 풀어 낸 경로, 크기, 수정 시각이라서 제자리 업그레이드도 알아채고, rbt 프로그램을 최대 8개까지 기억해요. 실패한 확인은 캐시하지 않아요. 토큰이 없는 사용자는 rbt에 묻게 만드는 일이 없고, <code>doctor</code>도 토큰을 가진 프로필이 있을 때만 같은 캐시된 질문을 해요.</p>
+<p>기능 확인(<code>caps.go</code>)은 버전 번호를 절대 믿지 않아요. 진짜 rbt에서 지금 실행하는 동사의 <code>rbt &lt;verb&gt; --help</code>를 실행하는데(doctor는 <code>post</code>로 물어요), 래퍼 표시를 켜고 stdin은 null 장치로, 시간은 5초로 묶고, <code>--api-token</code>이라는 단어가 따로 있는지 찾아요(<code>--api-token-file</code>은 치지 않아요). 0이 아닌 종료를 포함해 어떤 실패든 '아니요'로 봐요. 확인이 닫힌 쪽으로 실패하므로, 조금이라도 의심스러우면 토큰은 밖으로 나가지 않아요. 답은 코어의 캐시 디렉터리(<code>MW_CACHE_DIR</code>)의 <code>rbt-caps.json</code>에 원자적으로, 모드 0600으로 24시간 동안 캐시해요. 키는 프로그램의 풀어 낸 경로, 크기, 수정 시각, 동사, 그리고 <code>rbt --version</code>이 출력한 첫 줄(또는 그것이 없음)이라서, pip로 rbtools를 올려 진입 스크립트가 그대로여도 제자리 업그레이드를 알아채요. <code>rbt --version</code>은 토큰을 보낼 수 있는 호출마다 묻고, 답은 (프로그램, 동사) 단위로 최대 32개까지 기억해요. 토큰은 자기 도움말에 그 옵션이 있는 동사에만 붙어요. 잘못 '예'라고 하면 argparse가 그 옵션을 거부하면서 토큰째 출력하기 때문이에요. 실패한 확인은 캐시하지 않아요. 토큰이 없는 사용자는 rbt에 묻게 만드는 일이 없고, <code>doctor</code>도 토큰을 가진 프로필이 있을 때만 같은 캐시된 질문을 해요.</p>
 <p>토큰은 절대 출력하지 않아요. <code>profile.go</code>의 <code>maskToken</code>이 어떤 토큰이든 <code>****</code>로 바꾸고, 출력하는 모든 곳이 이 도우미 하나를 써요. <code>profile ls</code>의 토큰 열, <code>--dry-run</code>의 두 스트림에 나오는 <code>--api-token=****</code>, 그리고 계획에서 출력하는 모든 줄이 거치는 <code>Plan.mask</code>(실행 실패 메시지 포함)가 그래요. 새로 출력하는 곳도 이 둘 중 하나를 거쳐야 해요. 토큰이 나타나는 다른 유일한 곳은 rbt의 argv인데, 여기에는 애드온이 없앨 수 없는 한계가 있어요. rbt가 도는 동안 토큰을 포함한 명령줄이 같은 컴퓨터의 다른 프로세스에 보여요. 예를 들어 <code>ps</code>로요. 프로필 명령에서 <code>--api-token=</code>으로 입력한 토큰도 마찬가지이고, 그 명령이 한 번 알려 줘요. 그래서 rbt 안내는 폼의 숨김 칸을 권해요. 내보내기는 사용자가 <code>--with-rbt-tokens</code>로 요청하지 않으면 모든 토큰을 빼요(<a href="dev-addon-protocol.html#export-extras">내보내기 추가 항목</a>).</p>
 <h2 id="capability-queries"><a class="anchor" href="#capability-queries">기능 질의</a></h2>
 <p>어떤 애드온은 다른 애드온만 아는 답이 필요할 때가 있어요. 애드온은 다른 애드온을 읽거나 실행하지 않고, 대신 코어에게 물어요.</p>
@@ -556,7 +556,7 @@
 <tr>
 <td><code>rbt-caps.json</code></td>
 <td>cache</td>
-<td>rbt 프로그램마다 <code>--api-token</code>을 받는지에 대한 답. 경로, 크기, 수정 시각으로 구분하고 24시간 동안 믿어요. <code>api_token</code>이 있는 프로필이 있을 때만 써요.</td>
+<td>rbt 프로그램과 동사마다 <code>--api-token</code>을 받는지에 대한 답. 경로, 크기, 수정 시각, 동사, <code>rbt --version</code> 줄로 구분하고 24시간 동안 믿어요. <code>api_token</code>이 있는 프로필이 있을 때만 써요.</td>
 </tr>
 <tr>
 <td><code>init-last-good-&lt;shell&gt;.json</code></td>

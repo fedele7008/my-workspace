@@ -15,7 +15,7 @@ import (
 // No host test ever asks the developer's real rbt what it accepts: a test that
 // wants an answer stubs rbtAcceptsAPIToken, and the caps tests below drive the
 // real functions with their own scripts.
-func init() { rbtAcceptsAPIToken = func() bool { return false } }
+func init() { rbtAcceptsAPIToken = func(string) bool { return false } }
 
 // capsScript writes an executable /bin/sh script with body and returns its path.
 func capsScript(t *testing.T, body string) string {
@@ -59,7 +59,7 @@ func TestProbeRbtCaps(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := probeRbtCaps(context.Background(), capsScript(t, "cat '"+fixture+"'"))
+			got, err := probeRbtCaps(context.Background(), capsScript(t, "cat '"+fixture+"'"), "post")
 			if err != nil || got.APIToken {
 				t.Errorf("probe of the real %s help = %+v, %v; want APIToken false, no error", rel, got, err)
 			}
@@ -68,28 +68,28 @@ func TestProbeRbtCaps(t *testing.T) {
 	t.Run("the fake plays 0.6.3 by default and a later rbt with the switch", func(t *testing.T) {
 		rbt := fakeRbtForCaps(t)
 		t.Setenv("MW_FAKE_RBT_API_TOKEN", "")
-		if got, err := probeRbtCaps(context.Background(), rbt); err != nil || got.APIToken {
+		if got, err := probeRbtCaps(context.Background(), rbt, "post"); err != nil || got.APIToken {
 			t.Errorf("default fake = %+v, %v; want not accepted", got, err)
 		}
 		t.Setenv("MW_FAKE_RBT_API_TOKEN", "1")
-		if got, err := probeRbtCaps(context.Background(), rbt); err != nil || !got.APIToken {
+		if got, err := probeRbtCaps(context.Background(), rbt, "post"); err != nil || !got.APIToken {
 			t.Errorf("fake with MW_FAKE_RBT_API_TOKEN=1 = %+v, %v; want accepted", got, err)
 		}
 	})
 	t.Run("the option on stderr only counts", func(t *testing.T) {
-		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token TOKEN   The API token.' >&2"))
+		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token TOKEN   The API token.' >&2"), "post")
 		if err != nil || !got.APIToken {
 			t.Errorf("stderr-only help = %+v, %v; want accepted", got, err)
 		}
 	})
 	t.Run("a longer option of the same stem does not count", func(t *testing.T) {
-		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token-file FILE'"))
+		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token-file FILE'"), "post")
 		if err != nil || got.APIToken {
 			t.Errorf("--api-token-file only = %+v, %v; want not accepted", got, err)
 		}
 	})
 	t.Run("a non-zero exit fails closed", func(t *testing.T) {
-		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token TOKEN'; exit 1"))
+		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token TOKEN'; exit 1"), "post")
 		if err == nil || got.APIToken {
 			t.Errorf("exit 1 after listing it = %+v, %v; want not accepted with an error", got, err)
 		}
@@ -99,7 +99,7 @@ func TestProbeRbtCaps(t *testing.T) {
 		capsProbeTimeout = 200 * time.Millisecond
 		t.Cleanup(func() { capsProbeTimeout = old })
 		start := time.Now()
-		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token TOKEN'; sleep 5"))
+		got, err := probeRbtCaps(context.Background(), capsScript(t, "echo '  --api-token TOKEN'; sleep 5"), "post")
 		if err == nil || got.APIToken {
 			t.Errorf("slow rbt = %+v, %v; want not accepted with an error", got, err)
 		}
@@ -108,36 +108,76 @@ func TestProbeRbtCaps(t *testing.T) {
 		}
 	})
 	t.Run("a missing program fails closed", func(t *testing.T) {
-		got, err := probeRbtCaps(context.Background(), filepath.Join(t.TempDir(), "nosuch"))
+		got, err := probeRbtCaps(context.Background(), filepath.Join(t.TempDir(), "nosuch"), "post")
 		if err == nil || got.APIToken {
 			t.Errorf("missing rbt = %+v, %v; want not accepted with an error", got, err)
 		}
 	})
-	t.Run("it asks post --help, with the wrapper marker and no input", func(t *testing.T) {
+	// A-WR-06: the help of the verb being run is asked, not always post's.
+	t.Run("it asks <verb> --help, with the wrapper marker and no input", func(t *testing.T) {
 		args := filepath.Join(t.TempDir(), "args")
 		t.Setenv(envWrapActive, "")
 		body := `printf '%s\n' "$*" > '` + args + `'
 if [ "$MW_RBT_WRAP_ACTIVE" = 1 ] && [ ! -t 0 ] && ! IFS= read -r line; then
   echo '  --api-token TOKEN'
 fi`
-		got, err := probeRbtCaps(context.Background(), capsScript(t, body))
-		if err != nil || !got.APIToken {
-			t.Errorf("probe = %+v, %v; want accepted (MW_RBT_WRAP_ACTIVE=1, stdin empty and not a terminal)", got, err)
+		for _, verb := range []string{"post", "status"} {
+			got, err := probeRbtCaps(context.Background(), capsScript(t, body), verb)
+			if err != nil || !got.APIToken {
+				t.Errorf("probe = %+v, %v; want accepted (MW_RBT_WRAP_ACTIVE=1, stdin empty and not a terminal)", got, err)
+			}
+			if b, _ := os.ReadFile(args); string(b) != verb+" --help\n" {
+				t.Errorf("probe arguments = %q, want %q", b, verb+" --help\n")
+			}
 		}
-		if b, _ := os.ReadFile(args); string(b) != "post --help\n" {
-			t.Errorf("probe arguments = %q, want %q", b, "post --help\n")
+	})
+}
+
+// TestRbtVersionLine (A-WR-06): the version that keys the cache is the first line
+// rbt --version prints on either stream (RBTools 0.6 prints it on stderr), asked
+// with the wrapper marker and no input; any failure is "" (its absence), never an
+// error.
+func TestRbtVersionLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"stderr", "echo 'RBTools 0.6.3' >&2", "RBTools 0.6.3"},
+		{"stdout, first line, trimmed", "printf '  RBTools 0.7.1  \\nmore\\n'", "RBTools 0.7.1"},
+		{"a non-zero exit is absence", "echo 'RBTools 9' >&2; exit 2", ""},
+		{"no output is absence", "exit 0", ""},
+		{"only the marker run answers", `[ "$MW_RBT_WRAP_ACTIVE" = 1 ] && [ "$*" = --version ] && [ ! -t 0 ] && echo ok`, "ok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envWrapActive, "")
+			if got := rbtVersionLine(context.Background(), capsScript(t, tc.body)); got != tc.want {
+				t.Errorf("version = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("a long line is cut", func(t *testing.T) {
+		got := rbtVersionLine(context.Background(), capsScript(t, "printf '%0300d\\n' 0"))
+		if len(got) != maxVersionLine {
+			t.Errorf("version is %d bytes, want %d", len(got), maxVersionLine)
+		}
+	})
+	t.Run("a missing program is absence", func(t *testing.T) {
+		if got := rbtVersionLine(context.Background(), filepath.Join(t.TempDir(), "nosuch")); got != "" {
+			t.Errorf("version = %q, want empty", got)
 		}
 	})
 }
 
 // stubCapsProbe replaces the probe with one that counts its calls and answers
-// accepted (or err), and pins the clock at now. It returns the call counter.
+// accepted (or err), pins the clock at now and the version rbt reports at
+// capsTestVersion. It returns the call counter.
 func stubCapsProbe(t *testing.T, now *time.Time, err error) *int {
 	t.Helper()
-	oldProbe, oldNow := capsProbe, capsNow
-	t.Cleanup(func() { capsProbe, capsNow = oldProbe, oldNow })
+	oldProbe, oldNow, oldVersion := capsProbe, capsNow, capsVersion
+	t.Cleanup(func() { capsProbe, capsNow, capsVersion = oldProbe, oldNow, oldVersion })
+	capsTestVersion = "RBTools 0.7.1"
+	capsVersion = func(context.Context, string) string { return capsTestVersion }
 	calls := 0
-	capsProbe = func(context.Context, string) (rbtCaps, error) {
+	capsProbe = func(context.Context, string, string) (rbtCaps, error) {
 		calls++
 		if err != nil {
 			return rbtCaps{}, err
@@ -148,8 +188,11 @@ func stubCapsProbe(t *testing.T, now *time.Time, err error) *int {
 	return &calls
 }
 
+// capsTestVersion is what the stubbed rbt --version prints.
+var capsTestVersion string
+
 // TestRbtCapsCache: the answer is cached under the cache dir, keyed by the rbt
-// path, size and mtime, for 24 hours; anything that does not match, a corrupt file
+// path, size, mtime, verb and version (A-WR-06), for 24 hours; anything that does not match, a corrupt file
 // or no cache dir means one more probe (D-27, Pitfall 8).
 func TestRbtCapsCache(t *testing.T) {
 	setup := func(t *testing.T) (rbt, dir string, now *time.Time) {
@@ -158,9 +201,16 @@ func TestRbtCapsCache(t *testing.T) {
 		n := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 		return rbt, dir, &n
 	}
+	askVerb := func(t *testing.T, rbt, verb, dir string) {
+		t.Helper()
+		got, err := cachedRbtCaps(rbt, verb, dir)
+		if err != nil || !got.APIToken {
+			t.Fatalf("cachedRbtCaps = %+v, %v; want accepted", got, err)
+		}
+	}
 	ask := func(t *testing.T, rbt, dir string) {
 		t.Helper()
-		got, err := cachedRbtCaps(rbt, dir)
+		got, err := cachedRbtCaps(rbt, "post", dir)
 		if err != nil || !got.APIToken {
 			t.Fatalf("cachedRbtCaps = %+v, %v; want accepted", got, err)
 		}
@@ -187,8 +237,11 @@ func TestRbtCapsCache(t *testing.T) {
 		}
 		st, _ := os.Stat(rbt)
 		e := c.Entries[0]
-		if e.Path != rbt || e.Size != st.Size() || !e.MTime.Equal(st.ModTime()) || !e.Checked.Equal(*now) || !e.APIToken {
-			t.Errorf("entry = %+v, want path %s, size %d, mtime %s, checked %s, api_token true", e, rbt, st.Size(), st.ModTime(), now)
+		if e.Path != rbt || e.Verb != "post" || e.Version != "RBTools 0.7.1" || e.Size != st.Size() || !e.MTime.Equal(st.ModTime()) || !e.Checked.Equal(*now) || !e.APIToken {
+			t.Errorf("entry = %+v, want path %s, verb post, version RBTools 0.7.1, size %d, mtime %s, checked %s, api_token true", e, rbt, st.Size(), st.ModTime(), now)
+		}
+		if c.Schema != 2 {
+			t.Errorf("schema = %d, want 2", c.Schema)
 		}
 		*now = now.Add(23 * time.Hour)
 		ask(t, rbt, dir)
@@ -263,6 +316,48 @@ func TestRbtCapsCache(t *testing.T) {
 			t.Errorf("cache after a corrupt file = %q, want it rewritten", raw)
 		}
 	})
+	t.Run("a different verb has its own entry", func(t *testing.T) {
+		rbt, dir, now := setup(t)
+		calls := stubCapsProbe(t, now, nil)
+		for range 2 {
+			askVerb(t, rbt, "post", dir)
+			askVerb(t, rbt, "status", dir)
+		}
+		if *calls != 2 {
+			t.Errorf("probes = %d, want 2 (one per verb)", *calls)
+		}
+	})
+	t.Run("a changed version probes again, even with the same entry script", func(t *testing.T) {
+		rbt, dir, now := setup(t)
+		calls := stubCapsProbe(t, now, nil)
+		ask(t, rbt, dir)
+		capsTestVersion = "RBTools 0.6.3"
+		ask(t, rbt, dir)
+		capsTestVersion = "" // rbt --version failed: its absence is a key too
+		ask(t, rbt, dir)
+		ask(t, rbt, dir)
+		if *calls != 3 {
+			t.Errorf("probes = %d, want 3", *calls)
+		}
+	})
+	t.Run("a schema 1 cache (no verb, no version) is not trusted", func(t *testing.T) {
+		rbt, dir, now := setup(t)
+		calls := stubCapsProbe(t, now, nil)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := os.Stat(rbt)
+		old, _ := json.Marshal(map[string]any{"schema": 1, "entries": []map[string]any{{
+			"path": rbt, "size": st.Size(), "mtime": st.ModTime(), "checked": *now, "api_token": true,
+		}}})
+		if err := os.WriteFile(filepath.Join(dir, "rbt-caps.json"), old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ask(t, rbt, dir)
+		if *calls != 1 {
+			t.Errorf("probes = %d, want 1", *calls)
+		}
+	})
 	t.Run("a different rbt path has its own entry", func(t *testing.T) {
 		rbt, dir, now := setup(t)
 		calls := stubCapsProbe(t, now, nil)
@@ -288,7 +383,7 @@ func TestRbtCapsCache(t *testing.T) {
 		rbt, dir, now := setup(t)
 		calls := stubCapsProbe(t, now, errors.New("timed out after 5s"))
 		for range 2 {
-			if got, err := cachedRbtCaps(rbt, dir); err == nil || got.APIToken {
+			if got, err := cachedRbtCaps(rbt, "post", dir); err == nil || got.APIToken {
 				t.Errorf("cachedRbtCaps = %+v, %v; want not accepted with an error", got, err)
 			}
 		}
@@ -306,14 +401,14 @@ func TestRbtCapsCache(t *testing.T) {
 		t.Cleanup(func() { lookRbt = oldLook })
 		lookRbt = func() (string, error) { return rbt, nil }
 		t.Setenv(protocol.EnvCacheDir, dir)
-		if !installedRbtAcceptsAPIToken() || !installedRbtAcceptsAPIToken() {
+		if !installedRbtAcceptsAPIToken("post") || !installedRbtAcceptsAPIToken("post") {
 			t.Error("installedRbtAcceptsAPIToken = false, want true")
 		}
 		if *calls != 1 {
 			t.Errorf("probes = %d, want 1", *calls)
 		}
 		lookRbt = func() (string, error) { return "", errors.New("not found") }
-		if installedRbtAcceptsAPIToken() {
+		if installedRbtAcceptsAPIToken("post") {
 			t.Error("no rbt on PATH answered accepted")
 		}
 		if *calls != 1 {

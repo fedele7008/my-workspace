@@ -72,7 +72,7 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 | `names.go` | 명령이 받는 이름을 해석해요. 정확한 이름이면 바로 실행하고, 아니면 입력한 글자를 채운 채 코어의 피커를 열어요(`resolveName`). `alias:`나 `bug:` 접두사를 떼어 내고(`parseKindPrefix`), 지우기 전에 y/N을 물어요(`confirmRemove`). |
 | `detect.go` | 새 post에 쓸 버그 ID를 브랜치 이름과 그 브랜치의 커밋 메시지에서 찾아요. 로컬 git 호출만 써요(`scanGitForBugs`, `detectBugs`). 프로필의 `bug_patterns`를 컴파일하고, 무시 목록이 딸린 기본 패턴도 여기에 있어요. |
 | `detectform.go` | 새 post가 rbt를 실행하기 전에 보여 주는 체크리스트예요. 자동으로 보내지 않는 ID를 보여 줘요(`detectPrompt`). Enter는 체크한 것을 보내고, Esc는 그것 없이 올려요. |
-| `caps.go` | 설치된 rbt가 `--api-token`을 받아들이는지 rbt에게 직접 물어요(`rbt post --help`). 의심스러우면 안 받는 쪽으로 판단해요. 답은 `rbt-caps.json`에 하루 동안 캐시해요(`probeRbtCaps`, `cachedRbtCaps`). |
+| `caps.go` | 설치된 rbt가 지금 실행하는 동사에서 `--api-token`을 받아들이는지 rbt에게 직접 물어요(`rbt <verb> --help`). 의심스러우면 안 받는 쪽으로 판단해요. 답은 동사마다 `rbt-caps.json`에 하루 동안 캐시하고, `rbt --version` 줄도 키에 넣어요(`probeRbtCaps`, `rbtVersionLine`, `cachedRbtCaps`). |
 | `bugform.go` | ID 없이 실행한 `bug add`의 폼이에요. ID, 제목, 메모를 묻고, 버그를 넣을 저장된 리뷰 요청을 보여 줘요. 여러 개를 체크할 수 있는 유일한 목록이에요. |
 | `fill.go` | `__fill` 핸들러예요. `config edit rbt`가 `rbt.yaml`을 열기 전에 빠진 키를 주석과 함께 모두 더하고, 값은 절대 바꾸지 않아요(`Fill`, `ProfileStore.Fill`을 거쳐요). |
 
