@@ -1493,7 +1493,7 @@ shells:    none recorded</code></pre>
 <span class="e">export: bundle contains 1 secrets (rbt: rbt api_token (profile work))</span>
 <span class="e">export:   token in rbt/rbt.yaml line 19 (rbt api_token (profile work))</span>
 /home/you/bundles/work-token.mwbundle</code></pre>
-<figcaption>The first export leaves the token of the profile work out. The second packs it. When the token is also written somewhere else in <code>rbt.yaml</code>, for example in a comment, the export stops instead of sending it, and says so without showing the token. Both exports, with or without <code>--with-rbt-tokens</code>, also stop when <code>rbt.yaml</code> holds more than one YAML document (a line <code>---</code> starts another), because only the first is read.</figcaption>
+<figcaption>The first export leaves the token of the profile work out. The second packs it. When the token is also written somewhere else in <code>rbt.yaml</code>, for example in a comment, the export stops instead of sending it. Both exports, with or without <code>--with-rbt-tokens</code>, also stop when <code>rbt.yaml</code> holds more than one YAML document (a line <code>---</code> starts another), because only the first is read. Either stop prints only <code>my-workspace: export: add-on rbt: exit status 1</code>, and <a href="troubleshooting.html#export-stopped-at-rbt-yaml">Export stops at the rbt add-on</a> says how to find and fix the cause.</figcaption>
 </figure>
 <p>On the new machine, the import merges as everywhere else: what you already have there wins, and the import says what it kept. The cookie file is written only when the new machine has none, with mode 600, and never replaces a login you already have.</p>
 <figure class="term" data-ui>

@@ -491,6 +491,16 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 <p><strong>You see:</strong> <code>repo ls</code> marks the profile with <code>✗</code>, a jump says the folder is missing, and <code>my-workspace doctor</code> reports <code>NAME: PATH is missing</code>.</p>
 <p><strong>Why:</strong> you renamed or moved a checkout, or the folder that holds your checkouts, by hand. <code>repo.yaml</code> still has the old place.</p>
 <p><strong>Fix:</strong> for one checkout, run <code>repo edit NAME --path DIR</code> with its new folder, or change the <code>Folder</code> field in the form that <code>repo edit NAME</code> opens. When doctor finds a clone of the same remote next to the old place, its fix line already names that folder. For a parent folder you renamed, run <code>repo relocate OLD NEW</code>, and add <code>--dry-run</code> first to see the plan. If the <code>work_root</code> setting pointed into the old folder, <code>repo relocate</code> prints the new value and the command to change it, <code>my-workspace config edit repo --file settings</code>. Next time, let the tool rename it: <code>repo mv NAME NEWNAME</code> renames the folder and updates the profile in one step. See <a href="addon-repo.html#repo-edit">repo edit</a>, <a href="addon-repo.html#repo-mv">repo mv</a> and <a href="addon-repo.html#repo-relocate">repo relocate</a>.</p>
+<h3 id="repo-rm-asks-first"><a class="anchor" href="#repo-rm-asks-first">repo rm asks before it removes</a></h3>
+<p><strong>You see:</strong> <code>repo rm</code> stops at a question, and any answer other than y prints <code>repo rm: nothing removed</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>repo rm prod-7.3
+remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N]
+<span class="e">repo rm: nothing removed</span></code></pre>
+<figcaption>Enter alone is a no. The exit code is 0, because not removing is what you chose.</figcaption>
+</figure>
+<p><strong>Why:</strong> on a terminal, removing always asks first, whether you typed the name or picked it, so a slip of the finger never forgets a profile. Only <code>y</code> or <code>yes</code> removes. The question is read from the terminal itself, never from stdin, so piping <code>yes</code> into the command does not answer it. <code>review alias rm</code>, <code>review bug rm</code> and <code>review profile rm</code> ask the same way and print <code>nothing removed</code>.</p>
+<p><strong>Fix:</strong> answer <code>y</code> to remove. A script has no terminal, so there an exact name is removed without asking. A missing or unclear name lists the candidates and exits 75 instead, so a script never removes a guess. If you see <code>cannot ask for confirmation</code>, the terminal could not be read: nothing was removed, and the exit code is 1. <code>repo rm</code> never touches the folder, whatever you answer. See <a href="addon-repo.html#repo-rm">repo rm</a>.</p>
 <h2 id="ctrl-z-and-ctrl-c"><a class="anchor" href="#ctrl-z-and-ctrl-c">Ctrl-Z and Ctrl-C</a></h2>
 <p>These entries cover the two keys that pause or stop a command. The repo commands handle both with care, so your terminal and your files stay in a good state.</p>
 <h3 id="ctrl-z-does-nothing-in-the-picker-or-a-form"><a class="anchor" href="#ctrl-z-does-nothing-in-the-picker-or-a-form">Ctrl-Z does nothing in the picker or a form</a></h3>
@@ -656,6 +666,78 @@ config.yaml is broken. [e]dit again, [r]estore the backup, [k]eep it as it is? [
 </figure>
 <p><strong>Why:</strong> when a repo is renamed, the core tells the other add-ons, so the rbt add-on can move the link to the new name. The core does that only when <code>MW_EVENT_DEPTH</code> is not set, because the core sets it itself while it tells add-ons, to stop a loop. If you exported <code>MW_EVENT_DEPTH</code> in your own shell, no event is delivered from that shell. The rename itself worked.</p>
 <p><strong>Fix:</strong> run <code>unset MW_EVENT_DEPTH</code> (in fish, <code>set -e MW_EVENT_DEPTH</code>), and remove it from your rc file. Then move the link yourself: <code>review link p72b work</code> and <code>review unlink p72</code>. <a href="configuration.html#environment-variables">Environment variables</a> lists it.</p>
+<h3 id="api-token-not-sent"><a class="anchor" href="#api-token-not-sent">api_token not sent</a></h3>
+<p><strong>You see:</strong> one line on stderr before rbt starts, and then rbt runs as it always did, without the token:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">api_token of rbt profile work not sent: --server was typed</span>
+<span class="e">api_token of rbt profile work not sent: the profile has no server</span>
+<span class="e">api_token of rbt profile work not sent: this rbt does not accept --api-token</span></code></pre>
+<figcaption>The three reasons. A call prints only one of them.</figcaption>
+</figure>
+<p><strong>Why:</strong> the profile holds an <a href="glossary.html#api-token">API token</a>, and the add-on keeps it back on purpose. The token belongs to the profile's own server, so it goes to rbt only together with the profile's <code>--server</code>. When you type <code>--server</code> yourself, or the profile has no server, rbt may talk to another server, and the token would go there too. The third line means that this rbt has no <code>--api-token</code> option. RBTools 0.6 has none. The add-on asks rbt itself, from the help of the command you run, and remembers the answer for a day, or until rbt or its version changes. None of these lines shows the token.</p>
+<p><strong>Fix:</strong> nothing is broken: rbt logs in as before. To use the token, drop the <code>--server</code> you typed, or give the profile its server with <code>review profile edit work --server https://rb.example.com</code>. For the third line, the token waits in the profile until you install an RBTools that has <code>--api-token</code> (0.7 or later). To remove the token, run <code>review profile edit work --api-token=-</code>. See <a href="addon-rbt.html#api-token">API token</a>.</p>
+<h3 id="api-token-not-checked"><a class="anchor" href="#api-token-not-checked">Doctor says api_token not checked</a></h3>
+<p><strong>You see:</strong> a warning in the rbt section of <code>my-workspace doctor</code>:</p>
+<figure class="term" data-ui>
+<pre><code>  ! rbt profile work: api_token not checked: could not ask rbt whether it accepts --api-token (timed out after 5s)
+    fix: check that rbt runs: rbt-ordinary post --help; until then the token is not sent</code></pre>
+<figcaption>The text in parentheses says how the check ended, for example <code>rbt not found</code> or <code>exit status 1</code>.</figcaption>
+</figure>
+<p><strong>Why:</strong> to know whether the token can be used, doctor runs <code>rbt post --help</code> and looks for <code>--api-token</code>. This time rbt did not answer: it is missing, it failed, or it took longer than 5 seconds. Doctor does not guess, so it says the check failed rather than that rbt cannot take the token. Until a check succeeds, the wrapper does not send the token either, and rbt logs in as before.</p>
+<p><strong>Fix:</strong> run the command on the fix line and read what rbt says. Mend that first, for example by installing RBTools or fixing its Python setup, then run <code>my-workspace doctor</code> again. A profile with a token but no server gets <code>api_token is not used: the profile has no server</code> instead. Give it one with <code>review profile edit work --server https://rb.example.com</code>.</p>
+<h3 id="rbt-yaml-readable-by-others"><a class="anchor" href="#rbt-yaml-readable-by-others">Doctor says others can read rbt.yaml</a></h3>
+<p><strong>You see:</strong> a warning in the rbt section of <code>my-workspace doctor</code>:</p>
+<figure class="term" data-ui>
+<pre><code>  ! rbt.yaml holds an api_token and others can read it (mode 644)
+    fix: make it private: chmod 600 /home/you/.config/my-workspace/rbt.yaml</code></pre>
+</figure>
+<p><strong>Why:</strong> a profile in <code>rbt.yaml</code> holds an <a href="glossary.html#api-token">API token</a>, and the file's mode lets other users on this machine read it, and the token with it. Every save by the add-on makes the file private (mode 600). A file you wrote, copied or unpacked by hand keeps the mode it came with.</p>
+<p><strong>Fix:</strong> run the <code>chmod 600</code> line that doctor prints. It changes only who may read the file. If someone may already have read the token, make a new one on Review Board and store it in the hidden field of <code>review profile edit work</code>.</p>
+<h3 id="export-stopped-at-rbt-yaml"><a class="anchor" href="#export-stopped-at-rbt-yaml">Export stops at the rbt add-on</a></h3>
+<p><strong>You see:</strong> <code>my-workspace export</code> ends with exit code 1, and no bundle is written:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace export work.mwbundle
+<span class="e">my-workspace: export: add-on rbt: exit status 1</span></code></pre>
+<figcaption>The same happens with <code>--with-rbt-tokens</code>. The line does not say why: during an export the core never repeats what an add-on writes.</figcaption>
+</figure>
+<p><strong>Why:</strong> the rbt add-on refused to hand over <code>rbt.yaml</code>, because sending it could leak a token or carry one unnamed. There are two causes:</p>
+<ul>
+<li>An <code>api_token</code> is also written somewhere else in the file, for example in a comment or as the value of another key. An export without <code>--with-rbt-tokens</code> blanks every token, but that copy would still travel.</li>
+<li><code>rbt.yaml</code> holds more than one YAML document: a line <code>---</code> below the first line starts another. The add-on reads only the first document, so a token in a later one could neither be left out nor, with <code>--with-rbt-tokens</code>, be named among the secrets. Both exports stop for this.</li>
+</ul>
+<p>The add-on also stops when <code>rbt.yaml</code> or <code>rbt.reviews.yaml</code> cannot be read at all. <code>my-workspace doctor</code> names that file.</p>
+<p><strong>Fix:</strong> open <code>~/.config/my-workspace/rbt.yaml</code> in your editor. If a line <code>---</code> sits below the first line, keep one document: move what you need into the first one and delete the rest. If a token is written twice, delete the copy. For a copy, <code>my-workspace export --with-rbt-tokens</code> also works, because then every token travels inside the encrypted bundle. Then run the export again. See <a href="addon-rbt.html#moving-to-another-machine">Moving to another machine</a>.</p>
+<h3 id="alias-is-also-a-bug-id"><a class="anchor" href="#alias-is-also-a-bug-id">A name is also a bug ID, or also an alias</a></h3>
+<p><strong>You see:</strong> a save works, but prints a warning first:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias add 4580 JIRA-1240
+<span class="e">JIRA-1240 is also a bug ID; use alias:JIRA-1240 to mean the alias</span>
+<span class="e">recorded review request 4580 on https://rb.example.com as JIRA-1240</span></code></pre>
+<figcaption>Saving a bug ID that is already an alias says <code>JIRA-1240 is also an alias; use bug:JIRA-1240 to mean the bug</code> instead. <code>my-workspace doctor</code> keeps listing the pair.</figcaption>
+</figure>
+<p><strong>Why:</strong> an alias and a bug ID are both short names, so one word can be both. Your data is fine. But a plain <code>review update JIRA-1240</code> cannot know which one you mean, so on a terminal it opens a picker with one row of each kind, and without a terminal it lists both and exits 75.</p>
+<p><strong>Fix:</strong> put <code>alias:</code> or <code>bug:</code> in front of the name to say which one you mean, for example <code>review update alias:JIRA-1240</code>. Every command that takes a saved name accepts the prefix. To end the clash for good, rename the alias with <code>review alias edit JIRA-1240 --alias NEW</code>. See <a href="addon-rbt.html#telling-aliases-from-bugs">Telling aliases and bugs apart</a>.</p>
+<h3 id="the-picker-says-no-match"><a class="anchor" href="#the-picker-says-no-match">The picker shows everything and says no match</a></h3>
+<p><strong>You see:</strong> you typed a name, for example <code>review alias rm hotfx</code>. A line such as <code>no review request alias hotfx</code> appears. Then the picker opens over every entry with an empty filter, under a faint line <code>no match for "hotfx"</code>.</p>
+<p><strong>Why:</strong> the name matches nothing you saved, often because of a typo. Instead of failing, the command lets you choose from everything, since a list filtered by your typo would be empty. The faint line reminds you what you typed. It goes away as soon as you type or press Backspace, and from then on what you type filters the list as usual. A very long name is cut short with <code>...</code>, so the line fits 80 columns.</p>
+<p><strong>Fix:</strong> move to the right row and press Enter, or type a few letters to narrow the list. Esc or Ctrl-C leaves, nothing runs, and the exit code is 130. Without a terminal the same command lists every entry on stderr and exits 75. The repo commands that pick, such as <code>repo edit</code> and <code>repo rm</code>, work the same way. See <a href="addon-rbt.html#picking-a-name">When a name is missing or unclear</a>.</p>
+<h3 id="esc-posted-without-the-bug-ids"><a class="anchor" href="#esc-posted-without-the-bug-ids">Esc posted without the bug IDs</a></h3>
+<p><strong>You see:</strong> before <code>rbt post</code>, the checklist <code>Detected bug IDs — add to --bugs-closed?</code> was open. You pressed Esc to get out of it, and rbt posted anyway, without the bug IDs.</p>
+<p><strong>Why:</strong> in this checklist Esc and Ctrl-C do different things, on purpose. Esc means "post without them": rbt runs, and no detected ID is added. Ctrl-C means "abort": rbt does not run, no review request is created, and the command ends with status 130. The hint at the bottom says <code>esc post without • ctrl+c abort</code>. On a narrow terminal the hint leaves out ctrl+c, which still works.</p>
+<p><strong>Fix:</strong> to stop a post, press Ctrl-C in the checklist. If Esc already posted a request you did not want, discard it on Review Board. To file a posted request under a bug afterwards, run <code>review update NAME --bug ID</code>. To skip the checklist for one post, add <code>--no-bugs</code>. See <a href="addon-rbt.html#finding-bug-ids">Finding bug IDs</a>.</p>
+<h3 id="nothing-to-pick-from"><a class="anchor" href="#nothing-to-pick-from">Nothing to pick from, exit 1</a></h3>
+<p><strong>You see:</strong> a command that would open the picker prints one line instead and exits with 1:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review alias rm
+<span class="e">review alias rm: no review request aliases yet; see review alias add</span>
+<span class="p">$ </span>review profile use
+<span class="e">review profile use: no rbt profiles yet; see review profile add</span>
+<span class="p">$ </span>review unlink
+<span class="e">review unlink: no rbt profile links; see review link</span></code></pre>
+<figcaption>With a name typed, a line such as <code>no review request alias hotfix</code> comes first. <code>review update</code> and <code>review bug show</code> say the same about aliases and bugs.</figcaption>
+</figure>
+<p><strong>Why:</strong> nothing of that kind is saved yet, so there is nothing to choose from. The exit code is 1 with or without a terminal, because a terminal would not help. So a script can tell "nothing saved" (1) apart from "no terminal to ask on" (75) and from a usage error (2).</p>
+<p><strong>Fix:</strong> save one first, with the command the line names: <code>review alias add</code>, <code>review profile add</code> or <code>review link</code>. If you expected some, run <code>my-workspace doctor</code>. It counts the profiles, links, aliases and bugs the add-on finds, and names a file it cannot read.</p>
 <h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">Getting a clean shell</a></h2>
 <p>When you can't tell whether my-workspace causes a problem, start a shell without it. This line uses the <a href="glossary.html#kill-switch">kill switch</a> and opens a new bash:</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>
