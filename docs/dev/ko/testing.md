@@ -573,6 +573,8 @@ rbt 애드온은 `PATH`에 가짜 rbt를 둔 살아 있는 bash, zsh, fish 세�
 
 `TestRealRbt06Posted`와 `TestRealRbt06NotPosted`는 래퍼가 그 파일을 제대로 읽는지 확인해요. `TestRealRbt06NoAPIToken`은 0.6과 0.6.3 각각에 대해 post 도움말에 `--server`는 있고 `--api-token`은 없는지, 거부 메시지가 `unrecognized arguments: --api-token`을 말하고 `exit status: 2`로 끝나는지 확인해요. `TestFakeMatchesRealRbt06`은 가짜가 진짜 rbt가 출력하는 것을 더 이상 출력하지 않으면 실패해요. post 도움말과 `--api-token` 거부도 여기에 들어가고, `MW_FAKE_RBT_API_TOKEN=1`이면 도움말의 서버 옵션 사이에 `--api-token TOKEN`이 있어야 해요.
 
+프로젝트 이미지에는 RBTools 0.7 이상이 없어서, 나중 버전의 rbt가 정말 `rbt post --help`에 `--api-token`을 보여 주는지는 아직 확인하지 못했어요(페이즈 04.4 워크스루의 A1). 그래서 애드온은 안전한 쪽으로 닫혀 있어요. 설치된 rbt 자신의 도움말이 그 옵션을 보여 줄 때만 프로필의 토큰을 보내요. 나중 버전 rbt의 도움말은 아직 고정해 두지 않았어요. 누군가 구하면 확인 과정이 그것을 받아들이는지 보는 테스트와 함께 `test/fixtures/rbt-later/`에 두면 돼요.
+
 txtar 스크립트에서 `argvlog FILE`은 가짜 rbt가 쓴 기록을 한 줄씩 출력해요. 인자마다 자기 대괄호 안에 넣어서 `rbt [post] [--summary] [a b]`처럼 보여요. 인자 안의 공백이 그대로 보이고, 빈 인자는 `[]`로 보여요. 없는 로그는 `no such log`를 출력하고 실패하므로, `! argvlog FILE`로 가짜 rbt가 실행되지 않았음을 확인할 수 있어요. `rbt_inject.txtar`처럼 먼저 `MW_FAKE_LOG`를 `$WORK` 아래 파일로 정하세요.
 
 RBTools 0.6은 post 뒤에 버그에 대해 아무것도 출력하지 않아요. 네 줄은 `--bugs-closed`가 있든 없든 같아요. 가짜 rbt도 그것에 대해 아무것도 출력하지 않으므로, 테스트는 출력만으로는 rbt가 버그로 무엇을 했는지 알 수 없어요. 대신 인자 기록을 읽어요. 예를 들면 토큰 하나 `--bugs-closed=A-1,A-2`가 있고 `--bug`는 없어야 해요.
