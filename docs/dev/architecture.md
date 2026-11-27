@@ -163,9 +163,10 @@ A profile may hold an `api_token`. RBTools added `--api-token` in 0.7, and 0.6, 
 
 - the profile has a token, and the user did not type `--api-token` in any spelling down to `--ap` (`userPassedAPIToken`), because the user's own token wins;
 - the verb takes `--server` in rbt 0.6;
+- the wrapper itself injected the profile's own `--server`, so the profile has a server and the user typed no `--server` in any spelling;
 - the installed rbt says it accepts the option.
 
-Then it goes in as one `--api-token=TOKEN` token right after the `--server` token. When rbt does not accept it, nothing is sent, and one line says so: `api_token of rbt profile NAME not sent: this rbt does not accept --api-token`.
+Then it goes in as one `--api-token=TOKEN` token right after the `--server` token. The token is bound to the profile's server: without the profile's `--server` on the line, rbt would talk to the server the user typed or the one a repository's `.reviewboardrc` names, and the token would reach that host. In that case rbt is not even asked, and one line says why: `api_token of rbt profile NAME not sent: --server was typed`, or `...: the profile has no server`. When rbt does not accept it, nothing is sent, and one line says so: `api_token of rbt profile NAME not sent: this rbt does not accept --api-token`.
 
 The capability probe (`caps.go`) never trusts a version number. It runs `rbt post --help` on the real rbt, with the wrapper marker set, the null device as stdin and a 5-second bound, and looks for the word `--api-token` on its own (`--api-token-file` does not count). Every failure, a non-zero exit included, means no. The check fails closed, so any doubt keeps the token at home. The answer is cached in `rbt-caps.json` in the core's cache directory (`MW_CACHE_DIR`), written atomically with mode 0600, for 24 hours. The key is the program's resolved path, size and modification time, so an upgrade in place is noticed, and up to 8 rbt programs are remembered. A failed probe is not cached. A user without a token never makes rbt be asked, and `doctor` asks the same cached question only when a profile has a token.
 

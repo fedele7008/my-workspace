@@ -571,6 +571,13 @@ rbt diff --server=https://rb.example.com --api-token=**** --repository=core
 <span class="e">injected: --repository=core (profile work)</span></code></pre>
 <figcaption>rbt의 도움말에 --api-token이 있는 컴퓨터예요. 미리 보기는 토큰을 가려요.</figcaption>
 </figure>
+<p>토큰은 프로필의 서버에 속해서, 프로필 자신의 <code>--server</code>와 함께일 때만 rbt에 가요. <code>--server</code>를 직접 입력하거나 프로필에 서버가 없으면 rbt는 다른 서버(내가 입력한 서버, 또는 저장소의 <code>.reviewboardrc</code>가 가리키는 서버)와 이야기해요. 그때는 토큰이 밖으로 나가지 않고, rbt는 늘 하던 대로 로그인하며, 이유를 알려 주는 줄이 하나 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post --server https://other.example.com HEAD
+<span class="e">→ rbt profile work (default)</span>
+<span class="e">api_token of rbt profile work not sent: --server was typed</span></code></pre>
+<figcaption>서버가 없는 프로필이면 대신 <code>the profile has no server</code>라고 나와요.</figcaption>
+</figure>
 <p>rbt 명령줄에 내가 직접 토큰을 쓰면 그것이 이기고, 그때는 프로필의 토큰을 붙이지 않아요. 이 rbt에서 토큰을 쓸 수 없으면 <a href="#checking-with-doctor">doctor</a>가 알려 주고, <code>review profile edit work --api-token=-</code>로 지울 수 있어요. 내보내기는 따로 요청하지 않으면 토큰을 빼요. <a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a>를 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 api_token
@@ -1562,7 +1569,7 @@ rbt
 <li>이미 없는 저장소로의 연결과 그것을 고치는 명령을 알려 줘요. 놓친 이름 변경도 여기에 나타나요. 저장된 데이터와 저장소 목록이 기준이기 때문이에요.</li>
 <li>버그 설정은 쓸 때만 봐요. 컴파일되지 않거나 패턴에 없는 그룹을 쓰는 <code>bug_patterns</code> 항목, on도 off도 아닌 <code>bug_detect</code>, 올바르지 않은 <code>bug_from_branch</code>, 잘못된 <code>bug_url</code>, 없는 프로필을 가리키는 버그, 공백이나 쉼표가 든 버그 ID예요.</li>
 <li>리뷰 요청 별칭이면서 버그 ID인 이름과, 둘을 구별하는 접두어예요.</li>
-<li>이 rbt에 <code>--api-token</code>이 없어서 쓸 수 없는 <code>api_token</code>이에요. 토큰은 <code>****</code>로만 보이고 전체가 나오는 일은 없어요.</li>
+<li>이 rbt에 <code>--api-token</code>이 없어서 쓸 수 없거나, 프로필에 서버가 없어서 보내지 않는 <code>api_token</code>이에요. 토큰은 <code>****</code>로만 보이고 전체가 나오는 일은 없어요.</li>
 <li>버그 설정은 쓸 때만 봐요. 잘못된 <code>bug_from_branch</code>, 잘못된 <code>bug_url</code>, 없는 프로필을 가리키는 버그, 공백이나 쉼표가 든 버그 ID예요.</li>
 </ul>
 <figure class="term" data-ui>
@@ -1641,7 +1648,7 @@ rbt
 </tr>
 <tr>
 <td><code>api_token</code>을 보내지 않았다는 줄이 나와요</td>
-<td><a href="#api-token">API 토큰</a>: RBTools 0.6에는 <code>--api-token</code>이 없어서 토큰을 빼고, rbt는 전처럼 로그인해요.</td>
+<td><a href="#api-token">API 토큰</a>: RBTools 0.6에는 <code>--api-token</code>이 없어서 토큰을 빼고, rbt는 전처럼 로그인해요. <code>--server</code>를 입력했거나 프로필에 서버가 없을 때도 토큰은 나가지 않아요.</td>
 </tr>
 <tr>
 <td>저장소 이름을 바꿨는데 연결이 옛 이름을 그대로 가지고 있어요</td>

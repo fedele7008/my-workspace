@@ -916,7 +916,11 @@ func tokenProfile() Profile {
 	return p
 }
 
-const tokenNote = "api_token of rbt profile work not sent: this rbt does not accept --api-token"
+const (
+	tokenNote            = "api_token of rbt profile work not sent: this rbt does not accept --api-token"
+	tokenNoServerNote    = "api_token of rbt profile work not sent: the profile has no server"
+	tokenServerTypedNote = "api_token of rbt profile work not sent: --server was typed"
+)
 
 // TestBuildPlanAPIToken: the api_token goes in as one --api-token=TOKEN token right
 // after --server, only when rbt says it accepts the option; otherwise a note says
@@ -937,13 +941,44 @@ func TestBuildPlanAPIToken(t *testing.T) {
 			t.Errorf("secret %q, notes %q, asked %d; want s3cret, none, 1", pl.Secret, pl.Notes, *calls)
 		}
 	})
-	t.Run("accepted without a server in the profile: first after the verb", func(t *testing.T) {
-		stubAccepts(t, true)
+	// A-CR-01: the token is bound to the profile's server. Without the profile's own
+	// --server on the line, rbt would take the server from the user's --server or
+	// the repository's .reviewboardrc, and the token would go to that host.
+	t.Run("no server in the profile: no injection, no probe, one note", func(t *testing.T) {
+		calls := stubAccepts(t, true)
 		p := tokenProfile()
 		p.Server = ""
-		got := buildPlan("status", nil, selected(p)).Argv
-		if want := []string{"rbt", "status", "--api-token=s3cret", "--repository=core"}; !slices.Equal(got, want) {
-			t.Errorf("argv = %q, want %q", got, want)
+		pl := buildPlan("status", nil, selected(p))
+		if want := []string{"rbt", "status", "--repository=core"}; !slices.Equal(pl.Argv, want) {
+			t.Errorf("argv = %q, want %q", pl.Argv, want)
+		}
+		if *calls != 0 || pl.Secret != "" || !slices.Equal(pl.Notes, []string{tokenNoServerNote}) {
+			t.Errorf("asked %d, secret %q, notes %q; want 0, none, %q", *calls, pl.Secret, pl.Notes, tokenNoServerNote)
+		}
+	})
+	for _, typed := range [][]string{
+		{"--server", "https://other.example.com"},
+		{"--server=https://other.example.com", "HEAD"},
+		{"--serv=https://other.example.com"},
+		{"HEAD", "--server", "https://other.example.com"},
+	} {
+		t.Run("user typed "+strings.Join(typed, " ")+": no injection, no probe, one note", func(t *testing.T) {
+			calls := stubAccepts(t, true)
+			pl := buildPlan("post", typed, selected(tokenProfile()))
+			want := slices.Concat([]string{"rbt", "post", "--repository=core", "--target-groups=core"}, typed)
+			if !slices.Equal(pl.Argv, want) {
+				t.Errorf("argv = %q, want %q", pl.Argv, want)
+			}
+			if *calls != 0 || pl.Secret != "" || !slices.Equal(pl.Notes, []string{tokenServerTypedNote}) {
+				t.Errorf("asked %d, secret %q, notes %q; want 0, none, %q", *calls, pl.Secret, pl.Notes, tokenServerTypedNote)
+			}
+		})
+	}
+	t.Run("the notes fit 80 columns and never hold the token", func(t *testing.T) {
+		for _, n := range []string{tokenNote, tokenNoServerNote, tokenServerTypedNote} {
+			if len(n) > 80 || strings.Contains(n, "s3cret") {
+				t.Errorf("note %q is %d columns or holds the token", n, len(n))
+			}
 		}
 	})
 	t.Run("not accepted: nothing sent, one note", func(t *testing.T) {

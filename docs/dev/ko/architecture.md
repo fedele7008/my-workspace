@@ -169,9 +169,10 @@ rbt가 종료 코드 0으로 끝나면 애드온은 보관한 출력에서 rbt 0
 
 - 프로필에 토큰이 있고, 사용자가 `--api-token`을 `--ap`까지 줄인 어떤 철자로도 입력하지 않았어요(`userPassedAPIToken`). 사용자 자신의 토큰이 이기기 때문이에요.
 - 그 동사가 rbt 0.6에서 `--server`를 받아요.
+- 래퍼가 직접 프로필 자신의 `--server`를 끼워 넣었어요. 곧 프로필에 서버가 있고, 사용자가 어떤 철자로도 `--server`를 입력하지 않았어요.
 - 설치된 rbt가 이 옵션을 받는다고 답해요.
 
-그러면 `--server` 토큰 바로 뒤에 `--api-token=TOKEN` 토큰 하나로 들어가요. rbt가 받지 않으면 아무것도 보내지 않고, `api_token of rbt profile NAME not sent: this rbt does not accept --api-token` 한 줄로 알려요.
+그러면 `--server` 토큰 바로 뒤에 `--api-token=TOKEN` 토큰 하나로 들어가요. 토큰은 프로필의 서버에 묶여 있어요. 명령줄에 프로필의 `--server`가 없으면 rbt는 사용자가 입력한 서버나 저장소의 `.reviewboardrc`가 가리키는 서버와 이야기하고, 토큰이 그 호스트로 가게 돼요. 그래서 이때는 rbt에 묻지도 않고, 이유를 한 줄로 알려요. `api_token of rbt profile NAME not sent: --server was typed`나 `...: the profile has no server`예요. rbt가 받지 않으면 아무것도 보내지 않고, `api_token of rbt profile NAME not sent: this rbt does not accept --api-token` 한 줄로 알려요.
 
 기능 확인(`caps.go`)은 버전 번호를 절대 믿지 않아요. 진짜 rbt에서 `rbt post --help`를 실행하는데, 래퍼 표시를 켜고 stdin은 null 장치로, 시간은 5초로 묶고, `--api-token`이라는 단어가 따로 있는지 찾아요(`--api-token-file`은 치지 않아요). 0이 아닌 종료를 포함해 어떤 실패든 '아니요'로 봐요. 확인이 닫힌 쪽으로 실패하므로, 조금이라도 의심스러우면 토큰은 밖으로 나가지 않아요. 답은 코어의 캐시 디렉터리(`MW_CACHE_DIR`)의 `rbt-caps.json`에 원자적으로, 모드 0600으로 24시간 동안 캐시해요. 키는 프로그램의 풀어 낸 경로, 크기, 수정 시각이라서 제자리 업그레이드도 알아채고, rbt 프로그램을 최대 8개까지 기억해요. 실패한 확인은 캐시하지 않아요. 토큰이 없는 사용자는 rbt에 묻게 만드는 일이 없고, `doctor`도 토큰을 가진 프로필이 있을 때만 같은 캐시된 질문을 해요.
 

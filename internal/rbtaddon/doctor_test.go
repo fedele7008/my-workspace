@@ -723,6 +723,18 @@ func TestDoctorAPITokenUnused(t *testing.T) {
 			t.Errorf("the probe was asked %d times, want 1", *calls)
 		}
 	})
+	// A-CR-01: the token is bound to the profile's server, so a profile without one
+	// never sends it, whatever rbt accepts.
+	t.Run("no server in the profile: a warning, never the ok line", func(t *testing.T) {
+		e := newDoctorEnv(t, "schema: 1\nprofiles:\n  - name: w\n    api_token: s3cret\n")
+		stubAccepts(t, true)
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt profile w: api_token is not used: the profile has no server")
+		if !strings.Contains(c.Fix, "rv profile edit w --server") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantNone(t, got, "ok", "api_token is sent")
+	})
 	t.Run("no token: the probe is never asked", func(t *testing.T) {
 		e := newDoctorEnv(t, healthyYAML)
 		calls := stubAccepts(t, true)

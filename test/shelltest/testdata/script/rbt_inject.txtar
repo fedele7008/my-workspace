@@ -240,6 +240,16 @@ exec my-workspace run rbt rbt -- post --api-token typed HEAD
 argvlog toktyped.log
 stdout '^rbt \[post\] \[--server=https://rb.example.com\] \[--api-token\] \[typed\] \[HEAD\]$'
 ! stdout s3cret
+
+# A-CR-01: the token is bound to the profile's server. A --server typed on the line
+# sends rbt elsewhere, so no token goes with it, rbt is not asked, and a note says so
+env MW_FAKE_LOG=$WORK/tokserver.log
+exec my-workspace run rbt rbt -- post --server https://other.example.com HEAD
+stderr '^api_token of rbt profile tok not sent: --server was typed$'
+! stderr s3cret
+argvlog tokserver.log
+stdout '^rbt \[post\] \[--server\] \[https://other.example.com\] \[HEAD\]$'
+! stdout 'api-token|s3cret'
 env MW_FAKE_RBT_API_TOKEN=
 env XDG_CONFIG_HOME=$WORK/xdg/config
 env XDG_CACHE_HOME=$WORK/xdg/cache

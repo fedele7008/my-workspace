@@ -259,10 +259,11 @@ func buildPlan(verb string, rest []string, sel Selection) Plan {
 //
 // The profile's api_token (a gated field) never goes through the generic loop: rbt
 // 0.6 has no --api-token, and a later rbt accepts it. It is sent as one
-// `--api-token=TOKEN` token right after the --server token, and only when the verb
-// takes --server in 0.6, the user did not type --api-token in any spelling, and
-// the installed rbt says it accepts the option (rbtAcceptsAPIToken, asked only
-// then, D-27). When rbt does not accept it, nothing is sent and Plan.Notes says so.
+// `--api-token=TOKEN` token right after the profile's --server token, and only when
+// that --server was injected (the token is bound to the profile's server,
+// A-CR-01), the user did not type --api-token in any spelling, and the installed
+// rbt says it accepts the option (rbtAcceptsAPIToken, asked only then, D-27).
+// When it is not sent, Plan.Notes says why.
 func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Plan {
 	pl := Plan{Verb: verb, Sel: sel}
 	var tokens []string
@@ -275,27 +276,29 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 	if profile {
 		p = *sel.Profile
 		add := func(tok string) { addInjection(Injection{Token: tok, Source: "profile " + p.Name}) }
-		field := func(f fieldFlag) {
+		// field injects f and reports whether it did.
+		field := func(f fieldFlag) bool {
 			// A wrapper-only field (bug_from_branch, bug_url) never reaches rbt, even
 			// if a later rbt gains an option of the same name; a gated one (api_token)
 			// has its own step, addToken.
 			if f.own || f.gated || !p.isSet(f) {
-				return
+				return false
 			}
 			spec, ok := optionByLong(verb, f.flag)
 			if !ok || spec.Since != "0.6" || passed(verb, rest, spec.Dest) {
-				return
+				return false
 			}
 			if f.boolean {
 				add(f.flag)
 			} else {
 				add(f.flag + "=" + *p.strField(f.key))
 			}
+			return true
 		}
 		for _, f := range profileFields {
-			field(f)
+			injected := field(f)
 			if f.key == "server" {
-				pl.addToken(p, verb, rest, addInjection)
+				pl.addToken(p, verb, rest, injected, addInjection)
 			}
 		}
 	}
@@ -318,13 +321,29 @@ func buildPlanWith(verb string, rest []string, sel Selection, bug *Injection) Pl
 
 // addToken is the api_token step of buildPlanWith (D-27): the token goes in through
 // add when the profile has one, the verb takes --server in rbt 0.6, the user did
-// not type --api-token and rbt accepts the option; when rbt does not, a note says
-// it was not sent. A user without a token never makes rbt be asked.
-func (pl *Plan) addToken(p Profile, verb string, rest []string, add func(Injection)) {
+// not type --api-token, the wrapper itself injected the profile's own --server
+// (serverInjected) and rbt accepts the option; when rbt does not, a note says it
+// was not sent. A user without a token never makes rbt be asked.
+//
+// The token is bound to the profile's server (A-CR-01): without the profile's
+// --server on the line, rbt talks to the server the user typed or the one the
+// repository's .reviewboardrc names, and the token would go to that host. So a
+// --server typed in any spelling, or a profile without a server, sends no token
+// and rbt is not even asked; one note says why.
+func (pl *Plan) addToken(p Profile, verb string, rest []string, serverInjected bool, add func(Injection)) {
 	if p.APIToken == "" || userPassedAPIToken(rest) {
 		return
 	}
-	if spec, ok := optionByLong(verb, "--server"); !ok || spec.Since != "0.6" {
+	spec, ok := optionByLong(verb, "--server")
+	if !ok || spec.Since != "0.6" {
+		return
+	}
+	if !serverInjected {
+		why := "the profile has no server"
+		if passed(verb, rest, spec.Dest) {
+			why = "--server was typed"
+		}
+		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: %s", matcher.Sanitize(p.Name), why))
 		return
 	}
 	if !rbtAcceptsAPIToken() {

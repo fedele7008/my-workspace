@@ -571,6 +571,13 @@ rbt diff --server=https://rb.example.com --api-token=**** --repository=core
 <span class="e">injected: --repository=core (profile work)</span></code></pre>
 <figcaption>On a machine whose rbt lists --api-token in its help. The dry run masks the token.</figcaption>
 </figure>
+<p>The token belongs to the profile's server, so it goes to rbt only together with the profile's own <code>--server</code>. When you type <code>--server</code> yourself, or the profile has no server, rbt talks to another server (the one you typed, or the one a repository's <code>.reviewboardrc</code> names). The token then stays home, rbt logs in as it always did, and one line says why:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>rbt post --server https://other.example.com HEAD
+<span class="e">→ rbt profile work (default)</span>
+<span class="e">api_token of rbt profile work not sent: --server was typed</span></code></pre>
+<figcaption>A profile without a server says <code>the profile has no server</code> instead.</figcaption>
+</figure>
 <p>A token you type on the rbt line yourself wins, and the profile's token is not added then. <a href="#checking-with-doctor">Doctor</a> says when the token cannot be used on this rbt, and <code>review profile edit work --api-token=-</code> removes it. An export leaves tokens out unless you ask for them, see <a href="#moving-to-another-machine">Moving to another machine</a>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace doctor | grep -A1 api_token
@@ -1562,7 +1569,7 @@ rbt
 <li>Links to repos that no longer exist, with the commands that fix them. A rename that was missed shows up here too, because the saved data and the repo list are what count.</li>
 <li>Bug settings, only when you use them: a <code>bug_patterns</code> entry that does not compile or whose template names a group the pattern lacks, a <code>bug_detect</code> that is neither on nor off, an invalid <code>bug_from_branch</code>, a bad <code>bug_url</code>, a bug that names a missing profile, and a bug ID with a space or comma.</li>
 <li>Names that are both a review request alias and a bug ID, with the prefixes that tell them apart.</li>
-<li>An <code>api_token</code> that this rbt cannot take, because it has no <code>--api-token</code>. The token is shown as <code>****</code>, never in full.</li>
+<li>An <code>api_token</code> that this rbt cannot take, because it has no <code>--api-token</code>, or that is never sent, because its profile has no server. The token is shown as <code>****</code>, never in full.</li>
 <li>A switch of this terminal that names a profile that is gone, when the add-on is run by hand.</li>
 </ul>
 <figure class="term" data-ui>
@@ -1641,7 +1648,7 @@ rbt
 </tr>
 <tr>
 <td>A line says the <code>api_token</code> was not sent</td>
-<td><a href="#api-token">API token</a>: RBTools 0.6 has no <code>--api-token</code>, so the token is left out and rbt logs in as before.</td>
+<td><a href="#api-token">API token</a>: RBTools 0.6 has no <code>--api-token</code>, so the token is left out and rbt logs in as before. The token also stays home when you typed <code>--server</code> or the profile has no server.</td>
 </tr>
 <tr>
 <td>A link keeps a repo's old name after a rename</td>

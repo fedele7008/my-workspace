@@ -387,6 +387,13 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 				if p.APIToken == "" {
 					continue
 				}
+				// The token is bound to the profile's server (A-CR-01): without one the
+				// wrapper never sends it, whatever rbt accepts.
+				if p.Server == "" {
+					add("warn", fmt.Sprintf("rbt profile %s: api_token is not used: the profile has no server", p.Name),
+						fmt.Sprintf("the token goes only to the profile's own server: %s profile edit %s --server URL", rv, shellarg.Quote(p.Name)))
+					continue
+				}
 				if pr.tokenAccepted {
 					add("ok", fmt.Sprintf("rbt profile %s: api_token is sent as --api-token; it travels on rbt's command line, where other processes can see it while rbt runs", p.Name), "")
 					continue
