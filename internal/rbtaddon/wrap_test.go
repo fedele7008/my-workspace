@@ -902,9 +902,9 @@ func stubAccepts(t *testing.T, accepted bool) *int {
 	old := rbtAcceptsAPIToken
 	t.Cleanup(func() { rbtAcceptsAPIToken = old })
 	calls := 0
-	rbtAcceptsAPIToken = func(string) bool {
+	rbtAcceptsAPIToken = func(string) (bool, error) {
 		calls++
-		return accepted
+		return accepted, nil
 	}
 	return &calls
 }
@@ -916,9 +916,9 @@ func stubAcceptsVerbs(t *testing.T, accepted ...string) *[]string {
 	old := rbtAcceptsAPIToken
 	t.Cleanup(func() { rbtAcceptsAPIToken = old })
 	var asked []string
-	rbtAcceptsAPIToken = func(verb string) bool {
+	rbtAcceptsAPIToken = func(verb string) (bool, error) {
 		asked = append(asked, verb)
-		return slices.Contains(accepted, verb)
+		return slices.Contains(accepted, verb), nil
 	}
 	return &asked
 }

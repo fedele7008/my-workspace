@@ -1569,7 +1569,7 @@ rbt
 <li>이미 없는 저장소로의 연결과 그것을 고치는 명령을 알려 줘요. 놓친 이름 변경도 여기에 나타나요. 저장된 데이터와 저장소 목록이 기준이기 때문이에요.</li>
 <li>버그 설정은 쓸 때만 봐요. 컴파일되지 않거나 패턴에 없는 그룹을 쓰는 <code>bug_patterns</code> 항목, on도 off도 아닌 <code>bug_detect</code>, 올바르지 않은 <code>bug_from_branch</code>, 잘못된 <code>bug_url</code>, 없는 프로필을 가리키는 버그, 공백이나 쉼표가 든 버그 ID예요.</li>
 <li>리뷰 요청 별칭이면서 버그 ID인 이름과, 둘을 구별하는 접두어예요.</li>
-<li>이 rbt에 <code>--api-token</code>이 없어서 쓸 수 없거나, 프로필에 서버가 없어서 보내지 않는 <code>api_token</code>이에요. 토큰은 <code>****</code>로만 보이고 전체가 나오는 일은 없어요.</li>
+<li>이 rbt에 <code>--api-token</code>이 없어서 쓸 수 없거나, 프로필에 서버가 없어서 보내지 않는 <code>api_token</code>이에요. rbt가 확인에 제때 답하지 않으면, rbt가 토큰을 받을 수 없다고 하지 않고 확인이 실패했다고 알려요. 토큰은 <code>****</code>로만 보이고 전체가 나오는 일은 없어요.</li>
 <li><code>api_token</code>이 든 <code>rbt.yaml</code>을 다른 사람이 읽을 수 있으면 알려 주고, 고치는 <code>chmod 600</code>도 알려 줘요. 애드온이 저장할 때마다 파일은 나만 읽을 수 있게 되지만, 손으로 만들거나 복사한 파일은 그렇지 않을 수 있어요.</li>
 <li>버그 설정은 쓸 때만 봐요. 잘못된 <code>bug_from_branch</code>, 잘못된 <code>bug_url</code>, 없는 프로필을 가리키는 버그, 공백이나 쉼표가 든 버그 ID예요.</li>
 </ul>

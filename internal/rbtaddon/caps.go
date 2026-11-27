@@ -195,15 +195,21 @@ func cachedRbtCaps(rbtPath, verb, cacheDir string) (rbtCaps, error) {
 }
 
 // installedRbtAcceptsAPIToken is the wrapper's question for verb: real rbt is
-// resolved as for the call itself, and the cached or probed answer is used. Any
-// error means no.
-func installedRbtAcceptsAPIToken(verb string) bool {
+// resolved as for the call itself, and the cached or probed answer is used. An
+// error means the question could not be answered (rbt not found, the probe timed
+// out or failed); the answer is then false, and the wrapper treats it as no
+// (fail closed), while doctor says the check failed (B-IN-03). The error says only
+// how the call ended, never what rbt printed.
+func installedRbtAcceptsAPIToken(verb string) (bool, error) {
 	path, err := lookRbt()
 	if err != nil {
-		return false
+		return false, errors.New("rbt not found")
 	}
 	caps, err := cachedRbtCaps(path, verb, os.Getenv(protocol.EnvCacheDir))
-	return err == nil && caps.APIToken
+	if err != nil {
+		return false, err
+	}
+	return caps.APIToken, nil
 }
 
 // rbtAcceptsAPIToken is asked by buildPlanWith, for the verb being run, only when

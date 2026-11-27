@@ -735,6 +735,19 @@ func TestDoctorAPITokenUnused(t *testing.T) {
 		}
 		wantNone(t, got, "ok", "api_token is sent")
 	})
+	// B-IN-03: a check that failed is not a "no".
+	t.Run("the check failed: a warning that says so, not a definite no", func(t *testing.T) {
+		e := newDoctorEnv(t, two)
+		old := rbtAcceptsAPIToken
+		t.Cleanup(func() { rbtAcceptsAPIToken = old })
+		rbtAcceptsAPIToken = func(string) (bool, error) { return false, errors.New("timed out after 5s") }
+		got := e.checks(t)
+		c := wantOne(t, got, "warn", "rbt profile w: api_token not checked: could not ask rbt whether it accepts --api-token (timed out after 5s)")
+		if !strings.Contains(c.Fix, "rb-orig post --help") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		wantNone(t, got, "warn", "does not accept --api-token")
+	})
 	t.Run("no token: the probe is never asked", func(t *testing.T) {
 		e := newDoctorEnv(t, healthyYAML)
 		calls := stubAccepts(t, true)

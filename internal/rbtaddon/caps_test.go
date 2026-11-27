@@ -15,7 +15,7 @@ import (
 // No host test ever asks the developer's real rbt what it accepts: a test that
 // wants an answer stubs rbtAcceptsAPIToken, and the caps tests below drive the
 // real functions with their own scripts.
-func init() { rbtAcceptsAPIToken = func(string) bool { return false } }
+func init() { rbtAcceptsAPIToken = func(string) (bool, error) { return false, nil } }
 
 // capsScript writes an executable /bin/sh script with body and returns its path.
 func capsScript(t *testing.T, body string) string {
@@ -401,15 +401,18 @@ func TestRbtCapsCache(t *testing.T) {
 		t.Cleanup(func() { lookRbt = oldLook })
 		lookRbt = func() (string, error) { return rbt, nil }
 		t.Setenv(protocol.EnvCacheDir, dir)
-		if !installedRbtAcceptsAPIToken("post") || !installedRbtAcceptsAPIToken("post") {
-			t.Error("installedRbtAcceptsAPIToken = false, want true")
+		for range 2 {
+			if ok, err := installedRbtAcceptsAPIToken("post"); !ok || err != nil {
+				t.Errorf("installedRbtAcceptsAPIToken = %v, %v; want true", ok, err)
+			}
 		}
 		if *calls != 1 {
 			t.Errorf("probes = %d, want 1", *calls)
 		}
+		// B-IN-03: a failure is an error, so doctor can tell it from a no.
 		lookRbt = func() (string, error) { return "", errors.New("not found") }
-		if installedRbtAcceptsAPIToken("post") {
-			t.Error("no rbt on PATH answered accepted")
+		if ok, err := installedRbtAcceptsAPIToken("post"); ok || err == nil {
+			t.Errorf("no rbt on PATH = %v, %v; want not accepted with an error", ok, err)
 		}
 		if *calls != 1 {
 			t.Errorf("probes = %d after a failed lookup, want still 1", *calls)

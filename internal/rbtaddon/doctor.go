@@ -183,8 +183,10 @@ type probeResults struct {
 	listErr                   error
 	resolveErr                error
 	// tokenAsked is true when some profile has an api_token and rbt was asked
-	// whether it accepts --api-token; tokenAccepted is its answer.
+	// whether it accepts --api-token; tokenAccepted is its answer, and tokenErr
+	// says the question could not be answered (B-IN-03).
 	tokenAsked, tokenAccepted bool
+	tokenErr                  error
 }
 
 // Doctor is the add-on's `__doctor` handler. Checks, in order: rbt on PATH with its
@@ -223,7 +225,7 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pr.tokenAccepted = rbtAcceptsAPIToken("post")
+			pr.tokenAccepted, pr.tokenErr = rbtAcceptsAPIToken("post")
 		}()
 	}
 	if lookErr == nil {
@@ -392,6 +394,11 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 				if p.Server == "" {
 					add("warn", fmt.Sprintf("rbt profile %s: api_token is not used: the profile has no server", p.Name),
 						fmt.Sprintf("the token goes only to the profile's own server: %s profile edit %s --server URL", rv, shellarg.Quote(p.Name)))
+					continue
+				}
+				if pr.tokenErr != nil {
+					add("warn", fmt.Sprintf("rbt profile %s: api_token not checked: could not ask rbt whether it accepts --api-token (%s)", p.Name, pr.tokenErr),
+						fmt.Sprintf("check that rbt runs: %s post --help; until then the token is not sent", orig))
 					continue
 				}
 				if pr.tokenAccepted {

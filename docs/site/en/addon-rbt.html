@@ -1569,7 +1569,7 @@ rbt
 <li>Links to repos that no longer exist, with the commands that fix them. A rename that was missed shows up here too, because the saved data and the repo list are what count.</li>
 <li>Bug settings, only when you use them: a <code>bug_patterns</code> entry that does not compile or whose template names a group the pattern lacks, a <code>bug_detect</code> that is neither on nor off, an invalid <code>bug_from_branch</code>, a bad <code>bug_url</code>, a bug that names a missing profile, and a bug ID with a space or comma.</li>
 <li>Names that are both a review request alias and a bug ID, with the prefixes that tell them apart.</li>
-<li>An <code>api_token</code> that this rbt cannot take, because it has no <code>--api-token</code>, or that is never sent, because its profile has no server. The token is shown as <code>****</code>, never in full.</li>
+<li>An <code>api_token</code> that this rbt cannot take, because it has no <code>--api-token</code>, or that is never sent, because its profile has no server. When rbt does not answer the check in time, doctor says the check failed rather than that rbt cannot take the token. The token is shown as <code>****</code>, never in full.</li>
 <li>An <code>rbt.yaml</code> that holds an <code>api_token</code> while others can read it, with the <code>chmod 600</code> that fixes it. Every save by the add-on makes the file private; a file you made or copied by hand may not be.</li>
 <li>A switch of this terminal that names a profile that is gone, when the add-on is run by hand.</li>
 </ul>

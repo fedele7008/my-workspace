@@ -347,7 +347,8 @@ func (pl *Plan) addToken(p Profile, verb string, rest []string, serverInjected b
 		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: %s", matcher.Sanitize(p.Name), why))
 		return
 	}
-	if !rbtAcceptsAPIToken(verb) {
+	// A failed check is a no here (fail closed); only doctor tells them apart.
+	if ok, _ := rbtAcceptsAPIToken(verb); !ok {
 		pl.Notes = append(pl.Notes, fmt.Sprintf("api_token of rbt profile %s not sent: this rbt does not accept --api-token", matcher.Sanitize(p.Name)))
 		return
 	}
