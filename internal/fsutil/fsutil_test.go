@@ -471,3 +471,74 @@ func TestInstallFileUmask(t *testing.T) {
 		}
 	}
 }
+
+// TestGCStaleDirs: only directories whose whole name matches the pattern, with
+// the exact permission bits, owned by us and old enough are removed, with their
+// content; files, symlinks and everything else stay (A-WR-01).
+func TestGCStaleDirs(t *testing.T) {
+	dir := t.TempDir()
+	re := regexp.MustCompile(`^\.stage-[0-9]+$`)
+	mk := func(name string, mode os.FileMode, age time.Duration) string {
+		p := filepath.Join(dir, name)
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "payload"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		ts := time.Now().Add(-age)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := mk(".stage-123", 0o700, 48*time.Hour)
+	keep := []string{
+		mk(".stage-456", 0o700, time.Minute),
+		mk(".stage-abc", 0o700, 48*time.Hour),
+		mk("x.stage-789", 0o700, 48*time.Hour),
+		mk(".stage-111", 0o755, 48*time.Hour),
+	}
+	file := filepath.Join(dir, ".stage-222")
+	if err := os.WriteFile(file, []byte("x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(file, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	link := filepath.Join(dir, ".stage-333")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	keep = append(keep, file, link)
+
+	n, err := GCStaleDirs(dir, re, 0o700, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("removed %d dirs, want 1", n)
+	}
+	if _, err := os.Lstat(stale); err == nil {
+		t.Error("stale matching dir survived")
+	}
+	for _, p := range keep {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was removed: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Errorf("a symlink's target was removed: %v", err)
+	}
+	if _, err := GCStaleDirs(dir, nil, 0o700, time.Hour); err == nil {
+		t.Error("nil pattern accepted")
+	}
+	if _, err := GCStaleDirs(filepath.Join(dir, "nope"), re, 0o700, time.Hour); err == nil {
+		t.Error("a missing dir: want an error")
+	}
+}

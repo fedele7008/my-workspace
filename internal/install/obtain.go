@@ -16,6 +16,11 @@ import (
 
 // ObtainRequest names the add-on wanted and where it may come from.
 type ObtainRequest struct {
+	// Ctx, when set, ends a download early: a caller that cancels it on
+	// SIGINT or SIGTERM gets the deferred cleanups instead of a process killed
+	// with a half-written file in the add-on dir (A-WR-01). nil means
+	// context.Background().
+	Ctx context.Context
 	// Name is the add-on; Version the wanted version ("" means the core's).
 	Name, Version string
 	// CoreVersion is this core's version (cli.Version).
@@ -99,11 +104,18 @@ func Obtain(r ObtainRequest) (Origin, error) {
 		return Origin{}, err
 	}
 	defer src.Close()
-	return obtainFrom(context.Background(), src, r, want)
+	ctx := r.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return obtainFrom(ctx, src, r, want)
 }
 
 // obtainFrom is Obtain's download path against an opened source.
 func obtainFrom(ctx context.Context, src Source, r ObtainRequest, want string) (Origin, error) {
+	if err := ctx.Err(); err != nil {
+		return Origin{}, err
+	}
 	arch := r.Arch
 	if arch == "" {
 		arch = runtime.GOARCH
@@ -149,6 +161,10 @@ func obtainFrom(ctx context.Context, src Source, r ObtainRequest, want string) (
 	if err := fsutil.MkdirAllShared(stage, 0o755); err != nil {
 		return Origin{}, fmt.Errorf("create %s: %s", stage, pathReason(err))
 	}
+	if err := ctx.Err(); err != nil {
+		return Origin{}, err
+	}
+	sweepStale(stage)
 	path, sum, err := FetchVerified(ctx, src, asset, listed, f.SHA256, stage, MaxBinaryBytes)
 	if err != nil {
 		return Origin{}, err

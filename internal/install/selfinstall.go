@@ -41,8 +41,11 @@ func InstallCore(exe string, l Layout) (Component, error) {
 		if _, err := io.Copy(h, f); err != nil {
 			return Component{}, fmt.Errorf("read %s: %w", exe, err)
 		}
-	} else if err := fsutil.InstallFile(l.CorePath, io.TeeReader(f, h), 0o755); err != nil {
-		return Component{}, fmt.Errorf("install core to %s: %w", l.CorePath, err)
+	} else {
+		sweepStaleCoreTemp(l.BinDir)
+		if err := fsutil.InstallFile(l.CorePath, io.TeeReader(f, h), 0o755); err != nil {
+			return Component{}, fmt.Errorf("install core to %s: %w", l.CorePath, err)
+		}
 	}
 	return Component{
 		Path:     l.CorePath,

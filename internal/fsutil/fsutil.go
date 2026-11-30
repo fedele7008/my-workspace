@@ -208,6 +208,47 @@ func GCStaleMatching(dir string, re *regexp.Regexp, perm os.FileMode, olderThan 
 	}, olderThan)
 }
 
+// GCStaleDirs is GCStaleMatching for directories: it removes, with their
+// content, the directories directly in dir owned by the effective uid, older
+// than olderThan, with permission bits exactly perm, whose whole name matches
+// re, and returns how many it removed. It looks at the entry itself (Lstat), so
+// a symlink to a directory is left alone and never followed, and a file of that
+// name is never touched. It exists for the private staging folders an
+// interrupted install leaves behind (A-WR-01).
+func GCStaleDirs(dir string, re *regexp.Regexp, perm os.FileMode, olderThan time.Duration) (int, error) {
+	if re == nil {
+		return 0, errors.New("GCStaleDirs: nil pattern")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	cutoff := time.Now().Add(-olderThan)
+	euid := int64(os.Geteuid())
+	removed := 0
+	for _, e := range entries {
+		if !re.MatchString(e.Name()) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.IsDir() || fi.Mode().Perm() != perm {
+			continue
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || int64(st.Uid) != euid {
+			continue
+		}
+		if !fi.ModTime().Before(cutoff) {
+			continue
+		}
+		if os.RemoveAll(path) == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 func gcStale(dir string, match func(name string, mode os.FileMode) bool, olderThan time.Duration) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

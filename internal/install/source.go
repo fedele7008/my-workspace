@@ -291,6 +291,7 @@ func (s *fileSource) Open(ctx context.Context, name string, max int64) (io.ReadC
 
 // extract unpacks the archive; on failure nothing is left behind.
 func (s *fileSource) extract() error {
+	sweepStaleSources()
 	tmp, err := os.MkdirTemp("", "mw-source-*")
 	if err != nil {
 		return fmt.Errorf("create a temporary folder: %s", pathReason(err))

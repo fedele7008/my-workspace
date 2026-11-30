@@ -99,6 +99,7 @@ func PlaceAddon(r PlaceRequest) (Component, error) {
 	if err := fsutil.MkdirAllShared(r.Layout.AddonDir, 0o755); err != nil {
 		return Component{}, fmt.Errorf("create %s: %s", r.Layout.AddonDir, pathReason(err))
 	}
+	sweepStale(r.Layout.AddonDir)
 	stage, err := os.MkdirTemp(r.Layout.AddonDir, stagePattern)
 	if err != nil {
 		return Component{}, fmt.Errorf("create a staging folder in %s: %s", r.Layout.AddonDir, pathReason(err))
