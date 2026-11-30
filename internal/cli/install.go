@@ -540,7 +540,7 @@ func (e *installEnv) placeAddon(name, from string) (install.Component, protocol.
 //     build does not carry needs an install source to download it from;
 //   - no flag on a re-install (a record exists): the installed set;
 //   - no flag on a first install with a terminal: the multi-select of the
-//     embedded add-ons;
+//     embedded add-ons (with --yes no form: its default selection);
 //   - no flag on a first install without a terminal: none, with a hint.
 //
 // Nothing is written here.
@@ -610,6 +610,23 @@ func (e *installEnv) addonSet(o installOpts, rec install.Record) ([]string, erro
 		return nil, nil
 	}
 	defer tty.Close()
+	if o.yes {
+		// --yes answers every question: the form's own defaults, no form.
+		pre := preselectAddons(entries)
+		var got []string
+		for _, en := range entries {
+			if pre[en.Name] {
+				got = append(got, en.Name)
+			}
+		}
+		if len(got) == 0 {
+			fmt.Fprintln(e.stderr, "add-ons chosen by --yes: none (their commands are not on PATH)")
+			fmt.Fprintln(e.stderr, "add some with: my-workspace addons install <name>")
+			return nil, nil
+		}
+		fmt.Fprintf(e.stderr, "add-ons chosen by --yes: %s\n", matcher.Sanitize(strings.Join(got, ", ")))
+		return got, nil
+	}
 	got, err := chooseAddons(tty, entries, preselectAddons(entries))
 	if errors.Is(err, formrun.ErrFormCancelled) {
 		return nil, e.fail(1, "nothing was installed")

@@ -155,7 +155,7 @@ enable add-on repo? [y/N] y</code></pre>
 <li><code>--addons all</code> installs every add-on the release carries.</li>
 <li><code>--addons none</code> installs the core only.</li>
 </ul>
-<p>Leave <code>--addons</code> out, and a terminal shows a checklist titled <code>Install which add-ons?</code>. Space ticks or unticks a row, and Enter installs the ticked ones. An add-on is ticked already when the command it needs is on your <code>PATH</code>: the rbt add-on, for example, needs <code>rbt</code>. Esc stops, and nothing is installed.</p>
+<p>Leave <code>--addons</code> out, and a terminal shows a checklist titled <code>Install which add-ons?</code>. Space ticks or unticks a row, and Enter installs the ticked ones. An add-on is ticked already when the command it needs is on your <code>PATH</code>: the rbt add-on, for example, needs <code>rbt</code>. Esc stops, and nothing is installed. With <code>--yes</code> on a terminal no checklist opens: <code>--yes</code> takes the add-ons that are ticked already and prints which ones it chose.</p>
 <p>The questions work under <code>curl | sh</code> too, because the installer asks them on your terminal, not through the pipe.</p>
 <p>Without a terminal and without <code>--addons</code>, only the core is installed. The installer then says how to add the rest, for example <code>add add-ons with: my-workspace addons install &lt;name&gt; (available: rbt, repo)</code>.</p>
 <p>In a script with no terminal, add <code>--yes</code> as well. Without it an add-on is placed but not turned on, because there is nobody to answer the question, and the exit code is 1. The installer then prints the command that turns it on, such as <code>my-workspace addons enable repo</code>.</p>

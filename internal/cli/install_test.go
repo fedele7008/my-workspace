@@ -780,3 +780,49 @@ func TestInstallKeepsUnrecordedAddons(t *testing.T) {
 		}
 	})
 }
+
+// TestInstallYesSkipsForm (B-WR-04): --yes answers the add-on question with the
+// form's own defaults (the add-ons whose wrapped commands are on PATH) instead
+// of opening a form; without a terminal nothing changes (core only, hint).
+func TestInstallYesSkipsForm(t *testing.T) {
+	repo, rbt := newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test", "rbt")
+	run := func(t *testing.T, tty bool) ([]string, string, bool) {
+		installHome(t)
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t, repo, rbt)
+		oldTTY, oldChoose := openInstallTTY, chooseAddons
+		t.Cleanup(func() { openInstallTTY, chooseAddons = oldTTY, oldChoose })
+		if tty {
+			openInstallTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+		}
+		asked := false
+		chooseAddons = func(*os.File, []embedded.Entry, map[string]bool) ([]string, error) {
+			asked = true
+			return nil, errors.New("the form must not open with --yes")
+		}
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.addonSet(installOpts{yes: true}, install.Record{Schema: 1})
+		if err != nil {
+			t.Fatalf("addonSet: %v", err)
+		}
+		return got, errb.String(), asked
+	}
+
+	t.Run("terminal", func(t *testing.T) {
+		got, stderr, asked := run(t, true)
+		// rbt wraps rbt, which is not on PATH: not in the default set.
+		if asked || !slices.Equal(got, []string{"repo"}) || !strings.Contains(stderr, "add-ons chosen by --yes: repo") {
+			t.Errorf("set = %v, form asked %v, stderr %q", got, asked, stderr)
+		}
+	})
+	t.Run("no terminal", func(t *testing.T) {
+		got, stderr, asked := run(t, false)
+		if asked || len(got) != 0 || !strings.Contains(stderr, "add add-ons with: my-workspace addons install <name>") {
+			t.Errorf("set = %v, form asked %v, stderr %q", got, asked, stderr)
+		}
+	})
+}
