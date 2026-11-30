@@ -94,12 +94,13 @@ addons:
 <p>그다음 새 셸을 여세요. 설정은 셸이 시작할 때 읽기 때문이에요. 새 셸에는 <code>repo</code>와 <code>rj</code> 함수가 생겨 있어요. 설정 파일이 없거나 비어 있으면 내장 기본값을 쓰고, 이때는 애드온이 하나도 켜지지 않아요.</p>
 <p>도구가 항목을 쓸 때는 아는 키를 모두 써요. <code>my-workspace addons enable repo</code>는 <code>enabled</code>, <code>commands</code>, 그리고 애드온의 모든 설정이 빈 값으로 들어간 <code>settings</code> 블록을 써요. <a href="#cmd-addons-enable">addons enable</a>을 보세요. 이전 버전의 파일은 도구가 그 항목을 다시 쓸 때 빠진 키를 채워 줘요. <code>my-workspace config edit</code>로 열면 한 번에 채워져요. 코어가 아는 키가 모두 짧은 주석과 함께 빈 값으로 들어가요. <a href="#cmd-config-edit">config edit</a>을 보세요. 이미 있는 값은 절대 바뀌지 않고, 파일을 읽는 것만으로는 아무것도 바뀌지 않아요. 주석, 모르는 키, 값의 표기는 그대로 남아요.</p>
 <h3 id="a-fuller-example"><a class="anchor" href="#a-fuller-example">조금 더 채운 예시</a></h3>
-<p>기본이 잘 동작하면 진입 이름을 바꾸거나, 함수 이름을 바꾸거나, 클론할 폴더를 정하고 싶어질 수 있어요. 아래 파일은 세 가지를 모두 해요.</p>
+<p>기본이 잘 동작하면 진입 이름을 바꾸거나, 함수 이름을 바꾸거나, 클론할 폴더를 정하고 싶어질 수 있어요. 아래 파일은 세 가지를 모두 하고, 내려받는 곳도 회사 미러로 정해요.</p>
 <pre><code class="language-yaml">schema: 1
 
 core:
   entry_name: mw
   addon_timeout: 2s
+  install_source: https://mirror.example.com/my-workspace/{version}
 
 addons:
   repo:
@@ -112,6 +113,7 @@ addons:
 <li><code>schema: 1</code>은 파일 형식의 버전이에요. 지금은 <code>1</code>만 있어요.</li>
 <li><code>core.entry_name</code>은 <a href="glossary.html#entry-function">진입 함수(entry function)</a>의 이름이에요. 진입 함수는 코어로 그대로 넘겨 주는 셸 함수예요. <code>mw</code>로 두면 <code>my-workspace addons</code> 대신 <code>mw addons</code>라고 입력하면 돼요.</li>
 <li><code>core.addon_timeout</code>은 셸이 시작할 때 애드온 하나가 응답하기까지 기다려 주는 시간이에요.</li>
+<li><code>core.install_source</code>는 애드온을 내려받는 곳이에요. 컴퓨터가 공개 릴리스에 닿지 못할 때만 채우고, 아니면 비워 두세요. my-workspace가 <code>{version}</code> 자리에 필요한 버전을 넣어요.</li>
 <li><code>addons.repo.enabled: true</code>는 repo 애드온을 켜요.</li>
 <li><code>commands: {jump: j}</code>는 애드온 함수 <code>rj</code>의 이름을 <code>j</code>로 바꿔요.</li>
 <li><code>settings</code>에는 애드온 자체의 설정이 들어가요. 여기서 <code>work_root</code>는 <code>repo clone</code>이 클론을 만드는 폴더예요.</li>
@@ -146,6 +148,12 @@ addons:
 <td>시간</td>
 <td><code>2s</code></td>
 <td>셸이 시작할 때 애드온 하나가 응답하기까지 기다리는 시간이에요. <code>2s</code>나 <code>500ms</code>처럼 써요. 빼거나 <code>0</code>으로 쓰면 기본값이 돼요.</td>
+</tr>
+<tr>
+<td><code>core.install_source</code></td>
+<td>주소나 경로</td>
+<td>빈 값: 공개 릴리스</td>
+<td>코어에 없는 애드온을 my-workspace가 내려받는 곳이에요. 예를 들어 <code>addons install repo@0.2.0</code>이 여기서 내려받아요. 릴리스 폴더의 <code>https://</code>나 <code>http://</code> 주소(<code>{version}</code>을 넣어도 돼요), 또는 릴리스 폴더나 <code>.tar.gz</code>의 절대 경로를 써요. <code>MW_INSTALL_SOURCE</code>와 <code>--from</code>이 이 값보다 우선해요. 다른 값은 경고와 함께 무시해요. 비밀번호나 토큰은 절대 넣지 마세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</td>
 </tr>
 <tr>
 <td><code>addons.NAME.enabled</code></td>
@@ -388,10 +396,11 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <ul>
 <li><strong>설정:</strong> <code>config.yaml</code>, 그리고 애드온마다 하나씩 있는 <code>NAME.yaml</code>(repo 애드온은 <code>repo.yaml</code>)이에요. rbt 애드온은 여기에 파일을 두 개 둬요. rbt 프로필과 연결이 들어 있는 <code>rbt.yaml</code>, 그리고 리뷰 요청 별칭과 버그가 들어 있는 <code>rbt.reviews.yaml</code>이에요. 백업할 디렉터리는 바로 여기예요.</li>
 <li><strong>상태:</strong> 작업하면서 바뀌는 것들이에요. 예를 들어 각 repo <a href="glossary.html#profile">프로필(profile)</a>을 마지막으로 쓴 시각(<code>repo/recent.json</code>)이 있어요. 프로필은 저장해 둔 체크아웃 하나예요.</li>
+<li><strong>설치 기록:</strong> <code>&lt;state&gt;/installed.yaml</code>이고, 기본 위치는 <code>~/.local/state/my-workspace/installed.yaml</code>이에요. 설치 프로그램이 코어와 자기가 둔 애드온마다 버전, 출처, sha256을 적어요. <code>addons list</code>와 <code>doctor</code>가 이 파일을 읽고, <code>uninstall</code>이 지워요. 직접 고치지 마세요.</li>
 <li><strong>백업:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>예요. 가져오기가 이미 있는 파일을 바꾸기 전에 예전 파일을 여기에 복사해요. 폴더 이름은 가져오기를 시작한 시각이고(예: <code>20261122T093000Z</code>), 부분마다 폴더가 하나씩 있어요(예: <code>repo/</code>). 자동으로 지워지지 않아요. <a href="install.html#when-something-is-already-there">이미 있는 것이 있을 때</a>를 보세요.</li>
 <li><strong>보류 중인 가져오기 데이터:</strong> <code>&lt;state&gt;/pending/</code>예요. 가져올 때 애드온이 자기 데이터를 받지 못했다면, 암호화된 사본이 <code>my-workspace import --resume</code>이 적용할 때까지 여기서 기다려요. 작은 색인 파일이 무엇이 무엇을 기다리는지 알려 주고, 값은 담지 않아요. <a href="install.html#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a>을 보세요.</li>
 <li><strong>캐시:</strong> 다시 만들 수 있는 파일이에요. 셸마다 마지막으로 잘 동작한 설정(<code>init-last-good-SHELL.json</code>)과 애드온마다 자기소개 정보(<code>manifests/NAME.json</code>)가 있어요. 캐시는 언제 지워도 괜찮아요.</li>
-<li><strong>애드온:</strong> 이름이 <code>my-workspace-NAME</code>인 프로그램이에요. 코어는 <code>PATH</code>보다 이곳을 먼저 찾아봐요.</li>
+<li><strong>애드온:</strong> 이름이 <code>my-workspace-NAME</code>인 프로그램이에요. 코어는 <code>PATH</code>보다 이곳을 먼저 찾아봐요. 설치 프로그램과 <code>addons install</code>이 애드온을 여기에 두고, 코어 자체는 <code>~/.local/bin/my-workspace</code>에 둬요.</li>
 </ul>
 <h2 id="environment-variables"><a class="anchor" href="#environment-variables">환경 변수</a></h2>
 <p>대부분은 하나도 설정할 일이 없어요. 테스트나 잠깐 쓰고 버리는 샌드박스, 조금 특이한 컴퓨터에서 쓸모가 있어요.</p>
@@ -407,6 +416,14 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <tr>
 <td><code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code>, <code>MW_ADDON_DIR</code></td>
 <td>위 디렉터리 옮기기. 절대 경로만 가능</td>
+</tr>
+<tr>
+<td><code>MW_INSTALL_SOURCE</code></td>
+<td>릴리스 파일을 내려받을 곳이에요. <code>https://</code>나 <code>http://</code> 주소, 또는 폴더의 절대 경로를 써요. <code>core.install_source</code>보다 우선하고, <code>--from</code>은 이 변수보다 우선해요. <code>install.sh</code>도 이 변수를 읽으니, 미러에서 설치할 때는 <code>sh</code> 앞에 설정하세요. 비밀번호나 토큰은 절대 넣지 마세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</td>
+</tr>
+<tr>
+<td><code>MW_VERSION</code></td>
+<td><code>install.sh</code>만 읽어요. 최신 릴리스 대신 설치할 릴리스예요(예: <code>0.1.0</code>). <code>MW_INSTALL_SOURCE</code>에 <code>{version}</code>이 있으면 꼭 필요해요.</td>
 </tr>
 <tr>
 <td><code>MW_DISABLE</code></td>
@@ -641,7 +658,7 @@ ui:
 <p><strong>사용법</strong></p>
 <pre><code>my-workspace addons</code></pre>
 <p><strong>옵션</strong></p>
-<p>이 명령에는 <code>-h</code> 말고 다른 옵션이 없어요. 하위 명령 <code>enable</code>, <code>disable</code>, <code>rename</code>은 바로 다음에 설명해요.</p>
+<p>이 명령에는 <code>-h</code> 말고 다른 옵션이 없어요. 하위 명령 중 <code>enable</code>, <code>disable</code>, <code>rename</code>은 설정을 바꾸고, <code>list</code>, <code>install</code>, <code>uninstall</code>은 설치된 애드온을 관리해요. 하나씩 바로 다음에 설명해요.</p>
 <p><strong>예시</strong></p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
@@ -813,6 +830,126 @@ functions stay defined in open shells until you open a new one</code></pre>
 <ul>
 <li>새 이름은 <a href="#cmd-addons-enable">addons enable</a>의 이름과 똑같이, 아무것도 쓰기 전에 검사해요. 셸 내장 명령은 늘 거부해요. <a href="#function-names">함수 이름</a>을 보세요.</li>
 <li>새 함수를 쓰려면 새 셸을 여세요. 애드온이 아직 켜져 있지 않으면 이름만 저장해 두었다가, 켜는 순간부터 적용돼요.</li>
+</ul>
+<h3 id="cmd-addons-list"><a class="anchor" href="#cmd-addons-list">addons list</a></h3>
+<p>my-workspace가 아는 애드온을 모두 나열해요. 설치된 것, <code>config.yaml</code>에 적힌 것, 코어 파일에 든 것이 다 나와요. 애드온마다 설치됐는지, 켜져 있는지, 버전과 출처를 보여 줘요. 아무것도 내려받지 않고, 꺼진 애드온은 실행하지 않아요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>my-workspace addons list</code></pre>
+<p><strong>옵션</strong></p>
+<p>이 명령에는 <code>-h</code> 말고 다른 옵션이 없어요.</p>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons list
+name  installed  enabled  version  source
+rbt   no         -        0.1.0    available (embedded)
+repo  yes        yes      0.1.0    embedded</code></pre>
+<figcaption>rbt는 아직 설치하지 않았지만, 코어 안에 복사본이 있어요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li><code>installed</code>는 <code>yes</code>, <code>no</code>, 또는 <code>path</code>예요. <code>path</code>는 <code>PATH</code>에서만 찾은 애드온이고, 설치 명령이 관리하지 않아요. 설치하지 않은 애드온의 <code>enabled</code>는 <code>-</code>예요.</li>
+<li>버전은 설치 기록에서 가져오고, 없으면 켜진 애드온 자신에게서, 그것도 없으면 코어 안의 복사본에서 가져와요.</li>
+<li><code>source</code>는 설치 기록에 적힌 애드온의 출처예요. <code>embedded</code>(코어 안의 복사본), 내려받은 주소나 폴더, <code>manual</code>(직접 둔 파일), <code>PATH</code>, 또는 네트워크 없이 설치할 수 있는 <code>available (embedded)</code> 중 하나예요.</li>
+<li>표는 stdout으로 나가요. 애드온마다 함수와 제대로 응답했는지를 보려면 <a href="#cmd-addons">addons</a>를 쓰세요.</li>
+</ul>
+<h3 id="cmd-addons-install"><a class="anchor" href="#cmd-addons-install">addons install</a></h3>
+<p>처음 설치한 뒤 언제든 애드온을 설치해요. 애드온을 애드온 디렉터리에 두고, 설치 기록에 적고, 켜요. 코어와 같은 버전의 애드온은 코어 파일 안의 복사본에서 꺼내니 네트워크가 필요 없어요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>my-workspace addons install [name[@version]...] [--from SRC] [--yes] [--allow-shadow ID]...</code></pre>
+<p><strong>옵션</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>하는 일</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name[@version]</code></td>
+<td>설치할 애드온이에요. 여러 개를 적을 수 있어요. <code>@</code> 뒤에 버전을 붙이면 다른 버전을 설치 출처에서 내려받아요.</td>
+<td>없음: 피커가 열려요</td>
+</tr>
+<tr>
+<td><code>--from SRC</code></td>
+<td>이 명령에서만 쓸 다운로드 위치예요. 주소, 폴더, 또는 릴리스 폴더의 <code>.tar.gz</code>를 받아요.</td>
+<td><code>MW_INSTALL_SOURCE</code>, 그다음 <code>core.install_source</code>, 그다음 공개 릴리스</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>묻지 않고 애드온을 켜요. 스크립트에는 터미널이 없으므로 꼭 필요해요.</td>
+<td>꺼짐</td>
+</tr>
+<tr>
+<td><code>--allow-shadow ID</code></td>
+<td><a href="#cmd-addons-enable">addons enable</a>처럼 명령을 가리는 이름을 받아들여요. 명령이 여러 개면 반복해서 써요.</td>
+<td>꺼짐</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons install rbt
+<span class="e">add-on rbt 0.1.0 installed from embedded</span></code></pre>
+<figcaption>그다음 addons enable과 같은 목록과 질문으로 애드온을 켜요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li>같은 버전이 이미 설치돼 있으면 <code>repo 0.1.0 is already installed</code>처럼 알려 주고 아무것도 바꾸지 않아요. 손상된 파일은 새로 바꿔 둬요.</li>
+<li>내려받은 버전은 릴리스의 <code>checksums.txt</code>와 비교하고, 내 코어와 함께 쓸 수 없으면 거절해요. <a href="install.html#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>을 보세요.</li>
+<li>애드온을 켤 수 없으면 애드온은 설치된 채로 남고, 명령이 켜는 방법을 알려 준 뒤 1로 끝나요. 감싸는 명령이 <code>PATH</code>에 없거나, 터미널도 <code>--yes</code>도 없을 때가 그래요.</li>
+<li>이름을 빼면 터미널에서 <a href="glossary.html#picker">피커</a>가 열리고, 코어에 든 애드온 중 아직 설치하지 않은 것을 보여 줘요. Esc를 누르면 아무것도 바뀌지 않고 130으로 끝나요. 터미널이 없으면 목록을 stderr로 출력하고 75로 끝나요.</li>
+<li>설치한 뒤 새 터미널을 열어야 새 함수가 생겨요. 자세한 내용은 <a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>에 있어요.</li>
+</ul>
+<h3 id="cmd-addons-uninstall"><a class="anchor" href="#cmd-addons-uninstall">addons uninstall</a></h3>
+<p>애드온을 제거해요. 애드온마다 끄고, 애드온 디렉터리에서 파일을 지우고, 설치 기록에서 항목을 지워요. <code>config.yaml</code>의 설정과 데이터 파일은 남기 때문에, <code>addons install</code>로 원래대로 되돌릴 수 있어요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>my-workspace addons uninstall [name...] [--purge] [--yes]</code></pre>
+<p><strong>옵션</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>하는 일</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name...</code></td>
+<td>제거할 애드온이에요. 여러 개를 적을 수 있어요.</td>
+<td>없음: 피커가 열려요</td>
+</tr>
+<tr>
+<td><code>--purge</code></td>
+<td><code>repo.yaml</code>처럼 애드온이 밝힌 데이터 파일도 지워요. 지울 파일을 보여 주고 먼저 물어봐요.</td>
+<td>꺼짐: 데이터는 남아요</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td><code>--purge</code> 질문에 대신 답해요. 터미널이 없으면 <code>--purge</code>에는 이 옵션이 꼭 필요해요.</td>
+<td>꺼짐</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons uninstall repo
+<span class="e">add-on repo disabled and uninstalled</span>
+<span class="e">its settings and data are kept in /home/you/.config/my-workspace</span>
+<span class="e">functions stay defined in open shells until you open a new one</span></code></pre>
+<figcaption>저장소 목록은 남아 있으니, addons install repo로 되돌릴 수 있어요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li><code>--purge</code>를 붙이면 <code>--purge deletes these files:</code> 뒤에 지울 파일을 보여 주고 <code>Delete these files? [y/N]</code>라고 물어봐요. 터미널도 <code>--yes</code>도 없으면 아무것도 바꾸기 전에 2로 끝나요. 설정 디렉터리 안의 파일만 지워요. <code>config.yaml</code>에 있는 애드온 항목은 남아요.</li>
+<li><code>PATH</code>에서만 찾은 애드온은 my-workspace가 관리하지 않으니 절대 지우지 않아요. 명령이 그 파일을 알려 주니 직접 지우세요. 이때 명령은 1로 끝나요.</li>
+<li>이름을 빼면 터미널에서 설치된 애드온의 피커가 열려요. 터미널이 없으면 목록을 stderr로 출력하고 75로 끝나요.</li>
 </ul>
 <h3 id="cmd-doctor"><a class="anchor" href="#cmd-doctor">doctor</a></h3>
 <p>설정 전체를 한 번에 점검하고, 문제마다 정확한 해결 방법을 알려 줘요. 기본으로는 아무것도 바꾸지 않아요.</p>
@@ -1138,6 +1275,128 @@ Apply these changes? [y/N] y
 <li><code>hook remove</code>는 그 블록만 지우고 바깥은 건드리지 않아요. 직접 쓴 줄은 그대로 둬요.</li>
 <li>터미널에서 <code>y</code>라고 답하거나 <code>--yes</code>를 주면 적용해요. 아니라고 답하면 <code>nothing was changed</code>라고 알리고 종료 코드 1로 끝나요. 터미널이 없고 <code>--yes</code>도 없으면 <code>run again with --yes, or on a terminal, to apply</code>라고 알리고 종료 코드 75로 끝나요.</li>
 <li>모르는 셸 이름은 사용법 오류이고 종료 코드 2로 끝나요. <a href="install.html#add-one-line-to-your-rc-file">rc 파일에 한 줄 추가하기</a>와 <a href="install.html#uninstall">제거하기</a>를 보세요.</li>
+</ul>
+<h3 id="cmd-install"><a class="anchor" href="#cmd-install">install</a></h3>
+<p>실행한 파일로 my-workspace를 설치해요. 그 파일을 <code>~/.local/bin/my-workspace</code>로 복사하고, 고른 애드온을 애드온 디렉터리에 두고, 설치 기록을 쓰고, 애드온을 켜고, 셸 훅을 제안해요. 애드온은 코어 파일 안에서 꺼내니 네트워크가 필요 없어요. 다시 실행하면 그 자리에서 복구하거나 업그레이드하고, 더 오래된 파일이면 다운그레이드하기 전에 물어봐요. 명령 하나로 설치하기가 이 명령을 대신 실행해요. <a href="install.html#install-with-one-command">명령 하나로 설치하기</a>를 보세요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>my-workspace install [--prefix DIR] [--addons a,b|all|none] [--from SRC] [--shell bash,zsh,fish] [--no-hook] [--yes] [--allow-shadow ID]...</code></pre>
+<p><strong>옵션</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>하는 일</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--addons a,b|all|none</code></td>
+<td>설치할 애드온이에요. 쉼표로 이름을 나열하거나, 릴리스에 든 애드온을 모두 설치하는 <code>all</code>, 코어만 설치하는 <code>none</code>을 써요.</td>
+<td>처음 설치할 때는 터미널에서 묻고, 터미널이 없으면 코어만 설치해요. 다시 설치할 때는 있던 애드온을 그대로 둬요</td>
+</tr>
+<tr>
+<td><code>--prefix DIR</code></td>
+<td>다른 폴더 아래에 설치해요. 코어는 <code>DIR/bin</code>, 애드온은 <code>DIR/lib/my-workspace/addons</code>로 가요. 절대 경로만 받아요.</td>
+<td><code>~/.local</code></td>
+</tr>
+<tr>
+<td><code>--from SRC</code></td>
+<td>코어 파일에 없는 애드온을 내려받을 위치예요. 주소, 폴더, 또는 릴리스 폴더의 <code>.tar.gz</code>를 받아요.</td>
+<td><code>MW_INSTALL_SOURCE</code>, 그다음 <code>core.install_source</code>, 그다음 공개 릴리스</td>
+</tr>
+<tr>
+<td><code>--shell bash,zsh,fish</code></td>
+<td>훅을 제안할 셸이에요. 쉼표로 나열해요.</td>
+<td><code>$SHELL</code>에 적힌 셸과, rc 파일이 있는 모든 셸</td>
+</tr>
+<tr>
+<td><code>--no-hook</code></td>
+<td>셸 훅 단계를 건너뛰어요.</td>
+<td>꺼짐</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>애드온 켜기, 훅, 다운그레이드까지 모든 질문에 예라고 답해요. 스크립트에는 터미널이 없으므로 꼭 필요해요.</td>
+<td>꺼짐</td>
+</tr>
+<tr>
+<td><code>--allow-shadow ID</code></td>
+<td><a href="#cmd-addons-enable">addons enable</a>처럼 명령을 가리는 이름을 받아들여요. 명령이 여러 개면 반복해서 써요.</td>
+<td>꺼짐</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>./my-workspace_linux_amd64 install
+<span class="e">core 0.1.0 -&gt; 0.2.0 (upgrade) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.1.0 -&gt; 0.2.0 (upgrade) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
+<figcaption>새로 내려받은 파일로 업그레이드하는 모습이에요. 처음 설치할 때는 (new), 복구할 때는 (repair)가 나와요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li>메시지는 모두 stderr로 나가요. 저장한 데이터는 그대로 두고, <code>config.yaml</code>에는 켠 애드온의 항목만 더해요.</li>
+<li>터미널도 <code>--yes</code>도 없으면 애드온은 제자리에 두지만 켜지 않고, 명령은 1로 끝나요. 훅도 쓰지 않고, 대신 붙여 넣을 줄을 알려 줘요.</li>
+<li>더 오래된 파일이면 <code>downgrade:</code> 줄을 하나씩 보여 주고 <code>Install the older versions above? [y/N]</code>라고 물어봐요. 터미널이 없으면 <code>--yes</code>가 필요하고, 없으면 아무것도 바꾸지 않고 2로 끝나요.</li>
+<li>root로 실행하면 파일만 두고, 사용자마다 아직 실행해야 할 명령을 알려 줘요. <a href="install.html#install-for-all-users-with-sudo">sudo로 모든 사용자에게 설치하기</a>를 보세요. 종료 코드는 <a href="install.html#installer-exit-codes">설치 명령의 종료 코드</a>에 있어요.</li>
+</ul>
+<h3 id="cmd-uninstall"><a class="anchor" href="#cmd-uninstall">uninstall</a></h3>
+<p>my-workspace를 제거해요. rc 파일의 훅 블록(백업을 남겨요), 설치된 애드온 전부, 캐시 항목, 설치 기록을 지우고, 마지막으로 코어를 지워요. 설정과 데이터는 남고, 명령이 그 폴더를 알려 줘요.</p>
+<p><strong>사용법</strong></p>
+<pre><code>my-workspace uninstall [--prefix DIR] [--purge] [--yes]</code></pre>
+<p><strong>옵션</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>옵션</th>
+<th>하는 일</th>
+<th>기본값</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--prefix DIR</code></td>
+<td>my-workspace를 설치한 폴더예요.</td>
+<td><code>~/.local</code></td>
+</tr>
+<tr>
+<td><code>--purge</code></td>
+<td>설정 폴더(애드온 데이터 포함)와 my-workspace의 상태도 지워요. <code>&lt;state&gt;/backups</code>에 있는 rc 백업은 남아요. 질문을 한 번 더 해요.</td>
+<td>꺼짐: 설정과 데이터는 남아요</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>질문에 예라고 답해요. 터미널이 없으면 꼭 필요해요.</td>
+<td>꺼짐</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>예시</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace uninstall
+<span class="e">my-workspace uninstall will remove:</span>
+<span class="e">  hook block in ~/.bashrc</span>
+<span class="e">  add-on repo: ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
+<span class="e">  cache entries in ~/.cache/my-workspace</span>
+<span class="e">  install record: ~/.local/state/my-workspace/installed.yaml</span>
+<span class="e">  core: ~/.local/bin/my-workspace</span>
+<span class="e">will keep:</span>
+<span class="e">  config and data: ~/.config/my-workspace</span>
+<span class="e">  rc backups: ~/.local/state/my-workspace/backups</span>
+Remove my-workspace and 1 add-on? [y/N] y</code></pre>
+<figcaption>y로 답하기 전에는 아무것도 지우지 않아요.</figcaption>
+</figure>
+<p><strong>참고</strong></p>
+<ul>
+<li>터미널도 <code>--yes</code>도 없으면 아무것도 바꾸기 전에 2로 끝나요. <code>--purge</code>에도 <code>--yes</code>가 필요해요.</li>
+<li>rc 파일에 직접 쓴 줄은 알려만 주고 그대로 둬요. 체크아웃은 절대 지우지 않아요.</li>
+<li>root로 실행하면 prefix 아래의 파일만 지우고, 홈 폴더는 건드리지 않아요.</li>
+<li>이미 열려 있는 셸에는 새 터미널을 열 때까지 예전 함수가 남아요. 자세한 내용은 <a href="install.html#uninstall">제거하기</a>에 있어요.</li>
 </ul>
 <p>명령이 네 개 더 있어요. <code>run</code>, <code>query</code>, <code>pick</code>, <code>__complete-fn</code>이에요. 이것들은 숨겨진 내부 명령이에요. 생성된 셸 함수와 애드온이 부르는 명령이라서 직접 입력할 일이 없고, 여기에 따로 절을 두지 않았어요.</p>
 <p>탭 자동 완성에는 따로 명령이 필요 없어요. rc 파일에 넣은 줄이 진입 함수와 모든 애드온 함수에 자동 완성을 등록해 줘요. bash, zsh, fish 모두 마찬가지예요.</p>

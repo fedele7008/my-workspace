@@ -94,12 +94,13 @@ addons:
 <p>Then open a new shell, because the config is read when a shell starts. The new shell has the functions <code>repo</code> and <code>rj</code>. Without a config file, or with an empty one, you get the built-in defaults: no add-ons at all.</p>
 <p>When the tool writes an entry, it writes every key it knows. <code>my-workspace addons enable repo</code> writes <code>enabled</code>, <code>commands</code> and a <code>settings</code> block with every setting of the add-on, each one empty, see <a href="#cmd-addons-enable">addons enable</a>. An older file gets the missing keys the next time the tool writes that entry, or all at once when you open it with <code>my-workspace config edit</code>: every key the core knows comes in blank, with a short comment, see <a href="#cmd-config-edit">config edit</a>. A value that is there is never changed, and reading a file never changes it. Your comments, unknown keys and spelling stay.</p>
 <h3 id="a-fuller-example"><a class="anchor" href="#a-fuller-example">A fuller example</a></h3>
-<p>Once the basics work, you may want a different entry name, a renamed function or your own clone folder. This file does all three:</p>
+<p>Once the basics work, you may want a different entry name, a renamed function or your own clone folder. This file does all three, and it also points downloads at a company mirror:</p>
 <pre><code class="language-yaml">schema: 1
 
 core:
   entry_name: mw
   addon_timeout: 2s
+  install_source: https://mirror.example.com/my-workspace/{version}
 
 addons:
   repo:
@@ -112,6 +113,7 @@ addons:
 <li><code>schema: 1</code> is the version of the file format. Only <code>1</code> exists.</li>
 <li><code>core.entry_name</code> names the <a href="glossary.html#entry-function">entry function</a>, a shell function that forwards to the core. With <code>mw</code>, you type <code>mw addons</code> instead of <code>my-workspace addons</code>.</li>
 <li><code>core.addon_timeout</code> is how long each add-on may take to answer when a shell starts.</li>
+<li><code>core.install_source</code> is where add-on downloads come from. Leave it empty unless your machines cannot reach the public release. my-workspace puts the version it needs in place of <code>{version}</code>.</li>
 <li><code>addons.repo.enabled: true</code> turns the repo add-on on.</li>
 <li><code>commands: {jump: j}</code> renames the add-on function <code>rj</code> to <code>j</code>.</li>
 <li><code>settings</code> holds the add-on's own settings. Here, <code>work_root</code> is the folder that <code>repo clone</code> clones into.</li>
@@ -146,6 +148,12 @@ addons:
 <td>duration</td>
 <td><code>2s</code></td>
 <td>How long each add-on may take to answer at shell start. Write it as <code>2s</code> or <code>500ms</code>. Leaving it out or writing <code>0</code> gives the default.</td>
+</tr>
+<tr>
+<td><code>core.install_source</code></td>
+<td>address or path</td>
+<td>empty: the public release</td>
+<td>Where my-workspace downloads add-ons the core does not carry, for example for <code>addons install repo@0.2.0</code>. An <code>https://</code> or <code>http://</code> address of a release folder, which may contain <code>{version}</code>, or the absolute path of a release folder or <code>.tar.gz</code>. <code>MW_INSTALL_SOURCE</code> and <code>--from</code> beat it. Any other value gets a warning and is ignored. Never put a password or token in it. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</td>
 </tr>
 <tr>
 <td><code>addons.NAME.enabled</code></td>
@@ -388,10 +396,11 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <ul>
 <li><strong>Config:</strong> <code>config.yaml</code>, plus one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). The rbt add-on keeps two files here: <code>rbt.yaml</code> with your rbt profiles and links, and <code>rbt.reviews.yaml</code> with your review request aliases and bugs. This is the directory to back up.</li>
 <li><strong>State:</strong> things that change as you work, such as when each repo <a href="glossary.html#profile">profile</a> was last used (<code>repo/recent.json</code>). A profile is one saved checkout.</li>
+<li><strong>Install record:</strong> <code>&lt;state&gt;/installed.yaml</code>, by default <code>~/.local/state/my-workspace/installed.yaml</code>. The installer writes the version, source and sha256 of the core and of every add-on it placed. <code>addons list</code> and <code>doctor</code> read it, and <code>uninstall</code> removes it. Do not edit it by hand.</li>
 <li><strong>Backups:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>. Before an import changes a file you already have, it copies the old file here. The folder is named for the time the import started, for example <code>20261122T093000Z</code>, and holds one folder per part, such as <code>repo/</code>. Nothing deletes it for you. See <a href="install.html#when-something-is-already-there">When something is already there</a>.</li>
 <li><strong>Pending import data:</strong> <code>&lt;state&gt;/pending/</code>. When an add-on could not take its data at import time, an encrypted copy waits here until <code>my-workspace import --resume</code> applies it. A small index file says what waits for what, and holds no values. See <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a>.</li>
 <li><strong>Cache:</strong> files my-workspace can make again: the last working setup for each shell (<code>init-last-good-SHELL.json</code>) and each add-on's self-description (<code>manifests/NAME.json</code>). Deleting the cache is always safe.</li>
-<li><strong>Add-ons:</strong> programs named <code>my-workspace-NAME</code>. The core looks here before it searches your <code>PATH</code>.</li>
+<li><strong>Add-ons:</strong> programs named <code>my-workspace-NAME</code>. The core looks here before it searches your <code>PATH</code>. The installer and <code>addons install</code> put them here, and the core itself goes to <code>~/.local/bin/my-workspace</code>.</li>
 </ul>
 <h2 id="environment-variables"><a class="anchor" href="#environment-variables">Environment variables</a></h2>
 <p>Most people never set any of these. They help in tests, in throwaway sandboxes and on unusual machines.</p>
@@ -407,6 +416,14 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <tr>
 <td><code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code>, <code>MW_ADDON_DIR</code></td>
 <td>Move the directories above. Absolute paths only.</td>
+</tr>
+<tr>
+<td><code>MW_INSTALL_SOURCE</code></td>
+<td>Where to download release files from: an <code>https://</code> or <code>http://</code> address, or the absolute path of a folder. It beats <code>core.install_source</code>, and <code>--from</code> beats it. <code>install.sh</code> reads it too, so set it in front of <code>sh</code> to install from a mirror. Never put a password or token in it. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</td>
+</tr>
+<tr>
+<td><code>MW_VERSION</code></td>
+<td>Read by <code>install.sh</code> only: the release to install, such as <code>0.1.0</code>, instead of the latest. It is needed when <code>MW_INSTALL_SOURCE</code> contains <code>{version}</code>.</td>
 </tr>
 <tr>
 <td><code>MW_DISABLE</code></td>
@@ -641,7 +658,7 @@ ui:
 <p><strong>Usage</strong></p>
 <pre><code>my-workspace addons</code></pre>
 <p><strong>Options</strong></p>
-<p>This command has no options besides <code>-h</code>. Its three sub-commands, <code>enable</code>, <code>disable</code> and <code>rename</code>, are described next.</p>
+<p>This command has no options besides <code>-h</code>. Its sub-commands <code>enable</code>, <code>disable</code> and <code>rename</code> change your config, and <code>list</code>, <code>install</code> and <code>uninstall</code> manage the installed add-ons. Each one is described next.</p>
 <p><strong>Example</strong></p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
@@ -813,6 +830,126 @@ functions stay defined in open shells until you open a new one</code></pre>
 <ul>
 <li>The new name is checked like the names of <a href="#cmd-addons-enable">addons enable</a>, before anything is written. A shell builtin is always refused, see <a href="#function-names">Function names</a>.</li>
 <li>Open a new shell to get the new function. If the add-on is not enabled yet, the name is saved and applies once you enable it.</li>
+</ul>
+<h3 id="cmd-addons-list"><a class="anchor" href="#cmd-addons-list">addons list</a></h3>
+<p>Lists every add-on my-workspace knows: the installed ones, the ones <code>config.yaml</code> names and the ones the core file carries. For each one it shows whether it is installed and turned on, its version and where it came from. It never downloads anything and never runs an add-on that is switched off.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons list</code></pre>
+<p><strong>Options</strong></p>
+<p>This command has no options besides <code>-h</code>.</p>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons list
+name  installed  enabled  version  source
+rbt   no         -        0.1.0    available (embedded)
+repo  yes        yes      0.1.0    embedded</code></pre>
+<figcaption>rbt is not installed yet, but the core carries a copy of it.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li><code>installed</code> is <code>yes</code>, <code>no</code>, or <code>path</code> for an add-on found only on your <code>PATH</code>, which the installer does not manage. <code>enabled</code> is <code>-</code> when the add-on is not installed.</li>
+<li>The version comes from the install record, else from the add-on itself when it is on, else from the copy inside the core.</li>
+<li><code>source</code> is where the install record says the add-on came from: <code>embedded</code> (the copy inside the core), a download address or folder, <code>manual</code> (placed by hand), <code>PATH</code>, or <code>available (embedded)</code> for one you can install without a network.</li>
+<li>The table goes to stdout. To see the functions of each add-on and whether it answered correctly, use <a href="#cmd-addons">addons</a>.</li>
+</ul>
+<h3 id="cmd-addons-install"><a class="anchor" href="#cmd-addons-install">addons install</a></h3>
+<p>Installs add-ons at any time after the first install. It places each one in the add-on directory, writes it in the install record and turns it on. An add-on at the core's own version comes from the copy inside the core file, so no network is needed.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons install [name[@version]...] [--from SRC] [--yes] [--allow-shadow ID]...</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name[@version]</code></td>
+<td>The add-ons to install. You can name several. A version after <code>@</code> asks for another version, which is downloaded from the install source.</td>
+<td>none: the picker opens</td>
+</tr>
+<tr>
+<td><code>--from SRC</code></td>
+<td>Where to download for this command only: an address, a folder or a <code>.tar.gz</code> of a release folder.</td>
+<td><code>MW_INSTALL_SOURCE</code>, then <code>core.install_source</code>, then the public release</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Turns the add-ons on without asking. A script needs it, because it has no terminal.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--allow-shadow ID</code></td>
+<td>Accepts a name that hides a command, as in <a href="#cmd-addons-enable">addons enable</a>. Repeat it for more commands.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons install rbt
+<span class="e">add-on rbt 0.1.0 installed from embedded</span></code></pre>
+<figcaption>Then the add-on is turned on with the same list and questions as addons enable.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>When the same version is installed already, it says so, for example <code>repo 0.1.0 is already installed</code>, and changes nothing. A damaged file is replaced.</li>
+<li>A downloaded version is checked against the release's <code>checksums.txt</code> and refused when it does not work with your core. See <a href="install.html#what-is-checked-and-what-is-not">What is checked and what is not</a>.</li>
+<li>When the add-on cannot be turned on, for example because the command it wraps is not on your <code>PATH</code>, or there is no terminal and no <code>--yes</code>, it stays installed, the command prints how to turn it on and exits with 1.</li>
+<li>With no name, a terminal opens the <a href="glossary.html#picker">picker</a> over the add-ons the core carries that are not installed yet. Esc changes nothing and exits with 130. Without a terminal they are listed on stderr and the command exits with 75.</li>
+<li>Open a new terminal afterwards to get the new functions. More in <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a>.</li>
+</ul>
+<h3 id="cmd-addons-uninstall"><a class="anchor" href="#cmd-addons-uninstall">addons uninstall</a></h3>
+<p>Removes add-ons. It turns each one off, deletes its file from the add-on directory and its entry from the install record. Its settings in <code>config.yaml</code> and its data files stay, so <code>addons install</code> brings it back as it was.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace addons uninstall [name...] [--purge] [--yes]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name...</code></td>
+<td>The add-ons to remove. You can name several.</td>
+<td>none: the picker opens</td>
+</tr>
+<tr>
+<td><code>--purge</code></td>
+<td>Also deletes the data files the add-on declares, such as <code>repo.yaml</code>. It lists them and asks first.</td>
+<td>off: the data stays</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Answers the <code>--purge</code> question for you. Without a terminal, <code>--purge</code> needs it.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons uninstall repo
+<span class="e">add-on repo disabled and uninstalled</span>
+<span class="e">its settings and data are kept in /home/you/.config/my-workspace</span>
+<span class="e">functions stay defined in open shells until you open a new one</span></code></pre>
+<figcaption>Your repo list stays, so addons install repo brings it back.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>With <code>--purge</code>, the command lists the files after <code>--purge deletes these files:</code> and asks <code>Delete these files? [y/N]</code>. Without a terminal and without <code>--yes</code>, it exits with 2 before anything changes. It deletes only files inside the config directory. The add-on's entry in <code>config.yaml</code> stays.</li>
+<li>An add-on found only on your <code>PATH</code> is not managed by my-workspace and is never removed. The command names the file, so you can remove it yourself, and exits with 1.</li>
+<li>With no name, a terminal opens the picker over the installed add-ons. Without a terminal they are listed on stderr and the command exits with 75.</li>
 </ul>
 <h3 id="cmd-doctor"><a class="anchor" href="#cmd-doctor">doctor</a></h3>
 <p>Checks your whole setup in one go and prints the exact fix for every problem. By default it changes nothing.</p>
@@ -1138,6 +1275,128 @@ Apply these changes? [y/N] y
 <li><code>hook remove</code> takes out only that block and changes nothing outside it. A line you wrote by hand is left alone.</li>
 <li>The change is applied after <code>y</code> on the terminal or with <code>--yes</code>. Answering no says <code>nothing was changed</code> and exits with 1. Without a terminal and without <code>--yes</code>, it says <code>run again with --yes, or on a terminal, to apply</code> and exits with 75.</li>
 <li>An unknown shell name is a usage error and exits with 2. See <a href="install.html#add-one-line-to-your-rc-file">Add one line to your rc file</a> and <a href="install.html#uninstall">Uninstall</a>.</li>
+</ul>
+<h3 id="cmd-install"><a class="anchor" href="#cmd-install">install</a></h3>
+<p>Installs my-workspace from the file you run. It copies that file to <code>~/.local/bin/my-workspace</code>, places the add-ons you choose in the add-on directory, writes the install record, turns the add-ons on and offers the shell hook. The add-ons come from inside the core file, so no network is needed. Running it again repairs or upgrades in place, and an older file asks before it downgrades. The one-command install runs it for you, see <a href="install.html#install-with-one-command">Install with one command</a>.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace install [--prefix DIR] [--addons a,b|all|none] [--from SRC] [--shell bash,zsh,fish] [--no-hook] [--yes] [--allow-shadow ID]...</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--addons a,b|all|none</code></td>
+<td>The add-ons to install: names separated by commas, <code>all</code> for every add-on the release carries, or <code>none</code> for the core only.</td>
+<td>a first install asks on a terminal and installs the core only without one; a second install keeps the add-ons you have</td>
+</tr>
+<tr>
+<td><code>--prefix DIR</code></td>
+<td>Installs under another folder: the core goes to <code>DIR/bin</code> and the add-ons to <code>DIR/lib/my-workspace/addons</code>. Takes an absolute path.</td>
+<td><code>~/.local</code></td>
+</tr>
+<tr>
+<td><code>--from SRC</code></td>
+<td>Where to download add-ons the core file does not carry: an address, a folder or a <code>.tar.gz</code> of a release folder.</td>
+<td><code>MW_INSTALL_SOURCE</code>, then <code>core.install_source</code>, then the public release</td>
+</tr>
+<tr>
+<td><code>--shell bash,zsh,fish</code></td>
+<td>The shells to offer the hook for, separated by commas.</td>
+<td>the shell in <code>$SHELL</code> and every shell whose rc file exists</td>
+</tr>
+<tr>
+<td><code>--no-hook</code></td>
+<td>Skips the shell hook step.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Answers yes to every question: turning add-ons on, the hook and a downgrade. A script needs it, because it has no terminal.</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--allow-shadow ID</code></td>
+<td>Accepts a name that hides a command, as in <a href="#cmd-addons-enable">addons enable</a>. Repeat it for more commands.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>./my-workspace_linux_amd64 install
+<span class="e">core 0.1.0 -&gt; 0.2.0 (upgrade) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.1.0 -&gt; 0.2.0 (upgrade) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
+<figcaption>An upgrade from a newer downloaded file. A first install says (new) and a repair says (repair).</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>Every message goes to stderr. Your saved data stays as it is, and <code>config.yaml</code> only gets the entries of the add-ons you turn on.</li>
+<li>Without a terminal and without <code>--yes</code>, add-ons are placed but not turned on, and the command exits with 1. The hook is not written: the command prints the line to paste instead.</li>
+<li>An older file lists each <code>downgrade:</code> and asks <code>Install the older versions above? [y/N]</code>. Without a terminal it needs <code>--yes</code>, or it exits with 2 and changes nothing.</li>
+<li>Run as root, it only places files and prints what each user still has to run, see <a href="install.html#install-for-all-users-with-sudo">Install for all users with sudo</a>. The exit codes are in <a href="install.html#installer-exit-codes">Installer exit codes</a>.</li>
+</ul>
+<h3 id="cmd-uninstall"><a class="anchor" href="#cmd-uninstall">uninstall</a></h3>
+<p>Removes my-workspace: the hook block in your rc files (with a backup), every installed add-on, the cache entries, the install record and, last, the core. Your config and data stay, and the command prints their folder.</p>
+<p><strong>Usage</strong></p>
+<pre><code>my-workspace uninstall [--prefix DIR] [--purge] [--yes]</code></pre>
+<p><strong>Options</strong></p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--prefix DIR</code></td>
+<td>The folder my-workspace was installed under.</td>
+<td><code>~/.local</code></td>
+</tr>
+<tr>
+<td><code>--purge</code></td>
+<td>Also deletes the config folder, with all add-on data, and my-workspace's state. The rc backups in <code>&lt;state&gt;/backups</code> stay. It is a second question.</td>
+<td>off: config and data stay</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Answers yes to the questions. Without a terminal the command needs it.</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Example</strong></p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace uninstall
+<span class="e">my-workspace uninstall will remove:</span>
+<span class="e">  hook block in ~/.bashrc</span>
+<span class="e">  add-on repo: ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
+<span class="e">  cache entries in ~/.cache/my-workspace</span>
+<span class="e">  install record: ~/.local/state/my-workspace/installed.yaml</span>
+<span class="e">  core: ~/.local/bin/my-workspace</span>
+<span class="e">will keep:</span>
+<span class="e">  config and data: ~/.config/my-workspace</span>
+<span class="e">  rc backups: ~/.local/state/my-workspace/backups</span>
+Remove my-workspace and 1 add-on? [y/N] y</code></pre>
+<figcaption>Nothing is removed before you answer y.</figcaption>
+</figure>
+<p><strong>Notes</strong></p>
+<ul>
+<li>Without a terminal and without <code>--yes</code>, the command exits with 2 before anything changes. <code>--purge</code> needs <code>--yes</code> too.</li>
+<li>A line you wrote by hand in an rc file is reported and left alone. Your checkouts are never deleted.</li>
+<li>Run as root, it removes only the files under the prefix and touches no home folder.</li>
+<li>Shells that are already open keep the old functions until you open a new terminal. More in <a href="install.html#uninstall">Uninstall</a>.</li>
 </ul>
 <p>Four more commands exist: <code>run</code>, <code>query</code>, <code>pick</code> and <code>__complete-fn</code>. They are hidden internal commands. The generated shell functions and the add-ons call them, so you never type them, and they have no section here.</p>
 <p>Tab completion needs no command of its own. The line you add to your rc file registers it for the entry function and for every add-on function, in bash, zsh and fish.</p>

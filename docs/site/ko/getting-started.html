@@ -56,66 +56,42 @@
 <h2 id="before-you-start"><a class="anchor" href="#before-you-start">1. 시작하기 전에</a></h2>
 <p>중간에 막히지 않도록 아래 네 가지를 먼저 확인하세요.</p>
 <ul>
-<li>bash 4.4, zsh 5.5, fish 3.1 이상 중 하나가 있는 Linux</li>
+<li>amd64나 arm64 CPU에서 돌아가고, bash 4.4, zsh 5.5, fish 3.1 이상 중 하나가 있는 Linux</li>
 <li><code>PATH</code>에서 찾을 수 있는 <code>git</code>. 클론하거나 저장소 정보를 읽을 때 my-workspace가 호출해요.</li>
-<li>소스에서 빌드할 때 쓸 Go 1.26 이상</li>
-<li>실제 터미널 창. 이름이 애매할 때 고르는 목록은 터미널에서만 열려요.</li>
+<li>명령 하나로 설치할 때 쓸 <code>curl</code>이나 <code>wget</code>, 그리고 <code>sha256sum</code>. Go는 필요 없어요.</li>
+<li>실제 터미널 창. 설치 프로그램이 여기서 질문하고, 이름이 애매할 때 고르는 목록도 터미널에서만 열려요.</li>
 </ul>
-<p>고칠 파일은 <a href="glossary.html#rc-file">rc 파일</a> 하나뿐이에요. 셸이 시작할 때마다 읽는 파일이에요. 홈 디렉터리 밖은 아무것도 건드리지 않아요.</p>
-<h2 id="build-the-programs"><a class="anchor" href="#build-the-programs">2. 프로그램 빌드하기</a></h2>
-<p>my-workspace는 소스 코드로 나오기 때문에 Go로 한 번 빌드해야 해요. 저장소를 체크아웃한 곳에서 빌드 명령을 실행하고 결과를 확인하세요.</p>
+<p>설치 프로그램은 <a href="glossary.html#rc-file">rc 파일</a> 하나를 고치겠다고 제안하고, 고치기 전에 먼저 물어봐요. rc 파일은 셸이 시작할 때마다 읽는 파일이에요. 홈 디렉터리 밖은 아무것도 건드리지 않아요.</p>
+<h2 id="install-my-workspace"><a class="anchor" href="#install-my-workspace">2. my-workspace 설치하기</a></h2>
+<p>명령 하나로 my-workspace를 내려받고 파일을 제자리에 둬요. 그다음 질문을 두 개 하는데, 3단계와 4단계에서 설명해요. 이 줄을 터미널에 붙여 넣으세요.</p>
+<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo</code></pre>
+<p>OWNER는 이 프로젝트를 공개한 GitHub 계정이에요. 그 이름으로 바꿔 넣으세요. <code>--addons repo</code>는 이 안내서에서 쓰는 repo 애드온을 골라요. 처음 몇 줄은 이렇게 나와요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...
-<span class="p">$ </span>ls bin/
-my-workspace
-my-workspace-example
-my-workspace-rbt
-my-workspace-repo</code></pre>
-<figcaption>빌드가 성공하면 아무것도 출력하지 않아요.</figcaption>
+<pre><code><span class="p">$ </span>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/OWNER/my-workspace/releases/latest/download</span>
+<span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
+<figcaption>한 줄마다 프로그램 하나와 그 버전, 놓인 위치가 나와요. 버전은 다르게 나올 수 있어요.</figcaption>
 </figure>
-<p>프로그램이 네 개 생겼어요. <code>my-workspace</code>는 셸이 직접 상대하는 중심 프로그램, 곧 <a href="glossary.html#core">코어(core)</a>예요. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 코어에 끼워 쓰는 별도 프로그램이에요. <code>my-workspace-rbt</code>는 ReviewBoard 명령줄 도구인 rbt를 위한 애드온이에요. 쓰고 싶어질 때까지 꺼 둬도 돼요. <a href="addon-rbt.html">rbt 애드온</a>을 보세요. <code>my-workspace-example</code>은 작은 예제 애드온이라 신경 쓰지 않아도 돼요.</p>
-<p>다른 시스템에서 Linux용으로 빌드하는 방법은 <a href="install.html#build-from-source">설치와 셸 설정</a>에 있어요.</p>
-<h2 id="put-the-programs-in-place"><a class="anchor" href="#put-the-programs-in-place">3. 프로그램을 제자리에 두기</a></h2>
-<p>셸은 이름만으로 코어를 찾아야 하고, 코어는 애드온을 찾아야 해요. 그래서 코어는 <code>PATH</code>에 있는 디렉터리에, 애드온은 코어가 가장 먼저 살펴보는 애드온 디렉터리에 넣어요.</p>
+<p>이제 프로그램이 두 개 생겼어요. <code>my-workspace</code>는 셸이 직접 상대하는 중심 프로그램, 곧 <a href="glossary.html#core">코어(core)</a>예요. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 코어에 끼워 쓰는 별도 프로그램이에요. 코어 파일에는 같은 릴리스의 다른 애드온도 들어 있어서, 나중에 내려받지 않고도 추가할 수 있어요. ReviewBoard 명령줄 도구인 rbt를 위한 애드온도 그중 하나예요. <a href="addon-rbt.html">rbt 애드온</a>을 보세요.</p>
+<p>작은 스크립트 <code>install.sh</code>는 코어를 실행하기 전에 내려받은 파일을 릴리스의 체크섬 목록과 비교하고, 다르면 멈춰요. 모든 옵션과 질문은 <a href="install.html#install-with-one-command">명령 하나로 설치하기</a>에서 설명해요.</p>
+<p>파일을 직접 내려받고 싶거나, 이 컴퓨터에서 인터넷을 쓸 수 없나요? 코어 파일 <code>my-workspace_linux_amd64</code>(또는 <code>my-workspace_linux_arm64</code>)를 그 컴퓨터로 복사하고 설치를 실행하세요. 같은 질문을 해요.</p>
+<pre><code>chmod +x my-workspace_linux_amd64
+./my-workspace_linux_amd64 install --addons repo</code></pre>
+<p>그 파일을 내려받고 확인하는 방법은 <a href="install.html#install-from-a-downloaded-file">내려받은 파일로 설치하기</a>에 있어요. 소스에서 빌드하는 기여자는 <a href="install.html#build-from-source">소스에서 빌드하기</a>를 보세요.</p>
+<p><code>~/.local/bin</code>이 <code>PATH</code>에 없으면 설치 프로그램이 rc 파일에 넣을 줄을 알려 줘요. 그 줄이 없어도 함수는 동작해요. <a href="install.html#when-the-folder-is-not-on-path">폴더가 PATH에 없을 때</a>를 보세요.</p>
+<h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">3. repo 애드온 켜기</a></h2>
+<p>애드온은 처음에 모두 꺼져 있어서, 직접 켜지 않은 것은 실행되지 않아요. 그래서 설치 프로그램의 첫 질문은 repo 애드온을 켤지예요. 애드온이 추가하는 셸 함수를 기본 이름과 함께 보여 주고 y/N을 물어봐요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
-<span class="p">$ </span>install -m 0755 bin/my-workspace ~/.local/bin/
-<span class="p">$ </span>install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></pre>
-<figcaption>아무것도 출력되지 않으면 성공이에요.</figcaption>
-</figure>
-<p><code>~/.local/bin</code>이 <code>PATH</code>에 들어 있는지 확인하세요. 없다면 rc 파일에서 6단계에 넣을 줄보다 위쪽에 추가하세요.</p>
-<h2 id="create-your-config"><a class="anchor" href="#create-your-config">4. 설정 파일 만들기</a></h2>
-<p>my-workspace는 설정을 파일 하나에서 읽어요. 이 단계에서 그 파일을 만들어요. 명령 하나로 주석이 달린 시작용 파일이 생기고, 만든 위치가 출력돼요.</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>my-workspace config init
-/home/you/.config/my-workspace/config.yaml</code></pre>
-<figcaption>파일이 이미 있으면 절대 덮어쓰지 않아요.</figcaption>
-</figure>
-<p>사용법: <code>my-workspace config init</code>. 자세한 내용은 <a href="configuration.html#cmd-config-init">config init</a>에서 설명해요.</p>
-<p>파일 이름은 <code>config.yaml</code>이에요. 명령 이름과 켜 둔 애드온 목록이 여기에 들어가요.</p>
-<h2 id="enable-the-repo-add-on"><a class="anchor" href="#enable-the-repo-add-on">5. repo 애드온 켜기</a></h2>
-<p>사용법: <code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code>. 자세한 내용은 <a href="configuration.html#cmd-addons-enable">addons enable</a>에서 설명해요.</p>
-<p>애드온은 처음에 모두 꺼져 있어서, 직접 켜지 않은 것은 실행되지 않아요. 명령 하나로 repo 애드온을 켜고 <code>config.yaml</code>도 대신 고쳐 줘서, 파일을 직접 열 필요가 없어요. 6단계의 셸 줄은 아직 넣지 않았으니 프로그램의 전체 이름으로 입력하세요.</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>my-workspace addons enable repo
-my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
-  repo  manage repo profiles or jump to one  (command repo)
-  rj  jump to a repo profile  (command jump)
+<pre><code><span class="e">my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
+<span class="e">  repo  manage repo profiles or jump to one  (command repo)</span>
+<span class="e">  rj  jump to a repo profile  (command jump)</span>
 enable add-on repo? [y/N] y</code></pre>
-<figcaption>이 명령은 먼저 애드온이 추가하는 셸 함수를 기본 이름과 함께 보여 주고 y/N을 물어봐요. <code>y</code>라고 답하기 전까지는 아무것도 쓰지 않아요.</figcaption>
+<figcaption><code>y</code>라고 답하기 전까지는 아무것도 쓰지 않아요.</figcaption>
 </figure>
-<p><code>y</code>로 답하면 함수마다 한 줄씩 있는 작은 폼이 열리고, 각 줄에는 기본 이름이 미리 채워져 있어요. 그 이름을 쓰려면 Enter를 누르고, 바꾸려면 먼저 다른 이름을 입력하세요. Esc를 누르면 취소되고 아무것도 바뀌지 않아요. <code>repo</code> 대신 <code>rp</code> 같은 이름을 고르는 곳이 바로 이 폼이에요. 기본 이름을 그대로 두고 나중에 바꿔도 돼요.</p>
-<p>동작하지 않는 이름은 아무것도 쓰기 전에 거절해요. 예를 들어 <code>r</code>은 zsh 내장 명령이라서 그 이름의 함수는 zsh에서 제대로 동작하지 않아요. 그래서 <code>--name repo=r</code>은 <code>"r" is a zsh builtin</code> 메시지와 함께 끝나요. 폼에서는 메시지가 나온 뒤 입력한 내용이 채워진 채로 폼이 다시 열려요. 모든 규칙은 <a href="configuration.html#function-names">함수 이름</a>에 정리해 두었어요.</p>
-<p>명령이 끝나면 다음에 할 일을 알려 주는 마지막 줄이 한 줄 출력돼요.</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name repo=rp --name jump=go2
-my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
-  rp  manage repo profiles or jump to one  (command repo)
-  go2  jump to a repo profile  (command jump)
-open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
-<figcaption>이 방법은 질문을 건너뛰어요. 스크립트는 터미널이 없으니 <code>--yes</code>가 y/N 대신 답해 주고, <code>--name</code>은 <code>command-id=new-name</code> 꼴로 함수 이름을 미리 정해 줘요.</figcaption>
-</figure>
-<p>이 안내서의 나머지는 기본 이름 <code>repo</code>와 <code>rj</code>를 쓰니, 글자 그대로 따라 하려면 <code>--name</code> 없이 실행하세요. 어느 쪽이든 이 명령은 그 애드온의 항목만 써요. 주석과 빈 줄은 그대로 남아요. 이제 그 항목은 이렇게 보여요.</p>
+<p><code>y</code>로 답하면 함수마다 한 줄씩 있는 작은 폼이 열리고, 각 줄에는 기본 이름이 미리 채워져 있어요. 그 이름을 쓰려면 Enter를 누르고, 바꾸려면 먼저 다른 이름을 입력하세요. Esc를 누르면 취소되고 애드온은 꺼진 채로 남아요. <code>repo</code> 대신 <code>rp</code> 같은 이름을 고르는 곳이 바로 이 폼이에요. 기본 이름을 그대로 두고 나중에 바꿔도 돼요.</p>
+<p>동작하지 않는 이름은 아무것도 쓰기 전에 거절해요. 예를 들어 <code>r</code>은 zsh 내장 명령이라서 그 이름의 함수는 zsh에서 제대로 동작하지 않아요. 그래서 <code>"r" is a zsh builtin</code> 메시지가 나오고, 입력한 내용이 채워진 채로 폼이 다시 열려요. 모든 규칙은 <a href="configuration.html#function-names">함수 이름</a>에 정리해 두었어요.</p>
+<p>my-workspace는 설정을 파일 하나, <code>config.yaml</code>에서 읽어요. <code>y</code>로 답하면 <code>~/.config/my-workspace/config.yaml</code>에 주석이 달린 시작용 파일이 생기고, 그 안에 repo 애드온의 항목이 써져요. 그래서 파일을 직접 열 필요가 없어요. 이제 그 항목은 이렇게 보여요.</p>
 <pre><code class="language-yaml">addons:
   repo:
     enabled: true
@@ -127,26 +103,38 @@ open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
       quiet_jump: false # no line naming where a jump went: true/false
       single_branch: false # clones fetch only their ref: true/false
       columns: [] # columns shown: alias, project, version, ref, path</code></pre>
-<p>명령은 애드온이 아는 키를 모두 써 줘요. 빈 값은 애드온의 기본값이라는 뜻이라서, 바꾸고 싶은 것만 채우면 돼요.</p>
-<p>repo 애드온이 명령 두 개를 만들어 줘요. 저장소 목록을 관리하는 <code>repo</code>와, 이동만 하는 <code>rj</code>예요. 애드온을 다시 끄려면 <code>my-workspace addons disable repo</code>를 실행하세요. <a href="configuration.html#cmd-addons-disable">addons disable</a>을 보세요. 이름과 설정은 파일에 그대로 남아서, 나중에 다시 켜면 되살아나요. 함수 이름을 나중에 바꾸는 방법은 <a href="configuration.html#cmd-addons-rename">addons rename</a>과 <a href="configuration.html#function-names">함수 이름</a>을 보세요.</p>
-<h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">6. rc 파일에 한 줄 추가하기</a></h2>
-<p>my-workspace와 셸을 이어 주는 줄이에요. 가장 쉬운 방법은 my-workspace가 직접 넣게 하는 거예요. 쓰는 셸에 맞는 명령을 실행하세요. 바뀌는 내용을 먼저 보여 주고, 파일에 쓰기 전에 물어봐요.</p>
+<p>설치 프로그램은 애드온이 아는 키를 모두 써 줘요. 빈 값은 애드온의 기본값이라는 뜻이라서, 바꾸고 싶은 것만 채우면 돼요. 파일에 있는 주석과 빈 줄은 언제나 그대로 남아요.</p>
+<p><code>n</code>으로 답했거나 스크립트에서 설치했나요? 그러면 애드온은 설치됐지만 꺼져 있고, 설치 프로그램이 켜는 명령을 알려 줘요. 이 명령은 언제든 실행할 수 있어요.</p>
+<p>사용법: <code>my-workspace addons enable &lt;name&gt; [--yes] [--name &lt;id&gt;=&lt;new&gt;]... [--allow-shadow &lt;id&gt;]...</code>. 자세한 내용은 <a href="configuration.html#cmd-addons-enable">addons enable</a>에서 설명해요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>my-workspace hook install bash
-<span class="e">--- ~/.bashrc</span>
+<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes --name repo=rp --name jump=go2
+my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+  rp  manage repo profiles or jump to one  (command repo)
+  go2  jump to a repo profile  (command jump)
+open a new shell or run 'exec $SHELL' to get: rp, go2</code></pre>
+<figcaption>이 방법은 질문을 건너뛰어요. 스크립트는 터미널이 없으니 <code>--yes</code>가 y/N 대신 답해 주고, <code>--name</code>은 <code>command-id=new-name</code> 꼴로 함수 이름을 미리 정해 줘요.</figcaption>
+</figure>
+<p>이 안내서의 나머지는 기본 이름 <code>repo</code>와 <code>rj</code>를 쓰니, 글자 그대로 따라 하려면 기본 이름을 그대로 두세요.</p>
+<p>repo 애드온이 명령 두 개를 만들어 줘요. 저장소 목록을 관리하는 <code>repo</code>와, 이동만 하는 <code>rj</code>예요. 애드온을 다시 끄려면 <code>my-workspace addons disable repo</code>를 실행하세요. <a href="configuration.html#cmd-addons-disable">addons disable</a>을 보세요. 이름과 설정은 파일에 그대로 남아서, 나중에 다시 켜면 되살아나요. 함수 이름을 나중에 바꾸는 방법은 <a href="configuration.html#cmd-addons-rename">addons rename</a>과 <a href="configuration.html#function-names">함수 이름</a>을 보세요.</p>
+<h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">4. rc 파일에 줄 넣기</a></h2>
+<p>my-workspace와 셸을 이어 주는 것은 rc 파일에 든 줄 하나예요. 설치 프로그램의 마지막 질문이 그 줄을 대신 넣어 주겠다는 제안이에요. 파일마다 바뀌는 내용을 먼저 보여 주고, 한 번만 물어봐요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">--- ~/.bashrc</span>
 <span class="e">+ </span>
 <span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
 <span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
 <span class="e">+ eval "$(my-workspace init bash)"</span>
 <span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
-Apply these changes? [y/N] y
-<span class="e">hook: installed in /home/alice/.bashrc</span>
-<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
+Add the my-workspace hook to these files? [y/N] y
+<span class="e">hook: installed in /home/you/.bashrc</span>
+<span class="e">hook: backup in /home/you/.local/state/my-workspace/backups/20261130T093000Z</span>
+<span class="e">open a new terminal (or run exec $SHELL) to get the new functions</span></code></pre>
 <figcaption>바뀌는 내용을 먼저 보여 줘요. 파일이 이미 있으면 원래 파일을 백업 폴더에 복사해 둬요.</figcaption>
 </figure>
+<p>설치 프로그램은 rc 파일 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 작은 <a href="glossary.html#marker-block">마커 블록(marker block)</a>을 넣어요. <code>$SHELL</code>에 적힌 셸과, rc 파일이 있는 다른 셸 모두에 이 블록을 제안해요. <code>y</code>로 답하면 적용돼요. 마지막 줄이 나오면 설치가 끝난 거예요.</p>
+<p><code>n</code>으로 답했거나 터미널 없이 설치했나요? 그러면 아무것도 쓰지 않았으니, 나중에 명령 하나로 줄을 넣을 수 있어요. 같은 변경 내용을 보여 주고, 파일에 쓰기 전에 물어봐요.</p>
 <p>사용법: <code>my-workspace hook install [bash|zsh|fish ...] [--yes]</code>. 자세한 내용은 <a href="configuration.html#cmd-hook">hook</a>에서 설명해요.</p>
-<p>이 명령은 쓰는 셸의 rc 파일 맨 끝, <code>PATH</code>를 설정하는 내용보다 뒤에 작은 <a href="glossary.html#marker-block">마커 블록(marker block)</a>을 넣어요. <code>y</code>로 답하면 적용되고, 질문을 건너뛰려면 <code>--yes</code>를 붙여요. 다시 실행해도 아무것도 바뀌지 않아요.</p>
-<p>줄을 직접 입력하고 싶다면 아래 표의 줄을 쓰세요. 나중에 <code>my-workspace hook install</code>이 그 줄을 알아보고 그대로 둬요.</p>
+<p>다시 실행해도 아무것도 바뀌지 않아요. 줄을 직접 입력하고 싶다면 아래 표의 줄을 쓰세요. 나중에 <code>my-workspace hook install</code>이 그 줄을 알아보고 그대로 둬요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -176,11 +164,11 @@ Apply these changes? [y/N] y
 </table>
 </div>
 <p>셸이 시작할 때마다 이 줄이 <code>my-workspace init</code>을 실행해서 <a href="glossary.html#shell-function">셸 함수(shell function)</a>를 정의해요. 셸 함수는 셸 안에 사는 작은 명령이라서 셸의 디렉터리를 바꿀 수 있어요. 무언가 잘못돼도 경고 한 줄만 나오고 셸은 그대로 시작돼요.</p>
-<h2 id="open-a-new-terminal-and-check"><a class="anchor" href="#open-a-new-terminal-and-check">7. 새 터미널을 열어 확인하기</a></h2>
+<h2 id="open-a-new-terminal-and-check"><a class="anchor" href="#open-a-new-terminal-and-check">5. 새 터미널을 열어 확인하기</a></h2>
 <p>함수는 셸이 시작할 때만 정의돼요. 그러니 새 터미널을 열고, 명령 두 개로 준비가 다 됐는지 확인하세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw version
-my-workspace dev (protocol 1)
+my-workspace 0.1.0 (protocol 1)
 <span class="p">$ </span>mw addons
 NAME  STATE    FUNCTIONS  PATH                                                        STATUS
 repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
@@ -189,6 +177,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 <p>이 둘은 <a href="configuration.html#cmd-version">version</a>과 <a href="configuration.html#cmd-addons">addons</a>예요. 사용법은 <code>my-workspace version</code>과 <code>my-workspace addons</code>예요.</p>
 <p><code>mw</code>는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>예요. 코어로 바로 통하는 함수라서 받은 내용을 모두 코어에 넘겨요. 그래서 <code>mw addons</code>는 <code>my-workspace addons</code>와 같아요.</p>
 <p><code>STATE</code> 열에 <code>enabled</code>, <code>STATUS</code> 열에 <code>ok</code>가 보이면 애드온이 제대로 로드된 거예요. <code>repo</code>나 <code>rj</code>가 없다면 <a href="troubleshooting.html#functions-are-missing">문제 해결</a>을 보세요.</p>
+<p>설치 프로그램이 무엇을 두었는지, 애드온마다 버전과 출처까지 보려면 <code>mw addons list</code>를 실행하세요. <a href="configuration.html#cmd-addons-list">addons list</a>를 보세요.</p>
 <p>바로 해 볼 만한 게 두 가지 더 있어요. 아무것도 외우지 않아도 되게 해 주거든요. 먼저 도움말을 열어 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw help
@@ -208,6 +197,8 @@ Available Commands:
   import        Restore a workspace from a bundle written by export
   init          Print the shell integration script for the given shell
   inspect       Show what a bundle written by export contains
+  install       Install this my-workspace binary and its add-ons
+  uninstall     Remove my-workspace, its add-ons and its shell hook
   version       Print the core version
 
 Flags:
@@ -221,8 +212,8 @@ Add-on functions:
 <figcaption>두 부분으로 나뉘어요. 코어의 명령 목록과, 애드온이 추가한 함수 목록이에요. 함수는 직접 정한 이름으로 보여요.</figcaption>
 </figure>
 <p>사용법 줄에 <code>mw</code>가 보이는 건 지금 입력하는 이름이 그것이기 때문이에요. 진입 함수 이름을 바꾸면 도움말도 따라 바뀌어요. <code>mw addons -h</code>와 <code>rj -h</code>도 같은 방식으로 다른 명령을 설명해 줘요.</p>
-<p>다음은 Tab 키예요. <code>mw ad</code>를 입력하고 Tab을 누르면 셸이 <code>mw addons</code>로 완성해 줘요. 목록에 프로필이 하나 생기면(8단계), <code>rj pr</code>를 입력하고 Tab을 눌러 보세요. 셸이 프로필을 별칭으로 보여 주고, 별칭이 없는 프로필은 폴더 이름으로 보여 줘요. <code>rj prod-7.2/</code>처럼 슬래시 뒤에서 Tab을 누르면 그 저장소의 하위 폴더를 한 단계씩 보여 줘요. bash, zsh, fish 모두에서 동작해요.</p>
-<h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">8. 첫 저장소 가져오기</a></h2>
+<p>다음은 Tab 키예요. <code>mw ad</code>를 입력하고 Tab을 누르면 셸이 <code>mw addons</code>로 완성해 줘요. 목록에 프로필이 하나 생기면(6단계), <code>rj pr</code>를 입력하고 Tab을 눌러 보세요. 셸이 프로필을 별칭으로 보여 주고, 별칭이 없는 프로필은 폴더 이름으로 보여 줘요. <code>rj prod-7.2/</code>처럼 슬래시 뒤에서 Tab을 누르면 그 저장소의 하위 폴더를 한 단계씩 보여 줘요. bash, zsh, fish 모두에서 동작해요.</p>
+<h2 id="get-your-first-repo"><a class="anchor" href="#get-your-first-repo">6. 첫 저장소 가져오기</a></h2>
 <p>이동하려면 먼저 repo 애드온이 체크아웃 위치를 알아야 해요. 애드온은 체크아웃 목록을 관리하고, 목록의 항목 하나하나를 <a href="glossary.html#profile">프로필(profile)</a>이라고 해요. 체크아웃 하나의 디렉터리, 프로젝트, 버전을 적어 둔 기록이에요. 목록을 채우는 방법은 두 가지이고, 하나만 써도 둘 다 써도 돼요.</p>
 <h3 id="clone-a-new-repo"><a class="anchor" href="#clone-a-new-repo">새 저장소 클론하기</a></h3>
 <p>아직 디스크에 없는 저장소라면 이 방법을 쓰세요. <code>repo clone</code>에 URL을 주고, 원하면 브랜치나 태그도 주세요. 그러면 클론하고 체크아웃을 등록한 다음 셸을 그 안으로 옮겨 줘요.</p>
@@ -244,7 +235,7 @@ Add-on functions:
 </figure>
 <p>사용법: <code>repo add [--path DIR] [--alias A] [--project P] [--version V] [--remote URL] [--ref REF] [--ref-type branch|tag|commit] [--editor]</code>. 자세한 내용은 <a href="addon-repo.html#repo-add">repo add</a>에서 설명해요.</p>
 <p>클론 여러 개를 한 번에 등록하려면 <a href="addon-repo.html#repo-scan">repo scan</a>을 보세요.</p>
-<h2 id="see-your-repos"><a class="anchor" href="#see-your-repos">9. 저장소 목록 보기</a></h2>
+<h2 id="see-your-repos"><a class="anchor" href="#see-your-repos">7. 저장소 목록 보기</a></h2>
 <p>애드온이 무엇을 알고 있는지 확인하려면 목록을 보면 돼요. <code>repo ls</code>는 프로필마다 한 줄씩 출력해요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo ls
@@ -254,8 +245,8 @@ Add-on functions:
 <figcaption>tools처럼 버전이 없는 프로필은 version 열이 비어 있어요.</figcaption>
 </figure>
 <p>사용법: <code>repo ls</code>. 자세한 내용은 <a href="addon-repo.html#repo-ls">repo ls</a>에서 설명해요.</p>
-<p>8단계에서 한 가지 방법만 썼다면 줄이 하나만 보여요.</p>
-<h2 id="jump-with-rj"><a class="anchor" href="#jump-with-rj">10. rj로 이동하기</a></h2>
+<p>6단계에서 한 가지 방법만 썼다면 줄이 하나만 보여요.</p>
+<h2 id="jump-with-rj"><a class="anchor" href="#jump-with-rj">8. rj로 이동하기</a></h2>
 <p>이제 어디서든 몇 글자만으로 체크아웃에 돌아갈 수 있어요. 먼저 다른 곳으로 간 다음, 프로젝트와 버전으로 다시 이동해 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>cd ~
@@ -276,7 +267,7 @@ Add-on functions:
 </figure>
 <p>이름이 여러 프로필과 맞거나 이름 없이 실행하면, <code>rj</code>는 터미널에 목록을 띄우는 <a href="glossary.html#picker">피커(picker)</a>를 열어요. 글자를 입력해 목록을 좁히고, Enter로 이동하거나 Esc로 취소하세요.</p>
 <p>스크립트처럼 터미널이 없는 곳에서는 피커를 띄울 수 없어요. 그때 <code>rj</code>가 어떻게 동작하는지는 아래 <a href="#when-there-is-no-terminal">자세한 내용</a>에 있어요.</p>
-<h2 id="what-next"><a class="anchor" href="#what-next">11. 다음 단계</a></h2>
+<h2 id="what-next"><a class="anchor" href="#what-next">9. 다음 단계</a></h2>
 <ul>
 <li><a href="addon-repo.html#the-picker">피커</a>: 쓰는 키와 목록을 거르는 방식</li>
 <li><a href="configuration.html#function-names">함수 이름</a>: <code>rj</code> 대신 <code>j</code>나 원하는 이름 쓰기</li>
@@ -284,6 +275,8 @@ Add-on functions:
 <li><a href="configuration.html#display-options">화면 옵션</a>: 색, 기호, 피커의 모양</li>
 <li><a href="addon-repo.html">repo 애드온</a>: 수정, 삭제, 스캔과 여러 가지 이동 방법</li>
 <li><a href="addon-rbt.html">rbt 애드온</a>: ReviewBoard로 코드를 리뷰한다면 선택으로 해 볼 다음 단계예요. 지금 있는 저장소에 맞는 rbt 프로필을 적용하고, 짧은 이름으로 리뷰를 업데이트하게 해 줘요. 진짜 rbt는 언제나 명령 하나로 닿는 곳에 있어요.</li>
+<li><a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>: <code>mw addons install rbt</code>로 애드온을 추가하고, <code>mw addons uninstall rbt</code>로 다시 제거하기</li>
+<li><a href="install.html#upgrade-repair-or-downgrade">업그레이드</a>: 새 릴리스의 설치를 2단계와 같은 방법으로 실행하기</li>
 <li><a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>: 설정을 내보내서 다른 컴퓨터로 가져오기</li>
 <li><a href="troubleshooting.html#check-your-setup">설정 점검하기</a>: <code>my-workspace doctor</code>로 문제를 찾고 해결 방법 보기</li>
 <li><a href="troubleshooting.html">문제 해결</a>: 셸이 시작할 때 나오는 경고의 의미</li>
@@ -321,6 +314,16 @@ Add-on functions:
 <td><a href="configuration.html#cmd-version">version</a></td>
 </tr>
 <tr>
+<td><code>my-workspace install</code></td>
+<td>코어와 애드온을 설치하거나, 업그레이드하고 복구해요.</td>
+<td><a href="configuration.html#cmd-install">install</a></td>
+</tr>
+<tr>
+<td><code>my-workspace uninstall</code></td>
+<td>my-workspace와 애드온을 제거하고, 설정은 남겨요.</td>
+<td><a href="configuration.html#cmd-uninstall">uninstall</a></td>
+</tr>
+<tr>
 <td><code>my-workspace init &lt;bash|zsh|fish&gt;</code></td>
 <td>rc 파일의 줄이 실행하는 스크립트를 출력해요.</td>
 <td><a href="configuration.html#cmd-init">init</a></td>
@@ -339,6 +342,21 @@ Add-on functions:
 <td><code>my-workspace addons</code></td>
 <td>애드온과 그 상태를 나열해요.</td>
 <td><a href="configuration.html#cmd-addons">addons</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons list</code></td>
+<td>어떤 애드온이 설치되고 켜져 있는지 버전과 함께 보여 줘요.</td>
+<td><a href="configuration.html#cmd-addons-list">addons list</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons install &lt;name&gt;</code></td>
+<td>애드온을 설치하고 켜요.</td>
+<td><a href="configuration.html#cmd-addons-install">addons install</a></td>
+</tr>
+<tr>
+<td><code>my-workspace addons uninstall &lt;name&gt;</code></td>
+<td>애드온을 제거하고, 설정과 데이터는 남겨요.</td>
+<td><a href="configuration.html#cmd-addons-uninstall">addons uninstall</a></td>
 </tr>
 <tr>
 <td><code>my-workspace addons enable &lt;name&gt;</code></td>
