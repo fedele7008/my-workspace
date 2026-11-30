@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -368,6 +369,13 @@ func TestStarterYAML(t *testing.T) {
 	// The ui block is there with empty values, and empty means the default.
 	if !reflect.DeepEqual(cfg.UI, DefaultUI()) {
 		t.Fatalf("UI = %+v, want DefaultUI() %+v", cfg.UI, DefaultUI())
+	}
+	// core.install_source is there, empty, with a comment line above it.
+	if !regexp.MustCompile(`\n  # [^\n]+\n  install_source: ""\n`).MatchString(StarterYAML) {
+		t.Errorf("StarterYAML lacks a commented `  install_source: \"\"` under core")
+	}
+	if cfg.Core.InstallSource != "" {
+		t.Errorf("starter InstallSource = %q, want empty", cfg.Core.InstallSource)
 	}
 	for _, key := range []string{"\nui:\n", "  theme: \"\"\n", "  symbols: \"\"\n", "    accent: \"\"\n", "    match: \"\"\n",
 		"    selected: \"\"\n", "    max_rows: \"\"\n", "    layout: \"\"\n", "    prompt: \"\"\n", "    cursor: \"\"\n", "    marker: \"\"\n"} {
@@ -771,5 +779,72 @@ func TestKnownKeysFillKeepsMeaning(t *testing.T) {
 		if same != k.Fill {
 			t.Errorf("%v: Fill = %v, but a blank loads as unset = %v (err %v, warns %v)", k.Path, k.Fill, same, err, warns)
 		}
+	}
+}
+
+// TestInstallSourceValues: core.install_source (D-03) keeps an http(s) URL with
+// a host, an absolute path or an empty value; anything else is one warning that
+// names the key, and the value is ignored. It never breaks the config.
+func TestInstallSourceValues(t *testing.T) {
+	for _, tc := range []struct {
+		yaml, want string
+		warn       bool
+	}{
+		{`"https://mirror.lan/mw/{version}"`, "https://mirror.lan/mw/{version}", false},
+		{`"http://10.0.0.5/mw"`, "http://10.0.0.5/mw", false},
+		{`/srv/mw/release`, "/srv/mw/release", false},
+		{`/srv/mw/my-workspace_1.0.0_linux_amd64.tar.gz`, "/srv/mw/my-workspace_1.0.0_linux_amd64.tar.gz", false},
+		{`""`, "", false},
+		{`"ftp://x"`, "", true},
+		{`relative/dir`, "", true},
+		{`"https://"`, "", true},
+		{`"https:///no-host"`, "", true},
+		{`"/srv/mw\nrelease"`, "", true},
+		{`"https://mirror.lan/a\tb"`, "", true},
+	} {
+		t.Run(tc.yaml, func(t *testing.T) {
+			y := "schema: 1\ncore:\n  install_source: " + tc.yaml + "\n"
+			_, cfg, warns, err := load(t, &y)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if cfg.Core.InstallSource != tc.want {
+				t.Errorf("InstallSource = %q, want %q", cfg.Core.InstallSource, tc.want)
+			}
+			if !tc.warn {
+				if len(warns) != 0 {
+					t.Errorf("warnings = %+v, want none", warns)
+				}
+				return
+			}
+			if len(warns) != 1 || warns[0].Path != "core.install_source" || warns[0].Line != 3 {
+				t.Fatalf("warnings = %+v, want one for core.install_source on line 3", warns)
+			}
+			// Warnings never echo the value (T-01-15); the message itself names
+			// the http(s) schemes, so only the other values are checked.
+			if v := strings.Trim(tc.yaml, `"`); !strings.HasPrefix(v, "http") && strings.Contains(warns[0].String(), v) {
+				t.Errorf("warning echoes the value: %s", warns[0])
+			}
+		})
+	}
+}
+
+// TestInstallSourceSnapshot: the last-good snapshot (JSON) keeps the value.
+func TestInstallSourceSnapshot(t *testing.T) {
+	y := "schema: 1\ncore:\n  install_source: https://mirror.lan/mw/{version}\n"
+	_, cfg, _, err := load(t, &y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Config
+	if err := json.Unmarshal(snap, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Core.InstallSource != cfg.Core.InstallSource {
+		t.Errorf("snapshot InstallSource = %q, want %q", back.Core.InstallSource, cfg.Core.InstallSource)
 	}
 }
