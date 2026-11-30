@@ -347,7 +347,8 @@ func TestInstallSourceLazy(t *testing.T) {
 	if errb.Len() != 0 {
 		t.Errorf("printed %q for a folder source", errb.String())
 	}
-	f := e.source("http://mirror.invalid/rel", "9.9.8-test")
+	// Plain http is accepted for loopback only (A-WR-02).
+	f := e.source("http://127.0.0.1:1/rel", "9.9.8-test")
 	for i := 0; i < 2; i++ {
 		if src, err := f(); err != nil {
 			t.Fatalf("http source: %v", err)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -275,16 +276,30 @@ func Load(dir string) (Config, []diag.Warning, error) {
 				line = l
 			}
 		}
-		w.warn(line, "core.install_source", "must be an https:// or http:// URL or an absolute path; ignored")
+		w.warn(line, "core.install_source", "must be an https:// URL (or http://localhost) or an absolute path; ignored")
 		cfg.Core.InstallSource = ""
 	}
 	sort.SliceStable(w.warns, func(i, j int) bool { return w.warns[i].Line < w.warns[j].Line })
 	return cfg, w.warns, nil
 }
 
+// LoopbackHost reports whether host (a URL hostname: no port, no brackets) is
+// this machine: "localhost" in any case, or an IP address in 127.0.0.0/8 or ::1.
+// Plain http:// is accepted for an install source only on such a host (A-WR-02):
+// on any other network a consistent set of checksums and binary is trivially
+// forged, and the download is run once it is checked.
+func LoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // ValidInstallSource reports whether v may be core.install_source: empty (the
-// default), an http or https URL with a host, or an absolute path. A value with
-// a control character (a newline, a tab) is never valid (T-04.2-05).
+// default), an https URL with a host, an http URL with a loopback host
+// (LoopbackHost), or an absolute path. A value with a control character (a
+// newline, a tab) is never valid (T-04.2-05).
 func ValidInstallSource(v string) bool {
 	if v == "" {
 		return true
@@ -296,7 +311,16 @@ func ValidInstallSource(v string) bool {
 		return true
 	}
 	u, err := url.Parse(v)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		return LoopbackHost(u.Hostname())
+	}
+	return false
 }
 
 // dropInvalidWraps removes the wraps whose key is not a valid command name; the

@@ -290,12 +290,40 @@ func TestFetchLoopbackChild(t *testing.T) {
 	for _, base := range []string{os.Getenv("MW_TEST_DIRECT_URL"), "http://mirror.invalid/rel"} {
 		src, err := ParseSource(base, "")
 		if err != nil {
-			t.Fatal(err)
+			// ParseSource refuses plain http to a non-loopback host; this
+			// test still needs the proxy path, so it builds the source itself.
+			src = &urlSource{base: base, shown: CleanSource(base)}
 		}
 		got, err := FetchChecksums(ctx, src)
 		if err != nil || got[CoreAsset("amd64")] != shaA {
 			t.Fatalf("%s: FetchChecksums = %v, %v", base, got, err)
 		}
 		fmt.Println("fetched", CleanSource(base))
+	}
+}
+
+// TestRedirectToPlainHTTP: a redirect may not lead to plain http on a
+// non-loopback host, whatever it came from (A-WR-02), while loopback http and
+// https targets pass.
+func TestRedirectToPlainHTTP(t *testing.T) {
+	via := func(u string) []*http.Request {
+		r, _ := http.NewRequest("GET", u, nil)
+		return []*http.Request{r}
+	}
+	for _, tc := range []struct {
+		from, to string
+		ok       bool
+	}{
+		{"http://127.0.0.1:1/a", "http://127.0.0.1:2/b", true},
+		{"http://127.0.0.1:1/a", "https://mirror.example/b", true},
+		{"http://127.0.0.1:1/a", "http://mirror.example/b", false},
+		{"https://mirror.example/a", "http://127.0.0.1:2/b", false},
+		{"https://mirror.example/a", "https://other.example/b", true},
+	} {
+		req, _ := http.NewRequest("GET", tc.to, nil)
+		err := checkRedirect(req, via(tc.from))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s -> %s: err = %v, want ok=%v", tc.from, tc.to, err, tc.ok)
+		}
 	}
 }

@@ -232,19 +232,19 @@ chmod +x my-workspace_linux_amd64
 <p><code>{version}</code>이 없으면 폴더의 파일이 내가 달라고 한 릴리스여야 해요. 그 폴더에서 다른 버전을 내려받으려 하면 거절해서, 두 릴리스의 파일이 섞이지 않아요.</p>
 <h3 id="point-my-workspace-at-the-mirror"><a class="anchor" href="#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a></h3>
 <p><a href="glossary.html#install-source">설치 출처(install source)</a>는 my-workspace가 릴리스 파일을 내려받는 곳이에요. 출처를 정하는 방법은 세 가지예요.</p>
-<p><code>MW_INSTALL_SOURCE</code>는 환경 변수예요. 값은 <code>https://</code> 또는 <code>http://</code> 주소이거나, <code>/mnt/share/my-workspace/0.1.0</code> 같은 폴더의 절대 경로예요. <code>install.sh</code>와 코어가 모두 읽어요. 미러에서 <code>install.sh</code>를 받고, 스크립트에 이 변수를 정해 주세요.</p>
+<p><code>MW_INSTALL_SOURCE</code>는 환경 변수예요. 값은 <code>https://</code> 주소(<code>http://</code>는 <code>localhost</code>만 돼요)이거나, <code>/mnt/share/my-workspace/0.1.0</code> 같은 폴더의 절대 경로예요. <code>install.sh</code>와 코어가 모두 읽어요. 미러에서 <code>install.sh</code>를 받고, 스크립트에 이 변수를 정해 주세요.</p>
 <pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.1.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.1.0 sh -s -- --addons repo,rbt</code></pre>
 <p>미러에서 가져온 <code>install.sh</code>도 여전히 공개 릴리스를 가리키니, 항상 <code>MW_INSTALL_SOURCE</code>를 함께 정하세요. 주소에 <code>{version}</code>이 있으면 <code>MW_VERSION=0.1.0</code>처럼 <code>MW_VERSION</code>에 원하는 릴리스도 정해야 해요. 안 그러면 스크립트가 멈춰요. 스크립트는 자기가 쓴 출처를 코어에 넘기고, 코어는 그것을 설치 기록에 적어요.</p>
 <p><code>core.install_source</code>는 <code>config.yaml</code>의 설정이에요. 이 컴퓨터에서 나중에 내려받을 때 계속 쓰는 출처예요. 예를 들어 <code>addons install repo@0.2.0</code>이 이 출처를 써요.</p>
 <pre><code class="language-yaml">schema: 1
 core:
   install_source: https://mirror.example.com/my-workspace/{version}</code></pre>
-<p>값은 <code>https://</code> 또는 <code>http://</code> 주소이거나 절대 경로예요. 다른 값은 경고를 한 번 출력하고 무시해요.</p>
+<p>값은 <code>https://</code> 주소(<code>http://</code>는 <code>localhost</code>만 돼요)이거나 절대 경로예요. 다른 값은 경고를 한 번 출력하고 무시해요.</p>
 <p><code>--from</code>은 <code>install</code>과 <code>addons install</code>의 플래그예요. 주소, 폴더, 릴리스 폴더를 묶은 <code>.tar.gz</code>를 받고, 그 명령 한 번에만 써요.</p>
 <pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0
 my-workspace addons install repo@0.2.0 --from ~/Downloads/my-workspace-0.2.0.tar.gz</code></pre>
 <p><code>.tar.gz</code>에는 릴리스 파일이 바로 들어 있거나 폴더 하나 안에 들어 있으면 돼요. 출처가 여러 개 정해져 있으면 이 순서에서 앞의 것이 이겨요. <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code>, 마지막으로 공개 릴리스예요.</p>
-<p>되도록 <code>https://</code>를 쓰세요. 그냥 <code>http://</code> 주소이면 <code>install.sh</code>는 암호화되지 않았다고 경고하고, 코어는 <code>plain http: only the checksums from the same server protect this download</code>를 출력해요. <a href="#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>을 보세요.</p>
+<p><code>https://</code>를 쓰세요. 코어는 호스트가 이 컴퓨터(<code>localhost</code>, <code>127.0.0.1</code>, <code>::1</code>)가 아닌 그냥 <code>http://</code> 주소를 거절하고 <code>plain http:// is only allowed for localhost; use https://</code>라고 알려 줘요. 나와 서버 사이 네트워크에 있는 누군가가 파일과 <code>checksums.txt</code>를 함께 바꾸면 확인을 통과해 버려서, 한 서버의 체크섬만으로는 도중에 바뀔 수 있는 다운로드를 지킬 수 없어요. <a href="#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>과 <a href="troubleshooting.html#plain-http-warning">평문 http 거절</a>을 보세요.</p>
 <h3 id="private-repositories"><a class="anchor" href="#private-repositories">비공개 저장소</a></h3>
 <p>어떤 미러나 비공개 저장소는 로그인이 필요해요. my-workspace는 로그인 정보를 보내지 않아요. 주소에 쓴 이름과 비밀번호는 버리고, 토큰을 넣는 설정도 없어요. <code>MW_INSTALL_SOURCE</code>, <code>config.yaml</code>, <code>--from</code>에 비밀번호나 토큰을 절대 넣지 마세요.</p>
 <p>대신 로그인을 처리하는 도구로 릴리스를 폴더에 내려받고, 그 폴더에서 설치하세요. 비공개 GitHub 저장소라면 <code>gh auth login</code>을 한 뒤 GitHub CLI인 <code>gh</code>로 이렇게 할 수 있어요.</p>

@@ -379,14 +379,13 @@ Add-ons
 <p>root로 <code>uninstall</code>을 실행하면 <code>running as root: only files under /usr/local were removed;</code>라고 하고, <code>--purge</code>를 붙이면 <code>running as root: --purge does nothing (config and data are per user)</code>도 나와요.</p>
 <p><strong>원인:</strong> 애드온 켜기, 셸 훅, <a href="glossary.html#install-record">설치 기록</a>, 설정은 사용자마다 따로 있고, root의 홈 폴더는 내 홈 폴더가 아니에요. 그래서 root는 <code>/usr/local</code> 같은 접두 경로 아래의 프로그램 파일만 쓰고 지우며, 어떤 홈 폴더도 건드리지 않아요.</p>
 <p><strong>해결:</strong> 잘못된 것은 없어요. 출력된 줄을 내 사용자로, <code>sudo</code> 없이 한 번 실행하세요. 나만 쓰려고 설치한 거라면 <code>sudo</code>도 <code>--prefix</code>도 없이 내 사용자로 설치 프로그램을 실행하세요. <a href="install.html#install-for-all-users-with-sudo">sudo로 모든 사용자에게 설치하기</a>를 보세요.</p>
-<h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">평문 http 경고</a></h3>
-<p><strong>증상:</strong> 아래 줄 중 하나가 나오고, 설치는 계속돼요.</p>
+<h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">평문 http 거절</a></h3>
+<p><strong>증상:</strong> 1로 끝나고 아무것도 내려받지 않아요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="e">install.sh: warning: http://mirror.example.com/my-workspace/0.1.0 is plain http, not encrypted</span>
-<span class="e">plain http: only the checksums from the same server protect this download</span></code></pre>
-<figcaption>첫 줄은 <code>install.sh</code>가, 둘째 줄은 코어가 내요.</figcaption>
+<pre><code><span class="e">my-workspace: plain http:// is only allowed for localhost; use https://</span></code></pre>
 </figure>
-<p><strong>원인:</strong> 설치 출처가 <code>http://</code>로 시작해서 파일이 암호화되지 않은 채 오가요. 체크섬은 여전히 망가진 다운로드를 찾아내요. 하지만 나와 서버 사이 네트워크에 있는 누군가가 파일과 <code>checksums.txt</code>를 함께 바꾸면 확인을 통과해 버려요.</p>
+<p><code>core.install_source</code>에 이런 주소가 있으면 거절 대신 경고를 내고 그 값을 무시해요.</p>
+<p><strong>원인:</strong> 설치 출처가 <code>http://</code>로 시작해서 파일이 암호화되지 않은 채 오가요. 체크섬은 여전히 망가진 다운로드를 찾아내요. 하지만 나와 서버 사이 네트워크에 있는 누군가가 파일과 <code>checksums.txt</code>를 함께 바꾸면 확인을 통과해 버려요. 내려받은 애드온은 확인 직후 바로 실행되고, <code>sudo</code>로는 root로 실행되기 때문에 my-workspace는 이 위험을 받아들이지 않아요. 이 컴퓨터의 서버(<code>localhost</code>, <code>127.0.0.1</code>, <code>::1</code>)만 예외예요.</p>
 <p><strong>해결:</strong> 미러에 <code>https://</code> 주소가 있다면 그것을 쓰세요. 없다면 공유 폴더도 출처로 쓸 수 있고, 믿을 수 있는 경로로 릴리스를 내려받아 그 폴더를 <code>--from</code>에 줘도 돼요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</p>
 <h3 id="purge-was-refused"><a class="anchor" href="#purge-was-refused">--purge가 거절됐을 때</a></h3>
 <p><strong>증상:</strong> 1로 끝나고 아무것도 지워지지 않아요.</p>

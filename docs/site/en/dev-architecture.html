@@ -529,7 +529,7 @@
 <tbody>
 <tr>
 <td>URL</td>
-<td>an <code>https://</code> or <code>http://</code> address with a host, and no query or fragment</td>
+<td>an <code>https://</code> address (<code>http://</code> only for a loopback host) with a host, and no query or fragment</td>
 <td><code>GET</code> of the base address plus a release file name. A name or password in the address is dropped.</td>
 </tr>
 <tr>
@@ -546,7 +546,7 @@
 </table>
 </div>
 <p>Downloads are capped and timed. A binary may be at most 128 MiB (<code>MaxBinaryBytes</code>), <code>checksums.txt</code> and <code>manifest.json</code> at most 1 MiB (<code>MaxMetaBytes</code>), and one download gets 10 minutes. An archive is refused for a link, a device, an absolute or <code>..</code> name, more than 256 entries or more than 1 GiB in all.</p>
-<p>The HTTP client is a clone of Go's default transport, so the usual proxy variables (<code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>NO_PROXY</code>) apply and loopback is never proxied. It needs TLS 1.2 or newer, never skips certificate checks, follows at most 10 redirects and refuses a step from https back to http. A plain http source prints <code>plain http: only the checksums from the same server protect this download</code>. Messages show an address only cleaned of credentials, query and fragment (<code>install.CleanSource</code>), and never a redirect target.</p>
+<p>The HTTP client is a clone of Go's default transport, so the usual proxy variables (<code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>NO_PROXY</code>) apply and loopback is never proxied. It needs TLS 1.2 or newer, never skips certificate checks, follows at most 10 redirects and refuses a step from https back to http. A plain http source is refused unless its host is loopback (<code>localhost</code>, <code>127.0.0.0/8</code>, <code>::1</code>, decided by <code>config.LoopbackHost</code>), and so is a redirect to one, because one origin serves the checksums, the manifest and the binary and the add-on is run once it is checked. Messages show an address only cleaned of credentials, query and fragment (<code>install.CleanSource</code>), and never a redirect target.</p>
 <h3 id="uninstalling"><a class="anchor" href="#uninstalling">Uninstalling</a></h3>
 <p><code>my-workspace uninstall</code> (<code>internal/cli/uninstall.go</code>) first plans and prints everything it would remove, then asks y/N. Without a terminal it needs <code>--yes</code>, else it exits 2 and changes nothing. Under the lock it removes, in this order:</p>
 <ol>

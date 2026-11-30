@@ -782,8 +782,8 @@ func TestKnownKeysFillKeepsMeaning(t *testing.T) {
 	}
 }
 
-// TestInstallSourceValues: core.install_source (D-03) keeps an http(s) URL with
-// a host, an absolute path or an empty value; anything else is one warning that
+// TestInstallSourceValues: core.install_source (D-03) keeps an https URL (or an
+// http URL to a loopback host) with a host, an absolute path or an empty value; anything else is one warning that
 // names the key, and the value is ignored. It never breaks the config.
 func TestInstallSourceValues(t *testing.T) {
 	for _, tc := range []struct {
@@ -791,7 +791,13 @@ func TestInstallSourceValues(t *testing.T) {
 		warn       bool
 	}{
 		{`"https://mirror.lan/mw/{version}"`, "https://mirror.lan/mw/{version}", false},
-		{`"http://10.0.0.5/mw"`, "http://10.0.0.5/mw", false},
+		// Plain http is for loopback only (A-WR-02).
+		{`"http://127.0.0.1:8080/mw"`, "http://127.0.0.1:8080/mw", false},
+		{`"http://localhost/mw"`, "http://localhost/mw", false},
+		{`"http://[::1]:8080/mw"`, "http://[::1]:8080/mw", false},
+		{`"http://10.0.0.5/mw"`, "", true},
+		{`"http://mirror.lan/mw"`, "", true},
+		{`"http://localhost.evil.example/mw"`, "", true},
 		{`/srv/mw/release`, "/srv/mw/release", false},
 		{`/srv/mw/my-workspace_1.0.0_linux_amd64.tar.gz`, "/srv/mw/my-workspace_1.0.0_linux_amd64.tar.gz", false},
 		{`""`, "", false},

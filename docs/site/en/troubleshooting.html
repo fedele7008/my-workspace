@@ -379,14 +379,13 @@ Add-ons
 <p><code>uninstall</code> as root says <code>running as root: only files under /usr/local were removed;</code>, and with <code>--purge</code> also <code>running as root: --purge does nothing (config and data are per user)</code>.</p>
 <p><strong>Why:</strong> turning add-ons on, the shell hook, the <a href="glossary.html#install-record">install record</a> and your config belong to each user, and root's home folder is not yours. So root writes and removes only the program files under the prefix, such as <code>/usr/local</code>, and touches no home folder.</p>
 <p><strong>Fix:</strong> nothing is wrong. Run the printed lines once as your own user, without <code>sudo</code>. If you wanted an install just for you, run the installer as yourself, without <code>sudo</code> and without <code>--prefix</code>. See <a href="install.html#install-for-all-users-with-sudo">Install for all users with sudo</a>.</p>
-<h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">A warning about plain http</a></h3>
-<p><strong>You see:</strong> one of these lines, and the install goes on:</p>
+<h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">Plain http is refused</a></h3>
+<p><strong>You see:</strong> exit 1, and nothing is downloaded:</p>
 <figure class="term" data-ui>
-<pre><code><span class="e">install.sh: warning: http://mirror.example.com/my-workspace/0.1.0 is plain http, not encrypted</span>
-<span class="e">plain http: only the checksums from the same server protect this download</span></code></pre>
-<figcaption>The first line comes from <code>install.sh</code>, the second from the core.</figcaption>
+<pre><code><span class="e">my-workspace: plain http:// is only allowed for localhost; use https://</span></code></pre>
 </figure>
-<p><strong>Why:</strong> the install source starts with <code>http://</code>, so the files travel unencrypted. The checksums still find a broken download. But someone on the network between you and the server could change a file and <code>checksums.txt</code> together, and the check would pass.</p>
+<p>A <code>core.install_source</code> with such an address is ignored with a warning instead.</p>
+<p><strong>Why:</strong> the install source starts with <code>http://</code>, so the files travel unencrypted. The checksums still find a broken download. But someone on the network between you and the server could change a file and <code>checksums.txt</code> together, and the check would pass. The downloaded add-on is run as soon as it is checked, as root under <code>sudo</code>, so my-workspace does not accept that risk. A server on this machine (<code>localhost</code>, <code>127.0.0.1</code> or <code>::1</code>) is the one exception.</p>
 <p><strong>Fix:</strong> use the <code>https://</code> address of the mirror if it has one. If not, a shared folder works as a source too, or download the release over a channel you trust and use <code>--from</code> with the folder. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</p>
 <h3 id="purge-was-refused"><a class="anchor" href="#purge-was-refused">--purge was refused</a></h3>
 <p><strong>You see:</strong> exit 1, and nothing is removed:</p>

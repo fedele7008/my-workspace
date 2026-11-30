@@ -486,13 +486,13 @@ A download happens only when the wanted version is not embedded. `install.Resolv
 
 | Kind | Value | How it is read |
 | --- | --- | --- |
-| URL | an `https://` or `http://` address with a host, and no query or fragment | `GET` of the base address plus a release file name. A name or password in the address is dropped. |
+| URL | an `https://` address (`http://` only for a loopback host) with a host, and no query or fragment | `GET` of the base address plus a release file name. A name or password in the address is dropped. |
 | DIR | an absolute folder | Through `os.OpenRoot`. Only regular files are opened, never a symlink or a FIFO. |
 | FILE | a `.tar.gz` or `.tgz` of a release folder | Extracted once into a private temporary folder (`mw-source-*`), then read like a DIR. |
 
 Downloads are capped and timed. A binary may be at most 128 MiB (`MaxBinaryBytes`), `checksums.txt` and `manifest.json` at most 1 MiB (`MaxMetaBytes`), and one download gets 10 minutes. An archive is refused for a link, a device, an absolute or `..` name, more than 256 entries or more than 1 GiB in all.
 
-The HTTP client is a clone of Go's default transport, so the usual proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) apply and loopback is never proxied. It needs TLS 1.2 or newer, never skips certificate checks, follows at most 10 redirects and refuses a step from https back to http. A plain http source prints `plain http: only the checksums from the same server protect this download`. Messages show an address only cleaned of credentials, query and fragment (`install.CleanSource`), and never a redirect target.
+The HTTP client is a clone of Go's default transport, so the usual proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) apply and loopback is never proxied. It needs TLS 1.2 or newer, never skips certificate checks, follows at most 10 redirects and refuses a step from https back to http. A plain http source is refused unless its host is loopback (`localhost`, `127.0.0.0/8`, `::1`, decided by `config.LoopbackHost`), and so is a redirect to one, because one origin serves the checksums, the manifest and the binary and the add-on is run once it is checked. Messages show an address only cleaned of credentials, query and fragment (`install.CleanSource`), and never a redirect target.
 
 ### Uninstalling
 

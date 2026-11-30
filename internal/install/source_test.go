@@ -68,7 +68,7 @@ func stubGet(t *testing.T, body string) *[]string {
 
 // TestParseSourceURL (D-03, D-22): {version} is replaced; Open asks for
 // base/name; a bad version, a non-release name and an unsupported scheme are
-// refused; http:// is accepted (the caller warns).
+// refused; http:// is accepted for loopback hosts only.
 func TestParseSourceURL(t *testing.T) {
 	urls := stubGet(t, "x")
 	ctx := context.Background()
@@ -115,10 +115,27 @@ func TestParseSourceURL(t *testing.T) {
 			t.Errorf("Open(%q) accepted", name)
 		}
 	}
-	if s, err := ParseSource("http://lan.example/rel", ""); err != nil {
-		t.Errorf("http:// refused: %v", err)
-	} else {
-		s.Close()
+	// Plain http:// is for loopback only (A-WR-02): on any other network a
+	// consistent set of checksums and binary is trivially forged.
+	for _, ok := range []string{"http://127.0.0.1:8080/rel", "http://localhost/rel", "http://LOCALHOST:9/rel",
+		"http://[::1]:8080/rel", "http://127.1.2.3/rel"} {
+		if s, err := ParseSource(ok, ""); err != nil {
+			t.Errorf("loopback %s refused: %v", ok, err)
+		} else {
+			s.Close()
+		}
+	}
+	for _, bad := range []string{"http://lan.example/rel", "http://10.0.0.5/rel", "HTTP://mirror.corp/rel",
+		"http://localhost.evil.example/rel", "http://127.0.0.1.evil.example/rel", "http://0.0.0.0/rel",
+		"http://[::]/rel"} {
+		_, err := ParseSource(bad, "")
+		if err == nil {
+			t.Errorf("plain http %s accepted", bad)
+			continue
+		}
+		if !strings.Contains(err.Error(), "only allowed for localhost") || len(err.Error()) > 66 {
+			t.Errorf("%s: message %q", bad, err)
+		}
 	}
 	for _, bad := range []string{"ftp://h/r", "https://", "https://h/r?x=1", "https://h/r#f", "https://h/r\nx"} {
 		if _, err := ParseSource(bad, "1.0.0"); err == nil {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"my-workspace/internal/config"
 	"my-workspace/internal/matcher"
 )
 
@@ -119,6 +120,13 @@ func ParseSource(spec, version string) (Source, error) {
 	return parsePathSource(path)
 }
 
+// errPlainHTTP refuses an http:// source on a non-loopback host (A-WR-02): the
+// checksums, the manifest and the binary would all come from the one origin, so
+// anyone on the path could serve a matching forged set, and an add-on is run as
+// soon as it is checked. The text fits 80 columns with the "my-workspace: "
+// prefix.
+var errPlainHTTP = errors.New("plain http:// is only allowed for localhost; use https://")
+
 // parseURLSource builds a URL source. The request base drops any user:password
 // so no Authorization header is ever sent (T-04.2-12); a private mirror is
 // reached by downloading into a folder first (adopted choice).
@@ -140,6 +148,9 @@ func parseURLSource(spec string) (Source, error) {
 		return nil, errors.New("an install source URL takes no ?query or #fragment")
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
+	if u.Scheme == "http" && !config.LoopbackHost(u.Hostname()) {
+		return nil, errPlainHTTP
+	}
 	u.User = nil
 	base := strings.TrimRight(u.String(), "/")
 	return &urlSource{base: base, shown: CleanSource(base)}, nil

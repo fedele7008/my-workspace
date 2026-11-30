@@ -535,7 +535,7 @@
 <tbody>
 <tr>
 <td>URL</td>
-<td>호스트가 있고 쿼리와 프래그먼트가 없는 <code>https://</code>나 <code>http://</code> 주소</td>
+<td>호스트가 있고 쿼리와 프래그먼트가 없는 <code>https://</code> 주소(<code>http://</code>는 루프백 호스트만)</td>
 <td>기본 주소에 릴리스 파일 이름을 붙여 <code>GET</code>해요. 주소에 적힌 이름과 비밀번호는 버려요.</td>
 </tr>
 <tr>
@@ -552,7 +552,7 @@
 </table>
 </div>
 <p>다운로드에는 크기와 시간 제한이 있어요. 바이너리는 최대 128 MiB(<code>MaxBinaryBytes</code>), <code>checksums.txt</code>와 <code>manifest.json</code>은 최대 1 MiB(<code>MaxMetaBytes</code>)이고, 다운로드 하나에 10분이 주어져요. 압축 파일에 링크, 장치 파일, 절대 경로나 <code>..</code>가 든 이름이 있거나, 항목이 256개를 넘거나, 전체가 1 GiB를 넘으면 거절해요.</p>
-<p>HTTP 클라이언트는 Go 기본 트랜스포트를 복제한 것이어서, 흔히 쓰는 프록시 변수(<code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>NO_PROXY</code>)가 적용되고 루프백은 절대 프록시를 거치지 않아요. TLS 1.2 이상이 필요하고, 인증서 확인을 건너뛰지 않고, 리디렉션은 최대 10번까지 따라가고, https에서 http로 내려가는 단계는 거절해요. 그냥 http 출처는 <code>plain http: only the checksums from the same server protect this download</code>를 출력해요. 메시지에는 자격 증명, 쿼리, 프래그먼트를 지운 주소만 보여 주고(<code>install.CleanSource</code>), 리디렉션 대상은 절대 보여 주지 않아요.</p>
+<p>HTTP 클라이언트는 Go 기본 트랜스포트를 복제한 것이어서, 흔히 쓰는 프록시 변수(<code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>NO_PROXY</code>)가 적용되고 루프백은 절대 프록시를 거치지 않아요. TLS 1.2 이상이 필요하고, 인증서 확인을 건너뛰지 않고, 리디렉션은 최대 10번까지 따라가고, https에서 http로 내려가는 단계는 거절해요. 그냥 http 출처는 호스트가 루프백(<code>localhost</code>, <code>127.0.0.0/8</code>, <code>::1</code>, <code>config.LoopbackHost</code>가 판단해요)이 아니면 거절하고, 그런 곳으로 가는 리디렉션도 거절해요. 한 출처가 체크섬, 매니페스트, 바이너리를 모두 내보내고 애드온은 확인 직후 실행되기 때문이에요. 메시지에는 자격 증명, 쿼리, 프래그먼트를 지운 주소만 보여 주고(<code>install.CleanSource</code>), 리디렉션 대상은 절대 보여 주지 않아요.</p>
 <h3 id="uninstalling"><a class="anchor" href="#uninstalling">제거하기</a></h3>
 <p><code>my-workspace uninstall</code>(<code>internal/cli/uninstall.go</code>)은 지울 것을 모두 먼저 계획해서 보여 주고 y/N을 물어요. 터미널이 없으면 <code>--yes</code>가 필요하고, 없으면 종료 코드 2로 끝나며 아무것도 바꾸지 않아요. 잠금 아래에서 이 순서로 지워요.</p>
 <ol>

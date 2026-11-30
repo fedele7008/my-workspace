@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"my-workspace/internal/config"
 	"my-workspace/internal/matcher"
 )
 
@@ -61,6 +62,10 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 				return errDowngrade
 			}
 		}
+	}
+	// Plain http stays for loopback only, whoever redirected to it (A-WR-02).
+	if req.URL.Scheme == "http" && !config.LoopbackHost(req.URL.Hostname()) {
+		return errPlainHTTP
 	}
 	return nil
 }

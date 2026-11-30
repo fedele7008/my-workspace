@@ -153,7 +153,7 @@ addons:
 <td><code>core.install_source</code></td>
 <td>address or path</td>
 <td>empty: the public release</td>
-<td>Where my-workspace downloads add-ons the core does not carry, for example for <code>addons install repo@0.2.0</code>. An <code>https://</code> or <code>http://</code> address of a release folder, which may contain <code>{version}</code>, or the absolute path of a release folder or <code>.tar.gz</code>. <code>MW_INSTALL_SOURCE</code> and <code>--from</code> beat it. Any other value gets a warning and is ignored. Never put a password or token in it. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</td>
+<td>Where my-workspace downloads add-ons the core does not carry, for example for <code>addons install repo@0.2.0</code>. An <code>https://</code> address of a release folder (<code>http://</code> only for <code>localhost</code>), which may contain <code>{version}</code>, or the absolute path of a release folder or <code>.tar.gz</code>. <code>MW_INSTALL_SOURCE</code> and <code>--from</code> beat it. Any other value gets a warning and is ignored. Never put a password or token in it. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</td>
 </tr>
 <tr>
 <td><code>addons.NAME.enabled</code></td>
@@ -419,7 +419,7 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 </tr>
 <tr>
 <td><code>MW_INSTALL_SOURCE</code></td>
-<td>Where to download release files from: an <code>https://</code> or <code>http://</code> address, or the absolute path of a folder. It beats <code>core.install_source</code>, and <code>--from</code> beats it. <code>install.sh</code> reads it too, so set it in front of <code>sh</code> to install from a mirror. Never put a password or token in it. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</td>
+<td>Where to download release files from: an <code>https://</code> address (<code>http://</code> only for <code>localhost</code>), or the absolute path of a folder. It beats <code>core.install_source</code>, and <code>--from</code> beats it. <code>install.sh</code> reads it too, so set it in front of <code>sh</code> to install from a mirror. Never put a password or token in it. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</td>
 </tr>
 <tr>
 <td><code>MW_VERSION</code></td>

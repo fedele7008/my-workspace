@@ -153,7 +153,7 @@ addons:
 <td><code>core.install_source</code></td>
 <td>주소나 경로</td>
 <td>빈 값: 공개 릴리스</td>
-<td>코어에 없는 애드온을 my-workspace가 내려받는 곳이에요. 예를 들어 <code>addons install repo@0.2.0</code>이 여기서 내려받아요. 릴리스 폴더의 <code>https://</code>나 <code>http://</code> 주소(<code>{version}</code>을 넣어도 돼요), 또는 릴리스 폴더나 <code>.tar.gz</code>의 절대 경로를 써요. <code>MW_INSTALL_SOURCE</code>와 <code>--from</code>이 이 값보다 우선해요. 다른 값은 경고와 함께 무시해요. 비밀번호나 토큰은 절대 넣지 마세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</td>
+<td>코어에 없는 애드온을 my-workspace가 내려받는 곳이에요. 예를 들어 <code>addons install repo@0.2.0</code>이 여기서 내려받아요. 릴리스 폴더의 <code>https://</code> 주소(<code>{version}</code>을 넣어도 돼요, <code>http://</code>는 <code>localhost</code>만 돼요), 또는 릴리스 폴더나 <code>.tar.gz</code>의 절대 경로를 써요. <code>MW_INSTALL_SOURCE</code>와 <code>--from</code>이 이 값보다 우선해요. 다른 값은 경고와 함께 무시해요. 비밀번호나 토큰은 절대 넣지 마세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</td>
 </tr>
 <tr>
 <td><code>addons.NAME.enabled</code></td>
@@ -419,7 +419,7 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 </tr>
 <tr>
 <td><code>MW_INSTALL_SOURCE</code></td>
-<td>릴리스 파일을 내려받을 곳이에요. <code>https://</code>나 <code>http://</code> 주소, 또는 폴더의 절대 경로를 써요. <code>core.install_source</code>보다 우선하고, <code>--from</code>은 이 변수보다 우선해요. <code>install.sh</code>도 이 변수를 읽으니, 미러에서 설치할 때는 <code>sh</code> 앞에 설정하세요. 비밀번호나 토큰은 절대 넣지 마세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</td>
+<td>릴리스 파일을 내려받을 곳이에요. <code>https://</code> 주소(<code>http://</code>는 <code>localhost</code>만 돼요), 또는 폴더의 절대 경로를 써요. <code>core.install_source</code>보다 우선하고, <code>--from</code>은 이 변수보다 우선해요. <code>install.sh</code>도 이 변수를 읽으니, 미러에서 설치할 때는 <code>sh</code> 앞에 설정하세요. 비밀번호나 토큰은 절대 넣지 마세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</td>
 </tr>
 <tr>
 <td><code>MW_VERSION</code></td>
