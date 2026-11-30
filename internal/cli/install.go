@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"my-workspace/internal/formrun"
 	"my-workspace/internal/install"
 	"my-workspace/internal/matcher"
+	"my-workspace/internal/rchook"
 	"my-workspace/pkg/protocol"
 )
 
@@ -308,12 +311,21 @@ func runInstall(cmd *cobra.Command, o installOpts) error {
 	}
 
 	if e.root {
+		e.pathAdvice()
 		e.rootFollowUp(order)
 		return installStatus(failed)
 	}
 
+	// Enable through the one enable path; a refusal leaves the add-on
+	// installed and makes the exit 1 (adopted A8). On a terminal without --yes
+	// it is the guided enable, so shadow questions are asked there.
+	used := map[string]bool{}
 	for _, n := range order {
-		ok, err := e.enable(n, o.yes, nil)
+		sh := shadowsFor(manifests[n], o.shadows)
+		for _, id := range sh {
+			used[id] = true
+		}
+		ok, err := installEnable(e, n, o.yes, sh)
 		if err != nil {
 			return err
 		}
@@ -321,9 +333,178 @@ func runInstall(cmd *cobra.Command, o installOpts) error {
 			failed = true
 		}
 	}
-	_ = shells
-	_ = manifests
+	for _, id := range o.shadows {
+		if !used[id] {
+			fmt.Fprintf(e.stderr, "my-workspace: --allow-shadow %s matches no installed add-on\n", matcher.Sanitize(id))
+		}
+	}
+
+	if !o.noHook {
+		if !e.offerHook(installHookShells(shells, os.Getenv), o.yes) {
+			failed = true
+		}
+	}
+	e.pathAdvice()
+	fmt.Fprintln(e.stderr, "open a new terminal (or run exec $SHELL) to get the new functions")
 	return installStatus(failed)
+}
+
+// installEnable is (*installEnv).enable behind a seam, so a test can see
+// which shadows reach which add-on.
+var installEnable = func(e *installEnv, name string, yes bool, shadows []string) (bool, error) {
+	return e.enable(name, yes, shadows)
+}
+
+// shadowsFor keeps the --allow-shadow ids that name a command of the add-on
+// with manifest m (a command id, or a wrapped command's original), so each id
+// reaches only the add-on that has it.
+func shadowsFor(m protocol.Manifest, ids []string) []string {
+	known := map[string]bool{}
+	for _, c := range m.Commands {
+		known[c.ID] = true
+	}
+	for _, w := range m.Wraps {
+		known[w.Command+originalSuffix] = true
+	}
+	var out []string
+	for _, id := range ids {
+		if known[id] && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// installHookShells is the shells the install offers the hook to: the --shell
+// list, else the shell $SHELL names plus every shell whose rc file exists, in
+// bash, zsh, fish order.
+func installHookShells(given []dialect.Shell, getenv func(string) string) []dialect.Shell {
+	if len(given) > 0 {
+		return given
+	}
+	want := map[dialect.Shell]bool{}
+	if sh, err := dialect.Parse(filepath.Base(getenv("SHELL"))); err == nil {
+		want[sh] = true
+	}
+	var out []dialect.Shell
+	for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+		if !want[sh] {
+			if p, err := rchook.TargetFor(sh, getenv); err == nil {
+				if _, err := os.Stat(p); err == nil {
+					want[sh] = true
+				}
+			}
+		}
+		if want[sh] {
+			out = append(out, sh)
+		}
+	}
+	return out
+}
+
+// initLine is the init line of the hook block for sh calling ref.
+func initLine(sh dialect.Shell, ref string) string {
+	lines := strings.Split(rchook.Block(sh, ref), "\n")
+	if len(lines) < 3 {
+		return ""
+	}
+	return lines[2]
+}
+
+// offerHook offers the hook for the installed core (never the copy install
+// runs from) in the rc file of every shell in shells (D-08): with --yes it is
+// written; on a terminal the change is shown and one y/N decides; without a
+// terminal only the line to add is printed, and the exit status is not
+// affected (unlike `hook install`). It reports false when a shell could not be
+// planned or a write failed.
+func (e *installEnv) offerHook(shells []dialect.Shell, yes bool) bool {
+	if len(shells) == 0 {
+		fmt.Fprintln(e.stderr, "hook: no shell found; add it later with: my-workspace hook install bash")
+		return true
+	}
+	plans, failed := planHooks(e.stderr, shells, e.layout.CorePath, false)
+	home := os.Getenv("HOME")
+	var changing []rchook.Plan
+	for _, p := range plans {
+		switch {
+		case p.Action.Changes():
+			changing = append(changing, p)
+		case p.Action == rchook.Unmanaged:
+			rchook.Preview(e.stderr, p, home)
+		}
+	}
+	if len(changing) == 0 {
+		if len(plans) > 0 {
+			fmt.Fprintln(e.stderr, "hook: already installed")
+		}
+		return !failed
+	}
+	apply := yes
+	if !yes {
+		if !installHasTTY() {
+			for _, p := range changing {
+				ref, err := rchook.CoreRef(p.Shell, e.layout.CorePath, os.Getenv)
+				if err != nil {
+					fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
+					failed = true
+					continue
+				}
+				fmt.Fprintf(e.stderr, "add this line to %s:\n  %s\n", matcher.Sanitize(tildePath(p.Path, home)), initLine(p.Shell, ref))
+			}
+			fmt.Fprintln(e.stderr, "or run: my-workspace hook install")
+			return !failed
+		}
+		for _, p := range changing {
+			rchook.Preview(e.stderr, p, home)
+		}
+		ok, haveTTY := confirmInstall("Add the my-workspace hook to these files? [y/N] ")
+		apply = ok && haveTTY
+		if !apply {
+			fmt.Fprintln(e.stderr, "hook: not added; add it later with: my-workspace hook install")
+		}
+	}
+	if apply {
+		if err := applyHooks(e.stderr, e.dirs.State, changing, false); err != nil {
+			fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
+			return false
+		}
+	}
+	return !failed
+}
+
+// installHasTTY reports whether a terminal can be opened for a question.
+func installHasTTY() bool {
+	tty, err := openInstallTTY()
+	if err != nil || tty == nil {
+		return false
+	}
+	_ = tty.Close()
+	return true
+}
+
+// pathAdvice prints the exact line that puts the layout's bin dir on PATH for
+// the user's shell ($SHELL, else bash) when PATH does not hold it.
+func (e *installEnv) pathAdvice() {
+	if install.OnPath(e.layout.BinDir, os.Getenv("PATH")) {
+		return
+	}
+	sh, err := dialect.Parse(filepath.Base(os.Getenv("SHELL")))
+	if err != nil {
+		sh = dialect.Bash
+	}
+	home := os.Getenv("HOME")
+	line := install.PathLine(sh, e.layout.BinDir, home)
+	if line == "" {
+		return
+	}
+	where := "your shell's rc file"
+	if !e.root {
+		if rc, err := rchook.TargetFor(sh, os.Getenv); err == nil {
+			where = tildePath(rc, home)
+		}
+	}
+	fmt.Fprintf(e.stderr, "%s is not on PATH; add this line to %s:\n  %s\n",
+		matcher.Sanitize(tildePath(e.layout.BinDir, home)), matcher.Sanitize(where), line)
 }
 
 // installStatus is the exit of a finished install: 1 when something was left
