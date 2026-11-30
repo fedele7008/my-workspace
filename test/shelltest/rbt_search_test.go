@@ -1,8 +1,12 @@
 package shelltest
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // searchHome is a home with the rbt add-on enabled, a default rbt profile on
@@ -39,11 +43,30 @@ const searchPicker = "bugs"
 // searchMenu is a string only the --action menu draws (its header).
 const searchMenu = "what it does"
 
-// TestRbtSearch (RBT-08; D-27, D-17): `review search fix` opens the core picker over
-// the saved review requests and bugs, pre-filtered with fix; Enter prints a picked
-// request as alias, server, id and URL, tab separated, on stdout, and a picked bug
-// as bug:<ID> and its title; either line composes into
-// `review update "$(review search ...)"`; Esc prints nothing and exits 130.
+// cursorMove matches the escape sequences that move the cursor or erase the
+// screen; a redraw that ends with one leaves the next output on a fresh line.
+var cursorMove = regexp.MustCompile(`\x1b\[[0-9;?]*[ABCDEFGHJK]`)
+
+// screenLines is the plain text of a transcript cut into lines, at newlines,
+// carriage returns and cursor moves alike (the picker's last frame ends by moving
+// up and erasing, and the output starts there), each with its trailing blanks
+// dropped, so a printed line can be matched whole.
+func screenLines(tr string) []string {
+	plain := ansi.Strip(cursorMove.ReplaceAllString(tr, "\n"))
+	parts := strings.FieldsFunc(plain, func(r rune) bool { return r == '\n' || r == '\r' })
+	for i, l := range parts {
+		parts[i] = strings.TrimRight(l, " ")
+	}
+	return parts
+}
+
+// TestRbtSearch (RBT-08; D-27, D-17 as amended 2026-11-30): `review search fix`
+// opens the core picker over the saved review requests and bugs, pre-filtered with
+// fix. With stdout redirected or captured, Enter prints a picked request as alias,
+// server, id and URL, tab separated, and a picked bug as bug:<ID> and its title;
+// either line composes into `review update "$(review search ...)"`. With stdout on
+// the terminal the pick is a labelled block instead, a bug's link folded in. Esc
+// prints nothing and exits 130.
 func TestRbtSearch(t *testing.T) {
 	RequireContainer(t)
 	t.Run(Lane()+"/bash", func(t *testing.T) {
@@ -92,6 +115,49 @@ func TestRbtSearch(t *testing.T) {
 			}
 			if log := fakeLog(t, h.Path("fake.log")); !strings.Contains(log, "\x00-r\x004567\x00") {
 				t.Errorf("the fake rbt was not asked to post -r 4567: %q\ntranscript:\n%s", log, s.Transcript())
+			}
+		})
+
+		// D-17 as amended 2026-11-30: with no redirect the add-on's stdout is the
+		// terminal, so the pick is shown as a labelled block, not the machine line.
+		t.Run("on a terminal a picked request prints a labelled block", func(t *testing.T) {
+			_, s := searchHome(t)
+			mark := len(s.Transcript())
+			r := s.RunKeys(`review search fix`, Key{WaitFor: searchPicker, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review search fix rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			tr := s.Transcript()[mark:]
+			lines := screenLines(tr)
+			for _, want := range []string{"alias    p72-fix", "request  #4567 on rb.test", "bugs     JIRA-1", "url      https://rb.test/r/4567/"} {
+				if !slices.Contains(lines, want) {
+					t.Errorf("no line is %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if strings.Contains(tr, "p72-fix\thttps://rb.test") {
+				t.Errorf("the machine line was printed on a terminal\ntranscript:\n%s", tr)
+			}
+		})
+
+		t.Run("on a terminal a picked bug prints its block with the link", func(t *testing.T) {
+			_, s := searchHome(t)
+			if r := s.Run(`review profile edit work --bug-url 'https://jira.example/browse/{id}'`); r.RC != 0 {
+				t.Fatalf("profile edit --bug-url rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
+			}
+			mark := len(s.Transcript())
+			r := s.RunKeys(`review search login`, Key{WaitFor: searchPicker, Send: "\r"})
+			if r.RC != 0 {
+				t.Fatalf("review search login rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			tr := s.Transcript()[mark:]
+			lines := screenLines(tr)
+			for _, want := range []string{"bug      JIRA-1", "title    login is slow", "requests 1 (p72-fix)", "link     https://jira.example/browse/JIRA-1"} {
+				if !slices.Contains(lines, want) {
+					t.Errorf("no line is %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			if strings.Contains(tr, "bug JIRA-1: https://") {
+				t.Errorf("the link was also printed as the stderr line\ntranscript:\n%s", tr)
 			}
 		})
 

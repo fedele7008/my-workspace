@@ -4,14 +4,18 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 
 	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
@@ -20,7 +24,8 @@ import (
 )
 
 // This file is the search verb (RBT-08, D-27): the core's fuzzy picker over every
-// saved review request alias and bug, and a line on stdout for whatever was picked.
+// saved review request alias and bug, and, for whatever was picked, a labelled
+// block on stdout when stdout is a terminal, the machine line otherwise.
 
 func init() {
 	register(subcommand{
@@ -41,7 +46,8 @@ func searchSpec(o *searchOptions) addonsdk.CommandSpec {
 	fs.BoolVar(&o.action, "action", false, "after the pick, offer a menu: update, show the URL, edit or remove the alias")
 	return addonsdk.CommandSpec{
 		Sub: "search",
-		Summary: "pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, " +
+		Summary: "pick a saved review request or bug by fuzzy search; on a terminal it is shown as a labelled block, " +
+			"and captured or piped a request is printed as alias, server, id and URL, " +
 			"a bug as bug:<ID> and its title, and either line works as update's name; " +
 			"alias: or bug: before the query keeps only that kind",
 		Usage: "search [alias:|bug:][query...] [--action]",
@@ -100,10 +106,13 @@ func reviewURL(server string, id int) string {
 	return strings.TrimRight(server, "/") + "/r/" + strconv.Itoa(id) + "/"
 }
 
-// requestLine is what a picked request prints: alias, server, id and review URL,
-// separated by tabs, so `update "$(search ...)"` finds the alias before the first
-// tab (aliasArg) while a script can still cut the other fields. Every field is
-// plain text; none can hold a tab. A picked bug prints bugLine instead.
+// requestLine is what a picked request prints when stdout is not a terminal
+// (captured, piped or redirected): alias, server, id and review URL, separated by
+// tabs, so `update "$(search ...)"` finds the alias before the first tab
+// (aliasArg) while a script can still cut the other fields. Every field is plain
+// text; none can hold a tab. A picked bug prints bugLine instead. On a terminal
+// requestBlock is printed instead (D-17 amended for terminal stdout only,
+// 2026-11-30).
 func requestLine(q Request) string {
 	server := matcher.Sanitize(q.Server)
 	return strings.Join([]string{matcher.Sanitize(q.Alias), server, strconv.Itoa(q.ID), reviewURL(server, q.ID)}, "\t")
@@ -115,6 +124,94 @@ func requestLine(q Request) string {
 // so the line holds exactly one tab.
 func bugLine(b Bug) string {
 	return bugPrefix + matcher.Sanitize(b.ID) + "\t" + matcher.Sanitize(b.Title)
+}
+
+// stdoutIsTerminal reports whether the add-on's stdout is a terminal; a test
+// replaces it. Core `run` hands the add-on the user's own stdout, and the shell
+// functions never capture it, so this is the user's terminal for a bare
+// `review search` and a pipe or file for `$(review search)`, `| cat` or `> f`.
+var stdoutIsTerminal = writerIsTerminal
+
+// writerIsTerminal is true only when w is an *os.File that is a terminal. The
+// check runs inside the file's RawConn (never File.Fd(), which would switch the
+// file to blocking mode, as in capture_pty_linux.go). Any other writer or any
+// error is false, so the machine line is the fail-safe (T-3q9-03).
+func writerIsTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok || f == nil {
+		return false
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	is := false
+	if err := rc.Control(func(fd uintptr) { is = term.IsTerminal(int(fd)) }); err != nil {
+		return false
+	}
+	return is
+}
+
+// blockWidth is the widest a cut value of the labelled block may be: an 8-column
+// label and a space before it keep the line within 80 columns.
+const blockWidth = 71
+
+// blockLine is one line of the labelled block: label left-aligned in 8 columns, a
+// space, and the sanitised value, cut to blockWidth columns with "…" when cut is
+// set (an address is never cut: a cut one is useless).
+func blockLine(label, value string, cut bool) string {
+	value = matcher.Sanitize(value)
+	if cut {
+		value = ansi.Truncate(value, blockWidth, "…")
+	}
+	return fmt.Sprintf("%-8s %s\n", label, value)
+}
+
+// requestBlock is what a picked request prints when stdout is a terminal: its
+// alias, `#<id> on <host>`, its bugs (or unfiled), its review URL and, when set,
+// its note, one labelled line each. Recorded text may have been edited by hand, so
+// every value is sanitised (T-3q9-02).
+func requestBlock(q Request) string {
+	server := matcher.Sanitize(q.Server)
+	bugs := "unfiled"
+	if len(q.Bugs) > 0 {
+		bugs = strings.Join(q.Bugs, ", ")
+	}
+	var b strings.Builder
+	b.WriteString(blockLine("alias", q.Alias, true))
+	b.WriteString(blockLine("request", "#"+strconv.Itoa(q.ID)+" on "+serverHost(server), true))
+	b.WriteString(blockLine("bugs", bugs, true))
+	b.WriteString(blockLine("url", reviewURL(server, q.ID), false))
+	if strings.TrimSpace(q.Note) != "" {
+		b.WriteString(blockLine("note", q.Note, true))
+	}
+	return b.String()
+}
+
+// bugBlock is what a picked bug prints when stdout is a terminal: its ID, its
+// title (or (none)), its requests (none, or how many and their aliases in records
+// order) and, when link is not empty, its tracker link, one labelled line each.
+func bugBlock(bug Bug, reqs []Request, link string) string {
+	title := bug.Title
+	if title == "" {
+		title = "(none)"
+	}
+	requests := "none"
+	if len(reqs) > 0 {
+		aliases := make([]string, len(reqs))
+		for i, q := range reqs {
+			aliases[i] = q.Alias
+		}
+		requests = strconv.Itoa(len(reqs)) + " (" + strings.Join(aliases, ", ") + ")"
+	}
+	var b strings.Builder
+	b.WriteString(blockLine("bug", bug.ID, true))
+	b.WriteString(blockLine("title", title, true))
+	b.WriteString(blockLine("requests", requests, true))
+	if link != "" {
+		b.WriteString(blockLine("link", link, false))
+	}
+	return b.String()
 }
 
 // serverHost is how a server is shown in a row: the host (and port) when the server
@@ -251,7 +348,9 @@ func (a *App) pickIn(verb string, req protocol.PickRequest) (id string, code int
 
 // runSearch is `search [query...] [--action]`: it opens the core picker over every
 // saved review request and bug, pre-filtered with the query words, and prints what
-// was picked. A request prints its requestLine, a bug its bugLine (D-17). An alias:
+// was picked. When stdout is a terminal (stdoutIsTerminal) a request prints its
+// requestBlock and a bug its bugBlock; otherwise a request prints its requestLine
+// and a bug its bugLine (D-17, amended for terminal stdout only on 2026-11-30). An alias:
 // or bug: prefix on the first query word keeps only that kind's section, and the
 // rest of the word stays in the query (D-15). With --action the pick is followed by
 // a menu instead (a bug first by a second pick over its requests). Cancelling
@@ -315,6 +414,10 @@ func (a *App) runSearch(args []string) int {
 			if o.action {
 				return a.requestMenu(recs, q)
 			}
+			if stdoutIsTerminal(a.Stdout) {
+				fmt.Fprint(a.Stdout, requestBlock(q))
+				return 0
+			}
 			fmt.Fprintln(a.Stdout, requestLine(q))
 			return 0
 		}
@@ -328,15 +431,17 @@ func (a *App) runSearch(args []string) int {
 	return 1
 }
 
-// pickedBug handles a picked bug: without action its bugLine (D-17), which
-// `update "$(review search ...)"` resolves through the bug: prefix; with action a
-// second pick over its requests followed by the menu. With action a bug with no
-// requests says so and fails, unless it has a tracker link to open.
+// pickedBug handles a picked bug: without action, on a terminal stdout its
+// bugBlock (the link folded in), otherwise its bugLine (D-17, amended for terminal
+// stdout only on 2026-11-30), which `update "$(review search ...)"` resolves
+// through the bug: prefix; with action a second pick over its requests followed by
+// the menu. With action a bug with no requests says so and fails, unless it has a
+// tracker link to open.
 //
-// When the bug has a link (bug_url, D-15) it is shown: on stderr after a plain pick,
-// because stdout must stay the one line that update reads; with action, as a first
-// menu row that opens it. The templates are looked at only for a picked bug, and
-// only a user with a bug_url pays for it.
+// When the bug has a link (bug_url, D-15) it is shown: in the block on a terminal;
+// on stderr after a plain pick otherwise, because stdout must stay the one line
+// that update reads; with action, as a first menu row that opens it. The templates
+// are looked at only for a picked bug, and only a user with a bug_url pays for it.
 func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	reqs := recs.under(bugID)
 	bug, _ := recs.bug(bugID)
@@ -346,6 +451,10 @@ func (a *App) pickedBug(recs Records, bugID string, action bool) int {
 	}
 	if link != "" && action {
 		return a.bugMenu(recs, bugID, link, reqs)
+	}
+	if !action && stdoutIsTerminal(a.Stdout) {
+		fmt.Fprint(a.Stdout, bugBlock(bug, reqs, link))
+		return 0
 	}
 	if link != "" {
 		fmt.Fprintf(a.Stderr, "bug %s: %s\n", matcher.Sanitize(bugID), matcher.Sanitize(link))

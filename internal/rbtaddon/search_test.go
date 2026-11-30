@@ -1,12 +1,16 @@
 package rbtaddon
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
@@ -977,5 +981,125 @@ func TestBugLine(t *testing.T) {
 	got := bugLine(Bug{ID: "JIRA-1", Title: "login\tis\x1b[31m slow\n"})
 	if strings.Count(got, "\t") != 1 || strings.ContainsAny(got, "\x1b\n") || !strings.HasPrefix(got, "bug:JIRA-1\t") {
 		t.Errorf("bugLine = %q, want bug:JIRA-1, one tab and a plain title", got)
+	}
+}
+
+// terminalStdout makes stdoutIsTerminal report a terminal for the test.
+func terminalStdout(t *testing.T) {
+	t.Helper()
+	old := stdoutIsTerminal
+	stdoutIsTerminal = func(io.Writer) bool { return true }
+	t.Cleanup(func() { stdoutIsTerminal = old })
+}
+
+// TestSearchTerminalBlock (D-17 amended 2026-11-30 for terminal stdout): when the
+// add-on's stdout is a terminal a pick prints a labelled block instead of the
+// machine line: a request's alias, request, bugs, url and (when set) note, a bug's
+// ID, title, requests and (with bug_url) link, folded in so stderr stays empty.
+// Every value is plain text, and every line but url and link fits 80 columns.
+func TestSearchTerminalBlock(t *testing.T) {
+	cases := []struct {
+		name, pick string
+		bugURL     bool
+		want       string
+	}{
+		{"a request with a note", "r:p72-fix", false,
+			"alias    p72-fix\nrequest  #4567 on rb.test\nbugs     JIRA-1\nurl      https://rb.test/r/4567/\nnote     first try\n"},
+		{"a request without bugs or note", "r:p73-ui", false,
+			"alias    p73-ui\nrequest  #4570 on rb.test\nbugs     unfiled\nurl      https://rb.test/r/4570/\n"},
+		{"a bug with its link", "b:JIRA-1", true,
+			"bug      JIRA-1\ntitle    login is slow\nrequests 1 (p72-fix)\nlink     https://jira.example/browse/JIRA-1\n"},
+		{"a bug with no title, no requests and no link", "b:JIRA-2", false,
+			"bug      JIRA-2\ntitle    (none)\nrequests none\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			terminalStdout(t)
+			e := newSearchEnv(t, pickAnswer{id: c.pick})
+			e.seedSearch(t)
+			if err := e.store().AddBug(Bug{ID: "JIRA-2"}); err != nil {
+				t.Fatal(err)
+			}
+			if c.bugURL {
+				e.withBugURL(t)
+			}
+			if code := e.a.runSearch(nil); code != 0 {
+				t.Fatalf("runSearch(nil) = %d, stderr %q", code, e.stderr)
+			}
+			if got := e.stdout.String(); got != c.want {
+				t.Errorf("stdout = %q, want %q", got, c.want)
+			}
+			if e.stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want nothing", e.stderr)
+			}
+		})
+	}
+	t.Run("long values are cut at 80 columns; url is never cut", func(t *testing.T) {
+		terminalStdout(t)
+		e := newSearchEnv(t, pickAnswer{id: "r:long"}, pickAnswer{id: "b:BAD-1"})
+		server := "https://" + strings.Repeat("h", 90) + ".test"
+		if err := e.store().AddBug(Bug{ID: "BAD-1", Title: "red " + strings.Repeat("t", 200)}); err != nil {
+			t.Fatal(err)
+		}
+		e.seed(t, Request{Alias: "long", Server: server, ID: 9, ServerSource: sourceFlag, Bugs: []string{"BAD-1"}, Note: strings.Repeat("n", 200)})
+		for range 2 {
+			if code := e.a.runSearch(nil); code != 0 {
+				t.Fatalf("runSearch = %d, stderr %q", code, e.stderr)
+			}
+		}
+		out := e.stdout.String()
+		checkBlock(t, out, 3)
+		if want := "url      " + server + "/r/9/\n"; !strings.Contains(out, want) {
+			t.Errorf("stdout lacks the whole url line %q:\n%s", want, out)
+		}
+	})
+	t.Run("escape sequences never reach the block", func(t *testing.T) {
+		// Loading refuses control characters in records; the block sanitises anyway.
+		esc := "\x1b[31m"
+		q := Request{Alias: "a" + esc, Server: "https://rb.test", ID: 1, Bugs: []string{"B" + esc}, Note: esc + strings.Repeat("n", 200)}
+		b := Bug{ID: "B-1", Title: esc + "red " + strings.Repeat("t", 200)}
+		out := requestBlock(q) + bugBlock(b, []Request{q}, "https://jira.example/browse/B-1"+esc)
+		if strings.ContainsRune(out, 0x1b) {
+			t.Errorf("the block holds an ESC byte: %q", out)
+		}
+		checkBlock(t, out, 2)
+	})
+}
+
+// checkBlock fails when a line of out other than url and link is wider than 80
+// columns, or fewer than cuts lines end in "…".
+func checkBlock(t *testing.T, out string, cuts int) {
+	t.Helper()
+	cut := 0
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		if strings.HasPrefix(line, "url ") || strings.HasPrefix(line, "link ") {
+			continue
+		}
+		if w := ansi.StringWidth(line); w > 80 {
+			t.Errorf("line is %d columns, want at most 80: %q", w, line)
+		}
+		if strings.HasSuffix(line, "…") {
+			cut++
+		}
+	}
+	if cut < cuts {
+		t.Errorf("%d lines end in …, want at least %d:\n%s", cut, cuts, out)
+	}
+}
+
+// TestStdoutIsTerminal: the default check reports a terminal only for an *os.File
+// that is one; a buffer and a pipe are not, so the machine line is the fail-safe.
+func TestStdoutIsTerminal(t *testing.T) {
+	if writerIsTerminal(&bytes.Buffer{}) {
+		t.Error("a bytes.Buffer is reported as a terminal")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if writerIsTerminal(w) {
+		t.Error("the write end of a pipe is reported as a terminal")
 	}
 }
