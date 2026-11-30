@@ -285,7 +285,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <figcaption>Each line shows the old and the new version. A repair says (repair).</figcaption>
 </figure>
 <ul>
-<li>Without <code>--addons</code>, a second install keeps the add-ons you have and replaces each one with the new version.</li>
+<li>Without <code>--addons</code>, a second install keeps the add-ons you have and replaces each one with the new version. This also holds under <code>sudo</code>, where no install record is written: the add-ons already in the add-on folder that this release carries are upgraded.</li>
 <li>Your <code>config.yaml</code> and your saved data stay as they are, and the shell hook is checked again.</li>
 <li>Older versions ask first, after a <code>downgrade:</code> line for each file: <code>Install the older versions above? [y/N]</code>. Without a terminal a downgrade needs <code>--yes</code>, or it exits with 2 and changes nothing.</li>
 </ul>

@@ -691,3 +691,92 @@ func TestInstallFinalLine(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallKeepsUnrecordedAddons (B-WR-03): with no install record (root
+// installs write none; a hand install has none) the add-ons already in the
+// add-on dir are the installed set, so a re-install upgrades them instead of
+// treating the run as a first install.
+func TestInstallKeepsUnrecordedAddons(t *testing.T) {
+	repo, rbt := newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test", "rbt")
+	withForm := func(t *testing.T) *bool {
+		oldTTY, oldChoose := openInstallTTY, chooseAddons
+		t.Cleanup(func() { openInstallTTY, chooseAddons = oldTTY, oldChoose })
+		openInstallTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+		asked := new(bool)
+		chooseAddons = func(*os.File, []embedded.Entry, map[string]bool) ([]string, error) {
+			*asked = true
+			return []string{"rbt"}, nil
+		}
+		return asked
+	}
+	set := func(t *testing.T) ([]string, error) {
+		cmd, _ := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.addonSet(installOpts{}, install.Record{Schema: 1})
+	}
+
+	t.Run("an add-on in the dir is kept", func(t *testing.T) {
+		installHome(t)
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t, repo, rbt)
+		asked := withForm(t)
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-repo", "#!/bin/sh\n# old\n")
+		got, err := set(t)
+		if err != nil || !slices.Equal(got, []string{"repo"}) || *asked {
+			t.Errorf("set = %v, err %v, form asked %v", got, err, *asked)
+		}
+	})
+	t.Run("a core already there is a re-install", func(t *testing.T) {
+		home := installHome(t)
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t, repo, rbt)
+		asked := withForm(t)
+		writeExe(t, filepath.Dir(corePathIn(home)), "my-workspace", "#!/bin/sh\n")
+		got, err := set(t)
+		if err != nil || len(got) != 0 || *asked {
+			t.Errorf("set = %v, err %v, form asked %v", got, err, *asked)
+		}
+	})
+	t.Run("a symlink is not ours to replace", func(t *testing.T) {
+		home := installHome(t)
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t, repo, rbt)
+		asked := withForm(t)
+		dev := writeExe(t, filepath.Join(home, "dev"), "my-workspace-repo", "#!/bin/sh\n")
+		if err := os.MkdirAll(os.Getenv("MW_ADDON_DIR"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dev, filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-repo")); err != nil {
+			t.Fatal(err)
+		}
+		got, err := set(t)
+		if err != nil || slices.Contains(got, "repo") {
+			t.Errorf("set = %v, err %v, form asked %v", got, err, *asked)
+		}
+	})
+	t.Run("root upgrades what is there", func(t *testing.T) {
+		installHome(t)
+		geteuid = func() int { return 0 }
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t, repo, rbt)
+		prefix := filepath.Join(t.TempDir(), "usr", "local")
+		t.Setenv("MW_ADDON_DIR", "")
+		old := writeExe(t, filepath.Join(prefix, "lib", "my-workspace", "addons"), "my-workspace-repo", "#!/bin/sh\n# 9.9.8\n")
+		code, stderr := runInstallCLI(t, "--prefix", prefix, "--yes")
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, stderr)
+		}
+		if b, _ := os.ReadFile(old); string(b) != repo.body {
+			t.Errorf("the installed add-on was not upgraded:\n%s", b)
+		}
+		if exists(filepath.Join(filepath.Dir(old), "my-workspace-rbt")) {
+			t.Error("an add-on that was never installed appeared")
+		}
+		if strings.Contains(stderr, "add add-ons with") {
+			t.Errorf("the first-install hint was printed:\n%s", stderr)
+		}
+	})
+}

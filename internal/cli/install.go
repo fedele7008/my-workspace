@@ -67,7 +67,8 @@ func newInstallCmd() *cobra.Command {
 			"installed.yaml, enable the add-ons and offer the shell hook. The add-ons come\n" +
 			"from the binary itself, so no network is needed. Running it again repairs or\n" +
 			"upgrades in place; an older binary asks first (--yes without a terminal).\n" +
-			"Without --addons a re-install keeps the installed add-ons, a first install on\n" +
+			"Without --addons a re-install keeps the installed add-ons (with no record,\n" +
+			"as under sudo, those already in the add-on dir), a first install on\n" +
 			"a terminal asks which ones, and without a terminal installs the core only.",
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -586,14 +587,11 @@ func (e *installEnv) addonSet(o installOpts, rec install.Record) ([]string, erro
 		return names, nil
 	}
 
-	if rec.Core != nil || len(rec.Addons) > 0 {
-		kept := make([]string, 0, len(rec.Addons))
-		for n := range rec.Addons {
-			if config.ValidAddonName(n) {
-				kept = append(kept, n)
-			}
-		}
-		sort.Strings(kept)
+	// A re-install keeps what is installed: what the record says, else (root
+	// writes no record, a hand install has none) the add-ons already in the
+	// add-on dir, or a core already at the target (B-WR-03).
+	kept := e.keptAddons(rec, carried)
+	if rec.Core != nil || len(rec.Addons) > 0 || len(kept) > 0 || coreFile(e.layout.CorePath) {
 		if !have && len(kept) > 0 {
 			fmt.Fprintf(e.stderr, "add-ons left as they are (this build carries none): %s\n",
 				matcher.Sanitize(strings.Join(kept, ", ")))
@@ -620,6 +618,30 @@ func (e *installEnv) addonSet(o installOpts, rec install.Record) ([]string, erro
 		return nil, e.fail(1, "add-on form: %v", err)
 	}
 	return got, nil
+}
+
+// keptAddons are the add-ons a re-install places again, sorted: the recorded
+// ones; with no record at all, the add-ons already in the layout's add-on dir as
+// plain files that this build carries (a symlink there is the user's own, and a
+// file this build cannot supply is left as it is).
+func (e *installEnv) keptAddons(rec install.Record, carried map[string]bool) []string {
+	var kept []string
+	switch {
+	case rec.Core != nil || len(rec.Addons) > 0:
+		for n := range rec.Addons {
+			if config.ValidAddonName(n) {
+				kept = append(kept, n)
+			}
+		}
+	default:
+		for _, f := range install.Inventory([]string{e.layout.AddonDir}) {
+			if fi, err := os.Lstat(f.Path); err == nil && fi.Mode().IsRegular() && carried[f.Name] {
+				kept = append(kept, f.Name)
+			}
+		}
+	}
+	sort.Strings(kept)
+	return kept
 }
 
 // installNames splits, checks and de-duplicates the --addons values, keeping

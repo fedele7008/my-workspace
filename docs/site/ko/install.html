@@ -285,7 +285,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <figcaption>줄마다 예전 버전과 새 버전이 나와요. 복구는 (repair)라고 나와요.</figcaption>
 </figure>
 <ul>
-<li><code>--addons</code> 없이 다시 설치하면 지금 있는 애드온을 그대로 두고, 하나씩 새 버전으로 바꿔요.</li>
+<li><code>--addons</code> 없이 다시 설치하면 지금 있는 애드온을 그대로 두고, 하나씩 새 버전으로 바꿔요. 설치 기록을 남기지 않는 <code>sudo</code> 설치에서도 마찬가지예요. 애드온 폴더에 이미 있는 애드온 중 이 릴리스에 들어 있는 것은 새 버전으로 올려요.</li>
 <li><code>config.yaml</code>과 저장된 데이터는 그대로 남고, 셸 훅은 다시 확인해요.</li>
 <li>더 오래된 버전은 파일마다 <code>downgrade:</code> 줄을 보여 준 뒤 먼저 물어봐요. <code>Install the older versions above? [y/N]</code>예요. 터미널이 없으면 다운그레이드에는 <code>--yes</code>가 필요하고, 없으면 아무것도 바꾸지 않고 2로 끝나요.</li>
 </ul>
