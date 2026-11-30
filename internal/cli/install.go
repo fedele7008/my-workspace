@@ -29,6 +29,8 @@ func init() { addCommand(newInstallCmd) }
 const (
 	noEmbeddedMsg  = "this my-workspace build has no embedded add-ons (dev build)"
 	noEmbeddedHint = "my-workspace: use a release binary to install add-ons"
+	// noEmbeddedFromHint is the hint when add-ons were named: a source works too.
+	noEmbeddedFromHint = "my-workspace: use a release binary, or pass --from SRC to download them"
 )
 
 // Seams for tests: the embedded payload's index and the embedded-or-download
@@ -558,9 +560,9 @@ func (e *installEnv) addonSet(o installOpts, rec install.Record) ([]string, erro
 		embeddedNames = append(embeddedNames, en.Name)
 		carried[en.Name] = true
 	}
-	noEmbedded := func() error {
+	noEmbedded := func(hint string) error {
 		err := e.fail(1, noEmbeddedMsg)
-		fmt.Fprintln(e.stderr, noEmbeddedHint)
+		fmt.Fprintln(e.stderr, hint)
 		return err
 	}
 
@@ -570,7 +572,7 @@ func (e *installEnv) addonSet(o installOpts, rec install.Record) ([]string, erro
 			return nil, nil
 		case "all":
 			if !have {
-				return nil, noEmbedded()
+				return nil, noEmbedded(noEmbeddedHint)
 			}
 			return embeddedNames, nil
 		}
@@ -578,15 +580,24 @@ func (e *installEnv) addonSet(o installOpts, rec install.Record) ([]string, erro
 		if err != nil {
 			return nil, err
 		}
-		if len(names) > 0 && !have {
-			return nil, noEmbedded()
-		}
+		// What this build does not carry is downloaded, so it needs a source:
+		// --from, MW_INSTALL_SOURCE, core.install_source or the built-in one.
 		for _, n := range names {
 			if carried[n] {
 				continue
 			}
-			if _, _, err := install.ResolveSource(o.from, os.Getenv(install.EnvInstallSource), e.cfg.Core.InstallSource); err != nil {
+			_, origin, err := install.ResolveSource(o.from, os.Getenv(install.EnvInstallSource), e.cfg.Core.InstallSource)
+			switch {
+			case !have && devCore():
+				// A development core cannot say which add-on version it goes
+				// with (Obtain would refuse after the core was already copied).
+				return nil, noEmbedded(noEmbeddedHint)
+			case err != nil && !have:
+				return nil, noEmbedded(noEmbeddedFromHint)
+			case err != nil:
 				return nil, e.fail(1, "add-on %s is not embedded in this build; pass --from to download it", n)
+			case origin == install.OriginDefault:
+				fmt.Fprintf(e.stderr, "add-on %s is not in this build: fetched from the built-in source\n", matcher.Sanitize(n))
 			}
 		}
 		return names, nil
@@ -664,6 +675,12 @@ func (e *installEnv) keptAddons(rec install.Record, carried map[string]bool) []s
 	}
 	sort.Strings(kept)
 	return kept
+}
+
+// devCore reports whether this core's version is not a release version.
+func devCore() bool {
+	_, ok := install.Compare(Version, Version)
+	return !ok
 }
 
 // installNames splits, checks and de-duplicates the --addons values, keeping

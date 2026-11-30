@@ -155,6 +155,7 @@ enable add-on repo? [y/N] y</code></pre>
 <li><code>--addons all</code> installs every add-on the release carries.</li>
 <li><code>--addons none</code> installs the core only.</li>
 </ul>
+<p>A name this release does not carry is downloaded from the <a href="#point-my-workspace-at-the-mirror">install source</a>, which <code>--from</code> sets. When that is the built-in source, the installer says <code>add-on NAME is not in this build: fetched from the built-in source</code> before it downloads anything.</p>
 <p>Leave <code>--addons</code> out, and a terminal shows a checklist titled <code>Install which add-ons?</code>. Space ticks or unticks a row, and Enter installs the ticked ones. An add-on is ticked already when the command it needs is on your <code>PATH</code>: the rbt add-on, for example, needs <code>rbt</code>. Esc stops, and nothing is installed. With <code>--yes</code> on a terminal no checklist opens: <code>--yes</code> takes the add-ons that are ticked already and prints which ones it chose.</p>
 <p>The questions work under <code>curl | sh</code> too, because the installer asks them on your terminal, not through the pipe.</p>
 <p>Without a terminal and without <code>--addons</code>, only the core is installed. The installer then says how to add the rest, for example <code>add add-ons with: my-workspace addons install &lt;name&gt; (available: rbt, repo)</code>.</p>

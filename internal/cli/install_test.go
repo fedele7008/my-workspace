@@ -928,3 +928,112 @@ func TestRootHome(t *testing.T) {
 		t.Errorf("missing passwd: %q", got)
 	}
 }
+
+// TestInstallNamedAddonsSource (B-WR-07): explicit add-on names on a build that
+// embeds nothing are installed from --from (the help text and Long promise it);
+// without any source they are refused with the hint that names --from. A name
+// this build does not carry is fetched from the built-in source, and the
+// command says so before it touches the network.
+func TestInstallNamedAddonsSource(t *testing.T) {
+	repo := newFakeAddon("repo", "9.9.9-test")
+	open := func(t *testing.T) *installEnv {
+		cmd, _ := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	noPayload := func(t *testing.T) {
+		stubEmbedded(t, repo) // keeps the obtain seam serving repo
+		embeddedIndex = func() ([]embedded.Entry, string, bool) { return nil, "", false }
+	}
+
+	t.Run("a dev core is refused before anything is written", func(t *testing.T) {
+		installHome(t)
+		setVersion(t, "dev")
+		noPayload(t)
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.addonSet(installOpts{addons: "repo", addonsGiven: true, from: t.TempDir()}, install.Record{Schema: 1})
+		var xe *exitError
+		if !errors.As(err, &xe) || !strings.Contains(errb.String(), noEmbeddedMsg) || !strings.Contains(errb.String(), "release binary") {
+			t.Errorf("err %v, stderr %q", err, errb.String())
+		}
+	})
+	t.Run("a release version without a payload takes --from", func(t *testing.T) {
+		installHome(t)
+		setVersion(t, "9.9.9-test")
+		noPayload(t)
+		got, err := open(t).addonSet(installOpts{addons: "repo", addonsGiven: true, from: t.TempDir()}, install.Record{Schema: 1})
+		if err != nil || !slices.Equal(got, []string{"repo"}) {
+			t.Errorf("set = %v, err %v", got, err)
+		}
+	})
+	t.Run("a release version installs end to end", func(t *testing.T) {
+		installHome(t)
+		setVersion(t, "9.9.9-test")
+		noPayload(t)
+		code, stderr := runInstallCLI(t, "--addons", "repo", "--from", t.TempDir(), "--yes", "--no-hook")
+		if code != 0 || !exists(filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-repo")) {
+			t.Errorf("rc = %d\n%s", code, stderr)
+		}
+	})
+	t.Run("no payload and no source", func(t *testing.T) {
+		installHome(t)
+		setVersion(t, "9.9.9-test")
+		noPayload(t)
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.addonSet(installOpts{addons: "repo", addonsGiven: true}, install.Record{Schema: 1})
+		var xe *exitError
+		if !errors.As(err, &xe) || xe.code != 1 || !strings.Contains(errb.String(), noEmbeddedMsg) || !strings.Contains(errb.String(), "pass --from SRC") {
+			t.Errorf("err %v, stderr %q", err, errb.String())
+		}
+	})
+	t.Run("not carried, built-in source", func(t *testing.T) {
+		installHome(t)
+		stubEmbedded(t, repo)
+		old := install.DefaultSource
+		install.DefaultSource = "https://example.invalid/releases/{version}"
+		t.Cleanup(func() { install.DefaultSource = old })
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.addonSet(installOpts{addons: "repo,rbt", addonsGiven: true}, install.Record{Schema: 1})
+		if err != nil || !slices.Equal(got, []string{"repo", "rbt"}) {
+			t.Fatalf("set = %v, err %v", got, err)
+		}
+		if !strings.Contains(errb.String(), "add-on rbt is not in this build") || !strings.Contains(errb.String(), "built-in source") ||
+			strings.Contains(errb.String(), "add-on repo") {
+			t.Errorf("stderr %q", errb.String())
+		}
+		for _, l := range strings.Split(errb.String(), "\n") {
+			if len([]rune(l)) > 80 {
+				t.Errorf("line over 80 columns: %q", l)
+			}
+		}
+	})
+	t.Run("not carried, no source", func(t *testing.T) {
+		installHome(t)
+		stubEmbedded(t, repo)
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.addonSet(installOpts{addons: "rbt", addonsGiven: true}, install.Record{Schema: 1})
+		var xe *exitError
+		if !errors.As(err, &xe) || !strings.Contains(errb.String(), "add-on rbt is not embedded in this build; pass --from") {
+			t.Errorf("err %v, stderr %q", err, errb.String())
+		}
+	})
+}

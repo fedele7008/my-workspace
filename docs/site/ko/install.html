@@ -155,6 +155,7 @@ enable add-on repo? [y/N] y</code></pre>
 <li><code>--addons all</code>은 릴리스에 든 애드온을 모두 설치해요.</li>
 <li><code>--addons none</code>은 코어만 설치해요.</li>
 </ul>
+<p>이 릴리스에 들어 있지 않은 이름은 <a href="#point-my-workspace-at-the-mirror">설치 출처</a>에서 내려받아요. 출처는 <code>--from</code>으로 정해요. 내장 출처에서 받을 때는 내려받기 전에 <code>add-on NAME is not in this build: fetched from the built-in source</code>라고 먼저 알려 줘요.</p>
 <p><code>--addons</code>를 빼면 터미널에 <code>Install which add-ons?</code>라는 체크리스트가 나와요. Space로 줄을 체크하거나 풀고, Enter를 누르면 체크한 애드온을 설치해요. 필요한 명령이 <code>PATH</code>에 있는 애드온은 미리 체크돼 있어요. 예를 들어 rbt 애드온에는 <code>rbt</code>가 필요해요. Esc를 누르면 멈추고 아무것도 설치하지 않아요. 터미널에서 <code>--yes</code>를 주면 체크리스트를 열지 않고, 미리 체크돼 있는 애드온을 그대로 설치하며 어떤 것을 골랐는지 알려 줘요.</p>
 <p><code>curl | sh</code>로 실행해도 질문이 나와요. 설치 명령이 파이프가 아니라 터미널에서 직접 물어보기 때문이에요.</p>
 <p>터미널도 없고 <code>--addons</code>도 없으면 코어만 설치해요. 그다음 나머지를 추가하는 방법을 알려 줘요. 예를 들면 <code>add add-ons with: my-workspace addons install &lt;name&gt; (available: rbt, repo)</code>예요.</p>
