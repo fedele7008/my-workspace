@@ -1,0 +1,85 @@
+# `addons uninstall` (Phase 04.2 plan 10, D-10, D-11, adopted A9, INST-08):
+# the add-on is disabled, its executable and record entry removed, and its
+# settings and data kept, so `addons install` brings it back as it was;
+# --purge deletes the files the add-on declares, after --yes when there is no
+# terminal (else exit 2, nothing changed); an add-on found only on PATH is never
+# removed; with no name and no terminal the installed add-ons are listed (75).
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env PATH=/opt/mw/bin:/usr/bin:/bin
+exec /opt/mw/embedded/bin/my-workspace install --addons repo --yes --no-hook
+env CORE=$HOME/.local/bin/my-workspace
+env AD=$HOME/.local/lib/my-workspace/addons
+env REC=$XDG_STATE_HOME/my-workspace/installed.yaml
+env CFGD=$XDG_CONFIG_HOME/my-workspace
+cp seed-repo.yaml $CFGD/repo.yaml
+
+# (a) A plain uninstall asks nothing and keeps settings and data.
+exec $CORE addons uninstall repo
+stderr '^add-on repo disabled and uninstalled$'
+stderr '^its settings and data are kept in .*/my-workspace$'
+stderr '^functions stay defined in open shells until you open a new one$'
+! stdout .
+! exists $AD/my-workspace-repo
+! grep '^    repo:$' $REC
+grep '^  repo:\n    enabled: false$' $CFGD/config.yaml
+cmp $CFGD/repo.yaml seed-repo.yaml
+exec $CORE addons list
+stdout '^repo +no +- +9\.9\.9-test +available \(embedded\)$'
+
+# (b) addons install brings it back, enabled again.
+exec $CORE addons install repo --yes
+exists $AD/my-workspace-repo
+grep '^  repo:\n    enabled: true$' $CFGD/config.yaml
+
+# (c) --purge without a terminal and without --yes: exit 2, nothing changed.
+cp $CFGD/config.yaml cfg.before
+cp $REC record.before
+! exec $CORE addons uninstall repo --purge
+stderr '^--purge deletes these files:$'
+stderr 'repo\.yaml$'
+stderr '--purge needs --yes without a terminal; nothing was changed'
+exists $AD/my-workspace-repo
+exists $CFGD/repo.yaml
+cmp $CFGD/config.yaml cfg.before
+cmp $REC record.before
+exec sh -c '"$0" addons uninstall repo --purge >/dev/null 2>&1; echo "rc=$?"' $CORE
+stdout '^rc=2$'
+
+# (d) --purge --yes deletes the declared repo.yaml and nothing else; the
+# addons.repo block stays, disabled.
+cp keep.txt $CFGD/keep.txt
+exec $CORE addons uninstall repo --purge --yes
+stderr '^deleted .*/my-workspace/repo\.yaml$'
+stderr '^addons\.repo stays in config\.yaml$'
+! exists $CFGD/repo.yaml
+! exists $AD/my-workspace-repo
+exists $CFGD/keep.txt
+grep '^  repo:\n    enabled: false$' $CFGD/config.yaml
+
+# (e) An add-on only on PATH is not managed: refused, the file stays.
+mkdir $WORK/bin
+cp zz.sh $WORK/bin/my-workspace-zz
+chmod 0755 $WORK/bin/my-workspace-zz
+env PATH=$WORK/bin:/opt/mw/bin:/usr/bin:/bin
+! exec $CORE addons uninstall zz
+stderr '^my-workspace: add-on zz is not managed by my-workspace; remove it by hand:$'
+stderr '^  .*/bin/my-workspace-zz$'
+exists $WORK/bin/my-workspace-zz
+
+# (f) No name and no terminal: the installed add-ons are listed, exit 75.
+exec $CORE addons install repo --yes
+exec sh -c '"$0" addons uninstall 2>&1; echo "rc=$?"' $CORE
+stdout 'repo'
+stdout 'no terminal to pick on'
+stdout '^rc=75$'
+exists $AD/my-workspace-repo
+
+-- seed-repo.yaml --
+schema: 1
+# the user's own repo profiles live here
+-- keep.txt --
+the user's own file
+-- zz.sh --
+#!/bin/sh
+echo zz add-on

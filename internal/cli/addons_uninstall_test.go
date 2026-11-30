@@ -119,7 +119,7 @@ func TestAddonsUninstallKeepsData(t *testing.T) {
 	if _, err := os.Stat(cfgDirFile("repo.yaml")); err != nil {
 		t.Errorf("data file gone: %v", err)
 	}
-	for _, w := range []string{"add-on repo disabled and uninstalled; its settings and data are kept in",
+	for _, w := range []string{"add-on repo disabled and uninstalled\nits settings and data are kept in ",
 		"functions stay defined in open shells until you open a new one"} {
 		if !strings.Contains(errOut, w) {
 			t.Errorf("stderr lacks %q:\n%s", w, errOut)
@@ -161,7 +161,7 @@ func TestAddonsUninstallPurge(t *testing.T) {
 		}
 	}
 	sameTree(t, "outside the config dir", outBefore, treeOf(t, outside))
-	if !strings.Contains(errOut, "skipping sub/x.yaml") {
+	if !strings.Contains(errOut, "skipping sub/x.yaml: outside the config dir") {
 		t.Errorf("no warning for the escaping path:\n%s", errOut)
 	}
 	cfg, _ := os.ReadFile(cfgDirFile("config.yaml"))
