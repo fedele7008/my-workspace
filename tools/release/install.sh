@@ -142,6 +142,10 @@ pick_arch() {
 }
 
 # fetch copies source file $1 to $2: curl or wget for a URL, cp for a folder.
+# For an https URL curl follows redirects to https only and needs TLS 1.2,
+# so a redirect cannot lead back to plain http, where the checksum and the
+# core would share one unprotected channel. GNU wget gets --https-only; busybox
+# wget has no such option and cannot be pinned.
 fetch() {
   case "$1" in
     /*)
@@ -149,11 +153,27 @@ fetch() {
       return 0
       ;;
   esac
+  secure=0
+  case "$1" in
+    https://*) secure=1 ;;
+  esac
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 15 --retry 2 -o "$2" "$1" ||
-      die "download failed: $1"
+    if [ "$secure" = 1 ]; then
+      curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        --connect-timeout 15 --retry 2 -o "$2" "$1" ||
+        die "download failed: $1"
+    else
+      curl -fsSL --connect-timeout 15 --retry 2 -o "$2" "$1" ||
+        die "download failed: $1"
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1" || die "download failed: $1"
+    https_only=
+    if [ "$secure" = 1 ]; then
+      case "$(wget --help 2>&1)" in
+        *--https-only*) https_only=--https-only ;;
+      esac
+    fi
+    wget -q $https_only -O "$2" "$1" || die "download failed: $1"
   else
     die "need curl or wget to download"
   fi

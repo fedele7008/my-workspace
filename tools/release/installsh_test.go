@@ -297,3 +297,78 @@ func TestInstallShSyntax(t *testing.T) {
 		}
 	}
 }
+
+// fakeFetchTool writes an executable shell script named name into dir that
+// records its arguments, one per line, in dir/name.args and exits 0. A wget
+// answers --help like GNU wget when gnuWget is set, like busybox otherwise.
+func fakeFetchTool(t *testing.T, dir, name string, gnuWget bool) string {
+	t.Helper()
+	body := "#!/bin/sh\n"
+	if name == "wget" {
+		help := "BusyBox v1.36 multi-call binary.\\n\\nUsage: wget [-qc] URL"
+		if gnuWget {
+			help = "GNU Wget 1.21\\n  --https-only  follow only secure links"
+		}
+		body += "case \"$1\" in --help) printf '" + help + "\\n' >&2; exit 1;; esac\n"
+	}
+	rec := filepath.Join(dir, name+".args")
+	body += "printf '%s\\n' \"$@\" > '" + rec + "'\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// fetchArgs runs fetch for url under shell with only the fake tool on PATH
+// and returns the tool's recorded arguments (one per line).
+func fetchArgs(t *testing.T, shell, tool string, gnuWget bool, url string) string {
+	t.Helper()
+	bin := t.TempDir()
+	rec := fakeFetchTool(t, bin, tool, gnuWget)
+	r := runInstallShFuncs(t, shell, []string{"PATH=" + bin}, "fetch '"+url+"' /dev/null")
+	if r.RC != 0 {
+		t.Fatalf("%s: fetch %s with %s: rc = %d\n%s", shell, url, tool, r.RC, r.Stderr)
+	}
+	b, err := os.ReadFile(rec)
+	if err != nil {
+		t.Fatalf("%s: %s was not run: %v", shell, tool, err)
+	}
+	return "\n" + string(b)
+}
+
+// C-WR-02: an https source never follows a redirect to another protocol.
+func TestInstallShFetchPinsHTTPS(t *testing.T) {
+	for _, shell := range installShShells(t) {
+		args := fetchArgs(t, shell, "curl", false, "https://example.com/r/checksums.txt")
+		for _, want := range []string{"\n--proto\n=https\n", "\n--proto-redir\n=https\n", "\n--tlsv1.2\n"} {
+			if !strings.Contains(args, want) {
+				t.Errorf("%s: curl for an https source lacks %q:%s", shell, strings.TrimSpace(want), args)
+			}
+		}
+		args = fetchArgs(t, shell, "wget", true, "https://example.com/r/checksums.txt")
+		if !strings.Contains(args, "\n--https-only\n") {
+			t.Errorf("%s: GNU wget for an https source lacks --https-only:%s", shell, args)
+		}
+		// busybox wget has no such option: it must not be passed.
+		args = fetchArgs(t, shell, "wget", false, "https://example.com/r/checksums.txt")
+		if strings.Contains(args, "--https-only") {
+			t.Errorf("%s: busybox wget was given --https-only:%s", shell, args)
+		}
+	}
+}
+
+// A loopback http source (the test mirror) must still work: no pinning.
+func TestInstallShFetchLoopbackHTTP(t *testing.T) {
+	for _, shell := range installShShells(t) {
+		args := fetchArgs(t, shell, "curl", false, "http://127.0.0.1:8080/r/checksums.txt")
+		for _, bad := range []string{"--proto", "--proto-redir", "--tlsv1.2"} {
+			if strings.Contains(args, "\n"+bad+"\n") {
+				t.Errorf("%s: curl for a loopback http source has %s:%s", shell, bad, args)
+			}
+		}
+		args = fetchArgs(t, shell, "wget", true, "http://localhost:8080/r/checksums.txt")
+		if strings.Contains(args, "--https-only") {
+			t.Errorf("%s: GNU wget for a loopback http source has --https-only:%s", shell, args)
+		}
+	}
+}
