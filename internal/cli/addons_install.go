@@ -305,7 +305,7 @@ func (e *installEnv) installedAddons(rec install.Record) map[string]bool {
 			out[n] = true
 		}
 	}
-	for _, f := range install.Inventory(install.ManagedDirs(e.layout)) {
+	for _, f := range install.Inventory(e.managedFor(rec)) {
 		out[f.Name] = true
 	}
 	return out

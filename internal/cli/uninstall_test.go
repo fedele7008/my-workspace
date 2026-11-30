@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -404,5 +405,73 @@ func TestUninstallNothing(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "nothing to remove") {
 		t.Errorf("stderr:\n%s", stderr)
+	}
+}
+
+// TestUninstallRecordedAddonElsewhere (B-CR-01): an add-on whose recorded path
+// is in none of the layout's dirs is still removed.
+func TestUninstallRecordedAddonElsewhere(t *testing.T) {
+	f := newUninstallFixture(t)
+	odd := writeExe(t, filepath.Join(f.home, "odd", "addons"), "my-workspace-repo", "#!/bin/sh\n")
+	if err := install.UpdateRecord(f.state, func(r *install.Record) error {
+		c := r.Addons["repo"]
+		c.Path = odd
+		r.Addons["repo"] = c
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runUninstallCLI(t, "--yes")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if exists(odd) || exists(f.addonFile) {
+		t.Errorf("add-on left behind:\n%s", stderr)
+	}
+}
+
+// TestUninstallAddonAlreadyGone: an add-on only the record knows is not
+// reported as removed.
+func TestUninstallAddonAlreadyGone(t *testing.T) {
+	f := newUninstallFixture(t)
+	if err := os.Remove(f.addonFile); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runUninstallCLI(t, "--yes")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if strings.Contains(stderr, "add-on repo removed") || !strings.Contains(stderr, "add-on repo: its file was already gone") {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+}
+
+// TestUninstallPartialKeepsRecord (A-WR-06): an add-on that could only be
+// partly removed is reported as such, the exit is 1 and the record keeps
+// exactly that add-on (and no core, which is removed).
+func TestUninstallPartialKeepsRecord(t *testing.T) {
+	f := newUninstallFixture(t)
+	gone := filepath.Join(f.home, "other", "my-workspace-repo")
+	stubRemoveAddon(t, func(string, []string) (string, error) {
+		return gone, &install.PartialRemoveError{Removed: []string{gone}, Remaining: []string{f.addonFile}, Err: errors.New("remove " + f.addonFile + ": permission denied")}
+	})
+	code, stderr := runUninstallCLI(t, "--yes")
+	if code != 1 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	for _, w := range []string{"only partly removed", "still there: ~/addons/my-workspace-repo", "install record kept for the add-ons that stay: repo"} {
+		if !strings.Contains(stderr, w) {
+			t.Errorf("stderr lacks %q:\n%s", w, stderr)
+		}
+	}
+	if strings.Contains(stderr, "add-on repo removed") || strings.Contains(stderr, "install record removed") {
+		t.Errorf("claims a removal that did not happen:\n%s", stderr)
+	}
+	rec := readRecord(t)
+	if _, ok := rec.Addons["repo"]; !ok || rec.Core != nil {
+		t.Errorf("record = %+v, core %+v", rec.Addons, rec.Core)
+	}
+	if exists(f.core) {
+		t.Error("the core stays although it was asked to go")
 	}
 }

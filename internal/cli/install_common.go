@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -47,6 +49,102 @@ var confirmInstall = func(prompt string) (ok, haveTTY bool) { return confirmAppl
 // openInstallTTY opens the terminal an installer form draws on; the one seam
 // tests replace so no test grabs a developer's terminal.
 var openInstallTTY = func() (*os.File, error) { return openTTY() }
+
+// removeAddonFiles is install.RemoveAddon, a seam for the partial-failure
+// cases of the uninstall commands.
+var removeAddonFiles = install.RemoveAddon
+
+// removal is what became of the files of one add-on after removeAddon.
+type removal struct {
+	// removed are the copies deleted, remaining the copies that stay.
+	removed, remaining []string
+	// absent: no copy was on disk at all (nothing to delete).
+	absent bool
+	// err is set when the add-on is not completely gone: nothing could be
+	// removed, or only some copies could (removed is then not empty).
+	err error
+}
+
+// removeAddon removes add-on name from the managed dirs and sorts the outcome
+// of install.RemoveAddon into removal, so a caller never reports "removed" for
+// a file that is still there (A-WR-06).
+func removeAddon(name string, managed []string) removal {
+	first, err := removeAddonFiles(name, managed)
+	var pe *install.PartialRemoveError
+	switch {
+	case err == nil:
+		return removal{removed: []string{first}}
+	case errors.As(err, &pe):
+		return removal{removed: pe.Removed, remaining: pe.Remaining, err: pe.Err}
+	case errors.Is(err, install.ErrNotManaged):
+		return removal{absent: true}
+	}
+	return removal{err: err}
+}
+
+// recordPathGone reports whether the file the record names for add-on name was
+// among the ones removed.
+func (r removal) recordPathGone(rec install.Record, name string) bool {
+	c, ok := rec.Addons[name]
+	return ok && c.Path != "" && slices.Contains(r.removed, filepath.Clean(c.Path))
+}
+
+// reportRemoval prints, for an add-on that is not completely gone, what was
+// removed and what stays, then the reasons.
+func (e *installEnv) reportRemoval(name string, r removal) {
+	home := os.Getenv("HOME")
+	n := matcher.Sanitize(name)
+	if len(r.removed) > 0 {
+		fmt.Fprintf(e.stderr, "my-workspace: add-on %s was only partly removed\n", n)
+		for _, p := range r.removed {
+			fmt.Fprintf(e.stderr, "  removed:     %s\n", matcher.Sanitize(tildePath(p, home)))
+		}
+		for _, p := range r.remaining {
+			fmt.Fprintf(e.stderr, "  still there: %s\n", matcher.Sanitize(tildePath(p, home)))
+		}
+	} else {
+		fmt.Fprintf(e.stderr, "my-workspace: add-on %s was not removed\n", n)
+	}
+	for _, l := range strings.Split(r.err.Error(), "\n") {
+		fmt.Fprintf(e.stderr, "  %s\n", matcher.Sanitize(l))
+	}
+}
+
+// managedFor is the dirs add-ons may be removed from or listed in: the
+// layout's own (install.ManagedDirs) plus the dir of every recorded add-on
+// (only those in names when names is given). An add-on installed under another
+// --prefix is recorded with its real path, which the default layout does not
+// cover (B-CR-01).
+func (e *installEnv) managedFor(rec install.Record, names ...string) []string {
+	return managedWithRecord(install.ManagedDirs(e.layout), rec, names...)
+}
+
+// managedWithRecord adds to managed the dir of each recorded add-on whose Path
+// is an absolute path named my-workspace-<name> (anything else in a record is
+// not trusted as a place to delete from).
+func managedWithRecord(managed []string, rec install.Record, names ...string) []string {
+	out := slices.Clone(managed)
+	if len(names) == 0 {
+		for n := range rec.Addons {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+	}
+	for _, n := range names {
+		c, ok := rec.Addons[n]
+		if !ok || !config.ValidAddonName(n) || c.Path == "" || !filepath.IsAbs(c.Path) {
+			continue
+		}
+		p := filepath.Clean(c.Path)
+		if filepath.Base(p) != addon.Prefix+n {
+			continue
+		}
+		if d := filepath.Dir(p); !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 // geteuid is os.Geteuid, a variable so a test can play root.
 var geteuid = os.Geteuid

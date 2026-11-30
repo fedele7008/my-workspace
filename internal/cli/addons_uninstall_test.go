@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"my-workspace/internal/install"
 	"my-workspace/pkg/protocol"
 )
 
@@ -249,5 +250,106 @@ func TestAddonsUninstallNoName(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-repo")); err == nil {
 		t.Error("picked add-on not removed")
+	}
+}
+
+// TestAddonsUninstallPrefixInstall (B-CR-01): an add-on installed under a
+// non-default --prefix is really removed, not just forgotten by the record.
+func TestAddonsUninstallPrefixInstall(t *testing.T) {
+	home := addonsInstallHome(t)
+	t.Setenv("MW_ADDON_DIR", "")
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"))
+	prefix := filepath.Join(home, "opt")
+	if rc, errOut := runInstallCLI(t, "--prefix", prefix, "--addons", "repo", "--yes", "--no-hook"); rc != 0 {
+		t.Fatalf("install: rc = %d\n%s", rc, errOut)
+	}
+	exe := filepath.Join(prefix, "lib", "my-workspace", "addons", "my-workspace-repo")
+	if _, err := os.Lstat(exe); err != nil {
+		t.Fatalf("not installed under the prefix: %v", err)
+	}
+
+	rc, out, errOut := addonsRun(t, "addons", "uninstall", "repo")
+	if rc != 0 || out != "" {
+		t.Fatalf("rc = %d, stdout %q\n%s", rc, out, errOut)
+	}
+	if _, err := os.Lstat(exe); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the prefixed add-on is still there: %v\n%s", err, errOut)
+	}
+	if _, ok := readRecord(t).Addons["repo"]; ok {
+		t.Error("record entry still there")
+	}
+	if !strings.Contains(errOut, "uninstalled") {
+		t.Errorf("stderr lacks the uninstalled line:\n%s", errOut)
+	}
+}
+
+// TestAddonsUninstallFileAlreadyGone (B-CR-01): a recorded add-on whose file is
+// gone is dropped from the record, but never reported as uninstalled.
+func TestAddonsUninstallFileAlreadyGone(t *testing.T) {
+	home := addonsInstallHome(t)
+	recordAddon(t, "repo", "9.9.9-test", "embedded", filepath.Join(home, "addons", "my-workspace-repo"))
+	rc, _, errOut := addonsRun(t, "addons", "uninstall", "repo")
+	if rc != 0 {
+		t.Fatalf("rc = %d\n%s", rc, errOut)
+	}
+	if !strings.Contains(errOut, "its file was already gone") || strings.Contains(errOut, "uninstalled") {
+		t.Errorf("stderr:\n%s", errOut)
+	}
+	if _, ok := readRecord(t).Addons["repo"]; ok {
+		t.Error("record entry still there")
+	}
+}
+
+// stubRemoveAddon replaces the file removal of the installer commands.
+func stubRemoveAddon(t *testing.T, fn func(name string, managed []string) (string, error)) {
+	t.Helper()
+	old := removeAddonFiles
+	removeAddonFiles = fn
+	t.Cleanup(func() { removeAddonFiles = old })
+}
+
+// TestAddonsUninstallPartial (A-WR-06): some copies removed, some not. The
+// message names both, the exit is 1, nothing says "uninstalled", and the record
+// keeps the entry whose file stays.
+func TestAddonsUninstallPartial(t *testing.T) {
+	home := addonsInstallHome(t)
+	installForUninstall(t, fakeAddonWithFiles("repo", "9.9.9-test"))
+	rec := readRecord(t)
+	stay := rec.Addons["repo"].Path
+	gone := filepath.Join(filepath.Dir(stay), "other", "my-workspace-repo")
+	stubRemoveAddon(t, func(string, []string) (string, error) {
+		return gone, &install.PartialRemoveError{Removed: []string{gone}, Remaining: []string{stay}, Err: errors.New("remove " + stay + ": permission denied")}
+	})
+
+	rc, out, errOut := addonsRun(t, "addons", "uninstall", "repo")
+	if rc != 1 || out != "" {
+		t.Fatalf("rc = %d, stdout %q\n%s", rc, out, errOut)
+	}
+	for _, w := range []string{"only partly removed", "removed:     " + tildePath(gone, home), "still there: " + tildePath(stay, home), "permission denied",
+		"disabled but still installed", "my-workspace addons enable repo"} {
+		if !strings.Contains(errOut, w) {
+			t.Errorf("stderr lacks %q:\n%s", w, errOut)
+		}
+	}
+	if strings.Contains(errOut, "uninstalled") {
+		t.Errorf("claims an uninstall:\n%s", errOut)
+	}
+	if _, ok := readRecord(t).Addons["repo"]; !ok {
+		t.Error("the record forgot an add-on whose file stays")
+	}
+}
+
+// TestAddonsUninstallRemoveFails: a removal that fails outright leaves the
+// record entry and says the add-on stays installed.
+func TestAddonsUninstallRemoveFails(t *testing.T) {
+	addonsInstallHome(t)
+	installForUninstall(t, fakeAddonWithFiles("repo", "9.9.9-test"))
+	stubRemoveAddon(t, func(string, []string) (string, error) { return "", errors.New("remove /x: permission denied") })
+	rc, _, errOut := addonsRun(t, "addons", "uninstall", "repo")
+	if rc != 1 || !strings.Contains(errOut, "was not removed") || !strings.Contains(errOut, "disabled but still installed") {
+		t.Errorf("rc = %d\n%s", rc, errOut)
+	}
+	if _, ok := readRecord(t).Addons["repo"]; !ok {
+		t.Error("the record forgot an add-on that is still installed")
 	}
 }

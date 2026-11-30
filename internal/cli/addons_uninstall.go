@@ -93,10 +93,9 @@ func runAddonsUninstall(cmd *cobra.Command, args []string, purge, yes bool) erro
 
 	// Every name is checked, and the purge consent given, before anything
 	// changes (T-04.2-29, T-04.2-30).
-	managed := install.ManagedDirs(e.layout)
 	var targets []uninstallTarget
 	for _, n := range names {
-		path := managedAddonPath(n, managed)
+		path := managedAddonPath(n, e.managedFor(rec, n))
 		_, recorded := rec.Addons[n]
 		if path == "" && !recorded {
 			if exe, err := addon.Resolve(n, e.dirs, os.Getenv("PATH")); err == nil {
@@ -134,7 +133,8 @@ func runAddonsUninstall(cmd *cobra.Command, args []string, purge, yes bool) erro
 	}
 
 	failed := false
-	var removed []string
+	var removed, dropRecord []string
+	changed := false // something was removed or disabled
 	home := os.Getenv("HOME")
 	cfgDir := tildePath(e.dirs.Config, home)
 	err = e.lock(func() error {
@@ -153,13 +153,34 @@ func runAddonsUninstall(cmd *cobra.Command, args []string, purge, yes bool) erro
 					continue
 				}
 				disabled = true
+				changed = true
 			}
-			if _, err := install.RemoveAddon(t.name, managed); err != nil && !errors.Is(err, install.ErrNotManaged) {
+			rm := removeAddon(t.name, e.managedFor(rec, t.name))
+			if rm.err != nil {
+				// Some or all copies stay: the add-on is still installed, so
+				// its record entry stays too (unless the file it names is gone)
+				// and no data is purged.
 				failed = true
-				fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
+				e.reportRemoval(t.name, rm)
+				if disabled {
+					fmt.Fprintf(e.stderr, "my-workspace: add-on %s is disabled but still installed\n", t.name)
+					fmt.Fprintf(e.stderr, "enable it again with: my-workspace addons enable %s\n", t.name)
+				}
+				if len(rm.removed) > 0 {
+					changed = true
+					if rm.recordPathGone(rec, t.name) {
+						dropRecord = append(dropRecord, t.name)
+					}
+				}
 				continue
 			}
-			removed = append(removed, t.name)
+			dropRecord = append(dropRecord, t.name)
+			if rm.absent {
+				fmt.Fprintf(e.stderr, "add-on %s: its file was already gone\n", t.name)
+			} else {
+				removed = append(removed, t.name)
+				changed = true
+			}
 			for _, p := range t.purge {
 				if err := e.purgeFile(p); err != nil {
 					failed = true
@@ -169,9 +190,12 @@ func runAddonsUninstall(cmd *cobra.Command, args []string, purge, yes bool) erro
 				fmt.Fprintf(e.stderr, "deleted %s\n", matcher.Sanitize(tildePath(p, home)))
 			}
 			// Two short lines, so each fits 80 columns whatever the dir.
-			if disabled {
+			switch {
+			case rm.absent:
+				fmt.Fprintf(e.stderr, "add-on %s dropped from the install record\n", t.name)
+			case disabled:
 				fmt.Fprintf(e.stderr, "add-on %s disabled and uninstalled\n", t.name)
-			} else {
+			default:
 				fmt.Fprintf(e.stderr, "add-on %s uninstalled\n", t.name)
 			}
 			if purge {
@@ -180,11 +204,11 @@ func runAddonsUninstall(cmd *cobra.Command, args []string, purge, yes bool) erro
 				fmt.Fprintf(e.stderr, "its settings and data are kept in %s\n", matcher.Sanitize(cfgDir))
 			}
 		}
-		if e.root || len(removed) == 0 {
+		if e.root || len(dropRecord) == 0 {
 			return nil
 		}
 		if err := install.UpdateRecord(e.dirs.State, func(r *install.Record) error {
-			for _, n := range removed {
+			for _, n := range dropRecord {
 				delete(r.Addons, n)
 			}
 			return nil
@@ -196,13 +220,13 @@ func runAddonsUninstall(cmd *cobra.Command, args []string, purge, yes bool) erro
 	if err != nil {
 		return err
 	}
-	if len(removed) > 0 {
-		if e.root {
-			fmt.Fprintln(e.stderr, "running as root: files removed only; as your own user run:")
-			for _, n := range removed {
-				fmt.Fprintf(e.stderr, "  my-workspace addons disable %s\n", n)
-			}
+	if e.root && len(removed) > 0 {
+		fmt.Fprintln(e.stderr, "running as root: files removed only; as your own user run:")
+		for _, n := range removed {
+			fmt.Fprintf(e.stderr, "  my-workspace addons disable %s\n", n)
 		}
+	}
+	if changed {
 		fmt.Fprintln(e.stderr, "functions stay defined in open shells until you open a new one")
 	}
 	return installStatus(failed)
@@ -300,7 +324,7 @@ func (e *installEnv) pickInstalled(rec install.Record) (string, error) {
 		return "", e.fail(1, "no add-on is installed")
 	}
 	home := os.Getenv("HOME")
-	managed := install.ManagedDirs(e.layout)
+	managed := e.managedFor(rec)
 	req := protocol.PickRequest{Title: "which add-on to uninstall?", Header: []string{"add-on", "version", "path"}}
 	for _, n := range names {
 		version, where := "-", "not found"

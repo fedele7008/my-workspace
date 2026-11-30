@@ -85,7 +85,7 @@ func runAddonsList(cmd *cobra.Command) error {
 	// core searches before PATH); onPath: found only in a PATH entry.
 	managed := map[string]string{}
 	if l, err := install.ResolveLayout("", os.Getenv); err == nil {
-		for _, f := range install.Inventory(install.ManagedDirs(l)) {
+		for _, f := range install.Inventory(managedWithRecord(install.ManagedDirs(l), rec)) {
 			if _, ok := managed[f.Name]; !ok {
 				managed[f.Name] = f.Path
 			}

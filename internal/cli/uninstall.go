@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -92,6 +93,7 @@ type uninstallPlan struct {
 	cache   []string      // existing cache entries
 	record  []string      // the record file and its lock, when present
 	core    string        // "" when there is no core to remove
+	rec     install.Record
 	purge   []purgeTarget
 }
 
@@ -149,13 +151,19 @@ func runUninstall(cmd *cobra.Command, prefix string, purge, yes bool) error {
 				return e.fail(1, "the hook was not removed, so nothing else was")
 			}
 		}
+		stays := map[string]bool{} // add-ons with a copy left on disk
 		for _, n := range p.addons {
-			if _, err := install.RemoveAddon(n, p.managed); err != nil && !errors.Is(err, install.ErrNotManaged) {
+			rm := removeAddon(n, p.managed)
+			switch {
+			case rm.err != nil:
 				failed = true
-				fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
-				continue
+				stays[n] = true
+				e.reportRemoval(n, rm)
+			case rm.absent:
+				fmt.Fprintf(e.stderr, "add-on %s: its file was already gone\n", n)
+			default:
+				fmt.Fprintf(e.stderr, "add-on %s removed\n", n)
 			}
-			fmt.Fprintf(e.stderr, "add-on %s removed\n", n)
 		}
 		if len(p.cache) > 0 {
 			ok := true
@@ -172,13 +180,32 @@ func runUninstall(cmd *cobra.Command, prefix string, purge, yes bool) error {
 			}
 		}
 		if len(p.record) > 0 {
-			for _, r := range p.record {
-				if err := os.Remove(r); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if keep := recordedStays(p.rec, stays); len(keep) > 0 {
+				// An add-on that could not be removed is still installed: the
+				// record keeps it (the core goes, so its entry does too).
+				if err := install.UpdateRecord(e.dirs.State, func(r *install.Record) error {
+					r.Core = nil
+					for n := range r.Addons {
+						if !slices.Contains(keep, n) {
+							delete(r.Addons, n)
+						}
+					}
+					return nil
+				}); err != nil {
 					failed = true
-					fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
+					fmt.Fprintf(e.stderr, "my-workspace: write the install record: %s\n", matcher.Sanitize(err.Error()))
+				} else {
+					fmt.Fprintf(e.stderr, "install record kept for the add-ons that stay: %s\n", matcher.Sanitize(strings.Join(keep, ", ")))
 				}
+			} else {
+				for _, r := range p.record {
+					if err := os.Remove(r); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						failed = true
+						fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
+					}
+				}
+				fmt.Fprintln(e.stderr, "install record removed")
 			}
-			fmt.Fprintln(e.stderr, "install record removed")
 		}
 		for _, t := range p.purge {
 			if err := removeAllExcept(t.dir, t.keep); err != nil {
@@ -236,6 +263,7 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 		}
 	}
 
+	p.rec = rec
 	p.core = e.uninstallCore(rec, prefix)
 	p.managed = install.ManagedDirs(e.layout)
 	if p.core != "" && p.core != e.layout.CorePath {
@@ -245,6 +273,9 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 			}
 		}
 	}
+	// Add-ons installed under another --prefix are recorded with their real
+	// path; their dirs are removable too (B-CR-01).
+	p.managed = managedWithRecord(p.managed, rec)
 	names := map[string]bool{}
 	if !e.root {
 		for n := range rec.Addons {
@@ -509,6 +540,19 @@ func pathErrReason(err error) string {
 		return pe.Err.Error()
 	}
 	return err.Error()
+}
+
+// recordedStays are the recorded add-ons (sorted) that still have a file on
+// disk after the uninstall, so the record must keep describing them.
+func recordedStays(rec install.Record, stays map[string]bool) []string {
+	var out []string
+	for n := range stays {
+		if _, ok := rec.Addons[n]; ok {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func containsString(list []string, s string) bool {
