@@ -133,8 +133,12 @@ func TestRunRestoresTerminalAfterKilledAddon(t *testing.T) {
 // bgGroupScript is the session leader of TestRunLeavesTerminalAloneInBackground.
 // Under job control (set -m) the background job gets its own process group, while
 // the leader's group stays the terminal's foreground group. $1 is core, $2 the
-// file that receives core's exit status.
-const bgGroupScript = "set -m\n\"$1\" run waiter main -- &\njob=$!\nwait \"$job\"\necho $? > \"$2\"\n"
+// file that receives core's exit status. The status is written to $2.tmp and
+// renamed, because the test polls for $2 and reads it at once: a plain
+// `echo > $2` creates the file before it writes, and under the slow amd64
+// emulator the test once read it empty. The sleep 0.5 before the rename keeps
+// that window open on every run.
+const bgGroupScript = "set -m\n\"$1\" run waiter main -- &\njob=$!\nwait \"$job\"\necho $? > \"$2.tmp\"\nsleep 0.5\nmv \"$2.tmp\" \"$2\"\n"
 
 // procStat returns the state letter and process group of pid, from /proc.
 func procStat(t *testing.T, pid int) (state byte, pgrp int) {
