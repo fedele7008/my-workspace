@@ -378,19 +378,25 @@ func ignoreAddon(ready, log, sig string) string {
 // until the release file exists) and only then logs its signal. Because the
 // hold depends on a file and not on how long a child process lives, the order
 // "core outlives the add-on's cleanup" is observable even when a signal sent to
-// the whole job reaches the add-on's children too. The traps are installed
-// before the ready file exists, so every signal the test sends is trapped; a
-// trapped signal interrupts wait; the sleep 1 window lets a duplicate SIGINT be
-// logged a second time.
+// the whole job reaches the add-on's children too. The traps and the
+// background sleep 30 exist before the ready file does, so every signal the
+// test sends is trapped and every trap can stop that sleep: TERM and HUP exit,
+// INT kills $pid. A signal that lands before wait starts (and so does not
+// interrupt it) therefore still ends it; the sleep 0.5 after the ready file
+// holds that window open on every run (it once flaked int-job-once under the
+// slow amd64 emulator: the INT trap ran before sleep 30 started and wait sat
+// out the full 30 s). The sleep 1 window lets a duplicate SIGINT be logged a
+// second time.
 func trapAddon(ready, held, release, log string) string {
 	return "#!/bin/sh\n" + manifestPrelude("waiter") +
 		"log='" + log + "'\nheld='" + held + "'\nrelease='" + release + "'\npid=\n" +
 		"hold() { : > \"$held\"; while [ ! -e \"$release\" ]; do sleep 0.05; done; }\n" +
 		"trap 'hold; echo TERM >> \"$log\"; kill $pid 2>/dev/null; exit 143' TERM\n" +
 		"trap 'hold; echo HUP >> \"$log\"; kill $pid 2>/dev/null; exit 129' HUP\n" +
-		"trap 'hold; echo INT >> \"$log\"' INT\n" +
-		": > '" + ready + "'\n" +
-		"sleep 30 &\npid=$!\nwait $pid\n" +
+		"trap 'hold; echo INT >> \"$log\"; kill $pid 2>/dev/null' INT\n" +
+		"sleep 30 &\npid=$!\n" +
+		": > '" + ready + "'\nsleep 0.5\n" +
+		"wait $pid\n" +
 		"sleep 1 &\npid=$!\nwait $pid\n" +
 		"exit 130\n"
 }
