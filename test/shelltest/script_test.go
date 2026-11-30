@@ -273,3 +273,6 @@ func pinScriptEnv(env *testscript.Env) error {
 	env.Vars = kept
 	return nil
 }
+
+// dropEmulatorCache leaves treehash lines as they are (red stub).
+func dropEmulatorCache(lines []string) []string { return lines }
