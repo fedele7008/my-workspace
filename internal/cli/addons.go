@@ -44,13 +44,16 @@ func newAddonsCmd() *cobra.Command {
 			"(to read their manifest), or the one add-on named in `addons enable`, to read\n" +
 			"its manifest; the others are listed from the file system alone.\n" +
 			"Enable an add-on with `my-workspace addons enable <name>` (editing\n" +
-			"addons.<name>.enabled in config.yaml works too).",
+			"addons.<name>.enabled in config.yaml works too).\n\n" +
+			"`addons list` shows what is installed, enabled, its version and source;\n" +
+			"`addons install` and `addons uninstall` add and remove add-ons.",
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return listAddons(cmd)
 		},
 	}
-	cmd.AddCommand(newAddonsEnableCmd(), newAddonsDisableCmd(), newAddonsRenameCmd())
+	cmd.AddCommand(newAddonsEnableCmd(), newAddonsDisableCmd(), newAddonsRenameCmd(),
+		newAddonsListCmd(), newAddonsInstallCmd(), newAddonsUninstallCmd())
 	return cmd
 }
 

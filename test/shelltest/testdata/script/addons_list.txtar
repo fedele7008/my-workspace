@@ -1,0 +1,35 @@
+# `addons list` (Phase 04.2 plan 10, D-10, adopted open question 3): one row
+# per add-on with installed, enabled, version and source, from the install
+# record, the add-on dir, PATH, config.yaml and the copies the core carries.
+# Nothing is downloaded and only enabled add-ons run. Bare `addons` keeps its
+# own NAME/STATE listing.
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env EMB=/opt/mw/embedded/bin/my-workspace
+exec $EMB install --addons repo --yes --no-hook
+env CORE=$HOME/.local/bin/my-workspace
+
+# A script add-on that is only on PATH; it must never run.
+mkdir $WORK/bin
+cp zz.sh $WORK/bin/my-workspace-zz
+chmod 0755 $WORK/bin/my-workspace-zz
+env PATH=$WORK/bin:/usr/bin:/bin
+
+exec $CORE addons list
+stdout '^name +installed +enabled +version +source$'
+stdout '^rbt +no +- +9\.9\.9-test +available \(embedded\)$'
+stdout '^repo +yes +yes +9\.9\.9-test +embedded$'
+stdout '^zz +path +no +- +PATH$'
+! stderr .
+! exists $WORK/zz-ran
+
+# The bare listing is unchanged.
+exec $CORE addons
+stdout '^NAME +STATE +FUNCTIONS +PATH +STATUS$'
+stdout '^repo +enabled '
+
+-- zz.sh --
+#!/bin/sh
+: > "$WORK/zz-ran"
+echo zz add-on
