@@ -224,8 +224,8 @@ func (e *installEnv) lockPath() string {
 func (e *installEnv) lock(fn func() error) error {
 	if e.root {
 		// WithLock would create a missing folder 0700; the shared add-on dir
-		// must stay readable by every user.
-		if err := os.MkdirAll(e.layout.AddonDir, 0o755); err != nil {
+		// must stay readable by every user, whatever the umask.
+		if err := fsutil.MkdirAllShared(e.layout.AddonDir, 0o755); err != nil {
 			return e.fail(1, "create %s: %v", e.layout.AddonDir, err)
 		}
 	}

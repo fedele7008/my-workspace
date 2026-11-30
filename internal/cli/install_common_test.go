@@ -149,6 +149,35 @@ func TestOpenInstallEnvRoot(t *testing.T) {
 	}
 }
 
+// TestInstallLockRootUmask (A-WR-03): under root's umask 077 the lock still
+// leaves the shared add-on dir (and the parents it made) readable by everyone.
+func TestInstallLockRootUmask(t *testing.T) {
+	isolateInstallEnv(t)
+	geteuid = func() int { return 0 }
+	t.Cleanup(func() { geteuid = os.Geteuid })
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	cmd, _ := installCmd()
+	prefix := filepath.Join(t.TempDir(), "usr", "local")
+	t.Setenv("MW_ADDON_DIR", "")
+	e, err := openInstallEnv(cmd, prefix)
+	if err != nil {
+		t.Fatalf("openInstallEnv: %v", err)
+	}
+	if err := e.lock(func() error { return nil }); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	for d := e.layout.AddonDir; d != prefix; d = filepath.Dir(d) {
+		fi, err := os.Stat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: mode %v, want 0755", d, fi.Mode().Perm())
+		}
+	}
+}
+
 func TestExitNeedsYes(t *testing.T) {
 	var w bytes.Buffer
 	err := exitNeedsYes(&w, "no terminal: pass --yes to install")
