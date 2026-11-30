@@ -57,6 +57,7 @@
 <ul>
 <li><a href="#start-with-a-quick-check">먼저 해 볼 간단한 점검</a></li>
 <li><a href="#check-your-setup">설정 점검하기</a></li>
+<li><a href="#installing-and-add-ons">설치와 애드온</a></li>
 <li><a href="#functions-are-missing">함수가 없을 때</a></li>
 <li><a href="#tab-completion">탭 자동 완성</a></li>
 <li><a href="#startup-warnings">셸을 시작할 때 나오는 경고</a></li>
@@ -268,6 +269,151 @@ Add-ons
 </figure>
 <p><strong>원인:</strong> 애드온은 자기가 지원하는 추가 기능을 코어에 알려 줘요. 이 애드온은 <code>-h</code>와 <code>help</code>에 답한다는 것, Tab 선택지를 줄 수 있다는 것, 또는 둘 다를 알리지 않았어요. 코어는 그 기능이 동작하는지 알 수 없어서 경고해요. 이 경고는 미리 알려 주는 것일 뿐이에요. 애드온은 그대로 불러오고, 함수도 다른 애드온처럼 정의되고, doctor는 이 경고 때문에 아무것도 막지 않아요. 경고도 세기 때문에 보고서는 종료 코드 1로 끝나요(<a href="#doctor-exit-codes">종료 코드</a>를 보세요).</p>
 <p><strong>해결:</strong> 내 설정에는 고장 난 곳이 없어요. my-workspace와 함께 나오는 애드온은 도움말과 자동 완성을 확인하는 <a href="glossary.html#conformance-suite">적합성 테스트(conformance suite)</a>를 통과하므로, 이 경고는 다른 곳에서 가져온 애드온에 해당해요. 빠진 기능이 필요하다면 애드온의 더 새 빌드를 설치하거나, 작성자에게 지원해 달라고 요청하세요. 애드온이 기능을 선언하는 방법은 만들기 가이드의 <a href="authoring.html#the-manifest">매니페스트</a>에 있어요. 그때까지는 그 애드온 함수에서 <code>-h</code>나 Tab이 별로 도움이 되지 않을 수 있어요.</p>
+<h2 id="installing-and-add-ons"><a class="anchor" href="#installing-and-add-ons">설치와 애드온</a></h2>
+<p>이 항목들은 <code>install.sh</code>, <code>my-workspace install</code>, <code>uninstall</code>, <code>addons install</code>, <code>addons uninstall</code>이 내는 메시지를 다뤄요. 설치 프로그램이 어떻게 동작하는지는 <a href="install.html">설치와 셸 설정</a>에서 설명해요. 예시에서 0.1.0은 지금 가진 릴리스이고 0.2.0은 다른 릴리스예요.</p>
+<h3 id="checksum-mismatch"><a class="anchor" href="#checksum-mismatch">체크섬이 맞지 않을 때</a></h3>
+<p><strong>증상:</strong> 아래 줄 중 하나가 나오고, 아무것도 설치되지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">install.sh: checksum mismatch for my-workspace_linux_amd64: nothing was installed</span>
+<span class="e">my-workspace: add-on repo: checksum mismatch for my-workspace-repo_0.2.0_linux_amd64 (wanted &lt;sha256&gt;, got &lt;sha256&gt;); nothing was installed</span>
+<span class="e">my-workspace: add-on repo: checksums.txt and manifest.json disagree about my-workspace-repo_0.2.0_linux_amd64: a half-copied mirror?</span></code></pre>
+<figcaption>첫 줄은 명령 하나로 설치할 때 나오고, 나머지는 애드온을 내려받을 때 나와요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 모든 파일은 릴리스가 적어 둔 sha256과 비교하는데, 이 파일은 릴리스가 적어 둔 파일이 아니에요. 대개는 다운로드가 중간에 끊겼거나 프록시가 파일을 바꿨거나, 미러에 릴리스 파일이 일부만 있거나 두 릴리스의 파일이 섞여 있어서예요. 누군가 일부러 파일을 바꿨다는 뜻일 수도 있어요. 설치 프로그램은 그 파일을 거절하고 모든 것을 그대로 둬요.</p>
+<p><strong>해결:</strong> 이 확인을 절대 우회하지 마세요. <code>checksums.txt</code>를 고치거나 파일을 손으로 복사해 넣지 마세요. 내려받은 것을 지우고 믿을 수 있는 출처에서 다시 내려받으세요. 미러라면 릴리스 폴더 전체, 곧 한 릴리스의 파일 모두를 다시 복사하세요. <a href="install.html#set-up-an-internal-mirror">내부 미러 만들기</a>를 보세요. 공개 릴리스 자체에서 계속 실패한다면 멈추고 관리자에게 알려 주세요. 이 확인이 무엇을 잡고 무엇을 못 잡는지는 <a href="install.html#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>에서 설명해요.</p>
+<h3 id="not-a-checksums-file"><a class="anchor" href="#not-a-checksums-file">체크섬 파일이 아니라고 할 때</a></h3>
+<p><strong>증상:</strong> 파일이 하나도 설치되기 전에 다운로드가 거절돼요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: checksums.txt from https://mirror.example.com/my-workspace/0.2.0: not a checksums file (line 1): a wrong URL or a private repository?</span>
+<span class="e">my-workspace: add-on repo: https://mirror.example.com/my-workspace/0.2.0/manifest.json: HTTP 404 (private repository? see the install docs)</span>
+<span class="e">install.sh: my-workspace_linux_amd64 is not listed in checksums.txt (wrong source?)</span></code></pre>
+<figcaption>같은 문제가 드러나는 세 가지 모습이에요. 둘째 줄의 상태 코드는 401이나 403일 수도 있고, <code>manifest.json</code> 대신 웹 페이지가 오면 <code>manifest.json: not a manifest</code>가 나와요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 그 주소가 릴리스 파일을 돌려주지 않았어요. <code>checksums.txt</code> 대신 로그인 페이지나 오류 페이지 같은 웹 페이지가 왔거나, 서버가 파일이 없다고 답했어요. 흔한 원인은 두 가지예요. 주소에 오타가 있거나 엉뚱한 폴더를 가리키는 경우, 그리고 파일이 비공개 저장소나 로그인 뒤에 있는 경우예요. my-workspace는 로그인 정보를 보내지 않기 때문에, 비공개 저장소는 파일이 없는 것처럼 보여요.</p>
+<p><strong>해결:</strong> 브라우저로 그 주소를 열어서, 폴더에 <code>checksums.txt</code>, <code>manifest.json</code>, 릴리스 파일이 이름 그대로 있는지 확인하세요. <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code>의 주소를 바로잡으세요. 비공개 저장소나 로그인이 필요한 미러라면 먼저 릴리스를 폴더에 내려받고, 그 폴더에서 설치하세요.</p>
+<pre><code>my-workspace addons install repo@0.2.0 --from ~/mw-release</code></pre>
+<p>주소에 비밀번호나 토큰을 절대 넣지 마세요. 폴더로 내려받는 방법은 <a href="install.html#private-repositories">비공개 저장소</a>에 있어요.</p>
+<h3 id="no-install-source-configured"><a class="anchor" href="#no-install-source-configured">설치 출처가 정해지지 않았을 때</a></h3>
+<p><strong>증상:</strong> 애드온이 설치되지 않고, 명령은 1로 끝나요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: this build does not carry repo 0.2.0</span>
+<span class="e">download it with --from SRC, MW_INSTALL_SOURCE or core.install_source</span></code></pre>
+<figcaption><code>addons install</code>이 내는 메시지예요. <code>install</code>은 대신 <code>no install source; use --from, MW_INSTALL_SOURCE or core.install_source</code>라고 해요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 달라고 한 버전이 코어 파일 안에 없어서 내려받아야 하는데, my-workspace가 어디서 받을지 몰라요. 직접 빌드한 코어에는 기본 다운로드 주소가 없고, <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> 중 어느 것도 정해져 있지 않아요.</p>
+<p><strong>해결:</strong> 코어에 들어 있는 버전을 쓰려면 버전을 빼세요. <code>my-workspace addons install repo</code>는 네트워크가 필요 없어요. 다른 버전이라면 이번 명령에 쓸 출처를 정해 주세요.</p>
+<pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0</code></pre>
+<p>출처를 계속 쓰려면 <code>config.yaml</code>의 <code>core</code> 아래에 <code>install_source</code>를 적으세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</p>
+<h3 id="the-source-holds-another-version"><a class="anchor" href="#the-source-holds-another-version">출처에 다른 버전이 있을 때</a></h3>
+<p><strong>증상:</strong> <code>manifest.json</code> 말고는 아무것도 받기 전에 다운로드가 멈춰요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: this source holds repo 0.1.0, you asked for 0.2.0</span></code></pre>
+<figcaption>비슷한 줄로 <code>this source has no add-on repo</code>가 있고, 릴리스에 내 CPU용 파일이 없으면 <code>this source has no repo 0.2.0 for linux/arm64</code>가 나와요.</figcaption>
+</figure>
+<p><strong>원인:</strong> <code>{version}</code>이 없는 출처 주소는 릴리스 폴더 하나예요. 그 폴더의 <code>manifest.json</code>이 어떤 버전이 들어 있는지 알려 주는데, 거기서 받는 것은 달라고 한 버전과 정확히 같아야 해요. 그래야 두 릴리스의 파일이 섞이지 않아요.</p>
+<p><strong>해결:</strong> 원하는 버전의 폴더를 가리키세요. 예를 들면 <code>--from https://mirror.example.com/my-workspace/0.2.0</code>이에요. 미러가 릴리스마다 폴더를 따로 둔다면 <code>core.install_source</code>에 <code>{version}</code>을 쓰세요. 그러면 버전마다 자기 폴더를 찾아가요. 아니면 출처에 있는 버전을 달라고 하세요. 여기서는 <code>repo@0.1.0</code>이에요. <a href="install.html#set-up-an-internal-mirror">내부 미러 만들기</a>를 보세요.</p>
+<h3 id="an-add-on-protocol-this-core-does-not-support"><a class="anchor" href="#an-add-on-protocol-this-core-does-not-support">이 코어가 지원하지 않는 애드온 프로토콜</a></h3>
+<p><strong>증상:</strong> 아래 중 하나가 나오고, 아무것도 설치되지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: add-on repo 0.2.0 speaks protocol 2; this my-workspace supports protocol 1</span>
+<span class="e">my-workspace: add-on repo: add-on repo 0.2.0 needs my-workspace 0.2.0 or newer; this is 0.1.0</span></code></pre>
+<figcaption>이 확인은 다운로드 전에 릴리스 설명으로 한 번, 제자리에 두기 전에 애드온 파일 자체로 다시 한 번 해요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 코어와 애드온은 정해진 규칙, 곧 <a href="glossary.html#protocol">프로토콜</a>로 이야기해요. 달라고 한 버전이 이 코어가 모르는 프로토콜 버전을 따르거나, 더 새 코어를 필요로 해요. 설치하면 코어가 실행할 수 없는 애드온이 되기 때문에 거절해요.</p>
+<p><strong>해결:</strong> 먼저 새 릴리스의 설치를 실행해서 코어를 업그레이드하세요. <a href="install.html#upgrade-repair-or-downgrade">업그레이드, 복구, 다운그레이드</a>를 보세요. 그 업그레이드가 맞는 애드온도 함께 가져와요. 아니면 내 코어에 맞는 애드온 버전을 그대로 쓰세요. 버전 없이 <code>my-workspace addons install repo</code>를 실행하면 늘 코어에 들어 있는 버전을 설치해요.</p>
+<h3 id="a-downgrade-needs-yes"><a class="anchor" href="#a-downgrade-needs-yes">다운그레이드에는 --yes가 필요해요</a></h3>
+<p><strong>증상:</strong> 설치가 2로 끝나고 아무것도 바뀌지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">downgrade: core 0.2.0 -&gt; 0.1.0</span>
+<span class="e">downgrade: add-on repo 0.2.0 -&gt; 0.1.0</span>
+<span class="e">my-workspace: a downgrade needs --yes without a terminal; nothing was changed</span></code></pre>
+<figcaption>버전이 내려가는 파일마다 <code>downgrade:</code> 줄이 하나씩 나와요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 실행한 파일이 설치된 것보다, 또는 다른 버전으로 설치한 애드온보다 오래됐어요. 되돌리는 것은 괜찮지만, 설치 프로그램이 먼저 <code>Install the older versions above? [y/N]</code>라고 물어요. 스크립트처럼 터미널이 없으면 답할 사람이 없어서 거절해요. 터미널에서 <code>y</code>가 아닌 답을 하면 <code>my-workspace: nothing was changed</code>가 나오고 1로 끝나요.</p>
+<p><strong>해결:</strong> 정말 되돌리려던 거라면 <code>--yes</code>를 붙이세요.</p>
+<pre><code>./my-workspace_linux_amd64 install --yes</code></pre>
+<p>그게 아니라면 오래된 파일을 실수로 실행한 거예요. 그 파일을 지우고 새 릴리스를 실행하세요. <a href="install.html#upgrade-repair-or-downgrade">업그레이드, 복구, 다운그레이드</a>를 보세요.</p>
+<h3 id="installed-but-not-enabled"><a class="anchor" href="#installed-but-not-enabled">설치됐지만 켜지지 않았을 때</a></h3>
+<p><strong>증상:</strong> 설치가 1로 끝나고 아래 줄이 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: rbt is installed but not enabled</span>
+<span class="e">enable it with: my-workspace addons enable rbt</span></code></pre>
+<figcaption>바로 앞에 이유가 나오지 않았다면, 첫 줄 끝에 콜론과 이유가 붙어요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 파일은 제자리에 있지만 애드온을 켜는 단계가 이뤄지지 않았어요. 이 단계는 <code>my-workspace addons enable</code>과 같아서, 같은 이유로 멈춰요. 터미널도 <code>--yes</code>도 없거나, 아니라고 답했거나, 애드온이 감싸는 명령이 <code>PATH</code>에 없거나, 함수 이름이 이미 있는 무언가를 가리게 되는 경우예요. 애드온은 설치된 채로 남으니 다시 내려받을 필요는 없어요.</p>
+<p><strong>해결:</strong> 이유를 고친 다음 둘째 줄의 명령을 실행하세요. rbt라면 먼저 RBTools를 설치하세요. <a href="#cannot-enable-an-add-on-that-wraps-a-missing-command">rbt 애드온이 켜지지 않을 때</a>를 보세요. 이름 문제라면 <a href="#enable-refused-a-name">enable이나 rename이 이름을 거부할 때</a>를 보세요. 스크립트에서는 설치에 <code>--yes</code>를 붙이고, 래퍼라면 <code>--allow-shadow rbt</code>도 붙이세요.</p>
+<h3 id="another-install-is-running"><a class="anchor" href="#another-install-is-running">다른 설치가 실행 중일 때</a></h3>
+<p><strong>증상:</strong> 1로 끝나고 아무것도 바뀌지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: another my-workspace install is running; try again</span>
+<span class="e">lock: /home/you/.local/state/my-workspace/.install.lock</span></code></pre>
+<figcaption>둘째 줄은 잠금 파일을 알려 줘요. root로 실행하면 <code>/usr/local/lib/my-workspace/addons/.install.lock</code>처럼 애드온 폴더에 있어요.</figcaption>
+</figure>
+<p><strong>원인:</strong> <code>install</code>, <code>uninstall</code>, <code>addons install</code>, <code>addons uninstall</code>은 잠금 하나를 함께 써요. 그래서 두 터미널이 같은 파일을 동시에 바꾸는 일이 없어요. 이 명령 중 다른 하나가 5초 넘게 잠금을 쥐고 있었어요. 다른 터미널이 질문 앞에서 기다리고 있는 경우가 많아요.</p>
+<p><strong>해결:</strong> 다른 명령을 마치거나 취소한 다음, 내 명령을 다시 실행하세요. 잠금은 다른 명령이 끝나는 순간 풀려요. 그 명령이 비정상으로 끝나도 마찬가지이니, 잠금 파일은 절대 지우지 마세요. 빈 <code>.install.lock</code> 파일은 설치할 때마다 남지만 해가 없어요.</p>
+<h3 id="the-folder-is-not-on-path"><a class="anchor" href="#the-folder-is-not-on-path">폴더가 PATH에 없을 때</a></h3>
+<p><strong>증상:</strong> 설치가 끝날 때 이렇게 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">~/.local/bin is not on PATH; add this line to ~/.bashrc:</span>
+<span class="e">  export PATH="$HOME/.local/bin:$PATH"</span></code></pre>
+<figcaption>이 줄은 내 셸에 맞춰 나와요. fish라면 set -gx 줄이 나와요.</figcaption>
+</figure>
+<p>나중에 <code>my-workspace</code>를 입력하면 셸이 찾을 수 없다고 해요.</p>
+<p><strong>원인:</strong> 설치 프로그램은 코어를 <code>~/.local/bin</code>에 뒀는데, 그 폴더가 <code>PATH</code>에 없어요. 훅이 코어를 전체 경로로 부르기 때문에 함수는 그래도 동작해요. <code>my-workspace</code>를 직접 입력하는 것만 안 돼요.</p>
+<p><strong>해결:</strong> 출력된 줄을 알려 준 파일의 my-workspace 블록 위에 넣고, 새 터미널을 여세요. 설치 프로그램은 <code>PATH</code>를 대신 고치지 않아요. 그동안에는 <code>mw</code>로 코어를 부를 수 있어요. <a href="install.html#when-the-folder-is-not-on-path">폴더가 PATH에 없을 때</a>를 보세요.</p>
+<h3 id="uninstall-left-a-line-in-my-rc-file"><a class="anchor" href="#uninstall-left-a-line-in-my-rc-file">제거한 뒤 rc 파일에 줄이 남았을 때</a></h3>
+<p><strong>증상:</strong> <code>my-workspace uninstall</code>이 지우지 않는 줄을 알려 줘요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">~/.bashrc: line 12 runs my-workspace init by hand; left alone</span></code></pre>
+</figure>
+<p><strong>원인:</strong> 제거 명령은 my-workspace가 쓴 <a href="glossary.html#marker-block">마커 블록</a>만 지워요. 손으로 붙여 넣은 <code>eval "$(my-workspace init bash)"</code>처럼 직접 쓴 줄은 블록 밖에 있고, my-workspace는 자기가 쓰지 않은 줄을 고치지 않아요. 직접 넣은 <code>PATH</code> 줄도 마찬가지예요. 코어가 지워진 뒤에는 그런 줄 때문에 새 셸이 <code>my-workspace</code>를 찾을 수 없다고 불평해요.</p>
+<p><strong>해결:</strong> 알려 준 파일을 열고, 알려 준 줄로 가서 지우세요. 다른 데서 필요하지 않다면 <code>PATH</code> 줄도 지우세요. 제거 명령이 파일을 바꾸기 전에 만든 복사본은 <code>rc backups:</code> 뒤에 출력된 폴더에 있어요. <a href="install.html#uninstall">제거하기</a>를 보세요.</p>
+<h3 id="running-as-root"><a class="anchor" href="#running-as-root">root로 실행했을 때</a></h3>
+<p><strong>증상:</strong> <code>sudo</code>로 설치한 뒤 이렇게 나와요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">running as root: installed files only; as your own user run:</span>
+<span class="e">  my-workspace addons enable repo</span>
+<span class="e">  my-workspace hook install</span></code></pre>
+<figcaption><code>addons uninstall</code>은 <code>running as root: files removed only; as your own user run:</code>이라고 하고 <code>addons disable</code> 줄을 보여 줘요.</figcaption>
+</figure>
+<p>root로 <code>uninstall</code>을 실행하면 <code>running as root: only files under /usr/local were removed;</code>라고 하고, <code>--purge</code>를 붙이면 <code>running as root: --purge does nothing (config and data are per user)</code>도 나와요.</p>
+<p><strong>원인:</strong> 애드온 켜기, 셸 훅, 설치 기록, 설정은 사용자마다 따로 있고, root의 홈 폴더는 내 홈 폴더가 아니에요. 그래서 root는 <code>/usr/local</code> 같은 접두 경로 아래의 프로그램 파일만 쓰고 지우며, 어떤 홈 폴더도 건드리지 않아요.</p>
+<p><strong>해결:</strong> 잘못된 것은 없어요. 출력된 줄을 내 사용자로, <code>sudo</code> 없이 한 번 실행하세요. 나만 쓰려고 설치한 거라면 <code>sudo</code>도 <code>--prefix</code>도 없이 내 사용자로 설치 프로그램을 실행하세요. <a href="install.html#install-for-all-users-with-sudo">sudo로 모든 사용자에게 설치하기</a>를 보세요.</p>
+<h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">평문 http 경고</a></h3>
+<p><strong>증상:</strong> 아래 줄 중 하나가 나오고, 설치는 계속돼요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">install.sh: warning: http://mirror.example.com/my-workspace/0.1.0 is plain http, not encrypted</span>
+<span class="e">plain http: only the checksums from the same server protect this download</span></code></pre>
+<figcaption>첫 줄은 <code>install.sh</code>가, 둘째 줄은 코어가 내요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 설치 출처가 <code>http://</code>로 시작해서 파일이 암호화되지 않은 채 오가요. 체크섬은 여전히 망가진 다운로드를 찾아내요. 하지만 나와 서버 사이 네트워크에 있는 누군가가 파일과 <code>checksums.txt</code>를 함께 바꾸면 확인을 통과해 버려요.</p>
+<p><strong>해결:</strong> 미러에 <code>https://</code> 주소가 있다면 그것을 쓰세요. 없다면 공유 폴더도 출처로 쓸 수 있고, 믿을 수 있는 경로로 릴리스를 내려받아 그 폴더를 <code>--from</code>에 줘도 돼요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</p>
+<h3 id="purge-was-refused"><a class="anchor" href="#purge-was-refused">--purge가 거절됐을 때</a></h3>
+<p><strong>증상:</strong> 1로 끝나고 아무것도 지워지지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: --purge refused: /home/you/.config is shared with other programs; nothing was changed</span></code></pre>
+<figcaption>다른 이유로는 <code>is your home folder</code>, <code>holds your home folder</code>, <code>/ is the root folder</code>가 있어요.</figcaption>
+</figure>
+<p><strong>원인:</strong> <code>--purge</code>는 설정 폴더와 my-workspace의 상태 폴더를 통째로 지워요. 그중 하나가 my-workspace 파일 말고도 다른 것을 담은 폴더를 가리키고 있어요. 대개 <code>MW_CONFIG_DIR</code>나 <code>MW_STATE_DIR</code>가 공유 폴더를 가리키거나, 심볼릭 링크가 그리로 이어지기 때문이에요. 지우면 다른 프로그램의 파일까지 사라지니, 제거 명령은 아무것도 지우기 전에 거절해요.</p>
+<p><strong>해결:</strong> <code>--purge</code> 없이 <code>my-workspace uninstall</code>을 실행하세요. 설정과 데이터는 남고, 명령이 그 폴더를 알려 줘요. 그다음 다른 데서 필요하지 않은지 확인하고, 그 폴더에 있는 my-workspace 파일, 곧 <code>config.yaml</code>과 <code>repo.yaml</code> 같은 애드온 파일을 손으로 지우세요.</p>
+<h3 id="this-build-has-no-embedded-add-ons"><a class="anchor" href="#this-build-has-no-embedded-add-ons">이 빌드에 내장 애드온이 없을 때</a></h3>
+<p><strong>증상:</strong> 애드온과 함께 설치하거나 <code>addons install</code>을 실행하면 1로 끝나요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: this my-workspace build has no embedded add-ons (dev build)</span>
+<span class="e">my-workspace: use a release binary to install add-ons</span></code></pre>
+<figcaption>이름을 주면 <code>addons install</code>은 대신 <code>development build: name a version</code>이라고 해요.</figcaption>
+</figure>
+<p><strong>원인:</strong> 실행한 코어는 소스에서 평범한 <code>go build</code>로 만든 거예요. 이런 빌드는 버전을 <code>dev</code>로 알려 주고 애드온을 담고 있지 않아서, 설치할 복사본도 내려받을 버전도 없어요.</p>
+<p><strong>해결:</strong> 대신 릴리스 파일로 설치하세요. <a href="install.html#install-from-a-downloaded-file">내려받은 파일로 설치하기</a>를 보세요. my-workspace를 직접 빌드해서 쓴다면 버전과 출처를 정해 주세요.</p>
+<pre><code>my-workspace addons install repo@0.1.0 --from /mnt/share/my-workspace/0.1.0</code></pre>
+<p>소스 체크아웃에서 <code>make build-embedded</code>를 실행하면 애드온을 담은 코어가 <code>build/my-workspace_linux_amd64</code>로 만들어져요. 빌드에 관한 더 자세한 내용은 <a href="contributing.html">기여 가이드</a>에 있어요.</p>
+<h3 id="hidden-leftovers-in-the-add-on-folder"><a class="anchor" href="#hidden-leftovers-in-the-add-on-folder">애드온 폴더에 숨은 찌꺼기가 남았을 때</a></h3>
+<p><strong>증상:</strong> <code>ls -a ~/.local/lib/my-workspace/addons</code>에 이름이 <code>.mw-stage-</code>로 시작하는 숨은 폴더나, <code>.download-</code>와 숫자로 끝나는 숨은 파일이 보여요.</p>
+<p><strong>원인:</strong> 설치 프로그램은 애드온을 먼저 숨은 준비 폴더에 넣어 확인한 다음 제자리로 옮겨요. 다운로드는 먼저 그 옆의 숨은 파일에 받아요. 둘 다 그 단계가 끝나면 지워져요. 정전이나 <code>kill -9</code>처럼 설치가 중간에 강제로 끝나면 남아 있을 수 있어요. 코어는 이것들을 무시하고 절대 실행하지 않아요.</p>
+<p><strong>해결:</strong> 실행 중인 설치가 없을 때 지우세요.</p>
+<pre><code>rm -rf ~/.local/lib/my-workspace/addons/.mw-stage-*
+rm -f ~/.local/lib/my-workspace/addons/.*.download-*</code></pre>
+<p>그다음 설치를 다시 실행해서, 중간에 끊긴 애드온을 제자리에 두세요.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">함수가 없을 때</a></h2>
 <p><code>rj</code>나 <code>mw</code> 같은 명령이 셸에 없다고 나오면 이 절을 보세요. my-workspace의 <a href="glossary.html#shell-function">셸 함수(shell function)</a>는 셸이 시작될 때 한 번만 정의돼요. 그래서 해결책은 대부분 새 셸을 여는 것으로 끝나요.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">rc 파일을 고친 뒤에도 함수가 없을 때</a></h3>

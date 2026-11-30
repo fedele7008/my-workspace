@@ -57,6 +57,7 @@
 <ul>
 <li><a href="#start-with-a-quick-check">Start with a quick check</a></li>
 <li><a href="#check-your-setup">Check your setup</a></li>
+<li><a href="#installing-and-add-ons">Installing and add-ons</a></li>
 <li><a href="#functions-are-missing">Your functions are missing</a></li>
 <li><a href="#tab-completion">Tab completion</a></li>
 <li><a href="#startup-warnings">Warnings when a shell starts</a></li>
@@ -268,6 +269,151 @@ Add-ons
 </figure>
 <p><strong>Why:</strong> an add-on tells the core which extra features it supports. This one did not say that it answers <code>-h</code> and <code>help</code>, or that it can offer Tab choices, or neither. The core cannot know that it works, so it warns. The warning is only a heads-up. The add-on still loads, its functions are defined like any other, and doctor never blocks anything because of it. The report ends with exit code 1, because warnings count (see <a href="#doctor-exit-codes">Exit codes</a>).</p>
 <p><strong>Fix:</strong> nothing is broken in your setup. The add-ons that ship with my-workspace pass the <a href="glossary.html#conformance-suite">conformance suite</a>, which checks help and completion, so this warning is for an add-on from somewhere else. For the missing feature, install a newer build of the add-on, or ask its author to support it. <a href="authoring.html#the-manifest">The manifest</a> in the authoring guide shows how an add-on declares its features. Until then, expect <code>-h</code> or Tab to do little for that add-on's functions.</p>
+<h2 id="installing-and-add-ons"><a class="anchor" href="#installing-and-add-ons">Installing and add-ons</a></h2>
+<p>These entries cover the messages of <code>install.sh</code>, <code>my-workspace install</code>, <code>uninstall</code>, <code>addons install</code> and <code>addons uninstall</code>. <a href="install.html">Install and shell setup</a> explains how the installer works. In the examples, 0.1.0 is the release you have and 0.2.0 is another one.</p>
+<h3 id="checksum-mismatch"><a class="anchor" href="#checksum-mismatch">A checksum does not match</a></h3>
+<p><strong>You see:</strong> one of these lines, and nothing is installed:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">install.sh: checksum mismatch for my-workspace_linux_amd64: nothing was installed</span>
+<span class="e">my-workspace: add-on repo: checksum mismatch for my-workspace-repo_0.2.0_linux_amd64 (wanted &lt;sha256&gt;, got &lt;sha256&gt;); nothing was installed</span>
+<span class="e">my-workspace: add-on repo: checksums.txt and manifest.json disagree about my-workspace-repo_0.2.0_linux_amd64: a half-copied mirror?</span></code></pre>
+<figcaption>The first line comes from the one-command install, the others from a download of an add-on.</figcaption>
+</figure>
+<p><strong>Why:</strong> every file is compared with the sha256 the release lists for it, and this file is not the one the release lists. Most often the download broke off or a proxy changed it, or a mirror holds only some of the files of a release, or files from two releases. It can also mean that someone changed the file on purpose. The installer refuses it and leaves everything as it was.</p>
+<p><strong>Fix:</strong> never work around the check. Do not edit <code>checksums.txt</code> and do not copy the file into place by hand. Delete what you downloaded and download it again from a source you trust. For a mirror, copy the whole release folder to it again, every file of one release, see <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>. If the public release itself keeps failing, stop and report it to the maintainer. <a href="install.html#what-is-checked-and-what-is-not">What is checked and what is not</a> explains what the check can and cannot catch.</p>
+<h3 id="not-a-checksums-file"><a class="anchor" href="#not-a-checksums-file">Not a checksums file</a></h3>
+<p><strong>You see:</strong> a download is refused before any file is installed:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: checksums.txt from https://mirror.example.com/my-workspace/0.2.0: not a checksums file (line 1): a wrong URL or a private repository?</span>
+<span class="e">my-workspace: add-on repo: https://mirror.example.com/my-workspace/0.2.0/manifest.json: HTTP 404 (private repository? see the install docs)</span>
+<span class="e">install.sh: my-workspace_linux_amd64 is not listed in checksums.txt (wrong source?)</span></code></pre>
+<figcaption>Three ways the same problem shows. The status in the second line can also be 401 or 403, and a web page in place of <code>manifest.json</code> gives <code>manifest.json: not a manifest</code>.</figcaption>
+</figure>
+<p><strong>Why:</strong> the address did not give back the release files. A web page came back instead of <code>checksums.txt</code>, often a login page or an error page, or the server said the file is not there. Two causes are common: the address has a typo or points at the wrong folder, or the files sit in a private repository or behind a login. my-workspace never sends a login, so a private repository looks to it like a missing file.</p>
+<p><strong>Fix:</strong> open the address in a browser and check that the folder holds <code>checksums.txt</code>, <code>manifest.json</code> and the release files, with their names unchanged. Correct the address in <code>--from</code>, <code>MW_INSTALL_SOURCE</code> or <code>core.install_source</code>. For a private repository or a mirror behind a login, download the release into a folder first, then install from the folder:</p>
+<pre><code>my-workspace addons install repo@0.2.0 --from ~/mw-release</code></pre>
+<p>Never put a password or token in the address. <a href="install.html#private-repositories">Private repositories</a> shows how to download the folder.</p>
+<h3 id="no-install-source-configured"><a class="anchor" href="#no-install-source-configured">No install source is configured</a></h3>
+<p><strong>You see:</strong> an add-on is not installed, and the command exits with 1:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: this build does not carry repo 0.2.0</span>
+<span class="e">download it with --from SRC, MW_INSTALL_SOURCE or core.install_source</span></code></pre>
+<figcaption>What <code>addons install</code> prints. <code>install</code> says <code>no install source; use --from, MW_INSTALL_SOURCE or core.install_source</code> instead.</figcaption>
+</figure>
+<p><strong>Why:</strong> the version you asked for is not inside the core file, so it would have to be downloaded, and my-workspace does not know where from. A core you built yourself has no built-in download address, and none of <code>--from</code>, <code>MW_INSTALL_SOURCE</code> and <code>core.install_source</code> is set.</p>
+<p><strong>Fix:</strong> to use the version the core carries, leave out the version: <code>my-workspace addons install repo</code>. That needs no network. For another version, name a source for this one command:</p>
+<pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0</code></pre>
+<p>To set a source for good, write <code>install_source</code> under <code>core</code> in <code>config.yaml</code>, see <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</p>
+<h3 id="the-source-holds-another-version"><a class="anchor" href="#the-source-holds-another-version">The source holds another version</a></h3>
+<p><strong>You see:</strong> the download stops before anything is fetched beyond <code>manifest.json</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: this source holds repo 0.1.0, you asked for 0.2.0</span></code></pre>
+<figcaption>Related lines say <code>this source has no add-on repo</code>, or <code>this source has no repo 0.2.0 for linux/arm64</code> when the release has no file for your CPU.</figcaption>
+</figure>
+<p><strong>Why:</strong> a source address without <code>{version}</code> is one release folder. Its <code>manifest.json</code> says which versions it holds, and a download from it must be exactly the version you asked for, so files from two releases never mix.</p>
+<p><strong>Fix:</strong> point at the folder of the version you want, for example <code>--from https://mirror.example.com/my-workspace/0.2.0</code>. If your mirror keeps one folder per release, write <code>{version}</code> in <code>core.install_source</code> and every version finds its own folder. Or ask for the version the source holds, here <code>repo@0.1.0</code>. See <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>.</p>
+<h3 id="an-add-on-protocol-this-core-does-not-support"><a class="anchor" href="#an-add-on-protocol-this-core-does-not-support">An add-on protocol this core does not support</a></h3>
+<p><strong>You see:</strong> one of these, and nothing is installed:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: add-on repo: add-on repo 0.2.0 speaks protocol 2; this my-workspace supports protocol 1</span>
+<span class="e">my-workspace: add-on repo: add-on repo 0.2.0 needs my-workspace 0.2.0 or newer; this is 0.1.0</span></code></pre>
+<figcaption>The check runs on the release's description before the download, and again on the add-on file itself before it is put in place.</figcaption>
+</figure>
+<p><strong>Why:</strong> the core and an add-on talk by a fixed set of rules, the <a href="glossary.html#protocol">protocol</a>. The version you asked for follows a protocol version this core does not know, or it needs a newer core. Installed, it would be an add-on your core cannot run, so it is refused.</p>
+<p><strong>Fix:</strong> upgrade the core first, by running the install of the newer release, see <a href="install.html#upgrade-repair-or-downgrade">Upgrade, repair or downgrade</a>. That upgrade brings the matching add-ons too. Or stay with the add-on version that fits your core: <code>my-workspace addons install repo</code>, without a version, always installs the one the core carries.</p>
+<h3 id="a-downgrade-needs-yes"><a class="anchor" href="#a-downgrade-needs-yes">A downgrade needs --yes</a></h3>
+<p><strong>You see:</strong> the install stops with exit 2 and changes nothing:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">downgrade: core 0.2.0 -&gt; 0.1.0</span>
+<span class="e">downgrade: add-on repo 0.2.0 -&gt; 0.1.0</span>
+<span class="e">my-workspace: a downgrade needs --yes without a terminal; nothing was changed</span></code></pre>
+<figcaption>One <code>downgrade:</code> line for each file that would get older.</figcaption>
+</figure>
+<p><strong>Why:</strong> the file you run is older than what is installed, or older than an add-on you installed in another version. Going back is allowed, but the installer asks first: <code>Install the older versions above? [y/N]</code>. Without a terminal, as in a script, nobody can answer, so it refuses. On a terminal, any answer but <code>y</code> prints <code>my-workspace: nothing was changed</code> and exits with 1.</p>
+<p><strong>Fix:</strong> if you meant to go back, add <code>--yes</code>:</p>
+<pre><code>./my-workspace_linux_amd64 install --yes</code></pre>
+<p>If you did not, you ran an old file by mistake. Delete it and run the newer release. See <a href="install.html#upgrade-repair-or-downgrade">Upgrade, repair or downgrade</a>.</p>
+<h3 id="installed-but-not-enabled"><a class="anchor" href="#installed-but-not-enabled">Installed but not enabled</a></h3>
+<p><strong>You see:</strong> the install ends with exit 1 and these lines:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: rbt is installed but not enabled</span>
+<span class="e">enable it with: my-workspace addons enable rbt</span></code></pre>
+<figcaption>When the reason was not printed just before, the first line ends with a colon and the reason.</figcaption>
+</figure>
+<p><strong>Why:</strong> the file is in place, but turning the add-on on did not happen. That step is the same as <code>my-workspace addons enable</code>, and it stops for the same reasons: there is no terminal and no <code>--yes</code>, you answered no, the add-on wraps a command that is not on your <code>PATH</code>, or a function name would hide something you already have. The add-on stays installed, so nothing has to be downloaded again.</p>
+<p><strong>Fix:</strong> mend the reason, then run the command from the second line. For rbt, install RBTools first, see <a href="#cannot-enable-an-add-on-that-wraps-a-missing-command">The rbt add-on will not turn on</a>. For a name, see <a href="#enable-refused-a-name">Enable or rename refused a name</a>. In a script, add <code>--yes</code> to the install, and <code>--allow-shadow rbt</code> for a wrapper.</p>
+<h3 id="another-install-is-running"><a class="anchor" href="#another-install-is-running">Another install is running</a></h3>
+<p><strong>You see:</strong> exit 1, and nothing changes:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: another my-workspace install is running; try again</span>
+<span class="e">lock: /home/you/.local/state/my-workspace/.install.lock</span></code></pre>
+<figcaption>The second line names the lock file. Under root it is in the add-on folder, such as <code>/usr/local/lib/my-workspace/addons/.install.lock</code>.</figcaption>
+</figure>
+<p><strong>Why:</strong> <code>install</code>, <code>uninstall</code>, <code>addons install</code> and <code>addons uninstall</code> share one lock, so two terminals never change the same files at once. Another of these commands held the lock for more than 5 seconds. Often it is a second terminal that waits at a question.</p>
+<p><strong>Fix:</strong> finish or cancel the other command, then run yours again. The lock is let go as soon as the other command ends, even when it crashed, so never delete the lock file. The empty <code>.install.lock</code> file stays behind after every install, and that is harmless.</p>
+<h3 id="the-folder-is-not-on-path"><a class="anchor" href="#the-folder-is-not-on-path">The folder is not on PATH</a></h3>
+<p><strong>You see:</strong> at the end of the install:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">~/.local/bin is not on PATH; add this line to ~/.bashrc:</span>
+<span class="e">  export PATH="$HOME/.local/bin:$PATH"</span></code></pre>
+<figcaption>The line matches your shell. fish gets a set -gx line instead.</figcaption>
+</figure>
+<p>Later your shell says it cannot find <code>my-workspace</code> when you type it.</p>
+<p><strong>Why:</strong> the installer put the core in <code>~/.local/bin</code>, and that folder is not in your <code>PATH</code>. Your functions still work, because the hook calls the core by its full path. Only typing <code>my-workspace</code> itself fails.</p>
+<p><strong>Fix:</strong> add the printed line to the named file, above the my-workspace block, and open a new terminal. The installer never edits your <code>PATH</code> for you. Until then, <code>mw</code> reaches the core. See <a href="install.html#when-the-folder-is-not-on-path">When the folder is not on PATH</a>.</p>
+<h3 id="uninstall-left-a-line-in-my-rc-file"><a class="anchor" href="#uninstall-left-a-line-in-my-rc-file">Uninstall left a line in my rc file</a></h3>
+<p><strong>You see:</strong> <code>my-workspace uninstall</code> reports a line it does not remove:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">~/.bashrc: line 12 runs my-workspace init by hand; left alone</span></code></pre>
+</figure>
+<p><strong>Why:</strong> uninstall removes only the <a href="glossary.html#marker-block">marker block</a> that my-workspace wrote. A line you wrote yourself, such as an <code>eval "$(my-workspace init bash)"</code> pasted by hand, sits outside the block, and my-workspace never edits lines it did not write. The same goes for a <code>PATH</code> line you added. Once the core is gone, such a line makes a new shell complain that <code>my-workspace</code> is not found.</p>
+<p><strong>Fix:</strong> open the named file, go to the named line and delete it. Delete the <code>PATH</code> line too if nothing else needs it. The copy that uninstall made before it changed the file is in the folder it prints after <code>rc backups:</code>. See <a href="install.html#uninstall">Uninstall</a>.</p>
+<h3 id="running-as-root"><a class="anchor" href="#running-as-root">Running as root</a></h3>
+<p><strong>You see:</strong> after an install with <code>sudo</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">running as root: installed files only; as your own user run:</span>
+<span class="e">  my-workspace addons enable repo</span>
+<span class="e">  my-workspace hook install</span></code></pre>
+<figcaption><code>addons uninstall</code> says <code>running as root: files removed only; as your own user run:</code> and lists <code>addons disable</code> lines.</figcaption>
+</figure>
+<p><code>uninstall</code> as root says <code>running as root: only files under /usr/local were removed;</code>, and with <code>--purge</code> also <code>running as root: --purge does nothing (config and data are per user)</code>.</p>
+<p><strong>Why:</strong> turning add-ons on, the shell hook, the install record and your config belong to each user, and root's home folder is not yours. So root writes and removes only the program files under the prefix, such as <code>/usr/local</code>, and touches no home folder.</p>
+<p><strong>Fix:</strong> nothing is wrong. Run the printed lines once as your own user, without <code>sudo</code>. If you wanted an install just for you, run the installer as yourself, without <code>sudo</code> and without <code>--prefix</code>. See <a href="install.html#install-for-all-users-with-sudo">Install for all users with sudo</a>.</p>
+<h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">A warning about plain http</a></h3>
+<p><strong>You see:</strong> one of these lines, and the install goes on:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">install.sh: warning: http://mirror.example.com/my-workspace/0.1.0 is plain http, not encrypted</span>
+<span class="e">plain http: only the checksums from the same server protect this download</span></code></pre>
+<figcaption>The first line comes from <code>install.sh</code>, the second from the core.</figcaption>
+</figure>
+<p><strong>Why:</strong> the install source starts with <code>http://</code>, so the files travel unencrypted. The checksums still find a broken download. But someone on the network between you and the server could change a file and <code>checksums.txt</code> together, and the check would pass.</p>
+<p><strong>Fix:</strong> use the <code>https://</code> address of the mirror if it has one. If not, a shared folder works as a source too, or download the release over a channel you trust and use <code>--from</code> with the folder. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</p>
+<h3 id="purge-was-refused"><a class="anchor" href="#purge-was-refused">--purge was refused</a></h3>
+<p><strong>You see:</strong> exit 1, and nothing is removed:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: --purge refused: /home/you/.config is shared with other programs; nothing was changed</span></code></pre>
+<figcaption>Other reasons read <code>is your home folder</code>, <code>holds your home folder</code> or <code>/ is the root folder</code>.</figcaption>
+</figure>
+<p><strong>Why:</strong> <code>--purge</code> deletes whole folders: the config folder and my-workspace's state folder. One of them points at a folder that holds more than my-workspace's files, usually because <code>MW_CONFIG_DIR</code> or <code>MW_STATE_DIR</code> names a shared folder, or a symlink leads there. Deleting it would take other programs' files with it, so uninstall refuses before it removes anything.</p>
+<p><strong>Fix:</strong> run <code>my-workspace uninstall</code> without <code>--purge</code>. Your config and data stay, and the command prints their folder. Then delete the my-workspace files in that folder by hand, such as <code>config.yaml</code> and the add-ons' files like <code>repo.yaml</code>, after you check that nothing else needs them.</p>
+<h3 id="this-build-has-no-embedded-add-ons"><a class="anchor" href="#this-build-has-no-embedded-add-ons">This build has no embedded add-ons</a></h3>
+<p><strong>You see:</strong> an install with add-ons, or <code>addons install</code>, stops with exit 1:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: this my-workspace build has no embedded add-ons (dev build)</span>
+<span class="e">my-workspace: use a release binary to install add-ons</span></code></pre>
+<figcaption>With a name, <code>addons install</code> says <code>development build: name a version</code> instead.</figcaption>
+</figure>
+<p><strong>Why:</strong> the core you run was built from source with a plain <code>go build</code>. Such a build reports the version <code>dev</code> and carries no add-ons, so there is no copy to install and no version to download.</p>
+<p><strong>Fix:</strong> install from a release file instead, see <a href="install.html#install-from-a-downloaded-file">Install from a downloaded file</a>. If you build my-workspace yourself, name a version and a source:</p>
+<pre><code>my-workspace addons install repo@0.1.0 --from /mnt/share/my-workspace/0.1.0</code></pre>
+<p>In a source checkout, <code>make build-embedded</code> builds a core that carries its add-ons, as <code>build/my-workspace_linux_amd64</code>. The <a href="contributing.html">contributor guide</a> has more on building.</p>
+<h3 id="hidden-leftovers-in-the-add-on-folder"><a class="anchor" href="#hidden-leftovers-in-the-add-on-folder">Hidden leftovers in the add-on folder</a></h3>
+<p><strong>You see:</strong> <code>ls -a ~/.local/lib/my-workspace/addons</code> lists hidden folders whose names start with <code>.mw-stage-</code>, or hidden files that end in <code>.download-</code> and a number.</p>
+<p><strong>Why:</strong> the installer first puts each add-on into a hidden staging folder, checks it there and then moves it into place. A download first lands in a hidden file next to it. Both are removed when the step ends. If the install was killed in the middle, for example by a power cut or <code>kill -9</code>, they stay behind. The core ignores them and never runs them.</p>
+<p><strong>Fix:</strong> when no install is running, delete them:</p>
+<pre><code>rm -rf ~/.local/lib/my-workspace/addons/.mw-stage-*
+rm -f ~/.local/lib/my-workspace/addons/.*.download-*</code></pre>
+<p>Then run the install again, so the add-on that was interrupted is put in place.</p>
 <h2 id="functions-are-missing"><a class="anchor" href="#functions-are-missing">Your functions are missing</a></h2>
 <p>Read this section when a command such as <code>rj</code> or <code>mw</code> doesn't exist in your shell. The <a href="glossary.html#shell-function">shell functions</a> of my-workspace are defined once, when a shell starts. So most fixes end with opening a new shell.</p>
 <h3 id="a-function-does-not-exist-after-i-edited-my-rc-file"><a class="anchor" href="#a-function-does-not-exist-after-i-edited-my-rc-file">A function is not found after you edited your rc file</a></h3>
