@@ -171,3 +171,17 @@ func TestResolveNoHome(t *testing.T) {
 		})
 	}
 }
+
+func TestCoreAddonDir(t *testing.T) {
+	for in, want := range map[string]string{
+		"/usr/local/bin/my-workspace":     "/usr/local/lib/my-workspace/addons",
+		"/home/u/.local/bin/my-workspace": "/home/u/.local/lib/my-workspace/addons",
+		"bin/my-workspace":                "",
+		"my-workspace":                    "",
+		"":                                "",
+	} {
+		if got := CoreAddonDir(in); got != want {
+			t.Errorf("CoreAddonDir(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

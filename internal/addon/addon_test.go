@@ -3,6 +3,7 @@ package addon
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,4 +103,140 @@ func droppedSettings(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	return cfg.Addons["example"].Settings
+}
+
+// useCore points the core-relative lookup at core for one test.
+func useCore(t *testing.T, core string) {
+	t.Helper()
+	UseCorePath(core)
+	t.Cleanup(func() { UseCorePath("") })
+}
+
+// coreLayout makes <tmp>/p/bin/my-workspace's add-on dir and returns the core
+// path and that dir.
+func coreLayout(t *testing.T) (core, libDir string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "p")
+	core = filepath.Join(p, "bin", "my-workspace")
+	libDir = filepath.Join(p, "lib", "my-workspace", "addons")
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return core, libDir
+}
+
+func TestSearchDirsCoreRelative(t *testing.T) {
+	core, libDir := coreLayout(t)
+	useCore(t, core)
+	addonDir := filepath.Join(t.TempDir(), "addons")
+	got := searchDirs(paths.Dirs{Addon: addonDir}, "/usr/bin"+string(os.PathListSeparator)+"rel")
+	want := []string{addonDir, libDir, "/usr/bin"}
+	if !slices.Equal(got, want) {
+		t.Errorf("searchDirs = %q, want %q", got, want)
+	}
+}
+
+func TestSearchDirsDedupe(t *testing.T) {
+	core, libDir := coreLayout(t)
+	useCore(t, core)
+	got := searchDirs(paths.Dirs{Addon: libDir + "/"}, "/usr/bin")
+	want := []string{libDir + "/", "/usr/bin"}
+	if !slices.Equal(got, want) {
+		t.Errorf("searchDirs = %q, want %q", got, want)
+	}
+}
+
+func TestSearchDirsNoCore(t *testing.T) {
+	// A relative override, or a core path that cannot be resolved, adds nothing.
+	useCore(t, "bin/my-workspace")
+	addonDir := t.TempDir()
+	got := searchDirs(paths.Dirs{Addon: addonDir}, "/usr/bin")
+	if want := []string{addonDir, "/usr/bin"}; !slices.Equal(got, want) {
+		t.Errorf("searchDirs = %q, want %q", got, want)
+	}
+	UseCorePath("")
+	old := coreExecutable
+	coreExecutable = func() (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { coreExecutable = old })
+	got = searchDirs(paths.Dirs{Addon: addonDir}, "/usr/bin")
+	if want := []string{addonDir, "/usr/bin"}; !slices.Equal(got, want) {
+		t.Errorf("searchDirs without a core = %q, want %q", got, want)
+	}
+}
+
+func TestSearchDirsExecutableSeam(t *testing.T) {
+	// Without an override the running executable is used, symlinks resolved.
+	core, libDir := coreLayout(t)
+	if err := os.MkdirAll(filepath.Dir(core), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "my-workspace")
+	if err := os.Symlink(core, link); err != nil {
+		t.Fatal(err)
+	}
+	UseCorePath("")
+	old := coreExecutable
+	coreExecutable = func() (string, error) { return link, nil }
+	t.Cleanup(func() { coreExecutable = old })
+	realLib, err := filepath.EvalSymlinks(libDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addonDir := t.TempDir()
+	got := searchDirs(paths.Dirs{Addon: addonDir}, "")
+	if want := []string{addonDir, realLib}; !slices.Equal(got, want) {
+		t.Errorf("searchDirs = %q, want %q", got, want)
+	}
+}
+
+// zzMarker writes an add-on that would create a marker file if it ever ran.
+func zzMarker(t *testing.T, dir string) (exe, marker string) {
+	t.Helper()
+	marker = filepath.Join(t.TempDir(), "ran")
+	exe = filepath.Join(dir, Prefix+"zz")
+	body := "#!/bin/sh\n: > '" + marker + "'\n"
+	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exe, marker
+}
+
+func TestResolveCoreRelative(t *testing.T) {
+	core, libDir := coreLayout(t)
+	useCore(t, core)
+	exe, marker := zzMarker(t, libDir)
+	got, err := Resolve("zz", paths.Dirs{Addon: t.TempDir()}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != exe {
+		t.Errorf("Resolve = %q, want %q", got, exe)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("Resolve executed the add-on")
+	}
+}
+
+func TestDiscoverCoreRelative(t *testing.T) {
+	core, libDir := coreLayout(t)
+	useCore(t, core)
+	exe, marker := zzMarker(t, libDir)
+	found := Discover(paths.Dirs{Addon: t.TempDir()}, "")
+	if want := []Found{{Name: "zz", Path: exe}}; !slices.Equal(found, want) {
+		t.Errorf("Discover = %v, want %v", found, want)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("Discover executed the add-on")
+	}
+}
+
+func TestDiscoverCoreRelativeMissing(t *testing.T) {
+	// A core whose lib dir does not exist is skipped silently.
+	useCore(t, filepath.Join(t.TempDir(), "bin", "my-workspace"))
+	if found := Discover(paths.Dirs{Addon: t.TempDir()}, ""); len(found) != 0 {
+		t.Errorf("Discover = %v, want nothing", found)
+	}
 }
