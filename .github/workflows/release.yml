@@ -1,0 +1,82 @@
+# Draft release workflow, prepared by Phase 04.2 (D-21).
+#
+# It runs only after the user creates the GitHub repository, adds the remote
+# and pushes a v* tag (Plans 18-20); nothing in this repository does that on
+# its own. It makes a DRAFT release: review the assets, then publish by hand.
+#
+# Steps: test, build the cores with the same .goreleaser.yaml the local
+# `make release-snapshot` uses (publishing skipped), add manifest.json and
+# install.sh with the built-in sources of this repository, collect exactly the
+# release files, check them, and upload them to a draft release.
+# Every action is pinned to a commit SHA (the tag is in the comment).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Nothing by default; the job asks for exactly what it needs.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # {version} is replaced by the installer with the wanted version.
+      MW_DEFAULT_SOURCE: https://github.com/${{ github.repository }}/releases/download/v{version}
+      MW_LATEST_SOURCE: https://github.com/${{ github.repository }}/releases/latest/download
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build the cores with GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          args: release --clean --skip=publish
+
+      - name: Assemble and check the release directory
+        run: |
+          set -eu
+          VERSION="${GITHUB_REF_NAME#v}"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          go run ./tools/release flatten --dist dist
+          go run ./tools/release manifest --dist dist --build build --version "$VERSION"
+          go run ./tools/release installsh --out dist/install.sh \
+            --default-source "$MW_DEFAULT_SOURCE" --latest-source "$MW_LATEST_SOURCE"
+          go run ./tools/release collect --dist dist --build build --out out
+          sh test/release/check-dist.sh out "$VERSION"
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "my-workspace $GITHUB_REF_NAME"
+            echo
+            echo "Draft made by the release workflow from commit $GITHUB_SHA."
+            echo "Check the assets and checksums.txt, then publish this release by hand."
+          } > "$notes"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "my-workspace $GITHUB_REF_NAME" --notes-file "$notes" out/*
