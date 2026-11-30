@@ -695,6 +695,7 @@ Remove my-workspace and 1 add-on? [y/N] y</code></pre>
 <ul>
 <li><code>config.yaml</code>과 저장소 목록 <code>repo.yaml</code> 같은 애드온 데이터는 남아요. 그 폴더 위치를 출력해 줘요. 체크아웃도 그대로 남아요. my-workspace는 체크아웃을 절대 지우지 않아요.</li>
 <li>rc 파일에 직접 쓴 줄은 알려 주기만 하고 건드리지 않으니, 그 줄은 직접 지우세요. 직접 넣은 <code>PATH</code> 줄도 마찬가지예요.</li>
+<li>rc 파일의 my-workspace 블록이 망가졌다면(시작 표시만 있고 끝 표시가 없는 경우) 그 파일은 건드리지 않고 나머지는 그대로 지워요. 그리고 그 파일 이름과 훅이 아직 남아 있다는 것을 알려 주고 종료 코드 1로 끝나요. 그 블록은 직접 고치거나 지우세요.</li>
 <li><code>--purge</code>를 붙이면 애드온 데이터를 포함한 설정 폴더와 my-workspace의 상태도 지워요. rc 파일 백업은 남겨요. <code>Delete these folders? [y/N]</code>라고 한 번 더 물어봐요.</li>
 <li>터미널이 없으면 <code>--yes</code>가 필요하고, <code>--purge</code>에도 필요해요. 없으면 아무것도 바꾸기 전에 2로 끝나요.</li>
 </ul>

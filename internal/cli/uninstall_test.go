@@ -224,7 +224,8 @@ func TestUninstallTTYNo(t *testing.T) {
 }
 
 // TestUninstallHandLineReported: a hand-written init line is reported with its
-// file and left alone; a broken marker pair too; neither is an error.
+// file and left alone (not an error); a broken marker pair stays too, but that
+// is reported at the end and makes the exit 1.
 func TestUninstallHandLineReported(t *testing.T) {
 	f := newUninstallFixture(t)
 	bashrc := filepath.Join(f.home, ".bashrc")
@@ -234,7 +235,7 @@ func TestUninstallHandLineReported(t *testing.T) {
 	broken := "# mine\n" + rchook.BeginMarker + "\neval \"$(my-workspace init zsh)\"\n"
 	writeFile(t, zshrc, broken)
 	code, stderr := runUninstallCLI(t, "--yes")
-	if code != 0 {
+	if code != 1 { // the broken zsh block stays: reported, exit 1 (B-WR-02)
 		t.Fatalf("rc = %d\n%s", code, stderr)
 	}
 	if !strings.Contains(stderr, "~/.bashrc") || !strings.Contains(stderr, "left alone") {
@@ -473,5 +474,46 @@ func TestUninstallPartialKeepsRecord(t *testing.T) {
 	}
 	if exists(f.core) {
 		t.Error("the core stays although it was asked to go")
+	}
+}
+
+// TestUninstallBrokenRCReported (B-WR-02): a shell file whose hook block cannot
+// be planned (a BEGIN marker without END) is left alone, the rest is
+// uninstalled, and the leftover hook is named and the exit is 1, not 0.
+func TestUninstallBrokenRCReported(t *testing.T) {
+	f := newUninstallFixture(t)
+	rc, err := rchook.TargetFor(dialect.Zsh, os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := "# mine\n" + rchook.BeginMarker + "\n"
+	writeFile(t, rc, broken)
+	code, stderr := runUninstallCLI(t, "--yes")
+	if code != 1 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "the hook is still in ~/.zshrc; remove it by hand") {
+		t.Errorf("stderr lacks the leftover hook:\n%s", stderr)
+	}
+	if got := readOrEmpty(t, rc); got != broken {
+		t.Errorf("the broken rc file was touched: %q", got)
+	}
+	if exists(f.core) || exists(f.addonFile) {
+		t.Error("the rest was not uninstalled")
+	}
+}
+
+// TestUninstallOnlyBrokenRC: nothing else installed, one unreadable block:
+// still exit 1 and the hook is named, not "nothing to remove".
+func TestUninstallOnlyBrokenRC(t *testing.T) {
+	addonsInstallHome(t)
+	rc, err := rchook.TargetFor(dialect.Zsh, os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, rc, "# mine\n"+rchook.BeginMarker+"\n")
+	code, stderr := runUninstallCLI(t, "--yes")
+	if code != 1 || !strings.Contains(stderr, "the hook is still in ~/.zshrc") || strings.Contains(stderr, "nothing to remove") {
+		t.Errorf("rc = %d\n%s", code, stderr)
 	}
 }

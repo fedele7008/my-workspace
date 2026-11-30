@@ -94,7 +94,10 @@ type uninstallPlan struct {
 	record  []string      // the record file and its lock, when present
 	core    string        // "" when there is no core to remove
 	rec     install.Record
-	purge   []purgeTarget
+	// leftHooks are the shell files whose hook block could not be planned and
+	// so stays.
+	leftHooks []string
+	purge     []purgeTarget
 }
 
 func (p uninstallPlan) empty() bool {
@@ -114,6 +117,10 @@ func runUninstall(cmd *cobra.Command, prefix string, purge, yes bool) error {
 		return err
 	}
 	if p.empty() {
+		if len(p.leftHooks) > 0 {
+			e.reportLeftHooks(p.leftHooks, home)
+			return &exitError{code: 1}
+		}
 		fmt.Fprintln(e.stderr, "nothing to remove: my-workspace is not installed here")
 		return nil
 	}
@@ -241,9 +248,21 @@ func runUninstall(cmd *cobra.Command, prefix string, purge, yes bool) error {
 			fmt.Fprintf(e.stderr, "rc backups: %s\n", matcher.Sanitize(tildePath(backups, home)))
 		}
 	}
+	if len(p.leftHooks) > 0 {
+		failed = true
+		e.reportLeftHooks(p.leftHooks, home)
+	}
 	fmt.Fprintln(e.stderr, uninstallShellLine1)
 	fmt.Fprintln(e.stderr, uninstallShellLine2)
 	return installStatus(failed)
+}
+
+// reportLeftHooks names the shell files that still hold the hook because their
+// block could not be planned.
+func (e *installEnv) reportLeftHooks(rcs []string, home string) {
+	for _, rc := range rcs {
+		fmt.Fprintf(e.stderr, "my-workspace: the hook is still in %s; remove it by hand\n", matcher.Sanitize(tildePath(rc, home)))
+	}
 }
 
 // planUninstall computes what runUninstall removes; nothing is written. Under
@@ -299,7 +318,24 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 		return p, nil
 	}
 
-	plans, _ := planHooks(e.stderr, []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish}, "", true)
+	plans, hookFailed := planHooks(e.stderr, []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish}, "", true)
+	if hookFailed {
+		// A shell file whose block cannot be planned keeps its hook. The rest is
+		// still uninstalled, but the hook is reported at the end and the exit
+		// is 1, never a silent success (B-WR-02).
+		planned := map[dialect.Shell]bool{}
+		for _, pl := range plans {
+			planned[pl.Shell] = true
+		}
+		for _, sh := range []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish} {
+			if planned[sh] {
+				continue
+			}
+			if rc, err := rchook.TargetFor(sh, os.Getenv); err == nil {
+				p.leftHooks = append(p.leftHooks, rc)
+			}
+		}
+	}
 	for _, pl := range plans {
 		if pl.Action.Changes() {
 			p.hooks = append(p.hooks, pl)
