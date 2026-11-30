@@ -71,7 +71,7 @@ sh docs/check-docs.sh
 
 ## 그 밖의 make 타깃
 
-자주 쓰지는 않는 타깃이에요. 하나하나의 자세한 설명은 테스트 가이드에 있어요.
+자주 쓰지는 않는 타깃이에요. 테스트 타깃은 테스트 가이드에, 릴리스 타깃은 작업 방식 문서에 자세히 설명되어 있어요.
 
 | 명령 | 쓰임 |
 | --- | --- |
@@ -83,5 +83,7 @@ sh docs/check-docs.sh
 | `make rb-down` | 멈추고 데이터는 남겨요. |
 | `make rb-clean` | 데이터와 받아 온 이미지까지 함께 지워요. |
 | `make rb-smoke` | 진짜 rbt로 하는, 직접 골라서 하는 끝에서 끝까지 확인이에요. 네트워크가 필요하고 `make test-docker`에는 들어가지 않아요. |
+| `make build-embedded` | 애드온을 안에 담은 Linux 코어를 Docker 없이 호스트에서 `build/my-workspace_linux_<arch>`로 빌드해요. `EMBED_ARCH`로 `amd64`나 `arm64`를 골라요. 이 코어의 `install`은 릴리스 코어와 똑같이 동작해요. |
+| `make release-snapshot` | Docker 안에서 완전한 릴리스를 빌드하고 검사해요. 두 릴리스 타깃은 작업 방식 문서의 [릴리스하기](docs/dev/ko/workflow.md#releasing)에서 다뤄요. |
 
 `DOCKER`, `IMAGE`, `DOCKER_PLATFORM`도 Makefile 변수예요. 테스트 가이드에 전부 정리되어 있어요.

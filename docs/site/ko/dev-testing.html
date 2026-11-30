@@ -284,7 +284,7 @@ make sandbox SANDBOX_SSH=1</code></pre>
 <h3 id="using-it-like-a-newcomer"><a class="anchor" href="#using-it-like-a-newcomer">처음 쓰는 사람처럼 써 보기</a></h3>
 <p>샌드박스 안에서는 새 사용자가 밟는 단계를 그대로 따라가요.</p>
 <ol>
-<li>빌드와 설치. <code>~/my-workspace</code>에서 <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code>를 실행해요. <code>my-workspace</code>는 <code>~/.local/bin</code>에, <code>my-workspace-repo</code>는 <code>~/.local/lib/my-workspace/addons</code>에 복사해요.</li>
+<li>빌드와 설치. <code>~/my-workspace</code>에서 <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code>를 실행해요. <code>my-workspace</code>는 <code>~/.local/bin</code>에, <code>my-workspace-repo</code>는 <code>~/.local/lib/my-workspace/addons</code>에 복사해요. 새 사용자처럼 설치 프로그램을 써 보려면 대신 <code>make build-embedded EMBED_ARCH=$(go env GOARCH)</code>를 실행해요. 애드온을 안에 담은 코어가 만들어져요. 그다음 <code>build/my-workspace_linux_$(go env GOARCH) install --addons repo</code>를 실행하면, 그 질문들이 2단계와 3단계를 대신해요.</li>
 <li><code>my-workspace config init</code>을 실행하고, 출력에 나온 설정 파일에서 repo 애드온을 켜요.</li>
 <li>쓰는 셸의 rc 파일에 init 줄을 넣고, <code>exec bash</code>, <code>exec zsh</code>, <code>exec fish</code>로 새 셸을 시작해요.</li>
 <li><code>mw version</code>과 <code>mw addons</code>로 확인한 다음 오프라인 데모를 해 봐요. 로컬 저장소를 <code>repo clone</code>하고 <code>rj</code>로 이동하면 돼요.</li>

@@ -283,7 +283,7 @@ make sandbox SANDBOX_SSH=1</code></pre>
 <h3 id="using-it-like-a-newcomer"><a class="anchor" href="#using-it-like-a-newcomer">Using it like a newcomer</a></h3>
 <p>Inside the sandbox, follow the same steps a new user follows:</p>
 <ol>
-<li>Build and install: run <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code> in <code>~/my-workspace</code>. Copy <code>my-workspace</code> to <code>~/.local/bin</code> and <code>my-workspace-repo</code> to <code>~/.local/lib/my-workspace/addons</code>.</li>
+<li>Build and install: run <code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code> in <code>~/my-workspace</code>. Copy <code>my-workspace</code> to <code>~/.local/bin</code> and <code>my-workspace-repo</code> to <code>~/.local/lib/my-workspace/addons</code>. To try the installer instead, as a new user would, run <code>make build-embedded EMBED_ARCH=$(go env GOARCH)</code>. It builds a core with the add-ons inside. Then run <code>build/my-workspace_linux_$(go env GOARCH) install --addons repo</code>, whose questions cover steps 2 and 3.</li>
 <li>Run <code>my-workspace config init</code>, then enable the repo add-on in the config file it names.</li>
 <li>Add the init line for your shell to its rc file, then start a fresh shell with <code>exec bash</code>, <code>exec zsh</code> or <code>exec fish</code>.</li>
 <li>Check with <code>mw version</code> and <code>mw addons</code>, then try the offline demo: <code>repo clone</code> a local repository and jump to it with <code>rj</code>.</li>

@@ -69,7 +69,7 @@ It checks links, the shared menu, heading parity between each Markdown file and 
 
 ## Other make targets
 
-You need these less often. Each one is described in full in the testing guide.
+You need these less often. The testing guide describes each test target in full, and the workflow guide the release targets.
 
 | Command | What it is for |
 | --- | --- |
@@ -81,5 +81,7 @@ You need these less often. Each one is described in full in the testing guide.
 | `make rb-down` | Stops it and keeps its data. |
 | `make rb-clean` | Removes it with its data and its pulled images. |
 | `make rb-smoke` | An opt-in end-to-end check with the real rbt. It needs the network and is not part of `make test-docker`. |
+| `make build-embedded` | Builds a Linux core with the add-ons inside it as `build/my-workspace_linux_<arch>`, on the host and without Docker. `EMBED_ARCH` picks `amd64` or `arm64`. Its `install` works like a release core's. |
+| `make release-snapshot` | Builds and checks a complete release in Docker. [Releasing](docs/dev/workflow.md#releasing) in the workflow guide covers both release targets. |
 
 `DOCKER`, `IMAGE` and `DOCKER_PLATFORM` are Makefile variables too; the testing guide lists them all.

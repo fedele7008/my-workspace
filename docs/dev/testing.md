@@ -148,7 +148,7 @@ The first command builds the image, starts the container and opens a bash shell 
 
 Inside the sandbox, follow the same steps a new user follows:
 
-1. Build and install: run `CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...` in `~/my-workspace`. Copy `my-workspace` to `~/.local/bin` and `my-workspace-repo` to `~/.local/lib/my-workspace/addons`.
+1. Build and install: run `CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...` in `~/my-workspace`. Copy `my-workspace` to `~/.local/bin` and `my-workspace-repo` to `~/.local/lib/my-workspace/addons`. To try the installer instead, as a new user would, run `make build-embedded EMBED_ARCH=$(go env GOARCH)`. It builds a core with the add-ons inside. Then run `build/my-workspace_linux_$(go env GOARCH) install --addons repo`, whose questions cover steps 2 and 3.
 2. Run `my-workspace config init`, then enable the repo add-on in the config file it names.
 3. Add the init line for your shell to its rc file, then start a fresh shell with `exec bash`, `exec zsh` or `exec fish`.
 4. Check with `mw version` and `mw addons`, then try the offline demo: `repo clone` a local repository and jump to it with `rj`.

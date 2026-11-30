@@ -136,7 +136,7 @@
 <pre><code>sh docs/check-docs.sh</code></pre>
 <p>이 스크립트는 링크, 공통 메뉴, 각 Markdown 파일과 해당 페이지의 제목 일치, 코드와 대조한 <code>MW_</code> 이름을 검사해요. 사이트가 네트워크에서 아무것도 불러오지 않는지도 확인해요. 전체 검사 목록은 <a href="dev-workflow.html#what-the-docs-check-enforces">작업 방식 문서</a>에 있어요.</p>
 <h2 id="other-make-targets"><a class="anchor" href="#other-make-targets">그 밖의 make 타깃</a></h2>
-<p>자주 쓰지는 않는 타깃이에요. 하나하나의 자세한 설명은 테스트 가이드에 있어요.</p>
+<p>자주 쓰지는 않는 타깃이에요. 테스트 타깃은 테스트 가이드에, 릴리스 타깃은 작업 방식 문서에 자세히 설명되어 있어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -177,6 +177,14 @@
 <tr>
 <td><code>make rb-smoke</code></td>
 <td>진짜 rbt로 하는, 직접 골라서 하는 끝에서 끝까지 확인이에요. 네트워크가 필요하고 <code>make test-docker</code>에는 들어가지 않아요.</td>
+</tr>
+<tr>
+<td><code>make build-embedded</code></td>
+<td>애드온을 안에 담은 Linux 코어를 Docker 없이 호스트에서 <code>build/my-workspace_linux_&lt;arch&gt;</code>로 빌드해요. <code>EMBED_ARCH</code>로 <code>amd64</code>나 <code>arm64</code>를 골라요. 이 코어의 <code>install</code>은 릴리스 코어와 똑같이 동작해요.</td>
+</tr>
+<tr>
+<td><code>make release-snapshot</code></td>
+<td>Docker 안에서 완전한 릴리스를 빌드하고 검사해요. 두 릴리스 타깃은 작업 방식 문서의 <a href="dev-workflow.html#releasing">릴리스하기</a>에서 다뤄요.</td>
 </tr>
 </tbody>
 </table>

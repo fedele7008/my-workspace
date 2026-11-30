@@ -135,7 +135,7 @@
 <pre><code>sh docs/check-docs.sh</code></pre>
 <p>It checks links, the shared menu, heading parity between each Markdown file and its page, and <code>MW_</code> names against the code. It also checks that the site loads nothing from the network. The <a href="dev-workflow.html#what-the-docs-check-enforces">workflow guide</a> lists every check.</p>
 <h2 id="other-make-targets"><a class="anchor" href="#other-make-targets">Other make targets</a></h2>
-<p>You need these less often. Each one is described in full in the testing guide.</p>
+<p>You need these less often. The testing guide describes each test target in full, and the workflow guide the release targets.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -176,6 +176,14 @@
 <tr>
 <td><code>make rb-smoke</code></td>
 <td>An opt-in end-to-end check with the real rbt. It needs the network and is not part of <code>make test-docker</code>.</td>
+</tr>
+<tr>
+<td><code>make build-embedded</code></td>
+<td>Builds a Linux core with the add-ons inside it as <code>build/my-workspace_linux_&lt;arch&gt;</code>, on the host and without Docker. <code>EMBED_ARCH</code> picks <code>amd64</code> or <code>arm64</code>. Its <code>install</code> works like a release core's.</td>
+</tr>
+<tr>
+<td><code>make release-snapshot</code></td>
+<td>Builds and checks a complete release in Docker. <a href="dev-workflow.html#releasing">Releasing</a> in the workflow guide covers both release targets.</td>
 </tr>
 </tbody>
 </table>
