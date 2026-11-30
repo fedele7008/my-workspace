@@ -371,3 +371,25 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 	}
 }
+
+// C-WR-06: the release job builds the shipped binaries, so it restores no
+// shared module or build cache (a cache written by another run could feed
+// them).
+func TestReleaseWorkflowNoCache(t *testing.T) {
+	const file = ".github/workflows/release.yml"
+	found := false
+	for _, s := range workflowSteps(t, yamlDoc(t, file)) {
+		u, _ := s["uses"].(string)
+		if !strings.HasPrefix(u, "actions/setup-go@") {
+			continue
+		}
+		found = true
+		with := mapOf(t, "setup-go with", s["with"])
+		if v, ok := with["cache"].(bool); !ok || v {
+			t.Errorf("%s: setup-go cache = %v, want false", file, with["cache"])
+		}
+	}
+	if !found {
+		t.Errorf("%s: no actions/setup-go step", file)
+	}
+}
