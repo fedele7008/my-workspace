@@ -359,6 +359,12 @@ func TestReleaseWorkflow(t *testing.T) {
 			t.Errorf("%s: missing: %s", file, what)
 		}
 	}
+	// C-WR-04: the release job refuses an install.sh with empty built-in sources.
+	for _, r := range runs {
+		if strings.Contains(r, "test/release/check-dist.sh ") && !strings.Contains(r, "check-dist.sh --require-stamped ") {
+			t.Errorf("%s: check-dist.sh runs without --require-stamped", file)
+		}
+	}
 	for _, r := range runs {
 		if strings.Contains(r, "gh release create") && !strings.Contains(r, "--draft") {
 			t.Errorf("%s: a release is created without --draft", file)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # test/release/check-dist.sh: check one collected release directory.
 #
-#     sh test/release/check-dist.sh <dir> <version>
+#     sh test/release/check-dist.sh [--require-stamped] <dir> <version>
 #
 # The directory must hold exactly these files and nothing else:
 #   my-workspace_linux_amd64, my-workspace_linux_arm64              (the cores)
@@ -9,8 +9,12 @@
 #   my-workspace-rbt_<version>_linux_{amd64,arm64}
 #   checksums.txt, manifest.json, install.sh
 # Checks: every checksums.txt line matches its file and every binary is listed;
-# every binary starts with the ELF magic; install.sh has no __MW_ token left and
-# parses with sh -n; manifest.json carries "version": "<version>".
+# every binary starts with the ELF magic and has the CPU its name says (e_machine:
+# x86-64 for _amd64, aarch64 for _arm64); install.sh has no __MW_ token left and
+# parses with sh -n; manifest.json carries "version": "<version>" at its top level.
+# With --require-stamped (the release workflow) install.sh must also hold a
+# non-empty default_source and latest_source: a snapshot copy with empty sources
+# would stop at the user's first curl | sh.
 #
 # Prints one "check-dist: <problem>" line per problem and exits 1; a clean
 # directory gets a single OK line and exit 0. Usage errors exit 2.
@@ -20,8 +24,13 @@
 
 set -u
 
+require_stamped=0
+if [ "${1:-}" = --require-stamped ]; then
+	require_stamped=1
+	shift
+fi
 if [ "$#" -ne 2 ]; then
-	echo "usage: sh test/release/check-dist.sh <dir> <version>" >&2
+	echo "usage: sh test/release/check-dist.sh [--require-stamped] <dir> <version>" >&2
 	exit 2
 fi
 dir=$1
@@ -117,11 +126,22 @@ for name in $binaries; do
 	is_in "$name" $listed || problem "checksums.txt does not list $name"
 done
 
-# 3. ELF magic of every binary
+# 3. ELF magic and CPU of every binary: e_machine (two bytes at offset 18) is
+# 3e 00 for x86-64 and b7 00 for aarch64, so an arm64 build cannot pass as amd64.
 for name in $binaries; do
 	[ -f "$dir/$name" ] || continue
 	magic=$(od -An -c -N 4 "$dir/$name" | tr -d ' \t\n')
-	[ "$magic" = '177ELF' ] || problem "$name is not an ELF binary"
+	if [ "$magic" != '177ELF' ]; then
+		problem "$name is not an ELF binary"
+		continue
+	fi
+	machine=$(od -An -tx1 -j 18 -N 2 "$dir/$name" | tr -d ' \t\n')
+	case "$name" in
+		*_linux_amd64) want_machine=3e00; want_cpu=amd64 ;;
+		*_linux_arm64) want_machine=b700; want_cpu=arm64 ;;
+		*) continue ;;
+	esac
+	[ "$machine" = "$want_machine" ] || problem "$name is not a $want_cpu binary (ELF e_machine $machine)"
 done
 
 # 4. install.sh stamped and parseable
@@ -129,12 +149,19 @@ if [ -f "$dir/install.sh" ]; then
 	tokens=$(grep -c '__MW_' "$dir/install.sh")
 	[ "$tokens" = 0 ] || problem "install.sh still holds $tokens __MW_ token line(s)"
 	sh -n "$dir/install.sh" 2>/dev/null || problem "install.sh does not parse (sh -n)"
+	if [ "$require_stamped" = 1 ]; then
+		for key in default_source latest_source; do
+			grep -Eq "^[[:space:]]*$key='[^']+'\$" "$dir/install.sh" \
+				|| problem "install.sh has no built-in $key (empty or missing)"
+		done
+	fi
 fi
 
-# 5. manifest.json names the version
+# 5. manifest.json names the version: the top-level line only (two-space
+# indent), not an add-on's version line.
 if [ -f "$dir/manifest.json" ]; then
-	grep -qF "\"version\": \"$version\"" "$dir/manifest.json" \
-		|| problem "manifest.json does not carry \"version\": \"$version\""
+	grep -Fx -e "  \"version\": \"$version\"" -e "  \"version\": \"$version\"," "$dir/manifest.json" >/dev/null \
+		|| problem "manifest.json does not carry \"version\": \"$version\" at its top level"
 fi
 
 if [ "$problems" -gt 0 ]; then

@@ -16,10 +16,17 @@ import (
 // fixtures (a test-only sentinel).
 const collectVersion = "9.9.9-test"
 
-// elfBytes is a fake release binary: the ELF magic, then content distinct per
-// name, so check-dist.sh's magic check passes.
+// elfBytes is a fake release binary: the ELF magic, a header whose e_machine
+// (offset 18) is arm64 when name mentions arm64 and x86-64 otherwise, then
+// content distinct per name, so check-dist.sh's magic and CPU checks pass.
 func elfBytes(name string) []byte {
-	return append([]byte("\x7fELF"), fixtureBytes(name)...)
+	machine := []byte{0x3e, 0x00}
+	if strings.Contains(name, "arm64") {
+		machine = []byte{0xb7, 0x00}
+	}
+	hdr := append([]byte("\x7fELF\x02\x01\x01"), make([]byte, 11)...)
+	hdr = append(hdr, machine...)
+	return append(hdr, fixtureBytes(name)...)
 }
 
 // collectFixture is a GoReleaser-like output: dist holds the two cores,
@@ -256,9 +263,10 @@ func copyTree(t *testing.T, src, dst string) {
 	}
 }
 
-func runCheckDist(t *testing.T, dir, version string) (int, string) {
+func runCheckDist(t *testing.T, dir, version string, flags ...string) (int, string) {
 	t.Helper()
-	argv := []string{"sh", checkDistScript, dir, version}
+	argv := append([]string{"sh", checkDistScript}, flags...)
+	argv = append(argv, dir, version)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -313,6 +321,21 @@ func TestCheckDistScript(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "__MW_"},
+		{"ArchMismatchCore", func(t *testing.T, dir string) {
+			// An arm64 core under the amd64 name, checksums.txt kept in step.
+			setAsset(t, dir, install.CoreAsset("amd64"), elfBytes("core arm64"))
+		}, install.CoreAsset("amd64")},
+		{"ArchMismatchAddon", func(t *testing.T, dir string) {
+			setAsset(t, dir, install.AddonAsset("rbt", collectVersion, "arm64"), elfBytes("rbt amd64"))
+		}, install.AddonAsset("rbt", collectVersion, "arm64")},
+		{"ManifestVersionOnlyInAddon", func(t *testing.T, dir string) {
+			// The top-level version is wrong; an add-on's version line is right.
+			body := "{\n  \"schema\": 1,\n  \"version\": \"9.9.8-test\",\n  \"addons\": {\n" +
+				"    \"repo\": {\n      \"version\": \"" + collectVersion + "\"\n    }\n  }\n}\n"
+			if err := os.WriteFile(filepath.Join(dir, install.ManifestFile), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, install.ManifestFile},
 		{"ManifestVersion", func(t *testing.T, dir string) {
 			p := filepath.Join(dir, install.ManifestFile)
 			if err := os.WriteFile(p, []byte("{\n  \"schema\": 1,\n  \"version\": \"9.9.8-test\"\n}\n"), 0o644); err != nil {
@@ -340,6 +363,74 @@ func TestCheckDistScript(t *testing.T) {
 			}
 			if !found {
 				t.Errorf("check-dist.sh output does not name %q:\n%s", c.want, out)
+			}
+		})
+	}
+}
+
+// setAsset replaces the file name in dir with content and updates its
+// checksums.txt line, so only the content check can catch it.
+func setAsset(t *testing.T, dir, name string, content []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), content, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, install.ChecksumsFile)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, l := range lines {
+		if strings.HasSuffix(l, "  "+name) {
+			lines[i] = sha(content) + "  " + name
+		}
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCheckDistRequireStamped: with --require-stamped (the release workflow),
+// an install.sh whose built-in sources are empty or missing fails, because it
+// would die at the user's first curl | sh (C-WR-04).
+func TestCheckDistRequireStamped(t *testing.T) {
+	f := newCollectFixture(t)
+	args := f.args()
+	if code, out := runCollectCapture(t, args...); code != 0 {
+		t.Fatalf("collect %q: exit %d\n%s", args, code, out)
+	}
+	script := func(def, latest string) []byte {
+		return []byte("#!/bin/sh\nset -eu\nstamped_sources() {\n  default_source='" + def +
+			"'\n  latest_source='" + latest + "'\n}\nmain() { echo fixture; }\nmain \"$@\"\n")
+	}
+	const def, latest = "https://example.com/o/r/releases/download/v{version}", "https://example.com/o/r/releases/latest/download"
+	for _, c := range []struct {
+		name string
+		body []byte
+		ok   bool
+	}{
+		{"stamped", script(def, latest), true},
+		{"empty default", script("", latest), false},
+		{"empty latest", script(def, ""), false},
+		{"no lines", []byte("#!/bin/sh\nset -eu\nmain() { echo fixture; }\nmain \"$@\"\n"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "rel")
+			copyTree(t, f.out, dir)
+			if err := os.WriteFile(filepath.Join(dir, install.InstallScript), c.body, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// Without the flag a snapshot copy is fine.
+			if code, out := runCheckDist(t, dir, collectVersion); code != 0 {
+				t.Fatalf("without --require-stamped: exit %d\n%s", code, out)
+			}
+			code, out := runCheckDist(t, dir, collectVersion, "--require-stamped")
+			switch {
+			case c.ok && (code != 0 || !strings.Contains(out, "check-dist: OK")):
+				t.Errorf("--require-stamped on a stamped script: exit %d\n%s", code, out)
+			case !c.ok && (code != 1 || !strings.Contains(out, install.InstallScript)):
+				t.Errorf("--require-stamped: exit %d, want 1 naming install.sh\n%s", code, out)
 			}
 		})
 	}

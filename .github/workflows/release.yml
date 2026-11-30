@@ -64,7 +64,7 @@ jobs:
           go run ./tools/release installsh --out dist/install.sh \
             --default-source "$MW_DEFAULT_SOURCE" --latest-source "$MW_LATEST_SOURCE"
           go run ./tools/release collect --dist dist --build build --out out
-          sh test/release/check-dist.sh out "$VERSION"
+          sh test/release/check-dist.sh --require-stamped out "$VERSION"
 
       - name: Create the draft release
         env:
