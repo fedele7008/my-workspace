@@ -86,12 +86,11 @@
 <p>You do not need Go. It is needed only to <a href="#build-from-source">build from source</a>.</p>
 <h2 id="install-with-one-command"><a class="anchor" href="#install-with-one-command">Install with one command</a></h2>
 <p>Copy this line into a terminal. It installs my-workspace with the repo and rbt add-ons:</p>
-<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
-<p>OWNER is the GitHub account the project is published under, so put that name in its place.</p>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
 <p>No <code>curl</code>? <code>wget</code> does the same job:</p>
-<pre><code>wget -qO- https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<pre><code>wget -qO- https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
 <p>Everything after <code>sh -s --</code> goes to <code>my-workspace install</code> unchanged, so every install flag on this page also works here. For example, <code>--addons all</code> installs every add-on the release carries:</p>
-<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
 <p>This is what happens, in order:</p>
 <ol>
 <li>The small script <code>install.sh</code> checks that this is Linux on amd64 or arm64. It downloads the core, <code>my-workspace_linux_amd64</code> or <code>my-workspace_linux_arm64</code>, together with <code>checksums.txt</code>, and compares the core's sha256 with the list. When they differ, it stops and installs nothing.</li>
@@ -101,8 +100,8 @@
 <li>It offers to connect my-workspace to your shell, see <a href="#the-shell-hook-step">The shell hook step</a>.</li>
 </ol>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
-<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/OWNER/my-workspace/releases/latest/download</span>
+<pre><code><span class="p">$ </span>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/fedele7008/my-workspace/releases/latest/download</span>
 <span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
 <span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
 <span class="e">my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
@@ -207,8 +206,8 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p>To see the repo commands, run <code>repo help</code>. If <code>repo</code> and <code>rj</code> are missing, see <a href="troubleshooting.html">Troubleshooting</a>. Next, <a href="addon-repo.html">register or clone your first repository</a>.</p>
 <h2 id="install-from-a-downloaded-file"><a class="anchor" href="#install-from-a-downloaded-file">Install from a downloaded file</a></h2>
 <p>You can skip <code>install.sh</code> and run the core file yourself. This works the same with a file you got from a colleague or a USB stick. Download the core for your CPU and the checksum list:</p>
-<pre><code>curl -fsSLO https://github.com/OWNER/my-workspace/releases/latest/download/my-workspace_linux_amd64
-curl -fsSLO https://github.com/OWNER/my-workspace/releases/latest/download/checksums.txt</code></pre>
+<pre><code>curl -fsSLO https://github.com/fedele7008/my-workspace/releases/latest/download/my-workspace_linux_amd64
+curl -fsSLO https://github.com/fedele7008/my-workspace/releases/latest/download/checksums.txt</code></pre>
 <p>On an arm64 machine, use <code>my-workspace_linux_arm64</code> instead. Check the file, make it executable and run its install:</p>
 <pre><code>sha256sum -c --ignore-missing checksums.txt
 chmod +x my-workspace_linux_amd64
@@ -249,7 +248,7 @@ my-workspace addons install repo@0.2.0 --from ~/Downloads/my-workspace-0.2.0.tar
 <h3 id="private-repositories"><a class="anchor" href="#private-repositories">Private repositories</a></h3>
 <p>Some mirrors and private repositories need a login. my-workspace never sends a login: it drops a name and password written in an address, and it has no setting for a token. Never put a password or token in <code>MW_INSTALL_SOURCE</code>, in <code>config.yaml</code> or in <code>--from</code>.</p>
 <p>Instead, download the release into a folder with a tool that handles the login, then install from that folder. For a private GitHub repository, the GitHub CLI <code>gh</code> does this after <code>gh auth login</code>:</p>
-<pre><code>gh release download v0.1.0 --repo OWNER/my-workspace --dir ~/mw-release
+<pre><code>gh release download v0.1.0 --repo fedele7008/my-workspace --dir ~/mw-release
 chmod +x ~/mw-release/my-workspace_linux_amd64
 ~/mw-release/my-workspace_linux_amd64 install --from ~/mw-release</code></pre>
 <p>For a mirror behind a login, download its files with your browser or with the tool your company uses, into one folder. Then use <code>--from</code> with that folder, as above. Later add-on downloads work the same way: download the release folder first, then run <code>addons install</code> with <code>--from</code> and the folder.</p>

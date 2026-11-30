@@ -64,11 +64,11 @@
 <p>The installer offers to change one <a href="glossary.html#rc-file">rc file</a>, the file your shell reads each time it starts, and asks before it does. Nothing outside your home directory changes.</p>
 <h2 id="install-my-workspace"><a class="anchor" href="#install-my-workspace">2. Install my-workspace</a></h2>
 <p>One command downloads my-workspace, puts its files in place and then asks you two questions, which steps 3 and 4 explain. Copy this line into a terminal:</p>
-<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo</code></pre>
-<p>OWNER is the GitHub account the project is published under, so put that name in its place. <code>--addons repo</code> picks the repo add-on, which this guide uses. The first lines look like this:</p>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo</code></pre>
+<p><code>--addons repo</code> picks the repo add-on, which this guide uses. The first lines look like this:</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
-<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/OWNER/my-workspace/releases/latest/download</span>
+<pre><code><span class="p">$ </span>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/fedele7008/my-workspace/releases/latest/download</span>
 <span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
 <span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
 <figcaption>Each line names one program, its version and where it went. Your version will differ.</figcaption>

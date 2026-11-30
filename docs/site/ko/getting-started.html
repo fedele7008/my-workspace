@@ -64,11 +64,11 @@
 <p>설치 프로그램은 <a href="glossary.html#rc-file">rc 파일</a> 하나를 고치겠다고 제안하고, 고치기 전에 먼저 물어봐요. rc 파일은 셸이 시작할 때마다 읽는 파일이에요. 홈 디렉터리 밖은 아무것도 건드리지 않아요.</p>
 <h2 id="install-my-workspace"><a class="anchor" href="#install-my-workspace">2. my-workspace 설치하기</a></h2>
 <p>명령 하나로 my-workspace를 내려받고 파일을 제자리에 둬요. 그다음 질문을 두 개 하는데, 3단계와 4단계에서 설명해요. 이 줄을 터미널에 붙여 넣으세요.</p>
-<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo</code></pre>
-<p>OWNER는 이 프로젝트를 공개한 GitHub 계정이에요. 그 이름으로 바꿔 넣으세요. <code>--addons repo</code>는 이 안내서에서 쓰는 repo 애드온을 골라요. 처음 몇 줄은 이렇게 나와요.</p>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo</code></pre>
+<p><code>--addons repo</code>는 이 안내서에서 쓰는 repo 애드온을 골라요. 처음 몇 줄은 이렇게 나와요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
-<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/OWNER/my-workspace/releases/latest/download</span>
+<pre><code><span class="p">$ </span>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/fedele7008/my-workspace/releases/latest/download</span>
 <span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
 <span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
 <figcaption>한 줄마다 프로그램 하나와 그 버전, 놓인 위치가 나와요. 버전은 다르게 나올 수 있어요.</figcaption>

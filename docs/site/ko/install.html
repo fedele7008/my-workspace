@@ -86,12 +86,11 @@
 <p>Go는 필요 없어요. <a href="#build-from-source">소스에서 빌드할 때</a>만 필요해요.</p>
 <h2 id="install-with-one-command"><a class="anchor" href="#install-with-one-command">명령 하나로 설치하기</a></h2>
 <p>이 줄을 터미널에 붙여 넣으세요. my-workspace를 repo 애드온, rbt 애드온과 함께 설치해요.</p>
-<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
-<p>OWNER는 이 프로젝트를 공개한 GitHub 계정이에요. 그 이름으로 바꿔 넣으세요.</p>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
 <p><code>curl</code>이 없나요? <code>wget</code>으로도 똑같이 할 수 있어요.</p>
-<pre><code>wget -qO- https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<pre><code>wget -qO- https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
 <p><code>sh -s --</code> 뒤에 쓴 내용은 그대로 <code>my-workspace install</code>에 넘어가요. 그래서 이 페이지의 설치 플래그는 여기서도 모두 쓸 수 있어요. 예를 들어 <code>--addons all</code>은 릴리스에 든 애드온을 모두 설치해요.</p>
-<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
 <p>설치는 이 순서로 진행돼요.</p>
 <ol>
 <li>작은 스크립트 <code>install.sh</code>가 amd64 또는 arm64의 Linux인지 확인해요. 코어인 <code>my-workspace_linux_amd64</code> 또는 <code>my-workspace_linux_arm64</code>를 <code>checksums.txt</code>와 함께 내려받고, 코어의 sha256을 목록과 비교해요. 다르면 아무것도 설치하지 않고 멈춰요.</li>
@@ -101,8 +100,8 @@
 <li>my-workspace를 셸과 이을지 물어봐요. <a href="#the-shell-hook-step">셸 훅 단계</a>를 보세요.</li>
 </ol>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
-<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/OWNER/my-workspace/releases/latest/download</span>
+<pre><code><span class="p">$ </span>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/fedele7008/my-workspace/releases/latest/download</span>
 <span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
 <span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
 <span class="e">my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
@@ -207,8 +206,8 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p>repo 명령 목록은 <code>repo help</code>로 볼 수 있어요. <code>repo</code>와 <code>rj</code>가 없다면 <a href="troubleshooting.html">문제 해결</a>을 보세요. 다음에는 <a href="addon-repo.html">첫 저장소를 등록하거나 클론</a>해 보세요.</p>
 <h2 id="install-from-a-downloaded-file"><a class="anchor" href="#install-from-a-downloaded-file">내려받은 파일로 설치하기</a></h2>
 <p><code>install.sh</code> 없이 코어 파일을 직접 실행해도 돼요. 동료에게 받은 파일이나 USB에 든 파일도 똑같이 쓸 수 있어요. 내 CPU에 맞는 코어와 체크섬 목록을 내려받으세요.</p>
-<pre><code>curl -fsSLO https://github.com/OWNER/my-workspace/releases/latest/download/my-workspace_linux_amd64
-curl -fsSLO https://github.com/OWNER/my-workspace/releases/latest/download/checksums.txt</code></pre>
+<pre><code>curl -fsSLO https://github.com/fedele7008/my-workspace/releases/latest/download/my-workspace_linux_amd64
+curl -fsSLO https://github.com/fedele7008/my-workspace/releases/latest/download/checksums.txt</code></pre>
 <p>arm64 컴퓨터라면 <code>my-workspace_linux_arm64</code>를 쓰세요. 파일을 확인하고, 실행할 수 있게 바꾸고, 설치를 실행하세요.</p>
 <pre><code>sha256sum -c --ignore-missing checksums.txt
 chmod +x my-workspace_linux_amd64
@@ -249,7 +248,7 @@ my-workspace addons install repo@0.2.0 --from ~/Downloads/my-workspace-0.2.0.tar
 <h3 id="private-repositories"><a class="anchor" href="#private-repositories">비공개 저장소</a></h3>
 <p>어떤 미러나 비공개 저장소는 로그인이 필요해요. my-workspace는 로그인 정보를 보내지 않아요. 주소에 쓴 이름과 비밀번호는 버리고, 토큰을 넣는 설정도 없어요. <code>MW_INSTALL_SOURCE</code>, <code>config.yaml</code>, <code>--from</code>에 비밀번호나 토큰을 절대 넣지 마세요.</p>
 <p>대신 로그인을 처리하는 도구로 릴리스를 폴더에 내려받고, 그 폴더에서 설치하세요. 비공개 GitHub 저장소라면 <code>gh auth login</code>을 한 뒤 GitHub CLI인 <code>gh</code>로 이렇게 할 수 있어요.</p>
-<pre><code>gh release download v0.1.0 --repo OWNER/my-workspace --dir ~/mw-release
+<pre><code>gh release download v0.1.0 --repo fedele7008/my-workspace --dir ~/mw-release
 chmod +x ~/mw-release/my-workspace_linux_amd64
 ~/mw-release/my-workspace_linux_amd64 install --from ~/mw-release</code></pre>
 <p>로그인이 필요한 미러라면 브라우저나 회사에서 쓰는 도구로 파일을 한 폴더에 내려받으세요. 그다음 위처럼 그 폴더를 <code>--from</code>에 주세요. 나중에 애드온을 내려받을 때도 같아요. 릴리스 폴더를 먼저 내려받고, <code>addons install</code>을 <code>--from</code>과 그 폴더로 실행하세요.</p>
