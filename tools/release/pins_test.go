@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -391,5 +392,46 @@ func TestReleaseWorkflowNoCache(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("%s: no actions/setup-go step", file)
+	}
+}
+
+// C-IN-01: the built-in install sources are visible to the steps that need
+// them only: GoReleaser (the default source goes into the ldflags) and the
+// assemble step (both go into install.sh), not to go test or the whole job.
+func TestReleaseWorkflowScopedSources(t *testing.T) {
+	const file = ".github/workflows/release.yml"
+	doc := yamlDoc(t, file)
+	for name, j := range mapOf(t, "jobs", doc["jobs"]) {
+		job := mapOf(t, "jobs."+name, j)
+		if env, ok := job["env"].(map[string]any); ok {
+			for k := range env {
+				if strings.HasPrefix(k, "MW_") {
+					t.Errorf("%s: job %s sets %s for every step; scope it to the steps that need it", file, name, k)
+				}
+			}
+		}
+	}
+	for _, s := range workflowSteps(t, doc) {
+		var keys []string
+		if env, ok := s["env"].(map[string]any); ok {
+			for k := range env {
+				if strings.HasPrefix(k, "MW_") {
+					keys = append(keys, k)
+				}
+			}
+		}
+		sort.Strings(keys)
+		u, _ := s["uses"].(string)
+		r, _ := s["run"].(string)
+		var exp []string
+		switch {
+		case strings.HasPrefix(u, "goreleaser/goreleaser-action@"):
+			exp = []string{"MW_DEFAULT_SOURCE"}
+		case strings.Contains(r, "release installsh"):
+			exp = []string{"MW_DEFAULT_SOURCE", "MW_LATEST_SOURCE"}
+		}
+		if !equalList(keys, exp...) {
+			t.Errorf("%s: step %q has MW_ env %v, want %v", file, s["name"], keys, exp)
+		}
 	}
 }

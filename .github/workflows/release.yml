@@ -27,10 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    env:
-      # {version} is replaced by the installer with the wanted version.
-      MW_DEFAULT_SOURCE: https://github.com/${{ github.repository }}/releases/download/v{version}
-      MW_LATEST_SOURCE: https://github.com/${{ github.repository }}/releases/latest/download
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,12 +46,19 @@ jobs:
 
       - name: Build the cores with GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          # Goes into the core's ldflags. {version} is replaced by the installer.
+          MW_DEFAULT_SOURCE: https://github.com/${{ github.repository }}/releases/download/v{version}
         with:
           distribution: goreleaser
           version: v2.20.3
           args: release --clean --skip=publish
 
       - name: Assemble and check the release directory
+        env:
+          # The built-in sources of install.sh. {version} is replaced by the installer.
+          MW_DEFAULT_SOURCE: https://github.com/${{ github.repository }}/releases/download/v{version}
+          MW_LATEST_SOURCE: https://github.com/${{ github.repository }}/releases/latest/download
         run: |
           set -eu
           VERSION="${GITHUB_REF_NAME#v}"
