@@ -17,7 +17,6 @@ import (
 
 	"my-workspace/internal/embedded"
 	"my-workspace/internal/fsutil"
-	"my-workspace/internal/paths"
 	"my-workspace/internal/yamlio"
 	"my-workspace/pkg/protocol"
 )
@@ -42,35 +41,6 @@ const (
 
 // addonPrefix is the add-on executable prefix (addon.Prefix).
 const addonPrefix = "my-workspace-"
-
-// Layout is where an install puts things: the core at CorePath (inside BinDir
-// under Prefix) and add-ons in AddonDir.
-type Layout struct {
-	Prefix, BinDir, CorePath, AddonDir string
-}
-
-// DefaultLayout is the user-local layout (D-06): prefix $HOME/.local, the core
-// at $HOME/.local/bin/my-workspace, add-ons in the directory paths.Resolve
-// names (MW_ADDON_DIR when set, else $HOME/.local/lib/my-workspace/addons).
-func DefaultLayout(getenv func(string) string) (Layout, error) {
-	dirs, _, err := paths.Resolve(getenv)
-	if err != nil {
-		return Layout{}, err
-	}
-	prefix := filepath.Join(getenv("HOME"), ".local")
-	bin := filepath.Join(prefix, "bin")
-	return Layout{
-		Prefix:   prefix,
-		BinDir:   bin,
-		CorePath: filepath.Join(bin, "my-workspace"),
-		AddonDir: dirs.Addon,
-	}, nil
-}
-
-// AddonPath is where add-on name is installed under l.
-func (l Layout) AddonPath(name string) string {
-	return filepath.Join(l.AddonDir, addonPrefix+name)
-}
 
 // Component is one installed file in the record.
 type Component struct {
