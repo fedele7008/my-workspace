@@ -294,6 +294,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p>컴퓨터의 모든 사람이 복사본 하나를 같이 쓰게 하려면 root로 <code>/usr/local</code> 아래에 설치하세요.</p>
 <pre><code>sudo ./my-workspace_linux_amd64 install --prefix /usr/local --addons all</code></pre>
 <p>코어는 <code>/usr/local/bin/my-workspace</code>에, 애드온은 <code>/usr/local/lib/my-workspace/addons</code>에 들어가고, 코어가 거기서 애드온을 찾아요. <code>--prefix</code>에는 절대 경로를 주세요.</p>
+<p>root로 실행할 때는 항상 <code>--prefix</code>를 주세요. 주지 않으면 sudo가 그대로 둔 <code>HOME</code>의 <code>~/.local</code>에 root만 바꿀 수 있는 파일이 생겨요. 설치 프로그램은 <code>HOME</code>이 root 자신의 홈이 아니면 이를 거절하고, 종료 코드 2로 끝나며 아무것도 바꾸지 않아요. <code>addons install</code>에는 <code>--prefix</code>가 없으니, root로 쓰려면 <code>MW_ADDON_DIR</code>을 공유 애드온 폴더로 지정해야 해요.</p>
 <p>애드온 켜기와 셸 훅 넣기는 사용자마다 하는 일이라 root는 건너뛰고, 어느 홈 폴더에도 아무것도 쓰지 않아요. 설치 명령은 사용자마다 아직 실행할 명령을 알려 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="e">running as root: installed files only; as your own user run:</span>

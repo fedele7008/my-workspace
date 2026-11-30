@@ -826,3 +826,105 @@ func TestInstallYesSkipsForm(t *testing.T) {
 		}
 	})
 }
+
+// useRootHome points the passwd lookup of root's home at a temp file naming
+// home.
+func useRootHome(t *testing.T, home string) {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "passwd")
+	if err := os.WriteFile(f, []byte("daemon:x:1:1::/usr/sbin:/bin/false\nroot:x:0:0:root:"+home+":/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := passwdFile
+	passwdFile = f
+	t.Cleanup(func() { passwdFile = old })
+}
+
+// TestInstallRootNeedsPrefix (B-WR-06): `sudo my-workspace install` that keeps
+// the invoking user's HOME would write root-owned files under that user's
+// ~/.local. It is refused (exit 2, nothing written) unless HOME is root's own
+// home; --prefix is always fine.
+func TestInstallRootNeedsPrefix(t *testing.T) {
+	setup := func(t *testing.T) string {
+		home := installHome(t)
+		geteuid = func() int { return 0 }
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"))
+		t.Setenv("MW_ADDON_DIR", "")
+		return home
+	}
+	t.Run("another user's home is refused", func(t *testing.T) {
+		home := setup(t)
+		useRootHome(t, "/root")
+		before := treeOf(t, home)
+		code, stderr := runInstallCLI(t, "--addons", "repo", "--yes", "--no-hook")
+		if code != 2 {
+			t.Fatalf("rc = %d\n%s", code, stderr)
+		}
+		for _, l := range strings.Split(stderr, "\n") {
+			if len([]rune(l)) > 80 {
+				t.Errorf("line over 80 columns: %q", l)
+			}
+		}
+		for _, w := range []string{"as root, without --prefix", "--prefix /usr/local", "nothing was changed"} {
+			if !strings.Contains(stderr, w) {
+				t.Errorf("stderr lacks %q:\n%s", w, stderr)
+			}
+		}
+		sameTree(t, "home", before, treeOf(t, home))
+	})
+	t.Run("root's own home is fine", func(t *testing.T) {
+		home := setup(t)
+		useRootHome(t, home)
+		code, stderr := runInstallCLI(t, "--addons", "repo", "--yes", "--no-hook")
+		if code != 0 {
+			t.Fatalf("rc = %d\n%s", code, stderr)
+		}
+		if !exists(corePathIn(home)) {
+			t.Error("core not installed")
+		}
+	})
+	t.Run("--prefix is fine", func(t *testing.T) {
+		setup(t)
+		useRootHome(t, "/root")
+		prefix := filepath.Join(t.TempDir(), "usr", "local")
+		if code, stderr := runInstallCLI(t, "--prefix", prefix, "--addons", "repo", "--yes"); code != 0 {
+			t.Fatalf("rc = %d\n%s", code, stderr)
+		}
+	})
+	t.Run("addons install needs MW_ADDON_DIR", func(t *testing.T) {
+		home := setup(t)
+		useRootHome(t, "/root")
+		before := treeOf(t, home)
+		rc, _, errOut := addonsRun(t, "addons", "install", "repo", "--yes")
+		if rc != 2 || !strings.Contains(errOut, "MW_ADDON_DIR") || !strings.Contains(errOut, "nothing was changed") {
+			t.Errorf("rc = %d\n%s", rc, errOut)
+		}
+		sameTree(t, "home", before, treeOf(t, home))
+	})
+}
+
+func TestRootHome(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "passwd")
+	old := passwdFile
+	t.Cleanup(func() { passwdFile = old })
+	passwdFile = f
+	for body, want := range map[string]string{
+		"root:x:0:0:root:/var/root:/bin/sh\n":    "/var/root",
+		"daemon:x:1:1::/x:/bin/false\n":          "/root",
+		"toor:x:0:0::/home/toor/:/bin/sh\n":      "/home/toor",
+		"root:x:0:0:root::/bin/sh\nroot2:x:0:0":  "/root",
+		"bad line\nroot:x:0:0:root:/r:/bin/sh\n": "/r",
+	} {
+		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := rootHome(); got != want {
+			t.Errorf("rootHome(%q) = %q, want %q", body, got, want)
+		}
+	}
+	passwdFile = filepath.Join(t.TempDir(), "missing")
+	if got := rootHome(); got != "/root" {
+		t.Errorf("missing passwd: %q", got)
+	}
+}

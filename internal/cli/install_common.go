@@ -143,6 +143,53 @@ func managedWithRecord(managed []string, rec install.Record, names ...string) []
 	return out
 }
 
+// passwdFile is where rootHome reads root's home from (a seam for tests).
+var passwdFile = "/etc/passwd"
+
+// rootHome is the home directory /etc/passwd gives the first uid 0 entry, or
+// /root. It reads the file itself: without cgo os/user cannot be trusted
+// where users come from LDAP or SSSD.
+func rootHome() string {
+	if b, err := os.ReadFile(passwdFile); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			f := strings.Split(l, ":")
+			if len(f) >= 6 && f[2] == "0" && filepath.IsAbs(f[5]) {
+				return filepath.Clean(f[5])
+			}
+		}
+	}
+	return "/root"
+}
+
+// refuseRootInUserHome refuses an install that runs as root (sudo) but would
+// still put files in $HOME/.local: with no --prefix the layout is that of
+// $HOME, and a sudo that keeps the invoking user's HOME would create root-owned
+// files in a home that is not root's, which the user can then neither upgrade
+// nor remove without sudo (B-WR-06). Root's own HOME is fine. needs names what
+// to pass instead (a --prefix for install, MW_ADDON_DIR for addons install).
+// Nothing has been written when it returns the exit 2 error.
+func (e *installEnv) refuseRootInUserHome(needs string) error {
+	if !e.root {
+		return nil
+	}
+	home := filepath.Clean(os.Getenv("HOME"))
+	if home == rootHome() {
+		return nil
+	}
+	if a, err := filepath.EvalSymlinks(home); err == nil {
+		if b, err := filepath.EvalSymlinks(rootHome()); err == nil && a == b {
+			return nil
+		}
+	}
+	msg := "as root, without --prefix this would put root-owned files in $HOME"
+	if !strings.Contains(needs, "--prefix") {
+		msg = "as root, this would put root-owned files in $HOME"
+	}
+	fmt.Fprintf(e.stderr, "my-workspace: %s\n", msg)
+	fmt.Fprintf(e.stderr, "%s; nothing was changed\n", needs)
+	return &exitError{code: 2, msg: msg}
+}
+
 // geteuid is os.Geteuid, a variable so a test can play root.
 var geteuid = os.Geteuid
 

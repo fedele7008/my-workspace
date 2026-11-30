@@ -217,6 +217,11 @@ func runInstall(cmd *cobra.Command, o installOpts) error {
 	if err != nil {
 		return err
 	}
+	if o.prefix == "" {
+		if err := e.refuseRootInUserHome("pass --prefix /usr/local, or run without sudo"); err != nil {
+			return err
+		}
+	}
 	exe, err := resolveCorePath()
 	if err != nil {
 		return e.fail(1, "%v", err)

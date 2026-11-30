@@ -294,6 +294,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p>To share one copy with everyone on the machine, install it under <code>/usr/local</code> as root:</p>
 <pre><code>sudo ./my-workspace_linux_amd64 install --prefix /usr/local --addons all</code></pre>
 <p>The core goes to <code>/usr/local/bin/my-workspace</code> and the add-ons to <code>/usr/local/lib/my-workspace/addons</code>, where the core finds them. <code>--prefix</code> takes an absolute path.</p>
+<p>As root, always pass <code>--prefix</code>. Without it the files would go to <code>~/.local</code> of whatever <code>HOME</code> sudo kept, as files only root can change. The installer refuses that with exit 2 and changes nothing, unless <code>HOME</code> is root's own home. <code>addons install</code> has no <code>--prefix</code>, so as root it needs <code>MW_ADDON_DIR</code> set to the shared add-on folder.</p>
 <p>Turning add-ons on and adding the shell hook are per user, so root skips them, and nothing is written in any home folder. The installer prints what each user still has to run:</p>
 <figure class="term" data-ui>
 <pre><code><span class="e">running as root: installed files only; as your own user run:</span>

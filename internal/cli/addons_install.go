@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -113,6 +114,11 @@ func runAddonsInstall(cmd *cobra.Command, args []string, from string, yes bool, 
 	e, err := openInstallEnv(cmd, "")
 	if err != nil {
 		return err
+	}
+	if v := os.Getenv("MW_ADDON_DIR"); v == "" || !filepath.IsAbs(v) {
+		if err := e.refuseRootInUserHome("set MW_ADDON_DIR to a shared folder, or run without sudo"); err != nil {
+			return err
+		}
 	}
 	if len(wants) == 0 {
 		name, err := e.pickInstallable()
