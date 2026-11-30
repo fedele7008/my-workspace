@@ -881,7 +881,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tr>
 <tr>
 <td><code>TestWrapPostBugs</code></td>
-<td>터미널에서 <code>rbt post --bug A-1</code>은 버그가 채워진 저장 폼을 열고, 프로필의 <code>bug_from_branch</code>에 맞는 브랜치도 그것을 채워 줘요. 기록에 없는 버그를 나열하는 저장된 요청의 post는 추가, 교체, 건너뛰기를 물어요. Enter는 추가하고 Esc는 기록을 그대로 둬요. <code>review update</code>도 같은 질문을 하고 새 버그를 보내요. 기록된 버그가 있으면 폼은 새 버그를 먼저 묻고, Ctrl-J로 기존 버그 목록에 닿아요.</td>
+<td>터미널에서 <code>rbt post --bug A-1</code>은 버그가 체크된 <code>detected bugs</code> 목록에서 저장 폼을 열고, 프로필의 <code>bug_from_branch</code>에 맞는 브랜치도 거기에 체크돼요. Ctrl-J로 목록을 떠나 새 버그 칸으로 가면 입력한 ID가 체크된 ID와 함께 저장되고, 보내지 않은 기록된 버그는 기록되지 않아요. 기록에 없는 버그를 나열하는 저장된 요청의 post는 추가, 교체, 건너뛰기를 물어요. Enter는 추가하고 Esc는 기록을 그대로 둬요. <code>review update</code>도 같은 질문을 하고 새 버그를 보내요. 기록된 버그가 있으면 폼은 새 버그를 먼저 묻고, Ctrl-J로 기존 버그 목록에 닿아요.</td>
 </tr>
 <tr>
 <td><code>TestRbtProfileSwitch</code></td>
@@ -893,7 +893,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tr>
 <tr>
 <td><code>TestRbtSearch</code></td>
-<td><code>review search</code>는 저장된 리뷰 요청 위에 미리 걸러 둔 피커를 열어요. Enter는 <code>review update "$(review search fix)"</code>로 이어 쓸 수 있는, 탭으로 나눈 한 줄을 출력하고, Esc는 아무것도 출력하지 않고 130으로 끝나요. 고른 버그는 트래커 링크를 출력하고, <code>--action</code>이 있으면 링크가 있는 버그는 <code>open bug</code>를 제안하며, 화면이 없을 때는 이것이 링크를 출력해요.</td>
+<td><code>review search</code>는 저장된 리뷰 요청 위에 미리 걸러 둔 피커를 열어요. stdout을 돌리거나 받아 가면 Enter는 <code>review update "$(review search fix)"</code>로 이어 쓸 수 있는, 탭으로 나눈 한 줄을 출력하고, Esc는 아무것도 출력하지 않고 130으로 끝나요. stdout이 터미널이면 고른 요청은 이름표가 붙은 블록을, 고른 버그는 트래커 링크가 들어간 블록을 출력해요. 돌렸을 때 고른 버그는 트래커 링크를 stderr로 출력하고, <code>--action</code>이 있으면 링크가 있는 버그는 <code>open bug</code>를 제안하며, 화면이 없을 때는 이것이 링크를 출력해요.</td>
 </tr>
 <tr>
 <td><code>TestRbtProfileForm</code>, <code>TestRbtLinkOffer</code></td>
@@ -913,7 +913,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tr>
 <tr>
 <td><code>TestWrapPostDetect</code></td>
-<td>새 post는 브랜치 이름과, 기준점 이후의 커밋에서 버그 ID를 찾아요. 레인 자체의 git을 써요. 기본 패턴이면 rbt가 실행되기 전에 체크리스트가 열리고, 브랜치의 ID는 체크되어 있고 커밋의 ID는 체크되어 있지 않아요. Enter는 체크한 ID를 <code>--bugs-closed</code>에 담아 올리고, 그 뒤의 저장 폼에는 두 ID가 다 들어 있어요. 체크리스트에서 Esc를 누르면 그것 없이 올리고, Ctrl-C를 누르면 rbt가 실행되기 전에 상태 130으로 끝나요. 프로필 자신의 패턴이 브랜치에서 찾은 ID가 하나뿐이면 체크리스트 없이 보내요.</td>
+<td>새 post는 브랜치 이름과, 기준점 이후의 커밋에서 버그 ID를 찾아요. 레인 자체의 git을 써요. 기본 패턴이면 rbt가 실행되기 전에 체크리스트가 열리고, 브랜치의 ID는 체크되어 있고 커밋의 ID는 체크되어 있지 않아요. Enter는 체크한 ID를 <code>--bugs-closed</code>에 담아 올리고, 그 뒤의 저장 폼은 두 ID를 출처와 함께 <code>detected bugs</code> 목록에 보여 주며 보낸 것만 체크해 둬요. 다른 하나를 체크하면 둘 다 저장돼요. 체크리스트에서 Esc를 누르면 그것 없이 올리고 폼에는 둘 다 체크되지 않은 채 나오며, Ctrl-C를 누르면 rbt가 실행되기 전에 상태 130으로 끝나요. 프로필 자신의 패턴이 브랜치에서 찾은 ID가 하나뿐이면 체크리스트 없이 보내요.</td>
 </tr>
 </tbody>
 </table>
@@ -966,7 +966,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 </tbody>
 </table>
 </div>
-<p>같은 약속을 <code>internal/rbtaddon</code>의 단위 테스트도 지켜요. 이 테스트는 여러분의 컴퓨터에서 돌아요. <code>bugs_test.go</code>에 <code>TestSplitBugIDs</code>, <code>TestListedBugs</code>, <code>TestPlanBugs</code>의 표가 있어요. <code>TestBugFlagPrefix</code>는 생성된 옵션 표를 대상으로 접두어 사실을 고정해요. <code>--bug</code>와 그 줄임말은 <code>post</code>에서만 <code>--bugs-closed</code>로 풀리고 다른 동사에서는 풀리지 않으며, <code>--b</code>는 계속 모호해요. <code>oracle_test.go</code>의 <code>TestOwnFlagsFree</code>는 래퍼의 모든 플래그를 rbt의 모든 옵션과 견주고, <code>post</code>의 <code>--bugs-closed</code>와 <code>--bug</code>가 겹치는 딱 한 곳만 허용해요. 한 번도 쓰이지 않은 예외도 실패시키므로 낡을 수가 없어요. <code>TestAfterPostSaved</code>와 <code>TestAfterPostAutoSave</code>는 저장 경로를 다뤄요. 추가, 교체, 건너뛰기와, 다른 터미널이 별칭을 먼저 가져갔을 때의 재시도예요. <code>TestUpdateResolve</code>와 <code>TestUpdateBugs</code>는 update를, <code>TestBranchBugPost</code>는 브랜치 규칙을, <code>TestBugLinks</code>, <code>TestBugLinker</code>, <code>TestOpenURL</code>은 링크를 다뤄요. 어떤 테스트도 진짜 여는 프로그램을 시작하지 않아요. 검색 환경이 호출되면 테스트를 실패시키는 것을 설치해 둬요.</p>
+<p>같은 약속을 <code>internal/rbtaddon</code>의 단위 테스트도 지켜요. 이 테스트는 여러분의 컴퓨터에서 돌아요. <code>bugs_test.go</code>에 <code>TestSplitBugIDs</code>, <code>TestListedBugs</code>, <code>TestPlanBugs</code>의 표가 있어요. <code>TestBugFlagPrefix</code>는 생성된 옵션 표를 대상으로 접두어 사실을 고정해요. <code>--bug</code>와 그 줄임말은 <code>post</code>에서만 <code>--bugs-closed</code>로 풀리고 다른 동사에서는 풀리지 않으며, <code>--b</code>는 계속 모호해요. <code>oracle_test.go</code>의 <code>TestOwnFlagsFree</code>는 래퍼의 모든 플래그를 rbt의 모든 옵션과 견주고, <code>post</code>의 <code>--bugs-closed</code>와 <code>--bug</code>가 겹치는 딱 한 곳만 허용해요. 한 번도 쓰이지 않은 예외도 실패시키므로 낡을 수가 없어요. <code>TestAfterPostSaved</code>와 <code>TestAfterPostAutoSave</code>는 저장 경로를 다뤄요. 추가, 교체, 건너뛰기와, 다른 터미널이 별칭을 먼저 가져갔을 때의 재시도예요. <code>TestPostBugSplit</code>은 어떤 ID가 저장 폼의 <code>detected bugs</code> 목록에 가고 어떤 ID가 체크된 채 시작하는지 고정하고, <code>TestOfferFormLineMode</code>는 pty로 그 폼에 줄 모드로 답해요. <code>TestSearchTerminalBlock</code>은 <code>review search</code>의 이름표 블록을, <code>TestStdoutIsTerminal</code>은 버퍼와 파이프를 절대 터미널로 보지 않는다는 것을 확인해요. <code>TestUpdateResolve</code>와 <code>TestUpdateBugs</code>는 update를, <code>TestBranchBugPost</code>는 브랜치 규칙을, <code>TestBugLinks</code>, <code>TestBugLinker</code>, <code>TestOpenURL</code>은 링크를 다뤄요. 어떤 테스트도 진짜 여는 프로그램을 시작하지 않아요. 검색 환경이 호출되면 테스트를 실패시키는 것을 설치해 둬요.</p>
 <p>새로 생긴 흐름에도 각자 단위 테스트가 있어요. 따로 적지 않았으면 모두 <code>internal/rbtaddon</code>에 있어요.</p>
 <ul>
 <li>이름: <code>names_test.go</code>의 <code>TestParseKindPrefix</code>, <code>TestNameArg</code>, <code>TestResolveName</code>, <code>TestConfirmRemove</code>와 <code>link_cmd_test.go</code>의 <code>TestLinkPick</code>, <code>TestUnlinkPick</code>이에요.</li>

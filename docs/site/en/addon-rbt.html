@@ -365,7 +365,7 @@ rbt applies your rbt profile to every rbt command and adds these:
   rbt bug      bugs that hold review requests: add, ls, show, edit, rm
   rbt link     link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links
   rbt profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
-  rbt search   pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
+  rbt search   pick a saved review request or bug by fuzzy search; on a terminal it is shown as a labelled block, and captured or piped a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
   rbt unlink   remove the link of this repo, or of the key given; else pick it
   rbt update   post new changes to the review request an alias or bug names, refused on any other server; no name, or one that names nothing or both kinds, picks it; alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
@@ -737,20 +737,23 @@ nothere  work     dangling: no repo nothere</code></pre>
 <p>The offer happens after rbt has finished, and rbt's own output and exit status are never changed. The add-on reads rbt's output on its way to your terminal. On a terminal rbt still writes to a terminal, so its login message and its <code>Username:</code> prompt appear in the same order as without the add-on.</p>
 <p>On a terminal the offer is a small form with a title such as <code>save review request #5001 (https://rb.example.com)</code>. Its fields come in this order:</p>
 <ul>
-<li><code>new bug (optional)</code>: first, and the cursor starts here. Type a bug that is new. Several are allowed, separated by commas. Bug IDs of this post that you have not saved before are already filled in, and so is every ID the add-on found on its own, see <a href="#finding-bug-ids">Finding bug IDs on a new post</a>.</li>
-<li><code>existing bugs (space picks)</code>: tick bugs you saved before. The bugs of this post come first, already ticked, then the others, the most recently used first. This list shows only when you have saved some.</li>
+<li><code>detected bugs (space picks)</code>: first, and the cursor starts here. It shows only when the post has bug IDs you have not saved before. Each row shows the ID and where it came from: <code>sent with the post</code>, <code>branch &lt;name&gt;</code> or <code>commit &lt;short&gt;: &lt;subject&gt;</code>. IDs that were sent with the post are ticked. IDs the add-on found on its own but did not send are not ticked; tick one with Space to keep it, see <a href="#finding-bug-ids">Finding bug IDs on a new post</a>.</li>
+<li><code>new bug (optional)</code>: starts empty. Type a bug that is not in the list above. Several are allowed, separated by commas.</li>
+<li><code>existing bugs (space picks)</code>: the bugs you saved before. Only the ones sent with this post come ticked, and they come first. The others follow, the most recently used first. A saved bug that the add-on only found, and did not send, is listed here without a tick. This list shows only when you have saved some.</li>
 <li><code>alias</code>: filled in with a suggestion, the repo's name plus the current git branch, like <code>p72-fix-login</code>. A number such as <code>-2</code> is added to keep it unique. You can edit it.</li>
 <li><code>note (optional)</code>: anything you want to remember.</li>
 </ul>
-<p>Under the field you are in, a line names the keys that work there, such as <code>space pick</code> and <code>tab/ctrl+j next field</code> in the list; see <a href="#form-keys">Keys in the forms</a>. If your post carried bug IDs, the form opens with them filled in, see <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
+<p>Under the field you are in, a line names the keys that work there, such as <code>space pick</code> and <code>tab/ctrl+j next field</code> in the list; see <a href="#form-keys">Keys in the forms</a>. If your post carried bug IDs, the form opens with them ticked in the detected list, or in the existing list when you saved them before, see <a href="#bug-ids-on-a-post">Bug IDs on a post</a>.</p>
 <figure class="term" data-ui>
 <pre><code>save review request #5012 (https://rb.example.com)
+┃ detected bugs (space picks)
+┃ &gt; ✓ JIRA-1240   (sent with the post)
+
   new bug (optional)
   &gt;
 
-┃ existing bugs (space picks)
-┃ &gt; ✓ JIRA-1240
-┃   • JIRA-1234
+  existing bugs (space picks)
+  &gt; • JIRA-1234
 
   alias
   &gt; p72-main
@@ -758,10 +761,10 @@ nothere  work     dangling: no repo nothere</code></pre>
   note (optional)
   &gt;
 
-space pick • tab/ctrl+j next • shift+tab/ctrl+k prev • enter save • esc cancel</code></pre>
-<figcaption>After <code>rbt post --bug JIRA-1240</code> on a terminal 80 columns wide, with Tab pressed once to reach the list. The bar on the left marks the field you are in. JIRA-1240 came with the post, so it is ticked and first. A wider terminal shows the longer hint, with <code>move in list</code>.</figcaption>
+space pick • tab/ctrl+j next • enter save • esc cancel</code></pre>
+<figcaption>Right after <code>rbt post --bug JIRA-1240</code> on a terminal 80 columns wide. The bar on the left marks the field you are in. JIRA-1240 came with the post and has no record yet, so it is ticked in the detected list. JIRA-1234 was saved before and not sent, so it waits unticked in the existing list. A wider terminal shows the longer hint, with <code>move in list</code>.</figcaption>
 </figure>
-<p>Enter saves and Esc skips. The server is saved with the request: the <code>--server</code> you gave, else your profile's server, else the address rbt printed, marked as worked out from the output.</p>
+<p>Enter saves and Esc skips. Enter files the request under the ticked detected IDs, then the IDs you typed, then the ticked existing bugs. The server is saved with the request: the <code>--server</code> you gave, else your profile's server, else the address rbt printed, marked as worked out from the output.</p>
 <p>Without a terminal there is no form, and what happens depends on bug IDs:</p>
 <ul>
 <li>A post that carries bug IDs is saved by itself. The alias is the one the form would suggest, the request is filed under those bugs, and one line on stderr says so.</li>
@@ -907,7 +910,7 @@ rbt post --server=https://rb.example.com --repository=core --target-groups=core 
 space pick • ↑/↓ ctrl+n/p move • ctrl+a all/none • enter post • esc post without • ctrl+c abort</code></pre>
 <figcaption><code>rbt post</code> on the branch above. Space ticks or unticks, Enter posts. On a narrow terminal the hint leaves out ctrl+a and ctrl+c, which still work.</figcaption>
 </figure>
-<p>Every ID found, ticked or not, is filled in the <code>new bug (optional)</code> field of the save form after the post, so you can still keep it in your own record. Without a terminal nothing is asked and nothing found this way is sent.</p>
+<p>Every ID found that you have not saved before shows in the <code>detected bugs (space picks)</code> list of the save form after the post. It is ticked when it was sent and not ticked when it was not, and you can tick it to keep it in your own record. An ID found that you saved before is in <code>existing bugs (space picks)</code> instead, and it is ticked only when it was sent. Without a terminal nothing is asked, nothing found this way is sent, and only the IDs that were sent are recorded, as before.</p>
 <p><strong>Your own patterns.</strong> If your tracker's IDs look different, give the profile its own <a href="glossary.html#bug-pattern">bug patterns</a> in <code>bug_patterns</code>. Each entry is a regular expression, matched against the branch name and the commit messages, as written. The first group in parentheses is the ID, or the whole match when the pattern has no group. Once a profile has any pattern of its own, the built-in one is not used for it. An ID that your own pattern finds in the branch name is sent without asking, as long as it is the only ID found. When a second one turns up, in the branch name or in a commit, all of them go on the checklist, with the branch ones ticked. For a tracker that writes <code>Bug 123456</code>, where the ID is the number:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review profile add bugs --server https://rb.example.com --bug-pattern '[Bb]ug[ _-]?([0-9]+)'
@@ -1169,17 +1172,31 @@ https://rb.example.com/r/4567/diff/</code></pre>
 </figure>
 <h3 id="searching"><a class="anchor" href="#searching">Searching</a></h3>
 <p><code>review search</code> opens the <a href="glossary.html#picker">picker</a> over your aliases and bugs, and what you type narrows the list by fuzzy matching. Words after the command pre-fill the search, so <code>review search login</code> opens it already filtered. Put <code>alias:</code> or <code>bug:</code> before the words to search only that kind, as in <code>review search bug:JIRA</code>.</p>
-<p>The picker shows review requests and bugs in two sections, see <a href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a>. Picking a review request prints one line on stdout: the alias, server, number and review address, separated by tabs. Picking a bug prints <code>bug:</code> and its ID, a tab and its title. Either line can be handed to another command. The picker only opens in a real terminal; its keys are in <a href="#picking-a-name">When a name is missing or unclear</a>.</p>
-<p>When the bug has a link, because its profile has a <code>bug_url</code>, a pick also prints the link on stderr, as <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>. It goes to stderr, so <code>review update "$(review search ...)"</code> still gets only the line it needs.</p>
+<p>The picker shows review requests and bugs in two sections, see <a href="#telling-aliases-from-bugs">Telling aliases and bugs apart</a>. The picker only opens in a real terminal; its keys are in <a href="#picking-a-name">When a name is missing or unclear</a>.</p>
+<p>On a terminal a pick prints a labelled block on stdout. A review request shows <code>alias</code>, <code>request</code> (its number and server), <code>bugs</code>, <code>url</code> and, when it has one, <code>note</code>. A bug shows <code>bug</code>, <code>title</code>, <code>requests</code> and, when its profile has a <code>bug_url</code>, <code>link</code>. Long text is cut at 80 columns with <code>…</code>, but the <code>url</code> and <code>link</code> lines are never cut, so you can always copy them.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
-p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/
+alias    p72-fix
+request  #4567 on rb.example.com
+bugs     JIRA-1234, JIRA-1240
+url      https://rb.example.com/r/4567/
 <span class="p">$ </span>review search 1240
+bug      JIRA-1240
+title    second login bug
+requests 1 (p72-fix)
+link     https://jira.example/browse/JIRA-1240</code></pre>
+<figcaption>Each time the picker opened, Enter picked a row and the picker went away. The second time Tab moved to the bugs section first.</figcaption>
+</figure>
+<p>When the output is captured, piped or sent to a file, as in <code>$(...)</code>, <code>| cat</code> or <code>&gt; file</code>, a pick prints one line instead, the same as before. A review request prints the alias, server, number and review address, separated by tabs. A bug prints <code>bug:</code> and its ID, a tab and its title, and its link, if any, goes to stderr as <code>bug JIRA-1234: https://jira.example/browse/JIRA-1234</code>:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>review search fix | cat
+p72-fix	https://rb.example.com	4567	https://rb.example.com/r/4567/
+<span class="p">$ </span>review search 1240 | cat
 <span class="e">bug JIRA-1240: https://jira.example/browse/JIRA-1240</span>
 bug:JIRA-1240	second login bug</code></pre>
-<figcaption>Each time the picker opened, Enter picked a row and the picker went away. The second time Tab moved to the bugs section first. The gaps are real tabs.</figcaption>
+<figcaption>The same two picks with the output piped. The gaps are real tabs.</figcaption>
 </figure>
-<p>Both lines are made for <code>review update "$(review search fix)"</code>: <code>update</code> reads the name from the start of the line, and <code>bug:</code> tells it the name is a bug. Without a terminal the command lists what it holds on stderr, prints nothing on stdout, and exits 75:</p>
+<p>Both lines are made for <code>review update "$(review search fix)"</code>, which works as before: <code>update</code> reads the name from the start of the line, and <code>bug:</code> tells it the name is a bug. Without a terminal the command lists what it holds on stderr, prints nothing on stdout, and exits 75:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>review search fix
 <span class="e">review search</span>
@@ -1423,7 +1440,7 @@ nothing removed</code></pre>
 </tr>
 <tr>
 <td><code>review search [WORDS]</code></td>
-<td>Picks a review request or a bug by fuzzy search, in two sections. <code>alias:</code> or <code>bug:</code> before the words keeps one kind. <code>--action</code> adds a menu.</td>
+<td>Picks a review request or a bug by fuzzy search, in two sections, and shows it as a labelled block on a terminal. <code>alias:</code> or <code>bug:</code> before the words keeps one kind. <code>--action</code> adds a menu.</td>
 </tr>
 </tbody>
 </table>
@@ -1441,7 +1458,7 @@ verbs:
   review bug      bugs that hold review requests: add, ls, show, edit, rm
   review link     link a repo or a pattern like 'p7*' to a rbt profile; link ls lists links
   review profile  rbt profiles: add, ls, use, edit, rm; alone it shows the one in use
-  review search   pick a saved review request or bug by fuzzy search; a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
+  review search   pick a saved review request or bug by fuzzy search; on a terminal it is shown as a labelled block, and captured or piped a request is printed as alias, server, id and URL, a bug as bug:&lt;ID&gt; and its title, and either line works as update's name; alias: or bug: before the query keeps only that kind
   review unlink   remove the link of this repo, or of the key given; else pick it
   review update   post new changes to the review request an alias or bug names, refused on any other server; no name, or one that names nothing or both kinds, picks it; alias:/bug: forces the kind; a request filed under bugs also sends them (--bugs-closed; --no-bugs skips)
 
