@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,14 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 // developer's real config.
 func isolateEnv(t *testing.T) {
 	t.Helper()
+	// Drop every MW_* variable the test process inherited (a CI job may set
+	// MW_DEFAULT_SOURCE, for example), so add-ons see only what the test sets.
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "MW_") {
+			t.Setenv(k, "") // registers the restore
+			os.Unsetenv(k)
+		}
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("MW_CONFIG_DIR", home+"/config")
