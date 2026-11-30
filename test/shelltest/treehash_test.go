@@ -8,8 +8,9 @@ import (
 // TestTreehashDropsEmulatorCache: the amd64 emulator of an arm64 Docker engine
 // (Rosetta) creates <cache home>/rosetta the first time an amd64 binary runs
 // in a home, so a treehash before and after a command would differ by it on
-// the amd64 pass only. treehash leaves out every .cache/rosetta entry, and a
-// .cache folder that holds nothing else; any other .cache content still shows.
+// the amd64 pass only. treehash leaves out every .cache/rosetta entry, and
+// every .cache folder that holds nothing else; any other .cache content still
+// shows.
 func TestTreehashDropsEmulatorCache(t *testing.T) {
 	cases := []struct {
 		name string
@@ -52,10 +53,17 @@ func TestTreehashDropsEmulatorCache(t *testing.T) {
 			name: "a rosetta name elsewhere is not the emulator's",
 			in: []string{
 				"d/rosetta 755 dir",
-				"d/.cache 755 dir",
 				"d/work/.cache-rosetta 644 abc",
+				"d/work/x/.cache/rosettax 644 abc",
 			},
-			want: []string{"d/rosetta 755 dir", "d/.cache 755 dir", "d/work/.cache-rosetta 644 abc"},
+			want: []string{"d/rosetta 755 dir", "d/work/.cache-rosetta 644 abc", "d/work/x/.cache/rosettax 644 abc"},
+		},
+		{
+			// before: an empty .cache; after: the emulator wrote into it.
+			// Both must read the same.
+			name: "empty cache folder reads the same before and after",
+			in:   []string{"e 755 dir", "e/.cache 755 dir"},
+			want: []string{"e 755 dir"},
 		},
 		{
 			name: "absent dir line untouched",

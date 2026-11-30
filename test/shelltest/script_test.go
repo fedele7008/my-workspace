@@ -132,7 +132,8 @@ func cmdMkclones(ts *testscript.TestScript, neg bool, args []string) {
 // that does not exist gives the line `<dir> absent`. Two runs that print the same
 // file prove nothing under the directories changed: no file added or removed, no
 // content or mode changed. Modification times are not part of the line. <out>
-// must live outside the hashed directories.
+// must live outside the hashed directories. The amd64 emulator's cache folder
+// is left out (dropEmulatorCache).
 func cmdTreehash(ts *testscript.TestScript, neg bool, args []string) {
 	if neg {
 		ts.Fatalf("unsupported: ! treehash")
@@ -187,6 +188,7 @@ func cmdTreehash(ts *testscript.TestScript, neg bool, args []string) {
 		}
 	}
 	sort.Strings(lines)
+	lines = dropEmulatorCache(lines)
 	if err := os.WriteFile(ts.MkAbs(args[0]), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		ts.Fatalf("treehash: %v", err)
 	}
@@ -274,5 +276,45 @@ func pinScriptEnv(env *testscript.Env) error {
 	return nil
 }
 
-// dropEmulatorCache leaves treehash lines as they are (red stub).
-func dropEmulatorCache(lines []string) []string { return lines }
+// emulatorCache is the folder the amd64 emulator of an arm64 Docker engine
+// (Rosetta) creates under the cache home ($XDG_CACHE_HOME, else ~/.cache) the
+// first time an amd64 binary runs there.
+const emulatorCache = ".cache/rosetta"
+
+// dropEmulatorCache removes from treehash lines every entry at or under a
+// .cache/rosetta folder, and every .cache folder that holds nothing else (also
+// one that was empty before the emulator wrote into it), so the amd64 pass sees
+// the same tree as a native lane. my-workspace never writes there; any other
+// .cache content is kept (the internal/doctor test helper of the same name
+// does this for one home).
+func dropEmulatorCache(lines []string) []string {
+	isEmu := func(rel string) bool {
+		return rel == emulatorCache || strings.HasSuffix(rel, "/"+emulatorCache) ||
+			strings.HasPrefix(rel, emulatorCache+"/") || strings.Contains(rel, "/"+emulatorCache+"/")
+	}
+	var out []string
+	for _, l := range lines {
+		if rel, _, _ := strings.Cut(l, " "); !isEmu(rel) {
+			out = append(out, l)
+		}
+	}
+	// A .cache folder line stays only when another kept line lies under it.
+	kept := out[:0:0]
+	for _, l := range out {
+		rel, _, _ := strings.Cut(l, " ")
+		if rel == ".cache" || strings.HasSuffix(rel, "/.cache") {
+			other := false
+			for _, o := range out {
+				if or, _, _ := strings.Cut(o, " "); strings.HasPrefix(or, rel+"/") {
+					other = true
+					break
+				}
+			}
+			if !other {
+				continue
+			}
+		}
+		kept = append(kept, l)
+	}
+	return kept
+}

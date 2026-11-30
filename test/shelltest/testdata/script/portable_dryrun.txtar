@@ -42,7 +42,9 @@ stderr 'import \(dry run\): backups would go to '
 treehash after b
 cmp before after
 ! exists b/.local/state/my-workspace/backups
-! exists b/.cache
+# The cache dir stays unwritten. Only my-workspace's own folder is checked: the
+# amd64 emulator of an arm64 Docker engine creates b/.cache/rosetta by itself.
+! exists b/.cache/my-workspace
 
 # The plan was the truth: the real import makes exactly those changes.
 exec my-workspace import $WORK/a.mwbundle
