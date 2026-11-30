@@ -2,10 +2,13 @@ package fsutil
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -254,5 +257,152 @@ func TestGCStaleMatching(t *testing.T) {
 	}
 	if _, err := GCStaleMatching(dir, nil, 0o600, time.Hour); err == nil {
 		t.Error("nil pattern accepted")
+	}
+}
+
+// failingReader yields some bytes, then an error, like a gunzip that hits a
+// corrupt block halfway.
+type failingReader struct{ sent bool }
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	if !f.sent {
+		f.sent = true
+		return copy(p, "partial new content"), nil
+	}
+	return 0, errors.New("read failed")
+}
+
+// TestInstallFile pins the placement contract of an installed executable
+// (T-04.2-02): missing folders are created 0755 and the file gets the given
+// mode; a symlink at dst is replaced by a regular file without writing through
+// it; a failing reader leaves no temp file and the old dst intact. Modes are
+// read back with Stat, never relied on for access (the Docker build stage runs
+// as root).
+func TestInstallFile(t *testing.T) {
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+
+	t.Run("creates folders and sets mode", func(t *testing.T) {
+		base := t.TempDir()
+		dst := filepath.Join(base, "a", "b", "bin", "my-workspace")
+		data := []byte("#!/bin/sh\necho new\n")
+		if err := InstallFile(dst, bytes.NewReader(data), 0o755); err != nil {
+			t.Fatalf("InstallFile(%s): %v", dst, err)
+		}
+		for _, d := range []string{"a", "a/b", "a/b/bin"} {
+			fi, err := os.Stat(filepath.Join(base, d))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !fi.IsDir() || fi.Mode().Perm() != 0o755 {
+				t.Errorf("%s: mode %v, want a 0755 directory", d, fi.Mode())
+			}
+		}
+		fi, err := os.Lstat(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o755 {
+			t.Errorf("dst mode %v, want a regular 0755 file", fi.Mode())
+		}
+		if got, _ := os.ReadFile(dst); !bytes.Equal(got, data) {
+			t.Errorf("dst holds %q, want %q", got, data)
+		}
+		// A second install with another mode replaces content and mode.
+		if err := InstallFile(dst, strings.NewReader("v2"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fi, err = os.Lstat(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o644 {
+			t.Errorf("reinstalled dst mode %v, want 0644", fi.Mode())
+		}
+		if got, _ := os.ReadFile(dst); string(got) != "v2" {
+			t.Errorf("reinstalled dst holds %q, want v2", got)
+		}
+		assertNoTemp(t, filepath.Dir(dst))
+	})
+
+	t.Run("replaces a symlink without following it", func(t *testing.T) {
+		base := t.TempDir()
+		target := filepath.Join(base, "elsewhere", "victim")
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte("victim content"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(base, "bin", "my-workspace-repo")
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, dst); err != nil {
+			t.Fatal(err)
+		}
+		if err := InstallFile(dst, strings.NewReader("installed"), 0o755); err != nil {
+			t.Fatalf("InstallFile(%s): %v", dst, err)
+		}
+		fi, err := os.Lstat(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.Mode().IsRegular() {
+			t.Fatalf("dst mode %v, want a regular file in place of the symlink", fi.Mode())
+		}
+		if got, _ := os.ReadFile(dst); string(got) != "installed" {
+			t.Errorf("dst holds %q, want installed", got)
+		}
+		got, err := os.ReadFile(target)
+		if err != nil || string(got) != "victim content" {
+			t.Errorf("symlink target changed: %q, err %v", got, err)
+		}
+		if tfi, err := os.Stat(target); err != nil || tfi.Mode().Perm() != 0o600 {
+			t.Errorf("symlink target mode changed: %v, err %v", tfi.Mode(), err)
+		}
+		assertNoTemp(t, filepath.Dir(dst))
+	})
+
+	t.Run("failing reader leaves old dst and no temp", func(t *testing.T) {
+		base := t.TempDir()
+		dst := filepath.Join(base, "my-workspace")
+		if err := os.WriteFile(dst, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := InstallFile(dst, &failingReader{}, 0o755)
+		if err == nil {
+			t.Fatal("InstallFile with a failing reader returned nil")
+		}
+		if got, _ := os.ReadFile(dst); string(got) != "old" {
+			t.Errorf("dst holds %q after a failed install, want old", got)
+		}
+		assertNoTemp(t, base)
+	})
+
+	t.Run("failing reader into a new dir leaves no dst", func(t *testing.T) {
+		base := t.TempDir()
+		dst := filepath.Join(base, "bin", "my-workspace")
+		if err := InstallFile(dst, &failingReader{}, 0o755); err == nil {
+			t.Fatal("InstallFile with a failing reader returned nil")
+		}
+		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+			t.Errorf("dst exists after a failed install (lstat err %v)", err)
+		}
+		assertNoTemp(t, filepath.Dir(dst))
+	})
+}
+
+// assertNoTemp fails if dir holds a leftover InstallFile temp file.
+func assertNoTemp(t *testing.T, dir string) {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Errorf("leftover temp file %s in %s", e.Name(), dir)
+		}
 	}
 }
