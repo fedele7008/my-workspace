@@ -360,18 +360,36 @@ release-snapshot: export MW_LATEST_SOURCE := $(MW_LATEST_SOURCE)
 RELEASE_BUILD_ARGS := -f test/release/Dockerfile.release --target dist \
 	--build-arg GORELEASER_IMAGE --build-arg MW_VERSION --build-arg MW_DEFAULT_SOURCE \
 	--build-arg MW_LATEST_SOURCE --build-arg SOURCE_DATE_EPOCH \
-	--output type=local,dest=$(RELEASE_DIST) $(if $(filter 1,$(RELEASE_NO_CACHE)),--no-cache)
-# RELEASE_DIST is deleted before every run, so it must be a relative path inside the
-# checkout: no leading /, no .. component, not the checkout itself.
-RELEASE_DIST_CHECK = case "$(RELEASE_DIST)" in \
-	"" | . | ./ | /* | .. | ../* | */.. | */../* | -*) \
-		echo "release: RELEASE_DIST '$(RELEASE_DIST)' must be a relative path inside the checkout" >&2; exit 2 ;; \
-	esac
+	--output type=local,dest="$$RELEASE_DIST" $(if $(filter 1,$(RELEASE_NO_CACHE)),--no-cache)
+# RELEASE_DIST is deleted before every run, so release-dist-check (the first step of
+# release-snapshot) only accepts a folder this recipe may delete: a relative path inside
+# the checkout (not .git, no .. component) of letters, digits and . _ - / only (so
+# nothing reaches the shell or a buildx option), with no file git tracks under it, and
+# either missing, empty or ignored by git (like dist and build). The value reaches the
+# shell through the environment, never through recipe text.
+release-snapshot release-dist-check: export RELEASE_DIST := $(RELEASE_DIST)
 
-.PHONY: release-snapshot release-clean build-embedded
+.PHONY: release-snapshot release-dist-check release-clean build-embedded
 
-release-snapshot:
-	@set -u; $(RELEASE_DIST_CHECK); \
+release-dist-check:
+	@set -u; d="$$RELEASE_DIST"; \
+	bad() { echo "release: RELEASE_DIST '$$d' $$1" >&2; exit 2; }; \
+	case "$$d" in \
+		"" | . | ./ | /* | .. | ../* | */.. | */../* | -* | .git | .git/* | ./.git | ./.git/*) \
+			bad "must be a relative path inside the checkout, not .git" ;; \
+		*[!A-Za-z0-9._/-]*) \
+			bad "may hold only letters, digits and . _ - /" ;; \
+	esac; \
+	[ -z "$$(git ls-files -- "$$d" 2>/dev/null)" ] \
+		|| bad "holds files that git tracks: it is deleted before each run"; \
+	if [ -e "$$d" ] || [ -h "$$d" ]; then \
+		if [ -d "$$d" ] && [ -z "$$(command ls -A "$$d" 2>/dev/null)" ]; then :; \
+		elif git check-ignore -q -- "$$d" 2>/dev/null; then :; \
+		else bad "exists, is not empty and git does not ignore it: it is deleted before each run"; fi; \
+	fi
+
+release-snapshot: release-dist-check
+	@set -u; \
 	case "$$MW_VERSION" in \
 		"" | *[!0-9A-Za-z.+-]*) echo "release-snapshot: MW_VERSION '$$MW_VERSION': use letters, digits, '.', '+' or '-'" >&2; exit 2 ;; \
 	esac; \
@@ -380,7 +398,7 @@ release-snapshot:
 		|| { echo "release-snapshot: cannot read the last commit time (set SOURCE_DATE_EPOCH)" >&2; exit 1; }; \
 	fi; \
 	export SOURCE_DATE_EPOCH; \
-	rm -rf "$(RELEASE_DIST)"; \
+	rm -rf "$$RELEASE_DIST"; \
 	if [ -n "$(MW_BUILDER)" ]; then \
 		$(ENSURE_BUILDER) || { echo "release-snapshot: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
 		$(DOCKER) buildx build --builder $(MW_BUILDER) $(RELEASE_BUILD_ARGS) . || exit 1; \
@@ -395,7 +413,7 @@ release-snapshot:
 		fi; \
 		[ "$$status" = 0 ] || exit 1; \
 	fi; \
-	sh test/release/check-dist.sh "$(RELEASE_DIST)" "$$MW_VERSION"
+	sh test/release/check-dist.sh "$$RELEASE_DIST" "$$MW_VERSION"
 
 # Delete the release outputs: dist, build (staged add-ons, build-embedded output) and
 # the staged embed payload.
