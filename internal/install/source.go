@@ -73,11 +73,9 @@ func ResolveSource(flag, env, cfg string) (spec, origin string, err error) {
 	return "", "", ErrNoSource
 }
 
-// httpGet fetches rawURL, failing past max bytes. A variable so tests can stub
-// the network.
-var httpGet = func(ctx context.Context, rawURL string, max int64) (io.ReadCloser, error) {
-	return nil, errors.New("downloads are not available in this build")
-}
+// httpGet fetches rawURL, failing past max bytes (getHTTP). A variable so
+// tests can stub the network.
+var httpGet = getHTTP
 
 // ParseSource turns a source spec into a Source for version. A {version} in
 // spec is replaced with version, which must then match VersionRE (a non-empty
@@ -319,10 +317,17 @@ func (s *fileSource) Close() error {
 	return err
 }
 
-// tooLarge is the refusal of a file past its cap.
-func tooLarge(name string, max int64) error {
-	return fmt.Errorf("%s is larger than the %s cap", name, sizeText(max))
+// capError is the refusal of a file past its cap.
+type capError struct {
+	name string
+	max  int64
 }
+
+func (e *capError) Error() string {
+	return fmt.Sprintf("%s is larger than the %s cap", e.name, sizeText(e.max))
+}
+
+func tooLarge(name string, max int64) error { return &capError{name: name, max: max} }
 
 // capReader fails a read once more than max bytes came through.
 type capReader struct {

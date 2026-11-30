@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,9 +217,11 @@ func TestFetchRedirectDowngrade(t *testing.T) {
 		io.WriteString(w, "x")
 	}))
 	t.Cleanup(plain.Close)
-	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	secure := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
 	}))
+	secure.Config.ErrorLog = log.New(io.Discard, "", 0) // the refused handshake below
+	secure.StartTLS()
 	t.Cleanup(secure.Close)
 
 	src, err := ParseSource(secure.URL+"/rel", "")
