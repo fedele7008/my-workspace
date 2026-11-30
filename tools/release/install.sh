@@ -1,0 +1,179 @@
+#!/bin/sh
+# my-workspace bootstrap installer.
+#
+# Usage:
+#   curl -fsSL <release>/install.sh | sh -s -- [my-workspace install flags]
+#   wget -qO- <release>/install.sh | sh -s -- --addons repo,rbt
+#
+# It downloads the my-workspace core for this CPU and checksums.txt, checks
+# the core's sha256 and only then runs `my-workspace install` with your flags.
+# Everything else (add-ons, the shell hook, questions) is done by the core.
+#
+# Environment:
+#   MW_INSTALL_SOURCE  where to download from: an http(s) URL or an absolute
+#                      folder path holding the release files. It may contain
+#                      {version}. The core is told the same source.
+#   MW_VERSION         the release to install (letters, digits, . + -);
+#                      default: the latest release.
+#
+# The whole script is made of functions and the last line is the only
+# command, so a download cut short runs nothing.
+
+set -eu
+
+# stamped_sources sets the built-in sources. The release tool replaces the
+# two tokens; a copy that was not stamped stops with a hint.
+stamped_sources() {
+  default_source='__MW_DEFAULT_SOURCE__'
+  latest_source='__MW_LATEST_SOURCE__'
+}
+
+say() {
+  printf 'install.sh: %s\n' "$*" >&2
+}
+
+die() {
+  say "$@"
+  exit 1
+}
+
+# pick_source sets src: MW_INSTALL_SOURCE, else the versioned default when
+# MW_VERSION is set, else the latest release. {version} is then replaced
+# with a checked MW_VERSION.
+pick_source() {
+  stamped_sources
+  if [ -n "${MW_INSTALL_SOURCE:-}" ]; then
+    src=$MW_INSTALL_SOURCE
+  else
+    if [ -n "${MW_VERSION:-}" ]; then
+      src=$default_source
+    else
+      src=$latest_source
+    fi
+    case "$src" in
+      '' | __*)
+        die "this copy of install.sh has no default source: set MW_INSTALL_SOURCE"
+        ;;
+    esac
+  fi
+  version=${MW_VERSION:-}
+  if [ -n "$version" ]; then
+    case "$version" in
+      *[!0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+-]*)
+        die "MW_VERSION may hold only letters, digits, '.', '+' and '-'"
+        ;;
+    esac
+    if [ "${#version}" -gt 64 ]; then
+      die "MW_VERSION is longer than 64 characters"
+    fi
+  fi
+  case "$src" in
+    *'{version}'*)
+      if [ -z "$version" ]; then
+        die "the source contains {version}: set MW_VERSION too"
+      fi
+      src=$(printf '%s\n' "$src" | sed "s/{version}/$version/g")
+      ;;
+  esac
+  case "$src" in
+    https://*) ;;
+    http://*) say "warning: $src is plain http, not encrypted" ;;
+    /*) ;;
+    *) die "the source must be an http(s) URL or an absolute folder path" ;;
+  esac
+}
+
+# pick_arch sets arch from uname; only linux amd64 and arm64 are released.
+pick_arch() {
+  os=$(uname -s)
+  if [ "$os" != Linux ]; then
+    die "my-workspace is for Linux only (this is $os)"
+  fi
+  cpu=$(uname -m)
+  case "$cpu" in
+    x86_64 | amd64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) die "unsupported CPU: $cpu (amd64 and arm64 only)" ;;
+  esac
+}
+
+# fetch copies source file $1 to $2: curl or wget for a URL, cp for a folder.
+fetch() {
+  case "$1" in
+    /*)
+      cp "$1" "$2" || die "cannot copy $1"
+      return 0
+      ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 15 --retry 2 -o "$2" "$1" ||
+      die "download failed: $1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$2" "$1" || die "download failed: $1"
+  else
+    die "need curl or wget to download"
+  fi
+}
+
+# sha256 prints the lowercase hex sha256 of file $1.
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  else
+    die "need sha256sum or shasum to check the download"
+  fi
+}
+
+cleanup() {
+  if [ -n "${tmp:-}" ]; then
+    rm -rf "$tmp"
+  fi
+}
+
+main() {
+  saved_umask=$(umask)
+  umask 077
+  tmp=
+  pick_arch
+  pick_source
+  bin=my-workspace_linux_$arch
+
+  tmp=$(mktemp -d) || die "cannot create a temporary folder"
+  trap cleanup EXIT
+  trap 'cleanup; exit 1' INT TERM HUP
+
+  say "downloading $bin from $src"
+  fetch "$src/checksums.txt" "$tmp/checksums.txt"
+  fetch "$src/$bin" "$tmp/$bin"
+
+  want=$(awk -v n="$bin" '$2 == n { print $1; exit }' "$tmp/checksums.txt")
+  case "$want" in
+    '' | *[!0123456789abcdef]*)
+      die "$bin is not listed in checksums.txt (wrong source?)"
+      ;;
+  esac
+  if [ "${#want}" -ne 64 ]; then
+    die "$bin is not listed in checksums.txt (wrong source?)"
+  fi
+  got=$(sha256 "$tmp/$bin")
+  if [ "$got" != "$want" ]; then
+    die "checksum mismatch for $bin: nothing was installed"
+  fi
+  chmod 0755 "$tmp/$bin"
+
+  # The core asks its questions on /dev/tty, so stdin is closed: under
+  # curl | sh stdin is this script. The user's own umask is restored so the
+  # installed folders and files get their normal modes.
+  status=0
+  (
+    umask "$saved_umask"
+    MW_INSTALL_SOURCE=$src
+    export MW_INSTALL_SOURCE
+    exec "$tmp/$bin" install "$@" </dev/null
+  ) || status=$?
+  exit "$status"
+}
+
+main "$@"

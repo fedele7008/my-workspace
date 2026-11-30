@@ -89,7 +89,7 @@ func TestInstallShRefusesBadSource(t *testing.T) {
 		"/srv/mirror",
 		"example.com/r",
 		"https://",
-		"https://user:secret@example.com/r",
+		"https://fake-user:fake-pass-for-tests@example.com/r",
 	}
 	for _, v := range bad {
 		if _, err := stampInstallSh(installShTemplate, v, testLatestSource); err == nil {
