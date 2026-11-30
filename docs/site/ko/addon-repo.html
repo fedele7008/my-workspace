@@ -55,7 +55,11 @@
 <nav class="toc" aria-label="이 페이지의 내용">
 <p>이 페이지의 내용</p>
 <ul>
-<li><a href="#quick-start">빠른 시작</a></li>
+<li><a href="#quick-start">빠른 시작</a>
+<ul>
+<li><a href="#install-and-remove">애드온 설치하고 제거하기</a></li>
+</ul>
+</li>
 <li><a href="#repo-commands">명령</a>
 <ul>
 <li><a href="#repo-clone">repo clone</a></li>
@@ -82,12 +86,14 @@
 </ul>
 </nav>
 <h2 id="quick-start"><a class="anchor" href="#quick-start">빠른 시작</a></h2>
-<p><code>config.yaml</code>에서 한 번만 켜 두면 그 뒤로 여는 셸마다 함수가 생겨요. 아래 줄을 추가하세요(<a href="configuration.html#config-yaml">설정</a> 참고).</p>
+<p><a href="getting-started.html#install-my-workspace">시작하기</a>처럼 <code>--addons repo</code>로 my-workspace를 설치했다면 애드온은 이미 설치돼 있고 켜져 있어요. 그렇지 않다면 언제든 명령 하나로 설치하고 켤 수 있어요.</p>
+<pre><code>my-workspace addons install repo</code></pre>
+<p>애드온은 코어 파일에서 꺼내니 네트워크가 필요 없어요. 추가될 함수 두 개를 보여 주고, y/N을 물어본 뒤, <code>config.yaml</code>에서 애드온을 켜 줘요. 그 뒤로 여는 셸마다 함수가 생겨요.</p>
+<p>애드온이 설치됐지만 꺼져 있다면 <code>my-workspace addons enable repo</code>가 같은 질문으로 켜 줘요. <code>config.yaml</code>에서 직접 켜도 돼요(<a href="configuration.html#config-yaml">설정</a> 참고).</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
     enabled: true</code></pre>
-<p>파일을 직접 고치고 싶지 않다면 <code>my-workspace addons enable repo</code>를 실행하세요. 추가될 함수 두 개를 보여 주고, y/N을 물어본 뒤, <code>config.yaml</code>에서 애드온을 켜 줘요.</p>
 <p>새 셸을 여세요. <code>repo</code>는 목록을 관리하고 이동도 할 수 있고, <code>rj</code>는 이동만 해요. 두 이름 모두 바꿀 수 있어요. <a href="#renaming-the-functions">함수 이름 바꾸기</a>를 보세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
@@ -107,6 +113,18 @@ addons:
 <li><a href="#repo-jump"><code>rj NAME</code></a>: 어디서든 프로필로 이동</li>
 </ul>
 <p>처음이라면 <a href="getting-started.html">시작하기</a>에서 이 과정을 한 단계씩 따라 해 보세요.</p>
+<h3 id="install-and-remove"><a class="anchor" href="#install-and-remove">애드온 설치하고 제거하기</a></h3>
+<p>처음 설치한 뒤에도 언제든 repo 애드온을 추가하거나 제거할 수 있어요. 명령 세 개로 관리해요.</p>
+<pre><code>my-workspace addons install repo
+my-workspace addons list
+my-workspace addons uninstall repo</code></pre>
+<ul>
+<li><code>addons install repo</code>는 위에서처럼 애드온을 설치하고 켜요.</li>
+<li><code>addons list</code>는 애드온이 설치돼 있는지, 켜져 있는지, 버전과 출처를 보여 줘요.</li>
+<li><code>addons uninstall repo</code>는 애드온을 끄고 프로그램을 지워요. <code>repo.yaml</code>에 든 저장소 목록과 <code>config.yaml</code>의 설정은 남기 때문에, <code>addons install repo</code>로 모두 되돌릴 수 있어요. 체크아웃은 절대 건드리지 않아요.</li>
+<li><code>--purge</code>를 붙이면 <code>repo.yaml</code>도 지워요. 지울 파일을 보여 주고 먼저 y/N을 물어보고, 터미널이 없으면 <code>--yes</code>가 필요해요. 지운 목록은 되돌릴 수 없으니, 나중에 쓸 수도 있다면 먼저 내보내 두세요. <a href="#moving-and-checking-your-repos">저장소 옮기기와 점검하기</a>를 보세요.</li>
+</ul>
+<p>그다음 새 터미널을 열어야 함수가 생기거나 사라져요. 자세한 내용은 <a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>와 <a href="configuration.html#cmd-addons-uninstall">addons uninstall</a>에 있어요.</p>
 <h2 id="repo-commands"><a class="anchor" href="#repo-commands">명령</a></h2>
 <p>repo 애드온의 명령마다 아래에 같은 모양의 절이 하나씩 있어요. 무엇에 쓰는지, 사용법, 옵션, 예시, 참고 순서예요. <code>ls</code>는 <code>list</code>, <code>rm</code>은 <code>remove</code>, <code>mv</code>는 <code>move</code>, <code>add</code>는 <code>register</code>로도 쓸 수 있어요. 모든 명령은 <code>-h</code>도 받아요. <a href="#repo-help">repo help</a>를 보세요. <a href="getting-started.html#all-commands">한눈에 보는 모든 명령</a>에는 코어의 명령과 함께 정리되어 있어요.</p>
 <p>체크아웃으로 이동하려면 먼저 프로필이 있어야 해요. 체크아웃이 이미 디스크에 있는지에 따라 프로필을 만드는 방법이 세 가지 있어요. 없으면 <a href="#repo-clone">repo clone</a>, 이미 있으면 <a href="#repo-add">repo add</a>, 여러 개면 <a href="#repo-scan">repo scan</a>을 쓰세요.</p>

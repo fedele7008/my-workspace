@@ -84,7 +84,11 @@
 <p>이 페이지의 내용</p>
 <ul>
 <li><a href="#what-it-does">이 애드온이 하는 일</a></li>
-<li><a href="#quick-start">애드온 켜기</a></li>
+<li><a href="#quick-start">애드온 켜기</a>
+<ul>
+<li><a href="#install-and-remove">애드온 설치하고 제거하기</a></li>
+</ul>
+</li>
 <li><a href="#first-review">첫 리뷰 따라 하기</a></li>
 <li><a href="#how-the-wrapper-works">래퍼와 탈출구</a>
 <ul>
@@ -182,11 +186,13 @@
 <p>필요한 것은 이래요.</p>
 <ul>
 <li><code>PATH</code>에 있는 RBTools(<code>rbt</code> 명령)</li>
-<li>애드온 프로그램 <code>my-workspace-rbt</code>. repo 애드온과 같은 방식으로 찾아요. <a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>를 보세요.</li>
+<li>애드온 프로그램 <code>my-workspace-rbt</code>. 코어 파일에 들어 있어서 명령 하나로 설치해요.</li>
 <li>저장소를 프로필에 연결하고 싶다면 <a href="addon-repo.html">repo 애드온</a>. 연결할 때만 필요해요.</li>
 </ul>
-<p><code>my-workspace addons enable rbt</code>로 켜요. 터미널에서는 추가될 이름을 보여 주고, y/N을 묻고, 이름을 바꿀 기회를 줘요.</p>
-<p>그다음 질문을 하나 더 해요. 애드온의 <code>rbt</code>가 진짜 rbt의 이름을 가져가기 때문이에요. 진짜 rbt는 <code>rbt-ordinary</code>로 계속 쓸 수 있어요. 스크립트에서는 두 질문의 답을 미리 줘요.</p>
+<p>명령 하나로 애드온을 설치하고 켜요. 네트워크는 필요 없어요.</p>
+<pre><code>my-workspace addons install rbt</code></pre>
+<p>터미널에서는 추가될 이름을 보여 주고, y/N을 묻고, 이름을 바꿀 기회를 줘요. <code>--addons repo,rbt</code>로 my-workspace를 설치했다면 애드온은 이미 설치돼 있고, 이 질문도 설치 프로그램이 이미 했어요. 애드온이 설치됐지만 꺼져 있다면 <code>my-workspace addons enable rbt</code>가 같은 질문으로 켜 줘요.</p>
+<p>그다음 질문을 하나 더 해요. 애드온의 <code>rbt</code>가 진짜 rbt의 이름을 가져가기 때문이에요. 진짜 rbt는 <code>rbt-ordinary</code>로 계속 쓸 수 있어요. 스크립트에서는 두 질문의 답을 미리 줘요. <code>my-workspace addons install rbt --yes --allow-shadow rbt</code>는 설치하고 켜기까지 하고, 이미 설치된 애드온이라면 <code>addons enable</code>에 같은 플래그를 써요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons enable rbt --yes --allow-shadow rbt &lt;/dev/null
 my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
@@ -215,6 +221,19 @@ my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
 <span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span></code></pre>
 <figcaption>이 PATH에는 rbt가 없어요. RBTools를 설치한 뒤 켜기 명령을 다시 실행하세요. 아무것도 쓰지 않았어요.</figcaption>
 </figure>
+<p><code>addons install rbt</code>도 같은 지점에서 멈춰요. 애드온은 설치된 채 꺼져 있고, 명령은 1로 끝나요. RBTools를 설치한 뒤 <code>my-workspace addons enable rbt</code>를 실행하세요.</p>
+<h3 id="install-and-remove"><a class="anchor" href="#install-and-remove">애드온 설치하고 제거하기</a></h3>
+<p>처음 설치한 뒤에도 언제든 rbt 애드온을 추가하거나 제거할 수 있어요. 명령 세 개로 관리해요.</p>
+<pre><code>my-workspace addons install rbt
+my-workspace addons list
+my-workspace addons uninstall rbt</code></pre>
+<ul>
+<li><code>addons install rbt</code>는 위에서처럼 애드온을 설치하고 켜요.</li>
+<li><code>addons list</code>는 애드온이 설치돼 있는지, 켜져 있는지, 버전과 출처를 보여 줘요.</li>
+<li><code>addons uninstall rbt</code>는 애드온을 끄고 프로그램을 지워요. <code>rbt.yaml</code>에 든 프로필과 연결, <code>rbt.reviews.yaml</code>에 든 리뷰 별칭과 버그는 남기 때문에, <code>addons install rbt</code>로 모두 되돌릴 수 있어요. 진짜 rbt는 그동안에도 계속 동작해요.</li>
+<li><code>--purge</code>를 붙이면 <code>rbt.yaml</code>과 <code>rbt.reviews.yaml</code>도 지워요. 지울 파일을 보여 주고 먼저 y/N을 물어보고, 터미널이 없으면 <code>--yes</code>가 필요해요. 지운 파일은 되돌릴 수 없으니, 나중에 쓸 수도 있다면 먼저 내보내 두세요. <a href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a>를 보세요.</li>
+</ul>
+<p>그다음 새 터미널을 열어야 함수가 생기거나 사라져요. 자세한 내용은 <a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>와 <a href="configuration.html#cmd-addons-uninstall">addons uninstall</a>에 있어요.</p>
 <h2 id="first-review"><a class="anchor" href="#first-review">첫 리뷰 따라 하기</a></h2>
 <p>프로필이 하나도 없는 상태에서 리뷰 요청을 업데이트하기까지 따라가 봐요. 단계마다 자세한 내용이 있는 절로 가는 링크가 있어요. my-workspace 자체는 <a href="getting-started.html">시작하기</a>에서 다뤄요.</p>
 <h3 id="walk-save-profile"><a class="anchor" href="#walk-save-profile">설정을 프로필로 저장하기</a></h3>
@@ -1738,7 +1757,8 @@ rbt
 <p>세 단계로 해요. 앞의 두 단계는 내 컴퓨터의 소스 체크아웃에서 실행하고, 세 번째는 두 번째 단계가 열어 주는 샌드박스 안에서 실행해요.</p>
 <pre><code>make rb-up
 make sandbox
-cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... &amp;&amp; mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons &amp;&amp; install -m 0755 bin/my-workspace ~/.local/bin/ &amp;&amp; install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/</code></pre>
+cd ~/my-workspace &amp;&amp; make build-embedded EMBED_ARCH=$(go env GOARCH) &amp;&amp; build/my-workspace_linux_$(go env GOARCH) install --addons repo,rbt</code></pre>
+<p>세 번째 단계는 체크아웃에서 repo 애드온과 rbt 애드온이 들어 있는 코어를 빌드하고, 그 코어로 설치를 실행해요. 보통 설치와 같은 질문을 하니, <code>y</code>로 답해서 두 애드온을 모두 켜세요.</p>
 <p>처음 <code>make rb-up</code>이 가장 오래 걸려요. Docker가 약 1 GB를 받기 때문이에요. 끝나면 이런 것들이 생겨요.</p>
 <ul>
 <li>샌드박스 안에서는 <code>http://reviewboard.test/</code>, 브라우저에서는 <code>http://127.0.0.1:18088/</code>로 열리는 Review Board예요.</li>

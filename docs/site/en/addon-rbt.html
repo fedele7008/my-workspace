@@ -84,7 +84,11 @@
 <p>On this page</p>
 <ul>
 <li><a href="#what-it-does">What the add-on does</a></li>
-<li><a href="#quick-start">Turn it on</a></li>
+<li><a href="#quick-start">Turn it on</a>
+<ul>
+<li><a href="#install-and-remove">Install and remove the add-on</a></li>
+</ul>
+</li>
 <li><a href="#first-review">Your first review, step by step</a></li>
 <li><a href="#how-the-wrapper-works">The wrapper and the escape hatch</a>
 <ul>
@@ -182,11 +186,13 @@
 <p>You need:</p>
 <ul>
 <li>RBTools, the <code>rbt</code> command, on your <code>PATH</code>.</li>
-<li>The add-on program <code>my-workspace-rbt</code>, found the same way as the repo add-on, see <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a>.</li>
+<li>The add-on program <code>my-workspace-rbt</code>. The core file carries it, so one command installs it.</li>
 <li>The <a href="addon-repo.html">repo add-on</a>, if you want to link repos to profiles. Only linking needs it.</li>
 </ul>
-<p>Turn it on with <code>my-workspace addons enable rbt</code>. On a terminal it lists the names it adds, asks y/N, and lets you change the names.</p>
-<p>It then asks one more question, because the add-on's <code>rbt</code> takes over the name of your real rbt. The real one stays available as <code>rbt-ordinary</code>. In a script, answer both questions up front:</p>
+<p>Install the add-on and turn it on with one command. It needs no network:</p>
+<pre><code>my-workspace addons install rbt</code></pre>
+<p>On a terminal it lists the names it adds, asks y/N, and lets you change the names. If you installed my-workspace with <code>--addons repo,rbt</code>, the add-on is installed already, and the installer asked these questions. When the add-on is installed but off, <code>my-workspace addons enable rbt</code> turns it on with the same questions.</p>
+<p>It then asks one more question, because the add-on's <code>rbt</code> takes over the name of your real rbt. The real one stays available as <code>rbt-ordinary</code>. In a script, answer both questions up front: <code>my-workspace addons install rbt --yes --allow-shadow rbt</code> installs and turns it on, and for an add-on that is installed already, <code>addons enable</code> takes the same flags:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons enable rbt --yes --allow-shadow rbt &lt;/dev/null
 my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
@@ -215,6 +221,19 @@ my-workspace-rbt dev (/usr/local/bin/my-workspace-rbt) adds:
 <span class="e">my-workspace: cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</span></code></pre>
 <figcaption>This PATH has no rbt in it. Install RBTools, then run the enable command again. Nothing was written.</figcaption>
 </figure>
+<p><code>addons install rbt</code> stops at the same point: the add-on stays installed but off, and the command exits with 1. Install RBTools, then run <code>my-workspace addons enable rbt</code>.</p>
+<h3 id="install-and-remove"><a class="anchor" href="#install-and-remove">Install and remove the add-on</a></h3>
+<p>You can add and remove the rbt add-on at any time after the first install. Three commands manage it:</p>
+<pre><code>my-workspace addons install rbt
+my-workspace addons list
+my-workspace addons uninstall rbt</code></pre>
+<ul>
+<li><code>addons install rbt</code> installs the add-on and turns it on, as above.</li>
+<li><code>addons list</code> shows whether it is installed and on, its version and where it came from.</li>
+<li><code>addons uninstall rbt</code> turns it off and deletes the program. Your profiles and links in <code>rbt.yaml</code>, and your review aliases and bugs in <code>rbt.reviews.yaml</code>, stay, so <code>addons install rbt</code> brings everything back. The real rbt keeps working the whole time.</li>
+<li>Add <code>--purge</code> to delete <code>rbt.yaml</code> and <code>rbt.reviews.yaml</code> as well. It lists the files and asks y/N first, and without a terminal it needs <code>--yes</code>. Deleted files cannot be brought back, so export first if you may want them later, see <a href="#moving-to-another-machine">Moving to another machine</a>.</li>
+</ul>
+<p>Open a new terminal afterwards to get or drop the functions. More in <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a> and <a href="configuration.html#cmd-addons-uninstall">addons uninstall</a>.</p>
 <h2 id="first-review"><a class="anchor" href="#first-review">Your first review, step by step</a></h2>
 <p>This walk-through takes you from no profile to an updated review request. Each step links to the section with the details. <a href="getting-started.html">Getting started</a> covers my-workspace itself.</p>
 <h3 id="walk-save-profile"><a class="anchor" href="#walk-save-profile">Save your settings as a profile</a></h3>
@@ -1738,7 +1757,8 @@ rbt
 <p>There are three moves. The first two run on your machine, in the source checkout. The third runs inside the sandbox, which the second move opens:</p>
 <pre><code>make rb-up
 make sandbox
-cd ~/my-workspace &amp;&amp; CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/... &amp;&amp; mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons &amp;&amp; install -m 0755 bin/my-workspace ~/.local/bin/ &amp;&amp; install -m 0755 bin/my-workspace-repo bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/</code></pre>
+cd ~/my-workspace &amp;&amp; make build-embedded EMBED_ARCH=$(go env GOARCH) &amp;&amp; build/my-workspace_linux_$(go env GOARCH) install --addons repo,rbt</code></pre>
+<p>The third move builds a core with the repo and rbt add-ons inside it from the checkout, then runs its install. It asks the same questions as a normal install, so answer <code>y</code> to turn both add-ons on.</p>
 <p>The first <code>make rb-up</code> is the slow one, because Docker pulls about 1 GB. After it you have:</p>
 <ul>
 <li>A Review Board at <code>http://reviewboard.test/</code> inside the sandbox, and at <code>http://127.0.0.1:18088/</code> in your browser.</li>

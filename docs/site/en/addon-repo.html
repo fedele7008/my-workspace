@@ -55,7 +55,11 @@
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
-<li><a href="#quick-start">Quick start</a></li>
+<li><a href="#quick-start">Quick start</a>
+<ul>
+<li><a href="#install-and-remove">Install and remove the add-on</a></li>
+</ul>
+</li>
 <li><a href="#repo-commands">Commands</a>
 <ul>
 <li><a href="#repo-clone">repo clone</a></li>
@@ -82,12 +86,14 @@
 </ul>
 </nav>
 <h2 id="quick-start"><a class="anchor" href="#quick-start">Quick start</a></h2>
-<p>You turn the add-on on once in <code>config.yaml</code>, and every new shell has its functions from then on. Add these lines (see <a href="configuration.html#config-yaml">Configuration</a>):</p>
+<p>If you installed my-workspace with <code>--addons repo</code>, as <a href="getting-started.html#install-my-workspace">Getting started</a> does, the add-on is installed and on already. Otherwise one command installs it and turns it on, at any time:</p>
+<pre><code>my-workspace addons install repo</code></pre>
+<p>It takes the add-on from the core file, so it needs no network. It shows the two functions it adds, asks for a y/N, and turns the add-on on in <code>config.yaml</code>. From then on every new shell has its functions.</p>
+<p>When the add-on is installed but off, <code>my-workspace addons enable repo</code> turns it on with the same questions. You can also turn it on by hand in <code>config.yaml</code> (see <a href="configuration.html#config-yaml">Configuration</a>):</p>
 <pre><code class="language-yaml">schema: 1
 addons:
   repo:
     enabled: true</code></pre>
-<p>If you would rather not edit the file, run <code>my-workspace addons enable repo</code>. It shows the two functions it adds, asks for a y/N, and turns the add-on on in <code>config.yaml</code>.</p>
 <p>Open a new shell. <code>repo</code> manages your list and can also jump, and <code>rj</code> only jumps. You can rename both, see <a href="#renaming-the-functions">Renaming the functions</a>.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>repo clone ssh://git@example.com/acme/prod.git 7.2
@@ -107,6 +113,18 @@ addons:
 <li><a href="#repo-jump"><code>rj NAME</code></a> jumps to a profile from anywhere.</li>
 </ul>
 <p>New here? <a href="getting-started.html">Getting started</a> walks through all of this step by step.</p>
+<h3 id="install-and-remove"><a class="anchor" href="#install-and-remove">Install and remove the add-on</a></h3>
+<p>You can add and remove the repo add-on at any time after the first install. Three commands manage it:</p>
+<pre><code>my-workspace addons install repo
+my-workspace addons list
+my-workspace addons uninstall repo</code></pre>
+<ul>
+<li><code>addons install repo</code> installs the add-on and turns it on, as above.</li>
+<li><code>addons list</code> shows whether it is installed and on, its version and where it came from.</li>
+<li><code>addons uninstall repo</code> turns it off and deletes the program. Your list of repos in <code>repo.yaml</code> stays, and so do your settings in <code>config.yaml</code>, so <code>addons install repo</code> brings everything back. Your checkouts are never touched.</li>
+<li>Add <code>--purge</code> to delete <code>repo.yaml</code> as well. It lists the file and asks y/N first, and without a terminal it needs <code>--yes</code>. A deleted list cannot be brought back, so export first if you may want it later, see <a href="#moving-and-checking-your-repos">Moving and checking your repos</a>.</li>
+</ul>
+<p>Open a new terminal afterwards to get or drop the functions. More in <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a> and <a href="configuration.html#cmd-addons-uninstall">addons uninstall</a>.</p>
 <h2 id="repo-commands"><a class="anchor" href="#repo-commands">Commands</a></h2>
 <p>Every command of the repo add-on has one section below, built the same way: what it is for, its usage, its options, an example and notes. <code>ls</code> is also spelled <code>list</code>, <code>rm</code> is <code>remove</code>, <code>mv</code> is <code>move</code>, and <code>add</code> is <code>register</code>. Every command also accepts <code>-h</code>, see <a href="#repo-help">repo help</a>. <a href="getting-started.html#all-commands">All commands at a glance</a> lists them with the core's commands.</p>
 <p>A checkout needs a profile before you can jump to it. There are three ways to make one, depending on whether the checkout is on your disk yet: <a href="#repo-clone">repo clone</a> when it is not, <a href="#repo-add">repo add</a> for one you have, and <a href="#repo-scan">repo scan</a> for many.</p>
