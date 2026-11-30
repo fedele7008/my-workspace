@@ -47,7 +47,7 @@ func TestDoctorJSON(t *testing.T) {
 				sections = append(sections, c.Section)
 			}
 		}
-		if strings.Join(sections, ",") != "Shell hook,Config,Add-ons,Names" {
+		if strings.Join(sections, ",") != "Shell hook,Config,Add-ons,Install,Names" {
 			t.Errorf("sections = %v", sections)
 		}
 	})

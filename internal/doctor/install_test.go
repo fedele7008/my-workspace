@@ -118,7 +118,7 @@ func TestInstallSectionProblems(t *testing.T) {
 		f := newFixture(t)
 		f.installed()
 		f.record(func(r *install.Record) { r.Core.Version = "0.1.0" })
-		c, ok := find(installChecks(f.run()), "0.1.0")
+		c, ok := find(installChecks(f.run()), "installed.yaml records 0.1.0")
 		if !ok || c.Status != Warn || c.Fix != "my-workspace install" || !strings.Contains(c.Message, "test") {
 			t.Errorf("check = %+v", c)
 		}
