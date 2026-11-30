@@ -307,3 +307,26 @@ func TestManagedDirs(t *testing.T) {
 		t.Errorf("MW_ADDON_DIR: %v, want %v", got, want)
 	}
 }
+
+// TestPlaceAddonDirModeUmask: the add-on dir PlaceAddon creates is 0755 even under
+// umask 077, so a root install does not hide the shared dir from other users
+// (A-WR-03).
+func TestPlaceAddonDirModeUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	base := t.TempDir()
+	l := Layout{AddonDir: filepath.Join(base, "lib", "my-workspace", "addons")}
+	if _, err := PlaceAddon(placeReq(l, addonBytes, okCheck("repo", "9.9.9-test"))); err != nil {
+		t.Fatalf("PlaceAddon: %v", err)
+	}
+	for _, d := range []string{"lib", "lib/my-workspace", "lib/my-workspace/addons"} {
+		fi, err := os.Stat(filepath.Join(base, d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: mode %v, want 0755", d, fi.Mode().Perm())
+		}
+	}
+	noStage(t, l.AddonDir)
+}

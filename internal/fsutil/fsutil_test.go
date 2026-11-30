@@ -406,3 +406,68 @@ func assertNoTemp(t *testing.T, dir string) {
 		}
 	}
 }
+
+// TestMkdirAllShared: folders the call creates are 0755 whatever the umask, so a
+// root install under umask 077 does not make the shared add-on or bin dir
+// unreadable to everyone else (A-WR-03); a folder that already existed keeps its
+// mode.
+func TestMkdirAllShared(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+
+	base := t.TempDir()
+	pre := filepath.Join(base, "pre")
+	if err := os.Mkdir(pre, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(pre, "lib", "my-workspace", "addons")
+	if err := MkdirAllShared(dir, 0o755); err != nil {
+		t.Fatalf("MkdirAllShared: %v", err)
+	}
+	for _, d := range []string{"lib", "lib/my-workspace", "lib/my-workspace/addons"} {
+		fi, err := os.Stat(filepath.Join(pre, d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.IsDir() || fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: mode %v, want a 0755 directory", d, fi.Mode())
+		}
+	}
+	if fi, _ := os.Stat(pre); fi.Mode().Perm() != 0o700 {
+		t.Errorf("an existing folder changed to %v", fi.Mode())
+	}
+	// Idempotent, and an existing dir is left as it is.
+	if err := os.Chmod(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := MkdirAllShared(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o750 {
+		t.Errorf("an existing dir changed to %v", fi.Mode())
+	}
+	// A file in the way is an error.
+	f := filepath.Join(base, "file")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MkdirAllShared(filepath.Join(f, "x"), 0o755); err == nil {
+		t.Error("a file in the way: want an error")
+	}
+}
+
+// TestInstallFileUmask: InstallFile's new folders are 0755 under umask 077 too.
+func TestInstallFileUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	base := t.TempDir()
+	dst := filepath.Join(base, "p", "bin", "my-workspace")
+	if err := InstallFile(dst, strings.NewReader("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"p", "p/bin"} {
+		if fi, _ := os.Stat(filepath.Join(base, d)); fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: mode %v, want 0755", d, fi.Mode())
+		}
+	}
+}

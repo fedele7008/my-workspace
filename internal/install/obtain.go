@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
 	"my-workspace/pkg/protocol"
 )
@@ -145,7 +146,7 @@ func obtainFrom(ctx context.Context, src Source, r ObtainRequest, want string) (
 	if stage == "" {
 		stage = os.TempDir()
 	}
-	if err := os.MkdirAll(stage, 0o755); err != nil {
+	if err := fsutil.MkdirAllShared(stage, 0o755); err != nil {
 		return Origin{}, fmt.Errorf("create %s: %s", stage, pathReason(err))
 	}
 	path, sum, err := FetchVerified(ctx, src, asset, listed, f.SHA256, stage, MaxBinaryBytes)

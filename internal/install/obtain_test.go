@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"my-workspace/internal/embedded"
@@ -171,6 +173,27 @@ func TestObtainFromSource(t *testing.T) {
 	}
 	if c.Source != CleanSource(dir) {
 		t.Errorf("recorded source %q", c.Source)
+	}
+}
+
+// TestObtainStageDirModeUmask: a stage dir Obtain has to create is 0755 under
+// umask 077 too (A-WR-03).
+func TestObtainStageDirModeUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	dir := mkRelease(t, relOpts{name: "repo", version: "9.9.8-test", protocol: 1, body: addonBytes})
+	base := t.TempDir()
+	stage := filepath.Join(base, "lib", "addons")
+	o, err := Obtain(ObtainRequest{Name: "repo", Version: "9.9.8-test", CoreVersion: "9.9.9-test",
+		Arch: runtime.GOARCH, StageDir: stage, Source: dirSourceFunc(dir, nil)})
+	if err != nil {
+		t.Fatalf("Obtain: %v", err)
+	}
+	defer o.Cleanup()
+	for _, d := range []string{"lib", "lib/addons"} {
+		if fi, err := os.Stat(filepath.Join(base, d)); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: %v, %v; want a 0755 directory", d, fi, err)
+		}
 	}
 }
 

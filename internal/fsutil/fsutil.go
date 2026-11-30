@@ -65,15 +65,42 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// MkdirAllShared is os.MkdirAll(dir, perm) that also sets perm on every folder
+// it created, so the result does not depend on the umask: under root's umask 077
+// a bare MkdirAll(dir, 0o755) would make a shared add-on or bin dir 0700 and
+// every other user could no longer reach what is installed there (A-WR-03). A
+// folder that already existed is never touched.
+func MkdirAllShared(dir string, perm os.FileMode) error {
+	var created []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil {
+			break
+		}
+		created = append(created, d)
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	if err := os.MkdirAll(dir, perm); err != nil {
+		return err
+	}
+	for _, d := range created {
+		if err := os.Chmod(d, perm); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // InstallFile streams r into a temp file next to dst (named .<base>.tmp-*),
 // sets mode, fsyncs and renames it over dst, so a reader or an exec of dst sees
 // the whole old file or the whole new one. The directory is created 0755 when
-// missing. A symlink at dst is replaced by the rename, never written through,
+// missing (whatever the umask, see MkdirAllShared). A symlink at dst is replaced by the rename, never written through,
 // so the file it pointed to stays untouched. The temp file is removed on every
 // error. Renaming over a running executable is safe on Linux.
 func InstallFile(dst string, r io.Reader, mode os.FileMode) error {
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := MkdirAllShared(dir, 0o755); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".tmp-*")

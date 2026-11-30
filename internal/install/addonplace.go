@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"my-workspace/internal/config"
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
@@ -95,7 +96,7 @@ func PlaceAddon(r PlaceRequest) (Component, error) {
 	if r.Layout.AddonDir == "" || !filepath.IsAbs(r.Layout.AddonDir) {
 		return Component{}, errors.New("the add-on directory is not an absolute path")
 	}
-	if err := os.MkdirAll(r.Layout.AddonDir, 0o755); err != nil {
+	if err := fsutil.MkdirAllShared(r.Layout.AddonDir, 0o755); err != nil {
 		return Component{}, fmt.Errorf("create %s: %s", r.Layout.AddonDir, pathReason(err))
 	}
 	stage, err := os.MkdirTemp(r.Layout.AddonDir, stagePattern)
