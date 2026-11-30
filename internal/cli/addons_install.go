@@ -130,7 +130,16 @@ func runAddonsInstall(cmd *cobra.Command, args []string, from string, yes bool, 
 
 	failed := false
 	var done []installedAddon
+	interrupted := false
 	err = e.lock(func() error {
+		// Signals are caught only while add-ons are placed (not while waiting
+		// for the lock, nor for the questions asked later), so Ctrl-C and
+		// SIGTERM keep their default effect there.
+		stop := e.notify()
+		defer func() {
+			interrupted = e.interrupted()
+			stop()
+		}()
 		rec := install.Record{Schema: install.RecordSchema}
 		if !e.root {
 			// Root's state dir is not the user's: no record under root.
@@ -142,6 +151,9 @@ func runAddonsInstall(cmd *cobra.Command, args []string, from string, yes bool, 
 		}
 		placed := map[string]install.Component{}
 		for _, w := range wants {
+			if e.interrupted() {
+				break
+			}
 			want := w.version
 			if want == "" {
 				want = Version
@@ -153,6 +165,9 @@ func runAddonsInstall(cmd *cobra.Command, args []string, from string, yes bool, 
 			}
 			c, m, err := e.placeAddonVersion(w.name, w.version, from)
 			if err != nil {
+				if e.interrupted() {
+					break
+				}
 				failed = true
 				e.reportInstallFailure(w, want, err)
 				continue
@@ -181,6 +196,9 @@ func runAddonsInstall(cmd *cobra.Command, args []string, from string, yes bool, 
 	})
 	if err != nil {
 		return err
+	}
+	if interrupted {
+		return e.failInterrupted()
 	}
 
 	if e.root {
@@ -276,6 +294,7 @@ func (e *installEnv) placeAddonVersion(name, version, from string) (install.Comp
 		Arch:        runtime.GOARCH,
 		StageDir:    e.layout.AddonDir,
 		Source:      e.source(from, want),
+		Ctx:         e.context(),
 	})
 	if err != nil {
 		return install.Component{}, protocol.Manifest{}, err

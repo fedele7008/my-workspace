@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/embedded"
@@ -1036,4 +1038,96 @@ func TestInstallNamedAddonsSource(t *testing.T) {
 			t.Errorf("err %v, stderr %q", err, errb.String())
 		}
 	})
+}
+
+// interruptingObtain wraps the obtain seam: for the add-on named stopAt it
+// sends sig to this very process (the command has installed its own handler)
+// and waits for the request's context to end, as a download cut short would.
+// It records the add-ons it was asked for.
+func interruptingObtain(t *testing.T, stopAt string, sig syscall.Signal) *[]string {
+	t.Helper()
+	inner := obtainAddon
+	t.Cleanup(func() { obtainAddon = inner })
+	var asked []string
+	obtainAddon = func(r install.ObtainRequest) (install.Origin, error) {
+		asked = append(asked, r.Name)
+		if r.Ctx == nil {
+			t.Errorf("Obtain for %s got no context: signals are not wired", r.Name)
+			return inner(r)
+		}
+		if r.Name != stopAt {
+			return inner(r)
+		}
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-r.Ctx.Done():
+			return install.Origin{}, r.Ctx.Err()
+		case <-time.After(5 * time.Second):
+			t.Error("the signal did not cancel the context")
+			return inner(r)
+		}
+	}
+	return &asked
+}
+
+// TestInstallInterrupted (A-WR-01): SIGINT, SIGTERM or SIGHUP during an install
+// stops it between steps: what was placed is recorded, nothing later is
+// started, and the exit is 130 with a short line.
+func TestInstallInterrupted(t *testing.T) {
+	for name, sig := range map[string]syscall.Signal{"SIGINT": syscall.SIGINT, "SIGTERM": syscall.SIGTERM, "SIGHUP": syscall.SIGHUP} {
+		t.Run(name, func(t *testing.T) {
+			installHome(t)
+			setVersion(t, "9.9.9-test")
+			stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"), newFakeAddon("notes", "9.9.9-test"), newFakeAddon("todo", "9.9.9-test"))
+			asked := interruptingObtain(t, "notes", sig)
+			code, stderr := runInstallCLI(t, "--addons", "repo,notes,todo", "--yes", "--no-hook")
+			if code != 130 {
+				t.Fatalf("rc = %d\n%s", code, stderr)
+			}
+			if !slices.Equal(*asked, []string{"repo", "notes"}) {
+				t.Errorf("obtain asked for %v; nothing after the interrupt may start", *asked)
+			}
+			if !strings.Contains(stderr, "interrupted; run the command again to finish") {
+				t.Errorf("stderr lacks the interrupt line:\n%s", stderr)
+			}
+			if strings.Contains(stderr, "open a new terminal") {
+				t.Errorf("went on after the interrupt:\n%s", stderr)
+			}
+			rec := readRecord(t)
+			if _, ok := rec.Addons["repo"]; !ok || rec.Core == nil || len(rec.Addons) != 1 {
+				t.Errorf("record %+v core %+v: must describe exactly what was placed", rec.Addons, rec.Core)
+			}
+			if !exists(filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-repo")) || exists(filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-notes")) {
+				t.Error("the add-on dir does not match the record")
+			}
+			if ents, _ := filepath.Glob(filepath.Join(os.Getenv("MW_ADDON_DIR"), ".mw-stage-*")); len(ents) != 0 {
+				t.Errorf("staging debris: %v", ents)
+			}
+		})
+	}
+}
+
+// TestAddonsInstallInterrupted (A-WR-01): the same for `addons install`.
+func TestAddonsInstallInterrupted(t *testing.T) {
+	addonsInstallHome(t)
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"), newFakeAddon("notes", "9.9.9-test"), newFakeAddon("todo", "9.9.9-test"))
+	asked := interruptingObtain(t, "notes", syscall.SIGINT)
+	rc, out, errOut := addonsRun(t, "addons", "install", "repo", "notes", "todo", "--yes")
+	if rc != 130 || out != "" {
+		t.Fatalf("rc = %d, stdout %q\n%s", rc, out, errOut)
+	}
+	if !slices.Equal(*asked, []string{"repo", "notes"}) {
+		t.Errorf("obtain asked for %v", *asked)
+	}
+	if !strings.Contains(errOut, "interrupted; run the command again to finish") {
+		t.Errorf("stderr lacks the interrupt line:\n%s", errOut)
+	}
+	if _, ok := readRecord(t).Addons["repo"]; !ok {
+		t.Error("the add-on that was placed is not recorded")
+	}
+	if strings.Contains(errOut, "installed but not enabled") {
+		t.Errorf("enable ran after the interrupt:\n%s", errOut)
+	}
 }

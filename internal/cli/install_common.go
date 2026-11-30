@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -206,6 +209,39 @@ type installEnv struct {
 	// steps (hook, enable, record, cache) are the callers' to skip, and the
 	// lock lives in the add-on dir.
 	root bool
+	// ctx ends when the command is interrupted (SIGINT, SIGTERM or SIGHUP, see
+	// (*installEnv).notify); nil until then.
+	ctx context.Context
+}
+
+// notify makes e.ctx end when the process gets SIGINT, SIGTERM or SIGHUP, so a
+// download stops and the command can wind down between steps instead of dying
+// with temp files and half a record. The returned func restores the default
+// signal handling; call it when the command is done.
+func (e *installEnv) notify() (stop func()) {
+	parent := e.cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	e.ctx = ctx
+	return stop
+}
+
+// context is e.ctx, or a context that never ends before notify was called.
+func (e *installEnv) context() context.Context {
+	if e.ctx == nil {
+		return context.Background()
+	}
+	return e.ctx
+}
+
+// interrupted reports whether the command was interrupted.
+func (e *installEnv) interrupted() bool { return e.context().Err() != nil }
+
+// failInterrupted is the exit 130 of an interrupted install: one short line.
+func (e *installEnv) failInterrupted() error {
+	return e.fail(exitInterrupted, "interrupted; run the command again to finish")
 }
 
 // fail prints msg on stderr and returns an exitError with code.

@@ -347,7 +347,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 </tr>
 <tr>
 <td>130</td>
-<td>You pressed Ctrl-C.</td>
+<td>You pressed Ctrl-C, or the install got SIGTERM or SIGHUP, while files were being placed. It stops between steps and says <code>interrupted; run the command again to finish</code>. What was placed is in the install record, and temporary files are removed. Run the same command again.</td>
 </tr>
 </tbody>
 </table>

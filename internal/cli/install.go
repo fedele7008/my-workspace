@@ -271,7 +271,19 @@ func runInstall(cmd *cobra.Command, o installOpts) error {
 	placed := map[string]install.Component{}
 	manifests := map[string]protocol.Manifest{}
 	var order []string
+	interrupted := false
 	err = e.lock(func() error {
+		// Signals are caught only while the files are placed (not while waiting
+		// for the lock, nor for the questions asked later), so Ctrl-C and
+		// SIGTERM keep their default effect there.
+		stop := e.notify()
+		defer func() {
+			interrupted = e.interrupted()
+			stop()
+		}()
+		if e.interrupted() {
+			return e.failInterrupted()
+		}
 		core, err := install.InstallCore(exe, e.layout)
 		if err != nil {
 			return e.fail(1, "%v", err)
@@ -279,9 +291,15 @@ func runInstall(cmd *cobra.Command, o installOpts) error {
 		core.Version, core.InstalledAt, core.Source = Version, now, coreSource(o.from)
 		fmt.Fprintln(e.stderr, coreCh.line(home))
 		for _, n := range names {
+			if e.interrupted() {
+				break
+			}
 			ch := e.addonChange(rec, n)
 			c, m, err := e.placeAddon(n, o.from)
 			if err != nil {
+				if e.interrupted() {
+					break
+				}
 				failed = true
 				fmt.Fprintf(e.stderr, "my-workspace: add-on %s: %s\n", n, matcher.Sanitize(err.Error()))
 				continue
@@ -315,6 +333,9 @@ func runInstall(cmd *cobra.Command, o installOpts) error {
 	})
 	if err != nil {
 		return err
+	}
+	if interrupted {
+		return e.failInterrupted()
 	}
 
 	if e.root {
