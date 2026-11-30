@@ -279,6 +279,30 @@ func Inventory(managed []string) []Found {
 	return out
 }
 
+// removeFile is os.Remove (a test seam for the partial-failure cases of
+// RemoveAddon).
+var removeFile = os.Remove
+
+// PartialRemoveError is RemoveAddon's error when the add-on was in several
+// managed dirs and some copies were removed but others could not be (the other
+// dir is root-owned, say). The add-on is then still installed in Remaining, so a
+// caller that keeps a record must not treat this as "nothing happened"; use
+// errors.As to read Removed and Remaining. It wraps the underlying failures.
+type PartialRemoveError struct {
+	// Removed are the files removed, Remaining the files that stayed, both in
+	// managed-dir order.
+	Removed, Remaining []string
+	// Err is the joined removal failures.
+	Err error
+}
+
+func (e *PartialRemoveError) Error() string {
+	return fmt.Sprintf("removed %s, but not %s: %s", strings.Join(e.Removed, ", "),
+		strings.Join(e.Remaining, ", "), e.Err)
+}
+
+func (e *PartialRemoveError) Unwrap() error { return e.Err }
+
 // RemoveAddon removes the file my-workspace-<name> from every managed dir that
 // holds it and returns the first path removed (T-04.2-19). Only that exact name
 // is touched, decided with Lstat: a regular file or a symlink is removed (the
@@ -286,6 +310,12 @@ func Inventory(managed []string) []Found {
 // refused before anything is removed. An add-on in none of the managed dirs
 // (one found only on PATH, say) is refused with an error wrapping
 // ErrNotManaged.
+//
+// Every copy is attempted even when one fails (A-WR-06). If none could be
+// removed the error is a plain one and the path is "". If some could and some
+// could not, the path is the first one removed and the error is a
+// *PartialRemoveError, so the caller can say which copies are gone and which
+// stay instead of reporting a clean failure after a deletion.
 func RemoveAddon(name string, managed []string) (string, error) {
 	if !config.ValidAddonName(name) {
 		return "", fmt.Errorf("invalid add-on name %q", name)
@@ -312,10 +342,31 @@ func RemoveAddon(name string, managed []string) (string, error) {
 	if len(hits) == 0 {
 		return "", fmt.Errorf("%s is not in %s: %w", file, strings.Join(managed, ", "), ErrNotManaged)
 	}
+	var removed, remaining []string
+	var errs []error
 	for _, p := range hits {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("remove %s: %s", p, pathReason(err))
+		if err := removeFile(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			remaining = append(remaining, p)
+			errs = append(errs, fmt.Errorf("remove %s: %w", p, underlying(err)))
+			continue
 		}
+		removed = append(removed, p)
 	}
-	return hits[0], nil
+	switch {
+	case len(errs) == 0:
+		return removed[0], nil
+	case len(removed) == 0:
+		return "", errors.Join(errs...)
+	}
+	return removed[0], &PartialRemoveError{Removed: removed, Remaining: remaining, Err: errors.Join(errs...)}
+}
+
+// underlying is err without its *os.PathError wrapper, so the path is not said
+// twice in a message that already names it.
+func underlying(err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }

@@ -254,6 +254,70 @@ func TestRemoveAddon(t *testing.T) {
 	}
 }
 
+// TestRemoveAddonPartial: when the add-on is in two managed dirs and removing the
+// second copy fails, the first is gone and the error says so: the returned path
+// is the first removed and the error is a *PartialRemoveError naming what was
+// removed and what stayed (A-WR-06). The failure of the first copy does not stop
+// the second from being removed.
+func TestRemoveAddonPartial(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	pa, pb := filepath.Join(a, "my-workspace-repo"), filepath.Join(b, "my-workspace-repo")
+	writeFile(t, pa, "x", 0o755)
+	writeFile(t, pb, "x", 0o755)
+	old := removeFile
+	t.Cleanup(func() { removeFile = old })
+
+	removeFile = func(p string) error {
+		if p == pb {
+			return &os.PathError{Op: "remove", Path: p, Err: syscall.EACCES}
+		}
+		return os.Remove(p)
+	}
+	got, err := RemoveAddon("repo", []string{a, b})
+	if got != pa {
+		t.Errorf("returned path = %q, want the removed %q", got, pa)
+	}
+	var pe *PartialRemoveError
+	if !errors.As(err, &pe) {
+		t.Fatalf("err = %v, want a *PartialRemoveError", err)
+	}
+	if !reflect.DeepEqual(pe.Removed, []string{pa}) || !reflect.DeepEqual(pe.Remaining, []string{pb}) {
+		t.Errorf("Removed = %q, Remaining = %q", pe.Removed, pe.Remaining)
+	}
+	if !errors.Is(err, syscall.EACCES) {
+		t.Errorf("err does not wrap the cause: %v", err)
+	}
+	for _, want := range []string{pa, pb, "permission denied"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err, want)
+		}
+	}
+	if _, err := os.Lstat(pa); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the first copy stayed")
+	}
+
+	// The first copy failing does not keep the second from going.
+	writeFile(t, pa, "x", 0o755)
+	removeFile = func(p string) error {
+		if p == pa {
+			return &os.PathError{Op: "remove", Path: p, Err: syscall.EACCES}
+		}
+		return os.Remove(p)
+	}
+	got, err = RemoveAddon("repo", []string{a, b})
+	if got != pb || !errors.As(err, &pe) || !reflect.DeepEqual(pe.Removed, []string{pb}) || !reflect.DeepEqual(pe.Remaining, []string{pa}) {
+		t.Errorf("got %q, %v", got, err)
+	}
+
+	// Nothing removed: a plain failure, no path.
+	writeFile(t, pb, "x", 0o755)
+	removeFile = func(p string) error { return &os.PathError{Op: "remove", Path: p, Err: syscall.EACCES} }
+	got, err = RemoveAddon("repo", []string{a, b})
+	if got != "" || err == nil || errors.As(err, &pe) {
+		t.Errorf("nothing removed: got %q, %v; want no path and a plain error", got, err)
+	}
+}
+
 func TestInventory(t *testing.T) {
 	a := t.TempDir()
 	b := t.TempDir()
