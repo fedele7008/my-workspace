@@ -52,6 +52,10 @@ func installCmd() (*cobra.Command, *bytes.Buffer) {
 
 func TestOpenInstallEnvUser(t *testing.T) {
 	home := isolateInstallEnv(t)
+	// The Docker build stage runs the unit tests as root; play a plain user.
+	old := geteuid
+	geteuid = func() int { return 1000 }
+	t.Cleanup(func() { geteuid = old })
 	cmd, _ := installCmd()
 	e, err := openInstallEnv(cmd, "")
 	if err != nil {
