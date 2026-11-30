@@ -50,17 +50,23 @@
 <div class="content">
 <main id="main">
 <h1>Install and shell setup</h1>
-<p>This page is the full reference for installing my-workspace: where each program goes, which line goes in which file, and how to switch it off or remove it. Come here when you set up a second machine or need a detail that <a href="getting-started.html">Getting started</a> skips.</p>
-<p>If this is your first install, follow Getting started instead. It walks through the same steps with sample output. Either way, nothing outside your home directory changes. To carry your setup to a second machine, see <a href="#move-to-a-new-machine">Move to a new machine</a>.</p>
+<p>This page is the full reference for installing my-workspace. One command downloads it, puts every file in place, turns on the add-ons you pick and connects it to your shell. You do not need Go, and nothing outside your home directory changes.</p>
+<p>The page also covers machines without internet access, adding and removing add-ons later, upgrades, an install for all users and removing everything again. For a guided first run with sample output, see <a href="getting-started.html">Getting started</a>. To carry your setup to a second machine, see <a href="#move-to-a-new-machine">Move to a new machine</a>.</p>
 <nav class="toc" aria-label="On this page">
 <p>On this page</p>
 <ul>
 <li><a href="#requirements">Requirements</a></li>
-<li><a href="#build-from-source">Build from source</a></li>
-<li><a href="#put-the-binaries-in-place">Put the binaries in place</a></li>
-<li><a href="#create-the-config-and-enable-the-repo-add-on">Create the config and enable the repo add-on</a></li>
-<li><a href="#add-one-line-to-your-rc-file">Add one line to your rc file</a></li>
+<li><a href="#install-with-one-command">Install with one command</a></li>
 <li><a href="#check-that-it-works">Check that it works</a></li>
+<li><a href="#install-from-a-downloaded-file">Install from a downloaded file</a></li>
+<li><a href="#machines-without-internet-access">Machines without internet access</a></li>
+<li><a href="#add-and-remove-add-ons-later">Add and remove add-ons later</a></li>
+<li><a href="#upgrade-repair-or-downgrade">Upgrade, repair or downgrade</a></li>
+<li><a href="#install-for-all-users-with-sudo">Install for all users with sudo</a></li>
+<li><a href="#what-is-checked-and-what-is-not">What is checked and what is not</a></li>
+<li><a href="#installer-exit-codes">Installer exit codes</a></li>
+<li><a href="#build-from-source">Build from source</a></li>
+<li><a href="#add-one-line-to-your-rc-file">Add one line to your rc file</a></li>
 <li><a href="#the-kill-switch">The kill switch</a></li>
 <li><a href="#tab-completion">Tab completion</a></li>
 <li><a href="#rebuilding-or-moving-the-core">Rebuilding or moving the core</a></li>
@@ -69,59 +75,291 @@
 </ul>
 </nav>
 <h2 id="requirements"><a class="anchor" href="#requirements">Requirements</a></h2>
-<p>Check these before you build, so the install does not stop halfway.</p>
+<p>Check these first, so the install does not stop halfway.</p>
 <ul>
-<li>Linux with bash 4.4 or newer, zsh 5.5 or newer, or fish 3.1 or newer. These are the oldest versions the project tests against.</li>
+<li>Linux on an amd64 (x86_64) or arm64 (aarch64) CPU. Run <code>uname -m</code> to see yours.</li>
+<li>bash 4.4 or newer, zsh 5.5 or newer, or fish 3.1 or newer. These are the oldest versions the project tests against.</li>
 <li><code>git</code> on your <code>PATH</code>. my-workspace calls it to clone, to scan and to read details from a checkout.</li>
-<li>Go 1.26 or newer, to build from source. The file <code>go.mod</code> declares <code>go 1.26.0</code>.</li>
-<li>A terminal, for the interactive list you pick a repo from and for the prompts. Everything else works without one.</li>
+<li><code>curl</code> or <code>wget</code>, and <code>sha256sum</code>, for the one-command install. You need none of them when you copy the file to the machine yourself.</li>
+<li>A terminal, for the questions and for the lists you pick from. Every question also has a flag, so the install works without one.</li>
 </ul>
-<h2 id="build-from-source"><a class="anchor" href="#build-from-source">Build from source</a></h2>
-<p>my-workspace comes as source code, so you build it with Go. From a checkout of the repository, run:</p>
-<pre><code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code></pre>
-<p>The command prints nothing when it works. It writes four programs into <code>bin/</code>: <code>my-workspace</code>, the <a href="glossary.html#core">core</a>; <code>my-workspace-repo</code>, the repo <a href="glossary.html#add-on">add-on</a>; <code>my-workspace-rbt</code>, the <a href="addon-rbt.html">rbt add-on</a>; and <code>my-workspace-example</code>, a small sample add-on you don't need.</p>
-<p>To build on another system for Linux, put <code>GOOS=linux GOARCH=amd64</code> in front of the command. Use <code>arm64</code> instead of <code>amd64</code> for ARM machines.</p>
-<h2 id="put-the-binaries-in-place"><a class="anchor" href="#put-the-binaries-in-place">Put the binaries in place</a></h2>
-<p>Your shell must find the core by name, because your rc line runs <code>my-workspace</code>. So the core goes in a directory on your <code>PATH</code>, such as <code>~/.local/bin</code>.</p>
-<p>The core looks for add-ons in the add-on directory first, which is <code>~/.local/lib/my-workspace/addons</code> unless <code>MW_ADDON_DIR</code> names another one. Then it looks in every absolute directory on your <code>PATH</code>. An add-on file must be executable and named <code>my-workspace-NAME</code>.</p>
-<pre><code>mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
-install -m 0755 bin/my-workspace ~/.local/bin/
-install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/</code></pre>
-<p>These commands print nothing when they work. To use the rbt add-on as well, install <code>bin/my-workspace-rbt</code> into the same add-on directory in the same way, see <a href="addon-rbt.html#quick-start">Turn it on</a> in the rbt add-on guide.</p>
-<h2 id="create-the-config-and-enable-the-repo-add-on"><a class="anchor" href="#create-the-config-and-enable-the-repo-add-on">Create the config and enable the repo add-on</a></h2>
-<p>my-workspace reads your settings from one file, <code>config.yaml</code>. This command creates a commented starter file:</p>
-<pre><code>my-workspace config init</code></pre>
-<p>It prints the path of the new file and never overwrites a file that already exists. The file goes in your config directory: <code>~/.config/my-workspace</code>, unless <code>MW_CONFIG_DIR</code> or <code>XDG_CONFIG_HOME</code> point somewhere else.</p>
-<p>Add-ons start switched off, so nothing runs that you did not ask for. One command turns the repo add-on on. It shows the functions the add-on adds, asks for a y/N on the terminal (add <code>--yes</code> when there is none), and sets <code>enabled: true</code> in <code>config.yaml</code> without disturbing your comments or the order of the file:</p>
+<p>You do not need Go. It is needed only to <a href="#build-from-source">build from source</a>.</p>
+<h2 id="install-with-one-command"><a class="anchor" href="#install-with-one-command">Install with one command</a></h2>
+<p>Copy this line into a terminal. It installs my-workspace with the repo and rbt add-ons:</p>
+<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<p>OWNER is the GitHub account the project is published under, so put that name in its place.</p>
+<p>No <code>curl</code>? <code>wget</code> does the same job:</p>
+<pre><code>wget -qO- https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<p>Everything after <code>sh -s --</code> goes to <code>my-workspace install</code> unchanged, so every install flag on this page also works here. For example, <code>--addons all</code> installs every add-on the release carries:</p>
+<pre><code>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
+<p>This is what happens, in order:</p>
+<ol>
+<li>The small script <code>install.sh</code> checks that this is Linux on amd64 or arm64. It downloads the core, <code>my-workspace_linux_amd64</code> or <code>my-workspace_linux_arm64</code>, together with <code>checksums.txt</code>, and compares the core's sha256 with the list. When they differ, it stops and installs nothing.</li>
+<li>It runs the downloaded core as <code>my-workspace install</code> with your flags. The core copies itself to <code>~/.local/bin/my-workspace</code>.</li>
+<li>The core places each add-on you chose in <code>~/.local/lib/my-workspace/addons</code>. The add-ons travel inside the core file, so nothing more is downloaded. It writes down what it installed in the install record, <code>installed.yaml</code>.</li>
+<li>It turns each add-on on. On a terminal it lists the functions the add-on adds and asks <code>enable add-on repo? [y/N]</code>. A short form then shows the function names. Press Enter to keep them, or type the names you prefer.</li>
+<li>It offers to connect my-workspace to your shell, see <a href="#the-shell-hook-step">The shell hook step</a>.</li>
+</ol>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>my-workspace addons enable repo --yes
-my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
-  repo  manage repo profiles or jump to one  (command repo)
-  rj  jump to a repo profile  (command jump)
-<span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
-<figcaption>Without --yes, a terminal asks for a y/N after the list.</figcaption>
+<pre><code><span class="p">$ </span>curl -fsSL https://github.com/OWNER/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+<span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/OWNER/my-workspace/releases/latest/download</span>
+<span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
+<span class="e">my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
+<span class="e">  repo  manage repo profiles or jump to one  (command repo)</span>
+<span class="e">  rj  jump to a repo profile  (command jump)</span>
+enable add-on repo? [y/N] y</code></pre>
+<figcaption>The start of a first install with one add-on. With --addons repo,rbt the rbt add-on gets the same lines and the same question.</figcaption>
 </figure>
-<p>Add <code>--name jump=go2</code> to pick another function name right away. Or edit the file yourself, which has the same result:</p>
-<pre><code class="language-yaml">schema: 1
-addons:
-  repo:
-    enabled: true</code></pre>
-<p>The repo add-on then defines two functions, <code>repo</code> and <code>rj</code>. You can rename them in the same file, together with the entry function <code>mw</code>, or with <code>mw addons rename</code>. See <a href="configuration.html">Configuration</a> and <a href="addon-repo.html#renaming-the-functions">Renaming the functions</a>.</p>
-<h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">Add one line to your rc file</a></h2>
-<p>This line connects my-workspace to your shell. The easiest way is to let my-workspace add it for you. Run the command for your shell. It shows the change and asks before it writes anything.</p>
+<p>Every message goes to <a href="glossary.html#stdout-and-stderr">stderr</a>. When the installer is done, it prints <code>open a new terminal (or run exec $SHELL) to get the new functions</code>. Your functions exist only in shells that start after the install.</p>
+<p>This table shows what was written where. Nothing outside your home directory changes.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The core</td>
+<td><code>~/.local/bin/my-workspace</code></td>
+</tr>
+<tr>
+<td>The add-ons</td>
+<td><code>~/.local/lib/my-workspace/addons</code>, one file each, such as <code>my-workspace-repo</code>. <code>MW_ADDON_DIR</code> names another folder.</td>
+</tr>
+<tr>
+<td>The install record</td>
+<td><code>~/.local/state/my-workspace/installed.yaml</code>: the version, source and sha256 of every file the installer placed</td>
+</tr>
+<tr>
+<td>Your settings</td>
+<td><code>~/.config/my-workspace/config.yaml</code>, with <code>enabled: true</code> for each add-on you turned on</td>
+</tr>
+<tr>
+<td>The shell hook</td>
+<td>A marker block at the end of <code>~/.bashrc</code>, <code>~/.zshrc</code> or <code>~/.config/fish/config.fish</code></td>
+</tr>
+<tr>
+<td>Backups of rc files</td>
+<td><code>~/.local/state/my-workspace/backups</code>, made before an rc file is changed</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3 id="choose-add-ons"><a class="anchor" href="#choose-add-ons">Choose add-ons</a></h3>
+<p>An <a href="glossary.html#add-on">add-on</a> adds one feature area, such as repo profiles or rbt profiles. <code>--addons</code> says which ones to install:</p>
+<ul>
+<li><code>--addons repo,rbt</code> installs the add-ons you name, separated by commas.</li>
+<li><code>--addons all</code> installs every add-on the release carries.</li>
+<li><code>--addons none</code> installs the core only.</li>
+</ul>
+<p>Leave <code>--addons</code> out, and a terminal shows a checklist titled <code>Install which add-ons?</code>. Space ticks or unticks a row, and Enter installs the ticked ones. An add-on is ticked already when the command it needs is on your <code>PATH</code>: the rbt add-on, for example, needs <code>rbt</code>. Esc stops, and nothing is installed.</p>
+<p>The questions work under <code>curl | sh</code> too, because the installer asks them on your terminal, not through the pipe.</p>
+<p>Without a terminal and without <code>--addons</code>, only the core is installed. The installer then says how to add the rest, for example <code>add add-ons with: my-workspace addons install &lt;name&gt; (available: rbt, repo)</code>.</p>
+<p>In a script with no terminal, add <code>--yes</code> as well. Without it an add-on is placed but not turned on, because there is nobody to answer the question, and the exit code is 1. The installer then prints the command that turns it on, such as <code>my-workspace addons enable repo</code>.</p>
+<h3 id="the-shell-hook-step"><a class="anchor" href="#the-shell-hook-step">The shell hook step</a></h3>
+<p>The shell hook is the line in your <a href="glossary.html#rc-file">rc file</a> that loads your functions in every new shell. The installer offers it for the shell in <code>$SHELL</code> and for every other shell whose rc file exists. <code>--shell bash,zsh</code> names the shells yourself.</p>
+<p>On a terminal it first shows the change for each file, then asks one question for all of them:</p>
 <figure class="term" data-ui>
-<pre><code><span class="p">$ </span>my-workspace hook install bash
-<span class="e">--- ~/.bashrc</span>
+<pre><code><span class="e">--- ~/.bashrc</span>
 <span class="e">+ </span>
 <span class="e">+ # &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</span>
 <span class="e">+ # Managed by "my-workspace hook install"; edits inside this block are replaced.</span>
 <span class="e">+ eval "$(my-workspace init bash)"</span>
 <span class="e">+ # &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</span>
-Apply these changes? [y/N] y
-<span class="e">hook: installed in /home/alice/.bashrc</span>
-<span class="e">hook: backup in /home/alice/.local/state/my-workspace/backups/20261122T093000Z</span></code></pre>
-<figcaption>The change is shown first. When the file already exists, the old one is copied into a backup folder.</figcaption>
+Add the my-workspace hook to these files? [y/N] y
+<span class="e">hook: installed in /home/you/.bashrc</span>
+<span class="e">hook: backup in /home/you/.local/state/my-workspace/backups/20261130T093000Z</span>
+<span class="e">open a new terminal (or run exec $SHELL) to get the new functions</span></code></pre>
+<figcaption>The hook step at the end of the install. An existing rc file is copied to a backup folder first.</figcaption>
 </figure>
+<p>Your choices:</p>
+<ul>
+<li>Answer <code>y</code> to add the hook. Any other answer adds nothing and prints <code>hook: not added; add it later with: my-workspace hook install</code>.</li>
+<li><code>--yes</code> adds it without asking.</li>
+<li><code>--no-hook</code> skips the step completely.</li>
+<li>Without a terminal and without <code>--yes</code>, nothing is written. The installer prints the exact line to paste, after <code>add this line to ~/.bashrc:</code>, and this does not change the exit code.</li>
+</ul>
+<p>To paste the line by hand, or to add the hook later, see <a href="#add-one-line-to-your-rc-file">Add one line to your rc file</a>. When the hook is there already, the installer says <code>hook: already installed</code> and changes nothing.</p>
+<h3 id="when-the-folder-is-not-on-path"><a class="anchor" href="#when-the-folder-is-not-on-path">When the folder is not on PATH</a></h3>
+<p>Your functions work either way: when <code>~/.local/bin</code> is not on your <code>PATH</code>, the hook calls the core by its full path. To type <code>my-workspace</code> itself, though, the folder must be on your <code>PATH</code>. When it is not, the installer prints the line to add:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">~/.local/bin is not on PATH; add this line to ~/.bashrc:</span>
+<span class="e">  export PATH="$HOME/.local/bin:$PATH"</span></code></pre>
+<figcaption>The line matches your shell. fish gets a set -gx line instead.</figcaption>
+</figure>
+<p>Put that line in the named file, above the my-workspace block, then open a new terminal. The installer never edits your <code>PATH</code> for you. Until then, the <a href="glossary.html#entry-function">entry function</a> <code>mw</code> reaches the core in every new shell, so <code>mw addons list</code> works.</p>
+<h2 id="check-that-it-works"><a class="anchor" href="#check-that-it-works">Check that it works</a></h2>
+<p>Open a new terminal. Then run:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>mw version
+my-workspace 0.1.0 (protocol 1)
+<span class="p">$ </span>mw addons list
+name  installed  enabled  version  source
+rbt   yes        yes      0.1.0    embedded
+repo  yes        yes      0.1.0    embedded</code></pre>
+<figcaption>embedded means the add-on came from the copy inside the core file.</figcaption>
+</figure>
+<p><code>mw</code> is the entry function, your direct line to the core. It passes everything on, so <code>mw addons list</code> is the same as <code>my-workspace addons list</code>. To check the whole setup, run <code>mw doctor</code>. Its Install section reads the install record.</p>
+<p>To see the repo commands, run <code>repo help</code>. If <code>repo</code> and <code>rj</code> are missing, see <a href="troubleshooting.html">Troubleshooting</a>. Next, <a href="addon-repo.html">register or clone your first repository</a>.</p>
+<h2 id="install-from-a-downloaded-file"><a class="anchor" href="#install-from-a-downloaded-file">Install from a downloaded file</a></h2>
+<p>You can skip <code>install.sh</code> and run the core file yourself. This works the same with a file you got from a colleague or a USB stick. Download the core for your CPU and the checksum list:</p>
+<pre><code>curl -fsSLO https://github.com/OWNER/my-workspace/releases/latest/download/my-workspace_linux_amd64
+curl -fsSLO https://github.com/OWNER/my-workspace/releases/latest/download/checksums.txt</code></pre>
+<p>On an arm64 machine, use <code>my-workspace_linux_arm64</code> instead. Check the file, make it executable and run its install:</p>
+<pre><code>sha256sum -c --ignore-missing checksums.txt
+chmod +x my-workspace_linux_amd64
+./my-workspace_linux_amd64 install</code></pre>
+<p><code>sha256sum</code> must print <code>my-workspace_linux_amd64: OK</code>. Anything else means the file is damaged or is not the one from the release, so delete it and download it again.</p>
+<p>The install then asks the same questions as the one-command install and takes the same flags, such as <code>--addons repo,rbt</code>. Afterwards you can delete the downloaded file: the installed copy is <code>~/.local/bin/my-workspace</code>.</p>
+<h2 id="machines-without-internet-access"><a class="anchor" href="#machines-without-internet-access">Machines without internet access</a></h2>
+<p>A machine that reaches only your company network can still install everything. The core file carries the add-ons of its release, so the simplest way needs no network at all: copy <code>my-workspace_linux_amd64</code> to the machine and run <code>./my-workspace_linux_amd64 install</code>, as in <a href="#install-from-a-downloaded-file">Install from a downloaded file</a>.</p>
+<p>my-workspace looks for a download only when you ask for an add-on version the core does not carry, for example with <code>addons install repo@0.2.0</code>. For that, and for the one-command install, set up an internal mirror.</p>
+<h3 id="set-up-an-internal-mirror"><a class="anchor" href="#set-up-an-internal-mirror">Set up an internal mirror</a></h3>
+<p>A mirror is a copy of the release files that your machines can reach. There is no mirror tool: you copy files. Download every file of a release and put them in one folder, with the names unchanged:</p>
+<ul>
+<li><code>install.sh</code>, the script of the one-command install</li>
+<li><code>my-workspace_linux_amd64</code> and <code>my-workspace_linux_arm64</code>, the core</li>
+<li>one file per add-on and CPU, named like <code>my-workspace-repo_0.1.0_linux_amd64</code></li>
+<li><code>checksums.txt</code>, the sha256 of every file</li>
+<li><code>manifest.json</code>, the versions and the add-on details</li>
+</ul>
+<p>Then serve that folder. Any web server works, and so does a shared folder that every machine mounts. A mirror needs no special software, only the same file names in one folder.</p>
+<p>One folder holds one release. To keep several releases, give each one its own folder named after its version, such as <code>0.1.0</code> and <code>0.2.0</code>, and write <code>{version}</code> where the version goes in the address. my-workspace replaces <code>{version}</code> with the version it needs:</p>
+<pre><code>https://mirror.example.com/my-workspace/{version}</code></pre>
+<p>Without <code>{version}</code>, the files in the folder must be the release you ask for. A download of another version from that folder is refused, so files from two releases are never mixed.</p>
+<h3 id="point-my-workspace-at-the-mirror"><a class="anchor" href="#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a></h3>
+<p>An install source is the place my-workspace downloads release files from. There are three ways to name one.</p>
+<p><code>MW_INSTALL_SOURCE</code> is an environment variable. Its value is an <code>https://</code> or <code>http://</code> address, or the absolute path of a folder, such as <code>/mnt/share/my-workspace/0.1.0</code>. Both <code>install.sh</code> and the core read it. Get <code>install.sh</code> from the mirror and set the variable for the script:</p>
+<pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.1.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.1.0 sh -s -- --addons repo,rbt</code></pre>
+<p>A copy of <code>install.sh</code> taken from a mirror still points at the public release, so always set <code>MW_INSTALL_SOURCE</code> with it. When the address contains <code>{version}</code>, also set <code>MW_VERSION</code> to the release you want, such as <code>MW_VERSION=0.1.0</code>, or the script stops. The script passes its source on to the core, which writes it in the install record.</p>
+<p><code>core.install_source</code> is a setting in <code>config.yaml</code>. It is the permanent choice for later downloads on this machine, for example by <code>addons install repo@0.2.0</code>:</p>
+<pre><code class="language-yaml">schema: 1
+core:
+  install_source: https://mirror.example.com/my-workspace/{version}</code></pre>
+<p>The value is an <code>https://</code> or <code>http://</code> address or an absolute path. Any other value gets one warning and is ignored.</p>
+<p><code>--from</code> is a flag of <code>install</code> and <code>addons install</code>. It takes an address, a folder or a <code>.tar.gz</code> of a release folder, and it is used for that one command only:</p>
+<pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0
+my-workspace addons install repo@0.2.0 --from ~/Downloads/my-workspace-0.2.0.tar.gz</code></pre>
+<p>A <code>.tar.gz</code> holds the release files directly, or inside one folder. When several sources are set, the first of these wins: <code>--from</code>, then <code>MW_INSTALL_SOURCE</code>, then <code>core.install_source</code>, then the public release.</p>
+<p>Prefer <code>https://</code>. With a plain <code>http://</code> address, <code>install.sh</code> warns that it is not encrypted, and the core prints <code>plain http: only the checksums from the same server protect this download</code>. See <a href="#what-is-checked-and-what-is-not">What is checked and what is not</a>.</p>
+<h3 id="private-repositories"><a class="anchor" href="#private-repositories">Private repositories</a></h3>
+<p>Some mirrors and private repositories need a login. my-workspace never sends a login: it drops a name and password written in an address, and it has no setting for a token. Never put a password or token in <code>MW_INSTALL_SOURCE</code>, in <code>config.yaml</code> or in <code>--from</code>.</p>
+<p>Instead, download the release into a folder with a tool that handles the login, then install from that folder. For a private GitHub repository, the GitHub CLI <code>gh</code> does this after <code>gh auth login</code>:</p>
+<pre><code>gh release download v0.1.0 --repo OWNER/my-workspace --dir ~/mw-release
+chmod +x ~/mw-release/my-workspace_linux_amd64
+~/mw-release/my-workspace_linux_amd64 install --from ~/mw-release</code></pre>
+<p>For a mirror behind a login, download its files with your browser or with the tool your company uses, into one folder. Then use <code>--from</code> with that folder, as above. Later add-on downloads work the same way: download the release folder first, then run <code>addons install</code> with <code>--from</code> and the folder.</p>
+<h2 id="add-and-remove-add-ons-later"><a class="anchor" href="#add-and-remove-add-ons-later">Add and remove add-ons later</a></h2>
+<p>You can add or remove add-ons at any time after the first install. <code>my-workspace addons list</code> shows every add-on my-workspace knows:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace addons list
+name  installed  enabled  version  source
+rbt   no         -        0.1.0    available (embedded)
+repo  yes        yes      0.1.0    embedded</code></pre>
+<figcaption>rbt is not installed yet, but the core carries a copy of it.</figcaption>
+</figure>
+<ul>
+<li><code>installed</code> is <code>yes</code>, <code>no</code>, or <code>path</code> for an add-on found only on your <code>PATH</code>, which the installer does not manage.</li>
+<li><code>enabled</code> says whether the add-on is turned on. It is <code>-</code> when the add-on is not installed.</li>
+<li><code>source</code> is where it came from: <code>embedded</code> (the copy inside the core), a download address or folder, <code>manual</code> (placed by hand), <code>PATH</code>, or <code>available (embedded)</code> for one you can install without a network.</li>
+</ul>
+<p>The list never downloads anything and never runs an add-on that is switched off.</p>
+<p>To install an add-on and turn it on, name it:</p>
+<pre><code>my-workspace addons install rbt</code></pre>
+<p>Without a name, a terminal shows a list of the add-ons the core carries that are not installed yet. The add-on comes from the core itself, so no network is needed. To get another version, add it after an <code>@</code>:</p>
+<pre><code>my-workspace addons install repo@0.1.0</code></pre>
+<p>That version is downloaded from the <a href="#point-my-workspace-at-the-mirror">install source</a> and checked against the release's checksums. It is refused when it does not work with your core. When the add-on cannot be turned on, for example because <code>rbt</code> is not on your <code>PATH</code>, it stays installed and the command exits with 1.</p>
+<p>To remove an add-on:</p>
+<pre><code>my-workspace addons uninstall rbt</code></pre>
+<p>This turns the add-on off and removes its file and its entry in the install record. Its settings in <code>config.yaml</code> and its data files stay, so <code>addons install</code> brings it back as it was. An add-on found only on your <code>PATH</code> is never removed: remove that file yourself.</p>
+<p>Add <code>--purge</code> to delete the add-on's data files too, such as <code>rbt.yaml</code>. It lists them and asks y/N. Without a terminal it needs <code>--yes</code>, or it exits with 2 before anything changes. After any change, open a new terminal to get or drop the functions.</p>
+<h2 id="upgrade-repair-or-downgrade"><a class="anchor" href="#upgrade-repair-or-downgrade">Upgrade, repair or downgrade</a></h2>
+<p>There is no separate update command, and my-workspace never checks for updates on its own. To upgrade, run the install of the newer release: run the one-command install again, or run <code>install</code> from a newer downloaded file. The same command repairs damaged files when the version is the same, and downgrades when the file is older.</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>./my-workspace_linux_amd64 install
+<span class="e">core 0.1.0 -&gt; 0.2.0 (upgrade) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.1.0 -&gt; 0.2.0 (upgrade) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
+<figcaption>Each line shows the old and the new version. A repair says (repair).</figcaption>
+</figure>
+<ul>
+<li>Without <code>--addons</code>, a second install keeps the add-ons you have and replaces each one with the new version.</li>
+<li>Your <code>config.yaml</code> and your saved data stay as they are, and the shell hook is checked again.</li>
+<li>Older versions ask first, after a <code>downgrade:</code> line for each file: <code>Install the older versions above? [y/N]</code>. Without a terminal a downgrade needs <code>--yes</code>, or it exits with 2 and changes nothing.</li>
+</ul>
+<p>To install a particular release with the one-command install, set <code>MW_VERSION</code>, such as <code>MW_VERSION=0.1.0</code>, in front of <code>sh</code>. Open a new terminal after any upgrade, so your shell calls the new core.</p>
+<h2 id="install-for-all-users-with-sudo"><a class="anchor" href="#install-for-all-users-with-sudo">Install for all users with sudo</a></h2>
+<p>To share one copy with everyone on the machine, install it under <code>/usr/local</code> as root:</p>
+<pre><code>sudo ./my-workspace_linux_amd64 install --prefix /usr/local --addons all</code></pre>
+<p>The core goes to <code>/usr/local/bin/my-workspace</code> and the add-ons to <code>/usr/local/lib/my-workspace/addons</code>, where the core finds them. <code>--prefix</code> takes an absolute path.</p>
+<p>Turning add-ons on and adding the shell hook are per user, so root skips them, and nothing is written in any home folder. The installer prints what each user still has to run:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">running as root: installed files only; as your own user run:</span>
+<span class="e">  my-workspace addons enable repo</span>
+<span class="e">  my-workspace addons enable rbt</span>
+<span class="e">  my-workspace hook install</span></code></pre>
+<figcaption>Each user runs these lines once, without sudo.</figcaption>
+</figure>
+<p>To remove a shared install, each user first runs <code>my-workspace hook remove</code>. Then root runs <code>sudo my-workspace uninstall --prefix /usr/local</code>, which removes only the files under that folder.</p>
+<h2 id="what-is-checked-and-what-is-not"><a class="anchor" href="#what-is-checked-and-what-is-not">What is checked and what is not</a></h2>
+<p>Every file the installer puts in place is checked first:</p>
+<ul>
+<li><code>install.sh</code> compares the sha256 of the core with <code>checksums.txt</code> before it runs the core.</li>
+<li>A downloaded add-on is compared with both <code>checksums.txt</code> and <code>manifest.json</code>. An add-on from inside the core is compared with the sha256 recorded when the release was built.</li>
+<li>Each add-on is run once in a private staging folder, to read its self-description, before it is moved into place. One that does not fit your core is refused.</li>
+<li>A file that fails a check is refused, and nothing is installed from it.</li>
+</ul>
+<p>These checks find a damaged download or files mixed from two releases. They are not signatures: the downloads are not signed. A checksum list comes from the same place as the files, so someone who can change the files on a mirror can change the list too. The checks therefore do not make an untrusted mirror safe. Use the public release or a mirror you trust, and prefer <code>https://</code>.</p>
+<h2 id="installer-exit-codes"><a class="anchor" href="#installer-exit-codes">Installer exit codes</a></h2>
+<p><code>install</code>, <code>uninstall</code>, <code>addons install</code> and <code>addons uninstall</code> share these <a href="glossary.html#exit-code">exit codes</a>. <code>install.sh</code> passes the code of the core on, and ends with 1 when it stops by itself, for example on a checksum mismatch.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Done.</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Something failed or was left undone: an add-on installed but not turned on, a checksum or version refused, a download that failed, another install running at the same time, or you answered no.</td>
+</tr>
+<tr>
+<td>2</td>
+<td>A usage error, such as an unknown flag or a relative <code>--prefix</code>, or a question that needs <code>--yes</code> because there is no terminal. Nothing was changed.</td>
+</tr>
+<tr>
+<td>75</td>
+<td>No terminal for a list to pick from, as with <code>addons install</code> without a name, or for a <code>hook</code> question.</td>
+</tr>
+<tr>
+<td>78</td>
+<td>A <code>config.yaml</code> that cannot be used. Fix it first.</td>
+</tr>
+<tr>
+<td>130</td>
+<td>You pressed Ctrl-C.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2 id="build-from-source"><a class="anchor" href="#build-from-source">Build from source</a></h2>
+<p>This part is for contributors. A build needs Go 1.26 or newer. From a checkout of the repository, run:</p>
+<pre><code>CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/...</code></pre>
+<p>It writes the core and the add-ons into <code>bin/</code>. To build on another system for Linux, put <code>GOOS=linux GOARCH=amd64</code> in front of the command, or <code>arm64</code> for ARM machines.</p>
+<p>A plain build reports its version as <code>dev</code> and carries no add-ons. Its <code>install</code> places the core only, and it refuses <code>--addons</code>. Copy the add-on files from <code>bin/</code> into <code>~/.local/lib/my-workspace/addons</code> by hand. The <a href="contributing.html">contributor guide</a> explains release builds and tests.</p>
+<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
+<h2 id="add-one-line-to-your-rc-file"><a class="anchor" href="#add-one-line-to-your-rc-file">Add one line to your rc file</a></h2>
+<p>This line connects my-workspace to your shell. The installer offers to add it. To add it later, or for another shell, run the command for your shell. It shows the change and asks before it writes anything:</p>
+<pre><code>my-workspace hook install bash</code></pre>
 <p>The command adds a small <a href="glossary.html#marker-block">marker block</a> at the end of your <a href="glossary.html#rc-file">rc file</a>, so it comes after anything that sets up your <code>PATH</code>. Leave the shell out and it uses the one in <code>$SHELL</code>. You can name several shells, as in <code>my-workspace hook install bash zsh</code>.</p>
 <p>Answer <code>y</code> to apply the change, or add <code>--yes</code> to skip the question. With no terminal and no <code>--yes</code>, nothing changes and the exit code is 75. Before it edits an existing file, the command copies it into a <a href="glossary.html#backup-folder">backup folder</a>.</p>
 <p>Running it again changes nothing. It also recognises a line you wrote yourself and says <code>already hooked by line 2 of ~/.bashrc (not managed by hook install)</code>.</p>
@@ -154,21 +392,8 @@ Apply these changes? [y/N] y
 </tbody>
 </table>
 </div>
+<p>These lines need <code>my-workspace</code> on your <code>PATH</code>. When it is not, write the full path instead, such as <code>~/.local/bin/my-workspace</code>.</p>
 <p>The line runs <code>init</code> in every new shell. <code>init</code> prints only shell code on <a href="glossary.html#stdout-and-stderr">stdout</a> and reports each problem as a one-line warning on stderr. A broken config never stops your shell from starting.</p>
-<h2 id="check-that-it-works"><a class="anchor" href="#check-that-it-works">Check that it works</a></h2>
-<p>Your functions exist only in shells that start after the change, so open a new terminal. Then run:</p>
-<figure class="term" data-ui>
-<pre><code><span class="p">$ </span>mw version
-my-workspace dev (protocol 1)
-<span class="p">$ </span>mw addons
-NAME  STATE    FUNCTIONS  PATH                                                        STATUS
-repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
-<figcaption>The PATH column shows where the core found the add-on.</figcaption>
-</figure>
-<p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, your direct line to the core. It passes everything on, so <code>mw addons</code>, <code>mw version</code> and <code>mw config init</code> all work.</p>
-<p><code>mw addons</code> lists every add-on the core can see. The <code>STATE</code> column says <code>enabled</code>, <code>disabled</code> or <code>not configured</code>. For an enabled add-on, <code>STATUS</code> says whether it answered with its <a href="glossary.html#manifest">manifest</a>, the short self-description the core asks every add-on for.</p>
-<p>To see the repo commands, run <code>repo help</code>. If <code>repo</code> and <code>rj</code> are missing, see <a href="troubleshooting.html">Troubleshooting</a>. Next, <a href="addon-repo.html">register or clone your first repository</a>.</p>
-<p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="the-kill-switch"><a class="anchor" href="#the-kill-switch">The kill switch</a></h2>
 <p>When you suspect my-workspace is causing a shell problem, start a shell with it switched off. Set <code>MW_DISABLE</code> to any value other than empty or <code>0</code>. Then <code>init</code> reads nothing and prints nothing, so none of your functions are defined:</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>
@@ -182,8 +407,8 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 </ul>
 <p>Every Tab asks my-workspace for the choices, so a new profile completes at once, and an add-on you switch off stops offering choices at once. The functions themselves are made when a shell starts, so after you enable an add-on or choose a new function name, open a new shell. An add-on that does not answer within half a second, or that does not support completion, offers nothing, and your shell goes on as if there were no completion. The commands of the repo add-on are listed in <a href="addon-repo.html#tab-completion-for-repos">Tab completion for repos</a>.</p>
 <h2 id="rebuilding-or-moving-the-core"><a class="anchor" href="#rebuilding-or-moving-the-core">Rebuilding or moving the core</a></h2>
-<p>Your functions call the core by its full path, with symlinks resolved. A shell that started before you moved the core keeps calling the old path, so open a new shell after a move.</p>
-<p>A plain build reports its version as <code>dev</code>. A release build can set the version with <code>-ldflags "-X main.version=..."</code>.</p>
+<p>Your functions call the core by its full path, with symlinks resolved. A shell that started before you moved or replaced the core keeps calling the old path, so open a new shell afterwards.</p>
+<p>To replace the installed core, run <code>install</code> from the new file rather than copying it by hand. Then the install record, the add-ons and the shell hook stay in step. A release build reports its version, such as <code>0.1.0</code>. A plain build reports <code>dev</code>, which the installer treats as an unknown version: it replaces the file and never calls it a downgrade.</p>
 <h2 id="move-to-a-new-machine"><a class="anchor" href="#move-to-a-new-machine">Move to a new machine</a></h2>
 <p>A new computer should not mean setting everything up again by hand. Two commands do the move. <code>my-workspace export</code> on the old machine writes one file, and <code>my-workspace import</code> on the new machine reads it.</p>
 <pre><code>my-workspace export alice.mwbundle
@@ -450,9 +675,32 @@ Bundle password:
 </table>
 </div>
 <h2 id="uninstall"><a class="anchor" href="#uninstall">Uninstall</a></h2>
-<p>If you added the rc line with <code>my-workspace hook install</code>, remove it with <code>my-workspace hook remove bash</code>, or name zsh or fish instead. The command shows the change and asks first. A line you wrote by hand is left alone, so delete that one yourself. Then delete the programs.</p>
-<p>If you also want your settings gone, delete the config, state and cache directories. By default the last two are <code>~/.local/state/my-workspace</code> and <code>~/.cache/my-workspace</code>.</p>
-<p>The config directory also holds your repo list, <code>repo.yaml</code>, so copy it first if you may want it back. Your checkouts stay where they are: the repo add-on never deletes them.</p>
+<p>One command removes my-workspace again:</p>
+<pre><code>my-workspace uninstall</code></pre>
+<p>It first shows what will go and what will stay, then asks one question:</p>
+<figure class="term" data-ui>
+<pre><code><span class="p">$ </span>my-workspace uninstall
+<span class="e">my-workspace uninstall will remove:</span>
+<span class="e">  hook block in ~/.bashrc</span>
+<span class="e">  add-on repo: ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
+<span class="e">  cache entries in ~/.cache/my-workspace</span>
+<span class="e">  install record: ~/.local/state/my-workspace/installed.yaml</span>
+<span class="e">  core: ~/.local/bin/my-workspace</span>
+<span class="e">will keep:</span>
+<span class="e">  config and data: ~/.config/my-workspace</span>
+<span class="e">  rc backups: ~/.local/state/my-workspace/backups</span>
+Remove my-workspace and 1 add-on? [y/N] y</code></pre>
+<figcaption>Nothing is removed before you answer y.</figcaption>
+</figure>
+<p>It removes the my-workspace block from <code>~/.bashrc</code>, <code>~/.zshrc</code> and fish's <code>config.fish</code>, with a backup, then every installed add-on, the cache, the install record and, last, the core.</p>
+<ul>
+<li>Your <code>config.yaml</code> and the add-ons' data, such as your repo list <code>repo.yaml</code>, stay. The command prints their folder. Your checkouts stay where they are: my-workspace never deletes them.</li>
+<li>A line you wrote by hand in an rc file is reported and left alone, so delete that one yourself. The same goes for a <code>PATH</code> line you added.</li>
+<li><code>--purge</code> also deletes the config folder, with all add-on data, and my-workspace's state. The backups of your rc files are kept. It asks a second question, <code>Delete these folders? [y/N]</code>.</li>
+<li>Without a terminal it needs <code>--yes</code>, and <code>--purge</code> needs it too. Without it the command exits with 2 before anything changes.</li>
+</ul>
+<p>Shells that are already open keep the old functions, so open a new terminal, or run <code>exec $SHELL</code>. The original <code>rbt</code> and <code>kubectl</code> keep working at once, even in those old shells.</p>
+<p>For an install under <code>/usr/local</code>, see <a href="#install-for-all-users-with-sudo">Install for all users with sudo</a>. To remove only one add-on, see <a href="#add-and-remove-add-ons-later">Add and remove add-ons later</a>.</p>
 </main>
 <footer class="site-footer">
 <p>my-workspace documentation for the Linux shell helper. Everything here is plain HTML and CSS: nothing loads from the network.</p>
