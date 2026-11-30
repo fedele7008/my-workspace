@@ -17,6 +17,7 @@ import (
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/install"
 	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
 )
 
 // No test in this package may open the developer's terminal for an installer
@@ -27,8 +28,12 @@ func init() {
 	}
 }
 
-// isolateInstallEnv points HOME, the XDG dirs and every MW_* dir at a temp tree
-// and resets the core path override afterwards.
+// isolateInstallEnv points HOME, the XDG dirs, every MW_* dir and PATH at a
+// temp tree (PATH holds only the empty folder <home>/pathbin until a test adds
+// to it), stubs the add-on pickers of `addons install|uninstall` so a test that
+// reaches one without its own stub fails instead of opening a terminal, and
+// resets the core path override afterwards. The installer terminal seam
+// (openInstallTTY) always fails in this package (init above).
 func isolateInstallEnv(t *testing.T) string {
 	t.Helper()
 	isolateEnv(t)
@@ -37,7 +42,24 @@ func isolateInstallEnv(t *testing.T) string {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg-cache"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg-config"))
 	t.Setenv(install.EnvInstallSource, "")
-	t.Cleanup(func() { addon.UseCorePath("") })
+	pathBin := filepath.Join(home, "pathbin")
+	if err := os.MkdirAll(pathBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", pathBin)
+	oldInstall, oldUninstall := chooseInstallAddon, chooseUninstallAddon
+	chooseInstallAddon = func(*os.File, protocol.PickRequest) (string, error) {
+		t.Error("chooseInstallAddon reached without a stub")
+		return "", errors.New("no picker in tests")
+	}
+	chooseUninstallAddon = func(*os.File, protocol.PickRequest) (string, error) {
+		t.Error("chooseUninstallAddon reached without a stub")
+		return "", errors.New("no picker in tests")
+	}
+	t.Cleanup(func() {
+		chooseInstallAddon, chooseUninstallAddon = oldInstall, oldUninstall
+		addon.UseCorePath("")
+	})
 	return home
 }
 
