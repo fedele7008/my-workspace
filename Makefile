@@ -173,7 +173,7 @@ ROOT_ONESHOT_FLAGS := --rm --network none --read-only --cap-drop ALL \
 ROOT_ONESHOT_LANES := latest min
 test-install-oneshots:
 	@set -u; \
-	$(ENSURE_BUILDER) || { echo "test-install-oneshots: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
+	$(ENSURE_BUILDER) || { echo "$@: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
 	failed=0; summary=""; \
 	img=$(IMAGE)-busybox$(PLATFORM_TAG); \
 	if $(BUILD) $(PLATFORM_FLAG) -f test/docker/Dockerfile --target busybox -t $$img . \
