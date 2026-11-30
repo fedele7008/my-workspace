@@ -38,9 +38,6 @@ import (
 // lock() does not wait for itself.
 const installLockName = ".install.lock"
 
-// plainHTTPWarning is printed once when the install source is plain http.
-const plainHTTPWarning = "plain http: only the checksums from the same server protect this download"
-
 // confirmInstall asks a y/N question of the installer commands. It goes
 // through confirmApply at call time, so the cli test package's TestMain stub
 // answers "no terminal" for every installer question too.
@@ -162,8 +159,6 @@ type installEnv struct {
 	// steps (hook, enable, record, cache) are the callers' to skip, and the
 	// lock lives in the add-on dir.
 	root bool
-
-	warnedHTTP bool
 }
 
 // fail prints msg on stderr and returns an exitError with code.
@@ -256,8 +251,8 @@ func (e *installEnv) check(name string) func(string) (protocol.Manifest, error) 
 // MW_INSTALL_SOURCE, then core.install_source, then the built-in default)
 // opened for version, the version a {version} placeholder stands for. Nothing
 // is resolved until the returned func is called, so an embedded install never
-// looks at a source (D-04). A plain http source prints plainHTTPWarning once
-// per command.
+// looks at a source (D-04). ParseSource refuses plain http except for a loopback
+// host, which never leaves this machine, so no warning is printed for it.
 func (e *installEnv) source(from, version string) func() (install.Source, error) {
 	return func() (install.Source, error) {
 		spec, _, err := install.ResolveSource(from, os.Getenv(install.EnvInstallSource), e.cfg.Core.InstallSource)
@@ -267,10 +262,6 @@ func (e *installEnv) source(from, version string) func() (install.Source, error)
 		src, err := install.ParseSource(spec, version)
 		if err != nil {
 			return nil, err
-		}
-		if strings.HasPrefix(strings.ToLower(spec), "http://") && !e.warnedHTTP {
-			e.warnedHTTP = true
-			fmt.Fprintln(e.stderr, plainHTTPWarning)
 		}
 		return src, nil
 	}

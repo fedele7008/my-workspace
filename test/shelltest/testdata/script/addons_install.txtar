@@ -37,7 +37,7 @@ stderr '^repo 9\.9\.9-test is already installed$'
 env MW_INSTALL_SOURCE=
 exec $CORE addons install repo@9.9.8-test --from $MIRROR/{version} --yes
 stderr '^add-on repo 9\.9\.8-test installed from http://127\.0\.0\.1:[0-9]+/9\.9\.8-test$'
-stderr 'plain http'
+! stderr 'plain http'
 exec $AD/my-workspace-repo __manifest
 stdout '"version":"9\.9\.8-test"'
 grep '^/9\.9\.8-test/manifest\.json$' serve.log

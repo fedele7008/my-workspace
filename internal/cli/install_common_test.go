@@ -376,7 +376,8 @@ func TestInstallSourceLazy(t *testing.T) {
 	if errb.Len() != 0 {
 		t.Errorf("printed %q for a folder source", errb.String())
 	}
-	// Plain http is accepted for loopback only (A-WR-02).
+	// Plain http is accepted for loopback only (A-WR-02), and a loopback source
+	// never leaves this machine: no warning is printed for it.
 	f := e.source("http://127.0.0.1:1/rel", "9.9.8-test")
 	for i := 0; i < 2; i++ {
 		if src, err := f(); err != nil {
@@ -385,7 +386,7 @@ func TestInstallSourceLazy(t *testing.T) {
 			src.Close()
 		}
 	}
-	if n := strings.Count(errb.String(), "plain http"); n != 1 {
-		t.Errorf("plain http warning printed %d times: %q", n, errb.String())
+	if errb.Len() != 0 {
+		t.Errorf("printed %q for a loopback http source", errb.String())
 	}
 }
