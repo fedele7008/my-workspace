@@ -1,0 +1,42 @@
+# Installer tracer (Phase 04.2 plan 01): a core built with the embedaddons tag
+# carries the repo add-on inside itself. `install` copies the core into
+# ~/.local/bin, unpacks and checks the add-on into ~/.local/lib/my-workspace/addons,
+# records both in installed.yaml and enables the add-on, with no network (D-01,
+# D-02, D-04, D-06, D-10, D-18).
+#
+# MW_ADDON_DIR is cleared so the D-06 default add-on dir applies.
+env MW_ADDON_DIR=
+env MW_SHELL=bash
+
+# A dev core has nothing embedded: it refuses before writing anything.
+! exec /opt/mw/bin/my-workspace install --addons repo --yes --no-hook
+stderr 'this my-workspace build has no embedded add-ons'
+! exists $HOME/.local
+
+# The release-style fixture core installs itself and the repo add-on.
+exec /opt/mw/embedded/bin/my-workspace install --addons repo --yes --no-hook
+stderr '^core 9\.9\.9-test -> .*/home/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.9-test -> .*/home/\.local/lib/my-workspace/addons/my-workspace-repo$'
+exists $HOME/.local/bin/my-workspace
+exists $HOME/.local/lib/my-workspace/addons/my-workspace-repo
+
+exec $HOME/.local/bin/my-workspace version
+stdout '^my-workspace 9\.9\.9-test \(protocol 1\)$'
+
+exec $HOME/.local/lib/my-workspace/addons/my-workspace-repo __manifest
+stdout '"version":"9\.9\.9-test"'
+
+# The install record.
+grep '^schema: 1$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^core:$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^    source: self$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^addons:$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^    repo:$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^        source: embedded$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^        sha256: [0-9a-f]{64}$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^# Written by my-workspace install; do not edit\.$' $XDG_STATE_HOME/my-workspace/installed.yaml
+
+# repo is enabled, and the installed core defines its functions.
+grep 'enabled: true' $XDG_CONFIG_HOME/my-workspace/config.yaml
+exec $HOME/.local/bin/my-workspace init bash
+stdout 'function rj '
