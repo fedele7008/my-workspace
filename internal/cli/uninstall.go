@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -66,7 +67,9 @@ func newUninstallCmd() *cobra.Command {
 			"tool's state, except the rc backups under <state>/backups. It is a second\n" +
 			"y/N on the terminal and needs --yes too without one.\n\n" +
 			"As root only the files under the prefix are removed; nothing in a home\n" +
-			"folder is touched.",
+			"folder is touched. The same holds for a --prefix that is not the install\n" +
+			"the install record describes: only the files under it go (and a hook block\n" +
+			"that calls that core by its path); hooks, cache and record stay.",
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUninstall(cmd, prefix, purge, yes)
@@ -283,8 +286,19 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 	}
 
 	p.rec = rec
+	// A --prefix that is not where the record says the core is describes some
+	// other install: only the files under that prefix are planned, never the
+	// user-level hook, cache and record of the install in the record (B-WR-01).
+	scoped := !e.root && prefix != "" && !(rec.Core != nil && rec.Core.Path != "" && filepath.Clean(rec.Core.Path) == e.layout.CorePath)
+	if scoped {
+		rec = install.Record{Schema: install.RecordSchema}
+	}
 	p.core = e.uninstallCore(rec, prefix)
 	p.managed = install.ManagedDirs(e.layout)
+	if scoped {
+		// MW_ADDON_DIR is the recorded install's add-on dir, not the prefix's.
+		p.managed = install.ManagedDirs(install.Layout{CorePath: e.layout.CorePath})
+	}
 	if p.core != "" && p.core != e.layout.CorePath {
 		for _, d := range install.ManagedDirs(install.Layout{CorePath: p.core}) {
 			if !containsString(p.managed, d) {
@@ -296,7 +310,7 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 	// path; their dirs are removable too (B-CR-01).
 	p.managed = managedWithRecord(p.managed, rec)
 	names := map[string]bool{}
-	if !e.root {
+	if !e.root && !scoped {
 		for n := range rec.Addons {
 			if config.ValidAddonName(n) {
 				names[n] = true
@@ -311,6 +325,10 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 	}
 	sort.Strings(p.addons)
 
+	if scoped {
+		e.scopedPlan(&p, purge)
+		return p, nil
+	}
 	if e.root {
 		if purge {
 			fmt.Fprintln(e.stderr, "running as root: --purge does nothing (config and data are per user)")
@@ -369,6 +387,29 @@ func (e *installEnv) planUninstall(prefix string, purge bool) (uninstallPlan, er
 		}
 	}
 	return p, nil
+}
+
+// scopedPlan finishes the plan of an uninstall of a --prefix that the install
+// record does not describe: the core and add-ons under the prefix are already
+// planned; the hook, cache, record and --purge of the recorded install stay, and
+// the output says so. A hook block that calls the core being removed by its
+// path goes with it, since it would point at nothing.
+func (e *installEnv) scopedPlan(p *uninstallPlan, purge bool) {
+	home := os.Getenv("HOME")
+	fmt.Fprintf(e.stderr, "%s is not the install the record describes:\n", matcher.Sanitize(tildePath(e.layout.Prefix, home)))
+	fmt.Fprintln(e.stderr, "only files under it go; hooks, cache and record stay")
+	if purge {
+		fmt.Fprintln(e.stderr, "--purge does nothing for another prefix (config and data stay)")
+	}
+	if p.core == "" {
+		return
+	}
+	plans, _ := planHooks(e.stderr, []dialect.Shell{dialect.Bash, dialect.Zsh, dialect.Fish}, "", true)
+	for _, pl := range plans {
+		if pl.Action.Changes() && bytes.Contains(pl.Old, []byte(p.core)) {
+			p.hooks = append(p.hooks, pl)
+		}
+	}
 }
 
 // printUninstallPlan shows what goes and what stays.

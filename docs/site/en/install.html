@@ -696,6 +696,7 @@ Remove my-workspace and 1 add-on? [y/N] y</code></pre>
 <li>Your <code>config.yaml</code> and the add-ons' data, such as your repo list <code>repo.yaml</code>, stay. The command prints their folder. Your checkouts stay where they are: my-workspace never deletes them.</li>
 <li>A line you wrote by hand in an rc file is reported and left alone, so delete that one yourself. The same goes for a <code>PATH</code> line you added.</li>
 <li>If the my-workspace block in an rc file is damaged (a begin marker without its end), that file is left alone and the rest is still removed. The command then names the file, says the hook is still there and exits with 1. Fix or delete the block by hand.</li>
+<li><code>my-workspace uninstall --prefix DIR</code> for a folder that is not the install my-workspace has on record removes only the files under <code>DIR</code>. Your hook, cache and install record stay, and the command says so. A hook block that calls the removed core by its full path goes with it.</li>
 <li><code>--purge</code> also deletes the config folder, with all add-on data, and my-workspace's state. The backups of your rc files are kept. It asks a second question, <code>Delete these folders? [y/N]</code>.</li>
 <li>Without a terminal it needs <code>--yes</code>, and <code>--purge</code> needs it too. Without it the command exits with 2 before anything changes.</li>
 </ul>

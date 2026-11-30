@@ -517,3 +517,101 @@ func TestUninstallOnlyBrokenRC(t *testing.T) {
 		t.Errorf("rc = %d\n%s", code, stderr)
 	}
 }
+
+// TestUninstallPrefixElsewhere (B-WR-01): --prefix X with nothing installed at X
+// leaves the user's hook, cache and record alone and removes nothing.
+func TestUninstallPrefixElsewhere(t *testing.T) {
+	f := newUninstallFixture(t)
+	before := treeOf(t, f.home)
+	prefix := filepath.Join(f.home, "usr", "local")
+	code, stderr := runUninstallCLI(t, "--prefix", prefix, "--yes")
+	if code != 0 || !strings.Contains(stderr, "nothing to remove") {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	sameTree(t, "home", before, treeOf(t, f.home))
+}
+
+// TestUninstallPrefixOnlyThatPrefix (B-WR-01): with a core and an add-on at X,
+// only those go; the install the record describes (hook, cache, record, its
+// add-on) stays, and the output says so. --purge does nothing there.
+func TestUninstallPrefixOnlyThatPrefix(t *testing.T) {
+	f := newUninstallFixture(t)
+	t.Setenv("MW_ADDON_DIR", "")
+	prefix := filepath.Join(f.home, "opt")
+	core := writeExe(t, filepath.Join(prefix, "bin"), "my-workspace", "#!/bin/sh\n")
+	add := writeExe(t, filepath.Join(prefix, "lib", "my-workspace", "addons"), "my-workspace-rbt", "#!/bin/sh\n")
+	code, stderr := runUninstallCLI(t, "--prefix", prefix, "--purge", "--yes")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if exists(core) || exists(add) {
+		t.Errorf("the prefix install is still there:\n%s", stderr)
+	}
+	for _, p := range []string{f.core, f.addonFile, install.RecordPath(f.state), filepath.Join(f.cache, "manifests"),
+		filepath.Join(f.config, "config.yaml")} {
+		if !exists(p) {
+			t.Errorf("%s was removed by an uninstall of another prefix", p)
+		}
+	}
+	for rc := range f.before {
+		if !strings.Contains(readOrEmpty(t, rc), "my-workspace") {
+			t.Errorf("the hook left %s", rc)
+		}
+	}
+	for _, w := range []string{"hooks, cache and record stay", "--purge does nothing"} {
+		if !strings.Contains(stderr, w) {
+			t.Errorf("stderr lacks %q:\n%s", w, stderr)
+		}
+	}
+}
+
+// TestUninstallPrefixOfTheRecord: --prefix naming the install the record
+// describes is the full uninstall.
+func TestUninstallPrefixOfTheRecord(t *testing.T) {
+	f := newUninstallFixture(t)
+	code, stderr := runUninstallCLI(t, "--prefix", filepath.Join(f.home, ".local"), "--yes")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	for _, p := range []string{f.core, f.addonFile, install.RecordPath(f.state)} {
+		if exists(p) {
+			t.Errorf("still there: %s", p)
+		}
+	}
+	for rc, own := range f.before {
+		if got := readOrEmpty(t, rc); got != string(own) {
+			t.Errorf("%s = %q, want %q", rc, got, own)
+		}
+	}
+}
+
+// TestUninstallPrefixHookOfThatCore: a hook block that calls the core being
+// removed by path goes with it, even for another prefix's uninstall.
+func TestUninstallPrefixHookOfThatCore(t *testing.T) {
+	f := newUninstallFixture(t)
+	t.Setenv("MW_ADDON_DIR", "")
+	prefix := filepath.Join(f.home, "opt")
+	core := writeExe(t, filepath.Join(prefix, "bin"), "my-workspace", "#!/bin/sh\n")
+	rc, err := rchook.TargetFor(dialect.Fish, os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := "# mine\n"
+	next, _, _, err := rchook.Compute([]byte(own), rchook.Block(dialect.Fish, core))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, rc, string(next))
+	code, stderr := runUninstallCLI(t, "--prefix", prefix, "--yes")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if got := readOrEmpty(t, rc); got != own {
+		t.Errorf("fish hook of the removed core stays: %q", got)
+	}
+	for rc2 := range f.before {
+		if !strings.Contains(readOrEmpty(t, rc2), "my-workspace") {
+			t.Errorf("the hook left %s", rc2)
+		}
+	}
+}
