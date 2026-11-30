@@ -150,18 +150,9 @@ func updateFile(path string, perm os.FileMode, keepMode bool, max int64, fn func
 		return err
 	}
 	lockPath := filepath.Join(dir, "."+filepath.Base(resolved)+".lock")
-	lock := flock.New(lockPath)
-	ctx, cancel := context.WithTimeout(context.Background(), LockTimeout)
-	defer cancel()
-	got, err := lock.TryLockContext(ctx, 25*time.Millisecond)
+	lock, err := acquire(lockPath)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-			return fmt.Errorf("%w: %s", ErrLockTimeout, lockPath)
-		}
-		return fmt.Errorf("lock %s: %w", lockPath, err)
-	}
-	if !got {
-		return fmt.Errorf("%w: %s", ErrLockTimeout, lockPath)
+		return err
 	}
 	defer func() { _ = lock.Unlock() }()
 
@@ -185,4 +176,47 @@ func updateFile(path string, perm os.FileMode, keepMode bool, max int64, fn func
 		return nil
 	}
 	return WriteFileAtomic(resolved, next, mode)
+}
+
+// acquire takes an exclusive flock on lockPath (created 0600 when missing),
+// waiting at most LockTimeout. A timeout is an error wrapping ErrLockTimeout
+// that names the lock file. The caller unlocks.
+func acquire(lockPath string) (*flock.Flock, error) {
+	lock := flock.New(lockPath, flock.SetPermissions(0o600))
+	ctx, cancel := context.WithTimeout(context.Background(), LockTimeout)
+	defer cancel()
+	got, err := lock.TryLockContext(ctx, 25*time.Millisecond)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: %s", ErrLockTimeout, lockPath)
+		}
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	if !got {
+		return nil, fmt.Errorf("%w: %s", ErrLockTimeout, lockPath)
+	}
+	return lock, nil
+}
+
+// WithLock runs fn while holding an exclusive flock on lockPath: the one
+// whole-operation lock an install or uninstall takes so two terminals never
+// interleave their renames and record writes (research Pitfall 9). The lock
+// file is created 0600 (its directory 0700) and never removed; the wait is
+// bounded by LockTimeout, after which WithLock returns an error wrapping
+// ErrLockTimeout that names the lock file and fn does not run. fn's error is
+// returned as is; the lock is released when WithLock returns.
+//
+// lockPath must differ from the lock UpdateFile takes for any file fn writes
+// through UpdateFile (`.<base>.lock` beside that file): a second flock on the
+// same lock file from this process would wait for the first and time out.
+func WithLock(lockPath string, fn func() error) error {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return err
+	}
+	lock, err := acquire(lockPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
+	return fn()
 }

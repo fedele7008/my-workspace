@@ -11,55 +11,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
-	"time"
 
 	"my-workspace/internal/embedded"
 	"my-workspace/internal/fsutil"
-	"my-workspace/internal/yamlio"
 	"my-workspace/pkg/protocol"
-)
-
-// RecordFile is the install record's file name in the state directory.
-const RecordFile = "installed.yaml"
-
-// RecordSchema is the install record's schema version.
-const RecordSchema = 1
-
-// recordHeader is the first line of every written record.
-const recordHeader = "# Written by my-workspace install; do not edit.\n"
-
-// maxRecordBytes caps the record read.
-const maxRecordBytes = 1 << 20
-
-// Sources recorded for a component.
-const (
-	SourceSelf     = "self"
-	SourceEmbedded = "embedded"
 )
 
 // addonPrefix is the add-on executable prefix (addon.Prefix).
 const addonPrefix = "my-workspace-"
-
-// Component is one installed file in the record.
-type Component struct {
-	Version     string    `yaml:"version"`
-	Path        string    `yaml:"path"`
-	SHA256      string    `yaml:"sha256"`
-	Source      string    `yaml:"source"`
-	InstalledAt time.Time `yaml:"installed_at"`
-	Protocol    int       `yaml:"protocol"`
-	OS          string    `yaml:"os,omitempty"`
-	Arch        string    `yaml:"arch,omitempty"`
-}
-
-// Record is installed.yaml: the core and every installed add-on by name.
-type Record struct {
-	Schema int                  `yaml:"schema"`
-	Core   *Component           `yaml:"core,omitempty"`
-	Addons map[string]Component `yaml:"addons,omitempty"`
-}
 
 // InstallCore copies the running core exe to l.CorePath. exe is opened before
 // anything is replaced; when exe already is l.CorePath nothing is copied and the
@@ -121,34 +81,4 @@ func PlaceEmbedded(name string, l Layout) (Component, error) {
 		OS:       runtime.GOOS,
 		Arch:     runtime.GOARCH,
 	}, nil
-}
-
-// UpdateRecord is a locked read-modify-write of <stateDir>/installed.yaml. A
-// missing file starts as an empty schema-1 record; a newer schema is refused.
-// The file is written atomically with mode 0600.
-func UpdateRecord(stateDir string, fn func(*Record) error) error {
-	path := filepath.Join(stateDir, RecordFile)
-	return fsutil.UpdatePrivateFile(path, maxRecordBytes, func(old []byte) ([]byte, error) {
-		rec := Record{Schema: RecordSchema}
-		if len(old) > 0 {
-			if err := yamlio.Unmarshal(old, &rec); err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
-			}
-			if rec.Schema == 0 {
-				return nil, fmt.Errorf("%s: no schema version", path)
-			}
-			if rec.Schema > RecordSchema {
-				return nil, fmt.Errorf("%s: schema %d is newer than this my-workspace understands (%d)", path, rec.Schema, RecordSchema)
-			}
-		}
-		if err := fn(&rec); err != nil {
-			return nil, err
-		}
-		rec.Schema = RecordSchema
-		body, err := yamlio.Marshal(rec)
-		if err != nil {
-			return nil, err
-		}
-		return append([]byte(recordHeader), body...), nil
-	})
 }
