@@ -57,6 +57,10 @@ func TestScript(t *testing.T) {
 			"mkclones":  cmdMkclones,
 			"treehash":  cmdTreehash,
 			"argvlog":   cmdArgvlog,
+			"serve":     cmdServe,
+			"corrupt":   cmdCorrupt,
+			"mkrelease": cmdMkrelease,
+			"tarball":   cmdTarball,
 		},
 	})
 }
