@@ -26,15 +26,18 @@ RUN go vet ./... && go test ./cmd/... ./pkg/... ./internal/... ./test/... ./tool
 RUN mkdir -p /out/bin /out/addons \
  && go build -trimpath -o /out/bin/ ./cmd/... \
  && for f in /out/bin/my-workspace-*; do [ -e "$f" ] || continue; mv "$f" /out/addons/; done
-# Release-style fixture core (Phase 04.2): stage the repo and rbt add-ons at
-# version 9.9.9-test for this image's architecture, then build a core with the
-# embedaddons tag that carries them. Lanes find it at /opt/mw/embedded/bin.
-RUN go run ./tools/release stage --version 9.9.9-test --arch "$(go env GOARCH)" \
+# Release fixtures (Phase 04.2): two complete release directories for this
+# image's architecture, built by the same tool the release uses. Each holds the
+# core with the repo and rbt add-ons embedded, the standalone add-ons,
+# checksums.txt, manifest.json and install.sh. Lanes find them under
+# /opt/mw/release/<version>; 9.9.9-test is assembled last, so the staged embed
+# payload is 9.9.9-test and its core is also /opt/mw/embedded/bin/my-workspace.
+RUN go run ./tools/release assemble --version 9.9.8-test --arch "$(go env GOARCH)" --dist /out/release/9.9.8-test \
+ && go run ./tools/release assemble --version 9.9.9-test --arch "$(go env GOARCH)" --dist /out/release/9.9.9-test \
  && go vet -tags embedaddons ./internal/embedded \
  && go test -tags embedaddons ./internal/embedded \
  && mkdir -p /out/embedded/bin \
- && go build -trimpath -buildvcs=false -tags embedaddons -ldflags "-X main.version=9.9.9-test" \
-      -o /out/embedded/bin/my-workspace ./cmd/my-workspace
+ && cp "/out/release/9.9.9-test/my-workspace_linux_$(go env GOARCH)" /out/embedded/bin/my-workspace
 RUN go test -c -trimpath -o /out/bin/shelltest ./test/shelltest
 
 # ---- latest: bash 5.2, zsh 5.9, fish 4.9.3 (static release) ----------------------
@@ -88,7 +91,7 @@ USER tester
 # does not exercise the exact 3.1 floor.
 FROM ubuntu:20.04 AS fish31
 RUN apt-get update -qq \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fish zsh bash git \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fish zsh bash git curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -u 1000 tester
 COPY --from=build /out /opt/mw
