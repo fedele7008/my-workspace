@@ -69,7 +69,7 @@ lane latest: PASS
 | `DOCKER` | `docker` | 컨테이너 CLI |
 | `IMAGE` | `mw-test` | 이미지 이름 접두사. 이미지 태그는 `IMAGE-LANE`이 돼요. 한 컴퓨터에서 두 실행이 겹치면 서로 다른 값을 주세요. |
 | `DOCKER_PLATFORM` | 비어 있음 | 빌드와 실행에 `--platform`으로 넘기는 값. 이미지 태그에도 붙어서, 에뮬레이션 이미지가 네이티브 이미지를 덮어쓰지 않아요. |
-| `KEEP_IMAGES` | 비어 있음 | `1`로 설정하면 `make test-docker`, `make test-docker-amd64`, `make gen-shell-names`가 빌드한 레인 이미지를 남겨요. 기본으로는 실행 직후 이미지를 지워요. [Docker를 깔끔하게 유지하기](#keeping-docker-tidy)를 보세요. |
+| `KEEP_IMAGES` | 비어 있음 | `1`로 설정하면 `make test-docker`, `make test-docker-amd64`, `make test-install-oneshots`, `make gen-shell-names`가 빌드한 이미지와, `MW_BUILDER=`로 돌린 `make release-snapshot`이 받은 GoReleaser 이미지를 남겨요. 기본으로는 실행 직후 이미지를 지워요. [Docker를 깔끔하게 유지하기](#keeping-docker-tidy)를 보세요. |
 | `MW_BUILDER` | `mw-builder` | 프로젝트 이미지를 모두 빌드하는 buildx 빌더. 비워 두면 평범한 `docker build`를 써요. [Docker를 깔끔하게 유지하기](#keeping-docker-tidy)를 보세요. |
 
 `SHELLTEST_RUN`에 `$`를 넣을 때는 조심해야 해요. `make`는 `$`를 자기 변수의 시작으로 읽어서, 달러 기호가 사라지거나 다음 글자를 삼켜요. 그러면 패턴이 의도보다 많은 테스트와 맞거나 하나도 맞지 않아요. 테스트를 하나도 돌리지 않은 레인도 `PASS`를 출력해서 알아채기 어려워요. 대신 `$$`를 쓰세요.
@@ -85,12 +85,50 @@ make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^portable_export$$'
 
 회사 서버는 amd64인데, 개발자의 Docker 엔진은 arm64인 경우가 많아요. `make test-docker-amd64`는 `latest` 레인을 `DOCKER_PLATFORM=linux/amd64`로 한 번 더 돌려서, amd64에서만 생기는 문제를 잡아내요. 에뮬레이션으로 돌아서 느리고, Docker Desktop에서는 amd64 에뮬레이션을 켜 둬야 해요.
 
+### 설치 원샷
+
+설치 프로그램의 두 경우는 레인에서 돌릴 수 없어요. 그래서 `make test-install-oneshots`가 각각을 레인처럼 잠근 일회용(one-shot) 컨테이너에서 따로 돌려요.
+
+- `TestInstallShBusybox`는 `busybox` 이미지(`alpine:3`, 사용자 1000)에서 돌아요. 이 이미지에는 curl도 bash도 없어서, `install.sh`는 busybox의 `wget`, `sha256sum`, `sh`만으로 해내야 해요.
+- `TestInstallAsRoot`는 `latest`와 `min` 이미지에서 root로 돌아요. `--prefix`를 준 `sudo` 설치와 같은 상황이에요. root의 홈 `/root`와 접두사 `/srv`는 tmpfs 폴더예요. 이 테스트는 `MW_ROOT_ONESHOT=1`이 있어야만 돌기 때문에, 다른 곳에서 root로 도는 일은 없어요.
+
+앞의 실행이 실패해도 모든 실행이 돌아요. 끝나면 아래와 같은 요약을 출력하고, 하나라도 실패했으면 1로 끝나요.
+
+```
+== test-install-oneshots summary ==
+busybox (wget, ash): PASS
+root install (latest): PASS
+root install (min): PASS
+```
+
+`DOCKER_PLATFORM`, `IMAGE`, `KEEP_IMAGES`는 `make test-docker`에서와 똑같이 동작하고, 이미지는 실행 직후마다 지워져요.
+
+### 릴리스 빌드
+
+`make release-snapshot`은 Docker 안에서 GoReleaser로 릴리스 전체를 빌드해요. GoReleaser 이미지는 `test/release/images.env`에 다이제스트로 고정되어 있어요. 그다음 결과에 `test/release/check-dist.sh`를 돌려요. 무엇도 푸시하거나 게시하지 않아요. 릴리스 자체는 [작업 흐름](workflow.md#releasing)에서 설명해요. 테스트할 때 중요한 변수는 세 개예요.
+
+| 변수 | 기본값 | 의미 |
+| --- | --- | --- |
+| `RELEASE_DIST` | `dist` | 출력 폴더. 실행할 때마다 먼저 지우기 때문에, 체크아웃 안의 상대 경로여야 해요. |
+| `MW_VERSION` | `0.0.0-SNAPSHOT` | 릴리스에 찍히는 버전. 글자, 숫자, `.`, `+`, `-`만 쓸 수 있어요. |
+| `RELEASE_NO_CACHE` | 비어 있음 | `1`로 설정하면 빌드 캐시를 다시 쓰지 않고 모든 단계를 새로 빌드해요. |
+
+같은 커밋과 같은 `MW_VERSION`은 바이트까지 같은 파일을 만들어요. 확인하려면 두 폴더에 두 번 빌드하되 두 번째는 캐시 없이 빌드하고, 체크섬을 비교하세요. 두 번째 실행이 캐시만 쓴다면 아무것도 증명하지 못해요.
+
+```
+make release-snapshot RELEASE_DIST=build/dist-a MW_VERSION=0.0.0-check
+make release-snapshot RELEASE_DIST=build/dist-b MW_VERSION=0.0.0-check RELEASE_NO_CACHE=1
+cmp build/dist-a/checksums.txt build/dist-b/checksums.txt
+```
+
+끝나면 `make release-clean`이 `dist`, `build`, 그리고 `internal/embedded/assets`에 준비된 애드온을 지워요.
+
 ## Docker를 깔끔하게 유지하기
 
 Docker는 이미지와 빌드 캐시를 누군가 지울 때까지 전부 남겨 둬요. 이 프로젝트는 기본으로 뒷정리를 하고, 나머지는 명령 하나로 지울 수 있어요.
 
 - **레인 이미지는 알아서 사라져요.** 레인 이미지는 실행이 성공하든 실패하든 끝나자마자 지워져요. 여러 번 돌려도 `mw-test-*` 이미지가 몇 GB씩 쌓이지 않아요. 실패한 레인을 들여다보고 싶을 때처럼 이미지를 남기려면 `KEEP_IMAGES=1`을 주세요.
-- **프로젝트 전용 빌더.** `MW_BUILDER`는 프로젝트 이미지를 모두 빌드하는 buildx 빌더 이름이에요. 기본값 `mw-builder`는 전용 `docker-container` 빌더이고, 없으면 새로 만들지만 현재 빌더로 바꾸지는 않아요. 공용 기본 빌더에서는 Docker가 프로젝트별 캐시를 구분하지 못해요. 이 프로젝트의 캐시만 정확히 지우려면 전용 빌더가 있어야 해요. 평범한 `docker build`로 돌아가려면 `MW_BUILDER=`(빈 값)를 주세요.
+- **프로젝트 전용 빌더.** `MW_BUILDER`는 프로젝트 이미지를 모두 빌드하는 buildx 빌더 이름이에요. 기본값 `mw-builder`는 전용 `docker-container` 빌더이고, 없으면 새로 만들지만 현재 빌더로 바꾸지는 않아요. 공용 기본 빌더에서는 Docker가 프로젝트별 캐시를 구분하지 못해요. 이 프로젝트의 캐시만 정확히 지우려면 전용 빌더가 있어야 해요. 평범한 `docker build`로 돌아가려면 `MW_BUILDER=`(빈 값)를 주세요. `make release-snapshot`도 이 빌더에서 빌드하기 때문에, GoReleaser 이미지는 그 캐시에만 있어요. `MW_BUILDER=`이면 평범한 `docker build`가 그 이미지를 이미지 목록으로 받아 오고, 원래 있던 이미지가 아니고 `KEEP_IMAGES=1`도 없으면 실행이 끝난 뒤 다시 지워요.
 - **정리 명령 하나.** `make docker-clean`이 이 프로젝트가 Docker에 남긴 것을 전부 지워요.
 
 ```
@@ -104,6 +142,7 @@ make docker-clean
 - 이름이 `mw-test*`, `mw-uat*`, `mw-sandbox*`, `mwres-*`인 이미지, 같은 레이블이 붙은 이미지와 그 레이블의 dangling 이미지
 - 같은 레이블이 붙은 볼륨과 네트워크. [로컬 Review Board](#a-local-review-board-server)의 데이터(데이터베이스, 저장소, 사이트 파일)와 전용 네트워크 `mw-rb-net`이 여기에 들어 있어요.
 - `test/rb/images.env`에 고정된 Review Board 이미지 네 개. 각각 다이제스트로 지우고 강제로 지우지는 않아요. 그래서 컨테이너가 아직 쓰는 이미지는 남고, `docker-clean: image memcached@sha256:... kept (in use)`라는 줄이 나와요. `postgres:17-alpine`처럼 직접 받은 태그는 같은 이미지를 가리켜도 그대로 남아요.
+- `test/release/images.env`에 고정된 GoReleaser 이미지. 이것도 다이제스트로 지우고 강제로 지우지는 않아요.
 - `mw-builder` 빌더와 그 빌드 캐시
 
 다른 프로젝트의 이미지, 컨테이너, 볼륨, 네트워크나 `debian`, `golang` 같은 베이스 이미지, 현재 빌더는 절대 건드리지 않아요. buildx가 받아 온 공용 `moby/buildkit` 이미지도 마찬가지예요. 필터 없는 prune도 실행하지 않아요.
@@ -349,7 +388,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 
 컨테이너는 `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges`, tmpfs `/tmp`와 `/home/tester`, 사용자 1000으로 실행돼요.
 
-`MW_REQUIRE_CONTAINER=1`도 설정해서, 표시 파일이 없으면 건너뛰지 않고 실패하게 해요. 그래서 잘못 띄운 실행이 조용히 통과하는 일은 없어요. 이미지에는 `go.mod`, `go.sum`, `cmd`, `pkg`, `internal`, `test`만 복사하고, `docs/`와 `.planning/`은 절대 들어가지 않아요.
+`MW_REQUIRE_CONTAINER=1`도 설정해서, 표시 파일이 없으면 건너뛰지 않고 실패하게 해요. 그래서 잘못 띄운 실행이 조용히 통과하는 일은 없어요. 이미지에는 `go.mod`, `go.sum`, `cmd`, `pkg`, `internal`, `test`, `tools`만 복사하고, `docs/`와 `.planning/`은 절대 들어가지 않아요.
 
 ### pty 하네스
 
@@ -655,6 +694,56 @@ cmp before.txt after.txt
 | `TestImportTreesAsk` | 복원할 트리의 폴더가 이미 있으면 import는 저장소마다 한 번씩 물어요. `n`은 트리를 그 옆에 `solo.imported`로 복원하고, `o`는 옛 폴더를 import의 백업 세션으로 옮기고 그 자리에 트리를 놓고, 빈 답은 모든 것을 그대로 둬요. 경우마다 폴더를 바이트 단위로 비교해요. |
 
 단위 테스트 둘은 수백 메가바이트를 쓰기 때문에 `-short`이면 스스로 건너뛰어요. `internal/portable`의 `TestLargeTree`는 번들 상한 512 MiB보다 큰 700 MiB 희소 파일을 담고, 힙이 그 크기보다 훨씬 작게 유지되는지 확인해요. `internal/bundle`의 `TestBundleDecompressionBomb`는 번들 뒤에 전체 상한을 넘게 부풀어 오르는 gzip 스트림을 붙여서 메모리와 시간을 제한한 채 거절하는지 확인해요. `go test -short ./...`는 이 둘을 빼고 `make test`는 돌려요.
+
+### 설치 프로그램
+
+설치 프로그램은 홈, 접두사, rc 파일에 써요. 그래서 실제로 돌려 보는 테스트는 모두 레인과 원샷에서만 돌아요. `internal/install`, `internal/cli`, `tools/release`의 호스트 테스트는 `HOME`, XDG 폴더, my-workspace의 모든 폴더를 `t.TempDir`로 돌리고, 터미널은 꺼 둬요.
+
+**릴리스 픽스처.** Docker 빌드 단계는 `tools/release assemble`을 두 번 돌려요. 그래서 모든 레인 이미지에는 자기 CPU용 완전한 릴리스 두 개, `/opt/mw/release/9.9.8-test`와 `/opt/mw/release/9.9.9-test`가 있어요. 각각에는 repo와 rbt 애드온을 내장한 코어, 따로 받는 애드온, `checksums.txt`, `manifest.json`, `install.sh`가 들어 있어요. 9.9.9-test 코어는 `/opt/mw/embedded/bin/my-workspace`에도 있고, 스크립트는 이 릴리스형 코어로 설치해요. 같은 단계에서 준비된 애드온으로 `go test -tags embedaddons ./internal/embedded`도 돌려요. 픽스처는 테스트 이미지에만 있고, 릴리스에는 절대 들어가지 않아요.
+
+**스크립트용 명령.** `test/shelltest/release_cmds_test.go`는 testscript 명령 네 개를 더해요. 이 명령들은 테스트 바이너리에만 컴파일돼요.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `serve DIR [VAR]` | `DIR`을 `127.0.0.1`의 포트에서 HTTP로 내주고, 그 주소를 `VAR`(기본 `MIRROR`)에 넣어요. 요청 경로는 하나씩 `$WORK/serve.log`에 더해져서, 스크립트가 아무것도 내려받지 않았음을 증명할 수 있어요. 레인에는 네트워크가 없고, 루프백이면 충분해요. |
+| `corrupt FILE` | 가운데 바이트의 비트를 뒤집어요. 크기는 그대로이고 sha256은 더 이상 맞지 않아요. |
+| `mkrelease [-protocol N] DIR VERSION` | 손으로 만든 릴리스 폴더에 `checksums.txt`와 `manifest.json`을 써요. |
+| `tarball DIR OUT` | `--from FILE`용으로 `DIR`의 파일을 `.tar.gz`로 묶어요. |
+
+설치 명령은 이 스크립트들이 다뤄요.
+
+| 스크립트 | 증명하는 것 |
+| --- | --- |
+| `install_tracer` | 릴리스형 코어가 네트워크 없이 자기 자신과 내장된 repo 애드온을 설치하고, 둘 다 기록하고, 애드온을 켜요. |
+| `release_fixture` | 픽스처 릴리스가 완전하고, `serve`, `corrupt`, `mkrelease`, `tarball`이 동작해요. |
+| `install_basic` | 터미널 없는 첫 설치는 코어만 설치해요. `--addons`는 애드온을 놓고, `--prefix`는 모든 것을 한 폴더 아래에 두고, 코어 경로의 심볼릭 링크는 따라가지 않고 바꿔 끼워요. |
+| `install_upgrade` | 더 새로운 코어는 제자리에서 업그레이드하고 설정과 데이터를 바이트까지 그대로 지켜요. 같은 코어는 복구하고, 더 오래된 코어는 다운그레이드라서 터미널이나 `--yes`가 필요해요. |
+| `install_hook` | 훅은 설치된 코어를 위해 제안되고, 설치를 실행하는 사본을 위해서는 절대 제안되지 않아요. `--yes`는 훅을 쓰고, `--no-hook`은 건너뛰고, `--shell`은 셸을 골라요. |
+| `addons_list` | 꺼진 애드온을 실행하거나 네트워크를 쓰지 않고, 애드온마다 설치, 켜짐, 버전, 출처를 한 줄로 보여 줘요. |
+| `addons_install` | 코어와 같은 버전의 애드온은 요청 없이 내장 사본에서 와요. `name@version`은 미러, 폴더, `.tar.gz`에서 검증을 거쳐 와요. 손상된 다운로드와 지원하지 않는 프로토콜은 거부돼요. |
+| `addons_uninstall` | 애드온은 꺼지고 지워지지만 데이터는 남아요. 터미널이 없으면 `--purge`에는 `--yes`가 필요해요. `PATH`에서만 찾은 애드온은 절대 지우지 않아요. |
+| `uninstall_basic` | 세 셸 모두에 훅을 단 설치 뒤에, `uninstall --yes`는 모든 rc 파일을 훅 전과 바이트까지 같게 되돌리고, 코어, 애드온, 기록을 지워요. |
+| `uninstall_purge` | `--purge --yes`는 설정 폴더와 `backups/`를 뺀 상태를 지우고, `$HOME`인 설정 폴더는 거부해요. |
+
+이 Go 테스트들은 레인에서 진짜 셸과 터미널을 다뤄요.
+
+| 테스트 | 증명하는 것 |
+| --- | --- |
+| `TestInstallSh` | 레인의 `/bin/sh`(dash, 또는 `min`에서는 `sh`로 도는 bash)에 파이프한 `install.sh`가 로컬 미러에서 설치해요. 거부할 때는 아무것도 설치하지 않고 임시 폴더도 남기지 않아요. |
+| `TestInstallShPipedTTY` | 스크립트를 `sh`에 파이프해도 질문은 터미널로 가요. |
+| `TestInstallConcurrent` | 한 홈에서 동시에 시작한 설치 명령은 둘 다 끝나거나 하나가 잠금을 알리고, `installed.yaml`은 올바르게 남아요. |
+| `TestInstallArch` | 코어와 모든 애드온이 레인의 CPU를 기록하고, 다운로드는 그 CPU의 파일만 받아요. |
+| `TestInstallHookStartsShell` | `install --addons repo --yes` 뒤에 새로 연 모든 종류의 셸에 repo 애드온의 함수가 있어요. |
+| `TestInstallTTY`, `TestInstallDowngradeTTY` | 첫 설치의 체크리스트, 안내를 따르는 켜기, 훅 질문, 그리고 다운그레이드 전의 y/N이에요. |
+| `TestAddonsInstallPickTTY`, `TestAddonsPurgeTTY` | 이름 없는 `addons install`의 피커와, `--purge`가 파일을 지우기 전의 y/N이에요. |
+| `TestUninstallTTY` | `uninstall`은 터미널에서 y/N을 물어요. |
+| `TestUninstallWrapFallsThrough` | 살아 있는 bash, zsh, fish에서 `uninstall --yes`가 코어를 지운 뒤에도 `rbt`는 원래 rbt를 실행하고, 탈출구 `rbt-ordinary`도 마찬가지예요. |
+
+busybox와 root 경우는 원샷으로 돌아요. [설치 원샷](#install-one-shots)을 보세요. 한 레인에서 설치 스크립트만 돌리려면 이렇게 하세요.
+
+```
+make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^(install|addons_install|addons_list|addons_uninstall|uninstall|release_fixture)'
+```
 
 ### 셸 이름 목록과 드리프트 게이트
 

@@ -188,7 +188,7 @@ lane latest: PASS</code></pre>
 <tr>
 <td><code>KEEP_IMAGES</code></td>
 <td>empty</td>
-<td>Set to <code>1</code> to keep the lane images that <code>make test-docker</code>, <code>make test-docker-amd64</code> and <code>make gen-shell-names</code> build. By default each image is removed right after its run. See <a href="#keeping-docker-tidy">Keeping Docker tidy</a>.</td>
+<td>Set to <code>1</code> to keep the images that <code>make test-docker</code>, <code>make test-docker-amd64</code>, <code>make test-install-oneshots</code> and <code>make gen-shell-names</code> build, and the GoReleaser image that <code>make release-snapshot</code> pulled with <code>MW_BUILDER=</code>. By default each image is removed right after its run. See <a href="#keeping-docker-tidy">Keeping Docker tidy</a>.</td>
 </tr>
 <tr>
 <td><code>MW_BUILDER</code></td>
@@ -204,11 +204,58 @@ make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^portable_export$$'</
 <p>When a run finishes suspiciously fast, look for the <code>=== RUN</code> lines of the tests you expected in the lane's output.</p>
 <h3 id="the-amd64-pass"><a class="anchor" href="#the-amd64-pass">The amd64 pass</a></h3>
 <p>Company hosts are amd64, while a developer's Docker engine is often arm64. <code>make test-docker-amd64</code> runs the <code>latest</code> lane once with <code>DOCKER_PLATFORM=linux/amd64</code> to catch problems that only show up on amd64. It runs under emulation, so it is slow, and Docker Desktop needs amd64 emulation turned on.</p>
+<h3 id="install-one-shots"><a class="anchor" href="#install-one-shots">Install one-shots</a></h3>
+<p>Two installer cases cannot run in a lane, so <code>make test-install-oneshots</code> runs each one in its own one-shot container, locked down like the lanes:</p>
+<ul>
+<li><code>TestInstallShBusybox</code> runs in the <code>busybox</code> image (<code>alpine:3</code>, user 1000). That image has no curl and no bash, so <code>install.sh</code> must get by with busybox <code>wget</code>, <code>sha256sum</code> and <code>sh</code>.</li>
+<li><code>TestInstallAsRoot</code> runs as root in the <code>latest</code> and the <code>min</code> image, like a <code>sudo</code> install with <code>--prefix</code>. Root's home <code>/root</code> and the prefix <code>/srv</code> are tmpfs folders. <code>MW_ROOT_ONESHOT=1</code> is the only switch that lets this test run, so it never runs as root anywhere else.</li>
+</ul>
+<p>Every run happens even after an earlier one failed. The target prints a summary like the one below and exits 1 if any run failed:</p>
+<pre><code>== test-install-oneshots summary ==
+busybox (wget, ash): PASS
+root install (latest): PASS
+root install (min): PASS</code></pre>
+<p><code>DOCKER_PLATFORM</code>, <code>IMAGE</code> and <code>KEEP_IMAGES</code> work as they do for <code>make test-docker</code>, and each image is removed right after its run.</p>
+<h3 id="release-builds"><a class="anchor" href="#release-builds">Release builds</a></h3>
+<p><code>make release-snapshot</code> builds a whole release in Docker with GoReleaser, whose image is pinned by digest in <code>test/release/images.env</code>. Then it runs <code>test/release/check-dist.sh</code> on the result. It never pushes or publishes anything. <a href="dev-workflow.html#releasing">Workflow</a> explains the release itself. For testing, three variables matter:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RELEASE_DIST</code></td>
+<td><code>dist</code></td>
+<td>The output folder. It is deleted before every run, so it must be a relative path inside the checkout.</td>
+</tr>
+<tr>
+<td><code>MW_VERSION</code></td>
+<td><code>0.0.0-SNAPSHOT</code></td>
+<td>The version stamped into the release: letters, digits, <code>.</code>, <code>+</code> and <code>-</code> only.</td>
+</tr>
+<tr>
+<td><code>RELEASE_NO_CACHE</code></td>
+<td>empty</td>
+<td>Set to <code>1</code> to rebuild every step instead of reusing the build cache.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The same commit with the same <code>MW_VERSION</code> gives byte-identical files. To check that, build twice into two folders, the second time without the cache, and compare the checksums. A fully cached second run would prove nothing.</p>
+<pre><code>make release-snapshot RELEASE_DIST=build/dist-a MW_VERSION=0.0.0-check
+make release-snapshot RELEASE_DIST=build/dist-b MW_VERSION=0.0.0-check RELEASE_NO_CACHE=1
+cmp build/dist-a/checksums.txt build/dist-b/checksums.txt</code></pre>
+<p>Afterwards, <code>make release-clean</code> deletes <code>dist</code>, <code>build</code> and the staged add-ons in <code>internal/embedded/assets</code>.</p>
 <h2 id="keeping-docker-tidy"><a class="anchor" href="#keeping-docker-tidy">Keeping Docker tidy</a></h2>
 <p>Docker keeps every image and every bit of build cache until someone removes it. This project cleans up after itself by default, and one command removes the rest.</p>
 <ul>
 <li><strong>Lane images go away by themselves.</strong> Each lane image is removed right after its run, whether the run passed or failed. Repeated runs never pile up gigabytes of <code>mw-test-*</code> images. Set <code>KEEP_IMAGES=1</code> when you want to keep them, for example to look inside a failed lane.</li>
-<li><strong>A builder of its own.</strong> <code>MW_BUILDER</code> names the buildx builder that builds every project image. The default is <code>mw-builder</code>, a dedicated <code>docker-container</code> builder that is created when missing and never made your current builder. Docker cannot tell one project's cache from another's on the shared default builder. A separate builder is the only way to remove exactly this project's cache. Set <code>MW_BUILDER=</code> (empty) to fall back to a plain <code>docker build</code>.</li>
+<li><strong>A builder of its own.</strong> <code>MW_BUILDER</code> names the buildx builder that builds every project image. The default is <code>mw-builder</code>, a dedicated <code>docker-container</code> builder that is created when missing and never made your current builder. Docker cannot tell one project's cache from another's on the shared default builder. A separate builder is the only way to remove exactly this project's cache. Set <code>MW_BUILDER=</code> (empty) to fall back to a plain <code>docker build</code>. <code>make release-snapshot</code> builds on it too, so the GoReleaser image lives only in its cache. With <code>MW_BUILDER=</code> a plain <code>docker build</code> pulls that image into your image list, and the run removes it again unless it was already there or <code>KEEP_IMAGES=1</code> is set.</li>
 <li><strong>One cleanup command.</strong> <code>make docker-clean</code> removes everything this project left in Docker.</li>
 </ul>
 <pre><code>make test-docker LANES=latest KEEP_IMAGES=1
@@ -219,6 +266,7 @@ make docker-clean</code></pre>
 <li>Images named <code>mw-test*</code>, <code>mw-uat*</code>, <code>mw-sandbox*</code> or <code>mwres-*</code>, images with that label, and dangling images with that label.</li>
 <li>Volumes and networks with that label. They hold the <a href="#a-local-review-board-server">local Review Board</a>'s data (its database, its repositories and its site files) and its private network <code>mw-rb-net</code>.</li>
 <li>The four Review Board images pinned in <code>test/rb/images.env</code>. Each one goes by its digest and never by force, so an image that a container still uses stays, and the line says <code>docker-clean: image memcached@sha256:... kept (in use)</code>. A tag that you pulled yourself, such as <code>postgres:17-alpine</code>, stays even when it points at the same image.</li>
+<li>The GoReleaser image pinned in <code>test/release/images.env</code>, also by its digest and never by force.</li>
 <li>The <code>mw-builder</code> builder together with its build cache.</li>
 </ul>
 <p>It never touches other projects' images, containers, volumes and networks, base images such as <code>debian</code> or <code>golang</code>, or your current builder. That includes the shared <code>moby/buildkit</code> image that buildx pulled. It never runs an unfiltered prune.</p>
@@ -529,7 +577,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <li><code>filledBody</code> in <code>internal/rbtaddon/profile_test.go</code> is every key of an rbt profile entry, blank and with its comment, in the order the add-on writes them. The fill and save tests compare with it.</li>
 </ul>
 <h3 id="how-the-containers-are-locked-down"><a class="anchor" href="#how-the-containers-are-locked-down">How the containers are locked down</a></h3>
-<p>Containers are locked down: <code>--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges</code>, tmpfs <code>/tmp</code> and <code>/home/tester</code>, and user 1000. They also set <code>MW_REQUIRE_CONTAINER=1</code>, which turns a missing marker file into a failure instead of a skip. So a mis-launched run can never quietly pass. The image copies only <code>go.mod</code>, <code>go.sum</code>, <code>cmd</code>, <code>pkg</code>, <code>internal</code> and <code>test</code>; <code>docs/</code> and <code>.planning/</code> never enter it.</p>
+<p>Containers are locked down: <code>--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges</code>, tmpfs <code>/tmp</code> and <code>/home/tester</code>, and user 1000. They also set <code>MW_REQUIRE_CONTAINER=1</code>, which turns a missing marker file into a failure instead of a skip. So a mis-launched run can never quietly pass. The image copies only <code>go.mod</code>, <code>go.sum</code>, <code>cmd</code>, <code>pkg</code>, <code>internal</code>, <code>test</code> and <code>tools</code>; <code>docs/</code> and <code>.planning/</code> never enter it.</p>
 <h3 id="the-pty-harness"><a class="anchor" href="#the-pty-harness">The pty harness</a></h3>
 <p><code>test/shelltest/harness.go</code> drives a real shell through a pseudo-terminal (pty). A test makes an isolated home with <code>NewHome</code> and writes <code>config.yaml</code>. Then it <code>Start</code>s a session for one shell and one mode, with an rc file that holds only the documented init line.</p>
 <ul>
@@ -1198,6 +1246,142 @@ cmp before.txt after.txt</code></pre>
 </table>
 </div>
 <p>Two unit tests spool hundreds of megabytes, so they skip themselves with <code>-short</code>. <code>TestLargeTree</code> in <code>internal/portable</code> packs a 700 MiB sparse file, bigger than the 512 MiB bundle cap, and checks that the heap stays far below its size. <code>TestBundleDecompressionBomb</code> in <code>internal/bundle</code> feeds a bundle followed by a gzip stream that inflates past the total cap and expects a refusal with bounded memory and time. <code>go test -short ./...</code> leaves them out and <code>make test</code> runs them.</p>
+<h3 id="the-installer"><a class="anchor" href="#the-installer">The installer</a></h3>
+<p>The installer writes into a home, a prefix and rc files, so everything that runs it for real happens in the lanes and the one-shots. The host tests in <code>internal/install</code>, <code>internal/cli</code> and <code>tools/release</code> point <code>HOME</code>, the XDG folders and every my-workspace folder at <code>t.TempDir</code>, and they turn the terminal off.</p>
+<p><strong>Release fixtures.</strong> The Docker build stage runs <code>tools/release assemble</code> twice, so every lane image holds two complete releases for its own CPU: <code>/opt/mw/release/9.9.8-test</code> and <code>/opt/mw/release/9.9.9-test</code>. Each one has the core with the repo and rbt add-ons embedded, the standalone add-ons, <code>checksums.txt</code>, <code>manifest.json</code> and <code>install.sh</code>. The 9.9.9-test core is also <code>/opt/mw/embedded/bin/my-workspace</code>, the release-style core that the scripts install from. The same stage runs <code>go test -tags embedaddons ./internal/embedded</code> on the staged add-ons. The fixtures exist only in the test images, never in a release.</p>
+<p><strong>Commands for scripts.</strong> <code>test/shelltest/release_cmds_test.go</code> adds four testscript commands. They are compiled only into the test binary.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>serve DIR [VAR]</code></td>
+<td>Serves <code>DIR</code> over HTTP on a <code>127.0.0.1</code> port and sets <code>VAR</code> (default <code>MIRROR</code>) to its address. Each request path is added to <code>$WORK/serve.log</code>, so a script can prove that nothing was downloaded. The lanes have no network, and loopback is all it needs.</td>
+</tr>
+<tr>
+<td><code>corrupt FILE</code></td>
+<td>Flips the bits of the middle byte, so the size stays the same and the sha256 no longer matches.</td>
+</tr>
+<tr>
+<td><code>mkrelease [-protocol N] DIR VERSION</code></td>
+<td>Writes <code>checksums.txt</code> and <code>manifest.json</code> for a hand-made release folder.</td>
+</tr>
+<tr>
+<td><code>tarball DIR OUT</code></td>
+<td>Packs the files in <code>DIR</code> into a <code>.tar.gz</code>, for <code>--from FILE</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>These scripts cover the installer commands:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Script</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>install_tracer</code></td>
+<td>A release-style core installs itself and the embedded repo add-on, records both and enables the add-on, with no network.</td>
+</tr>
+<tr>
+<td><code>release_fixture</code></td>
+<td>The fixture releases are complete, and <code>serve</code>, <code>corrupt</code>, <code>mkrelease</code> and <code>tarball</code> work.</td>
+</tr>
+<tr>
+<td><code>install_basic</code></td>
+<td>A first install without a terminal installs only the core. <code>--addons</code> places add-ons, <code>--prefix</code> puts everything under one folder, and a symlink at the core's path is replaced, never followed.</td>
+</tr>
+<tr>
+<td><code>install_upgrade</code></td>
+<td>A newer core upgrades in place and keeps config and data byte for byte, the same core repairs, and an older one is a downgrade that needs a terminal or <code>--yes</code>.</td>
+</tr>
+<tr>
+<td><code>install_hook</code></td>
+<td>The hook is offered for the installed core, never for the copy the install runs from. <code>--yes</code> writes it, <code>--no-hook</code> skips it and <code>--shell</code> picks the shells.</td>
+</tr>
+<tr>
+<td><code>addons_list</code></td>
+<td>One row per add-on with installed, enabled, version and source, without running a disabled add-on or using the network.</td>
+</tr>
+<tr>
+<td><code>addons_install</code></td>
+<td>An add-on at the core's version comes from the embedded copy with no request. <code>name@version</code> comes verified from a mirror, a folder or a <code>.tar.gz</code>. A damaged download and an unsupported protocol are refused.</td>
+</tr>
+<tr>
+<td><code>addons_uninstall</code></td>
+<td>The add-on is disabled and removed, and its data is kept. <code>--purge</code> needs <code>--yes</code> without a terminal. An add-on found only on <code>PATH</code> is never removed.</td>
+</tr>
+<tr>
+<td><code>uninstall_basic</code></td>
+<td>After an install that hooked all three shells, <code>uninstall --yes</code> leaves every rc file byte for byte as it was before the hook and removes the core, the add-on and the record.</td>
+</tr>
+<tr>
+<td><code>uninstall_purge</code></td>
+<td><code>--purge --yes</code> deletes the config folder and the state except <code>backups/</code>, and a config folder that is <code>$HOME</code> is refused.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>These Go tests drive real shells and terminals in the lanes:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestInstallSh</code></td>
+<td><code>install.sh</code>, piped into the lane's <code>/bin/sh</code> (dash, or bash as <code>sh</code> in <code>min</code>), installs from a local mirror. Every refusal installs nothing and leaves no temporary folder.</td>
+</tr>
+<tr>
+<td><code>TestInstallShPipedTTY</code></td>
+<td>When the script is piped into <code>sh</code>, the questions still reach the terminal.</td>
+</tr>
+<tr>
+<td><code>TestInstallConcurrent</code></td>
+<td>Installer commands started at the same time in one home either both finish or one reports the lock, and <code>installed.yaml</code> stays valid.</td>
+</tr>
+<tr>
+<td><code>TestInstallArch</code></td>
+<td>The core and every add-on record the lane's CPU, and a download fetches only that CPU's files.</td>
+</tr>
+<tr>
+<td><code>TestInstallHookStartsShell</code></td>
+<td>After <code>install --addons repo --yes</code>, a new shell of every kind has the repo add-on's function.</td>
+</tr>
+<tr>
+<td><code>TestInstallTTY</code>, <code>TestInstallDowngradeTTY</code></td>
+<td>The first-install checklist, the guided enable and the hook question, and the y/N before a downgrade.</td>
+</tr>
+<tr>
+<td><code>TestAddonsInstallPickTTY</code>, <code>TestAddonsPurgeTTY</code></td>
+<td>The picker of a bare <code>addons install</code>, and the y/N before <code>--purge</code> deletes files.</td>
+</tr>
+<tr>
+<td><code>TestUninstallTTY</code></td>
+<td><code>uninstall</code> asks y/N on a terminal.</td>
+</tr>
+<tr>
+<td><code>TestUninstallWrapFallsThrough</code></td>
+<td>In live bash, zsh and fish, after <code>uninstall --yes</code> removed the core, <code>rbt</code> still runs the original rbt, and so does the escape hatch <code>rbt-ordinary</code>.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The busybox and root cases run as one-shots, see <a href="#install-one-shots">Install one-shots</a>. To run only the installer scripts in one lane:</p>
+<pre><code>make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^(install|addons_install|addons_list|addons_uninstall|uninstall|release_fixture)'</code></pre>
 <h3 id="shell-name-lists-and-the-drift-gate"><a class="anchor" href="#shell-name-lists-and-the-drift-gate">Shell-name lists and the drift gate</a></h3>
 <p>The builtin and reserved-word lists in <code>internal/dialect/shellnames</code> come from the real shells. <code>make gen-shell-names</code> builds every lane and runs <code>TestDumpShellNames</code> there with <code>MW_DUMP_NAMES=1</code>. It pipes the output into <code>tools/shellnames-gen</code>, which refuses to write anything unless it saw all 18 lists. Run it on purpose and commit the result. <code>TestShellNamesDrift</code> is the read-only check that fails a lane whose shells no longer match the committed lists.</p>
 <h3 id="latency"><a class="anchor" href="#latency">Latency</a></h3>

@@ -67,7 +67,7 @@ How the containers are locked down is described in Details below.
 | `DOCKER` | `docker` | The container CLI. |
 | `IMAGE` | `mw-test` | Image name prefix. Images are tagged `IMAGE-LANE`. Pass distinct values if two runs share a machine. |
 | `DOCKER_PLATFORM` | empty | Passed as `--platform` to build and run, and added to the image tag so an emulated image never overwrites the native one. |
-| `KEEP_IMAGES` | empty | Set to `1` to keep the lane images that `make test-docker`, `make test-docker-amd64` and `make gen-shell-names` build. By default each image is removed right after its run. See [Keeping Docker tidy](#keeping-docker-tidy). |
+| `KEEP_IMAGES` | empty | Set to `1` to keep the images that `make test-docker`, `make test-docker-amd64`, `make test-install-oneshots` and `make gen-shell-names` build, and the GoReleaser image that `make release-snapshot` pulled with `MW_BUILDER=`. By default each image is removed right after its run. See [Keeping Docker tidy](#keeping-docker-tidy). |
 | `MW_BUILDER` | `mw-builder` | The buildx builder that builds every project image. Set it empty to use a plain `docker build`. See [Keeping Docker tidy](#keeping-docker-tidy). |
 
 A `$` in `SHELLTEST_RUN` needs care. `make` reads `$` as the start of its own variable, so the dollar sign vanishes or swallows the next character. The pattern then matches more tests than you meant, or none. A lane that runs no test still prints `PASS`, so you would not notice. Write `$$` instead:
@@ -83,12 +83,50 @@ When a run finishes suspiciously fast, look for the `=== RUN` lines of the tests
 
 Company hosts are amd64, while a developer's Docker engine is often arm64. `make test-docker-amd64` runs the `latest` lane once with `DOCKER_PLATFORM=linux/amd64` to catch problems that only show up on amd64. It runs under emulation, so it is slow, and Docker Desktop needs amd64 emulation turned on.
 
+### Install one-shots
+
+Two installer cases cannot run in a lane, so `make test-install-oneshots` runs each one in its own one-shot container, locked down like the lanes:
+
+- `TestInstallShBusybox` runs in the `busybox` image (`alpine:3`, user 1000). That image has no curl and no bash, so `install.sh` must get by with busybox `wget`, `sha256sum` and `sh`.
+- `TestInstallAsRoot` runs as root in the `latest` and the `min` image, like a `sudo` install with `--prefix`. Root's home `/root` and the prefix `/srv` are tmpfs folders. `MW_ROOT_ONESHOT=1` is the only switch that lets this test run, so it never runs as root anywhere else.
+
+Every run happens even after an earlier one failed. The target prints a summary like the one below and exits 1 if any run failed:
+
+```
+== test-install-oneshots summary ==
+busybox (wget, ash): PASS
+root install (latest): PASS
+root install (min): PASS
+```
+
+`DOCKER_PLATFORM`, `IMAGE` and `KEEP_IMAGES` work as they do for `make test-docker`, and each image is removed right after its run.
+
+### Release builds
+
+`make release-snapshot` builds a whole release in Docker with GoReleaser, whose image is pinned by digest in `test/release/images.env`. Then it runs `test/release/check-dist.sh` on the result. It never pushes or publishes anything. [Workflow](workflow.md#releasing) explains the release itself. For testing, three variables matter:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RELEASE_DIST` | `dist` | The output folder. It is deleted before every run, so it must be a relative path inside the checkout. |
+| `MW_VERSION` | `0.0.0-SNAPSHOT` | The version stamped into the release: letters, digits, `.`, `+` and `-` only. |
+| `RELEASE_NO_CACHE` | empty | Set to `1` to rebuild every step instead of reusing the build cache. |
+
+The same commit with the same `MW_VERSION` gives byte-identical files. To check that, build twice into two folders, the second time without the cache, and compare the checksums. A fully cached second run would prove nothing.
+
+```
+make release-snapshot RELEASE_DIST=build/dist-a MW_VERSION=0.0.0-check
+make release-snapshot RELEASE_DIST=build/dist-b MW_VERSION=0.0.0-check RELEASE_NO_CACHE=1
+cmp build/dist-a/checksums.txt build/dist-b/checksums.txt
+```
+
+Afterwards, `make release-clean` deletes `dist`, `build` and the staged add-ons in `internal/embedded/assets`.
+
 ## Keeping Docker tidy
 
 Docker keeps every image and every bit of build cache until someone removes it. This project cleans up after itself by default, and one command removes the rest.
 
 - **Lane images go away by themselves.** Each lane image is removed right after its run, whether the run passed or failed. Repeated runs never pile up gigabytes of `mw-test-*` images. Set `KEEP_IMAGES=1` when you want to keep them, for example to look inside a failed lane.
-- **A builder of its own.** `MW_BUILDER` names the buildx builder that builds every project image. The default is `mw-builder`, a dedicated `docker-container` builder that is created when missing and never made your current builder. Docker cannot tell one project's cache from another's on the shared default builder. A separate builder is the only way to remove exactly this project's cache. Set `MW_BUILDER=` (empty) to fall back to a plain `docker build`.
+- **A builder of its own.** `MW_BUILDER` names the buildx builder that builds every project image. The default is `mw-builder`, a dedicated `docker-container` builder that is created when missing and never made your current builder. Docker cannot tell one project's cache from another's on the shared default builder. A separate builder is the only way to remove exactly this project's cache. Set `MW_BUILDER=` (empty) to fall back to a plain `docker build`. `make release-snapshot` builds on it too, so the GoReleaser image lives only in its cache. With `MW_BUILDER=` a plain `docker build` pulls that image into your image list, and the run removes it again unless it was already there or `KEEP_IMAGES=1` is set.
 - **One cleanup command.** `make docker-clean` removes everything this project left in Docker.
 
 ```
@@ -102,6 +140,7 @@ make docker-clean
 - Images named `mw-test*`, `mw-uat*`, `mw-sandbox*` or `mwres-*`, images with that label, and dangling images with that label.
 - Volumes and networks with that label. They hold the [local Review Board](#a-local-review-board-server)'s data (its database, its repositories and its site files) and its private network `mw-rb-net`.
 - The four Review Board images pinned in `test/rb/images.env`. Each one goes by its digest and never by force, so an image that a container still uses stays, and the line says `docker-clean: image memcached@sha256:... kept (in use)`. A tag that you pulled yourself, such as `postgres:17-alpine`, stays even when it points at the same image.
+- The GoReleaser image pinned in `test/release/images.env`, also by its digest and never by force.
 - The `mw-builder` builder together with its build cache.
 
 It never touches other projects' images, containers, volumes and networks, base images such as `debian` or `golang`, or your current builder. That includes the shared `moby/buildkit` image that buildx pulled. It never runs an unfiltered prune.
@@ -345,7 +384,7 @@ A few unit-test helpers are shared too. They run on your machine with `make test
 
 ### How the containers are locked down
 
-Containers are locked down: `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges`, tmpfs `/tmp` and `/home/tester`, and user 1000. They also set `MW_REQUIRE_CONTAINER=1`, which turns a missing marker file into a failure instead of a skip. So a mis-launched run can never quietly pass. The image copies only `go.mod`, `go.sum`, `cmd`, `pkg`, `internal` and `test`; `docs/` and `.planning/` never enter it.
+Containers are locked down: `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges`, tmpfs `/tmp` and `/home/tester`, and user 1000. They also set `MW_REQUIRE_CONTAINER=1`, which turns a missing marker file into a failure instead of a skip. So a mis-launched run can never quietly pass. The image copies only `go.mod`, `go.sum`, `cmd`, `pkg`, `internal`, `test` and `tools`; `docs/` and `.planning/` never enter it.
 
 ### The pty harness
 
@@ -649,6 +688,56 @@ A [working tree](../site/en/glossary.html#working-tree) is the whole folder of a
 | `TestImportTreesAsk` | When the folder of a restored tree already exists, import asks once per repo. `n` restores the tree next to it as `solo.imported`, `o` moves the old folder into the import's backup session and puts the tree in its place, and an empty answer leaves everything as it was. Each case compares the folders byte for byte. |
 
 Two unit tests spool hundreds of megabytes, so they skip themselves with `-short`. `TestLargeTree` in `internal/portable` packs a 700 MiB sparse file, bigger than the 512 MiB bundle cap, and checks that the heap stays far below its size. `TestBundleDecompressionBomb` in `internal/bundle` feeds a bundle followed by a gzip stream that inflates past the total cap and expects a refusal with bounded memory and time. `go test -short ./...` leaves them out and `make test` runs them.
+
+### The installer
+
+The installer writes into a home, a prefix and rc files, so everything that runs it for real happens in the lanes and the one-shots. The host tests in `internal/install`, `internal/cli` and `tools/release` point `HOME`, the XDG folders and every my-workspace folder at `t.TempDir`, and they turn the terminal off.
+
+**Release fixtures.** The Docker build stage runs `tools/release assemble` twice, so every lane image holds two complete releases for its own CPU: `/opt/mw/release/9.9.8-test` and `/opt/mw/release/9.9.9-test`. Each one has the core with the repo and rbt add-ons embedded, the standalone add-ons, `checksums.txt`, `manifest.json` and `install.sh`. The 9.9.9-test core is also `/opt/mw/embedded/bin/my-workspace`, the release-style core that the scripts install from. The same stage runs `go test -tags embedaddons ./internal/embedded` on the staged add-ons. The fixtures exist only in the test images, never in a release.
+
+**Commands for scripts.** `test/shelltest/release_cmds_test.go` adds four testscript commands. They are compiled only into the test binary.
+
+| Command | What it does |
+| --- | --- |
+| `serve DIR [VAR]` | Serves `DIR` over HTTP on a `127.0.0.1` port and sets `VAR` (default `MIRROR`) to its address. Each request path is added to `$WORK/serve.log`, so a script can prove that nothing was downloaded. The lanes have no network, and loopback is all it needs. |
+| `corrupt FILE` | Flips the bits of the middle byte, so the size stays the same and the sha256 no longer matches. |
+| `mkrelease [-protocol N] DIR VERSION` | Writes `checksums.txt` and `manifest.json` for a hand-made release folder. |
+| `tarball DIR OUT` | Packs the files in `DIR` into a `.tar.gz`, for `--from FILE`. |
+
+These scripts cover the installer commands:
+
+| Script | What it proves |
+| --- | --- |
+| `install_tracer` | A release-style core installs itself and the embedded repo add-on, records both and enables the add-on, with no network. |
+| `release_fixture` | The fixture releases are complete, and `serve`, `corrupt`, `mkrelease` and `tarball` work. |
+| `install_basic` | A first install without a terminal installs only the core. `--addons` places add-ons, `--prefix` puts everything under one folder, and a symlink at the core's path is replaced, never followed. |
+| `install_upgrade` | A newer core upgrades in place and keeps config and data byte for byte, the same core repairs, and an older one is a downgrade that needs a terminal or `--yes`. |
+| `install_hook` | The hook is offered for the installed core, never for the copy the install runs from. `--yes` writes it, `--no-hook` skips it and `--shell` picks the shells. |
+| `addons_list` | One row per add-on with installed, enabled, version and source, without running a disabled add-on or using the network. |
+| `addons_install` | An add-on at the core's version comes from the embedded copy with no request. `name@version` comes verified from a mirror, a folder or a `.tar.gz`. A damaged download and an unsupported protocol are refused. |
+| `addons_uninstall` | The add-on is disabled and removed, and its data is kept. `--purge` needs `--yes` without a terminal. An add-on found only on `PATH` is never removed. |
+| `uninstall_basic` | After an install that hooked all three shells, `uninstall --yes` leaves every rc file byte for byte as it was before the hook and removes the core, the add-on and the record. |
+| `uninstall_purge` | `--purge --yes` deletes the config folder and the state except `backups/`, and a config folder that is `$HOME` is refused. |
+
+These Go tests drive real shells and terminals in the lanes:
+
+| Test | What it proves |
+| --- | --- |
+| `TestInstallSh` | `install.sh`, piped into the lane's `/bin/sh` (dash, or bash as `sh` in `min`), installs from a local mirror. Every refusal installs nothing and leaves no temporary folder. |
+| `TestInstallShPipedTTY` | When the script is piped into `sh`, the questions still reach the terminal. |
+| `TestInstallConcurrent` | Installer commands started at the same time in one home either both finish or one reports the lock, and `installed.yaml` stays valid. |
+| `TestInstallArch` | The core and every add-on record the lane's CPU, and a download fetches only that CPU's files. |
+| `TestInstallHookStartsShell` | After `install --addons repo --yes`, a new shell of every kind has the repo add-on's function. |
+| `TestInstallTTY`, `TestInstallDowngradeTTY` | The first-install checklist, the guided enable and the hook question, and the y/N before a downgrade. |
+| `TestAddonsInstallPickTTY`, `TestAddonsPurgeTTY` | The picker of a bare `addons install`, and the y/N before `--purge` deletes files. |
+| `TestUninstallTTY` | `uninstall` asks y/N on a terminal. |
+| `TestUninstallWrapFallsThrough` | In live bash, zsh and fish, after `uninstall --yes` removed the core, `rbt` still runs the original rbt, and so does the escape hatch `rbt-ordinary`. |
+
+The busybox and root cases run as one-shots, see [Install one-shots](#install-one-shots). To run only the installer scripts in one lane:
+
+```
+make test-docker LANES=latest SHELLTEST_RUN='^TestScript$$/^(install|addons_install|addons_list|addons_uninstall|uninstall|release_fixture)'
+```
 
 ### Shell-name lists and the drift gate
 
