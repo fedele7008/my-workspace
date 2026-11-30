@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"syscall"
@@ -70,6 +71,9 @@ var coreVersionRE = regexp.MustCompile(`^my-workspace (\S+) \(protocol [0-9]+\)$
 // after which the whole group is killed. Anything but exactly one
 // `my-workspace <version> (protocol <n>)` line with a valid version is ok=false.
 func ExistingCoreVersion(path string) (string, bool) {
+	if !trustedCore(path, os.Geteuid()) {
+		return "", false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), coreVersionTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version")
@@ -96,6 +100,29 @@ func ExistingCoreVersion(path string) (string, bool) {
 		return "", false
 	}
 	return string(m[1]), true
+}
+
+// trustedCore reports whether the file at path may be run to ask its version: it
+// is a regular file (a symlink is not followed) owned by euid or root that group
+// and others cannot write, in a directory group and others cannot write either.
+// Without that, whoever could write there could plant a program the installer
+// then runs with its own privileges, root under sudo (A-WR-05). For euid 0 the
+// owner must be root. An untrusted core is simply not asked; the install still
+// replaces it.
+func trustedCore(path string, euid int) bool {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || (int64(st.Uid) != int64(euid) && st.Uid != 0) {
+		return false
+	}
+	di, err := os.Stat(filepath.Dir(path))
+	if err != nil || !di.IsDir() || di.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	return true
 }
 
 // limitBuffer keeps at most max bytes and notes when more came.

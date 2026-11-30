@@ -122,3 +122,71 @@ func TestExistingCoreVersion(t *testing.T) {
 		t.Errorf("slow core held the call for %v", d)
 	}
 }
+
+// TestExistingCoreVersionRefusesUntrusted: the file at the target path is run
+// only when it is a regular file the installing user or root owns, that group and
+// others cannot write, in a directory they cannot write either (A-WR-05). A
+// planted script must not run with the installer's privileges.
+func TestExistingCoreVersionRefusesUntrusted(t *testing.T) {
+	body := "#!/bin/sh\ntouch \"$0.ran\"\necho 'my-workspace 1.2.3 (protocol 1)'\n"
+	mk := func(t *testing.T, dirMode, fileMode os.FileMode) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "bin")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "my-workspace")
+		writeFile(t, p, body, 0o755)
+		if err := os.Chmod(p, fileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, dirMode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ran := func(p string) bool { _, err := os.Stat(p + ".ran"); return err == nil }
+
+	if v, ok := ExistingCoreVersion(mk(t, 0o755, 0o755)); !ok || v != "1.2.3" {
+		t.Errorf("a private 0755 core: %q, %v", v, ok)
+	}
+	for name, c := range map[string][2]os.FileMode{
+		"group-writable file": {0o755, 0o775},
+		"world-writable file": {0o755, 0o757},
+		"group-writable dir":  {0o775, 0o755},
+		"world-writable dir":  {0o777, 0o755},
+	} {
+		p := mk(t, c[0], c[1])
+		if v, ok := ExistingCoreVersion(p); ok {
+			t.Errorf("%s: got %q, want false", name, v)
+		}
+		if ran(p) {
+			t.Errorf("%s: the file was run", name)
+		}
+	}
+	// A symlink at the path is not followed to a binary.
+	real := mk(t, 0o755, 0o755)
+	link := filepath.Join(filepath.Dir(real), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := ExistingCoreVersion(link); ok || ran(real) {
+		t.Errorf("symlink: got %q, %v (ran %v)", v, ok, ran(real))
+	}
+}
+
+func TestTrustedCoreOwner(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "bin")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "my-workspace")
+	writeFile(t, p, "x", 0o755)
+	owner := os.Geteuid()
+	if !trustedCore(p, owner) {
+		t.Error("an own file in an own dir must be trusted")
+	}
+	if owner != 0 && trustedCore(p, owner+1) {
+		t.Error("a file owned by another non-root user must not be trusted")
+	}
+}
