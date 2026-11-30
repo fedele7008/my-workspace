@@ -466,7 +466,36 @@ func treeHash(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	sort.Strings(lines)
-	return strings.Join(lines, "\n")
+	return strings.Join(dropEmulatorCache(lines), "\n")
+}
+
+// dropEmulatorCache removes the lines of .cache/rosetta, which the amd64
+// emulator of an arm64 Docker engine creates under HOME the first time an
+// amd64 binary runs there, and of .cache when nothing else is in it. Neither is
+// written by doctor (phase 02 deferred item, unblocked in 04.2-12).
+func dropEmulatorCache(lines []string) []string {
+	var out []string
+	otherCache := false
+	for _, l := range lines {
+		rel, _, _ := strings.Cut(l, " ")
+		switch {
+		case rel == ".cache/rosetta" || strings.HasPrefix(rel, ".cache/rosetta/"):
+			continue
+		case strings.HasPrefix(rel, ".cache/"):
+			otherCache = true
+		}
+		out = append(out, l)
+	}
+	if otherCache {
+		return out
+	}
+	kept := out[:0]
+	for _, l := range out {
+		if rel, _, _ := strings.Cut(l, " "); rel != ".cache" {
+			kept = append(kept, l)
+		}
+	}
+	return kept
 }
 
 // TestDoctorChangesNothing: a full run, with an add-on to load, a hook, a stale
