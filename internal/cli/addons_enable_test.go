@@ -89,6 +89,24 @@ func stubConfirm(t *testing.T, f func(prompt string) (bool, bool)) {
 
 const handWritten = "# my own notes\nschema: 1\n\ncore:\n  entry_name: mw   # my entry\n\n# add-ons\naddons:\n  demo:\n    # keep me\n    enabled: false   # off for now\n    commands:\n      jump: jj\n    settings:\n      label: hi\n\n  other:\n    enabled: true\n"
 
+// coreFilled is s after a core write filled the missing core keys into its
+// existing core block: each fillable core key other than entry_name, blank with
+// its comment, on the lines right after the entry_name line (D-30, D-32).
+func coreFilled(s string) string {
+	var add strings.Builder
+	for _, k := range config.KnownKeys {
+		if k.Fill && k.Path[0] == "core" && k.Path[1] != "entry_name" {
+			add.WriteString("  " + filledLine(k))
+		}
+	}
+	i := strings.Index(s, "\n  entry_name:")
+	if i < 0 {
+		return s
+	}
+	j := i + 1 + strings.Index(s[i+1:], "\n") + 1
+	return s[:j] + add.String() + s[j:]
+}
+
 // knownTail is the block every core write appends to a file that has none of the
 // fillable known keys under ui (and, with core set, no core block either): each
 // key blank with its comment, as EnsureKeyComment writes it at the end of the
@@ -139,7 +157,7 @@ func TestAddonsEnableYesOnStarter(t *testing.T) {
 	}
 	// The starter's comments, blank lines and ui block are kept and it still loads
 	// without a warning.
-	for _, keep := range []string{"# my-workspace configuration (schema 1).\n", "  addon_timeout: 2s\n\n# Add-ons are opt-in", "\nui:\n  # Colour theme", `  theme: ""`} {
+	for _, keep := range []string{"# my-workspace configuration (schema 1).\n", "  install_source: \"\"\n\n# Add-ons are opt-in", "\nui:\n  # Colour theme", `  theme: ""`} {
 		if !strings.Contains(got, keep) {
 			t.Errorf("config.yaml lost %q:\n%s", keep, got)
 		}
@@ -168,7 +186,7 @@ func TestAddonsEnableKeepsEverythingElse(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc = %d, stderr = %q", rc, errb)
 	}
-	want := strings.Replace(handWritten, "enabled: false   # off for now", "enabled: true   # off for now", 1) + knownTail(false)
+	want := coreFilled(strings.Replace(handWritten, "enabled: false   # off for now", "enabled: true   # off for now", 1)) + knownTail(false)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
 	}
@@ -327,7 +345,7 @@ func TestAddonsDisableKeepsCommandsAndSettings(t *testing.T) {
 	if !strings.Contains(out, "functions stay defined in open shells until you open a new one") {
 		t.Errorf("stdout: %q", out)
 	}
-	want := strings.Replace(on, "enabled: true   # on", "enabled: false   # on", 1) + knownTail(false)
+	want := coreFilled(strings.Replace(on, "enabled: true   # on", "enabled: false   # on", 1)) + knownTail(false)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
 	}
@@ -344,8 +362,8 @@ func TestAddonsDisableKeepsCommandsAndSettings(t *testing.T) {
 	if rc, _, errb := runCLI("addons", "enable", "demo", "--yes"); rc != 0 {
 		t.Fatalf("enable: rc = %d, stderr = %q", rc, errb)
 	}
-	if got := readConfig(t, cfg); got != on+knownTail(false) {
-		t.Errorf("after enable:\n%s\nwant:\n%s", got, on+knownTail(false))
+	if got := readConfig(t, cfg); got != coreFilled(on)+knownTail(false) {
+		t.Errorf("after enable:\n%s\nwant:\n%s", got, coreFilled(on)+knownTail(false))
 	}
 }
 
@@ -383,7 +401,7 @@ func TestAddonsRename(t *testing.T) {
 	if a.Commands["open"] != "op3" || a.Commands["jump"] != "jj" || a.Enabled {
 		t.Errorf("demo: %+v", a)
 	}
-	want := strings.Replace(handWritten, "    commands:\n      jump: jj\n", "    commands:\n      jump: jj\n      open: op3\n", 1) + knownTail(false)
+	want := coreFilled(strings.Replace(handWritten, "    commands:\n      jump: jj\n", "    commands:\n      jump: jj\n      open: op3\n", 1)) + knownTail(false)
 	if got := readConfig(t, cfg); got != want {
 		t.Errorf("config.yaml:\n%s\nwant:\n%s", got, want)
 	}

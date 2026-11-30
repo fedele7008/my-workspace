@@ -159,6 +159,10 @@ core:
   entry_name: mw
   # How long add-on protocol calls (manifest, init) may take at shell start.
   addon_timeout: 2s
+  # Where "addons install" downloads add-ons this core does not carry: an
+  # https:// URL of a release (may contain {version}) or an absolute path to a
+  # release folder or .tar.gz. Empty means the default release site.
+  install_source: ""
 
 # Add-ons are opt-in: nothing runs unless it is enabled here.
 # "my-workspace addons enable <name>" writes the whole entry for you.

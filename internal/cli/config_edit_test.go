@@ -173,7 +173,7 @@ func TestConfigEditBrokenRestore(t *testing.T) {
 	}
 	// The original as the editor opened it: the missing known keys were added
 	// before the editor ran (D-32), and restore puts that file back.
-	if want := editOriginal + knownTail(false); f.config() != want {
+	if want := coreFilled(editOriginal) + knownTail(false); f.config() != want {
 		t.Errorf("config.yaml = %q, want the original %q", f.config(), want)
 	}
 	if !strings.Contains(stderr, "restored config.yaml from ") {

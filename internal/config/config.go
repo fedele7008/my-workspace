@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,6 +46,10 @@ type Config struct {
 type Core struct {
 	EntryName    string        `yaml:"entry_name" json:"entry_name"`
 	AddonTimeout time.Duration `yaml:"addon_timeout" json:"addon_timeout"`
+	// InstallSource is where `addons install` fetches add-ons this core does not
+	// carry (D-03): an http(s) URL (may contain {version}) or an absolute path.
+	// Empty means the default release site.
+	InstallSource string `yaml:"install_source" json:"install_source,omitempty"`
 }
 
 // Timeout is the effective timeout of an add-on protocol call: AddonTimeout when
@@ -161,7 +166,7 @@ var wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // Declared key sets (D-04).
 var (
 	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true, "ui": true}
-	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true}
+	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true, "install_source": true}
 	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true, "settings": true}
 	wrapKeys  = map[string]bool{"mode": true, "original": true}
 )
@@ -263,8 +268,35 @@ func Load(dir string) (Config, []diag.Warning, error) {
 	if cfg.Core.AddonTimeout == 0 {
 		cfg.Core.AddonTimeout = def.Core.AddonTimeout
 	}
+	if !ValidInstallSource(cfg.Core.InstallSource) {
+		line := 0
+		for l, p := range w.valueLine {
+			if p == "core.install_source" {
+				line = l
+			}
+		}
+		w.warn(line, "core.install_source", "must be an https:// or http:// URL or an absolute path; ignored")
+		cfg.Core.InstallSource = ""
+	}
 	sort.SliceStable(w.warns, func(i, j int) bool { return w.warns[i].Line < w.warns[j].Line })
 	return cfg, w.warns, nil
+}
+
+// ValidInstallSource reports whether v may be core.install_source: empty (the
+// default), an http or https URL with a host, or an absolute path. A value with
+// a control character (a newline, a tab) is never valid (T-04.2-05).
+func ValidInstallSource(v string) bool {
+	if v == "" {
+		return true
+	}
+	if strings.ContainsFunc(v, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return false
+	}
+	if filepath.IsAbs(v) {
+		return true
+	}
+	u, err := url.Parse(v)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
 // dropInvalidWraps removes the wraps whose key is not a valid command name; the
@@ -549,6 +581,10 @@ core:
   entry_name: mw
   # How long add-on protocol calls (manifest, init) may take at shell start.
   addon_timeout: 2s
+  # Where "addons install" downloads add-ons this core does not carry: an
+  # https:// URL of a release (may contain {version}) or an absolute path to a
+  # release folder or .tar.gz. Empty means the default release site.
+  install_source: ""
 
 # Add-ons are opt-in: nothing runs unless it is enabled here.
 # "my-workspace addons enable <name>" writes the whole entry for you.

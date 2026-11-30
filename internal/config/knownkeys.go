@@ -28,6 +28,7 @@ var KnownKeys = []KnownKey{
 	{Path: []string{"schema"}, Literal: `""`, Comment: "config schema version; do not change it"},
 	{Path: []string{"core", "entry_name"}, Literal: `""`, Comment: "name of the entry function: mw <command>", Fill: true},
 	{Path: []string{"core", "addon_timeout"}, Literal: `""`, Comment: "how long add-on calls may take at shell start, e.g. 2s"},
+	{Path: []string{"core", "install_source"}, Literal: `""`, Comment: "where add-ons download from: https URL or absolute path", Fill: true},
 	{Path: []string{"ui", "theme"}, Literal: `""`, Comment: "colour theme: default, mono or high-contrast", Fill: true},
 	{Path: []string{"ui", "symbols"}, Literal: `""`, Comment: "message symbols: auto, unicode or ascii", Fill: true},
 	{Path: []string{"ui", "colors", "accent"}, Literal: `""`, Comment: `accent colour: ANSI 0-255 or "#rrggbb"`, Fill: true},
