@@ -87,6 +87,141 @@
 <p>Keep sentences short, about 15 to 20 words and never over 30, and keep paragraphs under 80 words. Leave out internal IDs such as plan, decision and review numbers. Put edge cases and internals in a clearly marked section at the end of the page. Before you commit, run the style audit on the pages you changed.</p>
 <h3 id="check-and-look"><a class="anchor" href="#check-and-look">Check and look</a></h3>
 <p>Run <code>sh docs/check-docs.sh</code> and fix whatever it reports. Then open every changed page in a browser, in both languages, straight from disk. Look at a desktop width (about 1280 px) and a narrow one (about 390 px), in light and dark mode. <a href="#checking-in-a-browser">Checking in a browser</a> lists what to look for.</p>
+<h2 id="releasing"><a class="anchor" href="#releasing">Releasing</a></h2>
+<p>A release is the set of files that users install from: the core for each CPU, the add-ons, and three small files that let the installer check them. This section is for the maintainer who builds and publishes one. Everything before <a href="#publishing-checklist">Publishing checklist</a> runs on your machine and sends nothing anywhere.</p>
+<h3 id="what-a-release-contains"><a class="anchor" href="#what-a-release-contains">What a release contains</a></h3>
+<p>One release is one folder of nine files. The folder looks the same on GitHub, on an internal mirror and in a local snapshot.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>my-workspace_linux_amd64</code>, <code>my-workspace_linux_arm64</code></td>
+<td>The core for each CPU. Each one carries the add-ons of its own CPU inside it, so a first install needs no network.</td>
+</tr>
+<tr>
+<td><code>my-workspace-repo_&lt;version&gt;_linux_&lt;arch&gt;</code>, <code>my-workspace-rbt_&lt;version&gt;_linux_&lt;arch&gt;</code></td>
+<td>The standalone add-ons, one file per add-on and CPU. <code>addons install name@version</code> downloads these.</td>
+</tr>
+<tr>
+<td><code>checksums.txt</code></td>
+<td>The sha256 of every core and add-on file.</td>
+</tr>
+<tr>
+<td><code>manifest.json</code></td>
+<td>The release version and protocol, the name, sha256 and size of every file, and for each add-on its version, protocol and oldest supported core (<code>min_core</code>).</td>
+</tr>
+<tr>
+<td><code>install.sh</code></td>
+<td>The POSIX sh script behind the one-command install. It checks the core's sha256 before it runs it.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The example add-on is never part of a release. <a href="dev-architecture.html">Installing</a> in the architecture guide describes how these files are built and how the installer reads them.</p>
+<h3 id="build-a-release-locally"><a class="anchor" href="#build-a-release-locally">Build a release locally</a></h3>
+<p><code>make release-snapshot</code> builds a complete release in Docker and checks it:</p>
+<pre><code>make release-snapshot MW_VERSION=0.1.0</code></pre>
+<p>The build is hermetic. Only <code>go.mod</code>, <code>go.sum</code>, the <code>cmd</code>, <code>pkg</code>, <code>internal</code> and <code>tools</code> folders, <code>.goreleaser.yaml</code> and <code>.gitignore</code> are copied into the image. They go into a throwaway git repository with fixed dates. GoReleaser runs in snapshot mode only, because a real run needs a git remote. The GoReleaser image comes from <code>test/release/images.env</code>, pinned by digest.</p>
+<p>After GoReleaser, <code>tools/release</code> places the two cores (<code>flatten</code>), writes <code>manifest.json</code> and <code>install.sh</code>, and copies exactly the nine files (<code>collect</code>). Then <code>test/release/check-dist.sh</code> checks the folder: the file set, every checksum, the ELF header of every binary, <code>sh -n</code> on <code>install.sh</code> and the version in <code>manifest.json</code>. A good release prints <code>check-dist: OK</code>.</p>
+<p>The files land in <code>dist</code>. <code>RELEASE_DIST</code> picks another folder, which must be a relative path inside the checkout because it is deleted before each run. A snapshot has no built-in download address. To stamp one, as CI does, pass <code>MW_DEFAULT_SOURCE</code> and <code>MW_LATEST_SOURCE</code>.</p>
+<p>The same commit with the same <code>MW_VERSION</code> gives the same bytes. To prove it, build twice into two folders, the second time without the build cache, and compare. A second run from the cache would prove nothing.</p>
+<pre><code>make release-snapshot MW_VERSION=0.1.0 RELEASE_DIST=build/dist-a
+make release-snapshot MW_VERSION=0.1.0 RELEASE_DIST=build/dist-b RELEASE_NO_CACHE=1
+cmp build/dist-a/checksums.txt build/dist-b/checksums.txt</code></pre>
+<p>For a quick core on the host, <code>make build-embedded</code> needs neither Docker nor GoReleaser. It stages the add-ons for one CPU and builds <code>build/my-workspace_linux_&lt;arch&gt;</code> with them inside. <code>EMBED_ARCH</code> is <code>amd64</code> (the default) or <code>arm64</code>:</p>
+<pre><code>make build-embedded EMBED_ARCH=arm64 MW_VERSION=0.1.0</code></pre>
+<p>Copy that file into the sandbox or a lane and run its <code>install</code>. A plain <code>go build</code> core carries no add-ons, and its <code>install</code> refuses to place any. <code>make release-clean</code> removes <code>dist</code>, <code>build</code> and the staged files in <code>internal/embedded/assets</code>.</p>
+<h3 id="versions-and-tags"><a class="anchor" href="#versions-and-tags">Versions and tags</a></h3>
+<p>Every release has one version, written without a <code>v</code>, such as <code>0.1.0</code>. The core, each add-on and <code>manifest.json</code> all carry it.</p>
+<ul>
+<li>Releases stay at <code>0.x.y</code> until every phase of the roadmap has shipped. The release after that is <code>1.0.0</code>. Example versions in code, tests and docs use <code>0.x.y</code> too. Test-only versions such as <code>9.9.9-test</code> are fine.</li>
+<li><code>MW_VERSION</code> sets the version of a local build. The default is <code>0.0.0-SNAPSHOT</code>, and the value may hold letters, digits, <code>.</code>, <code>+</code> and <code>-</code>.</li>
+<li>A git tag <code>vX.Y.Z</code>, such as <code>v0.1.0</code>, starts CI. The release version is the tag without its <code>v</code>, in GoReleaser and in the workflow alike. Tag <code>v0.1.0</code> therefore builds files such as <code>my-workspace-repo_0.1.0_linux_amd64</code>.</li>
+<li>Add-ons get their version at build time through <code>-X main.version</code>. <code>tools/release stage</code> refuses an add-on whose <code>__manifest</code> reports a different version.</li>
+<li>The installer compares versions with semantic-versioning rules (<code>install.Compare</code>). A string such as <code>dev</code> is unknown: never older and never newer.</li>
+</ul>
+<h3 id="bumping-pinned-tools"><a class="anchor" href="#bumping-pinned-tools">Bumping pinned tools</a></h3>
+<p>Every tool a release uses is pinned, so a release cannot change because someone published a new image or action. Bump a pin on purpose, in its own commit. Resolve the new value from the registry or the repository yourself, never from a web page or a chat.</p>
+<p><strong>The GoReleaser image.</strong> Its digest lives only in <code>test/release/images.env</code>. Resolve the digest of a tag and copy the top-level <code>Digest:</code> value:</p>
+<pre><code>docker buildx imagetools inspect goreleaser/goreleaser:v2.20.3</code></pre>
+<p>A new GoReleaser version changes three places together: the tag and digest in <code>images.env</code>, the <code>version:</code> of the goreleaser-action step in <code>.github/workflows/release.yml</code>, and the expected version in <code>tools/release/pins_test.go</code>. <code>TestImagesPinned</code> and <code>TestReleaseWorkflow</code> then prove the format, so <code>go test ./tools/release</code> fails on a tag without a digest. Read the GoReleaser release notes, then run <code>make release-snapshot</code> again.</p>
+<p><strong>The action SHAs.</strong> Each <code>uses:</code> line in <code>release.yml</code> names a 40-hex commit SHA, with the tag in a comment such as <code># v7.0.1</code>. To bump one, ask the action's repository which commit the new tag points to:</p>
+<pre><code>git ls-remote --tags https://github.com/actions/checkout 'refs/tags/v7.0.1*'</code></pre>
+<p>When two lines come back, take the one that ends in <code>^{}</code>: an annotated tag points to a tag object, and that line is its commit. Put the SHA in <code>uses:</code> and the tag in the comment. <code>TestReleaseWorkflow</code> fails on anything but a 40-hex SHA. It also checks the trigger, the permissions, <code>--skip=publish</code> and <code>--draft</code>.</p>
+<h3 id="what-ci-does"><a class="anchor" href="#what-ci-does">What CI does</a></h3>
+<p><code>.github/workflows/release.yml</code> runs only when a tag that starts with <code>v</code> is pushed. It never runs for a branch push or a pull request. It needs the GitHub repository and a pushed tag, and only the publishing checklist creates those. The job works in five steps:</p>
+<ol>
+<li>It checks out the tagged commit without saving credentials, and sets up Go from <code>go.mod</code>.</li>
+<li>It runs <code>go test ./...</code>.</li>
+<li>It builds the cores with the same <code>.goreleaser.yaml</code> as the local build, with <code>release --clean --skip=publish</code>, so GoReleaser publishes nothing.</li>
+<li>It runs <code>flatten</code>, <code>manifest</code>, <code>installsh</code> and <code>collect</code>, then <code>check-dist.sh</code>. The built-in addresses it stamps point at the repository's own releases: <code>releases/download/v{version}</code> and <code>releases/latest/download</code>.</li>
+<li>It uploads the nine files to a draft release with <code>gh release create --draft --verify-tag</code>.</li>
+</ol>
+<p>The workflow has no permissions by default, and the job gets only <code>contents: write</code>. A draft is visible only to people who can write to the repository. Nobody can install from it until a maintainer publishes it by hand.</p>
+<h3 id="publishing-checklist"><a class="anchor" href="#publishing-checklist">Publishing checklist</a></h3>
+<p>Publishing is outward-facing: it creates things that other people can see, and some of them cannot be taken back. <strong>Every step marked "outward" needs the maintainer's explicit go-ahead at the moment you are about to do it.</strong> A go-ahead for an earlier step, or for the whole list, does not cover the next one. Nothing in the Makefile or in the tools does these steps for you. The examples use version <code>0.1.0</code>, and <code>OWNER</code> stands for the GitHub account.</p>
+<ol>
+<li><strong>Check the commit (local).</strong> On the commit you want to release, <code>git status</code> is clean. <code>go vet ./...</code>, <code>make test</code>, the full <code>make test-docker</code> and <code>sh docs/check-docs.sh</code> pass, and <code>make release-snapshot MW_VERSION=0.1.0</code> prints <code>check-dist: OK</code>.</li>
+<li><strong>Scan the whole history for secrets (local, before any push).</strong> A push publishes every commit, not only the last one. Scan all of history with gitleaks, in a throwaway container that has no network and sees the checkout read-only. Pin the image by digest, as with GoReleaser, and remove it afterwards:</li>
+</ol>
+<pre><code>docker run --rm --network none -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:&lt;tag&gt;@sha256:&lt;digest&gt; git --redact --verbose /repo</code></pre>
+<p>A clean history ends with <code>no leaks found</code> and exit 0. Look at every finding it reports. As a second net, search the history yourself, then check that the private planning folders never entered it. The last command must print nothing:</p>
+<pre><code>git log -p --all | grep -n -i -E 'passw(or)?d|secret|token|api[_-]?key|BEGIN [A-Z ]*PRIVATE KEY'
+git log --all --name-only --format= | grep -E '^\.(planning|claude)/'</code></pre>
+<p>Code that handles tokens gives many hits, so read each one. A hit is fine only when it is code or an obviously fake test value, such as <code>fake-token-for-tests</code>. If you find a real secret, stop: push nothing, revoke the secret, and let the maintainer decide how to rewrite the history.</p>
+<ol start="3">
+<li><strong>Create the GitHub repository (outward, needs the maintainer's go-ahead).</strong> The maintainer chooses the visibility at this moment, public or private. A private repository breaks the one-command install for everyone, as <a href="#private-repositories">Private repositories</a> explains. Create it empty, with no README, licence or <code>.gitignore</code>. Leave out <code>--source</code> and <code>--push</code>, which would add the remote and push in the same step. For a public repository, write <code>--public</code> instead:</li>
+</ol>
+<pre><code>gh repo create OWNER/my-workspace --private</code></pre>
+<ol start="4">
+<li><strong>Add the remote (needs the maintainer's go-ahead).</strong> It points this checkout at the new repository:</li>
+</ol>
+<pre><code>git remote add origin git@github.com:OWNER/my-workspace.git</code></pre>
+<ol start="5">
+<li><strong>Push the default branch (outward, needs the maintainer's go-ahead).</strong> Only after step 2. This publishes every commit on it:</li>
+</ol>
+<pre><code>git push -u origin main</code></pre>
+<ol start="6">
+<li><strong>Create and push the tag (outward, needs the maintainer's go-ahead).</strong> Tag the commit you checked in step 1 and push only that tag, never <code>--tags</code>. The push starts the workflow:</li>
+</ol>
+<pre><code>git tag -a v0.1.0 -m "my-workspace 0.1.0"
+git push origin v0.1.0</code></pre>
+<ol start="7">
+<li><strong>Wait for the workflow.</strong> Watch it with <code>gh run watch</code>. If it fails, nothing was released. Fix the problem in a new commit and release the next version, such as <code>v0.1.1</code>. Never move a tag that was pushed, because someone may already have fetched it.</li>
+<li><strong>Review the draft (reads only).</strong> Download the draft's files and check them as you checked the snapshot. Then install from that folder in the sandbox with <code>--from</code>, never on your own account, and read the draft's title and notes:</li>
+</ol>
+<pre><code>gh release download v0.1.0 --repo OWNER/my-workspace --dir ~/mw-review-0.1.0
+sh test/release/check-dist.sh ~/mw-review-0.1.0 0.1.0</code></pre>
+<ol start="9">
+<li><strong>Publish (outward, needs the maintainer's go-ahead).</strong> From this moment, <code>releases/latest/download</code> serves this release to everyone who can see the repository:</li>
+</ol>
+<pre><code>gh release edit v0.1.0 --draft=false</code></pre>
+<ol start="10">
+<li>**Replace the <code>OWNER</code> placeholder (outward when pushed, needs the maintainer's go-ahead).** The user guide writes <code>OWNER</code> where the GitHub account goes: on the install, getting-started and landing pages, in both languages. <code>grep -rl OWNER docs/site</code> lists them. Replace it with the real account, run <code>sh docs/check-docs.sh</code>, commit, and push only after a go-ahead.</li>
+</ol>
+<h3 id="setting-up-an-internal-mirror"><a class="anchor" href="#setting-up-an-internal-mirror">Setting up an internal mirror</a></h3>
+<p>Machines that reach only a company network install from an internal mirror. There is no mirror tool: a mirror is a copy of one release folder, with the same file names, on any web server or shared folder those machines reach. The user's side is in <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>. These steps are the maintainer's side:</p>
+<ol>
+<li>Download every file of the published release into a folder named after its version, and check it:</li>
+</ol>
+<pre><code>gh release download v0.1.0 --repo OWNER/my-workspace --dir ~/mirror/0.1.0
+sh test/release/check-dist.sh ~/mirror/0.1.0 0.1.0</code></pre>
+<ol start="2">
+<li>Copy the whole folder, unchanged, to the mirror, for example as <code>https://mirror.example.com/my-workspace/0.1.0/</code>. Never edit, rename or re-hash a file, and never mix the files of two releases in one folder.</li>
+<li>Point the machines at it with <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> or <code>--from</code>. A mirror that keeps several versions uses <code>{version}</code> in the address: <code>https://mirror.example.com/my-workspace/{version}</code>.</li>
+<li>The <code>install.sh</code> on the mirror still has the public address built in. A one-command install from the mirror therefore always sets <code>MW_INSTALL_SOURCE</code>.</li>
+</ol>
+<p>A folder can also travel as one file, for a machine with no shared folder at all. <code>--from</code> takes the archive directly:</p>
+<pre><code>tar -czf my-workspace-0.1.0.tar.gz -C ~/mirror/0.1.0 .</code></pre>
+<h3 id="private-repositories"><a class="anchor" href="#private-repositories">Private repositories</a></h3>
+<p>In a private repository, every release file needs a GitHub login to download, the core and <code>install.sh</code> included. The installer never sends a login: it drops a name and password written in an address and has no token setting. So <code>curl ... | sh</code> and <code>addons install name@version</code> from GitHub do not work there.</p>
+<p>Users of a private repository download the release with <code>gh release download</code> and install with <code>--from</code> and the folder, as <a href="install.html#private-repositories">Private repositories</a> in the install guide shows. An internal mirror without a login works as usual. Keep this in mind when the maintainer chooses the visibility in step 3 of the checklist.</p>
 <h2 id="what-the-docs-check-enforces"><a class="anchor" href="#what-the-docs-check-enforces">What the docs check enforces</a></h2>
 <p><code>sh docs/check-docs.sh</code> prints one line per problem and exits 1, or prints <code>docs check: OK</code>. It keeps the two languages in sync, and it also checks the site on its own.</p>
 <p>The sync checks:</p>
