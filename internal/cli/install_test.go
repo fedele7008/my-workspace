@@ -1,0 +1,497 @@
+package cli
+
+import (
+	"crypto/sha256"
+	"errors"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"my-workspace/internal/dialect"
+	"my-workspace/internal/embedded"
+	"my-workspace/internal/formrun"
+	"my-workspace/internal/install"
+	"my-workspace/internal/paths"
+)
+
+// fakeAddon is one add-on of a fake release payload.
+type fakeAddon struct {
+	name, version string
+	wraps         []string
+	body, sha     string
+}
+
+// fakeAddonBody is a script add-on answering __manifest for name at version
+// with one command (id <name>-jump, default name <name>j) and the given wraps.
+func fakeAddonBody(name, version string, wraps []string) string {
+	ws := make([]string, 0, len(wraps))
+	for _, w := range wraps {
+		ws = append(ws, fmt.Sprintf(`{"command":"%s","summary":"wraps %s"}`, w, w))
+	}
+	m := fmt.Sprintf(`{"protocol":1,"name":"%s","version":"%s","summary":"%s things",`+
+		`"commands":[{"id":"%s","default_name":"%sj","summary":"jump"}],"wraps":[%s]}`,
+		name, version, name, name, name, strings.Join(ws, ","))
+	return "#!/bin/sh\nif [ \"$1\" = __manifest ]; then\n  printf '%s\\n' '" + m + "'\nfi\n"
+}
+
+func newFakeAddon(name, version string, wraps ...string) fakeAddon {
+	body := fakeAddonBody(name, version, wraps)
+	sum := sha256.Sum256([]byte(body))
+	return fakeAddon{name: name, version: version, wraps: wraps, body: body, sha: hex.EncodeToString(sum[:])}
+}
+
+// stubEmbedded makes install see a release payload holding adds: the index
+// seam lists them and the obtain seam hands out their bytes as the embedded
+// copy. With no adds it plays a dev build (no payload at all).
+func stubEmbedded(t *testing.T, adds ...fakeAddon) {
+	t.Helper()
+	oldIndex, oldObtain := embeddedIndex, obtainAddon
+	t.Cleanup(func() { embeddedIndex, obtainAddon = oldIndex, oldObtain })
+	byName := map[string]fakeAddon{}
+	var entries []embedded.Entry
+	for _, a := range adds {
+		byName[a.name] = a
+		entries = append(entries, embedded.Entry{
+			Name: a.name, Version: a.version, Summary: a.name + " things", Protocol: 1,
+			Wraps: a.wraps, SHA256: a.sha, Size: int64(len(a.body)), File: "my-workspace-" + a.name + ".gz",
+		})
+	}
+	embeddedIndex = func() ([]embedded.Entry, string, bool) {
+		if len(adds) == 0 {
+			return nil, "", false
+		}
+		return entries, Version, true
+	}
+	obtainAddon = func(r install.ObtainRequest) (install.Origin, error) {
+		a, ok := byName[r.Name]
+		if !ok {
+			return install.Origin{}, fmt.Errorf("this source has no add-on %s", r.Name)
+		}
+		body := a.body
+		return install.Origin{
+			Open:     func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(body)), nil },
+			SHA256:   a.sha,
+			Version:  a.version,
+			Source:   install.SourceEmbedded,
+			Protocol: 1,
+		}, nil
+	}
+}
+
+// setVersion plays a core of version v.
+func setVersion(t *testing.T, v string) {
+	t.Helper()
+	old := Version
+	Version = v
+	t.Cleanup(func() { Version = old })
+}
+
+// playUser pins a non-root euid (the Docker build stage runs tests as root).
+func playUser(t *testing.T) {
+	t.Helper()
+	old := geteuid
+	geteuid = func() int { return 1000 }
+	t.Cleanup(func() { geteuid = old })
+}
+
+// installHome is a temp home for install runs: isolated dirs, a plain user,
+// no shell named, PATH holding only an empty folder.
+func installHome(t *testing.T) string {
+	t.Helper()
+	home := isolateInstallEnv(t)
+	playUser(t)
+	for _, v := range []string{"SHELL", "MW_SHELL", "ZDOTDIR"} {
+		t.Setenv(v, "")
+	}
+	t.Setenv("PATH", t.TempDir())
+	return home
+}
+
+func stateDir(t *testing.T) string {
+	t.Helper()
+	dirs, _, err := paths.Resolve(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dirs.State
+}
+
+func corePathIn(home string) string { return filepath.Join(home, ".local", "bin", "my-workspace") }
+
+func TestPlanHooksUsesGivenCorePath(t *testing.T) {
+	home := hookHome(t)
+	t.Setenv("PATH", t.TempDir())
+	var errb strings.Builder
+	plans, failed := planHooks(&errb, []dialect.Shell{dialect.Bash}, "/x/bin/my-workspace", false)
+	if failed || len(plans) != 1 {
+		t.Fatalf("planHooks = %d plans, failed %v; stderr %q", len(plans), failed, errb.String())
+	}
+	p := plans[0]
+	if p.Path != filepath.Join(home, ".bashrc") {
+		t.Errorf("plan path %s", p.Path)
+	}
+	if !strings.Contains(string(p.New), "'/x/bin/my-workspace' init bash") {
+		t.Errorf("block does not call the given core:\n%s", p.New)
+	}
+	exe, _ := os.Executable()
+	if strings.Contains(string(p.New), exe) {
+		t.Errorf("block names the running binary:\n%s", p.New)
+	}
+
+	// PATH finding the given core: the bare name.
+	bin := t.TempDir()
+	core := writeExe(t, bin, "my-workspace", "#!/bin/sh\n")
+	t.Setenv("PATH", bin)
+	plans, failed = planHooks(&errb, []dialect.Shell{dialect.Bash}, core, false)
+	if failed || len(plans) != 1 || !strings.Contains(string(plans[0].New), "eval \"$(my-workspace init bash)\"") {
+		t.Fatalf("bare name: %v %+v", failed, plans)
+	}
+
+	// A damaged rc file is reported and skipped; the other shell still plans.
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("# >>> my-workspace >>>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errb.Reset()
+	plans, failed = planHooks(&errb, []dialect.Shell{dialect.Zsh, dialect.Bash}, core, false)
+	if !failed || len(plans) != 1 || plans[0].Shell != dialect.Bash ||
+		!strings.Contains(errb.String(), "unterminated my-workspace block") {
+		t.Errorf("damaged zshrc: failed %v, %d plans, stderr %q", failed, len(plans), errb.String())
+	}
+}
+
+func TestApplyHooksBacksUp(t *testing.T) {
+	home := hookHome(t)
+	rc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(rc, []byte("export A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var errb strings.Builder
+	plans, _ := planHooks(&errb, []dialect.Shell{dialect.Bash}, "/x/bin/my-workspace", false)
+	if err := applyHooks(&errb, filepath.Join(home, "state"), plans, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errb.String(), "hook: installed in "+rc) || !strings.Contains(errb.String(), "hook: backup in ") {
+		t.Errorf("stderr %q", errb.String())
+	}
+	plans, _ = planHooks(&errb, []dialect.Shell{dialect.Bash}, "", true)
+	errb.Reset()
+	if err := applyHooks(&errb, filepath.Join(home, "state"), plans, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != "export A=1\n" || !strings.Contains(errb.String(), "hook: removed from "+rc) {
+		t.Errorf("after remove %q, stderr %q", b, errb.String())
+	}
+}
+
+// TestInstallAddonChoice: which add-ons an install takes (truth 2, adopted
+// open question 1).
+func TestInstallAddonChoice(t *testing.T) {
+	repo, rbt := newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test", "rbt")
+	cases := []struct {
+		name     string
+		opts     installOpts
+		recorded []string
+		tty      bool
+		want     []string
+		hint     bool
+	}{
+		{name: "flag one", opts: installOpts{addons: "repo", addonsGiven: true}, want: []string{"repo"}},
+		{name: "flag all", opts: installOpts{addons: "all", addonsGiven: true}, want: []string{"repo", "rbt"}},
+		{name: "flag none", opts: installOpts{addons: "none", addonsGiven: true}, want: nil},
+		{name: "kept", recorded: []string{"repo"}, tty: true, want: []string{"repo"}},
+		{name: "terminal", tty: true, want: []string{"rbt"}},
+		{name: "no terminal", want: nil, hint: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			installHome(t)
+			setVersion(t, "9.9.9-test")
+			stubEmbedded(t, repo, rbt)
+			rec := install.Record{Schema: 1}
+			if c.recorded != nil {
+				rec.Core = &install.Component{Version: "9.9.9-test"}
+				rec.Addons = map[string]install.Component{}
+				for _, n := range c.recorded {
+					rec.Addons[n] = install.Component{Version: "9.9.9-test"}
+				}
+			}
+			oldTTY, oldChoose := openInstallTTY, chooseAddons
+			t.Cleanup(func() { openInstallTTY, chooseAddons = oldTTY, oldChoose })
+			asked := false
+			if c.tty {
+				openInstallTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+			}
+			chooseAddons = func(_ *os.File, entries []embedded.Entry, pre map[string]bool) ([]string, error) {
+				asked = true
+				if len(entries) != 2 {
+					t.Errorf("form offered %d add-ons", len(entries))
+				}
+				// rbt wraps rbt, which is not on PATH: not preselected.
+				if !pre["repo"] || pre["rbt"] {
+					t.Errorf("preselect = %v", pre)
+				}
+				return []string{"rbt"}, nil
+			}
+			cmd, errb := installCmd()
+			e, err := openInstallEnv(cmd, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := e.addonSet(c.opts, rec)
+			if err != nil {
+				t.Fatalf("addonSet: %v", err)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("set = %v, want %v", got, c.want)
+			}
+			if asked != (c.name == "terminal") {
+				t.Errorf("form asked = %v", asked)
+			}
+			hint := "add add-ons with: my-workspace addons install <name> (available: repo, rbt)"
+			if strings.Contains(errb.String(), hint) != c.hint {
+				t.Errorf("hint shown = %v, stderr %q", !c.hint, errb.String())
+			}
+		})
+	}
+
+	t.Run("all needs a payload", func(t *testing.T) {
+		installHome(t)
+		stubEmbedded(t)
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.addonSet(installOpts{addons: "all", addonsGiven: true}, install.Record{Schema: 1})
+		var xe *exitError
+		if !errors.As(err, &xe) || xe.code != 1 || !strings.Contains(errb.String(), "no embedded add-ons") {
+			t.Errorf("err %v, stderr %q", err, errb.String())
+		}
+	})
+	t.Run("bad name", func(t *testing.T) {
+		installHome(t)
+		stubEmbedded(t, repo)
+		cmd, _ := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ue *usageError
+		if _, err := e.addonSet(installOpts{addons: "Repo", addonsGiven: true}, install.Record{Schema: 1}); !errors.As(err, &ue) {
+			t.Errorf("err %v, want a usage error", err)
+		}
+	})
+	t.Run("form cancelled", func(t *testing.T) {
+		installHome(t)
+		stubEmbedded(t, repo, rbt)
+		oldTTY, oldChoose := openInstallTTY, chooseAddons
+		t.Cleanup(func() { openInstallTTY, chooseAddons = oldTTY, oldChoose })
+		openInstallTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+		chooseAddons = func(*os.File, []embedded.Entry, map[string]bool) ([]string, error) {
+			return nil, formrun.ErrFormCancelled
+		}
+		cmd, errb := installCmd()
+		e, err := openInstallEnv(cmd, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.addonSet(installOpts{}, install.Record{Schema: 1})
+		var xe *exitError
+		if !errors.As(err, &xe) || xe.code != 1 || !strings.Contains(errb.String(), "nothing was installed") {
+			t.Errorf("err %v, stderr %q", err, errb.String())
+		}
+	})
+}
+
+// runInstallCLI runs `my-workspace install args...` through Run.
+func runInstallCLI(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	rc, out, errs := runCLI(append([]string{"install"}, args...)...)
+	if out != "" {
+		t.Errorf("install wrote to stdout: %q", out)
+	}
+	return rc, errs
+}
+
+// recordCore writes a record whose core is version v at the default path.
+func recordCore(t *testing.T, home, v string) {
+	t.Helper()
+	if err := install.UpdateRecord(stateDir(t), func(r *install.Record) error {
+		r.Core = &install.Component{Version: v, Path: corePathIn(home), Source: install.SourceSelf}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readOrEmpty(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestInstallVersionGate: repair, upgrade, downgrade and replace, with the
+// downgrade question (D-07, D-16 style).
+func TestInstallVersionGate(t *testing.T) {
+	cases := []struct {
+		name, core, recorded, existing string
+		args                           []string
+		tty, answer                    bool
+		code                           int
+		line                           string
+		changed                        bool
+	}{
+		{name: "repair", core: "9.9.9-test", recorded: "9.9.9-test", code: 0,
+			line: "core 9.9.9-test -> 9.9.9-test (repair) at ~/.local/bin/my-workspace", changed: true},
+		{name: "upgrade", core: "9.9.9-test", recorded: "9.9.8-test", code: 0,
+			line: "core 9.9.8-test -> 9.9.9-test (upgrade) at ~/.local/bin/my-workspace", changed: true},
+		{name: "downgrade no terminal", core: "9.9.8-test", recorded: "9.9.9-test", code: 2,
+			line: "needs --yes"},
+		{name: "downgrade yes", core: "9.9.8-test", recorded: "9.9.9-test", args: []string{"--yes"}, code: 0,
+			line: "core 9.9.9-test -> 9.9.8-test (downgrade) at ~/.local/bin/my-workspace", changed: true},
+		{name: "downgrade declined", core: "9.9.8-test", recorded: "9.9.9-test", tty: true, answer: false, code: 1,
+			line: "nothing was changed"},
+		{name: "downgrade accepted", core: "9.9.8-test", recorded: "9.9.9-test", tty: true, answer: true, code: 0,
+			line: "(downgrade)", changed: true},
+		{name: "hand install", core: "9.9.9-test", existing: "9.9.8-test", code: 0,
+			line: "core 9.9.8-test -> 9.9.9-test (upgrade) at ~/.local/bin/my-workspace", changed: true},
+		{name: "dev core", core: "dev", recorded: "9.9.9-test", code: 0,
+			line: "core 9.9.9-test -> dev (replace) at ~/.local/bin/my-workspace", changed: true},
+		{name: "dev record", core: "9.9.9-test", recorded: "dev", code: 0,
+			line: "core dev -> 9.9.9-test (replace) at ~/.local/bin/my-workspace", changed: true},
+		{name: "first", core: "9.9.9-test", code: 0,
+			line: "core 9.9.9-test (new) at ~/.local/bin/my-workspace", changed: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := installHome(t)
+			setVersion(t, c.core)
+			stubEmbedded(t)
+			if c.recorded != "" {
+				recordCore(t, home, c.recorded)
+			}
+			if c.existing != "" {
+				writeExe(t, filepath.Dir(corePathIn(home)), "my-workspace",
+					"#!/bin/sh\necho 'my-workspace "+c.existing+" (protocol 1)'\n")
+			}
+			beforeRec := readOrEmpty(t, install.RecordPath(stateDir(t)))
+			beforeCore := readOrEmpty(t, corePathIn(home))
+			old := confirmApply
+			t.Cleanup(func() { confirmApply = old })
+			asked := ""
+			confirmApply = func(p string) (bool, bool) { asked = p; return c.answer, c.tty }
+			code, stderr := runInstallCLI(t, append([]string{"--no-hook", "--addons", "none"}, c.args...)...)
+			if code != c.code || !strings.Contains(stderr, c.line) {
+				t.Fatalf("rc = %d (want %d), stderr lacks %q:\n%s", code, c.code, c.line, stderr)
+			}
+			if c.tty && !strings.Contains(asked, "older") {
+				t.Errorf("downgrade prompt %q", asked)
+			}
+			afterRec := readOrEmpty(t, install.RecordPath(stateDir(t)))
+			afterCore := readOrEmpty(t, corePathIn(home))
+			if changed := afterRec != beforeRec || afterCore != beforeCore; changed != c.changed {
+				t.Errorf("files changed = %v, want %v", changed, c.changed)
+			}
+			if !c.changed {
+				return
+			}
+			rec, err := install.LoadRecord(stateDir(t))
+			if err != nil || rec.Core == nil || rec.Core.Version != c.core {
+				t.Errorf("record core %+v, %v", rec.Core, err)
+			}
+		})
+	}
+}
+
+// TestInstallRecordWritten: the core and the add-on land in installed.yaml
+// with their sources; a given install source is recorded without its
+// credentials.
+func TestInstallRecordWritten(t *testing.T) {
+	home := installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"))
+	code, stderr := runInstallCLI(t, "--addons", "repo", "--yes", "--no-hook")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	addonPath := filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-repo")
+	if !strings.Contains(stderr, "add-on repo 9.9.9-test (new) at ~/addons/my-workspace-repo") {
+		t.Errorf("stderr lacks the add-on line:\n%s", stderr)
+	}
+	rec, err := install.LoadRecord(stateDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Core == nil || rec.Core.Source != install.SourceSelf || rec.Core.Path != corePathIn(home) || rec.Core.Version != "9.9.9-test" {
+		t.Errorf("core %+v", rec.Core)
+	}
+	if a, ok := rec.Addons["repo"]; !ok || a.Source != install.SourceEmbedded || a.Path != addonPath || a.Version != "9.9.9-test" {
+		t.Errorf("repo %+v", a)
+	}
+	if fi, err := os.Stat(install.RecordPath(stateDir(t))); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("record mode %v %v", fi, err)
+	}
+
+	t.Setenv(install.EnvInstallSource, "https://u:p@m.example/r")
+	if code, stderr := runInstallCLI(t, "--yes", "--no-hook"); code != 0 {
+		t.Fatalf("again: rc = %d\n%s", code, stderr)
+	}
+	rec, err = install.LoadRecord(stateDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Core.Source != "https://m.example/r" {
+		t.Errorf("core source %q", rec.Core.Source)
+	}
+	if _, ok := rec.Addons["repo"]; !ok {
+		t.Error("the kept add-on left the record")
+	}
+	if strings.Contains(readOrEmpty(t, install.RecordPath(stateDir(t))), "u:p") {
+		t.Error("credentials in the record")
+	}
+}
+
+// TestInstallRoot: under euid 0 only files under the prefix are written.
+func TestInstallRoot(t *testing.T) {
+	home := installHome(t)
+	geteuid = func() int { return 0 }
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"))
+	prefix := filepath.Join(t.TempDir(), "usr", "local")
+	t.Setenv("MW_ADDON_DIR", "")
+	t.Setenv("SHELL", "/bin/bash")
+	code, stderr := runInstallCLI(t, "--prefix", prefix, "--addons", "repo", "--yes")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	for _, p := range []string{
+		filepath.Join(prefix, "bin", "my-workspace"),
+		filepath.Join(prefix, "lib", "my-workspace", "addons", "my-workspace-repo"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("not placed: %v", err)
+		}
+	}
+	for _, p := range []string{
+		install.RecordPath(stateDir(t)),
+		filepath.Join(os.Getenv("MW_CONFIG_DIR"), "config.yaml"),
+		filepath.Join(home, ".bashrc"),
+	} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("written under root: %s", p)
+		}
+	}
+	for _, want := range []string{"running as root", "my-workspace addons enable repo", "my-workspace hook install"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+}
