@@ -71,6 +71,7 @@
 <li><a href="#exporting-a-workspace">Exporting a workspace</a></li>
 <li><a href="#importing-a-workspace">Importing a workspace</a></li>
 <li><a href="#working-trees-in-a-bundle">Working trees in a bundle</a></li>
+<li><a href="#installing">Installing</a></li>
 <li><a href="#the-shell-hook-in-rc-files">The shell hook in rc files</a></li>
 <li><a href="#checking-the-setup">Checking the setup</a></li>
 <li><a href="#state-and-cache-files">State and cache files</a></li>
@@ -81,7 +82,7 @@
 <h2 id="components"><a class="anchor" href="#components">Components</a></h2>
 <p>Each part has one job, and most safety rules live at the borders between them.</p>
 <h3 id="the-core-binary"><a class="anchor" href="#the-core-binary">The core binary</a></h3>
-<p><code>my-workspace</code> (entry point <code>cmd/my-workspace</code>, command tree in <code>internal/cli</code>) is a static Go binary. Its public commands are <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code> (with <code>enable</code>, <code>disable</code> and <code>rename</code>), <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code> and <code>version</code>. The hidden commands <code>run</code>, <code>query</code>, <code>notify</code>, <code>pick</code> and <code>__complete-fn</code> are called by generated functions and add-ons and are never typed by hand. Cobra's own <code>__complete</code> is hidden too, and the entry function's completer calls it.</p>
+<p><code>my-workspace</code> (entry point <code>cmd/my-workspace</code>, command tree in <code>internal/cli</code>) is a static Go binary. Its public commands are <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code> (with <code>enable</code>, <code>disable</code>, <code>rename</code>, <code>list</code>, <code>install</code> and <code>uninstall</code>), <code>install</code>, <code>uninstall</code>, <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code> and <code>version</code>. The hidden commands <code>run</code>, <code>query</code>, <code>notify</code>, <code>pick</code> and <code>__complete-fn</code> are called by generated functions and add-ons and are never typed by hand. Cobra's own <code>__complete</code> is hidden too, and the entry function's completer calls it.</p>
 <p>The core loads the configuration, finds add-ons, reads each one's <a href="glossary.html#manifest">manifest</a> and generates the init script. It also validates directives, passes <a href="glossary.html#capability-query">capability queries</a> between add-ons and draws the <a href="glossary.html#picker">picker</a>. It answers Tab completion, edits <code>config.yaml</code> for the user and never changes shell state itself.</p>
 <p>The core also owns the workspace bundle and the <code>doctor</code> report. It also owns the shell hook in the user's <a href="glossary.html#rc-file">rc files</a>. <a href="#exporting-a-workspace">Exporting a workspace</a>, <a href="#importing-a-workspace">Importing a workspace</a> and <a href="#checking-the-setup">Checking the setup</a> follow those paths.</p>
 <h3 id="add-on-executables"><a class="anchor" href="#add-on-executables">Add-on executables</a></h3>
@@ -477,6 +478,143 @@
 <li>An overwrite moves the old folder into the import's backup session with <code>backup.Session.MoveIn</code>, and only after the new tree has been unpacked and the second read verified. A failed placement moves it back, and a move across devices is refused (<code>backup.ErrCrossDevice</code>).</li>
 <li>When an add-on cannot take its data now, <code>import --resume</code> keeps a copy of the bundle without the trees (<code>slimBundle</code>).</li>
 </ol>
+<h2 id="installing"><a class="anchor" href="#installing">Installing</a></h2>
+<p>The installer is the core itself. <code>my-workspace install</code> copies the running binary into place, places the chosen add-ons, writes an <a href="glossary.html#install-record">install record</a> and offers the shell hook. Later, <code>addons install</code>, <code>addons uninstall</code> and <code>uninstall</code> change what is there. The user's side is in <a href="install.html">Install and shell setup</a>, and how a release is built and published is in <a href="dev-workflow.html#releasing">Releasing</a>.</p>
+<p>The code has three homes. <code>internal/install</code> holds the pieces with no command line: layout, versions, sources, downloads, placement and the record. <code>internal/embedded</code> gives access to the <a href="glossary.html#embedded-add-on">embedded add-ons</a> a release core carries. The commands live in <code>internal/cli</code> (<code>install.go</code>, <code>addons_install.go</code>, <code>addons_uninstall.go</code>, <code>addons_list.go</code> and <code>uninstall.go</code>), with their shared glue in <code>install_common.go</code>.</p>
+<h3 id="the-release-side"><a class="anchor" href="#the-release-side">The release side</a></h3>
+<p><code>tools/release</code> is a small Go program with one subcommand per step. A release build runs them in this order:</p>
+<ol>
+<li><code>stage</code> builds each add-on for the host and reads its <code>__manifest</code>, and refuses a name, version or protocol that does not match. <code>example</code> is never staged. Then, for each CPU, it builds the add-on as <code>build/addons/my-workspace-&lt;name&gt;_&lt;version&gt;_linux_&lt;arch&gt;</code> and writes the embed payload: <code>internal/embedded/assets/linux_&lt;arch&gt;/my-workspace-&lt;name&gt;.gz</code> and an <code>index.json</code> with the sha256 and size of the uncompressed bytes.</li>
+<li>GoReleaser (<code>.goreleaser.yaml</code>) builds the core for both CPUs with the build tag <code>embedaddons</code>, <code>CGO_ENABLED=0</code>, <code>-trimpath</code> and <code>-X main.version</code>.</li>
+<li><code>flatten</code> copies each core from GoReleaser's build folder to its release name, after checking it against <code>checksums.txt</code>.</li>
+<li><code>manifest</code> hashes every core and add-on again, checks each against <code>checksums.txt</code> and writes <code>manifest.json</code>. Its <code>released</code> time comes from <code>SOURCE_DATE_EPOCH</code>, so the bytes repeat.</li>
+<li><code>installsh</code> stamps the two built-in addresses into <code>install.sh</code>. Each must be empty or an http(s) address with no credentials and no shell-special characters.</li>
+<li><code>collect</code> copies exactly the release files into the output folder, hashing each one again.</li>
+</ol>
+<p>With the <code>embedaddons</code> tag, <code>internal/embedded</code> embeds only its own CPU's payload (<code>embed_amd64.go</code>, <code>embed_arm64.go</code>). Without the tag (<code>embed_off.go</code>) a dev build embeds nothing: <code>Index</code> reports no payload and <code>Open</code> returns <code>ErrNotEmbedded</code>. A clean checkout therefore builds and tests with no staged files. <code>assemble</code> runs the steps for one CPU and builds the release fixtures of the Docker test image, and <code>make build-embedded</code> runs <code>stage</code> and one <code>go build</code>.</p>
+<p><code>install.sh</code> is the bootstrap of the one-command install. It is POSIX sh and checks the system is Linux on amd64 or arm64. It takes <code>MW_INSTALL_SOURCE</code>, else the versioned built-in address when <code>MW_VERSION</code> is set, else the latest one. It downloads the core and <code>checksums.txt</code> with curl or wget and checks the sha256. Only then does it run <code>my-workspace install</code>, passing the user's flags, with stdin from <code>/dev/null</code>, <code>MW_INSTALL_SOURCE</code> set, and the core's exit status as its own.</p>
+<h3 id="installing-the-core"><a class="anchor" href="#installing-the-core">Installing the core</a></h3>
+<p><code>runInstall</code> in <code>internal/cli/install.go</code> decides everything before it writes anything:</p>
+<ol>
+<li><code>openInstallEnv</code> resolves the layout with <code>install.ResolveLayout</code>. The core goes to <code>&lt;prefix&gt;/bin/my-workspace</code>, with <code>~/.local</code> as the default prefix. Add-ons go to <code>&lt;prefix&gt;/lib/my-workspace/addons</code>, the folder an installed core also searches (<code>paths.CoreAddonDir</code>), unless <code>MW_ADDON_DIR</code> is set. A <code>--prefix</code> must be absolute and must not be <code>/</code>.</li>
+<li>It loads the record and picks the add-ons (<code>addonSet</code>). <code>--addons a,b|all|none</code> is taken as given. Without the flag, a re-install keeps the recorded set, a first install on a terminal shows a checklist of the embedded add-ons, and a first install without a terminal installs the core only.</li>
+<li>It works out each change. A core already at the target is adopted: its version comes from the record when the record describes that path, else from <code>&lt;core&gt; version</code>. That call has a 2-second limit and its own process group (<code>install.ExistingCoreVersion</code>).</li>
+<li><code>install.Compare</code> names each step: new, repair, upgrade, downgrade, or replace when a version is unknown. A downgrade asks y/N, and without a terminal it needs <code>--yes</code>, else exit 2.</li>
+<li>Under the whole-operation lock, <code>.install.lock</code> in the state directory, it copies the core with <code>install.InstallCore</code>, places each add-on and writes the record once. The core goes to a temporary file in the target folder and is renamed into place. A symlink at the target is replaced, not written through, and nothing is copied when the target already is the running file.</li>
+<li>It enables each add-on through the code of <code>addons enable</code> and offers the hook. When <code>&lt;prefix&gt;/bin</code> is not on <code>PATH</code>, it prints the line to add (<code>install.PathLine</code>). It ends with <code>open a new terminal (or run exec $SHELL) to get the new functions</code>.</li>
+</ol>
+<p>The hook is planned for the installed core's path, not for the file that ran <code>install</code>, which is often a download. It goes through the same <code>planHooks</code> and <code>applyHooks</code> as <code>hook install</code>, for <code>$SHELL</code> and every shell that has an rc file, or for the <code>--shell</code> list.</p>
+<p>Under root (effective user id 0) the installer writes only under the prefix, which is meant for shared folders such as <code>/usr/local</code>. The record is neither read nor written, and the lock lives in the add-on directory. No add-on is enabled, no hook is offered and nothing in root's home changes, because those belong to each user.</p>
+<h3 id="installing-and-removing-add-ons"><a class="anchor" href="#installing-and-removing-add-ons">Installing and removing add-ons</a></h3>
+<p><code>install</code>, <code>addons install</code> and a re-install all place an add-on in the same three steps:</p>
+<ol>
+<li><strong>Obtain</strong> (<code>install.Obtain</code>). The embedded copy wins when it is the wanted version: the version after <code>@</code>, else the core's own. The source is not touched then, so this works offline. Otherwise the core opens the <a href="glossary.html#install-source">install source</a> once and reads its <code>manifest.json</code>. It refuses an add-on the source lacks, another version, a protocol this core does not support (<code>protocol.Supported</code>) or a <code>min_core</code> newer than this core. Then <code>FetchVerified</code> downloads the file and checks it against both <code>checksums.txt</code> and the manifest.</li>
+<li><strong>Place</strong> (<code>install.PlaceAddon</code>). The bytes stream into a private staging folder, <code>.mw-stage-*</code> inside the add-on directory with mode 0700, and are hashed as they are written. A wrong sha256 is refused before anything runs. Only then is the file made executable and run once with <code>__manifest</code>, which must report the same name, a supported protocol and the wanted version. Then it is renamed over the target, and the staging folder is removed on every path.</li>
+<li><strong>Record and enable.</strong> The record entry is written under the lock. Enabling goes through <code>runAddonsEnable</code>, the code of <code>addons enable</code>, and each <code>--allow-shadow</code> id goes to the add-on that has it. A refused enable is only a note: the add-on stays installed and the command exits 1.</li>
+</ol>
+<p><code>addons uninstall</code> checks everything first. Each name must be managed: a record entry, or a file in a managed folder. <code>ManagedDirs</code> are the add-on directory and the core-relative folder, and <code>RemoveAddon</code> removes files only from them, checking each entry with <code>Lstat</code>. An add-on found only on <code>PATH</code> is refused and never removed. Under the lock it then disables the add-on through <code>addons disable</code>, removes the file, deletes data for <code>--purge</code> and drops the record entry.</p>
+<p><code>--purge</code> deletes only the files the add-on declares in its manifest that resolve inside the config directory and are regular files. Each one is checked again right before it is deleted, and only after a y/N or <code>--yes</code>. <code>addons list</code> reads the record, the managed folders, <code>PATH</code>, <code>config.yaml</code> and the embedded index. It never runs a disabled add-on and never uses the network.</p>
+<h3 id="where-downloads-come-from"><a class="anchor" href="#where-downloads-come-from">Where downloads come from</a></h3>
+<p>A download happens only when the wanted version is not embedded. <code>install.ResolveSource</code> takes the first non-blank of <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> and the built-in <code>install.DefaultSource</code>, which is set at release time and empty in a dev build. With none, the command stops with <code>no install source; use --from, MW_INSTALL_SOURCE or core.install_source</code>. The source is opened lazily, so a command that needs no download never reads it.</p>
+<p><code>install.ParseSource</code> first replaces <code>{version}</code>, then turns the value into one of three kinds behind one <code>Source</code> interface:</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Value</th>
+<th>How it is read</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>URL</td>
+<td>an <code>https://</code> or <code>http://</code> address with a host, and no query or fragment</td>
+<td><code>GET</code> of the base address plus a release file name. A name or password in the address is dropped.</td>
+</tr>
+<tr>
+<td>DIR</td>
+<td>an absolute folder</td>
+<td>Through <code>os.OpenRoot</code>. Only regular files are opened, never a symlink or a FIFO.</td>
+</tr>
+<tr>
+<td>FILE</td>
+<td>a <code>.tar.gz</code> or <code>.tgz</code> of a release folder</td>
+<td>Extracted once into a private temporary folder (<code>mw-source-*</code>), then read like a DIR.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Downloads are capped and timed. A binary may be at most 128 MiB (<code>MaxBinaryBytes</code>), <code>checksums.txt</code> and <code>manifest.json</code> at most 1 MiB (<code>MaxMetaBytes</code>), and one download gets 10 minutes. An archive is refused for a link, a device, an absolute or <code>..</code> name, more than 256 entries or more than 1 GiB in all.</p>
+<p>The HTTP client is a clone of Go's default transport, so the usual proxy variables (<code>HTTPS_PROXY</code>, <code>HTTP_PROXY</code>, <code>NO_PROXY</code>) apply and loopback is never proxied. It needs TLS 1.2 or newer, never skips certificate checks, follows at most 10 redirects and refuses a step from https back to http. A plain http source prints <code>plain http: only the checksums from the same server protect this download</code>. Messages show an address only cleaned of credentials, query and fragment (<code>install.CleanSource</code>), and never a redirect target.</p>
+<h3 id="uninstalling"><a class="anchor" href="#uninstalling">Uninstalling</a></h3>
+<p><code>my-workspace uninstall</code> (<code>internal/cli/uninstall.go</code>) first plans and prints everything it would remove, then asks y/N. Without a terminal it needs <code>--yes</code>, else it exits 2 and changes nothing. Under the lock it removes, in this order:</p>
+<ol>
+<li>the hook block in the rc files of bash, zsh and fish, through <code>planHooks</code> and <code>applyHooks</code>, with a backup of each file. A failed rc write stops the uninstall before anything else goes, and a hand-written init line is reported and left alone;</li>
+<li>every installed add-on, from the record and the managed folders;</li>
+<li>the cache entries it knows, <code>manifests/</code> and <code>init-last-good-*.json</code>, then the cache folder if it is empty;</li>
+<li>the install record;</li>
+<li>with <code>--purge</code>, the config folder and the state folder, except <code>&lt;state&gt;/backups</code>;</li>
+<li>the core, last.</li>
+</ol>
+<p><code>--purge</code> has its own y/N and needs <code>--yes</code> without a terminal. Before anything starts, <code>purgeGuard</code> checks each folder, also after following symlinks. It refuses <code>/</code>, the home folder and any folder above it, the shared folders in the home such as <code>.config</code> and <code>.local</code>, and an <code>XDG_*</code> base folder itself. The rc backups always stay, because they are the user's way back.</p>
+<p>A shell that is still open keeps its old functions until it is restarted. Its wrappers fall through once the core is gone: <code>rbt</code> prints <code>core binary not found; running the original rbt</code> and runs the real one, so the original commands stay reachable.</p>
+<h3 id="the-install-record-and-the-release-manifest"><a class="anchor" href="#the-install-record-and-the-release-manifest">The install record and the release manifest</a></h3>
+<p>The install record is <code>installed.yaml</code> in the state directory. Only the installer commands write it, always under a lock, atomically and with mode 0600. Every component has the same fields. <code>source</code> is <code>self</code>, <code>embedded</code>, a cleaned address, <code>dir:&lt;path&gt;</code> or <code>file:&lt;path&gt;</code>. An abbreviated example:</p>
+<pre><code># Written by my-workspace install; do not edit.
+schema: 1
+core:
+  version: 0.1.0
+  path: /home/user/.local/bin/my-workspace
+  sha256: &lt;64 hex digits&gt;
+  source: self
+  installed_at: 2026-01-01T00:00:00Z
+  protocol: 1
+  os: linux
+  arch: amd64
+addons:
+  repo:
+    version: 0.1.0
+    path: /home/user/.local/lib/my-workspace/addons/my-workspace-repo
+    sha256: &lt;64 hex digits&gt;
+    source: embedded
+    installed_at: 2026-01-01T00:00:00Z
+    protocol: 1
+    os: linux
+    arch: amd64</code></pre>
+<p><code>install.LoadRecord</code> reads a missing file as an empty record with <code>schema: 1</code>. A broken file, a missing <code>schema</code> or a newer one is an error that names the file, and <code>UpdateRecord</code> refuses such a file before it changes anything. <code>addons list</code> and the Install section of <code>doctor</code> (<code>internal/doctor/install.go</code>) read the record. <code>doctor</code> hashes the recorded files and never runs them.</p>
+<p>The <a href="glossary.html#release-manifest">release manifest</a> is <code>manifest.json</code>, published with every release. <code>install.MarshalManifest</code> writes it with sorted keys and two-space indent. Here only the linux/amd64 entries are shown:</p>
+<pre><code>{
+  "addons": {
+    "repo": {
+      "files": {
+        "linux/amd64": {
+          "name": "my-workspace-repo_0.1.0_linux_amd64",
+          "sha256": "&lt;64 hex digits&gt;",
+          "size": 4194304
+        }
+      },
+      "min_core": "0.1.0",
+      "protocol": 1,
+      "version": "0.1.0"
+    }
+  },
+  "core": {
+    "files": {
+      "linux/amd64": {
+        "name": "my-workspace_linux_amd64",
+        "sha256": "&lt;64 hex digits&gt;",
+        "size": 8388608
+      }
+    }
+  },
+  "protocol": 1,
+  "released": "2026-01-01T00:00:00Z",
+  "schema": 1,
+  "version": "0.1.0"
+}</code></pre>
+<p><code>install.ParseManifest</code> reads <code>schema</code> first: a missing one is refused, and a newer one gives <code>newer than this my-workspace understands</code>. It accepts only the platforms <code>linux/amd64</code> and <code>linux/arm64</code>, and every file name must be the release name for its platform. Unknown fields are ignored, so a later release can add some.</p>
+<p>The two files are designed to meet. A later update check, which does not exist yet, needs no change to either: it compares the manifest's <code>version</code> and each add-on's <code>version</code>, <code>protocol</code> and <code>min_core</code> with the record's entries, and verifies a download with the manifest's sha256.</p>
 <h2 id="the-shell-hook-in-rc-files"><a class="anchor" href="#the-shell-hook-in-rc-files">The shell hook in rc files</a></h2>
 <p><code>internal/rchook</code> is the only code that edits a user's rc file, and the core owns every byte it writes there. Add-ons never touch rc files. The hook is one block between two marker lines, <code># &gt;&gt;&gt; my-workspace &gt;&gt;&gt;</code> and <code># &lt;&lt;&lt; my-workspace &lt;&lt;&lt;</code>. The block holds the documented init line. <code>hook install</code>, <code>hook remove</code>, <code>import</code> and <code>doctor --fix</code> all go through it. A change takes three steps:</p>
 <ol>
@@ -573,6 +711,11 @@
 <td>state</td>
 <td>Data of add-ons that could not take it at import time. It holds one encrypted copy of each bundle, <code>&lt;hash&gt;.mwbundle</code>, and an index, <code>pending.json</code>, with no values in it. <code>import --resume</code> applies it.</td>
 </tr>
+<tr>
+<td><code>installed.yaml</code></td>
+<td>state</td>
+<td>The install record: the version, path, sha256, source and protocol of every file the installer placed, described in <a href="#the-install-record-and-the-release-manifest">The install record and the release manifest</a>. Only the installer commands write it, and they take the whole-operation lock <code>.install.lock</code> in the same folder. <code>uninstall</code> removes the record.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -596,6 +739,7 @@
 <li>No secret value is printed. Reports name the kind and the place of a secret, and the bundle password comes only from <code>MW_BUNDLE_PASSWORD</code> or the terminal, never from an argument. An rbt <code>api_token</code> is shown as <code>****</code> through the one helper <code>maskToken</code>, reaches rbt only when the probe says rbt accepts it, and leaves the machine in an export only with <code>--with-rbt-tokens</code>. Every write of <code>rbt.yaml</code> goes through <code>fsutil.UpdatePrivateFile</code>, so the file is mode 0600 from its first byte, whatever mode a hand-made file had, and doctor warns about a token in a file others can read.</li>
 <li>Filling a file never changes a value. Missing keys are added blank with a comment only when the tool writes anyway or right before <code>config edit</code> opens the file, and a read never writes.</li>
 <li>A command never guesses a name it is about to act on. An exact name runs, anything else goes through the picker, and without a terminal the command lists the choices and exits 75.</li>
+<li>Nothing from a release runs before its sha256 is checked. <code>install.sh</code> checks the core before it starts it, and every add-on is checked while it streams into a private staging folder, before its <code>__manifest</code> runs. The installer removes files only from its managed folders, and under root it writes nothing outside the prefix.</li>
 </ul>
 <h2 id="related-pages"><a class="anchor" href="#related-pages">Related pages</a></h2>
 <p>For package-by-package detail see the <a href="dev-packages.html">package map</a>. The add-on contract is in <a href="dev-addon-protocol.html">Add-on protocol and SDK</a> and, from the author's side, in <a href="authoring.html">Add-on authoring</a>. How all of this is tested is in <a href="dev-testing.html">Testing</a>. The rules for new code are in <a href="dev-conventions.html">Conventions</a> and <a href="dev-workflow.html">Workflow</a>, and the <a href="glossary.html">glossary</a> explains every project term in plain words.</p>

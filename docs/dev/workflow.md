@@ -71,7 +71,7 @@ One release is one folder of nine files. The folder looks the same on GitHub, on
 | `manifest.json` | The release version and protocol, the name, sha256 and size of every file, and for each add-on its version, protocol and oldest supported core (`min_core`). |
 | `install.sh` | The POSIX sh script behind the one-command install. It checks the core's sha256 before it runs it. |
 
-The example add-on is never part of a release. [Installing](architecture.md) in the architecture guide describes how these files are built and how the installer reads them.
+The example add-on is never part of a release. [Installing](architecture.md#installing) in the architecture guide describes how these files are built and how the installer reads them.
 
 ### Build a release locally
 

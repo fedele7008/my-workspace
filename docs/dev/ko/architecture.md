@@ -14,7 +14,7 @@
 
 `my-workspace`(진입점 `cmd/my-workspace`, 명령 트리 `internal/cli`)는 정적 Go 바이너리예요.
 
-공개 명령은 `init`, `config init`, `config edit`, `addons`(`enable`, `disable`, `rename` 포함), `export`, `import`, `inspect`, `hook`, `doctor`, `help`, `version`이에요. 숨겨진 명령 `run`, `query`, `notify`, `pick`, `__complete-fn`은 생성된 함수와 애드온이 부르고, 사람이 직접 입력하는 일은 없어요. cobra 자체의 `__complete`도 숨겨져 있고, 진입 함수의 완성기가 이를 불러요.
+공개 명령은 `init`, `config init`, `config edit`, `addons`(`enable`, `disable`, `rename`, `list`, `install`, `uninstall` 포함), `install`, `uninstall`, `export`, `import`, `inspect`, `hook`, `doctor`, `help`, `version`이에요. 숨겨진 명령 `run`, `query`, `notify`, `pick`, `__complete-fn`은 생성된 함수와 애드온이 부르고, 사람이 직접 입력하는 일은 없어요. cobra 자체의 `__complete`도 숨겨져 있고, 진입 함수의 완성기가 이를 불러요.
 
 코어는 설정을 읽고, 애드온을 찾아 각각의 [매니페스트(manifest)](../../site/ko/glossary.html#manifest)를 읽고, init 스크립트를 만들어요.
 
@@ -442,6 +442,153 @@ import는 이 종료 코드 중 하나로 끝나요.
 5. 덮어쓸 때는 `backup.Session.MoveIn`으로 옛 폴더를 import의 백업 세션으로 옮기는데, 새 트리를 풀고 두 번째 읽기를 검증한 뒤에만 해요. 배치에 실패하면 되돌려 놓고, 다른 장치로의 이동은 거부해요(`backup.ErrCrossDevice`).
 6. 애드온이 지금 데이터를 받지 못하면 `import --resume`이 트리를 뺀 번들 사본을 보관해요(`slimBundle`).
 
+## 설치
+
+설치 프로그램은 코어 자신이에요. `my-workspace install`은 실행 중인 바이너리를 제자리에 복사하고, 고른 애드온을 놓고, [설치 기록](../../site/ko/glossary.html#install-record)을 쓰고, 셸 훅을 제안해요. 그 뒤에는 `addons install`, `addons uninstall`, `uninstall`이 설치된 내용을 바꿔요. 사용자 쪽 내용은 [설치와 셸 설정](../../site/ko/install.html)에, 릴리스를 만들고 공개하는 방법은 [릴리스하기](workflow.md#releasing)에 있어요.
+
+코드는 세 곳에 나뉘어 있어요. `internal/install`에는 명령줄이 없는 부품이 있어요. 배치 규칙, 버전, 출처, 다운로드, 놓기, 기록이에요. `internal/embedded`는 릴리스 코어가 담고 있는 [내장 애드온](../../site/ko/glossary.html#embedded-add-on)을 꺼내 줘요. 명령은 `internal/cli`(`install.go`, `addons_install.go`, `addons_uninstall.go`, `addons_list.go`, `uninstall.go`)에 있고, 공통 연결 코드는 `install_common.go`에 있어요.
+
+### 릴리스 쪽
+
+`tools/release`는 단계마다 하위 명령이 하나씩 있는 작은 Go 프로그램이에요. 릴리스 빌드는 이 순서로 실행해요.
+
+1. `stage`는 애드온마다 호스트용으로 먼저 빌드해서 `__manifest`를 읽고, 이름, 버전, 프로토콜이 맞지 않으면 거절해요. `example`은 절대 준비하지 않아요. 그다음 CPU마다 애드온을 `build/addons/my-workspace-<name>_<version>_linux_<arch>`로 빌드하고 내장할 파일을 써요. `internal/embedded/assets/linux_<arch>/my-workspace-<name>.gz`와, 압축을 푼 바이트의 sha256과 크기를 담은 `index.json`이에요.
+2. GoReleaser(`.goreleaser.yaml`)가 빌드 태그 `embedaddons`, `CGO_ENABLED=0`, `-trimpath`, `-X main.version`으로 두 CPU의 코어를 빌드해요.
+3. `flatten`은 각 코어를 `checksums.txt`와 대조한 뒤, GoReleaser의 빌드 폴더에서 릴리스 이름으로 복사해요.
+4. `manifest`는 모든 코어와 애드온의 해시를 다시 계산해 `checksums.txt`와 대조하고 `manifest.json`을 써요. `released` 시각은 `SOURCE_DATE_EPOCH`에서 가져오므로 바이트가 매번 같아요.
+5. `installsh`는 내장 주소 두 개를 `install.sh`에 박아 넣어요. 각 주소는 비어 있거나, 자격 증명과 셸 특수 문자가 없는 http(s) 주소여야 해요.
+6. `collect`는 릴리스 파일만 정확히 출력 폴더로 복사하면서 하나하나 해시를 다시 확인해요.
+
+`embedaddons` 태그가 있으면 `internal/embedded`는 자기 CPU의 파일만 내장해요(`embed_amd64.go`, `embed_arm64.go`). 태그가 없으면(`embed_off.go`) 개발 빌드는 아무것도 내장하지 않아요. `Index`는 내장 파일이 없다고 알리고 `Open`은 `ErrNotEmbedded`를 돌려줘요. 그래서 깨끗한 체크아웃은 준비한 파일 없이도 빌드되고 테스트가 돌아요. `assemble`은 CPU 하나에 대해 이 단계들을 실행해서 Docker 테스트 이미지의 릴리스 픽스처를 만들고, `make build-embedded`는 `stage`와 `go build` 한 번을 실행해요.
+
+`install.sh`는 명령 한 줄 설치의 시작 스크립트예요. POSIX sh로 쓰였고, 시스템이 amd64나 arm64의 Linux인지 확인해요. `MW_INSTALL_SOURCE`를 쓰고, 없으면 `MW_VERSION`이 있을 때 버전이 붙은 내장 주소를, 그것도 아니면 최신 주소를 써요. curl이나 wget으로 코어와 `checksums.txt`를 내려받고 sha256을 확인해요. 그다음에야 사용자의 플래그를 넘겨 `my-workspace install`을 실행해요. stdin은 `/dev/null`에서 받고, `MW_INSTALL_SOURCE`를 설정하고, 코어의 종료 코드를 그대로 자기 종료 코드로 써요.
+
+### 코어 설치하기
+
+`internal/cli/install.go`의 `runInstall`은 무엇이든 쓰기 전에 모든 것을 먼저 정해요.
+
+1. `openInstallEnv`가 `install.ResolveLayout`으로 배치를 정해요. 코어는 `<prefix>/bin/my-workspace`로 가고, 기본 prefix는 `~/.local`이에요. 애드온은 `MW_ADDON_DIR`이 없으면 `<prefix>/lib/my-workspace/addons`로 가요. 설치된 코어도 이 폴더를 찾아봐요(`paths.CoreAddonDir`). `--prefix`는 절대 경로여야 하고 `/`이면 안 돼요.
+2. 기록을 읽고 애드온을 골라요(`addonSet`). `--addons a,b|all|none`은 주어진 대로 따라요. 플래그가 없으면 다시 설치할 때는 기록된 목록을 유지하고, 터미널에서 처음 설치할 때는 내장 애드온 체크리스트를 보여 주고, 터미널 없이 처음 설치할 때는 코어만 설치해요.
+3. 바뀔 내용을 계산해요. 대상 위치에 이미 코어가 있으면 그것을 이어받아요. 기록이 그 경로를 설명하면 기록의 버전을, 아니면 `<core> version`의 답을 써요. 이 호출은 2초 제한이 있고 자기만의 프로세스 그룹에서 돌아요(`install.ExistingCoreVersion`).
+4. `install.Compare`가 단계마다 이름을 붙여요. 새로 설치, 복구, 업그레이드, 다운그레이드, 그리고 버전을 알 수 없으면 교체예요. 다운그레이드는 y/N을 묻고, 터미널이 없으면 `--yes`가 필요해요. 없으면 종료 코드 2예요.
+5. 상태 디렉터리의 `.install.lock`, 즉 작업 전체에 거는 잠금 아래에서 `install.InstallCore`로 코어를 복사하고, 애드온을 하나씩 놓고, 기록을 한 번 써요. 코어는 대상 폴더의 임시 파일로 갔다가 이름 바꾸기로 제자리에 놓여요. 대상이 심볼릭 링크면 링크를 통해 쓰지 않고 바꿔 놓아요. 대상이 이미 실행 중인 그 파일이면 아무것도 복사하지 않아요.
+6. `addons enable`의 코드로 애드온을 하나씩 켜고 훅을 제안해요. `<prefix>/bin`이 `PATH`에 없으면 추가할 줄을 출력해요(`install.PathLine`). 마지막 줄은 `open a new terminal (or run exec $SHELL) to get the new functions`예요.
+
+훅은 `install`을 실행한 파일이 아니라 설치된 코어의 경로를 기준으로 계획해요. `install`을 실행한 파일은 내려받은 파일인 경우가 많기 때문이에요. 훅은 `hook install`과 같은 `planHooks`와 `applyHooks`를 거치고, `$SHELL`과 rc 파일이 있는 모든 셸, 또는 `--shell` 목록을 대상으로 해요.
+
+root(유효 사용자 id 0)로 실행하면 설치 프로그램은 prefix 아래에만 써요. `/usr/local` 같은 공유 폴더를 위한 방식이에요. 기록은 읽지도 쓰지도 않고, 잠금은 애드온 디렉터리에 둬요. 애드온을 켜지 않고, 훅도 제안하지 않고, root의 홈은 전혀 바꾸지 않아요. 이것들은 사용자마다 따로 정할 것이기 때문이에요.
+
+### 애드온 설치와 제거
+
+`install`, `addons install`, 다시 설치하기는 모두 같은 세 단계로 애드온을 놓아요.
+
+1. **구하기**(`install.Obtain`). 내장 사본이 원하는 버전이면 그것을 써요. 원하는 버전은 `@` 뒤의 버전이고, 없으면 코어 자신의 버전이에요. 이때는 출처를 건드리지 않으므로 오프라인에서도 동작해요. 아니면 코어가 [설치 출처](../../site/ko/glossary.html#install-source)를 한 번 열어 `manifest.json`을 읽어요. 출처에 없는 애드온, 다른 버전, 이 코어가 지원하지 않는 프로토콜(`protocol.Supported`), 이 코어보다 새로운 `min_core`는 거절해요. 그다음 `FetchVerified`가 파일을 내려받고 `checksums.txt`와 매니페스트 둘 다와 대조해요.
+2. **놓기**(`install.PlaceAddon`). 바이트는 애드온 디렉터리 안의 비공개 준비 폴더 `.mw-stage-*`(모드 0700)로 흘러 들어가고, 쓰는 동안 해시를 계산해요. sha256이 틀리면 아무것도 실행하기 전에 거절해요. 그다음에야 파일을 실행 가능하게 만들고 `__manifest`로 한 번 실행해요. 이름, 지원하는 프로토콜, 원하는 버전이 맞아야 해요. 그러고 나서 대상 위치로 이름을 바꾸고, 준비 폴더는 어떤 경우에도 지워요.
+3. **기록하고 켜기.** 기록 항목은 잠금 아래에서 써요. 켜기는 `addons enable`의 코드인 `runAddonsEnable`을 거치고, `--allow-shadow` id는 그 id를 가진 애드온에만 전달돼요. 켜기가 거절되면 알림일 뿐이에요. 애드온은 설치된 채로 남고 명령은 종료 코드 1로 끝나요.
+
+`addons uninstall`은 모든 것을 먼저 확인해요. 이름마다 관리 대상이어야 해요. 기록 항목이 있거나 관리 폴더에 파일이 있어야 한다는 뜻이에요. `ManagedDirs`는 애드온 디렉터리와 코어 기준 폴더이고, `RemoveAddon`은 이 폴더에서만, 항목마다 `Lstat`으로 확인하며 파일을 지워요. `PATH`에서만 찾은 애드온은 거절하고 절대 지우지 않아요. 그다음 잠금 아래에서 `addons disable`로 애드온을 끄고, 파일을 지우고, `--purge`면 데이터를 지우고, 기록 항목을 빼요.
+
+`--purge`는 애드온이 매니페스트에 선언한 파일 중 설정 디렉터리 안에 있는 일반 파일만 지워요. 파일마다 지우기 직전에 다시 확인하고, y/N이나 `--yes`를 받은 뒤에만 지워요. `addons list`는 기록, 관리 폴더, `PATH`, `config.yaml`, 내장 목록을 읽어요. 꺼진 애드온은 절대 실행하지 않고 네트워크도 쓰지 않아요.
+
+### 다운로드 출처
+
+원하는 버전이 내장되어 있지 않을 때만 내려받아요. `install.ResolveSource`는 `--from`, `MW_INSTALL_SOURCE`, `core.install_source`, 내장 `install.DefaultSource` 중 처음으로 비어 있지 않은 값을 써요. 내장 주소는 릴리스할 때 정해지고 개발 빌드에서는 비어 있어요. 하나도 없으면 명령은 `no install source; use --from, MW_INSTALL_SOURCE or core.install_source`를 출력하고 멈춰요. 출처는 필요할 때 처음 열기 때문에, 다운로드가 필요 없는 명령은 이 값을 읽지도 않아요.
+
+`install.ParseSource`는 먼저 `{version}`을 바꾸고, 그 값을 하나의 `Source` 인터페이스 뒤에 있는 세 종류 중 하나로 바꿔요.
+
+| 종류 | 값 | 읽는 방법 |
+| --- | --- | --- |
+| URL | 호스트가 있고 쿼리와 프래그먼트가 없는 `https://`나 `http://` 주소 | 기본 주소에 릴리스 파일 이름을 붙여 `GET`해요. 주소에 적힌 이름과 비밀번호는 버려요. |
+| DIR | 절대 경로 폴더 | `os.OpenRoot`로 읽어요. 일반 파일만 열고, 심볼릭 링크나 FIFO는 열지 않아요. |
+| FILE | 릴리스 폴더를 묶은 `.tar.gz`나 `.tgz` | 비공개 임시 폴더(`mw-source-*`)에 한 번 풀고, DIR처럼 읽어요. |
+
+다운로드에는 크기와 시간 제한이 있어요. 바이너리는 최대 128 MiB(`MaxBinaryBytes`), `checksums.txt`와 `manifest.json`은 최대 1 MiB(`MaxMetaBytes`)이고, 다운로드 하나에 10분이 주어져요. 압축 파일에 링크, 장치 파일, 절대 경로나 `..`가 든 이름이 있거나, 항목이 256개를 넘거나, 전체가 1 GiB를 넘으면 거절해요.
+
+HTTP 클라이언트는 Go 기본 트랜스포트를 복제한 것이어서, 흔히 쓰는 프록시 변수(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`)가 적용되고 루프백은 절대 프록시를 거치지 않아요. TLS 1.2 이상이 필요하고, 인증서 확인을 건너뛰지 않고, 리디렉션은 최대 10번까지 따라가고, https에서 http로 내려가는 단계는 거절해요. 그냥 http 출처는 `plain http: only the checksums from the same server protect this download`를 출력해요. 메시지에는 자격 증명, 쿼리, 프래그먼트를 지운 주소만 보여 주고(`install.CleanSource`), 리디렉션 대상은 절대 보여 주지 않아요.
+
+### 제거하기
+
+`my-workspace uninstall`(`internal/cli/uninstall.go`)은 지울 것을 모두 먼저 계획해서 보여 주고 y/N을 물어요. 터미널이 없으면 `--yes`가 필요하고, 없으면 종료 코드 2로 끝나며 아무것도 바꾸지 않아요. 잠금 아래에서 이 순서로 지워요.
+
+1. `planHooks`와 `applyHooks`로 bash, zsh, fish의 rc 파일에서 훅 블록을 지우고, 파일마다 백업을 남겨요. rc 파일 쓰기가 실패하면 다른 것은 지우지 않고 멈추고, 손으로 쓴 init 줄은 알려 주기만 하고 그대로 둬요.
+2. 기록과 관리 폴더에 있는 설치된 애드온을 모두 지워요.
+3. 아는 캐시 항목인 `manifests/`와 `init-last-good-*.json`을 지우고, 캐시 폴더가 비었으면 그것도 지워요.
+4. 설치 기록을 지워요.
+5. `--purge`면 설정 폴더와 상태 폴더를 지우는데, `<state>/backups`는 남겨요.
+6. 마지막으로 코어를 지워요.
+
+`--purge`에는 따로 y/N이 있고, 터미널이 없으면 `--yes`가 필요해요. 시작하기 전에 `purgeGuard`가 폴더마다 확인하고, 심볼릭 링크를 따라간 뒤에도 다시 확인해요. `/`, 홈 폴더와 그 위의 폴더, `.config`나 `.local` 같은 홈 안의 공유 폴더, 그리고 `XDG_*` 기준 폴더 자체는 거절해요. rc 백업은 사용자가 되돌아갈 길이라서 언제나 남겨요.
+
+아직 열려 있는 셸은 다시 시작할 때까지 예전 함수를 가지고 있어요. 그 셸의 래퍼는 코어가 사라지면 원래 명령으로 넘어가요. `rbt`는 `core binary not found; running the original rbt`를 출력하고 진짜 rbt를 실행하므로, 원래 명령은 계속 쓸 수 있어요.
+
+### 설치 기록과 릴리스 매니페스트
+
+설치 기록은 상태 디렉터리의 `installed.yaml`이에요. 설치 프로그램 명령만 이 파일을 쓰고, 언제나 잠금 아래에서 원자적으로, 모드 0600으로 써요. 구성 요소마다 필드가 같아요. `source`는 `self`, `embedded`, 정리한 주소, `dir:<path>`, `file:<path>` 중 하나예요. 줄인 예시는 이래요.
+
+```yaml
+# Written by my-workspace install; do not edit.
+schema: 1
+core:
+  version: 0.1.0
+  path: /home/user/.local/bin/my-workspace
+  sha256: <64 hex digits>
+  source: self
+  installed_at: 2026-01-01T00:00:00Z
+  protocol: 1
+  os: linux
+  arch: amd64
+addons:
+  repo:
+    version: 0.1.0
+    path: /home/user/.local/lib/my-workspace/addons/my-workspace-repo
+    sha256: <64 hex digits>
+    source: embedded
+    installed_at: 2026-01-01T00:00:00Z
+    protocol: 1
+    os: linux
+    arch: amd64
+```
+
+`install.LoadRecord`는 파일이 없으면 `schema: 1`인 빈 기록으로 읽어요. 망가진 파일, `schema`가 없거나 더 새로운 파일은 그 파일 이름을 담은 오류가 되고, `UpdateRecord`는 그런 파일을 바꾸기 전에 거절해요. `addons list`와 `doctor`의 Install 섹션(`internal/doctor/install.go`)이 기록을 읽어요. `doctor`는 기록된 파일의 해시를 계산할 뿐 실행하지 않아요.
+
+[릴리스 매니페스트](../../site/ko/glossary.html#release-manifest)는 릴리스마다 함께 공개하는 `manifest.json`이에요. `install.MarshalManifest`가 키를 정렬하고 두 칸 들여쓰기로 써요. 여기서는 linux/amd64 항목만 보여 줘요.
+
+```json
+{
+  "addons": {
+    "repo": {
+      "files": {
+        "linux/amd64": {
+          "name": "my-workspace-repo_0.1.0_linux_amd64",
+          "sha256": "<64 hex digits>",
+          "size": 4194304
+        }
+      },
+      "min_core": "0.1.0",
+      "protocol": 1,
+      "version": "0.1.0"
+    }
+  },
+  "core": {
+    "files": {
+      "linux/amd64": {
+        "name": "my-workspace_linux_amd64",
+        "sha256": "<64 hex digits>",
+        "size": 8388608
+      }
+    }
+  },
+  "protocol": 1,
+  "released": "2026-01-01T00:00:00Z",
+  "schema": 1,
+  "version": "0.1.0"
+}
+```
+
+`install.ParseManifest`는 `schema`를 먼저 읽어요. 없으면 거절하고, 더 새로우면 `newer than this my-workspace understands`를 알려요. 플랫폼은 `linux/amd64`와 `linux/arm64`만 받고, 파일 이름은 모두 그 플랫폼의 릴리스 이름이어야 해요. 모르는 필드는 무시하므로, 나중 릴리스가 필드를 더할 수 있어요.
+
+두 파일은 서로 맞물리도록 설계되어 있어요. 아직 없는 나중의 업데이트 확인 기능도 두 파일을 바꿀 필요가 없어요. 매니페스트의 `version`과 애드온마다의 `version`, `protocol`, `min_core`를 기록의 항목과 비교하고, 내려받은 파일은 매니페스트의 sha256으로 확인하면 돼요.
+
 ## rc 파일 속 셸 훅
 
 `internal/rchook`은 사용자의 rc 파일을 고치는 유일한 코드이고, 코어는 거기에 쓰는 모든 바이트를 책임져요. 애드온은 rc 파일을 건드리지 않아요. 훅은 두 마커 줄 `# >>> my-workspace >>>`와 `# <<< my-workspace <<<` 사이의 블록 하나이고, 블록 안에는 문서에 나온 init 줄이 있어요. `hook install`, `hook remove`, `import`, `doctor --fix`가 모두 이 코드를 거쳐요. 변경은 세 단계로 이뤄져요.
@@ -494,6 +641,7 @@ repo 애드온의 `__doctor`는 체크아웃을 프로필과 견주어 보기도
 | `manifests/<name>.json` | cache | 애드온 실행 파일 하나의 캐시된 매니페스트, 또는 결정적인 실패 결과. 항목에 세대 번호(`manifestCacheGen`, 지금은 6)가 있어서, 필드가 생기기 전에 캐시된 매니페스트는 다시 읽어요. |
 | `backups/<timestamp>/` | state | import, `doctor --fix`, `config edit`, `addons enable`의 대체 경로가 바꾼 모든 파일과 import가 덮어쓴 작업 트리 폴더의 옛 사본: `core/`, 애드온마다 폴더 하나, `rc/<shell>/`. 첫 복사 때 만들어지고, 도구가 지우지는 않아요. |
 | `pending/` | state | import 때 데이터를 받지 못한 애드온의 데이터. 번들마다 암호화된 사본 `<hash>.mwbundle` 하나와, 애드온, 날짜, 출처, 이유를 적었지만 값은 담지 않은 색인 `pending.json`이 있어요. `import --resume`이 이를 적용해요. |
+| `installed.yaml` | state | 설치 기록. 설치 프로그램이 놓은 파일마다 버전, 경로, sha256, 출처, 프로토콜을 적고, [설치 기록과 릴리스 매니페스트](#the-install-record-and-the-release-manifest)에서 설명해요. 설치 프로그램 명령만 이 파일을 쓰고, 같은 폴더의 `.install.lock`으로 작업 전체를 잠가요. `uninstall`이 기록을 지워요. |
 
 캐시 디렉터리에는 다시 만들 수 있는 데이터만 둬요. 백업과 보류 중인 애드온 데이터는 사용자의 안전망이라서 상태 디렉터리에 두고, 자동으로 지우는 것은 없어요.
 
@@ -517,6 +665,7 @@ repo 애드온의 `__doctor`는 체크아웃을 프로필과 견주어 보기도
 - 비밀 값은 출력하지 않아요. 보고서에는 비밀의 종류와 위치만 나오고, 번들 비밀번호는 `MW_BUNDLE_PASSWORD`나 터미널로만 받고 인자로는 받지 않아요. rbt `api_token`은 도우미 하나 `maskToken`을 거쳐 `****`로 보이고, 확인 결과 rbt가 받을 때만 rbt에 닿고, 내보내기에서는 `--with-rbt-tokens`가 있을 때만 컴퓨터 밖으로 나가요. `rbt.yaml`은 언제나 `fsutil.UpdatePrivateFile`로 써서, 손으로 만든 파일의 모드가 무엇이었든 첫 바이트부터 모드 0600이고, 다른 사람이 읽을 수 있는 파일에 토큰이 있으면 doctor가 경고해요.
 - 파일 채우기는 값을 절대 바꾸지 않아요. 빠진 키는 도구가 어차피 쓸 때나 `config edit`이 파일을 열기 직전에만 빈 값과 주석으로 더하고, 읽기에서는 절대 쓰지 않아요.
 - 명령은 곧 손댈 이름을 절대 짐작하지 않아요. 정확한 이름이면 실행하고, 아니면 피커를 거치며, 터미널이 없으면 선택지를 나열하고 종료 코드 75로 끝나요.
+- 릴리스에서 온 것은 sha256을 확인하기 전에는 아무것도 실행하지 않아요. `install.sh`는 코어를 시작하기 전에 확인하고, 애드온은 비공개 준비 폴더로 흘러 들어오는 동안 확인한 뒤에야 `__manifest`를 실행해요. 설치 프로그램은 관리 폴더에서만 파일을 지우고, root로 실행하면 prefix 밖에는 아무것도 쓰지 않아요.
 
 ## 관련 문서
 

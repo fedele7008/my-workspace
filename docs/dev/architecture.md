@@ -12,7 +12,7 @@ Each part has one job, and most safety rules live at the borders between them.
 
 ### The core binary
 
-`my-workspace` (entry point `cmd/my-workspace`, command tree in `internal/cli`) is a static Go binary. Its public commands are `init`, `config init`, `config edit`, `addons` (with `enable`, `disable` and `rename`), `export`, `import`, `inspect`, `hook`, `doctor`, `help` and `version`. The hidden commands `run`, `query`, `notify`, `pick` and `__complete-fn` are called by generated functions and add-ons and are never typed by hand. Cobra's own `__complete` is hidden too, and the entry function's completer calls it.
+`my-workspace` (entry point `cmd/my-workspace`, command tree in `internal/cli`) is a static Go binary. Its public commands are `init`, `config init`, `config edit`, `addons` (with `enable`, `disable`, `rename`, `list`, `install` and `uninstall`), `install`, `uninstall`, `export`, `import`, `inspect`, `hook`, `doctor`, `help` and `version`. The hidden commands `run`, `query`, `notify`, `pick` and `__complete-fn` are called by generated functions and add-ons and are never typed by hand. Cobra's own `__complete` is hidden too, and the entry function's completer calls it.
 
 The core loads the configuration, finds add-ons, reads each one's [manifest](../site/en/glossary.html#manifest) and generates the init script. It also validates directives, passes [capability queries](../site/en/glossary.html#capability-query) between add-ons and draws the [picker](../site/en/glossary.html#picker). It answers Tab completion, edits `config.yaml` for the user and never changes shell state itself.
 
@@ -430,6 +430,153 @@ A working tree is a whole folder, `.git` and ignored files included, that the us
 5. An overwrite moves the old folder into the import's backup session with `backup.Session.MoveIn`, and only after the new tree has been unpacked and the second read verified. A failed placement moves it back, and a move across devices is refused (`backup.ErrCrossDevice`).
 6. When an add-on cannot take its data now, `import --resume` keeps a copy of the bundle without the trees (`slimBundle`).
 
+## Installing
+
+The installer is the core itself. `my-workspace install` copies the running binary into place, places the chosen add-ons, writes an [install record](../site/en/glossary.html#install-record) and offers the shell hook. Later, `addons install`, `addons uninstall` and `uninstall` change what is there. The user's side is in [Install and shell setup](../site/en/install.html), and how a release is built and published is in [Releasing](workflow.md#releasing).
+
+The code has three homes. `internal/install` holds the pieces with no command line: layout, versions, sources, downloads, placement and the record. `internal/embedded` gives access to the [embedded add-ons](../site/en/glossary.html#embedded-add-on) a release core carries. The commands live in `internal/cli` (`install.go`, `addons_install.go`, `addons_uninstall.go`, `addons_list.go` and `uninstall.go`), with their shared glue in `install_common.go`.
+
+### The release side
+
+`tools/release` is a small Go program with one subcommand per step. A release build runs them in this order:
+
+1. `stage` builds each add-on for the host and reads its `__manifest`, and refuses a name, version or protocol that does not match. `example` is never staged. Then, for each CPU, it builds the add-on as `build/addons/my-workspace-<name>_<version>_linux_<arch>` and writes the embed payload: `internal/embedded/assets/linux_<arch>/my-workspace-<name>.gz` and an `index.json` with the sha256 and size of the uncompressed bytes.
+2. GoReleaser (`.goreleaser.yaml`) builds the core for both CPUs with the build tag `embedaddons`, `CGO_ENABLED=0`, `-trimpath` and `-X main.version`.
+3. `flatten` copies each core from GoReleaser's build folder to its release name, after checking it against `checksums.txt`.
+4. `manifest` hashes every core and add-on again, checks each against `checksums.txt` and writes `manifest.json`. Its `released` time comes from `SOURCE_DATE_EPOCH`, so the bytes repeat.
+5. `installsh` stamps the two built-in addresses into `install.sh`. Each must be empty or an http(s) address with no credentials and no shell-special characters.
+6. `collect` copies exactly the release files into the output folder, hashing each one again.
+
+With the `embedaddons` tag, `internal/embedded` embeds only its own CPU's payload (`embed_amd64.go`, `embed_arm64.go`). Without the tag (`embed_off.go`) a dev build embeds nothing: `Index` reports no payload and `Open` returns `ErrNotEmbedded`. A clean checkout therefore builds and tests with no staged files. `assemble` runs the steps for one CPU and builds the release fixtures of the Docker test image, and `make build-embedded` runs `stage` and one `go build`.
+
+`install.sh` is the bootstrap of the one-command install. It is POSIX sh and checks the system is Linux on amd64 or arm64. It takes `MW_INSTALL_SOURCE`, else the versioned built-in address when `MW_VERSION` is set, else the latest one. It downloads the core and `checksums.txt` with curl or wget and checks the sha256. Only then does it run `my-workspace install`, passing the user's flags, with stdin from `/dev/null`, `MW_INSTALL_SOURCE` set, and the core's exit status as its own.
+
+### Installing the core
+
+`runInstall` in `internal/cli/install.go` decides everything before it writes anything:
+
+1. `openInstallEnv` resolves the layout with `install.ResolveLayout`. The core goes to `<prefix>/bin/my-workspace`, with `~/.local` as the default prefix. Add-ons go to `<prefix>/lib/my-workspace/addons`, the folder an installed core also searches (`paths.CoreAddonDir`), unless `MW_ADDON_DIR` is set. A `--prefix` must be absolute and must not be `/`.
+2. It loads the record and picks the add-ons (`addonSet`). `--addons a,b|all|none` is taken as given. Without the flag, a re-install keeps the recorded set, a first install on a terminal shows a checklist of the embedded add-ons, and a first install without a terminal installs the core only.
+3. It works out each change. A core already at the target is adopted: its version comes from the record when the record describes that path, else from `<core> version`. That call has a 2-second limit and its own process group (`install.ExistingCoreVersion`).
+4. `install.Compare` names each step: new, repair, upgrade, downgrade, or replace when a version is unknown. A downgrade asks y/N, and without a terminal it needs `--yes`, else exit 2.
+5. Under the whole-operation lock, `.install.lock` in the state directory, it copies the core with `install.InstallCore`, places each add-on and writes the record once. The core goes to a temporary file in the target folder and is renamed into place. A symlink at the target is replaced, not written through, and nothing is copied when the target already is the running file.
+6. It enables each add-on through the code of `addons enable` and offers the hook. When `<prefix>/bin` is not on `PATH`, it prints the line to add (`install.PathLine`). It ends with `open a new terminal (or run exec $SHELL) to get the new functions`.
+
+The hook is planned for the installed core's path, not for the file that ran `install`, which is often a download. It goes through the same `planHooks` and `applyHooks` as `hook install`, for `$SHELL` and every shell that has an rc file, or for the `--shell` list.
+
+Under root (effective user id 0) the installer writes only under the prefix, which is meant for shared folders such as `/usr/local`. The record is neither read nor written, and the lock lives in the add-on directory. No add-on is enabled, no hook is offered and nothing in root's home changes, because those belong to each user.
+
+### Installing and removing add-ons
+
+`install`, `addons install` and a re-install all place an add-on in the same three steps:
+
+1. **Obtain** (`install.Obtain`). The embedded copy wins when it is the wanted version: the version after `@`, else the core's own. The source is not touched then, so this works offline. Otherwise the core opens the [install source](../site/en/glossary.html#install-source) once and reads its `manifest.json`. It refuses an add-on the source lacks, another version, a protocol this core does not support (`protocol.Supported`) or a `min_core` newer than this core. Then `FetchVerified` downloads the file and checks it against both `checksums.txt` and the manifest.
+2. **Place** (`install.PlaceAddon`). The bytes stream into a private staging folder, `.mw-stage-*` inside the add-on directory with mode 0700, and are hashed as they are written. A wrong sha256 is refused before anything runs. Only then is the file made executable and run once with `__manifest`, which must report the same name, a supported protocol and the wanted version. Then it is renamed over the target, and the staging folder is removed on every path.
+3. **Record and enable.** The record entry is written under the lock. Enabling goes through `runAddonsEnable`, the code of `addons enable`, and each `--allow-shadow` id goes to the add-on that has it. A refused enable is only a note: the add-on stays installed and the command exits 1.
+
+`addons uninstall` checks everything first. Each name must be managed: a record entry, or a file in a managed folder. `ManagedDirs` are the add-on directory and the core-relative folder, and `RemoveAddon` removes files only from them, checking each entry with `Lstat`. An add-on found only on `PATH` is refused and never removed. Under the lock it then disables the add-on through `addons disable`, removes the file, deletes data for `--purge` and drops the record entry.
+
+`--purge` deletes only the files the add-on declares in its manifest that resolve inside the config directory and are regular files. Each one is checked again right before it is deleted, and only after a y/N or `--yes`. `addons list` reads the record, the managed folders, `PATH`, `config.yaml` and the embedded index. It never runs a disabled add-on and never uses the network.
+
+### Where downloads come from
+
+A download happens only when the wanted version is not embedded. `install.ResolveSource` takes the first non-blank of `--from`, `MW_INSTALL_SOURCE`, `core.install_source` and the built-in `install.DefaultSource`, which is set at release time and empty in a dev build. With none, the command stops with `no install source; use --from, MW_INSTALL_SOURCE or core.install_source`. The source is opened lazily, so a command that needs no download never reads it.
+
+`install.ParseSource` first replaces `{version}`, then turns the value into one of three kinds behind one `Source` interface:
+
+| Kind | Value | How it is read |
+| --- | --- | --- |
+| URL | an `https://` or `http://` address with a host, and no query or fragment | `GET` of the base address plus a release file name. A name or password in the address is dropped. |
+| DIR | an absolute folder | Through `os.OpenRoot`. Only regular files are opened, never a symlink or a FIFO. |
+| FILE | a `.tar.gz` or `.tgz` of a release folder | Extracted once into a private temporary folder (`mw-source-*`), then read like a DIR. |
+
+Downloads are capped and timed. A binary may be at most 128 MiB (`MaxBinaryBytes`), `checksums.txt` and `manifest.json` at most 1 MiB (`MaxMetaBytes`), and one download gets 10 minutes. An archive is refused for a link, a device, an absolute or `..` name, more than 256 entries or more than 1 GiB in all.
+
+The HTTP client is a clone of Go's default transport, so the usual proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) apply and loopback is never proxied. It needs TLS 1.2 or newer, never skips certificate checks, follows at most 10 redirects and refuses a step from https back to http. A plain http source prints `plain http: only the checksums from the same server protect this download`. Messages show an address only cleaned of credentials, query and fragment (`install.CleanSource`), and never a redirect target.
+
+### Uninstalling
+
+`my-workspace uninstall` (`internal/cli/uninstall.go`) first plans and prints everything it would remove, then asks y/N. Without a terminal it needs `--yes`, else it exits 2 and changes nothing. Under the lock it removes, in this order:
+
+1. the hook block in the rc files of bash, zsh and fish, through `planHooks` and `applyHooks`, with a backup of each file. A failed rc write stops the uninstall before anything else goes, and a hand-written init line is reported and left alone;
+2. every installed add-on, from the record and the managed folders;
+3. the cache entries it knows, `manifests/` and `init-last-good-*.json`, then the cache folder if it is empty;
+4. the install record;
+5. with `--purge`, the config folder and the state folder, except `<state>/backups`;
+6. the core, last.
+
+`--purge` has its own y/N and needs `--yes` without a terminal. Before anything starts, `purgeGuard` checks each folder, also after following symlinks. It refuses `/`, the home folder and any folder above it, the shared folders in the home such as `.config` and `.local`, and an `XDG_*` base folder itself. The rc backups always stay, because they are the user's way back.
+
+A shell that is still open keeps its old functions until it is restarted. Its wrappers fall through once the core is gone: `rbt` prints `core binary not found; running the original rbt` and runs the real one, so the original commands stay reachable.
+
+### The install record and the release manifest
+
+The install record is `installed.yaml` in the state directory. Only the installer commands write it, always under a lock, atomically and with mode 0600. Every component has the same fields. `source` is `self`, `embedded`, a cleaned address, `dir:<path>` or `file:<path>`. An abbreviated example:
+
+```yaml
+# Written by my-workspace install; do not edit.
+schema: 1
+core:
+  version: 0.1.0
+  path: /home/user/.local/bin/my-workspace
+  sha256: <64 hex digits>
+  source: self
+  installed_at: 2026-01-01T00:00:00Z
+  protocol: 1
+  os: linux
+  arch: amd64
+addons:
+  repo:
+    version: 0.1.0
+    path: /home/user/.local/lib/my-workspace/addons/my-workspace-repo
+    sha256: <64 hex digits>
+    source: embedded
+    installed_at: 2026-01-01T00:00:00Z
+    protocol: 1
+    os: linux
+    arch: amd64
+```
+
+`install.LoadRecord` reads a missing file as an empty record with `schema: 1`. A broken file, a missing `schema` or a newer one is an error that names the file, and `UpdateRecord` refuses such a file before it changes anything. `addons list` and the Install section of `doctor` (`internal/doctor/install.go`) read the record. `doctor` hashes the recorded files and never runs them.
+
+The [release manifest](../site/en/glossary.html#release-manifest) is `manifest.json`, published with every release. `install.MarshalManifest` writes it with sorted keys and two-space indent. Here only the linux/amd64 entries are shown:
+
+```json
+{
+  "addons": {
+    "repo": {
+      "files": {
+        "linux/amd64": {
+          "name": "my-workspace-repo_0.1.0_linux_amd64",
+          "sha256": "<64 hex digits>",
+          "size": 4194304
+        }
+      },
+      "min_core": "0.1.0",
+      "protocol": 1,
+      "version": "0.1.0"
+    }
+  },
+  "core": {
+    "files": {
+      "linux/amd64": {
+        "name": "my-workspace_linux_amd64",
+        "sha256": "<64 hex digits>",
+        "size": 8388608
+      }
+    }
+  },
+  "protocol": 1,
+  "released": "2026-01-01T00:00:00Z",
+  "schema": 1,
+  "version": "0.1.0"
+}
+```
+
+`install.ParseManifest` reads `schema` first: a missing one is refused, and a newer one gives `newer than this my-workspace understands`. It accepts only the platforms `linux/amd64` and `linux/arm64`, and every file name must be the release name for its platform. Unknown fields are ignored, so a later release can add some.
+
+The two files are designed to meet. A later update check, which does not exist yet, needs no change to either: it compares the manifest's `version` and each add-on's `version`, `protocol` and `min_core` with the record's entries, and verifies a download with the manifest's sha256.
+
 ## The shell hook in rc files
 
 `internal/rchook` is the only code that edits a user's rc file, and the core owns every byte it writes there. Add-ons never touch rc files. The hook is one block between two marker lines, `# >>> my-workspace >>>` and `# <<< my-workspace <<<`. The block holds the documented init line. `hook install`, `hook remove`, `import` and `doctor --fix` all go through it. A change takes three steps:
@@ -482,6 +629,7 @@ When you debug a report or write a test, this table tells you which file holds w
 | `manifests/<name>.json` | cache | The cached manifest or deterministic failure of one add-on executable. The entry carries a generation number (`manifestCacheGen`, 6 now), so a manifest cached before a field existed is read again. |
 | `backups/<timestamp>/` | state | Old copies of every file that an import, `doctor --fix`, `config edit` or an `addons enable` fallback changed, and any working tree folder an import overwrote: `core/`, one folder per add-on and `rc/<shell>/`. It is created by the first copy and never deleted by the tool. |
 | `pending/` | state | Data of add-ons that could not take it at import time. It holds one encrypted copy of each bundle, `<hash>.mwbundle`, and an index, `pending.json`, with no values in it. `import --resume` applies it. |
+| `installed.yaml` | state | The install record: the version, path, sha256, source and protocol of every file the installer placed, described in [The install record and the release manifest](#the-install-record-and-the-release-manifest). Only the installer commands write it, and they take the whole-operation lock `.install.lock` in the same folder. `uninstall` removes the record. |
 
 Only regenerable data lives in the cache directory. Backups and pending data are the user's safety net, so they live in the state directory and nothing deletes them automatically.
 
@@ -505,6 +653,7 @@ These principles hold everywhere in the code. A change that bends one needs extr
 - No secret value is printed. Reports name the kind and the place of a secret, and the bundle password comes only from `MW_BUNDLE_PASSWORD` or the terminal, never from an argument. An rbt `api_token` is shown as `****` through the one helper `maskToken`, reaches rbt only when the probe says rbt accepts it, and leaves the machine in an export only with `--with-rbt-tokens`. Every write of `rbt.yaml` goes through `fsutil.UpdatePrivateFile`, so the file is mode 0600 from its first byte, whatever mode a hand-made file had, and doctor warns about a token in a file others can read.
 - Filling a file never changes a value. Missing keys are added blank with a comment only when the tool writes anyway or right before `config edit` opens the file, and a read never writes.
 - A command never guesses a name it is about to act on. An exact name runs, anything else goes through the picker, and without a terminal the command lists the choices and exits 75.
+- Nothing from a release runs before its sha256 is checked. `install.sh` checks the core before it starts it, and every add-on is checked while it streams into a private staging folder, before its `__manifest` runs. The installer removes files only from its managed folders, and under root it writes nothing outside the prefix.
 
 ## Related pages
 
