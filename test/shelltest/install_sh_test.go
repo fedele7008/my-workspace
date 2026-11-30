@@ -406,6 +406,23 @@ func TestInstallSh(t *testing.T) {
 		assertNothingInstalled(t, h)
 	})
 
+	t.Run("plain http refused", func(t *testing.T) {
+		// C-WR-01: http only for loopback hosts; the mirror is on 127.0.0.1, so
+		// the other tests keep working. Nothing is downloaded for a refusal.
+		for _, bad := range []string{"http://mirror.example.com/9.9.9-test", "http://127.0.0.1.example.com/9.9.9-test"} {
+			h := newInstallShHome(t)
+			m.Requests()
+			r := runSh(t, h, installShEnv(h, script, flags, "MW_INSTALL_SOURCE="+bad), curlPipe)
+			if r.RC == 0 || !strings.Contains(r.Stderr, "plain http is refused") {
+				t.Fatalf("%s: rc = %d, want the plain http refusal\n%s", bad, r.RC, r.Stderr)
+			}
+			assertNothingInstalled(t, h)
+			if reqs := m.Requests(); len(reqs) != 1 || reqs[0] != "/9.9.9-test/install.sh" {
+				t.Errorf("%s: mirror requests = %v, want only the script", bad, reqs)
+			}
+		}
+	})
+
 	t.Run("bad version", func(t *testing.T) {
 		h := newInstallShHome(t)
 		m.Requests()

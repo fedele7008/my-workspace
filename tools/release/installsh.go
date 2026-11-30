@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -60,8 +61,8 @@ func runInstallSh(args []string) int {
 }
 
 // stampInstallSh replaces the source tokens in tmpl. Each value becomes shell
-// source inside single quotes, so it must be empty or an http(s) URL with a
-// host, no credentials and none of: a quote, '$', a backtick, a backslash,
+// source inside single quotes, so it must be empty or an https URL (http only
+// for a loopback host) with a host, no credentials and none of: a quote, '$', a backtick, a backslash,
 // whitespace or a control character (T-04.2-13). Each token must occur exactly
 // once.
 func stampInstallSh(tmpl []byte, defaultSrc, latestSrc string) ([]byte, error) {
@@ -85,8 +86,8 @@ func stampInstallSh(tmpl []byte, defaultSrc, latestSrc string) ([]byte, error) {
 	return out, nil
 }
 
-// checkStampedSource accepts "" or a printable http(s) URL that is safe inside
-// shell single quotes.
+// checkStampedSource accepts "" or a printable https URL that is safe inside
+// shell single quotes. A plain http URL is accepted only for a loopback host.
 func checkStampedSource(v string) error {
 	if v == "" {
 		return nil
@@ -109,7 +110,24 @@ func checkStampedSource(v string) error {
 	if u.User != nil {
 		return errors.New("credentials in the URL would be published in install.sh")
 	}
+	if strings.HasPrefix(v, "http://") && !loopbackHost(u.Hostname()) {
+		return errors.New("plain http is refused: use https (http only for localhost)")
+	}
 	return nil
+}
+
+// loopbackHost reports whether host is localhost, a 127.0.0.0/8 address in
+// dotted-quad form or ::1: the only hosts install.sh accepts over plain http
+// (C-WR-01). It matches the shell function is_loopback_host in install.sh.
+func loopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	if strings.Contains(host, ":") {
+		return host == "::1"
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // writeExecutable writes body to path through a temp file in the same

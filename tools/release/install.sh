@@ -10,9 +10,11 @@
 # Everything else (add-ons, the shell hook, questions) is done by the core.
 #
 # Environment:
-#   MW_INSTALL_SOURCE  where to download from: an http(s) URL or an absolute
+#   MW_INSTALL_SOURCE  where to download from: an https URL or an absolute
 #                      folder path holding the release files. It may contain
-#                      {version}. The core is told the same source.
+#                      {version}. The core is told the same source. Plain
+#                      http is refused, except for localhost, 127.x.y.z and
+#                      ::1 (tests).
 #   MW_VERSION         the release to install (letters, digits, . + -);
 #                      default: the latest release.
 #
@@ -35,6 +37,43 @@ say() {
 die() {
   say "$@"
   exit 1
+}
+
+# is_loopback_host succeeds when $1, the host[:port] part of an http URL, is
+# localhost, ::1 or a 127.x.y.z address (four plain decimal numbers). Only
+# these may use plain http; it matches loopbackHost in installsh.go.
+is_loopback_host() {
+  host=${1##*@}
+  case "$host" in
+    '[::1]' | '[::1]:'*) return 0 ;;
+    '['*) return 1 ;;
+  esac
+  host=${host%%:*}
+  case "$host" in
+    localhost) return 0 ;;
+    127.*) ;;
+    *) return 1 ;;
+  esac
+  case "$host" in
+    *[!0123456789.]*) return 1 ;;
+  esac
+  old_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086
+  set -- $host
+  IFS=$old_ifs
+  if [ "$#" -ne 4 ]; then
+    return 1
+  fi
+  for part in "$@"; do
+    case "$part" in
+      '' | 0?*) return 1 ;;
+    esac
+    if [ "${#part}" -gt 3 ] || [ "$part" -gt 255 ]; then
+      return 1
+    fi
+  done
+  return 0
 }
 
 # pick_source sets src: MW_INSTALL_SOURCE, else the versioned default when
@@ -77,9 +116,14 @@ pick_source() {
   esac
   case "$src" in
     https://*) ;;
-    http://*) say "warning: $src is plain http, not encrypted" ;;
+    http://*)
+      rest=${src#http://}
+      if ! is_loopback_host "${rest%%/*}"; then
+        die "plain http is refused: use https (http only for localhost)"
+      fi
+      ;;
     /*) ;;
-    *) die "the source must be an http(s) URL or an absolute folder path" ;;
+    *) die "the source must be an https URL or an absolute folder path" ;;
   esac
 }
 

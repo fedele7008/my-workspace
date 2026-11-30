@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,6 +91,14 @@ func TestInstallShRefusesBadSource(t *testing.T) {
 		"example.com/r",
 		"https://",
 		"https://fake-user:fake-pass-for-tests@example.com/r",
+		// C-WR-01: plain http is only for loopback hosts.
+		"http://example.com/r",
+		"http://127.0.0.1.example.com/r",
+		"http://localhost.example.com/r",
+		"http://128.0.0.1/r",
+		"http://0.0.0.0/r",
+		"http://[::2]:8080/r",
+		"http://127.1/r",
 	}
 	for _, v := range bad {
 		if _, err := stampInstallSh(installShTemplate, v, testLatestSource); err == nil {
@@ -101,6 +110,114 @@ func TestInstallShRefusesBadSource(t *testing.T) {
 	}
 	if code := runInstallSh([]string{"--out", filepath.Join(t.TempDir(), "x"), "--default-source", bad[0]}); code == 0 {
 		t.Error("installsh accepted a quote in --default-source")
+	}
+}
+
+// loopbackHTTP are the plain http sources install.sh and the stamping accept
+// (C-WR-01): 127.0.0.0/8, ::1 and localhost, with or without a port.
+var loopbackHTTP = []string{
+	"http://127.0.0.1/r",
+	"http://127.0.0.1:8080/r/{version}",
+	"http://127.1.2.3:9/r",
+	"http://localhost/r",
+	"http://localhost:8080/r",
+	"http://[::1]:8080/r",
+	"http://[::1]/r",
+}
+
+func TestInstallShAcceptsLoopbackHTTP(t *testing.T) {
+	for _, v := range loopbackHTTP {
+		if _, err := stampInstallSh(installShTemplate, v, v); err != nil {
+			t.Errorf("loopback source %q refused: %v", v, err)
+		}
+	}
+}
+
+// installShShells are the shells the script is run under on the host.
+func installShShells(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, shell := range []string{"sh", "dash", "bash"} {
+		if exe, err := exec.LookPath(shell); err == nil {
+			out = append(out, exe)
+		} else if shell == "sh" {
+			t.Fatal("no sh on PATH")
+		}
+	}
+	return out
+}
+
+// shRun is the result of runInstallShFuncs.
+type shRun struct {
+	RC             int
+	Stdout, Stderr string
+}
+
+// runInstallShFuncs loads the stamped script without its final main call
+// into shell and runs body after it, in a clean environment plus env. The
+// script defines functions only, so this reaches pick_source and fetch
+// without a Linux host.
+func runInstallShFuncs(t *testing.T, shell string, env []string, body string) shRun {
+	t.Helper()
+	lib := bytes.TrimSuffix(stampOrFail(t, testDefaultSource, testLatestSource), []byte("main \"$@\"\n"))
+	if bytes.Contains(lib, []byte("main \"$@\"")) {
+		t.Fatal("install.sh does not end with the main call")
+	}
+	p := filepath.Join(t.TempDir(), "lib.sh")
+	if err := os.WriteFile(p, lib, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(shell, "-c", ". '"+p+"'\n"+body)
+	cmd.Env = append([]string{"HOME=" + t.TempDir()}, env...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	res := shRun{}
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("%q: %v", cmd.Args, err)
+		}
+		res.RC = ee.ExitCode()
+	}
+	res.Stdout, res.Stderr = stdout.String(), stderr.String()
+	return res
+}
+
+func TestInstallShHTTPPolicy(t *testing.T) {
+	bad := []string{
+		"http://example.com/r",
+		"http://127.0.0.1.example.com/r",
+		"http://localhost.example.com/r",
+		"http://128.0.0.1/r",
+		"http://0.0.0.0/r",
+		"http://[::2]:8080/r",
+		"http://127.1/r",
+		"http://127.0.0.01/r",
+		"http://127.0.0.256/r",
+		"http://127.0.0.1@example.com/r",
+		"http://localhost@example.com/r",
+		"http://LOCALHOST/r",
+		"http://",
+	}
+	for _, shell := range installShShells(t) {
+		for _, v := range loopbackHTTP {
+			r := runInstallShFuncs(t, shell, []string{"MW_INSTALL_SOURCE=" + v, "MW_VERSION=0.1.0"},
+				`pick_source; printf '%s' "$src"`)
+			want := strings.ReplaceAll(v, "{version}", "0.1.0")
+			if r.RC != 0 || r.Stdout != want {
+				t.Errorf("%s: loopback %q: rc = %d, src %q, want %q\n%s", shell, v, r.RC, r.Stdout, want, r.Stderr)
+			}
+		}
+		for _, v := range bad {
+			r := runInstallShFuncs(t, shell, []string{"MW_INSTALL_SOURCE=" + v}, `pick_source; printf '%s' "$src"`)
+			if r.RC == 0 || !strings.Contains(r.Stderr, "plain http") {
+				t.Errorf("%s: %q: rc = %d, want a plain http refusal\n%s%s", shell, v, r.RC, r.Stdout, r.Stderr)
+			}
+		}
+		r := runInstallShFuncs(t, shell, []string{"MW_INSTALL_SOURCE=https://example.com/r"}, `pick_source; printf '%s' "$src"`)
+		if r.RC != 0 || r.Stdout != "https://example.com/r" {
+			t.Errorf("%s: https source: rc = %d, src %q\n%s", shell, r.RC, r.Stdout, r.Stderr)
+		}
 	}
 }
 
