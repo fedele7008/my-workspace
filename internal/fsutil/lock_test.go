@@ -289,3 +289,75 @@ func TestUpdatePrivateFile(t *testing.T) {
 		}
 	})
 }
+
+// TestWithLock (Pitfall 9, T-04.2-08): fn runs under the lock and its error is
+// returned; the lock file is 0600 in a 0700 directory created on demand; a
+// second holder of the same lock path gives up after LockTimeout with an error
+// wrapping ErrLockTimeout that names the lock file; the lock is released when
+// WithLock returns.
+func TestWithLock(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	lockPath := filepath.Join(dir, "installed.yaml.lock")
+
+	ran := false
+	if err := WithLock(lockPath, func() error { ran = true; return nil }); err != nil {
+		t.Fatalf("WithLock: %v", err)
+	}
+	if !ran {
+		t.Fatal("fn did not run")
+	}
+	fi, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatalf("lock file: %v", err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("lock file mode = %v, want 0600", fi.Mode().Perm())
+	}
+	di, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode().Perm() != 0o700 {
+		t.Errorf("lock dir mode = %v, want 0700", di.Mode().Perm())
+	}
+
+	sentinel := errors.New("fn failed")
+	if err := WithLock(lockPath, func() error { return sentinel }); !errors.Is(err, sentinel) {
+		t.Errorf("WithLock err = %v, want the fn error", err)
+	}
+
+	old := LockTimeout
+	LockTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { LockTimeout = old })
+
+	var inner error
+	innerRan := false
+	start := time.Now()
+	err = WithLock(lockPath, func() error {
+		inner = WithLock(lockPath, func() error { innerRan = true; return nil })
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer WithLock: %v", err)
+	}
+	if !errors.Is(inner, ErrLockTimeout) {
+		t.Fatalf("second holder err = %v, want ErrLockTimeout", inner)
+	}
+	if !strings.Contains(inner.Error(), lockPath) {
+		t.Errorf("error %q does not name the lock file %s", inner, lockPath)
+	}
+	if innerRan {
+		t.Error("the second holder's fn ran without the lock")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("waited %v, the timeout is 100ms", elapsed)
+	}
+
+	// Released on return: another process-level holder gets it at once.
+	h := flock.New(lockPath)
+	got, err := h.TryLock()
+	if err != nil || !got {
+		t.Fatalf("lock not released after WithLock: got=%v err=%v", got, err)
+	}
+	_ = h.Unlock()
+}
