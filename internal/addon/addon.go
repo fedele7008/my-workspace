@@ -62,14 +62,52 @@ const ManifestLimit = 64 << 10
 // Prefix is the file name prefix of every add-on executable.
 const Prefix = "my-workspace-"
 
+// coreExecutable is the running core's path (a test seam).
+var coreExecutable = os.Executable
+
+// corePathOverride, when set, replaces the running executable as the core
+// whose add-on dir is searched (UseCorePath).
+var corePathOverride string
+
+// UseCorePath makes discovery look next to the core at p instead of next to the
+// running executable; "" restores the default. `install` uses it so discovery
+// during an install run behaves like the installed core will.
+func UseCorePath(p string) { corePathOverride = p }
+
+// corePath is the core whose add-on dir is searched: the UseCorePath override,
+// else the running executable with symlinks resolved. "" when it cannot be
+// determined, which means no core-relative dir.
+func corePath() string {
+	if corePathOverride != "" {
+		return corePathOverride
+	}
+	exe, err := coreExecutable()
+	if err != nil {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return ""
+	}
+	return resolved
+}
+
 // searchDirs is where an add-on executable may live, in lookup order: the
-// add-on dir first, then each element of pathEnv that is non-empty and
+// add-on dir (MW_ADDON_DIR or ~/.local/lib/my-workspace/addons) first, then
+// the add-on dir next to the core (<P>/lib/my-workspace/addons for a core at
+// <P>/bin/my-workspace, see paths.CoreAddonDir) when it is absolute and not the
+// add-on dir itself, then each element of pathEnv that is non-empty and
 // absolute. Relative and empty elements are skipped by construction, which
-// removes the exec.ErrDot hazard (a "." PATH entry resolving to the cwd).
+// removes the exec.ErrDot hazard (a "." PATH entry resolving to the cwd). A
+// missing directory is harmless: Resolve and Discover skip it silently.
 func searchDirs(dirs paths.Dirs, pathEnv string) []string {
 	var out []string
 	if dirs.Addon != "" && filepath.IsAbs(dirs.Addon) {
 		out = append(out, dirs.Addon)
+	}
+	if lib := paths.CoreAddonDir(corePath()); lib != "" && filepath.IsAbs(lib) &&
+		filepath.Clean(lib) != filepath.Clean(dirs.Addon) {
+		out = append(out, lib)
 	}
 	for _, d := range filepath.SplitList(pathEnv) {
 		if d == "" || !filepath.IsAbs(d) {

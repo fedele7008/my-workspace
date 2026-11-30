@@ -66,3 +66,13 @@ func Resolve(getenv func(string) string) (Dirs, []string, error) {
 	}
 	return d, warns, nil
 }
+
+// CoreAddonDir is the directory a core installed under a prefix keeps its
+// add-ons in: for <P>/bin/my-workspace it is <P>/lib/my-workspace/addons. A
+// relative or empty corePath has none and yields "".
+func CoreAddonDir(corePath string) string {
+	if corePath == "" || !filepath.IsAbs(corePath) {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(corePath)), "lib", appDir, "addons")
+}
