@@ -3,11 +3,23 @@
 #
 # Docker housekeeping knobs (see the variables below):
 #   KEEP_IMAGES=1      keep the lane images a test-docker / gen-shell-names run built,
-#                      and the python:2.7-slim image gen-rbt-oracle pulled
+#                      the python:2.7-slim image gen-rbt-oracle pulled and the GoReleaser
+#                      image a builder-less release-snapshot pulled
 #   MW_BUILDER=        the project buildx builder (empty falls back to plain docker build)
 #   make docker-clean  remove everything this project left in Docker: its containers, images,
-#                      labelled volumes and networks, the pinned Review Board images (never
-#                      forced) and the project builder; never another project's data
+#                      labelled volumes and networks, the pinned Review Board and GoReleaser
+#                      images (never forced) and the project builder; never another project's data
+#
+# Release (Phase 04.2, D-21; publishing is never done from here):
+#   make release-snapshot  hermetic, reproducible GoReleaser snapshot in Docker (image pinned
+#                          by digest in test/release/images.env) into RELEASE_DIST, then
+#                          test/release/check-dist.sh on the result
+#   make release-clean     remove dist, build and the staged embed payload
+#   make build-embedded    host-only: stage the add-ons for EMBED_ARCH and build a linux core
+#                          with them embedded into build/my-workspace_linux_<arch>
+#   MW_VERSION=0.0.0-SNAPSHOT  release version; RELEASE_DIST=dist  output directory
+#   MW_DEFAULT_SOURCE= MW_LATEST_SOURCE=  built-in install sources (empty in snapshots)
+#   RELEASE_NO_CACHE=1  rebuild without the build cache (for a real reproducibility check)
 #
 # Local Review Board for the manual rbt sandbox (test/rb, never part of test-docker):
 #   make rb-up         start the persistent Review Board 8.1 stack and seed it
@@ -71,6 +83,10 @@ RB_DOCKER = $(DOCKER)
 RB_LABEL = $(PROJECT_LABEL)
 # Values reach test/rb/stack.sh through the environment, never through recipe text.
 export RB_IMAGE RB_DB_IMAGE RB_MEMCACHED_IMAGE RB_NGINX_IMAGE RB_PORT RB_SMOKE_PORT RB_WAIT RB_NET RB_DOCKER RB_LABEL
+# test/release/images.env is the single source of the GoReleaser image digest. It reaches
+# docker build through the environment (--build-arg GORELEASER_IMAGE without a value).
+include test/release/images.env
+export GORELEASER_IMAGE
 ifneq ($(strip $(MW_BUILDER)),)
 BUILD := $(DOCKER) buildx build --builder $(MW_BUILDER) --load --label $(PROJECT_LABEL)
 # Create the builder when it is missing (stdout silenced, stderr kept). The last leg
@@ -204,8 +220,9 @@ gen-rbt-oracle:
 # project-labelled, or started from a project image), its images (PROJECT_IMAGE_PATTERNS
 # or PROJECT_LABEL, plus project-labelled dangling ones), its project-labelled volumes and
 # networks (the local Review Board's data and networks), the Review Board images pinned in
-# test/rb/images.env (by digest, never forced: one a container still uses is kept and
-# reported) and the MW_BUILDER builder with its build cache. Never touches another
+# test/rb/images.env and the GoReleaser image pinned in test/release/images.env (by digest,
+# never forced: one a container still uses is kept and reported) and the MW_BUILDER builder
+# with its build cache (which is where release-snapshot keeps the GoReleaser image). Never touches another
 # project's images, containers, volumes or networks, base images, the shared moby/buildkit
 # image or the user's current builder (the builder's own state volume goes with the
 # builder), and never runs an unfiltered prune.
@@ -242,7 +259,7 @@ docker-clean:
 		if $(DOCKER) network rm $$n >/dev/null; then nn=$$((nn+1)); else fail=1; fi; \
 	done; \
 	seen=""; \
-	for full in "$$RB_IMAGE" "$$RB_DB_IMAGE" "$$RB_MEMCACHED_IMAGE" "$$RB_NGINX_IMAGE"; do \
+	for full in "$$RB_IMAGE" "$$RB_DB_IMAGE" "$$RB_MEMCACHED_IMAGE" "$$RB_NGINX_IMAGE" "$$GORELEASER_IMAGE"; do \
 		case "$$full" in *@sha256:*) ;; *) continue ;; esac; \
 		repo=$${full%@*}; \
 		case "$${repo##*/}" in *:*) repo=$${repo%:*} ;; esac; \
@@ -268,6 +285,92 @@ docker-clean:
 	esac; \
 	echo "docker-clean: removed $$nc containers, $$ni images, $$nv volumes, $$nn networks"; \
 	exit $$fail
+
+# ---- Release (Phase 04.2, D-21) ------------------------------------------------
+# release-snapshot builds test/release/Dockerfile.release (GoReleaser image pinned by
+# digest in test/release/images.env) and writes its dist stage, exactly the release files,
+# to RELEASE_DIST: the core for linux/amd64 and linux/arm64 (each with its own CPU's
+# add-ons embedded), the standalone repo and rbt add-ons for both CPUs, checksums.txt,
+# manifest.json and install.sh. test/release/check-dist.sh checks the result. The build is
+# hermetic (only listed sources are copied, no host mount) and reproducible: two runs from
+# the same commit with the same MW_VERSION give byte-identical checksums.txt
+# (SOURCE_DATE_EPOCH is the last commit time unless set).
+# GoReleaser runs in snapshot mode only (--snapshot --clean --skip=publish): a real tagged
+# build needs the repository's remote and runs in CI (.github/workflows/release.yml), after
+# the user created the repository. Nothing here pushes, adds a remote or publishes.
+# With MW_BUILDER the GoReleaser image lives only in that builder's cache (make
+# docker-clean removes it); with MW_BUILDER= a plain docker build pulls it into the local
+# image store, and it is removed afterwards when this run pulled it, unless KEEP_IMAGES=1.
+# Values reach docker build through the environment, never through recipe text.
+MW_VERSION ?= 0.0.0-SNAPSHOT
+RELEASE_DIST ?= dist
+MW_DEFAULT_SOURCE ?=
+MW_LATEST_SOURCE ?=
+EMBED_ARCH ?= amd64
+# RELEASE_NO_CACHE=1 rebuilds every step instead of reusing the build cache: use it for the
+# second of two runs that check reproducibility (a fully cached run proves nothing).
+RELEASE_NO_CACHE ?=
+release-snapshot build-embedded: export MW_VERSION := $(MW_VERSION)
+release-snapshot build-embedded: export MW_DEFAULT_SOURCE := $(MW_DEFAULT_SOURCE)
+release-snapshot: export MW_LATEST_SOURCE := $(MW_LATEST_SOURCE)
+RELEASE_BUILD_ARGS := -f test/release/Dockerfile.release --target dist \
+	--build-arg GORELEASER_IMAGE --build-arg MW_VERSION --build-arg MW_DEFAULT_SOURCE \
+	--build-arg MW_LATEST_SOURCE --build-arg SOURCE_DATE_EPOCH \
+	--output type=local,dest=$(RELEASE_DIST) $(if $(filter 1,$(RELEASE_NO_CACHE)),--no-cache)
+# RELEASE_DIST is deleted before every run, so it must be a relative path inside the
+# checkout: no leading /, no .. component, not the checkout itself.
+RELEASE_DIST_CHECK = case "$(RELEASE_DIST)" in \
+	"" | . | ./ | /* | .. | ../* | */.. | */../* | -*) \
+		echo "release: RELEASE_DIST '$(RELEASE_DIST)' must be a relative path inside the checkout" >&2; exit 2 ;; \
+	esac
+
+.PHONY: release-snapshot release-clean build-embedded
+
+release-snapshot:
+	@set -u; $(RELEASE_DIST_CHECK); \
+	case "$$MW_VERSION" in \
+		"" | *[!0-9A-Za-z.+-]*) echo "release-snapshot: MW_VERSION '$$MW_VERSION': use letters, digits, '.', '+' or '-'" >&2; exit 2 ;; \
+	esac; \
+	if [ -z "$${SOURCE_DATE_EPOCH:-}" ]; then \
+		SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct) && [ -n "$$SOURCE_DATE_EPOCH" ] \
+		|| { echo "release-snapshot: cannot read the last commit time (set SOURCE_DATE_EPOCH)" >&2; exit 1; }; \
+	fi; \
+	export SOURCE_DATE_EPOCH; \
+	rm -rf "$(RELEASE_DIST)"; \
+	if [ -n "$(MW_BUILDER)" ]; then \
+		$(ENSURE_BUILDER) || { echo "release-snapshot: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
+		$(DOCKER) buildx build --builder $(MW_BUILDER) $(RELEASE_BUILD_ARGS) . || exit 1; \
+	else \
+		full=$$GORELEASER_IMAGE; repo=$${full%@*}; \
+		case "$${repo##*/}" in *:*) repo=$${repo%:*} ;; esac; \
+		ref="$$repo@$${full#*@}"; \
+		had=0; if $(DOCKER) image inspect "$$ref" >/dev/null 2>&1; then had=1; fi; \
+		$(DOCKER) build $(RELEASE_BUILD_ARGS) .; status=$$?; \
+		if [ "$$had" = 0 ] && [ "$(KEEP_IMAGES)" != 1 ]; then \
+			$(DOCKER) image rm "$$ref" >/dev/null 2>&1 || true; \
+		fi; \
+		[ "$$status" = 0 ] || exit 1; \
+	fi; \
+	sh test/release/check-dist.sh "$(RELEASE_DIST)" "$$MW_VERSION"
+
+# Delete the release outputs: dist, build (staged add-ons, build-embedded output) and
+# the staged embed payload.
+release-clean:
+	rm -rf dist build internal/embedded/assets
+
+# Host-only compile of a linux core with the add-ons embedded (no Docker): stage the
+# add-ons for EMBED_ARCH (amd64 or arm64), then build build/my-workspace_linux_<arch>.
+build-embedded:
+	@set -u; \
+	case "$(EMBED_ARCH)" in amd64 | arm64) ;; \
+		*) echo "build-embedded: EMBED_ARCH '$(EMBED_ARCH)': use amd64 or arm64" >&2; exit 2 ;; \
+	esac; \
+	go run ./tools/release stage --version "$$MW_VERSION" --arch $(EMBED_ARCH) || exit 1; \
+	ld="-s -w -X main.version=$$MW_VERSION"; \
+	if [ -n "$$MW_DEFAULT_SOURCE" ]; then ld="$$ld -X my-workspace/internal/install.DefaultSource=$$MW_DEFAULT_SOURCE"; fi; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(EMBED_ARCH) go build -trimpath -buildvcs=false -tags embedaddons \
+		-ldflags "$$ld" -o build/my-workspace_linux_$(EMBED_ARCH) ./cmd/my-workspace \
+	&& echo "build-embedded: build/my-workspace_linux_$(EMBED_ARCH) ($$MW_VERSION)"
 
 # ---- Manual sandbox (test/sandbox/README.md) -------------------------------------
 # A persistent container built from the current working tree (repository source

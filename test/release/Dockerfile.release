@@ -1,0 +1,51 @@
+# check=skip=InvalidDefaultArgInFrom
+# Hermetic, reproducible release snapshot (Phase 04.2, D-21). Built only by
+# `make release-snapshot`, which passes GORELEASER_IMAGE from
+# test/release/images.env (pinned by digest) and writes the dist stage to a
+# local directory:
+#   docker buildx build -f test/release/Dockerfile.release --target dist \
+#     --build-arg GORELEASER_IMAGE --output type=local,dest=dist .
+#
+# Only go.mod, go.sum, the cmd, pkg, internal and tools trees, .goreleaser.yaml
+# and .gitignore are copied: no host mount, and .git, .planning and .claude never
+# enter the image. A throwaway git repository with a fixed author, committer
+# and date gives GoReleaser a clean tree and a fixed commit time, so two builds
+# of the same sources with the same MW_VERSION and SOURCE_DATE_EPOCH give the
+# same bytes. GoReleaser runs in snapshot mode only: a non-snapshot run needs
+# a git remote (research Pitfall 1). GoReleaser leaves each core in its build
+# directory; tools/release flatten places it as dist/my-workspace_linux_<arch>
+# (checked against checksums.txt) before manifest and collect read it.
+
+# No default: the build must name the pinned image (the check directive on the
+# first line silences the warning about exactly that).
+ARG GORELEASER_IMAGE
+FROM ${GORELEASER_IMAGE} AS release
+ENV CGO_ENABLED=0
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY pkg ./pkg
+COPY internal ./internal
+COPY tools ./tools
+COPY .goreleaser.yaml .gitignore ./
+RUN export GIT_AUTHOR_NAME=release GIT_AUTHOR_EMAIL=release@localhost \
+        GIT_COMMITTER_NAME=release GIT_COMMITTER_EMAIL=release@localhost \
+        GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z \
+ && git -c init.defaultBranch=main init -q \
+ && git add -A \
+ && git -c commit.gpgsign=false commit -q -m "release snapshot"
+ARG MW_VERSION=0.0.0-SNAPSHOT
+ARG MW_DEFAULT_SOURCE=
+ARG MW_LATEST_SOURCE=
+ARG SOURCE_DATE_EPOCH
+RUN export MW_VERSION MW_DEFAULT_SOURCE MW_LATEST_SOURCE SOURCE_DATE_EPOCH \
+ && goreleaser release --snapshot --clean --skip=publish \
+ && go run ./tools/release flatten --dist dist \
+ && go run ./tools/release manifest --dist dist --build build --version "$MW_VERSION" \
+ && go run ./tools/release installsh --out dist/install.sh --default-source "$MW_DEFAULT_SOURCE" --latest-source "$MW_LATEST_SOURCE" \
+ && go run ./tools/release collect --dist dist --build build --out /out
+
+# Only the collected release files leave the build.
+FROM scratch AS dist
+COPY --from=release /out/ /

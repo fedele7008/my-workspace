@@ -1,0 +1,52 @@
+# GoReleaser v2 config for my-workspace (Phase 04.2, D-21). Local runs happen
+# only inside test/release/Dockerfile.release via `make release-snapshot`
+# (snapshot mode: a non-snapshot run needs a git remote). CI runs the same
+# config on a pushed v* tag (.github/workflows/release.yml). Publishing is
+# always skipped (--skip=publish); a draft release is made by the workflow.
+#
+# Output in dist/: my-workspace_linux_{amd64,arm64} (each with its own CPU's
+# add-ons embedded) and checksums.txt, which also lists the standalone add-on
+# assets in build/addons. tools/release then adds manifest.json and install.sh
+# and collects exactly the release files.
+#
+# The Go module proxy option stays unset: the module path is not fetchable and
+# the staged embed files are untracked (research Key Corrections).
+version: 2
+project_name: my-workspace
+
+before:
+  hooks:
+    # Builds the standalone add-ons for both CPUs into build/addons and stages
+    # the embed payload. Runs once, before the core builds; GoReleaser has no
+    # ordering between builds, so the add-ons are not builds of their own.
+    - go run ./tools/release stage --version {{ .Version }} --arch amd64,arm64
+
+builds:
+  - id: core
+    main: ./cmd/my-workspace
+    binary: my-workspace
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -buildvcs=false]
+    tags: [embedaddons]
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X my-workspace/internal/install.DefaultSource={{ envOrDefault "MW_DEFAULT_SOURCE" "" }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: core
+    formats: [binary]
+    name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  extra_files:
+    - glob: ./build/addons/*
+
+snapshot:
+  version_template: '{{ envOrDefault "MW_VERSION" "0.0.0-SNAPSHOT" }}'
+
+changelog:
+  disable: true
