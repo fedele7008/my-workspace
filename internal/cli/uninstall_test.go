@@ -144,7 +144,7 @@ func TestUninstallPlanAndOrder(t *testing.T) {
 	}
 	for _, want := range []string{
 		"will remove:", "repo", "~/.local/bin/my-workspace", "will keep:",
-		"kept: " + f.config, "rc backups: " + filepath.Join(f.state, "backups"),
+		"kept: ~/config", "rc backups: ~/state/backups",
 		"open a new terminal (or run exec $SHELL) to drop the old functions",
 		"the original rbt and kubectl keep working",
 	} {
@@ -210,7 +210,7 @@ func TestUninstallTTYNo(t *testing.T) {
 	if code != 1 || len(asked) != 2 || asked[1] != "Delete these folders? [y/N] " {
 		t.Fatalf("purge n: rc = %d asked %q\n%s", code, asked, stderr)
 	}
-	if !strings.Contains(stderr, f.config) {
+	if !strings.Contains(stderr, "  ~/config (config and add-on data)") {
 		t.Errorf("the purge question does not name the config dir:\n%s", stderr)
 	}
 	sameTree(t, "purge n", before, treeOf(t, f.home))
@@ -344,7 +344,7 @@ func TestUninstallPurge(t *testing.T) {
 		if !exists(filepath.Join(f.state, "backups", "old", "f")) {
 			t.Error("an older backup was deleted")
 		}
-		if !strings.Contains(stderr, "rc backups: "+filepath.Join(f.state, "backups")) || strings.Contains(stderr, "kept: ") {
+		if !strings.Contains(stderr, "rc backups: ~/state/backups") || strings.Contains(stderr, "kept: ") {
 			t.Errorf("stderr:\n%s", stderr)
 		}
 	})
