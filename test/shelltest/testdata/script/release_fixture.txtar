@@ -1,0 +1,71 @@
+# Release fixtures (Phase 04.2 plan 07): every lane image holds two complete
+# release directories for its own CPU, built in the Docker build stage by the
+# release tool, and scripts can serve, damage, describe and pack release folders
+# with no network (INST-13).
+[amd64] env ARCH=amd64
+[arm64] env ARCH=arm64
+env PATH=/opt/mw/bin:/usr/bin:/bin
+
+# Both release directories hold the six release files.
+exists /opt/mw/release/9.9.8-test/my-workspace_linux_$ARCH
+exists /opt/mw/release/9.9.8-test/my-workspace-repo_9.9.8-test_linux_$ARCH
+exists /opt/mw/release/9.9.8-test/my-workspace-rbt_9.9.8-test_linux_$ARCH
+exists /opt/mw/release/9.9.8-test/checksums.txt
+exists /opt/mw/release/9.9.8-test/manifest.json
+exists /opt/mw/release/9.9.8-test/install.sh
+exists /opt/mw/release/9.9.9-test/my-workspace_linux_$ARCH
+exists /opt/mw/release/9.9.9-test/my-workspace-repo_9.9.9-test_linux_$ARCH
+exists /opt/mw/release/9.9.9-test/my-workspace-rbt_9.9.9-test_linux_$ARCH
+exists /opt/mw/release/9.9.9-test/checksums.txt
+exists /opt/mw/release/9.9.9-test/manifest.json
+exists /opt/mw/release/9.9.9-test/install.sh
+grep '"version": "9\.9\.8-test"' /opt/mw/release/9.9.8-test/manifest.json
+grep linux/$ARCH /opt/mw/release/9.9.9-test/manifest.json
+
+# The embedded fixture core is the 9.9.9-test release core; the older release
+# core reports its own version.
+exec /opt/mw/embedded/bin/my-workspace version
+stdout '^my-workspace 9\.9\.9-test \(protocol 1\)$'
+exec /opt/mw/release/9.9.8-test/my-workspace_linux_$ARCH version
+stdout '^my-workspace 9\.9\.8-test \(protocol 1\)$'
+
+# serve: a local HTTP mirror of the release folders, logging each request.
+serve /opt/mw/release
+exec curl -fsS $MIRROR/9.9.9-test/checksums.txt
+stdout '^[0-9a-f]{64}  my-workspace_linux_'
+grep '^/9\.9\.9-test/checksums\.txt$' serve.log
+
+# serve with a variable name of its own.
+serve /opt/mw/release/9.9.8-test OLD
+exec curl -fsS $OLD/manifest.json
+stdout '"version": "9\.9\.8-test"'
+grep '^/manifest\.json$' serve.log
+
+# corrupt: one byte of the copy changes.
+cp /opt/mw/release/9.9.9-test/my-workspace-repo_9.9.9-test_linux_$ARCH addon
+cp /opt/mw/release/9.9.9-test/my-workspace-repo_9.9.9-test_linux_$ARCH orig
+cmp addon orig
+corrupt addon
+! cmp addon orig
+
+# mkrelease: checksums.txt and manifest.json for a hand-made folder, with a
+# protocol override.
+mkdir rel
+cp zz.sh rel/my-workspace-zz_0.1.0-x_linux_$ARCH
+mkrelease -protocol 2 $WORK/rel 0.1.0-x
+grep '^[0-9a-f]{64}  my-workspace-zz_0\.1\.0-x_linux_' rel/checksums.txt
+grep '"protocol": 2' rel/manifest.json
+grep '"version": "0\.1\.0-x"' rel/manifest.json
+grep '"min_core": "0\.1\.0-x"' rel/manifest.json
+grep linux/$ARCH rel/manifest.json
+
+# tarball: a gzip'd tar of the folder with ./<name> entries.
+tarball $WORK/rel $WORK/rel.tar.gz
+exec tar -tzf $WORK/rel.tar.gz
+stdout '^\./checksums\.txt$'
+stdout '^\./manifest\.json$'
+stdout '^\./my-workspace-zz_0\.1\.0-x_linux_'
+
+-- zz.sh --
+#!/bin/sh
+echo zz add-on
