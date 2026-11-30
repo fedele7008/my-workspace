@@ -112,8 +112,14 @@ func TestInstallAsRoot(t *testing.T) {
 	// The installed core finds the add-on next to itself (core-relative
 	// lookup), with no MW_ADDON_DIR and nothing in root's home.
 	r = runAsRoot(t, core, "addons", "list")
-	if r.RC != 0 || !strings.Contains(r.Stdout, repo) {
-		t.Errorf("addons list: rc = %d, want the repo add-on at %s\nstdout:\n%s\nstderr:\n%s", r.RC, repo, r.Stdout, r.Stderr)
+	seen := false
+	for _, line := range strings.Split(r.Stdout, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "repo" && f[1] == "yes" {
+			seen = true
+		}
+	}
+	if r.RC != 0 || !seen {
+		t.Errorf("addons list: rc = %d, want repo installed\nstdout:\n%s\nstderr:\n%s", r.RC, r.Stdout, r.Stderr)
 	}
 	if got := rootHomeEntries(t); len(got) > 0 {
 		t.Errorf("addons list wrote in %s: %v", rootHome, got)
