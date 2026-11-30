@@ -158,7 +158,7 @@ func (f *releaseFixture) readManifest(t *testing.T) install.Manifest {
 
 func TestManifestFromFixture(t *testing.T) {
 	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
-	f := newReleaseFixture(t, "2.0.0")
+	f := newReleaseFixture(t, "0.2.0")
 	args := f.args()
 	code, stderr := runManifestCapture(t, args...)
 	if code != 0 {
@@ -172,7 +172,7 @@ func TestManifestFromFixture(t *testing.T) {
 		t.Errorf("manifest.json mode = %v, want 0644", fi.Mode().Perm())
 	}
 	m := f.readManifest(t)
-	if m.Schema != 1 || m.Version != "2.0.0" || m.Protocol != protocol.Version {
+	if m.Schema != 1 || m.Version != "0.2.0" || m.Protocol != protocol.Version {
 		t.Errorf("schema/version/protocol = %d/%q/%d", m.Schema, m.Version, m.Protocol)
 	}
 	check := func(what string, got install.File, name string) {
@@ -194,12 +194,12 @@ func TestManifestFromFixture(t *testing.T) {
 		if !ok {
 			t.Fatalf("add-on %s missing", name)
 		}
-		if a.Version != "2.0.0" || a.Protocol != protocol.Version || a.MinCore != "2.0.0" {
+		if a.Version != "0.2.0" || a.Protocol != protocol.Version || a.MinCore != "0.2.0" {
 			t.Errorf("add-on %s version/protocol/min_core = %q/%d/%q", name, a.Version, a.Protocol, a.MinCore)
 		}
 		for _, arch := range install.Arches {
 			p := install.Platform(arch)
-			check("add-on "+name+" "+p, a.Files[p], install.AddonAsset(name, "2.0.0", arch))
+			check("add-on "+name+" "+p, a.Files[p], install.AddonAsset(name, "0.2.0", arch))
 		}
 	}
 
@@ -214,7 +214,7 @@ func TestManifestFromFixture(t *testing.T) {
 	}
 
 	// One arch only (what `assemble` asks for).
-	one := newReleaseFixture(t, "2.0.0")
+	one := newReleaseFixture(t, "0.2.0")
 	if err := os.Remove(filepath.Join(one.dist, install.CoreAsset("arm64"))); err != nil {
 		t.Fatal(err)
 	}
@@ -236,11 +236,11 @@ func TestManifestFromFixture(t *testing.T) {
 func TestManifestRefusesStale(t *testing.T) {
 	cases := map[string]string{
 		"core":   install.CoreAsset("arm64"),
-		"add-on": install.AddonAsset("repo", "2.0.0", "amd64"),
+		"add-on": install.AddonAsset("repo", "0.2.0", "amd64"),
 	}
 	for what, name := range cases {
 		t.Run(what, func(t *testing.T) {
-			f := newReleaseFixture(t, "2.0.0")
+			f := newReleaseFixture(t, "0.2.0")
 			dir := f.dist
 			if what == "add-on" {
 				dir = filepath.Join(f.build, "addons")
@@ -265,8 +265,8 @@ func TestManifestRefusesStale(t *testing.T) {
 
 func TestManifestRefusesMissing(t *testing.T) {
 	t.Run("file", func(t *testing.T) {
-		f := newReleaseFixture(t, "2.0.0")
-		name := install.AddonAsset("rbt", "2.0.0", "arm64")
+		f := newReleaseFixture(t, "0.2.0")
+		name := install.AddonAsset("rbt", "0.2.0", "arm64")
 		if err := os.Remove(filepath.Join(f.build, "addons", name)); err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +276,7 @@ func TestManifestRefusesMissing(t *testing.T) {
 		}
 	})
 	t.Run("checksums line", func(t *testing.T) {
-		f := newReleaseFixture(t, "2.0.0")
+		f := newReleaseFixture(t, "0.2.0")
 		name := install.CoreAsset("amd64")
 		delete(f.sums, name)
 		f.writeChecksums(t)
@@ -286,8 +286,8 @@ func TestManifestRefusesMissing(t *testing.T) {
 		}
 	})
 	t.Run("unlisted extra asset", func(t *testing.T) {
-		f := newReleaseFixture(t, "2.0.0")
-		name := install.AddonAsset("repo", "1.0.0", "amd64")
+		f := newReleaseFixture(t, "0.2.0")
+		name := install.AddonAsset("repo", "0.1.0", "amd64")
 		f.sums[name] = sha([]byte("old"))
 		f.writeChecksums(t)
 		code, stderr := runManifestCapture(t, f.args()...)
@@ -298,7 +298,7 @@ func TestManifestRefusesMissing(t *testing.T) {
 }
 
 func TestManifestRefusesVersionDrift(t *testing.T) {
-	f := newReleaseFixture(t, "2.0.0")
+	f := newReleaseFixture(t, "0.2.0")
 	b, err := os.ReadFile(f.indexPath("amd64"))
 	if err != nil {
 		t.Fatal(err)
@@ -307,32 +307,32 @@ func TestManifestRefusesVersionDrift(t *testing.T) {
 	if err := json.Unmarshal(b, &idx); err != nil {
 		t.Fatal(err)
 	}
-	idx.Addons[1].Version = "1.0.0"
+	idx.Addons[1].Version = "0.1.0"
 	f.writeIndex(t, "amd64", idx)
 	args := f.args()
 	code, stderr := runManifestCapture(t, args...)
 	if code == 0 {
-		t.Fatalf("manifest %q: exit 0 with an add-on at 1.0.0", args)
+		t.Fatalf("manifest %q: exit 0 with an add-on at 0.1.0", args)
 	}
-	for _, want := range []string{idx.Addons[1].Name, "1.0.0", "2.0.0"} {
+	for _, want := range []string{idx.Addons[1].Name, "0.1.0", "0.2.0"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("error does not name %q:\n%s", want, stderr)
 		}
 	}
 
 	// The index itself from another release.
-	g := newReleaseFixture(t, "2.0.0")
-	g.writeIndex(t, "arm64", stagedIndex{Schema: 1, Version: "1.0.0"})
+	g := newReleaseFixture(t, "0.2.0")
+	g.writeIndex(t, "arm64", stagedIndex{Schema: 1, Version: "0.1.0"})
 	code, stderr = runManifestCapture(t, g.args()...)
-	if code == 0 || !strings.Contains(stderr, "1.0.0") || !strings.Contains(stderr, "2.0.0") {
-		t.Fatalf("index at 1.0.0: exit %d\n%s", code, stderr)
+	if code == 0 || !strings.Contains(stderr, "0.1.0") || !strings.Contains(stderr, "0.2.0") {
+		t.Fatalf("index at 0.1.0: exit %d\n%s", code, stderr)
 	}
 }
 
 func TestManifestReleasedTime(t *testing.T) {
 	t.Run("flag", func(t *testing.T) {
 		t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
-		f := newReleaseFixture(t, "2.0.0")
+		f := newReleaseFixture(t, "0.2.0")
 		if code, stderr := runManifestCapture(t, f.args("--released", "2026-01-02T03:04:05Z")...); code != 0 {
 			t.Fatalf("exit %d\n%s", code, stderr)
 		}
@@ -342,7 +342,7 @@ func TestManifestReleasedTime(t *testing.T) {
 	})
 	t.Run("SOURCE_DATE_EPOCH", func(t *testing.T) {
 		t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
-		f := newReleaseFixture(t, "2.0.0")
+		f := newReleaseFixture(t, "0.2.0")
 		if code, stderr := runManifestCapture(t, f.args()...); code != 0 {
 			t.Fatalf("exit %d\n%s", code, stderr)
 		}
@@ -351,7 +351,7 @@ func TestManifestReleasedTime(t *testing.T) {
 		}
 	})
 	t.Run("bad values", func(t *testing.T) {
-		f := newReleaseFixture(t, "2.0.0")
+		f := newReleaseFixture(t, "0.2.0")
 		t.Setenv("SOURCE_DATE_EPOCH", "")
 		if code, _ := runManifestCapture(t, f.args("--released", "yesterday")...); code == 0 {
 			t.Error("--released yesterday accepted")
