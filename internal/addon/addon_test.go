@@ -136,6 +136,60 @@ func TestSearchDirsCoreRelative(t *testing.T) {
 	}
 }
 
+func TestSearchDirsSkipsUntrustedCoreDir(t *testing.T) {
+	// A derived core-relative dir that group or others can write is not
+	// searched: whoever can plant a file there could get it run (A-WR-04).
+	core, libDir := coreLayout(t)
+	useCore(t, core)
+	addonDir := filepath.Join(t.TempDir(), "addons")
+	for _, mode := range []os.FileMode{0o775, 0o757, 0o777} {
+		if err := os.Chmod(libDir, mode); err != nil {
+			t.Fatal(err)
+		}
+		got := searchDirs(paths.Dirs{Addon: addonDir}, "/usr/bin")
+		if want := []string{addonDir, "/usr/bin"}; !slices.Equal(got, want) {
+			t.Errorf("mode %o: searchDirs = %q, want %q", mode, got, want)
+		}
+	}
+	if err := os.Chmod(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := searchDirs(paths.Dirs{Addon: addonDir}, "/usr/bin")
+	if want := []string{addonDir, libDir, "/usr/bin"}; !slices.Equal(got, want) {
+		t.Errorf("mode 755: searchDirs = %q, want %q", got, want)
+	}
+}
+
+func TestTrustedLibDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lib")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	owner := os.Geteuid()
+	if !trustedLibDir(dir, owner) {
+		t.Error("an own 0755 dir must be trusted")
+	}
+	if !trustedLibDir(dir, 0) && owner == 0 {
+		t.Error("root's own dir must be trusted for root")
+	}
+	if owner != 0 && trustedLibDir(dir, owner+1) {
+		t.Error("a dir owned by someone else (not root) must not be trusted")
+	}
+	if trustedLibDir(filepath.Join(dir, "missing"), owner) {
+		t.Error("a missing dir is not trusted")
+	}
+	file := filepath.Join(dir, "f")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if trustedLibDir(file, owner) {
+		t.Error("a file is not a trusted dir")
+	}
+}
+
 func TestSearchDirsDedupe(t *testing.T) {
 	core, libDir := coreLayout(t)
 	useCore(t, core)

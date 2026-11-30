@@ -179,6 +179,14 @@ func TestCoreAddonDir(t *testing.T) {
 		"bin/my-workspace":                "",
 		"my-workspace":                    "",
 		"":                                "",
+		// Only the documented <P>/bin/my-workspace shape has an add-on dir
+		// (A-WR-04): a core run from /tmp or $HOME derives nothing.
+		"/tmp/x/my-workspace":    "",
+		"/tmp/my-workspace":      "",
+		"/home/u/my-workspace":   "",
+		"/my-workspace":          "",
+		"/opt/sbin/my-workspace": "",
+		"/bin/my-workspace":      "/lib/my-workspace/addons",
 	} {
 		if got := CoreAddonDir(in); got != want {
 			t.Errorf("CoreAddonDir(%q) = %q, want %q", in, got, want)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"my-workspace/internal/config"
@@ -95,9 +96,10 @@ func corePath() string {
 // searchDirs is where an add-on executable may live, in lookup order: the
 // add-on dir (MW_ADDON_DIR or ~/.local/lib/my-workspace/addons) first, then
 // the add-on dir next to the core (<P>/lib/my-workspace/addons for a core at
-// <P>/bin/my-workspace, see paths.CoreAddonDir) when it is absolute and not the
-// add-on dir itself, then each element of pathEnv that is non-empty and
-// absolute. Relative and empty elements are skipped by construction, which
+// <P>/bin/my-workspace, see paths.CoreAddonDir) when it is absolute, not the
+// add-on dir itself and trusted (owned by the user or root, not writable by
+// group or others, see trustedLibDir), then each element of pathEnv that is
+// non-empty and absolute. Relative and empty elements are skipped by construction, which
 // removes the exec.ErrDot hazard (a "." PATH entry resolving to the cwd). A
 // missing directory is harmless: Resolve and Discover skip it silently.
 func searchDirs(dirs paths.Dirs, pathEnv string) []string {
@@ -106,7 +108,8 @@ func searchDirs(dirs paths.Dirs, pathEnv string) []string {
 		out = append(out, dirs.Addon)
 	}
 	if lib := paths.CoreAddonDir(corePath()); lib != "" && filepath.IsAbs(lib) &&
-		filepath.Clean(lib) != filepath.Clean(dirs.Addon) {
+		filepath.Clean(lib) != filepath.Clean(dirs.Addon) &&
+		trustedLibDir(lib, os.Geteuid()) {
 		out = append(out, lib)
 	}
 	for _, d := range filepath.SplitList(pathEnv) {
@@ -116,6 +119,23 @@ func searchDirs(dirs paths.Dirs, pathEnv string) []string {
 		out = append(out, d)
 	}
 	return out
+}
+
+// trustedLibDir reports whether dir, a directory derived from the core's
+// location, may be searched ahead of PATH: it exists, is a directory, is owned by
+// euid or root and is not writable by group or others. Anyone who could write
+// there could plant an add-on this user would run (A-WR-04). It follows a
+// symlink to the directory, as the later lookup does.
+func trustedLibDir(dir string, euid int) bool {
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return int64(st.Uid) == int64(euid) || st.Uid == 0
 }
 
 // isExecutable reports whether p is a regular file (after following symlinks)

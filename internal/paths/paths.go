@@ -68,11 +68,18 @@ func Resolve(getenv func(string) string) (Dirs, []string, error) {
 }
 
 // CoreAddonDir is the directory a core installed under a prefix keeps its
-// add-ons in: for <P>/bin/my-workspace it is <P>/lib/my-workspace/addons. A
-// relative or empty corePath has none and yields "".
+// add-ons in: for <P>/bin/my-workspace it is <P>/lib/my-workspace/addons. Only
+// that documented shape has one: a core that does not sit in a directory named
+// bin (run from /tmp/dl, say) would otherwise derive a directory in a shared or
+// unrelated place (/tmp/lib/..., /home/lib/...). A relative or empty corePath
+// has none either; both yield "".
 func CoreAddonDir(corePath string) string {
 	if corePath == "" || !filepath.IsAbs(corePath) {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(filepath.Dir(corePath)), "lib", appDir, "addons")
+	bin := filepath.Dir(corePath)
+	if filepath.Base(bin) != "bin" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(bin), "lib", appDir, "addons")
 }
