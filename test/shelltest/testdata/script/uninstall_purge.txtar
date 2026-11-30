@@ -1,0 +1,69 @@
+# `my-workspace uninstall --purge` (Phase 04.2 plan 11, D-14, D-15, D-16,
+# adopted: purge keeps <state>/backups): without a terminal --purge needs --yes
+# (exit 2, nothing changed); a config dir that is $HOME is refused before
+# anything changes (exit 1); --purge --yes deletes the config folder with the
+# add-on data and the tool's state except backups/, whose path is printed.
+#
+# Prohibitions covered here: --purge never deletes $HOME (or /, or a folder
+# holding $HOME), and never the rc backups it just made.
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env ZDOTDIR=
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env EMB=/opt/mw/embedded/bin/my-workspace
+env CORE=$HOME/.local/bin/my-workspace
+env CFGD=$XDG_CONFIG_HOME/my-workspace
+env STATE=$XDG_STATE_HOME/my-workspace
+mkdir $HOME
+cp seed/bashrc $HOME/.bashrc
+exec $EMB install --addons repo --yes --shell bash
+cp seed/repo.yaml $CFGD/repo.yaml
+mkdir $STATE/pending
+cp seed/repo.yaml $STATE/pending/leftover.yaml
+
+# (a) --purge without --yes and without a terminal: the folders are listed,
+# exit 2, nothing changed.
+treehash before home xdg
+! exec $CORE uninstall --purge
+stderr '^--purge also deletes these folders:$'
+stderr '^  .*/xdg/config/my-workspace \(config and add-on data\)$'
+stderr '^  .*/xdg/state/my-workspace \(all but backups/\)$'
+stderr 'uninstall --purge needs --yes without a terminal; nothing was changed'
+exec sh -c '"$0" uninstall --purge >/dev/null 2>&1; echo "rc=$?"' $CORE
+stdout '^rc=2$'
+treehash after home xdg
+cmp before after
+
+# (b) MW_CONFIG_DIR=$HOME: the purge is refused, exit 1, $HOME's files remain.
+env MW_CONFIG_DIR=$HOME
+! exec $CORE uninstall --purge --yes
+stderr 'purge refused: .*/home is your home folder; nothing was changed'
+exec sh -c '"$0" uninstall --purge --yes >/dev/null 2>&1; echo "rc=$?"' $CORE
+stdout '^rc=1$'
+treehash after2 home xdg
+cmp before after2
+env MW_CONFIG_DIR=
+
+# (c) --purge --yes: config folder gone, state holds only backups/, printed.
+exec $CORE uninstall --purge --yes
+! stdout .
+stderr '^hook: removed from .*/home/\.bashrc$'
+stderr '^deleted .*/xdg/config/my-workspace \(config and add-on data\)$'
+stderr '^deleted .*/xdg/state/my-workspace \(all but backups/\)$'
+stderr '^rc backups: .*/xdg/state/my-workspace/backups$'
+! stderr '^kept: '
+stderr '^open a new terminal \(or run exec \$SHELL\) to drop the old functions;$'
+! exists $CFGD
+! exists $CORE
+! exists $HOME/.local/lib/my-workspace/addons/my-workspace-repo
+exists $STATE/backups
+exec ls -A $STATE
+stdout '\Abackups\n\z'
+cmp $HOME/.bashrc seed/bashrc
+
+-- seed/bashrc --
+export EDITOR=vi
+alias ll='ls -l'
+-- seed/repo.yaml --
+schema: 1
+profiles: {}

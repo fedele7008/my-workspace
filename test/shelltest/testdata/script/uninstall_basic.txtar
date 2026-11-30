@@ -1,0 +1,120 @@
+# `my-workspace uninstall` (Phase 04.2 plan 11, D-14, D-16, D-17, D-18,
+# INST-09, INST-10): after an install that hooked bash, zsh and fish and placed
+# add-on repo, doctor's Install section is all ok; without a terminal and
+# without --yes uninstall changes nothing (exit 2); with --yes every rc file is
+# byte for byte what it was before the hook, the core, the add-on, the install
+# record and the cache entries are gone, config stays (its folder printed), the
+# rc backups stay and the live-shell lines are printed. A hand-written init line
+# is reported with its file and left alone.
+#
+# Prohibitions covered here: no byte of an rc file outside the my-workspace
+# block changes (the cmp against the copies made before the install), and a
+# hand-written init line is never removed.
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env ZDOTDIR=
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env EMB=/opt/mw/embedded/bin/my-workspace
+env CORE=$HOME/.local/bin/my-workspace
+env AD=$HOME/.local/lib/my-workspace/addons
+env REC=$XDG_STATE_HOME/my-workspace/installed.yaml
+env CFGD=$XDG_CONFIG_HOME/my-workspace
+env CACHE=$XDG_CACHE_HOME/my-workspace
+mkdir $HOME
+mkdir $XDG_CONFIG_HOME/fish
+cp seed/bashrc $HOME/.bashrc
+cp seed/zshrc $HOME/.zshrc
+cp seed/config.fish $XDG_CONFIG_HOME/fish/config.fish
+cp $HOME/.bashrc before.bashrc
+cp $HOME/.zshrc before.zshrc
+cp $XDG_CONFIG_HOME/fish/config.fish before.fish
+
+# Install: the hook in all three rc files, add-on repo, the record.
+exec $EMB install --addons repo --yes --shell bash,zsh,fish
+grep -count=1 '^# >>> my-workspace >>>$' $HOME/.bashrc
+grep -count=1 '^# >>> my-workspace >>>$' $HOME/.zshrc
+grep -count=1 '^# >>> my-workspace >>>$' $XDG_CONFIG_HOME/fish/config.fish
+exists $CORE
+exists $AD/my-workspace-repo
+exists $REC
+# A shell start saves the init snapshot and the add-on manifest cache.
+exec $CORE init bash
+exists $CACHE/init-last-good-bash.json
+
+# (a) doctor's Install section reads the record: everything ok.
+env PATH=$HOME/.local/bin:/opt/mw/bin:/usr/bin:/bin
+exec sh -c '"$0" doctor > doctor.txt; echo rc=$?' $CORE
+grep '^Install\n  ✓ core 9\.9\.9-test at ~/\.local/bin/my-workspace\n  ✓ ~/\.local/bin is on PATH\n  ✓ add-on repo 9\.9\.9-test at ~/\.local/lib/my-workspace/addons/my-workspace-repo$' doctor.txt
+env PATH=/opt/mw/bin:/usr/bin:/bin
+
+# (b) No terminal, no --yes: the plan is shown, exit 2, nothing changed.
+! exec $CORE uninstall
+stderr '^my-workspace uninstall will remove:$'
+stderr 'uninstall needs --yes without a terminal; nothing was changed'
+exec sh -c '"$0" uninstall >/dev/null 2>&1; echo "rc=$?"' $CORE
+stdout '^rc=2$'
+exists $CORE
+exists $AD/my-workspace-repo
+exists $REC
+exists $CACHE/init-last-good-bash.json
+grep -count=1 '^# >>> my-workspace >>>$' $HOME/.bashrc
+grep -count=1 '^# >>> my-workspace >>>$' $HOME/.zshrc
+grep -count=1 '^# >>> my-workspace >>>$' $XDG_CONFIG_HOME/fish/config.fish
+
+# (c) --yes: the plan, then everything goes; config and the rc backups stay.
+exec $CORE uninstall --yes
+! stdout .
+stderr '^  hook block in ~/\.bashrc$'
+stderr '^  hook block in ~/\.zshrc$'
+stderr '^  hook block in .*/fish/config\.fish$'
+stderr '^  add-on repo: ~/\.local/lib/my-workspace/addons/my-workspace-repo$'
+stderr '^  core: ~/\.local/bin/my-workspace$'
+stderr '^will keep:$'
+stderr '^hook: removed from .*/home/\.bashrc$'
+stderr '^add-on repo removed$'
+stderr '^cache cleared$'
+stderr '^install record removed$'
+stderr '^core removed: ~/\.local/bin/my-workspace$'
+stderr '^kept: .*/xdg/config/my-workspace \(config and data\)$'
+stderr '^rc backups: .*/xdg/state/my-workspace/backups$'
+stderr '^open a new terminal \(or run exec \$SHELL\) to drop the old functions;$'
+stderr '^the original rbt and kubectl keep working$'
+cmp $HOME/.bashrc before.bashrc
+cmp $HOME/.zshrc before.zshrc
+cmp $XDG_CONFIG_HOME/fish/config.fish before.fish
+! exists $CORE
+! exists $AD/my-workspace-repo
+! exists $REC
+! exists $CACHE/init-last-good-bash.json
+! exists $CACHE/manifests
+exists $CFGD/config.yaml
+exists $XDG_STATE_HOME/my-workspace/backups
+
+# Again: nothing left to remove.
+exec /opt/mw/bin/my-workspace uninstall --yes
+stderr '^nothing to remove: my-workspace is not installed here$'
+cmp $HOME/.bashrc before.bashrc
+
+# (d) A second home whose .bashrc hooks my-workspace by a hand-written line:
+# reported with its file and left alone; the rest is uninstalled.
+env HOME=$WORK/home2
+mkdir $HOME
+cp seed/hand-bashrc $HOME/.bashrc
+exec $EMB install --addons none --yes --no-hook
+exists $HOME/.local/bin/my-workspace
+exec $HOME/.local/bin/my-workspace uninstall --yes
+stderr '^~/\.bashrc: line 2 runs my-workspace init by hand; left alone$'
+cmp $HOME/.bashrc seed/hand-bashrc
+! exists $HOME/.local/bin/my-workspace
+
+-- seed/bashrc --
+export EDITOR=vi
+alias ll='ls -l'
+-- seed/zshrc --
+setopt no_beep
+# keep this comment
+-- seed/config.fish --
+set -gx EDITOR vi
+-- seed/hand-bashrc --
+export EDITOR=vi
+eval "$(my-workspace init bash)"
