@@ -189,8 +189,11 @@ func TestWrapPostCapture(t *testing.T) {
 }
 
 // TestWrapPostBugs (RBT-10, RBT-12; D-01, D-05, D-06): on a real terminal a post
-// that carries a bug ID opens the save form with it filled in, and Enter saves the
-// request under it (the bug is created by the save); a post of an already saved
+// that carries a bug ID opens the save form on its `detected bugs` list with the ID
+// ticked (D-19, D-24 as amended 2026-11-30), and Enter saves the request under it
+// (the bug is created by the save); Ctrl-J leaves that list for the new-bug field,
+// and a typed ID is saved with the ticked one, while a recorded bug that was not
+// sent stays unticked and unfiled; a post of an already saved
 // request that lists a bug its record lacks asks Append / Replace / Skip: Enter
 // (the default, Append) files the request under the new bug, Esc is Skip and leaves
 // the record alone. With recorded bugs the form asks for the new bug first and
@@ -209,10 +212,13 @@ func TestWrapPostBugs(t *testing.T) {
 				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript())
 			}
 			tr := s.Transcript()[mark:]
-			for _, want := range []string{"new bug (optional)", "created bug A-1", "saved review request 4567 as p72-fix-login"} {
+			for _, want := range []string{"detected bugs (space picks)", "new bug (optional)", "created bug A-1", "saved review request 4567 as p72-fix-login"} {
 				if !strings.Contains(tr, want) {
 					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
 				}
+			}
+			if want := "✓ A-1 (sent with the post)"; !strings.Contains(plainText(tr), want) {
+				t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
 			}
 			rec := reviewRecords(h)
 			for _, want := range []string{"alias: p72-fix-login", "id: 4567", "A-1"} {
@@ -222,45 +228,38 @@ func TestWrapPostBugs(t *testing.T) {
 			}
 		})
 
-		// D-19, D-02, D-03: with recorded bugs the save form starts in the new-bug
-		// field; Ctrl-J reaches the existing-bugs list (its hint is the shared list
-		// hint), whose first row is the most recently used bug (A-2, added last, no
-		// request yet); Space ticks it, Ctrl-J moves on to the alias, the typed 2
-		// lands there, and Enter saves the request under A-2 only.
-		t.Run("with recorded bugs the new bug comes first and Ctrl-J reaches the list", func(t *testing.T) {
+		// D-19 as amended 2026-11-30: the sent A-1 is ticked in the detected list;
+		// Ctrl-J moves to the new-bug field, N-7 is typed and Enter saves the request
+		// under A-1 and N-7. The recorded A-2 was not sent, so it stays unticked in the
+		// existing-bugs list and is not filed.
+		t.Run("Ctrl-J leaves the detected list and a typed ID is saved with the ticked one", func(t *testing.T) {
 			h, path := postHome(t)
-			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4592")
-			for _, cmd := range []string{"review bug add A-1", "review bug add A-2"} {
-				if r := s.Run(cmd); r.RC != 0 {
-					t.Fatalf("%q rc = %d\ntranscript:\n%s", cmd, r.RC, s.Transcript())
-				}
+			s := startPost(t, h, path, sh, "MW_FAKE_RBT_RR=4593")
+			if r := s.Run("review bug add A-2"); r.RC != 0 {
+				t.Fatalf("review bug add rc = %d\ntranscript:\n%s", r.RC, s.Transcript())
 			}
 			mark := len(s.Transcript())
-			r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
+			r := s.RunKeys(fullScreenCmd(sh, "rbt post --bug A-1"),
 				Key{WaitFor: "p72-fix-login", Send: keyCtrlJ},
-				Key{WaitFor: "space pick", Send: " " + keyCtrlJ},
-				Key{WaitFor: "alias", Send: "2\r"})
+				// The renderer redraws only what changed, so wait for the input's own
+				// hint (`ctrl+j/k move`), which the list hint never shows.
+				Key{WaitFor: "ctrl+j/k", Send: "N-7\r"})
 			if r.RC != 0 {
 				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 			}
-			tr := plainText(s.Transcript()[mark:])
-			if i, j := strings.Index(tr, "new bug (optional)"), strings.Index(tr, "existing bugs"); i < 0 || j < i {
-				t.Errorf("the new-bug field is not drawn before the existing bugs (at %d and %d)\ntranscript:\n%s", i, j, tr)
+			if tr := s.Transcript()[mark:]; !strings.Contains(tr, "saved review request 4593 as p72-fix-login") {
+				t.Errorf("transcript lacks the save line\ntranscript:\n%s", tr)
 			}
-			if i, j := strings.Index(tr, "A-2"), strings.Index(tr, "A-1"); i < 0 || j < i {
-				t.Errorf("A-2 (most recent) is not listed before A-1 (at %d and %d)\ntranscript:\n%s", i, j, tr)
-			}
-			for _, want := range []string{"tab/ctrl+j next", "enter save", "saved review request 4592 as p72-fix-login2"} {
-				if !strings.Contains(tr, want) {
-					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+			for _, c := range []struct {
+				bug   string
+				filed bool
+			}{{"A-1", true}, {"N-7", true}, {"A-2", false}} {
+				at := len(s.Transcript())
+				r := s.Run("review bug show " + c.bug)
+				out := s.Transcript()[at:]
+				if r.RC != 0 || strings.Contains(out, "p72-fix-login  #4593") != c.filed {
+					t.Errorf("review bug show %s rc = %d, want p72-fix-login listed: %v\ntranscript:\n%s", c.bug, r.RC, c.filed, out)
 				}
-			}
-			if strings.Contains(tr, "/ filter") {
-				t.Errorf("the bug list shows the hidden / filter\ntranscript:\n%s", tr)
-			}
-			rec := reviewRecords(h)
-			if !strings.Contains(rec, "alias: p72-fix-login2") || strings.Count(rec, "A-2") != 2 || strings.Count(rec, "A-1") != 1 {
-				t.Errorf("rbt.reviews.yaml does not file p72-fix-login2 under A-2 only:\n%s", rec)
 			}
 		})
 
@@ -384,14 +383,15 @@ func detectCheckout(t *testing.T, h *Home) {
 	}
 }
 
-// TestWrapPostDetect (RBT-21, RBT-23; D-19, D-24): a new post finds its bug IDs
-// in the branch name and the commits since the base, on a real terminal and in
-// the lane's own git. With the built-in default the checklist opens before rbt
-// runs: the branch's JIRA-77 ticked, the commit's JIRA-78 not. Enter posts with
-// --bugs-closed=JIRA-77 and the save form then has both detected IDs in its
-// new-bug field, so Enter saves the request under both. Esc on the checklist posts
-// without them (the form is still pre-filled with them). A profile pattern's
-// branch hit is sent with no checklist at all. rbt's status is 0 in every case.
+// TestWrapPostDetect (RBT-21, RBT-23; D-19, D-24 as amended 2026-11-30): a new
+// post finds its bug IDs in the branch name and the commits since the base, on a
+// real terminal and in the lane's own git. With the built-in default the checklist
+// opens before rbt runs: the branch's JIRA-77 ticked, the commit's JIRA-78 not.
+// Enter posts with --bugs-closed=JIRA-77 and the save form then lists both in its
+// `detected bugs` list with their origins, the sent JIRA-77 ticked and JIRA-78 not;
+// ticking JIRA-78 and Enter saves the request under both. Esc on the checklist
+// posts without them, so the form lists both unticked. A profile pattern's branch
+// hit is sent with no checklist at all. rbt's status is 0 in every case.
 func TestWrapPostDetect(t *testing.T) {
 	RequireContainer(t)
 	sh := postShell()
@@ -403,7 +403,7 @@ func TestWrapPostDetect(t *testing.T) {
 			mark := len(s.Transcript())
 			r := s.RunKeys(fullScreenCmd(sh, "rbt post"),
 				Key{WaitFor: "Detected bug IDs", Send: "\r"},
-				Key{WaitFor: "p72-JIRA-77-fix", Send: "\r"})
+				Key{WaitFor: "p72-JIRA-77-fix", Send: keyNext + " \r"})
 			if r.RC != 0 {
 				t.Fatalf("rbt post rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 			}
@@ -412,11 +412,18 @@ func TestWrapPostDetect(t *testing.T) {
 				"✓ JIRA-77 (branch JIRA-77-fix)",
 				"• JIRA-78 (commit ",
 				": fix the crash)",
-				"JIRA-77, JIRA-78",
 				"saved review request 4601 as p72-JIRA-77-fix",
 			} {
 				if !strings.Contains(tr, want) {
 					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+				}
+			}
+			// The checklist draws similar rows before rbt runs; the save form's rows
+			// come after rbt's output.
+			_, form, _ := strings.Cut(tr, "Review request #4601 posted.")
+			for _, want := range []string{"detected bugs", "✓ JIRA-77 (branch JIRA-77-fix)", "• JIRA-78 (commit "} {
+				if !strings.Contains(form, want) {
+					t.Errorf("the save form lacks %q\ntranscript:\n%s", want, form)
 				}
 			}
 			if i, j := strings.Index(tr, "Detected bug IDs"), strings.Index(tr, "Review request #4601 posted."); i < 0 || j < i {
@@ -446,9 +453,14 @@ func TestWrapPostDetect(t *testing.T) {
 				t.Fatalf("rbt post rc = %d after Esc, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 			}
 			tr := plainText(s.Transcript()[mark:])
-			for _, want := range []string{"Review request #4602 posted.", "JIRA-77, JIRA-78"} {
-				if !strings.Contains(tr, want) {
-					t.Errorf("transcript lacks %q\ntranscript:\n%s", want, tr)
+			_, form, posted := strings.Cut(tr, "Review request #4602 posted.")
+			if !posted {
+				t.Errorf("transcript lacks the post line\ntranscript:\n%s", tr)
+			}
+			// Nothing was sent, so both detected IDs are listed unticked.
+			for _, want := range []string{"• JIRA-77 (branch JIRA-77-fix)", "• JIRA-78 (commit "} {
+				if !strings.Contains(form, want) {
+					t.Errorf("the save form lacks %q\ntranscript:\n%s", want, form)
 				}
 			}
 			if log := fakeLog(t, h.Path("fake.log")); strings.Contains(log, "--bugs-closed") {

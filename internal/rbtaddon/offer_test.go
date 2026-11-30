@@ -3,6 +3,7 @@ package rbtaddon
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/creack/pty"
 
 	"my-workspace/internal/formrun"
 	"my-workspace/pkg/addonsdk"
@@ -287,7 +290,7 @@ func TestAfterPost(t *testing.T) {
 			t.Errorf("stdout = %q, want nothing", e.stdout)
 		}
 	})
-	t.Run("the form's answers: existing bugs, a new bug and a note are filed with the request", func(t *testing.T) {
+	t.Run("the form's answers: a new bug, existing bugs and a note are filed with the request", func(t *testing.T) {
 		e := newOfferEnv(t, "")
 		if err := e.store().AddBug(Bug{ID: "JIRA-1", Title: "login is slow"}); err != nil {
 			t.Fatal(err)
@@ -305,7 +308,8 @@ func TestAfterPost(t *testing.T) {
 			t.Fatalf("records = %+v", recs.Requests)
 		}
 		q := recs.Requests[0]
-		if q.Alias != "login-fix" || q.Note != "second try" || strings.Join(q.Bugs, ",") != "JIRA-1,JIRA-9" {
+		// Typed IDs come before the ticked existing bugs (D-19 as amended 2026-11-30).
+		if q.Alias != "login-fix" || q.Note != "second try" || strings.Join(q.Bugs, ",") != "JIRA-9,JIRA-1" {
 			t.Errorf("record = %+v", q)
 		}
 		if _, ok := recs.bug("JIRA-9"); !ok {
@@ -328,8 +332,8 @@ func TestAfterPost(t *testing.T) {
 		if got, want := bugIDList(e.askedBugs), []string{"JIRA-2", "JIRA-3", "JIRA-1"}; !slices.Equal(got, want) {
 			t.Errorf("the form was offered bugs %v, want %v", got, want)
 		}
-		if !slices.Equal(e.asked.Bugs, []string{"JIRA-3"}) || e.asked.NewBug != "" {
-			t.Errorf("prefill = ticked %v, new bug %q, want [JIRA-3] and none", e.asked.Bugs, e.asked.NewBug)
+		if !slices.Equal(e.asked.Bugs, []string{"JIRA-3"}) || e.asked.NewBug != "" || len(e.asked.Found) != 0 {
+			t.Errorf("prefill = ticked %v, new bug %q, detected %v, want [JIRA-3], none and none", e.asked.Bugs, e.asked.NewBug, e.asked.Found)
 		}
 	})
 	t.Run("a new bug that already exists is just filed under", func(t *testing.T) {
@@ -384,22 +388,26 @@ func TestAfterPost(t *testing.T) {
 			t.Errorf("records = %+v, want only the first request", recs.Requests)
 		}
 	})
-	t.Run("bug IDs pre-fill the form: recorded ones ticked, the others typed in", func(t *testing.T) {
+	t.Run("bug IDs pre-fill the form: recorded ones ticked, the others ticked in the detected list", func(t *testing.T) {
 		e := newOfferEnv(t, "")
 		if err := e.store().AddBug(Bug{ID: "A-1", Title: "known"}); err != nil {
 			t.Fatal(err)
 		}
 		e.withTTY(t, nil)
 		e.a.afterPost(planOf("https://rb.test", 0, "--bugs-closed=A-1,A-2,A-3"), post("77", "https://rb.test"))
-		if !slices.Equal(e.asked.Bugs, []string{"A-1"}) || e.asked.NewBug != "A-2, A-3" {
-			t.Errorf("the form was prefilled with bugs %q and new bug %q, want [A-1] and %q", e.asked.Bugs, e.asked.NewBug, "A-2, A-3")
+		wantFound := []foundBug{{"A-2", sentFrom}, {"A-3", sentFrom}}
+		if !slices.Equal(e.asked.Bugs, []string{"A-1"}) || e.asked.NewBug != "" ||
+			!slices.Equal(e.asked.Found, wantFound) || !slices.Equal(e.asked.Picked, []string{"A-2", "A-3"}) {
+			t.Errorf("the form was prefilled with bugs %q, new bug %q, detected %v, picked %q; want [A-1], none, %v, [A-2 A-3]",
+				e.asked.Bugs, e.asked.NewBug, e.asked.Found, e.asked.Picked, wantFound)
 		}
 		if e.asked.Alias != "rr77" || !strings.Contains(e.title, "77") {
 			t.Errorf("alias %q, title %q: the rest of the form must be as before", e.asked.Alias, e.title)
 		}
 		q, ok := e.loaded(t).byID("https://rb.test", 77)
-		if !ok || !slices.Equal(q.Bugs, []string{"A-1", "A-2", "A-3"}) {
-			t.Fatalf("record = %+v (found %v), want it under A-1, A-2, A-3\nstderr: %s", q, ok, e.stderr)
+		// The ticked detected IDs come before the ticked existing bugs (D-19 as amended).
+		if !ok || !slices.Equal(q.Bugs, []string{"A-2", "A-3", "A-1"}) {
+			t.Fatalf("record = %+v (found %v), want it under A-2, A-3, A-1\nstderr: %s", q, ok, e.stderr)
 		}
 		for _, line := range []string{"created bug A-2 (see rbt bug edit)\n", "created bug A-3 (see rbt bug edit)\n", "saved review request 77 as rr77\n"} {
 			if !strings.Contains(e.stderr.String(), line) {
@@ -472,8 +480,10 @@ func TestAfterPost(t *testing.T) {
 		e := newOfferEnv(t, "")
 		e.withTTY(t, nil)
 		e.a.afterPost(planOf("https://rb.test", 0, "-r", "9", "--bugs-closed=B-1"), post("9", "https://rb.test"))
-		if len(e.asked.Bugs) != 0 || e.asked.NewBug != "B-1" {
-			t.Errorf("prefill = bugs %q, new bug %q, want none and B-1", e.asked.Bugs, e.asked.NewBug)
+		if len(e.asked.Bugs) != 0 || e.asked.NewBug != "" || !slices.Equal(e.asked.Picked, []string{"B-1"}) ||
+			!slices.Equal(e.asked.Found, []foundBug{{"B-1", sentFrom}}) {
+			t.Errorf("prefill = bugs %q, new bug %q, detected %v, picked %q; want none, none, B-1 and B-1",
+				e.asked.Bugs, e.asked.NewBug, e.asked.Found, e.asked.Picked)
 		}
 		if q, ok := e.loaded(t).byID("https://rb.test", 9); !ok || !slices.Equal(q.Bugs, []string{"B-1"}) {
 			t.Errorf("record = %+v (found %v)", q, ok)
@@ -483,8 +493,8 @@ func TestAfterPost(t *testing.T) {
 		e := newOfferEnv(t, "")
 		e.withTTY(t, nil)
 		e.a.afterPost(planOf("https://rb.test", 0), post("77", "https://rb.test"))
-		if e.asked.Bugs != nil || e.asked.NewBug != "" {
-			t.Errorf("prefill = bugs %q, new bug %q, want nothing", e.asked.Bugs, e.asked.NewBug)
+		if e.asked.Bugs != nil || e.asked.NewBug != "" || e.asked.Found != nil || e.asked.Picked != nil {
+			t.Errorf("prefill = bugs %q, new bug %q, detected %v, picked %q, want nothing", e.asked.Bugs, e.asked.NewBug, e.asked.Found, e.asked.Picked)
 		}
 		if e.title != "save review request #77 (https://rb.test)" {
 			t.Errorf("title = %q", e.title)
@@ -803,11 +813,12 @@ func TestAfterPostAutoSave(t *testing.T) {
 	})
 }
 
-// TestAfterPostDetected: every ID detection found for the post, ticked in the
-// checklist or not, pre-fills the save form after the IDs rbt was sent: a recorded
-// bug is ticked in the existing-bugs list, any other goes to the new-bug field,
-// each once. Without a terminal only the IDs rbt was sent are filed; a detected-only
-// ID is never recorded (D-19, D-24, T-04.4-39).
+// TestAfterPostDetected: the IDs a post sent or detected that have no record are
+// the save form's first list (detected bugs), each with its origin; a recorded ID
+// is an option of the existing-bugs list. Only IDs sent with the post start ticked,
+// in either list (D-19, D-24 as amended 2026-11-30), so Enter alone never files a
+// detected-only ID. Without a terminal only the IDs rbt was sent are filed; a
+// detected-only ID is never recorded (T-04.4-39).
 func TestAfterPostDetected(t *testing.T) {
 	const server = "https://rb.test"
 	detectedPlan := func(argv ...string) Plan {
@@ -819,25 +830,63 @@ func TestAfterPostDetected(t *testing.T) {
 		}
 		return p
 	}
-	t.Run("a terminal: sent IDs first, then every detected one; a recorded bug is ticked", func(t *testing.T) {
+	wantFound := []foundBug{{"JIRA-12", "branch JIRA-12-fix"}, {"JIRA-15", "commit 3f2a1c: fix null deref"}}
+	withOld := func(t *testing.T) *offerEnv {
+		t.Helper()
 		e := newOfferEnv(t, "")
 		if err := e.store().AddBug(Bug{ID: "OLD-1"}); err != nil {
 			t.Fatal(err)
 		}
+		return e
+	}
+	t.Run("a terminal: unrecorded IDs are the detected list, only the sent one ticked; Enter saves it alone", func(t *testing.T) {
+		e := withOld(t)
 		e.withTTY(t, nil)
 		e.a.afterPost(detectedPlan("--bugs-closed=JIRA-12"), post("77", server))
 		if e.formCalls != 1 {
 			t.Fatalf("the form ran %d times, want once\nstderr: %s", e.formCalls, e.stderr)
 		}
-		if e.asked.NewBug != "JIRA-12, JIRA-15" {
-			t.Errorf("the new-bug field was pre-filled with %q, want %q", e.asked.NewBug, "JIRA-12, JIRA-15")
+		if !slices.Equal(e.asked.Found, wantFound) {
+			t.Errorf("detected list = %v, want %v", e.asked.Found, wantFound)
 		}
-		if !slices.Equal(e.asked.Bugs, []string{"OLD-1"}) {
-			t.Errorf("the ticked bugs were %q, want [OLD-1]", e.asked.Bugs)
+		if !slices.Equal(e.asked.Picked, []string{"JIRA-12"}) {
+			t.Errorf("picked = %q, want [JIRA-12]", e.asked.Picked)
 		}
+		if len(e.asked.Bugs) != 0 || e.asked.NewBug != "" {
+			t.Errorf("existing ticked %q, new bug %q, want none and none (OLD-1 was not sent)", e.asked.Bugs, e.asked.NewBug)
+		}
+		if !slices.Equal(bugIDList(e.askedBugs), []string{"OLD-1"}) {
+			t.Errorf("existing-bugs options = %v, want OLD-1 offered", bugIDList(e.askedBugs))
+		}
+		recs := e.loaded(t)
+		q, ok := recs.byID(server, 77)
+		if !ok || !slices.Equal(q.Bugs, []string{"JIRA-12"}) {
+			t.Errorf("record = %+v (found %v), want it filed under JIRA-12 only", q, ok)
+		}
+		if _, made := recs.bug("JIRA-15"); made {
+			t.Error("the unticked JIRA-15 was recorded")
+		}
+	})
+	t.Run("ticked detected, typed and ticked existing are saved in that order", func(t *testing.T) {
+		e := withOld(t)
+		e.withTTY(t, func(a *offerAnswer) error {
+			a.Picked = append(a.Picked, "JIRA-15")
+			a.NewBug = "N-7"
+			a.Bugs = append(a.Bugs, "OLD-1")
+			return nil
+		})
+		e.a.afterPost(detectedPlan("--bugs-closed=JIRA-12"), post("77", server))
 		q, ok := e.loaded(t).byID(server, 77)
-		if !ok || !slices.Equal(q.Bugs, []string{"OLD-1", "JIRA-12", "JIRA-15"}) {
-			t.Errorf("record = %+v (found %v), want it filed under OLD-1, JIRA-12, JIRA-15", q, ok)
+		if want := []string{"JIRA-12", "JIRA-15", "N-7", "OLD-1"}; !ok || !slices.Equal(q.Bugs, want) {
+			t.Errorf("record = %+v (found %v), want it filed under %v\nstderr: %s", q, ok, want, e.stderr)
+		}
+	})
+	t.Run("a picked ID that was not offered is dropped", func(t *testing.T) {
+		e := withOld(t)
+		e.withTTY(t, func(a *offerAnswer) error { a.Picked = append(a.Picked, "SNEAK-1"); return nil })
+		e.a.afterPost(detectedPlan("--bugs-closed=JIRA-12"), post("77", server))
+		if q, ok := e.loaded(t).byID(server, 77); !ok || !slices.Equal(q.Bugs, []string{"JIRA-12"}) {
+			t.Errorf("record = %+v (found %v), want JIRA-12 only", q, ok)
 		}
 	})
 	t.Run("a sent ID that is recorded comes before a detected recorded one", func(t *testing.T) {
@@ -849,27 +898,28 @@ func TestAfterPostDetected(t *testing.T) {
 		}
 		e.withTTY(t, nil)
 		e.a.afterPost(detectedPlan("--bugs-closed=SENT-1,JIRA-12"), post("77", server))
-		if !slices.Equal(e.asked.Bugs, []string{"SENT-1", "OLD-1"}) {
-			t.Errorf("the ticked bugs were %q, want [SENT-1 OLD-1]", e.asked.Bugs)
+		if !slices.Equal(e.asked.Bugs, []string{"SENT-1"}) {
+			t.Errorf("the ticked bugs were %q, want [SENT-1] (OLD-1 was not sent)", e.asked.Bugs)
 		}
-		if e.asked.NewBug != "JIRA-12, JIRA-15" {
-			t.Errorf("the new-bug field was pre-filled with %q, want %q", e.asked.NewBug, "JIRA-12, JIRA-15")
+		if !slices.Equal(e.asked.Found, wantFound) || !slices.Equal(e.asked.Picked, []string{"JIRA-12"}) || e.asked.NewBug != "" {
+			t.Errorf("detected %v, picked %q, new bug %q, want %v, [JIRA-12] and none", e.asked.Found, e.asked.Picked, e.asked.NewBug, wantFound)
 		}
 	})
-	t.Run("nothing sent: the detected IDs alone pre-fill the form", func(t *testing.T) {
+	t.Run("nothing sent: the detected IDs are listed, none ticked", func(t *testing.T) {
 		e := newOfferEnv(t, "")
 		e.withTTY(t, nil)
 		e.a.afterPost(detectedPlan(), post("77", server))
-		if e.asked.NewBug != "JIRA-12, JIRA-15, OLD-1" || len(e.asked.Bugs) != 0 {
-			t.Errorf("the form was pre-filled with new %q, ticked %q, want new %q and none ticked", e.asked.NewBug, e.asked.Bugs, "JIRA-12, JIRA-15, OLD-1")
+		want := append(slices.Clone(wantFound), foundBug{"OLD-1", "commit 9b8c7d: follow up"})
+		if !slices.Equal(e.asked.Found, want) || len(e.asked.Picked) != 0 || len(e.asked.Bugs) != 0 || e.asked.NewBug != "" {
+			t.Errorf("detected %v, picked %q, ticked %q, new %q; want %v and nothing ticked or typed", e.asked.Found, e.asked.Picked, e.asked.Bugs, e.asked.NewBug, want)
 		}
 	})
-	t.Run("no detection: the pre-fill is the sent IDs only, as before", func(t *testing.T) {
+	t.Run("no detection: the sent IDs alone are the detected list, ticked", func(t *testing.T) {
 		e := newOfferEnv(t, "")
 		e.withTTY(t, nil)
 		e.a.afterPost(planOf(server, 0, "--bugs-closed=JIRA-12"), post("77", server))
-		if e.asked.NewBug != "JIRA-12" || len(e.asked.Bugs) != 0 {
-			t.Errorf("the form was pre-filled with new %q, ticked %q, want new JIRA-12 and none ticked", e.asked.NewBug, e.asked.Bugs)
+		if !slices.Equal(e.asked.Found, []foundBug{{"JIRA-12", sentFrom}}) || !slices.Equal(e.asked.Picked, []string{"JIRA-12"}) || e.asked.NewBug != "" || len(e.asked.Bugs) != 0 {
+			t.Errorf("detected %v, picked %q, new %q, ticked %q", e.asked.Found, e.asked.Picked, e.asked.NewBug, e.asked.Bugs)
 		}
 	})
 	t.Run("no terminal: only the sent ID is filed; detected-only IDs are not recorded", func(t *testing.T) {
@@ -901,6 +951,54 @@ func TestAfterPostDetected(t *testing.T) {
 			t.Errorf("rbt.reviews.yaml exists (stat err %v)", err)
 		}
 	})
+}
+
+// TestPostBugSplit: postBugs splits the IDs a post sent or detected into the
+// save form's detected list (no record: the origin, ticked only when sent) and the
+// recorded IDs to tick in the existing-bugs list (recorded and sent only). A
+// recorded ID that was only detected is in neither: it stays an unticked option of
+// the existing-bugs list. Each ID once, in first-appearance order over sent, then
+// detected (D-24 as amended 2026-11-30).
+func TestPostBugSplit(t *testing.T) {
+	recorded := func(ids ...string) func(string) bool {
+		return func(s string) bool { return slices.Contains(ids, s) }
+	}
+	branch12 := detected{ID: "JIRA-12", Source: "branch JIRA-12-fix", FromBranch: true}
+	commit15 := detected{ID: "JIRA-15", Source: "commit 3f2a1c: fix null deref"}
+	old1 := detected{ID: "OLD-1", Source: "commit 9b8c7d: follow up"}
+	cases := []struct {
+		name             string
+		sent             []string
+		ds               []detected
+		known            func(string) bool
+		found            []foundBug
+		picked, existing []string
+	}{
+		{"sent only, one recorded", []string{"A-1", "A-2"}, nil, recorded("A-1"),
+			[]foundBug{{"A-2", sentFrom}}, []string{"A-2"}, []string{"A-1"}},
+		{"sent and detected; a recorded detected-only ID is not ticked", []string{"JIRA-12"}, []detected{branch12, commit15, old1}, recorded("OLD-1"),
+			[]foundBug{{"JIRA-12", "branch JIRA-12-fix"}, {"JIRA-15", "commit 3f2a1c: fix null deref"}}, []string{"JIRA-12"}, nil},
+		{"nothing sent: detected IDs start unticked", nil, []detected{branch12, commit15}, recorded(),
+			[]foundBug{{"JIRA-12", "branch JIRA-12-fix"}, {"JIRA-15", "commit 3f2a1c: fix null deref"}}, nil, nil},
+		{"nothing sent, a recorded detected ID", nil, []detected{old1}, recorded("OLD-1"), nil, nil, nil},
+		{"no IDs at all", nil, nil, recorded(), nil, nil, nil},
+		{"each ID once, sent order first", []string{"B-2", "JIRA-15", "B-2"}, []detected{branch12, commit15}, recorded(),
+			[]foundBug{{"B-2", sentFrom}, {"JIRA-15", "commit 3f2a1c: fix null deref"}, {"JIRA-12", "branch JIRA-12-fix"}}, []string{"B-2", "JIRA-15"}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			found, picked, existing := postBugs(c.sent, c.ds, c.known)
+			if !slices.Equal(found, c.found) {
+				t.Errorf("found = %v, want %v", found, c.found)
+			}
+			if !slices.Equal(picked, c.picked) {
+				t.Errorf("picked = %q, want %q", picked, c.picked)
+			}
+			if !slices.Equal(existing, c.existing) {
+				t.Errorf("existing = %q, want %q", existing, c.existing)
+			}
+		})
+	}
 }
 
 // TestValidNewBugs: the new-bug field is empty, or a list split like rbt splits it
@@ -1145,12 +1243,64 @@ func TestOrderBugOptions(t *testing.T) {
 // fieldTitles is the titles a field set reports, in field order.
 func (s offerFieldSet) fieldTitles() []string { return slices.Clone(s.titles) }
 
-// TestOfferFormOrder (D-19): the save and edit forms ask for the new bug first,
-// then the existing bugs (ticked first, then in the order given: most recently
-// used first), then the alias and the note; without recorded bugs there is no
-// list; the new-bug field is focused when the form starts.
+// TestOfferFormOrder (D-19 as amended 2026-11-30): with IDs the post sent or
+// detected that have no record, the save form asks first for the detected bugs
+// (focused, the sent ones ticked), then the new bug, the existing bugs (ticked
+// first, then in the order given: most recently used first), the alias and the
+// note. Without such IDs (and in the edit form) the new bug comes first; without
+// recorded bugs there is no existing-bugs list.
 func TestOfferFormOrder(t *testing.T) {
 	bugs := []Bug{{ID: "C", Title: "third"}, {ID: "B"}, {ID: "A", Title: "first"}}
+	t.Run("with detected IDs: detected bugs, new bug, existing bugs, alias, note", func(t *testing.T) {
+		a := &offerAnswer{
+			Found:  []foundBug{{"A-1", sentFrom}, {"JIRA-15", "commit 3f2a1c: fix null deref"}},
+			Picked: []string{"A-1"}, Alias: "p72-fix",
+		}
+		set := offerFields(bugs, a)
+		want := []string{"detected bugs (space picks)", "new bug (optional)", "existing bugs (space picks)", "alias", "note (optional)"}
+		if got := set.fieldTitles(); !slices.Equal(got, want) {
+			t.Fatalf("titles = %q, want %q", got, want)
+		}
+		if len(set.fields) != 5 || len(set.checks) != 5 {
+			t.Fatalf("fields %d, checks %d, want 5 each", len(set.fields), len(set.checks))
+		}
+		if want := []bool{true, false, true, false, false}; !slices.Equal(set.list, want) {
+			t.Errorf("list flags = %v, want %v", set.list, want)
+		}
+		if set.checks[0] != nil || set.checks[2] != nil {
+			t.Error("a list has a check, want none")
+		}
+		if set.foundList == nil || set.fields[0] != huh.Field(set.foundList) {
+			t.Fatalf("the first field is %T, want the wrapped detected list", set.fields[0])
+		}
+		if set.bugList == nil || set.fields[2] != huh.Field(set.bugList) {
+			t.Fatalf("the third field is %T, want the wrapped bug list", set.fields[2])
+		}
+		view := plainView(set.foundList.View())
+		for _, want := range []string{"✓ A-1 (sent with the post)", "• JIRA-15 (commit 3f2a1c: fix null deref)"} {
+			if !strings.Contains(view, want) {
+				t.Errorf("the detected list lacks %q:\n%s", want, view)
+			}
+		}
+		form := huh.NewForm(huh.NewGroup(set.fields...))
+		form.Init()
+		if form.GetFocusedField() != set.fields[0] {
+			t.Errorf("the focused field is %T, want the detected list first", form.GetFocusedField())
+		}
+	})
+	t.Run("a long origin with an escape sequence is cleaned and cut", func(t *testing.T) {
+		from := "commit 3f2a1c: \x1b[31mred\x1b[0m " + strings.Repeat("s", 200)
+		label := foundLabel(foundBug{ID: "JIRA-15", From: from})
+		if strings.ContainsFunc(label, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }) {
+			t.Errorf("label %q holds a control character", label)
+		}
+		if !strings.HasSuffix(label, "…") {
+			t.Errorf("label %q is not cut with …", label)
+		}
+		if w := ansi.StringWidth(label); w > maxFoundLabel || maxFoundLabel != 72 {
+			t.Errorf("label is %d columns (max %d), want at most 72", w, maxFoundLabel)
+		}
+	})
 	t.Run("with bugs: new bug, existing bugs, alias, note", func(t *testing.T) {
 		a := &offerAnswer{Bugs: []string{"A"}, NewBug: "X-1", Alias: "p72-fix"}
 		set := offerFields(bugs, a)
@@ -1218,9 +1368,30 @@ func TestOfferFormOrder(t *testing.T) {
 	})
 }
 
-// TestOfferFormHint (D-02, D-03): the existing-bugs list has the shared list
-// footer for a four-field form and no hidden / filter.
+// TestOfferFormHint (D-02, D-03, C-WR-03): the existing-bugs list has the shared
+// list footer for a four-field form and no hidden / filter; with a detected list
+// the detected list's footer is that of the first of five fields (no previous
+// field) and the existing list's that of the third.
 func TestOfferFormHint(t *testing.T) {
+	t.Run("with a detected list", func(t *testing.T) {
+		a := &offerAnswer{Found: []foundBug{{"A-9", sentFrom}}, Picked: []string{"A-9"}, Alias: "p72-fix"}
+		set := offerFields([]Bug{{ID: "A-1"}}, a)
+		if set.foundList == nil || set.bugList == nil {
+			t.Fatal("a list is missing")
+		}
+		if got, want := helpTexts(set.foundList.KeyBinds()), helpTexts(formrun.ListKeys(5, 0)); !slices.Equal(got, want) {
+			t.Errorf("detected list KeyBinds = %q, want %q", got, want)
+		}
+		if got, want := helpTexts(set.bugList.KeyBinds()), helpTexts(formrun.ListKeys(5, 2)); !slices.Equal(got, want) {
+			t.Errorf("existing list KeyBinds = %q, want %q", got, want)
+		}
+		for _, h := range helpTexts(set.foundList.KeyBinds()) {
+			if strings.Contains(h, "previous") {
+				t.Errorf("the first field's hint names %q", h)
+			}
+		}
+	})
+
 	a := &offerAnswer{Alias: "p72-fix"}
 	set := offerFields([]Bug{{ID: "A-1"}, {ID: "A-2"}}, a)
 	if set.bugList == nil {
@@ -1238,5 +1409,42 @@ func TestOfferFormHint(t *testing.T) {
 	set.bugList.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	if !slices.Equal(a.Bugs, []string{"A-1"}) {
 		t.Errorf("space after / left the ticks %v, want [A-1]: the / filter opened", a.Bugs)
+	}
+}
+
+// plainView is a field's view without styling, with runs of blanks as one space.
+func plainView(s string) string { return strings.Join(strings.Fields(ansi.Strip(s)), " ") }
+
+// TestOfferFormLineMode: in line mode (TERM=dumb) the detected list is asked as
+// huh's numbered list before the other fields; a number toggles a row, 0 moves
+// on, and the ticked IDs, the typed new bug and the kept alias come back.
+func TestOfferFormLineMode(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	t.Setenv("TERM", "dumb")
+	oldDiscard := formrun.DiscardTypeAhead
+	formrun.DiscardTypeAhead = func(*os.File) error { return nil }
+	go func() { _, _ = io.Copy(io.Discard, master) }()
+	t.Cleanup(func() {
+		formrun.DiscardTypeAhead = oldDiscard
+		_ = master.Close()
+		_ = slave.Close()
+	})
+	// detected: tick row 2, finish; new bug N-7; existing: finish; alias and note kept.
+	if _, err := master.WriteString("2\n0\nN-7\n0\n\n\n"); err != nil {
+		t.Fatal(err)
+	}
+	a := &offerAnswer{
+		Found:  []foundBug{{"A-1", sentFrom}, {"JIRA-15", "commit 3f2a1c: fix null deref"}},
+		Picked: []string{"A-1"}, Alias: "p72",
+	}
+	if err := offerForm(slave, "save review request #77 (https://rb.test)", []Bug{{ID: "OLD-1"}}, a); err != nil {
+		t.Fatalf("offerForm = %v, want nil", err)
+	}
+	if !slices.Equal(a.Picked, []string{"A-1", "JIRA-15"}) || a.NewBug != "N-7" || a.Alias != "p72" || len(a.Bugs) != 0 {
+		t.Errorf("answers: picked %q, new bug %q, alias %q, existing %q; want [A-1 JIRA-15], N-7, p72, none",
+			a.Picked, a.NewBug, a.Alias, a.Bugs)
 	}
 }

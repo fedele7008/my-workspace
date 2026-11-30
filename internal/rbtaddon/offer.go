@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"my-workspace/internal/formrun"
 	"my-workspace/internal/matcher"
@@ -78,14 +79,82 @@ func bugPrompt(tty *os.File, title string, choices []bugChoice) (string, error) 
 	return value, nil
 }
 
-// offerAnswer is what the save form collects: the existing bugs picked, an
-// optional new bug, the alias (prefilled by the caller) and an optional note.
+// offerAnswer is what the save form collects: the detected bugs ticked (Picked,
+// out of Found), an optional new bug typed in, the existing bugs ticked (Bugs), the
+// alias (prefilled by the caller) and an optional note. Found is the post's bug IDs
+// that have no record, each with its origin; Picked starts as the ones sent with
+// the post, and Bugs as the recorded ones sent with it: only sent IDs start ticked,
+// in either list (D-24 as amended 2026-11-30). The edit form passes no Found.
 // Taken, when set, says whether an alias is already used, so the form can refuse
 // it before it is submitted.
 type offerAnswer struct {
 	Bugs                []string
+	Found               []foundBug
+	Picked              []string
 	NewBug, Alias, Note string
 	Taken               func(string) bool
+}
+
+// foundBug is one row of the save form's detected-bugs list: a bug ID the post
+// sent or detection found that has no record, and where it came from (the
+// detection's Source, `branch <name>` or `commit <short>: <subject>`, or sentFrom).
+type foundBug struct{ ID, From string }
+
+const (
+	// foundTitle is the title of the save form's detected-bugs list.
+	foundTitle = "detected bugs (space picks)"
+	// sentFrom is the origin of an ID that was sent with the post but not detected.
+	sentFrom = "sent with the post"
+	// maxFoundLabel is the widest a detected-bugs row may be, in display columns, so
+	// the row with huh's cursor and check mark in front still fits 80 columns.
+	maxFoundLabel = 72
+)
+
+// postBugs splits the IDs a post sent and the IDs detection found for it (D-24 as
+// amended 2026-11-30), walking them once each in the order sent, then detected:
+//   - found: every ID without a record (known false), with its detection Source,
+//     or sentFrom when it was sent but not detected; the save form's first list;
+//   - picked: the found IDs that were sent, which start ticked in that list;
+//   - existing: the recorded IDs that were sent, which start ticked in the
+//     existing-bugs list.
+//
+// A recorded ID that was only detected is in none of them: the existing-bugs list
+// offers every recorded bug, so it is listed there unticked. Only IDs sent with the
+// post start ticked, in either list, so Enter alone never files a detected-only ID
+// (T-3q9-04).
+func postBugs(sent []string, ds []detected, known func(string) bool) (found []foundBug, picked, existing []string) {
+	from := make(map[string]string, len(ds))
+	for _, d := range ds {
+		if _, seen := from[d.ID]; !seen {
+			from[d.ID] = d.Source
+		}
+	}
+	for _, id := range mergeBugs(sent, detectedBugIDs(ds)) {
+		wasSent := slices.Contains(sent, id)
+		if known(id) {
+			if wasSent {
+				existing = append(existing, id)
+			}
+			continue
+		}
+		origin, detectedID := from[id]
+		if !detectedID {
+			origin = sentFrom
+		}
+		found = append(found, foundBug{ID: id, From: origin})
+		if wasSent {
+			picked = append(picked, id)
+		}
+	}
+	return found, picked, existing
+}
+
+// foundLabel is the row text of f in the detected-bugs list, `<ID>   (<origin>)`
+// like the pre-post checklist (askDetected): sanitised as a whole, since a branch
+// name or a commit subject is anyone's text (T-3q9-01), then cut to maxFoundLabel
+// columns with "…".
+func foundLabel(f foundBug) string {
+	return ansi.Truncate(matcher.Sanitize(f.ID+"   ("+f.From+")"), maxFoundLabel, "…")
 }
 
 // currentBranch asks git for the branch of the working directory. It reads only
@@ -208,10 +277,14 @@ func (a *App) postHint(id int, ids []string) {
 //     under those bugs, with one stderr line saying so; a post without IDs only
 //     gets the hint on how to save it by hand.
 //
-// The form is pre-filled with the IDs rbt was sent and then every ID detection
-// found for the post (Plan.Detected), sent or not (D-24). Without a terminal only
-// the IDs rbt was sent are filed: a detected-only ID needs the user's save
-// (T-04.4-39).
+// The form lists the post's IDs that have no record, the ones rbt was sent and then
+// every one detection found (Plan.Detected), in its first list with their origin,
+// and offers the recorded ones in the existing-bugs list (postBugs). Only IDs sent
+// with the post start ticked, in either list (D-19, D-24 as amended 2026-11-30 by
+// quick task 261130-3q9); the new-bug field starts empty. Enter saves the ticked
+// detected IDs, then the typed ones, then the ticked existing bugs. Without a
+// terminal only the IDs rbt was sent are filed: a detected-only ID needs the
+// user's tick (T-04.4-39).
 //
 // It never fails the call: whatever happens here, the status stays rbt's.
 func (a *App) afterPost(p Plan, tail []byte) {
@@ -274,20 +347,13 @@ func (a *App) afterPost(p Plan, tail []byte) {
 	key := repoKey(repo)
 	taken := func(alias string) bool { _, used := recs.byAlias(alias); return used }
 	ans := offerAnswer{Alias: suggestAlias(key, gitBranch(), id, taken), Taken: taken}
-	// The IDs the post carried open the form filled in (D-01, D-05), followed by every
-	// ID detection found for it, ticked in the checklist or not (D-19, D-24): a bug
-	// that has a record is ticked in the list, since the list offers only recorded
-	// bugs, and the others are typed into the new-bug field, each ID once. No IDs, no
-	// change (D-16).
-	var typed []string
-	for _, b := range mergeBugs(ids, detectedBugIDs(p.Detected)) {
-		if _, known := recs.bug(b); known {
-			ans.Bugs = append(ans.Bugs, b)
-		} else {
-			typed = append(typed, b)
-		}
-	}
-	ans.NewBug = strings.Join(typed, ", ")
+	// The IDs the post carried (D-01, D-05) and every ID detection found for it,
+	// ticked in the checklist or not, are split by postBugs: the ones without a
+	// record are the detected list, the recorded ones are options of the
+	// existing-bugs list. Only the sent ones start ticked, in either list (D-24 as
+	// amended 2026-11-30); the new-bug field starts empty. No IDs, no change (D-16).
+	known := func(b string) bool { _, ok := recs.bug(b); return ok }
+	ans.Found, ans.Picked, ans.Bugs = postBugs(ids, p.Detected, known)
 	title := fmt.Sprintf("save review request #%d (%s)", id, matcher.Sanitize(servers[0]))
 	if err := runOfferForm(tty, title, recentBugs(recs), &ans); err != nil {
 		var interrupted *formrun.InterruptedError
@@ -298,8 +364,16 @@ func (a *App) afterPost(p Plan, tail []byte) {
 		return
 	}
 
-	// Every ID of the new-bug field is filed under, as rbt splits the list.
-	bugs := mergeBugs(ans.Bugs, splitBugIDs(ans.NewBug))
+	// Only IDs that were offered in the detected list come back from it.
+	var picked []string
+	for _, b := range ans.Picked {
+		if slices.ContainsFunc(ans.Found, func(f foundBug) bool { return f.ID == b }) {
+			picked = append(picked, b)
+		}
+	}
+	// The ticked detected IDs, then every ID of the new-bug field (split as rbt
+	// splits the list), then the ticked existing bugs: the order the form asks them.
+	bugs := mergeBugs(picked, splitBugIDs(ans.NewBug), ans.Bugs)
 	q := Request{
 		Alias: strings.TrimSpace(ans.Alias), Server: servers[0], ID: id, ServerSource: sources[0],
 		Repo: key, Note: strings.TrimSpace(ans.Note), Bugs: bugs, Created: time.Now().UTC(),
@@ -499,23 +573,29 @@ func validNewBugs(s string) error {
 }
 
 // offerFieldSet is the save form's fields in the order they are asked, with what
-// FieldsFilter needs (a check and a list flag per field), each field's title, and
-// the existing-bugs list (nil without recorded bugs) with its options in order.
+// FieldsFilter needs (a check and a list flag per field), each field's title, the
+// detected-bugs list (nil without Found) with its rows, and the existing-bugs list
+// (nil without recorded bugs) with its options in order.
 type offerFieldSet struct {
-	fields  []huh.Field
-	titles  []string
-	checks  []func() error
-	list    []bool
-	bugList *formrun.HintedList
-	options []Bug
+	fields    []huh.Field
+	titles    []string
+	checks    []func() error
+	list      []bool
+	foundList *formrun.HintedList
+	found     []foundBug
+	bugList   *formrun.HintedList
+	options   []Bug
 }
 
-// offerFields builds the save form's fields in the D-19 order: the new-bug input
-// first (focused when the form starts, prefilled with the IDs typed or detected
-// for the post), then, when there are recorded bugs, the existing-bugs list
-// (orderBugOptions: the ticked bugs first, then bugs in the order given), then
-// the alias and the optional note. The list has the shared list footer and keys
-// (formrun.NewHintedList, D-02, D-03); every input keeps its check.
+// offerFields builds the save form's fields in the D-19 order as amended on
+// 2026-11-30: when a.Found is not empty the detected-bugs list first (focused when
+// the form starts; the IDs in a.Picked ticked), then the new-bug input (empty
+// unless the caller filled it), then, when there are recorded bugs, the
+// existing-bugs list (orderBugOptions: the ticked bugs first, then bugs in the
+// order given), then the alias and the optional note. Without Found (the edit
+// form) the new-bug input is first. Each list has the shared list footer and keys
+// for its position (formrun.NewHintedList, D-02, D-03, C-WR-03: the first field's
+// hint names no previous field); every input keeps its check.
 func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet {
 	accessible := formrun.IsAccessible()
 	type input struct {
@@ -541,6 +621,9 @@ func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet {
 	if len(bugs) > 0 {
 		total++
 	}
+	if len(a.Found) > 0 {
+		total++
+	}
 	var set offerFieldSet
 	addInput := func(in input) {
 		validate := in.validate
@@ -559,6 +642,22 @@ func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet {
 		set.titles = append(set.titles, in.title)
 		set.checks = append(set.checks, func() error { return in.validate(*in.value) })
 		set.list = append(set.list, false)
+	}
+	if len(a.Found) > 0 {
+		set.found = slices.Clone(a.Found)
+		opts := make([]huh.Option[string], len(set.found))
+		for i, f := range set.found {
+			opts[i] = huh.NewOption(foundLabel(f), f.ID)
+		}
+		// Options before Value, as in the existing list, so the pre-ticks show; the
+		// height is explicit for the same reason as there.
+		sel := huh.NewMultiSelect[string]().Title(foundTitle).Options(opts...).Value(&a.Picked).
+			Height(min(len(opts), 8) + 1)
+		set.foundList = formrun.NewHintedList(sel, total, 0)
+		set.fields = append(set.fields, set.foundList)
+		set.titles = append(set.titles, foundTitle)
+		set.checks = append(set.checks, nil)
+		set.list = append(set.list, true)
 	}
 	addInput(newBug)
 	if len(bugs) > 0 {
@@ -584,10 +683,12 @@ func offerFields(bugs []Bug, a *offerAnswer) offerFieldSet {
 	return set
 }
 
-// offerForm asks on tty, in the D-19 order (offerFields), for an optional new bug,
-// the existing bugs the review request is filed under (omitted when there are
-// none; bugs comes most recently used first, recentBugs), the alias and an
-// optional note, prefilled from a, and stores the answers in a. Enter saves from
+// offerForm asks on tty, in the D-19 order as amended 2026-11-30 (offerFields),
+// for the detected bugs to keep (omitted without a.Found; the sent ones ticked),
+// an optional new bug, the existing bugs the review request is filed under
+// (omitted when there are none; bugs comes most recently used first, recentBugs),
+// the alias and an optional note, prefilled from a, and stores the answers in a.
+// In line mode (TERM=dumb) each list is huh's numbered list. Enter saves from
 // any field once every field is valid, Esc and Ctrl-C cancel
 // (formrun.ErrFormCancelled); an interrupting signal is a cancellation too, since
 // the form runs after rbt has finished and there is nothing left to end.
