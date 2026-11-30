@@ -444,12 +444,12 @@ The code has three homes. `internal/install` holds the pieces with no command li
 2. GoReleaser (`.goreleaser.yaml`) builds the core for both CPUs with the build tag `embedaddons`, `CGO_ENABLED=0`, `-trimpath` and `-X main.version`.
 3. `flatten` copies each core from GoReleaser's build folder to its release name, after checking it against `checksums.txt`.
 4. `manifest` hashes every core and add-on again, checks each against `checksums.txt` and writes `manifest.json`. Its `released` time comes from `SOURCE_DATE_EPOCH`, so the bytes repeat.
-5. `installsh` stamps the two built-in addresses into `install.sh`. Each must be empty or an http(s) address with no credentials and no shell-special characters.
+5. `installsh` stamps the two built-in addresses into `install.sh`. Each must be empty or an https address (http only for `localhost`) with no credentials and no shell-special characters.
 6. `collect` copies exactly the release files into the output folder, hashing each one again.
 
 With the `embedaddons` tag, `internal/embedded` embeds only its own CPU's payload (`embed_amd64.go`, `embed_arm64.go`). Without the tag (`embed_off.go`) a dev build embeds nothing: `Index` reports no payload and `Open` returns `ErrNotEmbedded`. A clean checkout therefore builds and tests with no staged files. `assemble` runs the steps for one CPU and builds the release fixtures of the Docker test image, and `make build-embedded` runs `stage` and one `go build`.
 
-`install.sh` is the bootstrap of the one-command install. It is POSIX sh and checks the system is Linux on amd64 or arm64. It takes `MW_INSTALL_SOURCE`, else the versioned built-in address when `MW_VERSION` is set, else the latest one. It downloads the core and `checksums.txt` with curl or wget and checks the sha256. Only then does it run `my-workspace install`, passing the user's flags, with stdin from `/dev/null`, `MW_INSTALL_SOURCE` set, and the core's exit status as its own.
+`install.sh` is the bootstrap of the one-command install. It is POSIX sh and checks the system is Linux on amd64 or arm64. It takes `MW_INSTALL_SOURCE`, else the versioned built-in address when `MW_VERSION` is set, else the latest one. It refuses a plain http source unless the host is `localhost`, `127.x.y.z` or `::1`. It downloads the core and `checksums.txt` with curl or wget and checks the sha256. For an https source curl follows redirects to https only and needs TLS 1.2, and GNU wget gets `--https-only`; busybox wget has no such option, so it cannot be pinned. The download is kept in a folder under `$TMPDIR` (default `/tmp`). When the core cannot be started (exit 126 or 127) it says so and suggests another `TMPDIR`, because hardened machines often mount `/tmp` noexec. Only then does it run `my-workspace install`, passing the user's flags, with stdin from `/dev/null`, `MW_INSTALL_SOURCE` set, and the core's exit status as its own.
 
 ### Installing the core
 

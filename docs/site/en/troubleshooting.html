@@ -382,11 +382,24 @@ Add-ons
 <h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">Plain http is refused</a></h3>
 <p><strong>You see:</strong> exit 1, and nothing is downloaded:</p>
 <figure class="term" data-ui>
-<pre><code><span class="e">my-workspace: plain http:// is only allowed for localhost; use https://</span></code></pre>
+<pre><code><span class="e">install.sh: plain http is refused: use https (http only for localhost)</span>
+<span class="e">my-workspace: plain http:// is only allowed for localhost; use https://</span></code></pre>
+<figcaption>The first line comes from <code>install.sh</code>, the second from the core.</figcaption>
 </figure>
 <p>A <code>core.install_source</code> with such an address is ignored with a warning instead.</p>
 <p><strong>Why:</strong> the install source starts with <code>http://</code>, so the files travel unencrypted. The checksums still find a broken download. But someone on the network between you and the server could change a file and <code>checksums.txt</code> together, and the check would pass. The downloaded add-on is run as soon as it is checked, as root under <code>sudo</code>, so my-workspace does not accept that risk. A server on this machine (<code>localhost</code>, <code>127.0.0.1</code> or <code>::1</code>) is the one exception.</p>
 <p><strong>Fix:</strong> use the <code>https://</code> address of the mirror if it has one. If not, a shared folder works as a source too, or download the release over a channel you trust and use <code>--from</code> with the folder. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</p>
+<h3 id="the-download-could-not-run"><a class="anchor" href="#the-download-could-not-run">The download could not be run</a></h3>
+<p><strong>You see:</strong> these lines from <code>install.sh</code>, after the checksum matched, and exit 126 or 127:</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">install.sh: could not run my-workspace_linux_amd64 from /tmp/mw-install.Ab12Cd (exit 126)</span>
+<span class="e">install.sh: if that folder is mounted noexec, set TMPDIR to one that allows programs</span></code></pre>
+</figure>
+<p><strong>Why:</strong> <code>install.sh</code> keeps the download in a temporary folder under <code>$TMPDIR</code> (or <code>/tmp</code>) and starts it from there. Some hardened machines mount <code>/tmp</code> with the noexec option, which forbids starting programs from it. The file itself is fine, because its checksum already matched.</p>
+<p><strong>Fix:</strong> make a folder that allows programs, for example inside your home folder, and set <code>TMPDIR</code> to it for the script:</p>
+<pre><code>mkdir -p ~/.cache/mw-tmp
+curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | TMPDIR=~/.cache/mw-tmp sh -s -- --addons repo,rbt</code></pre>
+<p>Nothing was installed by the failed run, and <code>install.sh</code> has already removed its temporary folder.</p>
 <h3 id="purge-was-refused"><a class="anchor" href="#purge-was-refused">--purge was refused</a></h3>
 <p><strong>You see:</strong> exit 1, and nothing is removed:</p>
 <figure class="term" data-ui>

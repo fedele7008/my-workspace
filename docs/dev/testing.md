@@ -107,7 +107,7 @@ root install (min): PASS
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RELEASE_DIST` | `dist` | The output folder. It is deleted before every run, so it must be a relative path inside the checkout. |
+| `RELEASE_DIST` | `dist` | The output folder. It is deleted before every run, so `release-dist-check` accepts only a relative path inside the checkout, of letters, digits and `. _ - /`, that is missing, empty or ignored by git (like `dist` and `build`) and holds no tracked file. |
 | `MW_VERSION` | `0.0.0-SNAPSHOT` | The version stamped into the release: letters, digits, `.`, `+` and `-` only. |
 | `RELEASE_NO_CACHE` | empty | Set to `1` to rebuild every step instead of reusing the build cache. |
 

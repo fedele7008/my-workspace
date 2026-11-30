@@ -231,7 +231,7 @@ root install (min): PASS</code></pre>
 <tr>
 <td><code>RELEASE_DIST</code></td>
 <td><code>dist</code></td>
-<td>The output folder. It is deleted before every run, so it must be a relative path inside the checkout.</td>
+<td>The output folder. It is deleted before every run, so <code>release-dist-check</code> accepts only a relative path inside the checkout, of letters, digits and <code>. _ - /</code>, that is missing, empty or ignored by git (like <code>dist</code> and <code>build</code>) and holds no tracked file.</td>
 </tr>
 <tr>
 <td><code>MW_VERSION</code></td>

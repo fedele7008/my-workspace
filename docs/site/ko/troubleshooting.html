@@ -382,11 +382,24 @@ Add-ons
 <h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">평문 http 거절</a></h3>
 <p><strong>증상:</strong> 1로 끝나고 아무것도 내려받지 않아요.</p>
 <figure class="term" data-ui>
-<pre><code><span class="e">my-workspace: plain http:// is only allowed for localhost; use https://</span></code></pre>
+<pre><code><span class="e">install.sh: plain http is refused: use https (http only for localhost)</span>
+<span class="e">my-workspace: plain http:// is only allowed for localhost; use https://</span></code></pre>
+<figcaption>첫 줄은 <code>install.sh</code>가, 둘째 줄은 코어가 내요.</figcaption>
 </figure>
 <p><code>core.install_source</code>에 이런 주소가 있으면 거절 대신 경고를 내고 그 값을 무시해요.</p>
 <p><strong>원인:</strong> 설치 출처가 <code>http://</code>로 시작해서 파일이 암호화되지 않은 채 오가요. 체크섬은 여전히 망가진 다운로드를 찾아내요. 하지만 나와 서버 사이 네트워크에 있는 누군가가 파일과 <code>checksums.txt</code>를 함께 바꾸면 확인을 통과해 버려요. 내려받은 애드온은 확인 직후 바로 실행되고, <code>sudo</code>로는 root로 실행되기 때문에 my-workspace는 이 위험을 받아들이지 않아요. 이 컴퓨터의 서버(<code>localhost</code>, <code>127.0.0.1</code>, <code>::1</code>)만 예외예요.</p>
 <p><strong>해결:</strong> 미러에 <code>https://</code> 주소가 있다면 그것을 쓰세요. 없다면 공유 폴더도 출처로 쓸 수 있고, 믿을 수 있는 경로로 릴리스를 내려받아 그 폴더를 <code>--from</code>에 줘도 돼요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</p>
+<h3 id="the-download-could-not-run"><a class="anchor" href="#the-download-could-not-run">내려받은 파일을 실행하지 못할 때</a></h3>
+<p><strong>증상:</strong> 체크섬이 맞은 뒤에 <code>install.sh</code>가 아래 줄을 내고 126이나 127로 끝나요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">install.sh: could not run my-workspace_linux_amd64 from /tmp/mw-install.Ab12Cd (exit 126)</span>
+<span class="e">install.sh: if that folder is mounted noexec, set TMPDIR to one that allows programs</span></code></pre>
+</figure>
+<p><strong>원인:</strong> <code>install.sh</code>는 내려받은 파일을 <code>$TMPDIR</code>(없으면 <code>/tmp</code>) 아래 임시 폴더에 두고 거기서 실행해요. 보안을 강화한 컴퓨터 중에는 <code>/tmp</code>를 noexec 옵션으로 마운트해서 그 폴더의 프로그램 실행을 막는 곳이 있어요. 파일 자체는 문제없어요. 체크섬은 이미 맞았으니까요.</p>
+<p><strong>해결:</strong> 프로그램 실행이 허용되는 폴더를, 예를 들어 홈 폴더 안에 만들고 스크립트에 그 폴더를 <code>TMPDIR</code>로 알려 주세요.</p>
+<pre><code>mkdir -p ~/.cache/mw-tmp
+curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | TMPDIR=~/.cache/mw-tmp sh -s -- --addons repo,rbt</code></pre>
+<p>실패한 실행은 아무것도 설치하지 않았고, <code>install.sh</code>가 임시 폴더도 이미 지웠어요.</p>
 <h3 id="purge-was-refused"><a class="anchor" href="#purge-was-refused">--purge가 거절됐을 때</a></h3>
 <p><strong>증상:</strong> 1로 끝나고 아무것도 지워지지 않아요.</p>
 <figure class="term" data-ui>

@@ -83,9 +83,9 @@ make release-snapshot MW_VERSION=0.1.0
 
 이 빌드는 밀폐되어 있어요. 이미지 안으로는 `go.mod`, `go.sum`, `cmd`, `pkg`, `internal`, `tools` 폴더, `.goreleaser.yaml`, `.gitignore`만 복사돼요. 이 파일들은 날짜를 고정한 일회용 git 저장소에 들어가요. 진짜 실행에는 git 원격이 필요해서 GoReleaser는 스냅숏 모드로만 돌아요. GoReleaser 이미지는 `test/release/images.env`에서 다이제스트로 고정해 둔 것을 써요.
 
-GoReleaser가 끝나면 `tools/release`가 코어 두 개를 제자리에 두고(`flatten`), `manifest.json`과 `install.sh`를 쓰고, 정확히 아홉 개 파일만 복사해요(`collect`). 그다음 `test/release/check-dist.sh`가 폴더를 검사해요. 파일 목록, 모든 체크섬, 모든 바이너리의 ELF 헤더, `install.sh`에 대한 `sh -n`, `manifest.json`의 버전을 봐요. 문제가 없는 릴리스는 `check-dist: OK`를 출력해요.
+GoReleaser가 끝나면 `tools/release`가 코어 두 개를 제자리에 두고(`flatten`), `manifest.json`과 `install.sh`를 쓰고, 정확히 아홉 개 파일만 복사해요(`collect`). 그다음 `test/release/check-dist.sh`가 폴더를 검사해요. 파일 목록, 모든 체크섬, 모든 바이너리의 ELF 헤더와 CPU(arm64 빌드가 amd64로 통과할 수 없어요), `install.sh`에 대한 `sh -n`, `manifest.json` 맨 위의 버전을 봐요. CI는 `--require-stamped`를 더하는데, `install.sh`의 내장 주소가 비어 있어도 실패해요. 문제가 없는 릴리스는 `check-dist: OK`를 출력해요.
 
-파일은 `dist`에 생겨요. `RELEASE_DIST`로 다른 폴더를 고를 수 있는데, 실행할 때마다 지워지므로 체크아웃 안의 상대 경로여야 해요. 스냅숏에는 내장 다운로드 주소가 없어요. CI처럼 주소를 박아 넣으려면 `MW_DEFAULT_SOURCE`와 `MW_LATEST_SOURCE`를 넘겨요.
+파일은 `dist`에 생겨요. `RELEASE_DIST`로 다른 폴더를 고를 수 있는데, 실행할 때마다 지워지므로 체크아웃 안의 상대 경로이면서 없거나 비어 있거나 git이 무시하는 폴더여야 해요. 그 밖의 폴더, 예를 들어 추적하는 파일이 든 폴더는 `make release-dist-check`가 거절해요. 스냅숏에는 내장 다운로드 주소가 없어요. CI처럼 주소를 박아 넣으려면 `MW_DEFAULT_SOURCE`와 `MW_LATEST_SOURCE`를 넘겨요.
 
 같은 커밋에 같은 `MW_VERSION`이면 바이트까지 같은 결과가 나와요. 이를 증명하려면 두 폴더에 두 번 빌드하되, 두 번째는 빌드 캐시 없이 빌드하고 비교해요. 캐시에서 나온 두 번째 실행은 아무것도 증명하지 못해요.
 
@@ -140,7 +140,7 @@ git ls-remote --tags https://github.com/actions/checkout 'refs/tags/v7.0.1*'
 1. 자격 증명을 저장하지 않고 태그의 커밋을 체크아웃하고, `go.mod`에 맞춰 Go를 준비해요.
 2. `go test ./...`를 실행해요.
 3. 로컬 빌드와 같은 `.goreleaser.yaml`로 코어를 빌드해요. `release --clean --skip=publish`로 돌리므로 GoReleaser는 아무것도 공개하지 않아요.
-4. `flatten`, `manifest`, `installsh`, `collect`를 실행하고 `check-dist.sh`로 검사해요. 박아 넣는 내장 주소는 이 저장소 자신의 릴리스, 즉 `releases/download/v{version}`과 `releases/latest/download`를 가리켜요.
+4. `flatten`, `manifest`, `installsh`, `collect`를 실행하고 `check-dist.sh --require-stamped`로 검사해요. 박아 넣는 내장 주소는 이 저장소 자신의 릴리스, 즉 `releases/download/v{version}`과 `releases/latest/download`를 가리켜요.
 5. `gh release create --draft --verify-tag`로 아홉 개 파일을 초안(draft) 릴리스에 올려요.
 
 워크플로의 기본 권한은 없음이고, 작업에는 `contents: write`만 줘요. 초안은 저장소에 쓸 수 있는 사람에게만 보여요. 유지보수자가 직접 공개하기 전에는 아무도 거기서 설치할 수 없어요.

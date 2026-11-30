@@ -232,7 +232,7 @@ root install (min): PASS</code></pre>
 <tr>
 <td><code>RELEASE_DIST</code></td>
 <td><code>dist</code></td>
-<td>출력 폴더. 실행할 때마다 먼저 지우기 때문에, 체크아웃 안의 상대 경로여야 해요.</td>
+<td>출력 폴더. 실행할 때마다 먼저 지우기 때문에, <code>release-dist-check</code>는 체크아웃 안의 상대 경로 중 글자, 숫자, <code>. _ - /</code>만 쓰고 없거나 비어 있거나 git이 무시하는(<code>dist</code>, <code>build</code>처럼) 폴더만 받아요. 추적하는 파일이 든 폴더는 거절해요.</td>
 </tr>
 <tr>
 <td><code>MW_VERSION</code></td>

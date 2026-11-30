@@ -172,7 +172,7 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 - `test/shelltest/testdata`에는 `golden/`(셸별로 렌더링한 init 텍스트)과 `script/`(txtar CLI 스크립트)가 있어요. 이 폴더의 `wrap-bash.golden`, `wrap-zsh.golden`, `wrap-fish.golden`은 렌더링된 래퍼 함수를 고정해요.
 - `test/shelltest/gitfixture.go`는 테스트가 클론해 오는 git 원격을 만들어요. `buildRemote`는 공유 원격을, `buildVersionRemote`는 브랜치 `main`, `1.0.0`, `1.0.0-temp`가 있는 두 번째 원격을 만들어요. testscript 명령 `mkremote2`가 이 함수를 불러요. 따로 둔 이유는 [테스트](testing.md#the-testscript-layer)에서 설명해요.
 - `test/docker`는 한 단계에서 바이너리를 빌드하고, `latest`, `min`, `fish31` 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요. 빌드 단계는 설치 프로그램 테스트가 쓰는 릴리스 픽스처도 만들고, `busybox` 단계는 `make test-install-oneshots`용 이미지를 만들어요.
-- `test/release`에는 `make release-snapshot`이 돌리는 Docker 빌드인 `Dockerfile.release`, GoReleaser 이미지를 다이제스트로 고정하는 `images.env`, 릴리스 폴더를 점검하는 `check-dist.sh`가 있어요. `check-dist.sh`는 정확히 아홉 파일인지, 모든 체크섬, ELF 헤더, `install.sh`, manifest의 버전을 확인해요. 실행 방법은 [작업 흐름](workflow.md#releasing)에서 설명해요.
+- `test/release`에는 `make release-snapshot`이 돌리는 Docker 빌드인 `Dockerfile.release`, GoReleaser 이미지를 다이제스트로 고정하는 `images.env`, 릴리스 폴더를 점검하는 `check-dist.sh`가 있어요. `check-dist.sh`는 정확히 아홉 파일인지, 모든 체크섬, 바이너리마다 ELF 헤더와 CPU, `install.sh`, manifest의 버전을 확인해요. 실행 방법은 [작업 흐름](workflow.md#releasing)에서 설명해요.
 - `test/sandbox`는 `latest`와 `min` 샌드박스 이미지(소스만, `.git` 없음)를 만들고, README가 사용법을 단계별로 안내해요. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요.
 - `bin/mw-fake-argv`는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요([가짜 rbt](testing.md#the-fake-rbt-and-the-rbtools-oracle)).
 - `test/fixtures/rbt06-real`에는 진짜 RBTools 0.6과 0.6.3이 출력한 내용을 한 번 받아 둔 파일이 있어요. 그래서 테스트가 가짜 rbt와 애드온의 파서를 진짜 텍스트와 비교할 수 있어요([진짜 출력 픽스처](testing.md#the-fake-rbt-and-the-rbtools-oracle)).

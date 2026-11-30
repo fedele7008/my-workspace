@@ -456,12 +456,12 @@ import는 이 종료 코드 중 하나로 끝나요.
 2. GoReleaser(`.goreleaser.yaml`)가 빌드 태그 `embedaddons`, `CGO_ENABLED=0`, `-trimpath`, `-X main.version`으로 두 CPU의 코어를 빌드해요.
 3. `flatten`은 각 코어를 `checksums.txt`와 대조한 뒤, GoReleaser의 빌드 폴더에서 릴리스 이름으로 복사해요.
 4. `manifest`는 모든 코어와 애드온의 해시를 다시 계산해 `checksums.txt`와 대조하고 `manifest.json`을 써요. `released` 시각은 `SOURCE_DATE_EPOCH`에서 가져오므로 바이트가 매번 같아요.
-5. `installsh`는 내장 주소 두 개를 `install.sh`에 박아 넣어요. 각 주소는 비어 있거나, 자격 증명과 셸 특수 문자가 없는 http(s) 주소여야 해요.
+5. `installsh`는 내장 주소 두 개를 `install.sh`에 박아 넣어요. 각 주소는 비어 있거나, 자격 증명과 셸 특수 문자가 없는 https 주소(http는 `localhost`만)여야 해요.
 6. `collect`는 릴리스 파일만 정확히 출력 폴더로 복사하면서 하나하나 해시를 다시 확인해요.
 
 `embedaddons` 태그가 있으면 `internal/embedded`는 자기 CPU의 파일만 내장해요(`embed_amd64.go`, `embed_arm64.go`). 태그가 없으면(`embed_off.go`) 개발 빌드는 아무것도 내장하지 않아요. `Index`는 내장 파일이 없다고 알리고 `Open`은 `ErrNotEmbedded`를 돌려줘요. 그래서 깨끗한 체크아웃은 준비한 파일 없이도 빌드되고 테스트가 돌아요. `assemble`은 CPU 하나에 대해 이 단계들을 실행해서 Docker 테스트 이미지의 릴리스 픽스처를 만들고, `make build-embedded`는 `stage`와 `go build` 한 번을 실행해요.
 
-`install.sh`는 명령 한 줄 설치의 시작 스크립트예요. POSIX sh로 쓰였고, 시스템이 amd64나 arm64의 Linux인지 확인해요. `MW_INSTALL_SOURCE`를 쓰고, 없으면 `MW_VERSION`이 있을 때 버전이 붙은 내장 주소를, 그것도 아니면 최신 주소를 써요. curl이나 wget으로 코어와 `checksums.txt`를 내려받고 sha256을 확인해요. 그다음에야 사용자의 플래그를 넘겨 `my-workspace install`을 실행해요. stdin은 `/dev/null`에서 받고, `MW_INSTALL_SOURCE`를 설정하고, 코어의 종료 코드를 그대로 자기 종료 코드로 써요.
+`install.sh`는 명령 한 줄 설치의 시작 스크립트예요. POSIX sh로 쓰였고, 시스템이 amd64나 arm64의 Linux인지 확인해요. `MW_INSTALL_SOURCE`를 쓰고, 없으면 `MW_VERSION`이 있을 때 버전이 붙은 내장 주소를, 그것도 아니면 최신 주소를 써요. 호스트가 `localhost`, `127.x.y.z`, `::1`이 아니면 그냥 http 출처를 거절해요. curl이나 wget으로 코어와 `checksums.txt`를 내려받고 sha256을 확인해요. https 출처이면 curl은 https로만 리디렉션을 따라가고 TLS 1.2가 필요하며, GNU wget에는 `--https-only`를 줘요. busybox wget에는 그런 옵션이 없어서 고정할 수 없어요. 내려받은 파일은 `$TMPDIR`(기본값 `/tmp`) 아래 폴더에 둬요. 코어를 시작하지 못하면(종료 코드 126이나 127) 그렇다고 알리고 다른 `TMPDIR`를 권해요. 보안을 강화한 컴퓨터는 `/tmp`를 noexec으로 마운트하는 일이 많기 때문이에요. 그다음에야 사용자의 플래그를 넘겨 `my-workspace install`을 실행해요. stdin은 `/dev/null`에서 받고, `MW_INSTALL_SOURCE`를 설정하고, 코어의 종료 코드를 그대로 자기 종료 코드로 써요.
 
 ### 코어 설치하기
 

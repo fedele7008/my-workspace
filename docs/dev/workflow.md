@@ -83,9 +83,9 @@ make release-snapshot MW_VERSION=0.1.0
 
 The build is hermetic. Only `go.mod`, `go.sum`, the `cmd`, `pkg`, `internal` and `tools` folders, `.goreleaser.yaml` and `.gitignore` are copied into the image. They go into a throwaway git repository with fixed dates. GoReleaser runs in snapshot mode only, because a real run needs a git remote. The GoReleaser image comes from `test/release/images.env`, pinned by digest.
 
-After GoReleaser, `tools/release` places the two cores (`flatten`), writes `manifest.json` and `install.sh`, and copies exactly the nine files (`collect`). Then `test/release/check-dist.sh` checks the folder: the file set, every checksum, the ELF header of every binary, `sh -n` on `install.sh` and the version in `manifest.json`. A good release prints `check-dist: OK`.
+After GoReleaser, `tools/release` places the two cores (`flatten`), writes `manifest.json` and `install.sh`, and copies exactly the nine files (`collect`). Then `test/release/check-dist.sh` checks the folder: the file set, every checksum, the ELF header and CPU of every binary (an arm64 build cannot pass as amd64), `sh -n` on `install.sh` and the top-level version in `manifest.json`. CI adds `--require-stamped`, which also fails when `install.sh` has an empty built-in address. A good release prints `check-dist: OK`.
 
-The files land in `dist`. `RELEASE_DIST` picks another folder, which must be a relative path inside the checkout because it is deleted before each run. A snapshot has no built-in download address. To stamp one, as CI does, pass `MW_DEFAULT_SOURCE` and `MW_LATEST_SOURCE`.
+The files land in `dist`. `RELEASE_DIST` picks another folder, which is deleted before each run, so it must be a relative path inside the checkout that is missing, empty or ignored by git. `make release-dist-check` refuses anything else, such as a folder with tracked files. A snapshot has no built-in download address. To stamp one, as CI does, pass `MW_DEFAULT_SOURCE` and `MW_LATEST_SOURCE`.
 
 The same commit with the same `MW_VERSION` gives the same bytes. To prove it, build twice into two folders, the second time without the build cache, and compare. A second run from the cache would prove nothing.
 
@@ -140,7 +140,7 @@ When two lines come back, take the one that ends in `^{}`: an annotated tag poin
 1. It checks out the tagged commit without saving credentials, and sets up Go from `go.mod`.
 2. It runs `go test ./...`.
 3. It builds the cores with the same `.goreleaser.yaml` as the local build, with `release --clean --skip=publish`, so GoReleaser publishes nothing.
-4. It runs `flatten`, `manifest`, `installsh` and `collect`, then `check-dist.sh`. The built-in addresses it stamps point at the repository's own releases: `releases/download/v{version}` and `releases/latest/download`.
+4. It runs `flatten`, `manifest`, `installsh` and `collect`, then `check-dist.sh --require-stamped`. The built-in addresses it stamps point at the repository's own releases: `releases/download/v{version}` and `releases/latest/download`.
 5. It uploads the nine files to a draft release with `gh release create --draft --verify-tag`.
 
 The workflow has no permissions by default, and the job gets only `contents: write`. A draft is visible only to people who can write to the repository. Nobody can install from it until a maintainer publishes it by hand.
