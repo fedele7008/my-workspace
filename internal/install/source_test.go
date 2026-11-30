@@ -120,7 +120,7 @@ func TestParseSourceURL(t *testing.T) {
 	} else {
 		s.Close()
 	}
-	for _, bad := range []string{"ftp://h/r", "https://", "https://h/r?x=1", "https://h/r#f", "https://h/r\n"} {
+	for _, bad := range []string{"ftp://h/r", "https://", "https://h/r?x=1", "https://h/r#f", "https://h/r\nx"} {
 		if _, err := ParseSource(bad, "1.0.0"); err == nil {
 			t.Errorf("ParseSource(%q) accepted", bad)
 		}
