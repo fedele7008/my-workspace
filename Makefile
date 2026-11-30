@@ -6,6 +6,8 @@
 #                      the python:2.7-slim image gen-rbt-oracle pulled and the GoReleaser
 #                      image a builder-less release-snapshot pulled
 #   MW_BUILDER=        the project buildx builder (empty falls back to plain docker build)
+#   make test-install-oneshots  install.sh under busybox wget/ash, and a root --prefix
+#                      install, each in a hardened one-shot container
 #   make docker-clean  remove everything this project left in Docker: its containers, images,
 #                      labelled volumes and networks, the pinned Review Board and GoReleaser
 #                      images (never forced) and the project builder; never another project's data
@@ -107,7 +109,7 @@ RUN_FLAGS := --rm --network none --read-only --cap-drop ALL \
 	--tmpfs /home/tester:exec,uid=1000,gid=1000 \
 	-e HOME=/home/tester -e MW_REQUIRE_CONTAINER=1
 
-.PHONY: test test-docker test-docker-amd64 gen-shell-names gen-rbt-oracle docker-clean
+.PHONY: test test-docker test-docker-amd64 test-install-oneshots gen-shell-names gen-rbt-oracle docker-clean
 
 # Host-safe unit tests only: shell tests skip outside a lane.
 test:
@@ -154,6 +156,48 @@ test-docker:
 # recursive make through MAKEFLAGS and the environment.
 test-docker-amd64:
 	$(MAKE) test-docker LANES=latest DOCKER_PLATFORM=linux/amd64
+
+# The install one-shots (Phase 04.2 plan 12), each in a hardened container like the
+# lanes: TestInstallShBusybox in the busybox image (alpine: busybox ash and wget, no
+# curl) as uid 1000 with RUN_FLAGS, then TestInstallAsRoot in the latest and min lane
+# images as root (a sudo-style --prefix install): no network, read-only root, no
+# capabilities, tmpfs /tmp, /srv (the prefix) and /root (root's HOME), and
+# MW_ROOT_ONESHOT=1, the only switch that lets that test run. Every run happens even
+# after an earlier one failed, a per-run summary is printed, and the target exits 1 if
+# any failed. DOCKER_PLATFORM applies as in test-docker. The images are removed
+# afterwards unless KEEP_IMAGES=1.
+ROOT_ONESHOT_FLAGS := --rm --network none --read-only --cap-drop ALL \
+	--security-opt no-new-privileges \
+	--tmpfs /tmp:exec,mode=1777 --tmpfs /srv:exec --tmpfs /root:exec \
+	--user 0 -e HOME=/root -e MW_REQUIRE_CONTAINER=1 -e MW_ROOT_ONESHOT=1
+ROOT_ONESHOT_LANES := latest min
+test-install-oneshots:
+	@set -u; \
+	$(ENSURE_BUILDER) || { echo "test-install-oneshots: cannot create buildx builder $(MW_BUILDER) (MW_BUILDER= falls back to plain docker build)" >&2; exit 1; }; \
+	failed=0; summary=""; \
+	img=$(IMAGE)-busybox$(PLATFORM_TAG); \
+	if $(BUILD) $(PLATFORM_FLAG) -f test/docker/Dockerfile --target busybox -t $$img . \
+	&& $(DOCKER) run $(PLATFORM_FLAG) $(RUN_FLAGS) \
+		$$img /opt/mw/bin/shelltest -test.v -test.run '^TestInstallShBusybox$$'; then \
+		summary="$${summary}busybox (wget, ash): PASS;"; \
+	else \
+		summary="$${summary}busybox (wget, ash): FAIL;"; failed=1; \
+	fi; \
+	if [ "$(KEEP_IMAGES)" != 1 ]; then $(DOCKER) image rm -f $$img >/dev/null 2>&1 || true; fi; \
+	for lane in $(ROOT_ONESHOT_LANES); do \
+		img=$(IMAGE)-$$lane$(PLATFORM_TAG); \
+		if $(BUILD) $(PLATFORM_FLAG) -f test/docker/Dockerfile --target $$lane -t $$img . \
+		&& $(DOCKER) run $(PLATFORM_FLAG) $(ROOT_ONESHOT_FLAGS) \
+			$$img /opt/mw/bin/shelltest -test.v -test.run '^TestInstallAsRoot$$'; then \
+			summary="$${summary}root install ($$lane): PASS;"; \
+		else \
+			summary="$${summary}root install ($$lane): FAIL;"; failed=1; \
+		fi; \
+		if [ "$(KEEP_IMAGES)" != 1 ]; then $(DOCKER) image rm -f $$img >/dev/null 2>&1 || true; fi; \
+	done; \
+	echo; echo "== test-install-oneshots summary =="; \
+	echo "$$summary" | tr ';' '\n' | sed '/^$$/d'; \
+	exit $$failed
 
 # Regenerate the committed builtin and reserved-word lists of every shell in every
 # lane (D-19). Each lane image runs TestDumpShellNames with MW_DUMP_NAMES=1; the

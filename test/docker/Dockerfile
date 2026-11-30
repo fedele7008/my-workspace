@@ -103,3 +103,14 @@ COPY test/fixtures/rbt06-real/post-help-0.6.3.txt /opt/mw/fixtures/rbt-post-help
 RUN cd /opt/mw/fixtures/bin && ln -s mw-fake-argv kubectl && ln -s mw-fake-argv rbt && ln -s mw-fake-argv git
 RUN touch /opt/mw/CONTAINER && echo fish31 > /opt/mw/LANE
 USER tester
+
+# ---- busybox: install.sh under busybox ash and wget (Phase 04.2 plan 12) ---------
+# A one-shot image, not a lane: make test-install-oneshots runs only
+# TestInstallShBusybox in it. No curl, no bash: the bootstrap must pick busybox
+# wget, sha256sum and sh. The static binaries and release fixtures come from the
+# build stage like every lane's.
+FROM alpine:3 AS busybox
+RUN adduser -D -u 1000 tester
+COPY --from=build /out /opt/mw
+RUN touch /opt/mw/CONTAINER && echo busybox > /opt/mw/LANE
+USER tester
