@@ -64,11 +64,13 @@
 <dt id="shell-function">셸 함수(shell function)</dt>
 <dd>디스크의 파일이 아니라 셸 안에 들어 있는, 이름 붙은 작은 명령이에요. 셸 안에서 실행되기 때문에 현재 디렉터리처럼 셸 자체의 상태를 바꿀 수 있어요. <code>rj</code>도 셸 함수예요. <a href="install.html#add-one-line-to-your-rc-file">설치와 셸 설정</a>을 보세요.</dd>
 <dt id="rc-file">rc 파일</dt>
-<dd>셸이 시작할 때마다 읽는 파일이에요. bash는 <code>~/.bashrc</code>, zsh는 <code>~/.zshrc</code>, fish는 <code>~/.config/fish/config.fish</code>를 읽어요. my-workspace를 쓰려면 이 파일에 한 줄만 넣으면 돼요. <a href="getting-started.html#add-one-line-to-your-rc-file">시작하기</a>를 보세요.</dd>
+<dd>셸이 시작할 때마다 읽는 파일이에요. bash는 <code>~/.bashrc</code>, zsh는 <code>~/.zshrc</code>, fish는 <code>~/.config/fish/config.fish</code>를 읽어요. my-workspace를 쓰려면 이 파일에 셸 훅 한 줄만 있으면 돼요. 설치 프로그램이 대신 넣어 주겠다고 묻고, 나중에는 <code>my-workspace hook install</code>로 넣을 수 있어요. <a href="install.html#the-shell-hook-step">셸 훅 단계</a>를 보세요.</dd>
 <dt id="core">코어(core)</dt>
 <dd>중심이 되는 프로그램 <code>my-workspace</code>예요. 설정을 읽고, 셸 함수를 정의하고, 함수를 부르면 애드온을 실행해요. 저장소와 관련된 일은 직접 하지 않아요. <a href="dev-architecture.html#the-core-binary">아키텍처</a>를 보세요.</dd>
 <dt id="add-on">애드온(add-on)</dt>
 <dd>코어에 끼워 쓰면서 한 종류의 일을 맡는 별도 프로그램이에요. 파일 이름이 <code>my-workspace-NAME</code> 꼴이라서 repo 애드온은 <code>my-workspace-repo</code>예요. <code>config.yaml</code>에서 켜기 전까지는 꺼져 있어요. <a href="authoring.html#the-add-on-model">애드온 만들기</a>를 보세요.</dd>
+<dt id="add-on-manager">애드온 관리자(add-on manager)</dt>
+<dd>처음 설치한 뒤 언제든 애드온을 더하고 빼는 명령들이에요. <code>my-workspace addons install</code>, <code>addons uninstall</code>, <code>addons list</code>가 있어요. 설치는 애드온 파일을 제자리에 두고, <a href="#install-record">설치 기록</a>에 적고, 애드온을 켜요. 제거는 애드온을 끄고 파일을 지우지만, 설정과 데이터는 남겨 둬요. <a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>를 보세요.</dd>
 <dt id="config-file">설정 파일</dt>
 <dd>my-workspace가 설정을 보관하는 파일 <code>config.yaml</code>이에요. 어떤 애드온을 켤지, 함수 이름을 무엇으로 할지가 여기에 들어가요. <code>MW_CONFIG_DIR</code>로 다른 곳을 지정하지 않으면 <code>~/.config/my-workspace</code>에 있어요. <a href="configuration.html#config-yaml">설정</a>을 보세요.</dd>
 <dt id="entry-function">진입 함수(entry function)</dt>
@@ -121,6 +123,8 @@
 <dd>새 리뷰 요청을 올릴 때 브랜치 이름과 커밋 메시지에서 버그 ID를 찾는 정규식이에요. 괄호로 묶은 첫 번째 그룹이 ID이고, <code>{1}-{2}</code> 같은 틀로 ID를 맞출 수도 있어요. 내 패턴이 없으면 rbt 애드온은 <code>JIRA-15</code> 같은 ID를 찾는 기본 패턴을 쓰고, 찾은 것은 보내기 전에 물어봐요. <a href="addon-rbt.html#finding-bug-ids">새 게시물의 버그 ID 찾기</a>를 보세요.</dd>
 <dt id="api-token">API 토큰(API token)</dt>
 <dd>Review Board가 주는 긴 비밀 문자열로, 비밀번호 없이 rbt를 로그인시켜 줘요. rbt 프로필의 <code>api_token</code>에 넣을 수 있어요. <code>****</code>로만 보이고, <code>--api-token</code>을 받는 rbt에만 보내며, RBTools 0.6은 받지 않아요. <a href="addon-rbt.html#api-token">API 토큰</a>을 보세요.</dd>
+<dt id="internal-mirror">내부 미러(internal mirror)</dt>
+<dd>인터넷에 닿지 않는 컴퓨터를 위해 회사 네트워크에 둔 릴리스 파일의 복사본이에요. 한 릴리스의 파일을 한 폴더에 넣고, 아무 웹 서버나 공유 폴더로 내보낸 것일 뿐이에요. 미러 도구는 없고 파일을 복사하면 돼요. my-workspace가 미러를 쓰게 하려면 <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code>, <code>--from</code> 중 하나로 가리키세요. <a href="install.html#set-up-an-internal-mirror">내부 미러 만들기</a>를 보세요.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">내부 동작</a></h2>
 <p>경고 메시지를 읽거나, 문제를 고치거나, 애드온을 직접 만들 때 만나게 되는 말이에요.</p>
@@ -155,6 +159,14 @@
 <dd>래퍼가 끼어드는 다른 방법이에요. 진짜 명령은 그대로 두고 래퍼에 <code>rbt-enhanced</code>라는 두 번째 이름을 붙여서, 언제 쓸지 내가 정해요. <code>wraps</code> 아래에서 <code>mode: side-by-side</code>로 골라요. <a href="addon-rbt.html#override-and-side-by-side">덮어쓰기와 나란히 두기</a>를 보세요.</dd>
 <dt id="profile-link">프로필 연결(profile link)</dt>
 <dd>저장소, 또는 <code>p7*</code> 같은 저장소 이름 패턴을 rbt 프로필에 묶는 연결이에요. 연결된 저장소에서는 말하지 않아도 모든 rbt 명령이 그 프로필을 써요. <code>review link</code>가 만들어요. <a href="addon-rbt.html#linking-repos">저장소를 프로필에 연결하기</a>를 보세요.</dd>
+<dt id="install-record">설치 기록(install record)</dt>
+<dd>my-workspace 상태 폴더에 있는 <code>installed.yaml</code> 파일이에요. 상태 폴더는 <code>MW_STATE_DIR</code>가 다른 곳을 가리키지 않으면 <code>~/.local/state/my-workspace</code>예요. 설치 프로그램이 둔 코어와 애드온마다 버전, 어디서 왔는지, sha256, 설치한 때, 프로토콜 버전을 적어 둬요. 설치와 제거 명령이 이 파일을 쓰고, <code>addons list</code>와 <code>my-workspace doctor</code>가 읽어요. 손으로 고치지 마세요. <a href="install.html#install-with-one-command">명령 하나로 설치하기</a>를 보세요.</dd>
+<dt id="install-source">설치 출처(install source)</dt>
+<dd>my-workspace가 릴리스 파일을 내려받는 곳이에요. <code>https://</code>나 <code>http://</code> 주소, 또는 폴더예요. <code>--from</code>은 릴리스 폴더를 묶은 <code>.tar.gz</code>도 받아요. 여러 개가 정해져 있으면 <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code>, 릴리스에 들어 있는 주소(공개 릴리스) 순서로 앞의 것을 써요. 코어에 들어 있지 않은 애드온 버전을 받을 때만 필요해요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</dd>
+<dt id="release-manifest">릴리스 매니페스트(release manifest)</dt>
+<dd>릴리스마다 <code>checksums.txt</code> 옆에 함께 나오는 <code>manifest.json</code> 파일이에요. 릴리스의 버전과, 애드온마다 버전, 프로토콜 버전, 필요한 가장 오래된 코어, CPU별 파일과 sha256을 적어 둬요. 내려받은 것은 설치하기 전에 이 파일과 비교해요. 애드온이 자기에 대해 출력하는 <a href="#manifest">매니페스트</a>와는 다른 것이에요. <a href="install.html#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>을 보세요.</dd>
+<dt id="embedded-add-on">내장 애드온(embedded add-on)</dt>
+<dd>코어 파일 안에 들어 있는 애드온이에요. 릴리스의 코어는 그 릴리스의 애드온을 담고 있어서, 처음 설치할 때와 코어와 같은 버전으로 <code>addons install</code>을 할 때는 네트워크가 필요 없어요. <code>addons list</code>는 설치하기 전에는 <code>available (embedded)</code>, 설치한 뒤에는 <code>embedded</code>로 보여 줘요. 소스에서 평범하게 빌드한 코어에는 들어 있지 않아요. <a href="install.html#machines-without-internet-access">인터넷이 안 되는 컴퓨터</a>를 보세요.</dd>
 </dl>
 </main>
 <footer class="site-footer">

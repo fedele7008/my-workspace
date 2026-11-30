@@ -303,7 +303,7 @@ Add-ons
 <p><strong>Why:</strong> the version you asked for is not inside the core file, so it would have to be downloaded, and my-workspace does not know where from. A core you built yourself has no built-in download address, and none of <code>--from</code>, <code>MW_INSTALL_SOURCE</code> and <code>core.install_source</code> is set.</p>
 <p><strong>Fix:</strong> to use the version the core carries, leave out the version: <code>my-workspace addons install repo</code>. That needs no network. For another version, name a source for this one command:</p>
 <pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0</code></pre>
-<p>To set a source for good, write <code>install_source</code> under <code>core</code> in <code>config.yaml</code>, see <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</p>
+<p>To set an <a href="glossary.html#install-source">install source</a> for good, write <code>install_source</code> under <code>core</code> in <code>config.yaml</code>, see <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</p>
 <h3 id="the-source-holds-another-version"><a class="anchor" href="#the-source-holds-another-version">The source holds another version</a></h3>
 <p><strong>You see:</strong> the download stops before anything is fetched beyond <code>manifest.json</code>:</p>
 <figure class="term" data-ui>
@@ -377,7 +377,7 @@ Add-ons
 <figcaption><code>addons uninstall</code> says <code>running as root: files removed only; as your own user run:</code> and lists <code>addons disable</code> lines.</figcaption>
 </figure>
 <p><code>uninstall</code> as root says <code>running as root: only files under /usr/local were removed;</code>, and with <code>--purge</code> also <code>running as root: --purge does nothing (config and data are per user)</code>.</p>
-<p><strong>Why:</strong> turning add-ons on, the shell hook, the install record and your config belong to each user, and root's home folder is not yours. So root writes and removes only the program files under the prefix, such as <code>/usr/local</code>, and touches no home folder.</p>
+<p><strong>Why:</strong> turning add-ons on, the shell hook, the <a href="glossary.html#install-record">install record</a> and your config belong to each user, and root's home folder is not yours. So root writes and removes only the program files under the prefix, such as <code>/usr/local</code>, and touches no home folder.</p>
 <p><strong>Fix:</strong> nothing is wrong. Run the printed lines once as your own user, without <code>sudo</code>. If you wanted an install just for you, run the installer as yourself, without <code>sudo</code> and without <code>--prefix</code>. See <a href="install.html#install-for-all-users-with-sudo">Install for all users with sudo</a>.</p>
 <h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">A warning about plain http</a></h3>
 <p><strong>You see:</strong> one of these lines, and the install goes on:</p>

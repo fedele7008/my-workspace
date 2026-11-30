@@ -51,10 +51,10 @@
 <main id="main">
 <h1>Status</h1>
 <p>This page tells you what works today and what is still to come. Read it before you rely on a feature, or when you wonder whether a planned one has arrived.</p>
-<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>6e76d97</code>, the last commit that changed the code, checked on 2026-11-25.</p>
+<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>1e5515a</code>, the last commit that changed the code, checked on 2026-11-30.</p>
 <p>The documentation exists in English and in Korean. Use the language switch at the top of any page to change language.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
-<p>Five phases have shipped. Together they give you the shell setup, the repo add-on, a way to move and check your workspace, a command line that explains itself, and a wrapper for rbt.</p>
+<p>Six phases have shipped. Together they give you the shell setup, the repo add-on, a way to move and check your workspace, a command line that explains itself, a wrapper for rbt, and an installer that also adds and removes add-ons.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -90,6 +90,11 @@
 <td>The rbt <a href="glossary.html#add-on">add-on</a>: your <code>rbt</code> command with the right review profile applied for the repo you are in, and review requests that you update by a short name. The original rbt always stays one command away. The third list below names each part.</td>
 <td>Built and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
 </tr>
+<tr>
+<td>4.2. Installer and add-on manager</td>
+<td>One command installs my-workspace with the add-ons you choose, also from an <a href="glossary.html#internal-mirror">internal mirror</a> or a copied file on a machine without internet. Running it again upgrades, repairs or downgrades, and <code>my-workspace uninstall</code> removes it. The <a href="glossary.html#add-on-manager">add-on manager</a> adds and removes add-ons at any time. The fourth list below names each part.</td>
+<td>Built and checked by the automated tests. The first public release and a final hands-on check by the maintainer are still open.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -123,6 +128,16 @@
 <li><strong>Doctor:</strong> <code>my-workspace doctor</code> has an <code>rbt</code> section for rbt itself, shadowed rbt commands, the two files and dangling links. A renamed repo takes its link with it. See <a href="troubleshooting.html#the-rbt-add-on">The rbt add-on</a> for its messages.</li>
 <li><strong>Moving to a new machine:</strong> export and import carry profiles, links, aliases and bugs. <code>--with-rbt-cookies</code> adds your rbt login to the encrypted bundle, and an import never switches on a wrapper whose command is missing. See <a href="configuration.html#cmd-export">export</a> and <a href="configuration.html#cmd-import">import</a>.</li>
 </ul>
+<p>Phase 4.2 gives you these parts. <a href="install.html">Install and shell setup</a> explains each one:</p>
+<ul>
+<li><strong>Install with one command:</strong> <code>install.sh</code> downloads the core and checks it against <code>checksums.txt</code>. Then <code>my-workspace install</code> copies the core to <code>~/.local/bin</code>, places the add-ons you choose, turns them on and offers the shell hook. See <a href="install.html#install-with-one-command">Install with one command</a>.</li>
+<li><strong>Without internet:</strong> each release's core carries its <a href="glossary.html#embedded-add-on">embedded add-ons</a>, so a copied core file installs everything with no network. See <a href="install.html#machines-without-internet-access">Machines without internet access</a>.</li>
+<li><strong>Internal mirrors:</strong> copy the release files to any web server or shared folder, then point <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> or <code>--from</code> at it. See <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>.</li>
+<li><strong>Upgrade, repair or downgrade:</strong> run the install of another release. An older one asks first, and needs <code>--yes</code> without a terminal. See <a href="install.html#upgrade-repair-or-downgrade">Upgrade, repair or downgrade</a>.</li>
+<li><strong>Uninstall:</strong> <code>my-workspace uninstall</code> removes the core, the add-ons, the hook block and the cache, and keeps your config and data unless you add <code>--purge</code>. See <a href="install.html#uninstall">Uninstall</a>.</li>
+<li><strong>The add-on manager:</strong> <code>addons install</code>, <code>addons uninstall</code> and <code>addons list</code> add, remove and list add-ons after the first install. See <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a>.</li>
+<li><strong>Checks and the install record:</strong> every file is compared with the release's sha256 sums, and an add-on that does not fit your core is refused. The <a href="glossary.html#install-record">install record</a> notes what was installed, from where. See <a href="install.html#what-is-checked-and-what-is-not">What is checked and what is not</a>, and <a href="troubleshooting.html#installing-and-add-ons">Installing and add-ons</a> for the messages.</li>
+</ul>
 <p>The guide pages cover exactly what has shipped: <a href="install.html">Install</a>, <a href="configuration.html">Configuration</a>, the <a href="addon-repo.html">repo add-on</a>, the <a href="addon-rbt.html">rbt add-on</a>, <a href="troubleshooting.html">Troubleshooting</a> and <a href="authoring.html">Add-on authoring</a>.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">Planned, not available</a></h2>
 <p>These phases are planned but not built yet, so nothing in the guide depends on them. The details may still change before they ship.</p>
@@ -130,12 +145,18 @@
 <div><dt>Phase 5: kube cluster switching and production guard</dt><dd>planned</dd></div>
 <div><dt>Phase 6: env toolchain and shell polish</dt><dd>planned</dd></div>
 <div><dt>Remote clone-ref completion</dt><dd>not available</dd></div>
+<div><dt>Update checks and an update command</dt><dd>not available</dd></div>
+<div><dt>Signed releases</dt><dd>not available</dd></div>
+<div><dt>A mirror command</dt><dd>not available</dd></div>
 </dl>
 <ul>
 <li><strong>Phase 5:</strong> switch Kubernetes clusters in one terminal or in all of them, and see the current cluster in your prompt. A guard in front of <code>kubectl</code> warns, asks or blocks before risky commands on production, and treats a cluster it can't identify as production.</li>
 <li><strong>Phase 6:</strong> put hand-built toolchains on your <code>PATH</code> from one YAML file. This phase also adds a check that keeps shell start fast. Tab completion itself has already shipped.</li>
 </ul>
 <p><strong>Remote clone-ref completion:</strong> pressing Tab after <code>repo clone URL</code> does not list the branches and tags of the remote. Completion never uses the network, so that was left out. A later phase may add it with a time limit.</p>
+<p><strong>Update checks and an update command:</strong> my-workspace never checks for new versions by itself, and there is no <code>my-workspace update</code> command. To upgrade, run the install of the newer release, see <a href="install.html#upgrade-repair-or-downgrade">Upgrade, repair or downgrade</a>. The <a href="glossary.html#install-record">install record</a> and the <a href="glossary.html#release-manifest">release manifest</a> already hold what a later update check would compare.</p>
+<p><strong>Signed releases:</strong> the release files are checked against sha256 sums, but they are not signed. So the checks find a damaged download, not a mirror someone changed on purpose. See <a href="install.html#what-is-checked-and-what-is-not">What is checked and what is not</a>.</p>
+<p><strong>A mirror command:</strong> there is no <code>release mirror</code> command. Setting up an internal mirror means copying the release files by hand, see <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>.</p>
 <h2 id="how-these-docs-are-kept-current"><a class="anchor" href="#how-these-docs-are-kept-current">How these docs are kept current</a></h2>
 <p>The docs are updated each time a phase ships, so the guide stays in step with the code. Each new add-on gets its own page, <code>addon-NAME.html</code>, in both languages, plus a menu entry and a row on this page.</p>
 <p>The configuration, troubleshooting and authoring pages change with any new setting, message or rule for add-ons. The <a href="dev-workflow.html">contributor workflow</a> describes the procedure and the check that guards it.</p>

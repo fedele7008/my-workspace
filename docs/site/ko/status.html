@@ -51,10 +51,10 @@
 <main id="main">
 <h1>진행 상황</h1>
 <p>지금 쓸 수 있는 것과 앞으로 나올 것을 정리한 페이지예요. 어떤 기능을 믿고 쓰기 전에, 또는 계획된 기능이 나왔는지 궁금할 때 확인하세요.</p>
-<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 코드가 마지막으로 바뀐 커밋 <code>6e76d97</code> 기준이며, 2026-11-25에 확인했어요.</p>
+<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 코드가 마지막으로 바뀐 커밋 <code>1e5515a</code> 기준이며, 2026-11-30에 확인했어요.</p>
 <p>문서는 영어와 한국어로 볼 수 있어요. 어느 페이지에서든 맨 위의 언어 전환 링크로 언어를 바꿀 수 있어요.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">나온 것</a></h2>
-<p>지금까지 다섯 phase가 나왔어요. 다섯을 합치면 셸 설정, repo 애드온, 작업 환경을 옮기고 점검하는 방법, 스스로 설명해 주는 명령줄, 그리고 rbt 래퍼를 쓸 수 있어요.</p>
+<p>지금까지 여섯 phase가 나왔어요. 여섯을 합치면 셸 설정, repo 애드온, 작업 환경을 옮기고 점검하는 방법, 스스로 설명해 주는 명령줄, rbt 래퍼, 그리고 애드온을 더하고 빼는 일까지 하는 설치 프로그램을 쓸 수 있어요.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -90,6 +90,11 @@
 <td>rbt <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 지금 있는 저장소에 맞는 리뷰 프로필을 적용해서 <code>rbt</code> 명령을 실행하고, 리뷰 요청을 짧은 이름으로 업데이트할 수 있어요. 원래 rbt는 언제나 명령 하나로 닿는 곳에 그대로 있어요. 각 부분은 표 아래 세 번째 목록에 나와 있어요.</td>
 <td>자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
 </tr>
+<tr>
+<td>4.2. 설치 프로그램과 애드온 관리자</td>
+<td>명령 하나로 my-workspace와 고른 애드온을 설치해요. 인터넷이 안 되는 컴퓨터에서도 <a href="glossary.html#internal-mirror">내부 미러(internal mirror)</a>나 복사해 온 파일로 설치할 수 있어요. 다시 실행하면 업그레이드, 복구, 다운그레이드를 하고, <code>my-workspace uninstall</code>은 제거해요. <a href="glossary.html#add-on-manager">애드온 관리자(add-on manager)</a>로 언제든 애드온을 더하고 뺄 수 있어요. 각 부분은 표 아래 네 번째 목록에 나와 있어요.</td>
+<td>자동 테스트로 확인을 마쳤어요. 첫 공개 릴리스와 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -123,6 +128,16 @@
 <li><strong>Doctor:</strong> <code>my-workspace doctor</code>에 rbt 자체, 가려진 rbt 명령, 파일 두 개, 끊어진 연결을 보는 <code>rbt</code> 절이 있어요. 이름을 바꾼 저장소는 연결을 함께 가져가요. 메시지는 <a href="troubleshooting.html#the-rbt-add-on">rbt 애드온</a>을 보세요.</li>
 <li><strong>새 컴퓨터로 옮기기:</strong> 내보내기와 가져오기가 프로필, 연결, 별칭, 버그를 옮겨요. <code>--with-rbt-cookies</code>는 rbt 로그인을 암호화된 번들에 더하고, 가져오기는 감쌀 명령이 없는 래퍼를 절대 켜지 않아요. <a href="configuration.html#cmd-export">export</a>와 <a href="configuration.html#cmd-import">import</a>를 보세요.</li>
 </ul>
+<p>Phase 4.2로 쓸 수 있게 된 부분이에요. 각각은 <a href="install.html">설치와 셸 설정</a>에서 설명해요.</p>
+<ul>
+<li><strong>명령 하나로 설치:</strong> <code>install.sh</code>가 코어를 내려받아 <code>checksums.txt</code>와 비교해요. 그다음 <code>my-workspace install</code>이 코어를 <code>~/.local/bin</code>에 복사하고, 고른 애드온을 두고, 켜고, 셸 훅을 넣을지 물어요. <a href="install.html#install-with-one-command">명령 하나로 설치하기</a>를 보세요.</li>
+<li><strong>인터넷 없이:</strong> 릴리스의 코어마다 <a href="glossary.html#embedded-add-on">내장 애드온(embedded add-on)</a>이 들어 있어서, 코어 파일을 복사해 오면 네트워크 없이 모두 설치할 수 있어요. <a href="install.html#machines-without-internet-access">인터넷이 안 되는 컴퓨터</a>를 보세요.</li>
+<li><strong>내부 미러:</strong> 릴리스 파일을 아무 웹 서버나 공유 폴더에 복사한 다음, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code>, <code>--from</code>으로 가리키세요. <a href="install.html#set-up-an-internal-mirror">내부 미러 만들기</a>를 보세요.</li>
+<li><strong>업그레이드, 복구, 다운그레이드:</strong> 다른 릴리스의 설치를 실행하세요. 더 오래된 릴리스는 먼저 묻고, 터미널이 없으면 <code>--yes</code>가 필요해요. <a href="install.html#upgrade-repair-or-downgrade">업그레이드, 복구, 다운그레이드</a>를 보세요.</li>
+<li><strong>제거:</strong> <code>my-workspace uninstall</code>은 코어, 애드온, 훅 블록, 캐시를 지우고, <code>--purge</code>를 붙이지 않으면 설정과 데이터는 남겨 둬요. <a href="install.html#uninstall">제거하기</a>를 보세요.</li>
+<li><strong>애드온 관리자:</strong> <code>addons install</code>, <code>addons uninstall</code>, <code>addons list</code>로 처음 설치한 뒤에도 애드온을 더하고, 빼고, 나열해요. <a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>를 보세요.</li>
+<li><strong>확인과 설치 기록:</strong> 모든 파일을 릴리스의 sha256 값과 비교하고, 내 코어에 맞지 않는 애드온은 거절해요. <a href="glossary.html#install-record">설치 기록(install record)</a>에 무엇을 어디서 설치했는지 적어 둬요. <a href="install.html#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>을 보고, 메시지는 <a href="troubleshooting.html#installing-and-add-ons">설치와 애드온</a>을 보세요.</li>
+</ul>
 <p>가이드 페이지는 나온 기능만 다뤄요. <a href="install.html">설치</a>, <a href="configuration.html">설정</a>, <a href="addon-repo.html">repo 애드온</a>, <a href="addon-rbt.html">rbt 애드온</a>, <a href="troubleshooting.html">문제 해결</a>, <a href="authoring.html">애드온 만들기</a>가 그 페이지예요.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">계획 중, 아직 없음</a></h2>
 <p>아래 phase는 계획만 있고 아직 만들지 않았어요. 그래서 가이드의 어떤 내용도 여기에 기대지 않아요. 나오기 전에 세부 내용이 바뀔 수도 있어요.</p>
@@ -130,12 +145,18 @@
 <div><dt>Phase 5: kube 클러스터 전환과 운영 환경 보호</dt><dd>계획 중</dd></div>
 <div><dt>Phase 6: env 툴체인과 셸 다듬기</dt><dd>계획 중</dd></div>
 <div><dt>원격 클론 ref 자동 완성</dt><dd>아직 없음</dd></div>
+<div><dt>업데이트 확인과 업데이트 명령</dt><dd>아직 없음</dd></div>
+<div><dt>서명된 릴리스</dt><dd>아직 없음</dd></div>
+<div><dt>미러 명령</dt><dd>아직 없음</dd></div>
 </dl>
 <ul>
 <li><strong>Phase 5:</strong> Kubernetes 클러스터를 터미널 하나에서만, 또는 모든 터미널에서 전환하고, 지금 클러스터를 프롬프트에서 볼 수 있어요. <code>kubectl</code> 앞에 놓이는 보호 장치는 운영 환경에서 위험한 명령을 실행하기 전에 경고하거나, 확인을 받거나, 막아요. 어떤 클러스터인지 알 수 없으면 운영 환경으로 간주해요.</li>
 <li><strong>Phase 6:</strong> 직접 빌드한 툴체인을 YAML 파일 하나로 <code>PATH</code>에 올려요. 셸 시작이 느려지지 않게 지키는 점검도 함께 들어와요. 탭 완성 자체는 이미 나왔어요.</li>
 </ul>
 <p><strong>원격 클론 ref 자동 완성:</strong> <code>repo clone URL</code> 뒤에서 Tab을 눌러도 원격의 브랜치와 태그를 나열하지 않아요. 자동 완성은 네트워크를 쓰지 않아서 빼 두었어요. 나중 phase에서 제한 시간을 두고 넣을 수도 있어요.</p>
+<p><strong>업데이트 확인과 업데이트 명령:</strong> my-workspace는 새 버전을 스스로 확인하지 않고, <code>my-workspace update</code> 명령도 없어요. 업그레이드하려면 새 릴리스의 설치를 실행하세요. <a href="install.html#upgrade-repair-or-downgrade">업그레이드, 복구, 다운그레이드</a>를 보세요. 나중에 업데이트를 확인할 때 비교할 내용은 <a href="glossary.html#install-record">설치 기록</a>과 <a href="glossary.html#release-manifest">릴리스 매니페스트</a>에 이미 들어 있어요.</p>
+<p><strong>서명된 릴리스:</strong> 릴리스 파일은 sha256 값과 비교하지만 서명되어 있지는 않아요. 그래서 이 확인은 망가진 다운로드를 찾아낼 뿐, 누군가 일부러 바꾼 미러를 찾아내지는 못해요. <a href="install.html#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>을 보세요.</p>
+<p><strong>미러 명령:</strong> <code>release mirror</code> 명령은 없어요. 내부 미러를 만드는 것은 릴리스 파일을 손으로 복사하는 일이에요. <a href="install.html#set-up-an-internal-mirror">내부 미러 만들기</a>를 보세요.</p>
 <h2 id="how-these-docs-are-kept-current"><a class="anchor" href="#how-these-docs-are-kept-current">문서를 최신으로 유지하는 방법</a></h2>
 <p>phase가 나올 때마다 문서를 갱신해서 가이드가 코드와 어긋나지 않게 해요. 새 애드온이 나오면 두 언어로 <code>addon-NAME.html</code> 페이지를 하나씩 만들고, 메뉴 항목과 이 페이지의 표 행도 하나씩 추가해요.</p>
 <p>새 설정, 메시지, 애드온 규칙이 생기면 설정, 문제 해결, 애드온 만들기 페이지도 함께 바뀌어요. 절차와 그 절차를 지키는 검사는 <a href="dev-workflow.html">기여자 작업 방식</a>에 설명되어 있어요.</p>

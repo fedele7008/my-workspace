@@ -64,11 +64,13 @@
 <dt id="shell-function">Shell function</dt>
 <dd>A small named command that lives inside your shell, not in a file on disk. Because it runs inside your shell, it can change the shell itself, for example its current directory. <code>rj</code> is a shell function. See <a href="install.html#add-one-line-to-your-rc-file">Install and shell setup</a>.</dd>
 <dt id="rc-file">rc file</dt>
-<dd>The file your shell reads every time it starts. It is <code>~/.bashrc</code> for bash, <code>~/.zshrc</code> for zsh and <code>~/.config/fish/config.fish</code> for fish. my-workspace needs one line in it. See <a href="getting-started.html#add-one-line-to-your-rc-file">Getting started</a>.</dd>
+<dd>The file your shell reads every time it starts. It is <code>~/.bashrc</code> for bash, <code>~/.zshrc</code> for zsh and <code>~/.config/fish/config.fish</code> for fish. my-workspace needs one line in it, the shell hook. The installer offers to add it for you, and <code>my-workspace hook install</code> adds it later. See <a href="install.html#the-shell-hook-step">The shell hook step</a>.</dd>
 <dt id="core">Core</dt>
 <dd>The main program, <code>my-workspace</code>. It reads your settings, defines your shell functions and starts add-ons when you call them. It does no repository work itself. See <a href="dev-architecture.html#the-core-binary">Architecture</a>.</dd>
 <dt id="add-on">Add-on</dt>
 <dd>A separate program that plugs into the core and does one kind of job. Its file is named <code>my-workspace-NAME</code>, so the repo add-on is <code>my-workspace-repo</code>. An add-on stays off until you enable it in <code>config.yaml</code>. See <a href="authoring.html#the-add-on-model">Add-on authoring</a>.</dd>
+<dt id="add-on-manager">Add-on manager</dt>
+<dd>The commands that add and remove add-ons at any time after the first install: <code>my-workspace addons install</code>, <code>addons uninstall</code> and <code>addons list</code>. Install puts the add-on file in place, writes it in the <a href="#install-record">install record</a> and turns it on. Uninstall turns it off and removes the file, but keeps its settings and data. See <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a>.</dd>
 <dt id="config-file">Config file</dt>
 <dd>The file <code>config.yaml</code>, where my-workspace keeps your settings. It says which add-ons are on and what your functions are called. It lives in <code>~/.config/my-workspace</code> unless <code>MW_CONFIG_DIR</code> points somewhere else. See <a href="configuration.html#config-yaml">Configuration</a>.</dd>
 <dt id="entry-function">Entry function</dt>
@@ -121,6 +123,8 @@
 <dd>A regular expression that finds bug IDs in your branch name and commit messages when you post a new review request. The first group in parentheses is the ID, or a template such as <code>{1}-{2}</code> puts it together. Without patterns of your own, the rbt add-on uses a built-in one for IDs such as <code>JIRA-15</code>, and it asks before it sends what it found. See <a href="addon-rbt.html#finding-bug-ids">Finding bug IDs on a new post</a>.</dd>
 <dt id="api-token">API token</dt>
 <dd>A long secret string from Review Board that lets rbt log in without your password. An rbt profile can hold one in <code>api_token</code>. It is shown only as <code>****</code> and is sent only to an rbt that accepts <code>--api-token</code>, which RBTools 0.6 does not. See <a href="addon-rbt.html#api-token">API token</a>.</dd>
+<dt id="internal-mirror">Internal mirror</dt>
+<dd>A copy of the release files on your company network, for machines that cannot reach the internet. It is nothing more than the files of one release in one folder, served by any web server or shared folder. There is no mirror tool: you copy the files. You point my-workspace at it with <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> or <code>--from</code>. See <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>.</dd>
 </dl>
 <h2 id="under-the-hood"><a class="anchor" href="#under-the-hood">Under the hood</a></h2>
 <p>You meet these words when you read a warning, fix a problem or write your own add-on.</p>
@@ -155,6 +159,14 @@
 <dd>The other way a wrapper fits in: the real command is left alone, and the wrapper gets a second name, <code>rbt-enhanced</code>, so you decide when to use it. It is chosen with <code>mode: side-by-side</code> under <code>wraps</code>. See <a href="addon-rbt.html#override-and-side-by-side">Override and side-by-side</a>.</dd>
 <dt id="profile-link">Profile link</dt>
 <dd>A tie between a repo, or a pattern of repo names such as <code>p7*</code>, and an rbt profile. In a linked repo, every rbt command uses the profile without you saying so. <code>review link</code> makes one. See <a href="addon-rbt.html#linking-repos">Linking repos to profiles</a>.</dd>
+<dt id="install-record">Install record</dt>
+<dd>The file <code>installed.yaml</code> in my-workspace's state folder, <code>~/.local/state/my-workspace</code> unless <code>MW_STATE_DIR</code> points somewhere else. For the core and each add-on the installer placed, it notes the version, where it came from, its sha256, when it was installed and its protocol version. The install and uninstall commands write it, and <code>addons list</code> and <code>my-workspace doctor</code> read it. Do not edit it by hand. See <a href="install.html#install-with-one-command">Install with one command</a>.</dd>
+<dt id="install-source">Install source</dt>
+<dd>The place my-workspace downloads release files from: an <code>https://</code> or <code>http://</code> address, or a folder. <code>--from</code> also takes a <code>.tar.gz</code> of a release folder. When several are set, the first of these wins: <code>--from</code>, then <code>MW_INSTALL_SOURCE</code>, then <code>core.install_source</code>, then the address built into a release, which is the public release. It is needed only for an add-on version the core does not carry. See <a href="install.html#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a>.</dd>
+<dt id="release-manifest">Release manifest</dt>
+<dd>The file <code>manifest.json</code> that comes with each release, next to <code>checksums.txt</code>. It names the release's version and, for each add-on, its version, its protocol version, the oldest core it needs, and its file and sha256 for each CPU. A download is checked against it before anything is installed. It is not the same as an add-on's <a href="#manifest">manifest</a>, which the add-on prints about itself. See <a href="install.html#what-is-checked-and-what-is-not">What is checked and what is not</a>.</dd>
+<dt id="embedded-add-on">Embedded add-on</dt>
+<dd>An add-on carried inside the core file. The core of a release holds that release's add-ons, so a first install, and <code>addons install</code> at the core's own version, need no network. <code>addons list</code> shows it as <code>available (embedded)</code> before you install it and as <code>embedded</code> after. A plain build from source carries none. See <a href="install.html#machines-without-internet-access">Machines without internet access</a>.</dd>
 </dl>
 </main>
 <footer class="site-footer">

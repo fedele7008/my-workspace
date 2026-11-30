@@ -303,7 +303,7 @@ Add-ons
 <p><strong>원인:</strong> 달라고 한 버전이 코어 파일 안에 없어서 내려받아야 하는데, my-workspace가 어디서 받을지 몰라요. 직접 빌드한 코어에는 기본 다운로드 주소가 없고, <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> 중 어느 것도 정해져 있지 않아요.</p>
 <p><strong>해결:</strong> 코어에 들어 있는 버전을 쓰려면 버전을 빼세요. <code>my-workspace addons install repo</code>는 네트워크가 필요 없어요. 다른 버전이라면 이번 명령에 쓸 출처를 정해 주세요.</p>
 <pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0</code></pre>
-<p>출처를 계속 쓰려면 <code>config.yaml</code>의 <code>core</code> 아래에 <code>install_source</code>를 적으세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</p>
+<p><a href="glossary.html#install-source">설치 출처</a>를 계속 쓰려면 <code>config.yaml</code>의 <code>core</code> 아래에 <code>install_source</code>를 적으세요. <a href="install.html#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a>를 보세요.</p>
 <h3 id="the-source-holds-another-version"><a class="anchor" href="#the-source-holds-another-version">출처에 다른 버전이 있을 때</a></h3>
 <p><strong>증상:</strong> <code>manifest.json</code> 말고는 아무것도 받기 전에 다운로드가 멈춰요.</p>
 <figure class="term" data-ui>
@@ -377,7 +377,7 @@ Add-ons
 <figcaption><code>addons uninstall</code>은 <code>running as root: files removed only; as your own user run:</code>이라고 하고 <code>addons disable</code> 줄을 보여 줘요.</figcaption>
 </figure>
 <p>root로 <code>uninstall</code>을 실행하면 <code>running as root: only files under /usr/local were removed;</code>라고 하고, <code>--purge</code>를 붙이면 <code>running as root: --purge does nothing (config and data are per user)</code>도 나와요.</p>
-<p><strong>원인:</strong> 애드온 켜기, 셸 훅, 설치 기록, 설정은 사용자마다 따로 있고, root의 홈 폴더는 내 홈 폴더가 아니에요. 그래서 root는 <code>/usr/local</code> 같은 접두 경로 아래의 프로그램 파일만 쓰고 지우며, 어떤 홈 폴더도 건드리지 않아요.</p>
+<p><strong>원인:</strong> 애드온 켜기, 셸 훅, <a href="glossary.html#install-record">설치 기록</a>, 설정은 사용자마다 따로 있고, root의 홈 폴더는 내 홈 폴더가 아니에요. 그래서 root는 <code>/usr/local</code> 같은 접두 경로 아래의 프로그램 파일만 쓰고 지우며, 어떤 홈 폴더도 건드리지 않아요.</p>
 <p><strong>해결:</strong> 잘못된 것은 없어요. 출력된 줄을 내 사용자로, <code>sudo</code> 없이 한 번 실행하세요. 나만 쓰려고 설치한 거라면 <code>sudo</code>도 <code>--prefix</code>도 없이 내 사용자로 설치 프로그램을 실행하세요. <a href="install.html#install-for-all-users-with-sudo">sudo로 모든 사용자에게 설치하기</a>를 보세요.</p>
 <h3 id="plain-http-warning"><a class="anchor" href="#plain-http-warning">평문 http 경고</a></h3>
 <p><strong>증상:</strong> 아래 줄 중 하나가 나오고, 설치는 계속돼요.</p>

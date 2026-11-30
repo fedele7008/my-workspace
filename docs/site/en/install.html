@@ -96,7 +96,7 @@
 <ol>
 <li>The small script <code>install.sh</code> checks that this is Linux on amd64 or arm64. It downloads the core, <code>my-workspace_linux_amd64</code> or <code>my-workspace_linux_arm64</code>, together with <code>checksums.txt</code>, and compares the core's sha256 with the list. When they differ, it stops and installs nothing.</li>
 <li>It runs the downloaded core as <code>my-workspace install</code> with your flags. The core copies itself to <code>~/.local/bin/my-workspace</code>.</li>
-<li>The core places each add-on you chose in <code>~/.local/lib/my-workspace/addons</code>. The add-ons travel inside the core file, so nothing more is downloaded. It writes down what it installed in the install record, <code>installed.yaml</code>.</li>
+<li>The core places each add-on you chose in <code>~/.local/lib/my-workspace/addons</code>. The add-ons travel inside the core file, so nothing more is downloaded. It writes down what it installed in the <a href="glossary.html#install-record">install record</a>, <code>installed.yaml</code>.</li>
 <li>It turns each add-on on. On a terminal it lists the functions the add-on adds and asks <code>enable add-on repo? [y/N]</code>. A short form then shows the function names. Press Enter to keep them, or type the names you prefer.</li>
 <li>It offers to connect my-workspace to your shell, see <a href="#the-shell-hook-step">The shell hook step</a>.</li>
 </ol>
@@ -232,7 +232,7 @@ chmod +x my-workspace_linux_amd64
 <pre><code>https://mirror.example.com/my-workspace/{version}</code></pre>
 <p>Without <code>{version}</code>, the files in the folder must be the release you ask for. A download of another version from that folder is refused, so files from two releases are never mixed.</p>
 <h3 id="point-my-workspace-at-the-mirror"><a class="anchor" href="#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a></h3>
-<p>An install source is the place my-workspace downloads release files from. There are three ways to name one.</p>
+<p>An <a href="glossary.html#install-source">install source</a> is the place my-workspace downloads release files from. There are three ways to name one.</p>
 <p><code>MW_INSTALL_SOURCE</code> is an environment variable. Its value is an <code>https://</code> or <code>http://</code> address, or the absolute path of a folder, such as <code>/mnt/share/my-workspace/0.1.0</code>. Both <code>install.sh</code> and the core read it. Get <code>install.sh</code> from the mirror and set the variable for the script:</p>
 <pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.1.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.1.0 sh -s -- --addons repo,rbt</code></pre>
 <p>A copy of <code>install.sh</code> taken from a mirror still points at the public release, so always set <code>MW_INSTALL_SOURCE</code> with it. When the address contains <code>{version}</code>, also set <code>MW_VERSION</code> to the release you want, such as <code>MW_VERSION=0.1.0</code>, or the script stops. The script passes its source on to the core, which writes it in the install record.</p>

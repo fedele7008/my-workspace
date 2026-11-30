@@ -96,7 +96,7 @@
 <ol>
 <li>작은 스크립트 <code>install.sh</code>가 amd64 또는 arm64의 Linux인지 확인해요. 코어인 <code>my-workspace_linux_amd64</code> 또는 <code>my-workspace_linux_arm64</code>를 <code>checksums.txt</code>와 함께 내려받고, 코어의 sha256을 목록과 비교해요. 다르면 아무것도 설치하지 않고 멈춰요.</li>
 <li>내려받은 코어를 내 플래그와 함께 <code>my-workspace install</code>로 실행해요. 코어는 자기 자신을 <code>~/.local/bin/my-workspace</code>에 복사해요.</li>
-<li>코어가 고른 애드온을 <code>~/.local/lib/my-workspace/addons</code>에 하나씩 둬요. 애드온은 코어 파일 안에 들어 있어서 더 내려받을 것이 없어요. 무엇을 설치했는지는 설치 기록인 <code>installed.yaml</code>에 적어 둬요.</li>
+<li>코어가 고른 애드온을 <code>~/.local/lib/my-workspace/addons</code>에 하나씩 둬요. 애드온은 코어 파일 안에 들어 있어서 더 내려받을 것이 없어요. 무엇을 설치했는지는 <a href="glossary.html#install-record">설치 기록</a>인 <code>installed.yaml</code>에 적어 둬요.</li>
 <li>애드온을 하나씩 켜요. 터미널에서는 애드온이 추가하는 함수를 보여 주고 <code>enable add-on repo? [y/N]</code>라고 물어봐요. 그다음 짧은 폼에 함수 이름이 나와요. 그대로 쓰려면 Enter를 누르고, 원하는 이름이 있으면 입력하세요.</li>
 <li>my-workspace를 셸과 이을지 물어봐요. <a href="#the-shell-hook-step">셸 훅 단계</a>를 보세요.</li>
 </ol>
@@ -232,7 +232,7 @@ chmod +x my-workspace_linux_amd64
 <pre><code>https://mirror.example.com/my-workspace/{version}</code></pre>
 <p><code>{version}</code>이 없으면 폴더의 파일이 내가 달라고 한 릴리스여야 해요. 그 폴더에서 다른 버전을 내려받으려 하면 거절해서, 두 릴리스의 파일이 섞이지 않아요.</p>
 <h3 id="point-my-workspace-at-the-mirror"><a class="anchor" href="#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a></h3>
-<p>설치 출처(install source)는 my-workspace가 릴리스 파일을 내려받는 곳이에요. 출처를 정하는 방법은 세 가지예요.</p>
+<p><a href="glossary.html#install-source">설치 출처(install source)</a>는 my-workspace가 릴리스 파일을 내려받는 곳이에요. 출처를 정하는 방법은 세 가지예요.</p>
 <p><code>MW_INSTALL_SOURCE</code>는 환경 변수예요. 값은 <code>https://</code> 또는 <code>http://</code> 주소이거나, <code>/mnt/share/my-workspace/0.1.0</code> 같은 폴더의 절대 경로예요. <code>install.sh</code>와 코어가 모두 읽어요. 미러에서 <code>install.sh</code>를 받고, 스크립트에 이 변수를 정해 주세요.</p>
 <pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.1.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.1.0 sh -s -- --addons repo,rbt</code></pre>
 <p>미러에서 가져온 <code>install.sh</code>도 여전히 공개 릴리스를 가리키니, 항상 <code>MW_INSTALL_SOURCE</code>를 함께 정하세요. 주소에 <code>{version}</code>이 있으면 <code>MW_VERSION=0.1.0</code>처럼 <code>MW_VERSION</code>에 원하는 릴리스도 정해야 해요. 안 그러면 스크립트가 멈춰요. 스크립트는 자기가 쓴 출처를 코어에 넘기고, 코어는 그것을 설치 기록에 적어요.</p>
