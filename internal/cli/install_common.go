@@ -1,0 +1,208 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"my-workspace/internal/addon"
+	"my-workspace/internal/config"
+	"my-workspace/internal/dialect"
+	"my-workspace/internal/fsutil"
+	"my-workspace/internal/initgen"
+	"my-workspace/internal/install"
+	"my-workspace/internal/matcher"
+	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
+)
+
+// This file is the glue `install`, `addons install|uninstall` and `uninstall`
+// share (Plans 09, 10 and 11), so those commands touch disjoint files.
+//
+// Exit codes of the installer family (research Pitfall 12, D-16): 0 ok; 1
+// failure or partial (an add-on installed but not enabled, a refused checksum,
+// a network error, another install holding the lock); 2 usage errors and every
+// "needs --yes without a terminal" refusal (exitNeedsYes); 75 stays for `hook`
+// and for a missing name without a terminal in pickers; 78 broken config; 130
+// interrupted.
+
+// installLockName is the whole-operation lock's file name. It differs from the
+// lock UpdateRecord takes (.installed.yaml.lock), so UpdateRecord inside
+// lock() does not wait for itself.
+const installLockName = ".install.lock"
+
+// plainHTTPWarning is printed once when the install source is plain http.
+const plainHTTPWarning = "plain http: only the checksums from the same server protect this download"
+
+// confirmInstall asks a y/N question of the installer commands. It goes
+// through confirmApply at call time, so the cli test package's TestMain stub
+// answers "no terminal" for every installer question too.
+var confirmInstall = func(prompt string) (ok, haveTTY bool) { return confirmApply(prompt) }
+
+// openInstallTTY opens the terminal an installer form draws on; the one seam
+// tests replace so no test grabs a developer's terminal.
+var openInstallTTY = func() (*os.File, error) { return openTTY() }
+
+// geteuid is os.Geteuid, a variable so a test can play root.
+var geteuid = os.Geteuid
+
+// installEnv is what every installer command works with: its streams, the
+// directories, the layout it installs into, the config it read (never
+// written) and whether it runs as root.
+type installEnv struct {
+	cmd    *cobra.Command
+	stderr io.Writer
+	dirs   paths.Dirs
+	layout install.Layout
+	cfg    config.Config
+	// root is euid 0 (typically `sudo ... --prefix /usr/local`): user-level
+	// steps (hook, enable, record, cache) are the callers' to skip, and the
+	// lock lives in the add-on dir.
+	root bool
+
+	warnedHTTP bool
+}
+
+// fail prints msg on stderr and returns an exitError with code.
+func (e *installEnv) fail(code int, format string, a ...any) error {
+	msg := fmt.Sprintf(format, a...)
+	fmt.Fprintf(e.stderr, "my-workspace: %s\n", matcher.Sanitize(msg))
+	return &exitError{code: code, msg: msg}
+}
+
+// openInstallEnv resolves the directories, the layout for prefix ("" is the
+// user-local default; a bad prefix is a usage error) and loads config.yaml the
+// way `run` does, without writing it (a broken file is exit 78). It then points
+// add-on discovery at the add-on dir next to the core being installed
+// (addon.UseCorePath), so this run sees the layout the installed core will.
+func openInstallEnv(cmd *cobra.Command, prefix string) (*installEnv, error) {
+	e := &installEnv{cmd: cmd, stderr: cmd.ErrOrStderr()}
+	dirs, _, err := paths.Resolve(os.Getenv)
+	if err != nil {
+		return nil, e.fail(1, "%v", err)
+	}
+	e.dirs = dirs
+	layout, err := install.ResolveLayout(prefix, os.Getenv)
+	if err != nil {
+		if prefix != "" {
+			return nil, usageErrorf("%s", matcher.Sanitize(err.Error()))
+		}
+		return nil, e.fail(1, "%v", err)
+	}
+	e.layout = layout
+	cfg, err := runConfig(e.stderr, dirs)
+	if err != nil {
+		var broken *config.BrokenError
+		if errors.As(err, &broken) {
+			return nil, e.fail(exitBadConfig, "%v; fix config.yaml first", err)
+		}
+		return nil, e.fail(1, "%v", err)
+	}
+	e.cfg = cfg
+	e.root = geteuid() == 0
+	addon.UseCorePath(layout.CorePath)
+	return e, nil
+}
+
+// lockPath is the whole-operation lock: <state>/.install.lock, or under root
+// <AddonDir>/.install.lock (root's state dir is not the user's).
+func (e *installEnv) lockPath() string {
+	if e.root {
+		return filepath.Join(e.layout.AddonDir, installLockName)
+	}
+	return filepath.Join(e.dirs.State, installLockName)
+}
+
+// lock runs fn under the one whole-operation lock every installer command
+// takes (research Pitfall 9), so two terminals never interleave renames and
+// record writes. A lock not obtained within fsutil.LockTimeout is exit 1
+// with a message and a `lock: <path>` line; fn's own error is returned as it
+// is.
+func (e *installEnv) lock(fn func() error) error {
+	if e.root {
+		// WithLock would create a missing folder 0700; the shared add-on dir
+		// must stay readable by every user.
+		if err := os.MkdirAll(e.layout.AddonDir, 0o755); err != nil {
+			return e.fail(1, "create %s: %v", e.layout.AddonDir, err)
+		}
+	}
+	p := e.lockPath()
+	err := fsutil.WithLock(p, fn)
+	if errors.Is(err, fsutil.ErrLockTimeout) {
+		// Two lines, so the message fits 80 columns whatever the path.
+		err := e.fail(1, "another my-workspace install is running; try again")
+		fmt.Fprintf(e.stderr, "lock: %s\n", matcher.Sanitize(p))
+		return err
+	}
+	return err
+}
+
+// check is PlaceRequest.Check for add-on name: `__manifest` through the
+// hardened runner (addon.Handshake) with the same environment `addons enable`
+// uses, the installed core path as the core and the configured timeout.
+func (e *installEnv) check(name string) func(string) (protocol.Manifest, error) {
+	return func(path string) (protocol.Manifest, error) {
+		sh, _ := dialect.Parse(os.Getenv(protocol.EnvShell))
+		opts := initgen.Options{Shell: sh, CorePath: e.layout.CorePath, CoreVersion: Version, Getenv: os.Getenv}
+		env := initgen.HandshakeEnv(name, e.dirs, opts, e.cfg.Addons[name].Settings)
+		return addon.Handshake(path, env, e.cfg.Core.Timeout())
+	}
+}
+
+// source is ObtainRequest.Source: the install source (--from, then
+// MW_INSTALL_SOURCE, then core.install_source, then the built-in default)
+// opened for version, the version a {version} placeholder stands for. Nothing
+// is resolved until the returned func is called, so an embedded install never
+// looks at a source (D-04). A plain http source prints plainHTTPWarning once
+// per command.
+func (e *installEnv) source(from, version string) func() (install.Source, error) {
+	return func() (install.Source, error) {
+		spec, _, err := install.ResolveSource(from, os.Getenv(install.EnvInstallSource), e.cfg.Core.InstallSource)
+		if err != nil {
+			return nil, err
+		}
+		src, err := install.ParseSource(spec, version)
+		if err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(strings.ToLower(spec), "http://") && !e.warnedHTTP {
+			e.warnedHTTP = true
+			fmt.Fprintln(e.stderr, plainHTTPWarning)
+		}
+		return src, nil
+	}
+}
+
+// enable runs the one enable path (runAddonsEnable: clash checks, the wrapped
+// command on PATH, wrap blocks, the settings fill) for an installed add-on. A
+// refusal is a note, not an error (adopted A8): the add-on stays installed,
+// the reason and the exact enable command are printed, and enable reports
+// false so the caller can exit 1. A reason runAddonsEnable already printed (an
+// exitError with a message) is not printed twice.
+func (e *installEnv) enable(name string, yes bool, shadows []string) (bool, error) {
+	err := runAddonsEnable(e.cmd, name, yes, nil, shadows)
+	if err == nil {
+		return true, nil
+	}
+	n := matcher.Sanitize(name)
+	var xe *exitError
+	if errors.As(err, &xe) && xe.msg != "" {
+		fmt.Fprintf(e.stderr, "my-workspace: %s is installed but not enabled\n", n)
+	} else {
+		fmt.Fprintf(e.stderr, "my-workspace: %s is installed but not enabled: %s\n", n, matcher.Sanitize(err.Error()))
+	}
+	fmt.Fprintf(e.stderr, "enable it with: my-workspace addons enable %s\n", n)
+	return false, nil
+}
+
+// exitNeedsYes prints `my-workspace: <msg>` and returns exit 2: the refusal of
+// a question that needs --yes when there is no terminal to ask on (D-16).
+func exitNeedsYes(w io.Writer, msg string) error {
+	fmt.Fprintf(w, "my-workspace: %s\n", matcher.Sanitize(msg))
+	return &exitError{code: 2, msg: msg}
+}

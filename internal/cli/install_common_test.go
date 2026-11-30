@@ -289,7 +289,8 @@ func TestInstallLockSerializes(t *testing.T) {
 	if ran || !errors.As(err, &xe) || xe.code != 1 || !strings.Contains(err.Error(), "another my-workspace install is running") {
 		t.Errorf("second run: ran=%v err=%v", ran, err)
 	}
-	if !strings.Contains(errb.String(), "another my-workspace install is running") {
+	if !strings.Contains(errb.String(), "another my-workspace install is running") ||
+		!strings.Contains(errb.String(), "lock: "+e.lockPath()+"\n") {
 		t.Errorf("stderr = %q", errb.String())
 	}
 }
