@@ -1,0 +1,101 @@
+# `addons install` (Phase 04.2 plan 10, D-02, D-10, D-12, D-13, INST-03,
+# INST-07): the add-on at the core's version comes from the copy the core
+# carries with no request to any source; name@version comes verified from
+# --from, MW_INSTALL_SOURCE or core.install_source (a mirror, a folder or a
+# .tar.gz); a damaged download and an unsupported protocol are refused with the
+# old add-on left as it was; an add-on that cannot be enabled stays installed
+# (exit 1).
+[amd64] env ARCH=amd64
+[arm64] env ARCH=arm64
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env PATH=/opt/mw/bin:/usr/bin:/bin
+exec /opt/mw/embedded/bin/my-workspace install --addons none --yes --no-hook
+env CORE=$HOME/.local/bin/my-workspace
+env AD=$HOME/.local/lib/my-workspace/addons
+env REC=$XDG_STATE_HOME/my-workspace/installed.yaml
+env CFG=$XDG_CONFIG_HOME/my-workspace/config.yaml
+
+# (a) Offline: a source is configured and served, but the embedded copy is the
+# wanted version, so nothing is requested.
+serve /opt/mw/release
+env MW_INSTALL_SOURCE=$MIRROR/{version}
+exec $CORE addons install repo --yes
+stderr '^add-on repo 9\.9\.9-test installed from embedded$'
+! stdout .
+! exists $WORK/serve.log
+exists $AD/my-workspace-repo
+grep '^        source: embedded$' $REC
+grep '^  repo:\n    enabled: true$' $CFG
+
+# The same version again is left alone.
+exec $CORE addons install repo --yes
+stderr '^repo 9\.9\.9-test is already installed$'
+! exists $WORK/serve.log
+
+# (b) A pinned version from --from with a {version} placeholder.
+env MW_INSTALL_SOURCE=
+exec $CORE addons install repo@9.9.8-test --from $MIRROR/{version} --yes
+stderr '^add-on repo 9\.9\.8-test installed from http://127\.0\.0\.1:[0-9]+/9\.9\.8-test$'
+stderr 'plain http'
+exec $AD/my-workspace-repo __manifest
+stdout '"version":"9\.9\.8-test"'
+grep '^/9\.9\.8-test/manifest\.json$' serve.log
+grep '^/9\.9\.8-test/checksums\.txt$' serve.log
+grep '^/9\.9\.8-test/my-workspace-repo_9\.9\.8-test_linux_' serve.log
+grep '^        version: 9\.9\.8-test$' $REC
+
+# (c) MW_INSTALL_SOURCE alone does the same.
+exec $CORE addons install repo --yes
+stderr '^add-on repo 9\.9\.9-test installed from embedded$'
+env MW_INSTALL_SOURCE=$MIRROR/{version}
+exec $CORE addons install repo@9.9.8-test --yes
+stderr '^add-on repo 9\.9\.8-test installed from http://127\.0\.0\.1:[0-9]+/9\.9\.8-test$'
+env MW_INSTALL_SOURCE=
+
+# (d) core.install_source in config.yaml when neither is set.
+exec $CORE addons install repo --yes
+exec sed -i 's|^  install_source: .*|  install_source: /opt/mw/release/{version}|' $CFG
+exec $CORE addons install repo@9.9.8-test --yes
+stderr '^add-on repo 9\.9\.8-test installed from dir:/opt/mw/release/9\.9\.8-test$'
+exec sed -i 's|^  install_source: .*|  install_source: ""|' $CFG
+
+# (e) A damaged add-on in the source: refused, the installed one unchanged,
+# nothing left behind in the add-on dir.
+exec $CORE addons install repo --yes
+exec cp -r /opt/mw/release/9.9.8-test $WORK/bad
+corrupt $WORK/bad/my-workspace-repo_9.9.8-test_linux_$ARCH
+cp $AD/my-workspace-repo repo.before
+cp $REC record.before
+! exec $CORE addons install repo@9.9.8-test --from $WORK/bad --yes
+stderr 'checksum mismatch'
+cmp $AD/my-workspace-repo repo.before
+cmp $REC record.before
+exec sh -c 'ls -A "$0"' $AD
+! stdout 'mw-stage|download'
+
+# (f) A version speaking another add-on protocol is refused.
+mkdir p2
+cp zz.sh p2/my-workspace-repo_0.1.0-x_linux_$ARCH
+mkrelease -protocol 2 $WORK/p2 0.1.0-x
+! exec $CORE addons install repo@0.1.0-x --from $WORK/p2 --yes
+stderr 'protocol 2'
+cmp $AD/my-workspace-repo repo.before
+
+# (g) A release .tar.gz works as a source.
+tarball /opt/mw/release/9.9.8-test $WORK/rel.tar.gz
+exec $CORE addons install repo@9.9.8-test --from $WORK/rel.tar.gz --yes
+stderr '^add-on repo 9\.9\.8-test installed from file:.*/rel\.tar\.gz$'
+
+# (h) rbt without rbt on PATH: installed and recorded, not enabled, exit 1.
+! exec $CORE addons install rbt --yes
+stderr '^add-on rbt 9\.9\.9-test installed from embedded$'
+stderr 'enable it with: my-workspace addons enable rbt'
+exists $AD/my-workspace-rbt
+grep '^    rbt:$' $REC
+exec sh -c '"$0" addons install rbt --yes >/dev/null 2>&1; echo "rc=$?"' $CORE
+stdout '^rc=1$'
+
+-- zz.sh --
+#!/bin/sh
+echo not an add-on of this protocol

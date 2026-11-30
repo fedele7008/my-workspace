@@ -214,7 +214,7 @@ func TestAddonsInstallAlready(t *testing.T) {
 // installable add-ons are picked on a terminal; without one they are listed on
 // stderr and the exit is 75.
 func TestAddonsInstallNoName(t *testing.T) {
-	home := addonsInstallHome(t)
+	addonsInstallHome(t)
 	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test", "rbt"))
 
 	rc, _, errOut := addonsRun(t, "addons", "install")
@@ -232,8 +232,8 @@ func TestAddonsInstallNoName(t *testing.T) {
 	t.Cleanup(func() { openInstallTTY = oldTTY })
 	var req protocol.PickRequest
 	chooseInstallAddon = func(_ *os.File, r protocol.PickRequest) (string, error) { req = r; return "rbt", nil }
-	writeExe(t, filepath.Join(home, "pathbin"), "rbt", "#!/bin/sh\n")
-	rc, _, errOut = addonsRun(t, "addons", "install", "--yes")
+	writeExe(t, os.Getenv("PATH"), "rbt", "#!/bin/sh\n") // installHome: PATH is one temp folder
+	rc, _, errOut = addonsRun(t, "addons", "install", "--yes", "--allow-shadow", "rbt")
 	if rc != 0 {
 		t.Fatalf("picked: rc = %d\n%s", rc, errOut)
 	}

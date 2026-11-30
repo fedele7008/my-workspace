@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -527,40 +526,11 @@ func (e *installEnv) rootFollowUp(names []string) {
 	fmt.Fprintln(e.stderr, "  my-workspace hook install")
 }
 
-// placeAddon obtains add-on name (the embedded copy when it is this core's
-// version, else a verified download from the install source) and puts it in
-// place through the checked staging of PlaceAddon. The manifest the add-on
-// reported while it was checked is returned too.
+// placeAddon obtains add-on name at the core's version (the embedded copy when
+// it is that version, else a verified download from the install source) and
+// puts it in place; see placeAddonVersion (addons_install.go).
 func (e *installEnv) placeAddon(name, from string) (install.Component, protocol.Manifest, error) {
-	o, err := obtainAddon(install.ObtainRequest{
-		Name:        name,
-		CoreVersion: Version,
-		Arch:        runtime.GOARCH,
-		StageDir:    e.layout.AddonDir,
-		Source:      e.source(from, Version),
-	})
-	if err != nil {
-		return install.Component{}, protocol.Manifest{}, err
-	}
-	if o.Cleanup != nil {
-		defer o.Cleanup()
-	}
-	var m protocol.Manifest
-	check := e.check(name)
-	c, err := install.PlaceAddon(install.PlaceRequest{
-		Name:    name,
-		Open:    o.Open,
-		WantSHA: o.SHA256,
-		Layout:  e.layout,
-		Check: func(path string) (protocol.Manifest, error) {
-			got, err := check(path)
-			m = got
-			return got, err
-		},
-		WantVersion: o.Version,
-		Source:      o.Source,
-	})
-	return c, m, err
+	return e.placeAddonVersion(name, "", from)
 }
 
 // addonSet is the add-ons an install places (adopted open question 1):
