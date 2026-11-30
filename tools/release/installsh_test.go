@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -369,6 +371,112 @@ func TestInstallShFetchLoopbackHTTP(t *testing.T) {
 		args = fetchArgs(t, shell, "wget", true, "http://localhost:8080/r/checksums.txt")
 		if strings.Contains(args, "--https-only") {
 			t.Errorf("%s: GNU wget for a loopback http source has --https-only:%s", shell, args)
+		}
+	}
+}
+
+// fakeLinuxBin returns a directory holding a uname that says Linux x86_64, so
+// the whole script can run on a macOS host.
+func fakeLinuxBin(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	body := "#!/bin/sh\ncase \"$1\" in -m) echo x86_64 ;; *) echo Linux ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// runWholeInstallSh runs the stamped script from start to end under shell
+// with a folder source whose core is core, and TMPDIR tmp.
+func runWholeInstallSh(t *testing.T, shell, tmp string, core []byte) shRun {
+	t.Helper()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "my-workspace_linux_amd64"), core, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(core)
+	line := hex.EncodeToString(sum[:]) + "  my-workspace_linux_amd64\n"
+	if err := os.WriteFile(filepath.Join(src, "checksums.txt"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(script, stampOrFail(t, testDefaultSource, testLatestSource), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(shell, script, "--yes")
+	cmd.Env = []string{
+		"HOME=" + t.TempDir(),
+		"PATH=" + fakeLinuxBin(t) + ":/usr/bin:/bin",
+		"TMPDIR=" + tmp,
+		"MW_INSTALL_SOURCE=" + src,
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	res := shRun{}
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("%q: %v", cmd.Args, err)
+		}
+		res.RC = ee.ExitCode()
+	}
+	res.Stdout, res.Stderr = stdout.String(), stderr.String()
+	return res
+}
+
+// C-WR-05: when the downloaded core cannot be started (a noexec temp folder
+// gives 126, a missing interpreter 127), the user is told what to do, and
+// nothing is left behind.
+func TestInstallShExecFailureHint(t *testing.T) {
+	core := []byte("#!/nonexistent/mw-interpreter\n")
+	checked := 0
+	for _, shell := range installShShells(t) {
+		tmp := t.TempDir()
+		r := runWholeInstallSh(t, shell, tmp, core)
+		if ents, _ := os.ReadDir(tmp); len(ents) > 0 {
+			t.Errorf("%s: install.sh left %d entries in TMPDIR", shell, len(ents))
+		}
+		if r.RC != 126 && r.RC != 127 {
+			// macOS's bash 3.2 reports a bad interpreter as 1; Linux shells
+			// (and the Docker lanes) use 126 or 127.
+			t.Logf("%s: exit status %d is not 126 or 127; hint not checked", shell, r.RC)
+			continue
+		}
+		checked++
+		for _, want := range []string{"could not run", "noexec", "TMPDIR"} {
+			if !strings.Contains(r.Stderr, want) {
+				t.Errorf("%s: stderr lacks %q:\n%s", shell, want, r.Stderr)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Skip("no shell here exits 126 or 127 for a core that cannot start")
+	}
+}
+
+// The core's own exit status passes through without the noexec hint.
+func TestInstallShNoHintOnCoreFailure(t *testing.T) {
+	core := []byte("#!/bin/sh\nexit 3\n")
+	for _, shell := range installShShells(t) {
+		r := runWholeInstallSh(t, shell, t.TempDir(), core)
+		if r.RC != 3 || strings.Contains(r.Stderr, "noexec") {
+			t.Errorf("%s: rc = %d, stderr %q, want exit 3 and no noexec hint", shell, r.RC, r.Stderr)
+		}
+	}
+}
+
+// The core is downloaded into a folder under TMPDIR, not /tmp.
+func TestInstallShHonoursTMPDIR(t *testing.T) {
+	core := []byte("#!/bin/sh\nprintf '%s\\n' \"$0\"\n")
+	for _, shell := range installShShells(t) {
+		tmp, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := runWholeInstallSh(t, shell, tmp, core)
+		if r.RC != 0 || !strings.HasPrefix(r.Stdout, tmp+"/") {
+			t.Errorf("%s: rc = %d, core ran as %q, want a path under %s\n%s", shell, r.RC, r.Stdout, tmp, r.Stderr)
 		}
 	}
 }

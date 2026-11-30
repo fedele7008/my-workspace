@@ -10,6 +10,8 @@
 # Everything else (add-ons, the shell hook, questions) is done by the core.
 #
 # Environment:
+#   TMPDIR             where the download is kept while it is checked and run
+#                      (default /tmp). Set it when /tmp is mounted noexec.
 #   MW_INSTALL_SOURCE  where to download from: an https URL or an absolute
 #                      folder path holding the release files. It may contain
 #                      {version}. The core is told the same source. Plain
@@ -204,7 +206,8 @@ main() {
   pick_source
   bin=my-workspace_linux_$arch
 
-  tmp=$(mktemp -d) || die "cannot create a temporary folder"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/mw-install.XXXXXX") ||
+    die "cannot create a temporary folder in ${TMPDIR:-/tmp}"
   trap cleanup EXIT
   trap 'cleanup; exit 1' INT TERM HUP
 
@@ -237,6 +240,12 @@ main() {
     export MW_INSTALL_SOURCE
     exec "$tmp/$bin" install "$@" </dev/null
   ) || status=$?
+  # 126 and 127 are what a shell says when it cannot start the program. On
+  # hardened machines the temp folder is often mounted noexec.
+  if [ "$status" -eq 126 ] || [ "$status" -eq 127 ]; then
+    say "could not run $bin from $tmp (exit $status)"
+    say "if that folder is mounted noexec, set TMPDIR to one that allows programs"
+  fi
   exit "$status"
 }
 

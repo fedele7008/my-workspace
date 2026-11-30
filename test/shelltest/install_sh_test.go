@@ -2,6 +2,8 @@ package shelltest
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -351,6 +353,42 @@ func TestInstallSh(t *testing.T) {
 		r := runSh(t, h, installShEnv(h, script, flags, "MW_INSTALL_SOURCE="+m.URL+"/bad-core"), curlPipe)
 		if r.RC == 0 || !strings.Contains(r.Stderr, "checksum mismatch") {
 			t.Fatalf("rc = %d, want a checksum mismatch refusal\n%s", r.RC, r.Stderr)
+		}
+		assertNothingInstalled(t, h)
+	})
+
+	t.Run("core cannot start", func(t *testing.T) {
+		// C-WR-05: a core that exits 126 or 127 (what a noexec temp folder
+		// gives) is explained, and nothing is left behind.
+		h := newInstallShHome(t)
+		bad := m.Copy(t, "9.9.9-test", "no-start-core")
+		name := "my-workspace_linux_" + runtime.GOARCH
+		body := []byte("#!/nonexistent/mw-interpreter\n")
+		if err := os.WriteFile(filepath.Join(bad, name), body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(body)
+		sums, err := os.ReadFile(filepath.Join(bad, "checksums.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(sums), "\n")
+		for i, l := range lines {
+			if strings.HasSuffix(l, "  "+name) {
+				lines[i] = hex.EncodeToString(sum[:]) + "  " + name
+			}
+		}
+		if err := os.WriteFile(filepath.Join(bad, "checksums.txt"), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := runSh(t, h, installShEnv(h, script, flags, "MW_INSTALL_SOURCE="+m.URL+"/no-start-core"), curlPipe)
+		if r.RC != 126 && r.RC != 127 {
+			t.Fatalf("rc = %d, want 126 or 127\n%s", r.RC, r.Stderr)
+		}
+		for _, want := range []string{"could not run", "noexec", "TMPDIR"} {
+			if !strings.Contains(r.Stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, r.Stderr)
+			}
 		}
 		assertNothingInstalled(t, h)
 	})
