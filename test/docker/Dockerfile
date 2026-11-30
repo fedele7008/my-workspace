@@ -1,7 +1,7 @@
 # Hermetic test lanes for my-workspace (D-18). Build from the repo root:
 #   docker build -f test/docker/Dockerfile --target latest -t mw-test-latest .
 #
-# Only go.mod, go.sum and the cmd, pkg, internal and test source trees are copied
+# Only go.mod, go.sum and the cmd, pkg, internal, test and tools source trees are copied
 # into the build stage, so .git, .planning and .claude never enter any image.
 
 # ---- build: static binaries, vet and host-safe unit tests ----------------------
@@ -16,12 +16,25 @@ COPY cmd ./cmd
 COPY pkg ./pkg
 COPY internal ./internal
 COPY test ./test
+COPY tools ./tools
 # This stage runs as root, so no test may depend on permission bits. Shell tests
-# skip here because the container sentinel exists only in the lane images.
-RUN go vet ./... && go test ./...
+# skip here because the container sentinel exists only in the lane images. The
+# rbt-oracle and shellnames-gen tool tests read repository files this stage does
+# not copy (the Makefile), so of tools/ only the release tool is tested here; the
+# host runs the rest.
+RUN go vet ./... && go test ./cmd/... ./pkg/... ./internal/... ./test/... ./tools/release/...
 RUN mkdir -p /out/bin /out/addons \
  && go build -trimpath -o /out/bin/ ./cmd/... \
  && for f in /out/bin/my-workspace-*; do [ -e "$f" ] || continue; mv "$f" /out/addons/; done
+# Release-style fixture core (Phase 04.2): stage the repo and rbt add-ons at
+# version 9.9.9-test for this image's architecture, then build a core with the
+# embedaddons tag that carries them. Lanes find it at /opt/mw/embedded/bin.
+RUN go run ./tools/release stage --version 9.9.9-test --arch "$(go env GOARCH)" \
+ && go vet -tags embedaddons ./internal/embedded \
+ && go test -tags embedaddons ./internal/embedded \
+ && mkdir -p /out/embedded/bin \
+ && go build -trimpath -buildvcs=false -tags embedaddons -ldflags "-X main.version=9.9.9-test" \
+      -o /out/embedded/bin/my-workspace ./cmd/my-workspace
 RUN go test -c -trimpath -o /out/bin/shelltest ./test/shelltest
 
 # ---- latest: bash 5.2, zsh 5.9, fish 4.9.3 (static release) ----------------------

@@ -1,5 +1,6 @@
 // Package fsutil holds the small file helpers behind the last-good cache: an
-// atomic write and a read that only trusts a regular file the caller owns.
+// atomic write, an atomic install of an executable, and a read that only trusts
+// a regular file the caller owns.
 package fsutil
 
 import (
@@ -58,6 +59,48 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// InstallFile streams r into a temp file next to dst (named .<base>.tmp-*),
+// sets mode, fsyncs and renames it over dst, so a reader or an exec of dst sees
+// the whole old file or the whole new one. The directory is created 0755 when
+// missing. A symlink at dst is replaced by the rename, never written through,
+// so the file it pointed to stays untouched. The temp file is removed on every
+// error. Renaming over a running executable is safe on Linux.
+func InstallFile(dst string, r io.Reader, mode os.FileMode) error {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err := io.Copy(tmp, r); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, dst); err != nil {
 		return err
 	}
 	ok = true

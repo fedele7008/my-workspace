@@ -10,7 +10,9 @@ import (
 	"my-workspace/pkg/protocol"
 )
 
-var version = "0.1.0"
+// version is overridden at release time with -ldflags "-X main.version=...", so
+// every released add-on reports the core release version.
+var version = "dev"
 
 func main() {
 	os.Exit(addonsdk.MainFull(protocol.Manifest{
