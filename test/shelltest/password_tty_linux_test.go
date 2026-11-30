@@ -37,6 +37,13 @@ type ptyResult struct {
 // set unless the caller adds it.
 func ptyRunFull(t *testing.T, h *Home, env, args []string, script []Key) ptyResult {
 	t.Helper()
+	return ptyRunExe(t, h, coreBin, env, args, script)
+}
+
+// ptyRunExe is ptyRunFull for the executable exe instead of the dev core (the
+// installer tests run release-style cores).
+func ptyRunExe(t *testing.T, h *Home, exe string, env, args []string, script []Key) ptyResult {
+	t.Helper()
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +54,7 @@ func ptyRunFull(t *testing.T, h *Home, env, args []string, script []Key) ptyResu
 	t.Cleanup(func() { _ = slave.Close() })
 
 	res := ptyResult{Before: ptyTermios(t, master)}
-	cmd := exec.Command(coreBin, args...)
+	cmd := exec.Command(exe, args...)
 	cmd.Dir = h.Dir
 	cmd.Env = mergeEnv(h.Env(), append([]string{"USER=bob"}, env...))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave

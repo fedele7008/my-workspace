@@ -1,0 +1,63 @@
+# Re-running install (Phase 04.2 plan 09, INST-05, D-07): a newer binary
+# upgrades the core and the installed add-ons in place and keeps config and
+# data byte for byte; the same binary repairs; an older binary is a downgrade,
+# refused without a terminal unless --yes (exit 2, nothing changed).
+[amd64] env ARCH=amd64
+[arm64] env ARCH=arm64
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env NEW=/opt/mw/embedded/bin/my-workspace
+cp /opt/mw/release/9.9.8-test/my-workspace_linux_$ARCH old-core
+chmod 0755 old-core
+
+# 9.9.8-test first, with repo; then the user's data.
+exec $WORK/old-core install --addons repo --yes --no-hook
+stderr '^core 9\.9\.8-test \(new\) at ~/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.8-test \(new\) at ~/\.local/lib/my-workspace/addons/my-workspace-repo$'
+cp seed-repo.yaml $XDG_CONFIG_HOME/my-workspace/repo.yaml
+cp $XDG_CONFIG_HOME/my-workspace/config.yaml config.before
+cp $XDG_CONFIG_HOME/my-workspace/repo.yaml repo.before
+
+# The 9.9.9-test binary upgrades the core and the kept add-on.
+exec $NEW install --yes --no-hook
+stderr '^core 9\.9\.8-test -> 9\.9\.9-test \(upgrade\) at ~/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.8-test -> 9\.9\.9-test \(upgrade\) at ~/\.local/lib/my-workspace/addons/my-workspace-repo$'
+cmp $XDG_CONFIG_HOME/my-workspace/config.yaml config.before
+cmp $XDG_CONFIG_HOME/my-workspace/repo.yaml repo.before
+exec $HOME/.local/bin/my-workspace version
+stdout '^my-workspace 9\.9\.9-test \(protocol 1\)$'
+exec $HOME/.local/lib/my-workspace/addons/my-workspace-repo __manifest
+stdout '"version":"9\.9\.9-test"'
+
+# The same binary again: a repair.
+exec $NEW install --yes --no-hook
+stderr '^core 9\.9\.9-test -> 9\.9\.9-test \(repair\) at ~/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.9-test -> 9\.9\.9-test \(repair\) at'
+
+# The older binary without a terminal and --yes: exit 2, nothing changed.
+cp $HOME/.local/bin/my-workspace core.before
+cp $HOME/.local/lib/my-workspace/addons/my-workspace-repo addon.before
+cp $XDG_STATE_HOME/my-workspace/installed.yaml record.before
+! exec $WORK/old-core install --no-hook
+stderr '^downgrade: core 9\.9\.9-test -> 9\.9\.8-test$'
+stderr '^downgrade: add-on repo 9\.9\.9-test -> 9\.9\.8-test$'
+stderr 'a downgrade needs --yes without a terminal; nothing was changed'
+exec sh -c '"$0" install --no-hook 2>/dev/null; echo "rc=$?"' $WORK/old-core
+stdout '^rc=2$'
+cmp $HOME/.local/bin/my-workspace core.before
+cmp $HOME/.local/lib/my-workspace/addons/my-workspace-repo addon.before
+cmp $XDG_STATE_HOME/my-workspace/installed.yaml record.before
+
+# With --yes: the downgrade, config and data still untouched.
+exec $WORK/old-core install --yes --no-hook
+stderr '^core 9\.9\.9-test -> 9\.9\.8-test \(downgrade\) at ~/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.9-test -> 9\.9\.8-test \(downgrade\) at'
+exec $HOME/.local/bin/my-workspace version
+stdout '^my-workspace 9\.9\.8-test \(protocol 1\)$'
+cmp $XDG_CONFIG_HOME/my-workspace/config.yaml config.before
+cmp $XDG_CONFIG_HOME/my-workspace/repo.yaml repo.before
+
+-- seed-repo.yaml --
+schema: 1
+# the user's own repo profiles live here

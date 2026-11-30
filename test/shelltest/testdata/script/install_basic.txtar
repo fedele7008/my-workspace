@@ -1,0 +1,76 @@
+# `my-workspace install` layout (Phase 04.2 plan 09, INST-01, INST-02, INST-06):
+# a first install without a terminal or --addons installs the core only and says
+# how to add add-ons; --addons places and records them; --prefix puts everything
+# under one folder and the installed core finds its add-ons next to itself; a
+# symlink at the core path is replaced, never written through; a dev core has no
+# add-ons to install; the PATH line is printed when ~/.local/bin is not on PATH.
+#
+# MW_ADDON_DIR is cleared so the D-06 default add-on dir applies.
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env PATH=/opt/mw/bin:/usr/bin:/bin
+env EMB=/opt/mw/embedded/bin/my-workspace
+
+# (a) No terminal, no --addons: the core only, and how to add add-ons.
+exec $EMB install --no-hook
+stderr '^core 9\.9\.9-test \(new\) at ~/\.local/bin/my-workspace$'
+stderr '^add add-ons with: my-workspace addons install <name> \(available: rbt, repo\)$'
+stderr '^~/\.local/bin is not on PATH; add this line to ~/\.bashrc:$'
+stderr '^  export PATH="\$HOME/\.local/bin:\$PATH"$'
+stderr '^open a new terminal \(or run exec \$SHELL\) to get the new functions$'
+! stdout .
+exists $HOME/.local/bin/my-workspace
+! exists $HOME/.local/lib/my-workspace/addons/my-workspace-repo
+grep '^    source: self$' $XDG_STATE_HOME/my-workspace/installed.yaml
+! grep '^addons:' $XDG_STATE_HOME/my-workspace/installed.yaml
+
+# (b) --addons repo: the add-on, enabled, recorded (mode 0600) as embedded.
+exec $EMB install --addons repo --yes --no-hook
+stderr '^core 9\.9\.9-test -> 9\.9\.9-test \(repair\) at ~/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.9-test \(new\) at ~/\.local/lib/my-workspace/addons/my-workspace-repo$'
+exists $HOME/.local/lib/my-workspace/addons/my-workspace-repo
+exec stat -c %a $XDG_STATE_HOME/my-workspace/installed.yaml
+stdout '^600$'
+grep '^    repo:$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep '^        source: embedded$' $XDG_STATE_HOME/my-workspace/installed.yaml
+grep 'enabled: true' $XDG_CONFIG_HOME/my-workspace/config.yaml
+
+# (c) A relative --prefix is a usage error (exit 2), nothing written.
+! exec $EMB install --prefix rel/dir --no-hook
+stderr 'is not an absolute path'
+exec sh -c '"$0" install --prefix rel/dir --no-hook 2>/dev/null; echo "rc=$?"' $EMB
+stdout '^rc=2$'
+! exists rel
+
+# (d) --prefix: core and add-on under it; the installed core finds the add-on
+# next to itself (another HOME, so the default add-on dir holds nothing).
+env HOME=$WORK/home2
+exec $EMB install --prefix $WORK/p --addons repo --yes --no-hook
+stderr '^core 9\.9\.9-test \(new\) at .*/p/bin/my-workspace$'
+exists $WORK/p/bin/my-workspace
+exists $WORK/p/lib/my-workspace/addons/my-workspace-repo
+exec $WORK/p/bin/my-workspace addons
+stdout 'repo .*/p/lib/my-workspace/addons/my-workspace-repo'
+env HOME=$WORK/home
+
+# (e) A symlink at the core path is replaced by a regular file; the file it
+# pointed at keeps its bytes.
+chmod 0755 linktarget
+cp linktarget linktarget.orig
+rm $HOME/.local/bin/my-workspace
+symlink $HOME/.local/bin/my-workspace -> $WORK/linktarget
+exec $EMB install --yes --no-hook
+! exec test -L $HOME/.local/bin/my-workspace
+exec $HOME/.local/bin/my-workspace version
+stdout '^my-workspace 9\.9\.9-test \(protocol 1\)$'
+cmp linktarget linktarget.orig
+
+# (f) The dev core carries no add-ons: refused before anything is written.
+cp $XDG_STATE_HOME/my-workspace/installed.yaml record.before
+! exec /opt/mw/bin/my-workspace install --addons repo --yes --no-hook
+stderr 'no embedded add-ons'
+cmp $XDG_STATE_HOME/my-workspace/installed.yaml record.before
+
+-- linktarget --
+#!/bin/sh
+echo hand-built

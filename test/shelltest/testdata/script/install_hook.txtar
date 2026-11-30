@@ -1,0 +1,63 @@
+# The hook offer of `my-workspace install` (Phase 04.2 plan 09, D-08): offered
+# for $SHELL's shell and every shell whose rc file exists, for the INSTALLED
+# core (never /opt/mw/..., the copy the install runs from). Without a terminal
+# and --yes only the line is printed and nothing is written; --yes writes the
+# block; --no-hook skips; --shell picks the shells.
+env MW_ADDON_DIR=
+env SHELL=/bin/bash
+env ZDOTDIR=
+env EMB=/opt/mw/embedded/bin/my-workspace
+mkdir $HOME
+cp seed/bashrc $HOME/.bashrc
+cp seed/zshrc $HOME/.zshrc
+
+# (a) No terminal, no --yes: the line for each rc file, files unchanged, exit 0.
+exec $EMB install --addons none
+stderr '^add this line to ~/\.bashrc:$'
+stderr '^  eval "\$\(''.*/home/\.local/bin/my-workspace'' init bash\)"$'
+stderr '^add this line to ~/\.zshrc:$'
+stderr '^  eval "\$\(''.*/home/\.local/bin/my-workspace'' init zsh\)"$'
+! stderr '/opt/mw/'
+cmp $HOME/.bashrc seed/bashrc
+cmp $HOME/.zshrc seed/zshrc
+! exists $XDG_STATE_HOME/my-workspace/backups
+
+# (b) --yes: both rc files hold one block calling the installed core.
+exec $EMB install --yes
+stderr '^hook: installed in .*/home/\.bashrc$'
+stderr '^hook: installed in .*/home/\.zshrc$'
+stderr '^hook: backup in '
+grep -count=1 '^# >>> my-workspace >>>$' $HOME/.bashrc
+grep -count=1 '^# >>> my-workspace >>>$' $HOME/.zshrc
+grep '/home/\.local/bin/my-workspace'' init bash\)"$' $HOME/.bashrc
+grep '/home/\.local/bin/my-workspace'' init zsh\)"$' $HOME/.zshrc
+grep '^export EDITOR=vi$' $HOME/.bashrc
+! grep '/opt/mw/' $HOME/.bashrc
+! grep '/opt/mw/' $HOME/.zshrc
+cp $HOME/.zshrc zshrc.hooked
+
+# Again: nothing to change.
+exec $EMB install --yes
+stderr '^hook: already installed$'
+
+# (c) --no-hook leaves the rc files alone.
+cp seed/bashrc $HOME/.bashrc
+exec $EMB install --yes --no-hook
+! stderr 'hook'
+cmp $HOME/.bashrc seed/bashrc
+cmp $HOME/.zshrc zshrc.hooked
+
+# (d) --shell fish --yes: config.fish is created with the block; nothing else.
+! exists $XDG_CONFIG_HOME/fish/config.fish
+exec $EMB install --shell fish --yes
+stderr '^hook: installed in .*/fish/config\.fish$'
+grep -count=1 '^# >>> my-workspace >>>$' $XDG_CONFIG_HOME/fish/config.fish
+grep '/home/\.local/bin/my-workspace'' init fish \| source$' $XDG_CONFIG_HOME/fish/config.fish
+! grep '/opt/mw/' $XDG_CONFIG_HOME/fish/config.fish
+cmp $HOME/.bashrc seed/bashrc
+
+-- seed/bashrc --
+export EDITOR=vi
+alias ll='ls -l'
+-- seed/zshrc --
+setopt no_beep

@@ -15,8 +15,8 @@ stderr 'this my-workspace build has no embedded add-ons'
 
 # The release-style fixture core installs itself and the repo add-on.
 exec /opt/mw/embedded/bin/my-workspace install --addons repo --yes --no-hook
-stderr '^core 9\.9\.9-test -> .*/home/\.local/bin/my-workspace$'
-stderr '^add-on repo 9\.9\.9-test -> .*/home/\.local/lib/my-workspace/addons/my-workspace-repo$'
+stderr '^core 9\.9\.9-test \(new\) at ~/\.local/bin/my-workspace$'
+stderr '^add-on repo 9\.9\.9-test \(new\) at ~/\.local/lib/my-workspace/addons/my-workspace-repo$'
 exists $HOME/.local/bin/my-workspace
 exists $HOME/.local/lib/my-workspace/addons/my-workspace-repo
 
