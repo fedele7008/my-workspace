@@ -1,0 +1,5 @@
+.planning/
+/dist/
+/build/
+/bin/
+/internal/embedded/assets/
