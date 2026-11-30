@@ -203,10 +203,10 @@ sh test/release/check-dist.sh ~/mw-review-0.1.0 0.1.0</code></pre>
 </ol>
 <pre><code>gh release edit v0.1.0 --draft=false</code></pre>
 <ol start="10">
-<li>**Replace the <code>OWNER</code> placeholder (outward when pushed, needs the maintainer's go-ahead).** The user guide writes <code>OWNER</code> where the GitHub account goes: on the install, getting-started and landing pages, in both languages. <code>grep -rl OWNER docs/site</code> lists them. Replace it with the real account, run <code>sh docs/check-docs.sh</code>, commit, and push only after a go-ahead.</li>
+<li><strong>Replace the <code>OWNER</code> placeholder (outward when pushed, needs the maintainer's go-ahead).</strong> The user guide writes <code>OWNER</code> where the GitHub account goes: on the install, getting-started and landing pages, in both languages. <code>grep -rl OWNER docs/site</code> lists them. Replace it with the real account, run <code>sh docs/check-docs.sh</code>, commit, and push only after a go-ahead.</li>
 </ol>
 <h3 id="setting-up-an-internal-mirror"><a class="anchor" href="#setting-up-an-internal-mirror">Setting up an internal mirror</a></h3>
-<p>Machines that reach only a company network install from an internal mirror. There is no mirror tool: a mirror is a copy of one release folder, with the same file names, on any web server or shared folder those machines reach. The user's side is in <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>. These steps are the maintainer's side:</p>
+<p>Machines that reach only a company network install from an internal mirror. There is no mirror tool: a mirror is a copy of one release folder, with the same file names, on any https web server or shared folder those machines reach (plain http is refused, except for localhost). The user's side is in <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>. These steps are the maintainer's side:</p>
 <ol>
 <li>Download every file of the published release into a folder named after its version, and check it:</li>
 </ol>

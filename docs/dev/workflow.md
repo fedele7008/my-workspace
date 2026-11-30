@@ -208,7 +208,7 @@ gh release edit v0.1.0 --draft=false
 
 ### Setting up an internal mirror
 
-Machines that reach only a company network install from an internal mirror. There is no mirror tool: a mirror is a copy of one release folder, with the same file names, on any web server or shared folder those machines reach. The user's side is in [Set up an internal mirror](../site/en/install.html#set-up-an-internal-mirror). These steps are the maintainer's side:
+Machines that reach only a company network install from an internal mirror. There is no mirror tool: a mirror is a copy of one release folder, with the same file names, on any https web server or shared folder those machines reach (plain http is refused, except for localhost). The user's side is in [Set up an internal mirror](../site/en/install.html#set-up-an-internal-mirror). These steps are the maintainer's side:
 
 1. Download every file of the published release into a folder named after its version, and check it:
 
