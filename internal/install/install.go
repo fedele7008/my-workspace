@@ -21,44 +21,63 @@ import (
 // addonPrefix is the add-on executable prefix (addon.Prefix).
 const addonPrefix = "my-workspace-"
 
-// InstallCore copies the running core exe to l.CorePath. exe is opened before
-// anything is replaced; when exe already is l.CorePath nothing is copied and the
-// file is only hashed. Version and InstalledAt are the caller's to fill.
-func InstallCore(exe string, l Layout) (Component, error) {
-	f, err := os.Open(exe)
-	if err != nil {
-		return Component{}, fmt.Errorf("open the running core: %w", err)
+// Embedded payload access, variables so tests can stand in for a release
+// build's payload (a dev build embeds nothing).
+var (
+	embeddedIndex = embedded.Index
+	embeddedOpen  = embedded.Open
+)
+
+// embeddedEntry is the index entry of the embedded add-on name, if this build
+// carries it.
+func embeddedEntry(name string) (embedded.Entry, bool) {
+	entries, _, ok := embeddedIndex()
+	if !ok {
+		return embedded.Entry{}, false
 	}
-	defer f.Close()
-	h := sha256.New()
-	same := false
-	if src, serr := f.Stat(); serr == nil {
-		if dst, derr := os.Stat(l.CorePath); derr == nil && os.SameFile(src, dst) {
-			same = true
+	for _, e := range entries {
+		if e.Name == name {
+			return e, true
 		}
 	}
-	if same {
-		if _, err := io.Copy(h, f); err != nil {
-			return Component{}, fmt.Errorf("read %s: %w", exe, err)
-		}
-	} else if err := fsutil.InstallFile(l.CorePath, io.TeeReader(f, h), 0o755); err != nil {
-		return Component{}, fmt.Errorf("install core to %s: %w", l.CorePath, err)
+	return embedded.Entry{}, false
+}
+
+// embeddedOpener opens the embedded add-on name for PlaceAddon.
+func embeddedOpener(name string) func() (io.ReadCloser, error) {
+	return func() (io.ReadCloser, error) {
+		r, _, err := embeddedOpen(name)
+		return r, err
 	}
-	return Component{
-		Path:     l.CorePath,
-		SHA256:   hex.EncodeToString(h.Sum(nil)),
-		Source:   SourceSelf,
-		Protocol: protocol.Version,
-		OS:       runtime.GOOS,
-		Arch:     runtime.GOARCH,
-	}, nil
+}
+
+// PlaceEmbeddedChecked is PlaceAddon for the embedded add-on name: the bytes
+// come out of this binary, are checked against the index sha256, run once
+// through check and only then renamed into place. InstalledAt is set.
+func PlaceEmbeddedChecked(name string, l Layout, check func(path string) (protocol.Manifest, error)) (Component, error) {
+	e, ok := embeddedEntry(name)
+	if !ok {
+		return Component{}, embedded.ErrNotEmbedded
+	}
+	return PlaceAddon(PlaceRequest{
+		Name:        name,
+		Open:        embeddedOpener(name),
+		WantSHA:     e.SHA256,
+		MaxBytes:    embedded.MaxAddonBytes,
+		Layout:      l,
+		Check:       check,
+		WantVersion: e.Version,
+		Source:      SourceEmbedded,
+	})
 }
 
 // PlaceEmbedded writes the embedded add-on name to its path under l, checking
 // the uncompressed bytes against the index sha256 while they stream. On a
 // mismatch the written file is removed. InstalledAt is the caller's to fill.
+// It does not run the add-on; PlaceEmbeddedChecked does, and new callers use
+// that.
 func PlaceEmbedded(name string, l Layout) (Component, error) {
-	r, entry, err := embedded.Open(name)
+	r, entry, err := embeddedOpen(name)
 	if err != nil {
 		return Component{}, err
 	}
