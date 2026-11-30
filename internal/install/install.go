@@ -6,15 +6,9 @@
 package install
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"io"
-	"os"
-	"runtime"
 
 	"my-workspace/internal/embedded"
-	"my-workspace/internal/fsutil"
 	"my-workspace/pkg/protocol"
 )
 
@@ -69,35 +63,4 @@ func PlaceEmbeddedChecked(name string, l Layout, check func(path string) (protoc
 		WantVersion: e.Version,
 		Source:      SourceEmbedded,
 	})
-}
-
-// PlaceEmbedded writes the embedded add-on name to its path under l, checking
-// the uncompressed bytes against the index sha256 while they stream. On a
-// mismatch the written file is removed. InstalledAt is the caller's to fill.
-// It does not run the add-on; PlaceEmbeddedChecked does, and new callers use
-// that.
-func PlaceEmbedded(name string, l Layout) (Component, error) {
-	r, entry, err := embeddedOpen(name)
-	if err != nil {
-		return Component{}, err
-	}
-	defer r.Close()
-	dst := l.AddonPath(name)
-	h := sha256.New()
-	if err := fsutil.InstallFile(dst, io.TeeReader(r, h), 0o755); err != nil {
-		return Component{}, fmt.Errorf("install add-on %s to %s: %w", name, dst, err)
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != entry.SHA256 {
-		_ = os.Remove(dst)
-		return Component{}, fmt.Errorf("checksum mismatch for embedded %s", name)
-	}
-	return Component{
-		Version:  entry.Version,
-		Path:     dst,
-		SHA256:   entry.SHA256,
-		Source:   SourceEmbedded,
-		Protocol: entry.Protocol,
-		OS:       runtime.GOOS,
-		Arch:     runtime.GOARCH,
-	}, nil
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -123,22 +124,7 @@ func runHook(cmd *cobra.Command, name string, remove bool, args []string, yes bo
 	}
 
 	// Compute every plan before anything is written: one refusal stops them all.
-	plans := make([]rchook.Plan, 0, len(shells))
-	failed := false
-	for _, sh := range shells {
-		var p rchook.Plan
-		if remove {
-			p, err = rchook.PlanRemove(sh, os.Getenv)
-		} else {
-			p, err = rchook.PlanInstall(sh, corePath, os.Getenv)
-		}
-		if err != nil {
-			fmt.Fprintf(stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
-			failed = true
-			continue
-		}
-		plans = append(plans, p)
-	}
+	plans, failed := planHooks(stderr, shells, corePath, remove)
 	if failed {
 		return &exitError{code: 1}
 	}
@@ -167,7 +153,43 @@ func runHook(cmd *cobra.Command, name string, remove bool, args []string, yes bo
 		}
 	}
 
-	session := backup.New(dirs.State, time.Now())
+	return applyHooks(stderr, dirs.State, plans, remove)
+}
+
+// planHooks computes the hook plan of every shell in shells: the block calling
+// the core at corePath for an install, the block's removal when remove is set
+// (corePath is not used then). A shell whose plan fails (an unterminated block,
+// an unreadable rc file) is reported on stderr and left out; failed reports
+// that some shell was. Nothing is written. hook, install and uninstall share it,
+// so install can hook the installed core rather than the copy it runs from.
+func planHooks(stderr io.Writer, shells []dialect.Shell, corePath string, remove bool) ([]rchook.Plan, bool) {
+	plans := make([]rchook.Plan, 0, len(shells))
+	failed := false
+	for _, sh := range shells {
+		var (
+			p   rchook.Plan
+			err error
+		)
+		if remove {
+			p, err = rchook.PlanRemove(sh, os.Getenv)
+		} else {
+			p, err = rchook.PlanInstall(sh, corePath, os.Getenv)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "my-workspace: %s\n", matcher.Sanitize(err.Error()))
+			failed = true
+			continue
+		}
+		plans = append(plans, p)
+	}
+	return plans, failed
+}
+
+// applyHooks writes every plan that changes its rc file, the old bytes first
+// copied into one backup session under stateDir, and reports each file and the
+// backup folder on stderr. It stops at the first write that fails.
+func applyHooks(stderr io.Writer, stateDir string, plans []rchook.Plan, remove bool) error {
+	session := backup.New(stateDir, time.Now())
 	verb := "installed in"
 	if remove {
 		verb = "removed from"
