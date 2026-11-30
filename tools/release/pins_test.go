@@ -224,3 +224,144 @@ func TestImagesPinned(t *testing.T) {
 		}
 	}
 }
+
+// pinnedAction is the only accepted form of a workflow `uses:`: an action
+// pinned to a full commit SHA.
+var pinnedAction = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$`)
+
+// workflowSteps returns every step of every job.
+func workflowSteps(t *testing.T, doc map[string]any) []map[string]any {
+	t.Helper()
+	var steps []map[string]any
+	for name, j := range mapOf(t, "jobs", doc["jobs"]) {
+		job := mapOf(t, "jobs."+name, j)
+		list, ok := job["steps"].([]any)
+		if !ok {
+			t.Fatalf("jobs.%s.steps: want a list", name)
+		}
+		for i, s := range list {
+			steps = append(steps, mapOf(t, fmt.Sprintf("jobs.%s.steps[%d]", name, i), s))
+		}
+	}
+	return steps
+}
+
+func TestReleaseWorkflow(t *testing.T) {
+	const file = ".github/workflows/release.yml"
+	raw := string(readRepoFile(t, file))
+	doc := yamlDoc(t, file)
+
+	// Trigger: only a pushed v* tag.
+	on := mapOf(t, file+" on", doc["on"])
+	if len(on) != 1 || on["push"] == nil {
+		t.Fatalf("%s: on = %v, want only push", file, on)
+	}
+	push := mapOf(t, file+" on.push", on["push"])
+	if len(push) != 1 || !equalList(strList(t, "on.push.tags", push["tags"]), "v*") {
+		t.Errorf("%s: on.push = %v, want only tags [v*]", file, push)
+	}
+
+	// Permissions: contents: write at most, nothing broader, anywhere.
+	sawWrite := false
+	var perms []any
+	if p, ok := doc["permissions"]; ok {
+		perms = append(perms, p)
+	}
+	for name, j := range mapOf(t, "jobs", doc["jobs"]) {
+		if p, ok := mapOf(t, "jobs."+name, j)["permissions"]; ok {
+			perms = append(perms, p)
+		} else if _, top := doc["permissions"]; !top {
+			t.Errorf("%s: job %s has no permissions block (the default token is broad)", file, name)
+		}
+	}
+	for _, p := range perms {
+		m, ok := p.(map[string]any)
+		if !ok {
+			t.Errorf("%s: permissions %v: want a mapping (no read-all/write-all)", file, p)
+			continue
+		}
+		for k, v := range m {
+			if k != "contents" || (v != "read" && v != "write") {
+				t.Errorf("%s: permission %s: %v is broader than contents: write", file, k, v)
+			}
+			if v == "write" {
+				sawWrite = true
+			}
+		}
+	}
+	if !sawWrite {
+		t.Errorf("%s: no contents: write permission for the draft release", file)
+	}
+
+	steps := workflowSteps(t, doc)
+	var runs []string
+	var goreleaser map[string]any
+	for _, s := range steps {
+		if u, ok := s["uses"].(string); ok {
+			if !pinnedAction.MatchString(u) {
+				t.Errorf("%s: uses %q is not pinned to a 40-hex commit SHA", file, u)
+			}
+			if strings.HasPrefix(u, "goreleaser/goreleaser-action@") {
+				goreleaser = s
+			}
+		}
+		if r, ok := s["run"].(string); ok {
+			runs = append(runs, r)
+		}
+	}
+	if goreleaser == nil {
+		t.Fatalf("%s: no goreleaser/goreleaser-action step", file)
+	}
+	with := mapOf(t, "goreleaser step with", goreleaser["with"])
+	if v, _ := with["version"].(string); v != "v2.20.3" {
+		t.Errorf("%s: goreleaser version %q, want v2.20.3", file, v)
+	}
+	if a, _ := with["args"].(string); a != "release --clean --skip=publish" {
+		t.Errorf("%s: goreleaser args %q, want \"release --clean --skip=publish\"", file, a)
+	}
+
+	// The built-in sources come from the repository the workflow runs in.
+	for _, name := range []string{"MW_DEFAULT_SOURCE", "MW_LATEST_SOURCE"} {
+		hits := 0
+		for _, line := range strings.Split(raw, "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+			if !ok || k != name {
+				continue
+			}
+			hits++
+			if !strings.Contains(v, "https://github.com/${{ github.repository }}/") {
+				t.Errorf("%s: %s =%s, want it built from ${{ github.repository }}", file, name, v)
+			}
+		}
+		if hits == 0 {
+			t.Errorf("%s: %s is not set", file, name)
+		}
+	}
+	if n, m := strings.Count(raw, "github.com/"), strings.Count(raw, "github.com/${{ github.repository }}"); n != m {
+		t.Errorf("%s: %d github.com/ URLs but only %d use ${{ github.repository }} (no hard-coded owner)", file, n, m)
+	}
+
+	want := map[string]func(string) bool{
+		"a step runs go test ./...": func(r string) bool { return strings.Contains(r, "go test ./...") },
+		"a step runs check-dist.sh": func(r string) bool { return strings.Contains(r, "sh test/release/check-dist.sh ") },
+		"a step creates a draft release with --verify-tag": func(r string) bool {
+			return strings.Contains(r, "gh release create") && strings.Contains(r, "--draft") && strings.Contains(r, "--verify-tag")
+		},
+	}
+	for what, ok := range want {
+		found := false
+		for _, r := range runs {
+			if ok(r) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: missing: %s", file, what)
+		}
+	}
+	for _, r := range runs {
+		if strings.Contains(r, "gh release create") && !strings.Contains(r, "--draft") {
+			t.Errorf("%s: a release is created without --draft", file)
+		}
+	}
+}
