@@ -37,7 +37,7 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 | `internal/dialect/templates` | 생성되는 함수와 그 완성기의 bash, zsh, fish 템플릿 | `bash.tmpl`, `zsh.tmpl`, `fish.tmpl` |
 | `internal/dialect/shellnames` | 실제 셸에서 뽑아 낸 셸별 내장 명령과 예약어 | `README.md` |
 | `internal/diag` | stderr에 한 줄 경고 출력 | `Warning`, `Write` |
-| `internal/fsutil` | 안전한 파일 도우미 | `WriteFileAtomic`, `ReadOwnedRegular`, `ReadResolved`, `UpdateFile`, `GCStaleMatching` |
+| `internal/fsutil` | 안전한 파일 도우미 | `WriteFileAtomic`, `ReadOwnedRegular`, `ReadResolved`, `UpdateFile`, `GCStaleMatching`, `InstallFile`, `WithLock` |
 | `internal/yamlio` | YAML 라이브러리를 감싸는 유일한 래퍼 | `Unmarshal`, `UnmarshalNode`, `Marshal`, `Encode`, `MapSetScalar`, `SeqAppend`, `SetScalar`, `EnsureKey` |
 | `internal/matcher` | 퍼지 매칭과 화면 표시용 텍스트 정리 | `Find`, `Join`, `Sanitize` |
 | `internal/table` | 목록을 머리글 줄 아래에 맞춰 정렬한 평범한 열로 출력. 저장소 안의 두 애드온이 함께 써요. | `Write`, `WriteBare` |
@@ -49,7 +49,7 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 
 메모:
 
-- **`internal/cli`**에는 공개 명령 `init`, `config init`, `config edit`, `addons`(`enable`, `disable`, `rename` 포함), `export`, `import`, `inspect`, `hook`, `doctor`, `help`, `version`과, 생성된 코드가 부르는 숨겨진 명령 `run`, `query`, `pick`, `__complete-fn`이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, `run`은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 `completion` 명령은 꺼 두었어요. `help.go`는 `mw help`와 진입 이름을, `complete.go`는 `__complete-fn`을 만들고, `complete_entry.go`는 진입 함수가 쓰는 cobra `__complete`의 값 완성기를 붙여요. `addons_enable.go`에는 enable, disable, rename, 충돌 검사, 설정 패치가, `config_edit.go`에는 복구 루프가 있는 `config edit`이 있어요. `import.go`의 `askTree`는 작업 트리의 폴더별 질문을 해요. `run.go`는 생성된 래퍼 함수가 넘기는 숨은 플래그 `--wrap COMMAND`도 받아요. 이 플래그가 있으면 애드온이 시작되기 전에 실패해도 인자를 그대로 둔 채 진짜 명령을 실행해요(`execWrapped`). `notify.go`는 이벤트를 목록에 올린 다른 모든 애드온에게 그 이벤트를 알리는 숨은 `notify` 명령이에요. `addons_enable.go`는 감싸는 애드온을 처음 켤 때도 안내해요. 덮어쓰기가 무슨 일을 하는지 알려 주고, 가리게 되는 명령에 대해 한 번 묻거나 `--allow-shadow`를 받아요. `export.go`에는 `--with-rbt-cookies`와 `--with-rbt-tokens`가 있어요. 이름 없이 `addons enable`이나 `addons disable`을 실행하면 그 동사가 바꿀 수 있는 애드온 위에 피커가 열려요(`pickAddon`). 터미널이 없으면 후보를 나열하고 75로 끝나요. `config edit`은 편집기를 열기 전에 빠진 키를 채워요. `config.yaml`은 `fillConfigYAML`이 채우고, 애드온 파일은 `editAddonFile`이 `__fill` 호출로 애드온에 부탁해요.
+- **`internal/cli`**에는 공개 명령 `init`, `config init`, `config edit`, `addons`(`enable`, `disable`, `rename`, `list`, `install`, `uninstall` 포함), `install`, `uninstall`, `export`, `import`, `inspect`, `hook`, `doctor`, `help`, `version`과, 생성된 코드가 부르는 숨겨진 명령 `run`, `query`, `pick`, `__complete-fn`이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, `run`은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 `completion` 명령은 꺼 두었어요. `help.go`는 `mw help`와 진입 이름을, `complete.go`는 `__complete-fn`을 만들고, `complete_entry.go`는 진입 함수가 쓰는 cobra `__complete`의 값 완성기를 붙여요. `addons_enable.go`에는 enable, disable, rename, 충돌 검사, 설정 패치가, `config_edit.go`에는 복구 루프가 있는 `config edit`이 있어요. `import.go`의 `askTree`는 작업 트리의 폴더별 질문을 해요. `run.go`는 생성된 래퍼 함수가 넘기는 숨은 플래그 `--wrap COMMAND`도 받아요. 이 플래그가 있으면 애드온이 시작되기 전에 실패해도 인자를 그대로 둔 채 진짜 명령을 실행해요(`execWrapped`). `notify.go`는 이벤트를 목록에 올린 다른 모든 애드온에게 그 이벤트를 알리는 숨은 `notify` 명령이에요. `addons_enable.go`는 감싸는 애드온을 처음 켤 때도 안내해요. 덮어쓰기가 무슨 일을 하는지 알려 주고, 가리게 되는 명령에 대해 한 번 묻거나 `--allow-shadow`를 받아요. `export.go`에는 `--with-rbt-cookies`와 `--with-rbt-tokens`가 있어요. 이름 없이 `addons enable`이나 `addons disable`을 실행하면 그 동사가 바꿀 수 있는 애드온 위에 피커가 열려요(`pickAddon`). 터미널이 없으면 후보를 나열하고 75로 끝나요. `config edit`은 편집기를 열기 전에 빠진 키를 채워요. `config.yaml`은 `fillConfigYAML`이 채우고, 애드온 파일은 `editAddonFile`이 `__fill` 호출로 애드온에 부탁해요. 설치 명령에는 전용 파일이 있어요. `install.go`는 `install`(애드온 선택, 버전 관문, 훅, PATH 안내)이고, `install_common.go`에는 설치 명령들이 함께 쓰는 것이(`openInstallEnv`, `exitNeedsYes`), `install_form.go`에는 첫 설치의 체크리스트가 있어요. `uninstall.go`는 정리 가드(`purgeGuard`)를 포함한 `uninstall`이고, `addons_list.go`, `addons_install.go`, `addons_uninstall.go`는 `addons`의 세 하위 명령이에요.
 - **`internal/config`**는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요. `ui.go`에는 `ui:` 절(`UI`, `DefaultUI`, `WithDefaults`, `LoadUI`, `ResolveSymbols`)이 있어요. 이 절은 키 하나씩 파싱해서, 잘못된 표시 값은 경고만 내고 파일을 깨뜨리지 않아요. 애드온 아래의 `wraps`에는 감싸는 명령마다 `mode`(`override` 또는 `side-by-side`)와 탈출구의 `original` 이름이 들어가요. 잘못된 명령 이름은 버리고, 알 수 없는 mode는 경고와 함께 그 wrap을 건너뛰어요. `knownkeys.go`에는 `KnownKeys`가 있어요. `config.yaml`의 모든 키를 빈 값, 한 줄 주석과 함께 담은 하나뿐인 표예요. `StarterYAML`과 키 채우기가 둘 다 이 표를 읽어요. 빈 값이 키가 없을 때와 똑같이 읽히는 키만 채우기 때문에, 채워도 파일의 뜻은 바뀌지 않아요.
 - **`internal/paths`**는 주입받은 조회 함수로 환경 변수를 읽고, `os/user`나 `os.UserConfigDir`은 절대 쓰지 않아요.
 - **`internal/initgen`**은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. `Check`는 `Generate`와 같은 일을 하지만 아무것도 쓰지 않아서, `doctor`가 설정을 바꾸지 않고 살펴볼 수 있어요. `names.go`에는 애드온에 알려 주는 이름인 `ResolvedNames`와, 이름 하나를 셸 하나에서 거부하는 문구인 `CheckName`이 있어요. `generate.go`는 완성기 prelude도 한 번 쓰고 함수마다 스텁을 뒤에 써요. `names.go`는 wrap의 이름도 정해요. 덮어쓰기 방식에서는 래퍼가 감싸는 명령의 이름을, 나란히 두기 방식에서는 `COMMAND-enhanced`를 가져가고, 탈출구 `COMMAND-ordinary`는 덮어쓰기 방식에만 있어요(`wrapMode`, `commandClaimant`, `originalClaimant`). `generate.go`는 두 종류(`KindWrap`, `KindOriginal`)를 렌더링하고, 그동안 `PATH`는 보지 않아요.
@@ -57,7 +57,7 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 - **`internal/directive`**는 애드온이 셸에 요청하는 변경인 [디렉티브(directive)](../../site/ko/glossary.html#directive)를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.
 - **`internal/dialect`**는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요. 완성기 스텁도 렌더링하고(`RenderCompletePrelude`, `RenderComplete`, `RenderEntryComplete`), `HasCompletion`은 어느 셸에 스텁이 있는지 알려 줘요. `RenderWrap`은 진짜 명령으로 되돌아가는 래퍼 함수를, `RenderWrapOriginal`은 코어를 거치지 않는 탈출구를 렌더링해요. 세 템플릿 모두 둘을 갖고 있어요.
 - **`internal/dialect/shellnames`**에는 `<lane>-<shell>-builtins` 또는 `-reserved`라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 `make gen-shell-names`로 다시 만드세요.
-- **`internal/fsutil`**은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 `UpdateFile`을 제공해요.
+- **`internal/fsutil`**은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 `UpdateFile`을 제공해요. `InstallFile`은 파일을 대상 옆에 쓴 뒤 이름을 바꿔 제자리에 놓아요. 그래서 그 자리의 심볼릭 링크는 따라가지 않고 바꿔 끼워요. `WithLock`은 잠금 파일을 잡은 채로 함수를 실행하고, 설치 프로그램은 이것으로 작업 전체를 잠가요.
 - **`internal/yamlio`**는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요. `patch.go`는 원본 바이트의 스칼라 하나만 바꾸고 나머지는 그대로 둬요(`SetScalar`는 짐작하는 대신 `ErrUnsupportedLayout`으로 거부해요). 값에 알맞은 태그를 붙이는 노드 트리 대체 경로도 있어요(`SetPathTagged`, `MapSetTagged`). `EnsureKey`와 `EnsureKeyComment`는 빠진 키를 빈 값으로 더하고, 원하면 같은 줄에 주석도 달아요. 이미 있는 키는 값이 무엇이든 바이트 하나 바꾸지 않고 그대로 둬요. `EnsurePath`는 같은 일을 노드 트리로 하는 형태예요.
 - **`internal/matcher`**에는 repo 애드온의 이동과 피커가 함께 쓰는 [퍼지 매칭(fuzzy matching)](../../site/ko/glossary.html#fuzzy-match)이 있어요. `Sanitize`는 제어 문자와 양방향 문자를 없애요.
 - **`internal/picker`**는 Bubble Tea로 만든 코어의 [피커(picker)](../../site/ko/glossary.html#picker)와 일반 텍스트 대체 출력이에요. 피커는 코어만, `/dev/tty`에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. `typeahead.go`의 `pendingReader`는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. `typeahead_linux.go`는 터미널을 직접 raw 모드로 바꾸고 `TIOCINQ`로 이미 큐에 있는 바이트 수를 세요. `typeahead_other.go`는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요. `Options`와 `DefaultOptions`에는 `RunWith`와 `NewWith`가 받는 표시 설정(행 수, 레이아웃, 프롬프트, 커서, 표시, 색)이 있고, 요청의 `Title`은 첫 줄로 그려지며 `WritePlain`도 가장 먼저 출력해요. 요청에는 `Sections`도 담을 수 있어요. 저마다 제목과 머리글을 가진 항목 묶음이에요. `Normalize`는 어떤 요청이든 섹션 목록으로 바꾸고, `Count`는 그 안의 항목 수를 세요. 피커에서는 Tab과 Shift-Tab으로 섹션 사이를 건너뛰고(`jumpSection`), 일반 텍스트 목록은 비어 있지 않은 섹션마다 앞에 `── title ──` 줄을 출력해요.
@@ -98,7 +98,21 @@ repo 애드온은 코어가 읽는 자기소개인 [매니페스트(manifest)](.
 - **`internal/secrets`**는 코어의 자체 스캐너예요. URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 깨끗하게 나왔다는 말은 스캐너가 아는 것이 없다는 뜻이지, 비밀이 없다는 뜻이 아니에요. `files.go`(`ScanTreeFile`)는 작업 트리의 파일 하나를 이름과 내용으로 판단해요.
 - **`internal/rchook`**은 코어가 rc 파일에 쓰는 모든 바이트를 책임져요. `Compute`와 `ComputeRemove`는 파일 텍스트에 대한 순수 함수이고, `Apply`는 옛 파일을 저장한 뒤 결과를 원자적으로 써요.
 - **`internal/ttyio`**는 stdin과 stdout을 절대 건드리지 않아요. 셸 함수가 stdout을 캡처하고 있을 수 있고, 파이프라인이 stdin을 채우고 있을 수 있기 때문이에요. `ReadPassword`는 Ctrl-C가 오면 터미널을 복원하고, Ctrl-Z는 무시해요.
-- **`internal/doctor`**는 영역마다 섹션 하나를 두고, 섹션은 `Register`로 추가해요. `core.go`, `names.go`, `pathscan.go`, `pending.go`에 코어의 점검이, `addons.go`에는 애드온 자체 점검을 병렬로 돌리는 코드가, `fix.go`에는 수리 계획이 있어요. `render.go`는 텍스트와 JSON 보고서를 출력해요. `core.go`는 켜진 애드온이 `help`도 `complete`도 선언하지 않을 때 경고도 해요. `names.go`는 rbt 래퍼가 일부러 진짜 `rbt` 위에 덮어쓴 가림을 받아들이고, rbt 애드온 자체의 검사는 다른 애드온과 똑같이 `__doctor` 호출로 들어와요.
+- **`internal/doctor`**는 영역마다 섹션 하나를 두고, 섹션은 `Register`로 추가해요. `core.go`, `names.go`, `pathscan.go`, `pending.go`에 코어의 점검이, `addons.go`에는 애드온 자체 점검을 병렬로 돌리는 코드가, `fix.go`에는 수리 계획이 있어요. `render.go`는 텍스트와 JSON 보고서를 출력해요. `core.go`는 켜진 애드온이 `help`도 `complete`도 선언하지 않을 때 경고도 해요. `names.go`는 rbt 래퍼가 일부러 진짜 `rbt` 위에 덮어쓴 가림을 받아들이고, rbt 애드온 자체의 검사는 다른 애드온과 똑같이 `__doctor` 호출로 들어와요. `install.go`는 Install 섹션이에요. `installed.yaml`을 읽고, 기록된 파일이 기록된 sha256 그대로 남아 있는지, 실행 중인 코어가 기록된 버전인지, 코어의 폴더가 `PATH`에 있는지 알려 줘요. 아무것도 실행하지 않아요.
+
+## 설치
+
+이 패키지들은 코어와 애드온을 디스크에 놓고, 설치 기록을 관리하고, 릴리스 코어 안에 애드온을 실어 날라요. 설치, 애드온, 제거 흐름은 [아키텍처](architecture.md#installing)에서 단계별로 따라가고, 이 표는 각 부분이 어디에 있는지 알려 줘요.
+
+| 디렉터리 | 용도 | 읽기 시작할 곳 |
+| --- | --- | --- |
+| `internal/install` | 코어와 애드온 놓기, 릴리스 파일과 설치 소스 읽기, `installed.yaml` 관리 | `ResolveLayout`, `InstallCore`, `PlaceAddon`, `Obtain`, `ResolveSource`, `FetchVerified`, `UpdateRecord`, `Compare` |
+| `internal/embedded` | 릴리스 코어가 자기 안에 싣고 다니는 애드온. 빌드 태그 `embedaddons`가 있을 때만 들어가요 | `Index`, `Open`, `ErrNotEmbedded` |
+
+메모:
+
+- **`internal/install`**은 구성 요소마다 파일 하나를 둬요. `layout.go`는 코어와 애드온이 갈 곳을 정하고(`DefaultLayout`, `ResolveLayout`), 셸마다 PATH 줄을 만들어요(`OnPath`, `PathLine`). `version.go`는 semver 2.0으로 버전을 비교하고(`Compare`), `dev`는 알 수 없는 버전으로 다뤄요. `release.go`는 릴리스 자산의 이름을 정하고 `checksums.txt`와 `manifest.json`을 엄격하게 읽어요(`ParseChecksums`, `ParseManifest`, `MarshalManifest`). `record.go`는 `installed.yaml`을 잠금 아래에서 모드 0600으로 읽고 쓰고(`LoadRecord`, `UpdateRecord`), 소스 URL에서 비밀번호를 지워요(`CleanSource`). `source.go`는 `--from`, `MW_INSTALL_SOURCE`, `core.install_source` 중에서 소스를 고르고(`ResolveSource`), URL, 폴더, `.tar.gz`를 하나의 `Source` 인터페이스로 읽어요(`ParseSource`). `fetch.go`는 크기와 시간 한도 안에서 내려받고, 파일마다 두 릴리스 파일과 대조해요(`FetchVerified`). `tarsrc.go`는 릴리스 tarball을 풀고, 항목 하나라도 일반 파일이나 폴더가 아니거나, `..` 부분이 있거나, 크기 한도를 넘으면 아카이브 전체를 거부해요. `selfinstall.go`는 실행 중인 코어를 제자리에 복사하고(`InstallCore`), 이미 있는 코어에게 버전을 물어요(`ExistingCoreVersion`). `addonplace.go`는 애드온 하나를 임시 폴더에 두고 확인한 뒤 이름을 바꿔 제자리에 놓고(`PlaceAddon`), 관리하는 폴더에서만 애드온을 지워요(`ManagedDirs`, `Inventory`, `RemoveAddon`). `obtain.go`는 내장 사본과 검증된 다운로드 중 하나를 고르고(`Obtain`), `install.go`는 내장 애드온을 놓아요(`PlaceEmbeddedChecked`).
+- **`internal/embedded`**는 보통 빌드에서는 비어 있어요. `embed_off.go`(태그 `!embedaddons`) 덕분에 `Index`는 아무것도 알리지 않고 `Open`은 `ErrNotEmbedded`를 돌려줘요. 그래서 깨끗한 체크아웃은 준비된 파일 없이도 빌드, vet, 테스트가 돼요. `-tags embedaddons`를 주면 `embed_amd64.go`나 `embed_arm64.go`가 `assets/linux_<arch>/`를 내장해요. 애드온마다 `my-workspace-<name>.gz` 하나와 `index.json`이 들어 있어요. 그 폴더는 `tools/release stage`가 쓰고, git은 무시해요(`.gitignore`의 `/internal/embedded/assets/`). `embedded.go`는 색인을 확인하고, 압축을 풀면서 애드온마다 크기를 제한해요. sha256은 `internal/install`이 파일을 쓰면서 확인해요. `embedded_on_test.go`는 태그가 있을 때만, Docker 빌드 단계에서 돌아요.
 
 ## repo 애드온
 
@@ -145,19 +159,23 @@ repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 �
 | `test/shelltest` | 터미널로 실제 bash, zsh, fish를 조작하는 테스트 | `harness.go`, `script_test.go`, `function_test.go` |
 | `test/shelltest/testdata` | 그 테스트가 쓰는 저장된 init 출력과 명령 스크립트 | `golden/bash.golden`, `script/` |
 | `test/docker` | 테스트 이미지용 Dockerfile | `Dockerfile` |
+| `test/release` | GoReleaser로 릴리스를 만드는 Docker 빌드와 그 결과 점검 | `Dockerfile.release`, `images.env`, `check-dist.sh` |
 | `test/sandbox` | my-workspace를 직접 써 보는 컨테이너 | `README.md`, `Dockerfile` |
 | `test/fixtures` | 테스트용 작은 대역 프로그램과 진짜 프로그램에서 받아 둔 출력 | `bin/mw-fake-argv`, `rbt06-real/` |
 | `tools/shellnames-gen` | 셸 테스트 출력을 커밋할 이름 목록으로 바꾸는 도구 | `main.go` |
 | `tools/rbt-oracle` | 진짜 RBTools 0.6 릴리스를 rbt 애드온의 커밋된 오라클 파일로 바꾸는 도구 | `main.go`, `introspect.py` |
+| `tools/release` | 내장할 애드온을 준비하고 릴리스 파일을 만들어 점검하는 로컬 릴리스 도구 | `main.go`, `stage.go`, `install.sh` |
 
 조금 더 자세히:
 
 - `test/shelltest`에는 Docker 이미지마다 pty로 조작하는 셸과, 그 셸이 필요한 모든 테스트가 있어요. 적합성, 시작 오류, 피커, 폼, txtar 스크립트, 골든 init 출력, 셸 이름 드리프트 검사가 여기에 들어가요. 비밀번호 입력, 훅, 터미널이 있는 import, 두 홈 사이의 워크스페이스 이동도 여기서 시험해요.
 - `test/shelltest/testdata`에는 `golden/`(셸별로 렌더링한 init 텍스트)과 `script/`(txtar CLI 스크립트)가 있어요. 이 폴더의 `wrap-bash.golden`, `wrap-zsh.golden`, `wrap-fish.golden`은 렌더링된 래퍼 함수를 고정해요.
 - `test/shelltest/gitfixture.go`는 테스트가 클론해 오는 git 원격을 만들어요. `buildRemote`는 공유 원격을, `buildVersionRemote`는 브랜치 `main`, `1.0.0`, `1.0.0-temp`가 있는 두 번째 원격을 만들어요. testscript 명령 `mkremote2`가 이 함수를 불러요. 따로 둔 이유는 [테스트](testing.md#the-testscript-layer)에서 설명해요.
-- `test/docker`는 한 단계에서 바이너리를 빌드하고, `latest`, `min`, `fish31` 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요.
+- `test/docker`는 한 단계에서 바이너리를 빌드하고, `latest`, `min`, `fish31` 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요. 빌드 단계는 설치 프로그램 테스트가 쓰는 릴리스 픽스처도 만들고, `busybox` 단계는 `make test-install-oneshots`용 이미지를 만들어요.
+- `test/release`에는 `make release-snapshot`이 돌리는 Docker 빌드인 `Dockerfile.release`, GoReleaser 이미지를 다이제스트로 고정하는 `images.env`, 릴리스 폴더를 점검하는 `check-dist.sh`가 있어요. `check-dist.sh`는 정확히 아홉 파일인지, 모든 체크섬, ELF 헤더, `install.sh`, manifest의 버전을 확인해요. 실행 방법은 [작업 흐름](workflow.md#releasing)에서 설명해요.
 - `test/sandbox`는 `latest`와 `min` 샌드박스 이미지(소스만, `.git` 없음)를 만들고, README가 사용법을 단계별로 안내해요. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요.
 - `bin/mw-fake-argv`는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요([가짜 rbt](testing.md#the-fake-rbt-and-the-rbtools-oracle)).
 - `test/fixtures/rbt06-real`에는 진짜 RBTools 0.6과 0.6.3이 출력한 내용을 한 번 받아 둔 파일이 있어요. 그래서 테스트가 가짜 rbt와 애드온의 파서를 진짜 텍스트와 비교할 수 있어요([진짜 출력 픽스처](testing.md#the-fake-rbt-and-the-rbtools-oracle)).
 - `tools/shellnames-gen`은 `make gen-shell-names`를 통해 호스트에서 돌아요. Go로 만들어서 호스트의 `sed`나 `awk`에 기대지 않아요.
 - `tools/rbt-oracle`은 `make gen-rbt-oracle`을 통해 호스트에서 돌아요. RBTools tarball을 받아 sha256을 확인하고, Python 2.7 컨테이너가 진짜 릴리스에서 읽어 낸 것으로 애드온의 옵션 표와 테스트 데이터, 가짜 rbt의 도움말 텍스트를 써요. 여기서 나오는 것은 배포되지 않아요.
+- `tools/release`는 하위 명령마다 파일 하나를 두고, 각각 `init()`에서 등록해요. `stage.go`는 애드온을 빌드하고 `internal/embedded`용 gzip 페이로드와 `index.json`을 써요. `flatten.go`는 GoReleaser의 출력을 평평한 자산 이름으로 복사해요. `manifest.go`는 모든 자산을 `checksums.txt`와 대조해 다시 해시한 뒤 `manifest.json`을 써요. `installsh.go`는 사용자가 `sh`로 파이프하는 POSIX sh 부트스트랩인 `install.sh`에 값을 찍어 넣어요. `collect.go`는 릴리스 파일만 출력 폴더로 복사하면서 하나하나 다시 해시해요. `assemble.go`는 Docker 빌드 단계의 테스트용 릴리스 폴더를 만들어요. `go run ./tools/release <subcommand>`로 실행하지만, 보통은 `make release-snapshot`과 `make build-embedded`가 대신 불러 줘요.

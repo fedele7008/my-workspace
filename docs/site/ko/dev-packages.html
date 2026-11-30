@@ -58,6 +58,7 @@
 <li><a href="#commands">명령</a></li>
 <li><a href="#core-packages">코어 패키지</a></li>
 <li><a href="#moving-and-checking-a-workspace">워크스페이스 옮기기와 점검하기</a></li>
+<li><a href="#installing">설치</a></li>
 <li><a href="#the-repo-add-on">repo 애드온</a></li>
 <li><a href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></li>
 <li><a href="#tests-and-tools">테스트와 도구</a></li>
@@ -165,7 +166,7 @@
 <tr>
 <td><code>internal/fsutil</code></td>
 <td>안전한 파일 도우미</td>
-<td><code>WriteFileAtomic</code>, <code>ReadOwnedRegular</code>, <code>ReadResolved</code>, <code>UpdateFile</code>, <code>GCStaleMatching</code></td>
+<td><code>WriteFileAtomic</code>, <code>ReadOwnedRegular</code>, <code>ReadResolved</code>, <code>UpdateFile</code>, <code>GCStaleMatching</code>, <code>InstallFile</code>, <code>WithLock</code></td>
 </tr>
 <tr>
 <td><code>internal/yamlio</code></td>
@@ -212,7 +213,7 @@
 </div>
 <p>메모:</p>
 <ul>
-<li><strong><code>internal/cli</code></strong>에는 공개 명령 <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code>(<code>enable</code>, <code>disable</code>, <code>rename</code> 포함), <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code>, <code>version</code>과, 생성된 코드가 부르는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>, <code>__complete-fn</code>이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, <code>run</code>은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 <code>completion</code> 명령은 꺼 두었어요. <code>help.go</code>는 <code>mw help</code>와 진입 이름을, <code>complete.go</code>는 <code>__complete-fn</code>을 만들고, <code>complete_entry.go</code>는 진입 함수가 쓰는 cobra <code>__complete</code>의 값 완성기를 붙여요. <code>addons_enable.go</code>에는 enable, disable, rename, 충돌 검사, 설정 패치가, <code>config_edit.go</code>에는 복구 루프가 있는 <code>config edit</code>이 있어요. <code>import.go</code>의 <code>askTree</code>는 작업 트리의 폴더별 질문을 해요. <code>run.go</code>는 생성된 래퍼 함수가 넘기는 숨은 플래그 <code>--wrap COMMAND</code>도 받아요. 이 플래그가 있으면 애드온이 시작되기 전에 실패해도 인자를 그대로 둔 채 진짜 명령을 실행해요(<code>execWrapped</code>). <code>notify.go</code>는 이벤트를 목록에 올린 다른 모든 애드온에게 그 이벤트를 알리는 숨은 <code>notify</code> 명령이에요. <code>addons_enable.go</code>는 감싸는 애드온을 처음 켤 때도 안내해요. 덮어쓰기가 무슨 일을 하는지 알려 주고, 가리게 되는 명령에 대해 한 번 묻거나 <code>--allow-shadow</code>를 받아요. <code>export.go</code>에는 <code>--with-rbt-cookies</code>와 <code>--with-rbt-tokens</code>가 있어요. 이름 없이 <code>addons enable</code>이나 <code>addons disable</code>을 실행하면 그 동사가 바꿀 수 있는 애드온 위에 피커가 열려요(<code>pickAddon</code>). 터미널이 없으면 후보를 나열하고 75로 끝나요. <code>config edit</code>은 편집기를 열기 전에 빠진 키를 채워요. <code>config.yaml</code>은 <code>fillConfigYAML</code>이 채우고, 애드온 파일은 <code>editAddonFile</code>이 <code>__fill</code> 호출로 애드온에 부탁해요.</li>
+<li><strong><code>internal/cli</code></strong>에는 공개 명령 <code>init</code>, <code>config init</code>, <code>config edit</code>, <code>addons</code>(<code>enable</code>, <code>disable</code>, <code>rename</code>, <code>list</code>, <code>install</code>, <code>uninstall</code> 포함), <code>install</code>, <code>uninstall</code>, <code>export</code>, <code>import</code>, <code>inspect</code>, <code>hook</code>, <code>doctor</code>, <code>help</code>, <code>version</code>과, 생성된 코드가 부르는 숨겨진 명령 <code>run</code>, <code>query</code>, <code>pick</code>, <code>__complete-fn</code>이 있어요. 실패는 종료 코드 2(사용법 오류), 65, 70, 78로, <code>run</code>은 127로도 바꿔요. 새 명령은 비밀번호나 답이 필요한데 터미널이 없을 때 75도 써요. cobra 자체의 <code>completion</code> 명령은 꺼 두었어요. <code>help.go</code>는 <code>mw help</code>와 진입 이름을, <code>complete.go</code>는 <code>__complete-fn</code>을 만들고, <code>complete_entry.go</code>는 진입 함수가 쓰는 cobra <code>__complete</code>의 값 완성기를 붙여요. <code>addons_enable.go</code>에는 enable, disable, rename, 충돌 검사, 설정 패치가, <code>config_edit.go</code>에는 복구 루프가 있는 <code>config edit</code>이 있어요. <code>import.go</code>의 <code>askTree</code>는 작업 트리의 폴더별 질문을 해요. <code>run.go</code>는 생성된 래퍼 함수가 넘기는 숨은 플래그 <code>--wrap COMMAND</code>도 받아요. 이 플래그가 있으면 애드온이 시작되기 전에 실패해도 인자를 그대로 둔 채 진짜 명령을 실행해요(<code>execWrapped</code>). <code>notify.go</code>는 이벤트를 목록에 올린 다른 모든 애드온에게 그 이벤트를 알리는 숨은 <code>notify</code> 명령이에요. <code>addons_enable.go</code>는 감싸는 애드온을 처음 켤 때도 안내해요. 덮어쓰기가 무슨 일을 하는지 알려 주고, 가리게 되는 명령에 대해 한 번 묻거나 <code>--allow-shadow</code>를 받아요. <code>export.go</code>에는 <code>--with-rbt-cookies</code>와 <code>--with-rbt-tokens</code>가 있어요. 이름 없이 <code>addons enable</code>이나 <code>addons disable</code>을 실행하면 그 동사가 바꿀 수 있는 애드온 위에 피커가 열려요(<code>pickAddon</code>). 터미널이 없으면 후보를 나열하고 75로 끝나요. <code>config edit</code>은 편집기를 열기 전에 빠진 키를 채워요. <code>config.yaml</code>은 <code>fillConfigYAML</code>이 채우고, 애드온 파일은 <code>editAddonFile</code>이 <code>__fill</code> 호출로 애드온에 부탁해요. 설치 명령에는 전용 파일이 있어요. <code>install.go</code>는 <code>install</code>(애드온 선택, 버전 관문, 훅, PATH 안내)이고, <code>install_common.go</code>에는 설치 명령들이 함께 쓰는 것이(<code>openInstallEnv</code>, <code>exitNeedsYes</code>), <code>install_form.go</code>에는 첫 설치의 체크리스트가 있어요. <code>uninstall.go</code>는 정리 가드(<code>purgeGuard</code>)를 포함한 <code>uninstall</code>이고, <code>addons_list.go</code>, <code>addons_install.go</code>, <code>addons_uninstall.go</code>는 <code>addons</code>의 세 하위 명령이에요.</li>
 <li><strong><code>internal/config</code></strong>는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요. <code>ui.go</code>에는 <code>ui:</code> 절(<code>UI</code>, <code>DefaultUI</code>, <code>WithDefaults</code>, <code>LoadUI</code>, <code>ResolveSymbols</code>)이 있어요. 이 절은 키 하나씩 파싱해서, 잘못된 표시 값은 경고만 내고 파일을 깨뜨리지 않아요. 애드온 아래의 <code>wraps</code>에는 감싸는 명령마다 <code>mode</code>(<code>override</code> 또는 <code>side-by-side</code>)와 탈출구의 <code>original</code> 이름이 들어가요. 잘못된 명령 이름은 버리고, 알 수 없는 mode는 경고와 함께 그 wrap을 건너뛰어요. <code>knownkeys.go</code>에는 <code>KnownKeys</code>가 있어요. <code>config.yaml</code>의 모든 키를 빈 값, 한 줄 주석과 함께 담은 하나뿐인 표예요. <code>StarterYAML</code>과 키 채우기가 둘 다 이 표를 읽어요. 빈 값이 키가 없을 때와 똑같이 읽히는 키만 채우기 때문에, 채워도 파일의 뜻은 바뀌지 않아요.</li>
 <li><strong><code>internal/paths</code></strong>는 주입받은 조회 함수로 환경 변수를 읽고, <code>os/user</code>나 <code>os.UserConfigDir</code>은 절대 쓰지 않아요.</li>
 <li><strong><code>internal/initgen</code></strong>은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. <code>Check</code>는 <code>Generate</code>와 같은 일을 하지만 아무것도 쓰지 않아서, <code>doctor</code>가 설정을 바꾸지 않고 살펴볼 수 있어요. <code>names.go</code>에는 애드온에 알려 주는 이름인 <code>ResolvedNames</code>와, 이름 하나를 셸 하나에서 거부하는 문구인 <code>CheckName</code>이 있어요. <code>generate.go</code>는 완성기 prelude도 한 번 쓰고 함수마다 스텁을 뒤에 써요. <code>names.go</code>는 wrap의 이름도 정해요. 덮어쓰기 방식에서는 래퍼가 감싸는 명령의 이름을, 나란히 두기 방식에서는 <code>COMMAND-enhanced</code>를 가져가고, 탈출구 <code>COMMAND-ordinary</code>는 덮어쓰기 방식에만 있어요(<code>wrapMode</code>, <code>commandClaimant</code>, <code>originalClaimant</code>). <code>generate.go</code>는 두 종류(<code>KindWrap</code>, <code>KindOriginal</code>)를 렌더링하고, 그동안 <code>PATH</code>는 보지 않아요.</li>
@@ -220,7 +221,7 @@
 <li><strong><code>internal/directive</code></strong>는 애드온이 셸에 요청하는 변경인 <a href="glossary.html#directive">디렉티브(directive)</a>를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.</li>
 <li><strong><code>internal/dialect</code></strong>는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요. 완성기 스텁도 렌더링하고(<code>RenderCompletePrelude</code>, <code>RenderComplete</code>, <code>RenderEntryComplete</code>), <code>HasCompletion</code>은 어느 셸에 스텁이 있는지 알려 줘요. <code>RenderWrap</code>은 진짜 명령으로 되돌아가는 래퍼 함수를, <code>RenderWrapOriginal</code>은 코어를 거치지 않는 탈출구를 렌더링해요. 세 템플릿 모두 둘을 갖고 있어요.</li>
 <li><strong><code>internal/dialect/shellnames</code></strong>에는 <code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> 또는 <code>-reserved</code>라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 <code>make gen-shell-names</code>로 다시 만드세요.</li>
-<li><strong><code>internal/fsutil</code></strong>은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 <code>UpdateFile</code>을 제공해요.</li>
+<li><strong><code>internal/fsutil</code></strong>은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 <code>UpdateFile</code>을 제공해요. <code>InstallFile</code>은 파일을 대상 옆에 쓴 뒤 이름을 바꿔 제자리에 놓아요. 그래서 그 자리의 심볼릭 링크는 따라가지 않고 바꿔 끼워요. <code>WithLock</code>은 잠금 파일을 잡은 채로 함수를 실행하고, 설치 프로그램은 이것으로 작업 전체를 잠가요.</li>
 <li><strong><code>internal/yamlio</code></strong>는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요. <code>patch.go</code>는 원본 바이트의 스칼라 하나만 바꾸고 나머지는 그대로 둬요(<code>SetScalar</code>는 짐작하는 대신 <code>ErrUnsupportedLayout</code>으로 거부해요). 값에 알맞은 태그를 붙이는 노드 트리 대체 경로도 있어요(<code>SetPathTagged</code>, <code>MapSetTagged</code>). <code>EnsureKey</code>와 <code>EnsureKeyComment</code>는 빠진 키를 빈 값으로 더하고, 원하면 같은 줄에 주석도 달아요. 이미 있는 키는 값이 무엇이든 바이트 하나 바꾸지 않고 그대로 둬요. <code>EnsurePath</code>는 같은 일을 노드 트리로 하는 형태예요.</li>
 <li><strong><code>internal/matcher</code></strong>에는 repo 애드온의 이동과 피커가 함께 쓰는 <a href="glossary.html#fuzzy-match">퍼지 매칭(fuzzy matching)</a>이 있어요. <code>Sanitize</code>는 제어 문자와 양방향 문자를 없애요.</li>
 <li><strong><code>internal/picker</code></strong>는 Bubble Tea로 만든 코어의 <a href="glossary.html#picker">피커(picker)</a>와 일반 텍스트 대체 출력이에요. 피커는 코어만, <code>/dev/tty</code>에만 그려요. 피커가 뜨기 전에 미리 친 Enter는 작은 파일 세 개가 맡아요. <code>typeahead.go</code>의 <code>pendingReader</code>는 큐에 쌓여 있던 그 Enter를 모든 시스템에서 선택으로 바꿔요. <code>typeahead_linux.go</code>는 터미널을 직접 raw 모드로 바꾸고 <code>TIOCINQ</code>로 이미 큐에 있는 바이트 수를 세요. <code>typeahead_other.go</code>는 그 밖의 시스템용 빈 구현이고, 아무것도 세지 않아요. <code>Options</code>와 <code>DefaultOptions</code>에는 <code>RunWith</code>와 <code>NewWith</code>가 받는 표시 설정(행 수, 레이아웃, 프롬프트, 커서, 표시, 색)이 있고, 요청의 <code>Title</code>은 첫 줄로 그려지며 <code>WritePlain</code>도 가장 먼저 출력해요. 요청에는 <code>Sections</code>도 담을 수 있어요. 저마다 제목과 머리글을 가진 항목 묶음이에요. <code>Normalize</code>는 어떤 요청이든 섹션 목록으로 바꾸고, <code>Count</code>는 그 안의 항목 수를 세요. 피커에서는 Tab과 Shift-Tab으로 섹션 사이를 건너뛰고(<code>jumpSection</code>), 일반 텍스트 목록은 비어 있지 않은 섹션마다 앞에 <code>── title ──</code> 줄을 출력해요.</li>
@@ -324,7 +325,37 @@
 <li><strong><code>internal/secrets</code></strong>는 코어의 자체 스캐너예요. URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 깨끗하게 나왔다는 말은 스캐너가 아는 것이 없다는 뜻이지, 비밀이 없다는 뜻이 아니에요. <code>files.go</code>(<code>ScanTreeFile</code>)는 작업 트리의 파일 하나를 이름과 내용으로 판단해요.</li>
 <li><strong><code>internal/rchook</code></strong>은 코어가 rc 파일에 쓰는 모든 바이트를 책임져요. <code>Compute</code>와 <code>ComputeRemove</code>는 파일 텍스트에 대한 순수 함수이고, <code>Apply</code>는 옛 파일을 저장한 뒤 결과를 원자적으로 써요.</li>
 <li><strong><code>internal/ttyio</code></strong>는 stdin과 stdout을 절대 건드리지 않아요. 셸 함수가 stdout을 캡처하고 있을 수 있고, 파이프라인이 stdin을 채우고 있을 수 있기 때문이에요. <code>ReadPassword</code>는 Ctrl-C가 오면 터미널을 복원하고, Ctrl-Z는 무시해요.</li>
-<li><strong><code>internal/doctor</code></strong>는 영역마다 섹션 하나를 두고, 섹션은 <code>Register</code>로 추가해요. <code>core.go</code>, <code>names.go</code>, <code>pathscan.go</code>, <code>pending.go</code>에 코어의 점검이, <code>addons.go</code>에는 애드온 자체 점검을 병렬로 돌리는 코드가, <code>fix.go</code>에는 수리 계획이 있어요. <code>render.go</code>는 텍스트와 JSON 보고서를 출력해요. <code>core.go</code>는 켜진 애드온이 <code>help</code>도 <code>complete</code>도 선언하지 않을 때 경고도 해요. <code>names.go</code>는 rbt 래퍼가 일부러 진짜 <code>rbt</code> 위에 덮어쓴 가림을 받아들이고, rbt 애드온 자체의 검사는 다른 애드온과 똑같이 <code>__doctor</code> 호출로 들어와요.</li>
+<li><strong><code>internal/doctor</code></strong>는 영역마다 섹션 하나를 두고, 섹션은 <code>Register</code>로 추가해요. <code>core.go</code>, <code>names.go</code>, <code>pathscan.go</code>, <code>pending.go</code>에 코어의 점검이, <code>addons.go</code>에는 애드온 자체 점검을 병렬로 돌리는 코드가, <code>fix.go</code>에는 수리 계획이 있어요. <code>render.go</code>는 텍스트와 JSON 보고서를 출력해요. <code>core.go</code>는 켜진 애드온이 <code>help</code>도 <code>complete</code>도 선언하지 않을 때 경고도 해요. <code>names.go</code>는 rbt 래퍼가 일부러 진짜 <code>rbt</code> 위에 덮어쓴 가림을 받아들이고, rbt 애드온 자체의 검사는 다른 애드온과 똑같이 <code>__doctor</code> 호출로 들어와요. <code>install.go</code>는 Install 섹션이에요. <code>installed.yaml</code>을 읽고, 기록된 파일이 기록된 sha256 그대로 남아 있는지, 실행 중인 코어가 기록된 버전인지, 코어의 폴더가 <code>PATH</code>에 있는지 알려 줘요. 아무것도 실행하지 않아요.</li>
+</ul>
+<h2 id="installing"><a class="anchor" href="#installing">설치</a></h2>
+<p>이 패키지들은 코어와 애드온을 디스크에 놓고, 설치 기록을 관리하고, 릴리스 코어 안에 애드온을 실어 날라요. 설치, 애드온, 제거 흐름은 <a href="dev-architecture.html#installing">아키텍처</a>에서 단계별로 따라가고, 이 표는 각 부분이 어디에 있는지 알려 줘요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>용도</th>
+<th>읽기 시작할 곳</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/install</code></td>
+<td>코어와 애드온 놓기, 릴리스 파일과 설치 소스 읽기, <code>installed.yaml</code> 관리</td>
+<td><code>ResolveLayout</code>, <code>InstallCore</code>, <code>PlaceAddon</code>, <code>Obtain</code>, <code>ResolveSource</code>, <code>FetchVerified</code>, <code>UpdateRecord</code>, <code>Compare</code></td>
+</tr>
+<tr>
+<td><code>internal/embedded</code></td>
+<td>릴리스 코어가 자기 안에 싣고 다니는 애드온. 빌드 태그 <code>embedaddons</code>가 있을 때만 들어가요</td>
+<td><code>Index</code>, <code>Open</code>, <code>ErrNotEmbedded</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>메모:</p>
+<ul>
+<li><strong><code>internal/install</code></strong>은 구성 요소마다 파일 하나를 둬요. <code>layout.go</code>는 코어와 애드온이 갈 곳을 정하고(<code>DefaultLayout</code>, <code>ResolveLayout</code>), 셸마다 PATH 줄을 만들어요(<code>OnPath</code>, <code>PathLine</code>). <code>version.go</code>는 semver 2.0으로 버전을 비교하고(<code>Compare</code>), <code>dev</code>는 알 수 없는 버전으로 다뤄요. <code>release.go</code>는 릴리스 자산의 이름을 정하고 <code>checksums.txt</code>와 <code>manifest.json</code>을 엄격하게 읽어요(<code>ParseChecksums</code>, <code>ParseManifest</code>, <code>MarshalManifest</code>). <code>record.go</code>는 <code>installed.yaml</code>을 잠금 아래에서 모드 0600으로 읽고 쓰고(<code>LoadRecord</code>, <code>UpdateRecord</code>), 소스 URL에서 비밀번호를 지워요(<code>CleanSource</code>). <code>source.go</code>는 <code>--from</code>, <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> 중에서 소스를 고르고(<code>ResolveSource</code>), URL, 폴더, <code>.tar.gz</code>를 하나의 <code>Source</code> 인터페이스로 읽어요(<code>ParseSource</code>). <code>fetch.go</code>는 크기와 시간 한도 안에서 내려받고, 파일마다 두 릴리스 파일과 대조해요(<code>FetchVerified</code>). <code>tarsrc.go</code>는 릴리스 tarball을 풀고, 항목 하나라도 일반 파일이나 폴더가 아니거나, <code>..</code> 부분이 있거나, 크기 한도를 넘으면 아카이브 전체를 거부해요. <code>selfinstall.go</code>는 실행 중인 코어를 제자리에 복사하고(<code>InstallCore</code>), 이미 있는 코어에게 버전을 물어요(<code>ExistingCoreVersion</code>). <code>addonplace.go</code>는 애드온 하나를 임시 폴더에 두고 확인한 뒤 이름을 바꿔 제자리에 놓고(<code>PlaceAddon</code>), 관리하는 폴더에서만 애드온을 지워요(<code>ManagedDirs</code>, <code>Inventory</code>, <code>RemoveAddon</code>). <code>obtain.go</code>는 내장 사본과 검증된 다운로드 중 하나를 고르고(<code>Obtain</code>), <code>install.go</code>는 내장 애드온을 놓아요(<code>PlaceEmbeddedChecked</code>).</li>
+<li><strong><code>internal/embedded</code></strong>는 보통 빌드에서는 비어 있어요. <code>embed_off.go</code>(태그 <code>!embedaddons</code>) 덕분에 <code>Index</code>는 아무것도 알리지 않고 <code>Open</code>은 <code>ErrNotEmbedded</code>를 돌려줘요. 그래서 깨끗한 체크아웃은 준비된 파일 없이도 빌드, vet, 테스트가 돼요. <code>-tags embedaddons</code>를 주면 <code>embed_amd64.go</code>나 <code>embed_arm64.go</code>가 <code>assets/linux_&lt;arch&gt;/</code>를 내장해요. 애드온마다 <code>my-workspace-&lt;name&gt;.gz</code> 하나와 <code>index.json</code>이 들어 있어요. 그 폴더는 <code>tools/release stage</code>가 쓰고, git은 무시해요(<code>.gitignore</code>의 <code>/internal/embedded/assets/</code>). <code>embedded.go</code>는 색인을 확인하고, 압축을 풀면서 애드온마다 크기를 제한해요. sha256은 <code>internal/install</code>이 파일을 쓰면서 확인해요. <code>embedded_on_test.go</code>는 태그가 있을 때만, Docker 빌드 단계에서 돌아요.</li>
 </ul>
 <h2 id="the-repo-add-on"><a class="anchor" href="#the-repo-add-on">repo 애드온</a></h2>
 <p>repo 애드온은 저장소 목록을 관리하고, 셸을 체크아웃으로 옮겨 줘요.</p>
@@ -416,6 +447,11 @@
 <td><code>Dockerfile</code></td>
 </tr>
 <tr>
+<td><code>test/release</code></td>
+<td>GoReleaser로 릴리스를 만드는 Docker 빌드와 그 결과 점검</td>
+<td><code>Dockerfile.release</code>, <code>images.env</code>, <code>check-dist.sh</code></td>
+</tr>
+<tr>
 <td><code>test/sandbox</code></td>
 <td>my-workspace를 직접 써 보는 컨테이너</td>
 <td><code>README.md</code>, <code>Dockerfile</code></td>
@@ -435,6 +471,11 @@
 <td>진짜 RBTools 0.6 릴리스를 rbt 애드온의 커밋된 오라클 파일로 바꾸는 도구</td>
 <td><code>main.go</code>, <code>introspect.py</code></td>
 </tr>
+<tr>
+<td><code>tools/release</code></td>
+<td>내장할 애드온을 준비하고 릴리스 파일을 만들어 점검하는 로컬 릴리스 도구</td>
+<td><code>main.go</code>, <code>stage.go</code>, <code>install.sh</code></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -443,12 +484,14 @@
 <li><code>test/shelltest</code>에는 Docker 이미지마다 pty로 조작하는 셸과, 그 셸이 필요한 모든 테스트가 있어요. 적합성, 시작 오류, 피커, 폼, txtar 스크립트, 골든 init 출력, 셸 이름 드리프트 검사가 여기에 들어가요. 비밀번호 입력, 훅, 터미널이 있는 import, 두 홈 사이의 워크스페이스 이동도 여기서 시험해요.</li>
 <li><code>test/shelltest/testdata</code>에는 <code>golden/</code>(셸별로 렌더링한 init 텍스트)과 <code>script/</code>(txtar CLI 스크립트)가 있어요. 이 폴더의 <code>wrap-bash.golden</code>, <code>wrap-zsh.golden</code>, <code>wrap-fish.golden</code>은 렌더링된 래퍼 함수를 고정해요.</li>
 <li><code>test/shelltest/gitfixture.go</code>는 테스트가 클론해 오는 git 원격을 만들어요. <code>buildRemote</code>는 공유 원격을, <code>buildVersionRemote</code>는 브랜치 <code>main</code>, <code>1.0.0</code>, <code>1.0.0-temp</code>가 있는 두 번째 원격을 만들어요. testscript 명령 <code>mkremote2</code>가 이 함수를 불러요. 따로 둔 이유는 <a href="dev-testing.html#the-testscript-layer">테스트</a>에서 설명해요.</li>
-<li><code>test/docker</code>는 한 단계에서 바이너리를 빌드하고, <code>latest</code>, <code>min</code>, <code>fish31</code> 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요.</li>
+<li><code>test/docker</code>는 한 단계에서 바이너리를 빌드하고, <code>latest</code>, <code>min</code>, <code>fish31</code> 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요. 빌드 단계는 설치 프로그램 테스트가 쓰는 릴리스 픽스처도 만들고, <code>busybox</code> 단계는 <code>make test-install-oneshots</code>용 이미지를 만들어요.</li>
+<li><code>test/release</code>에는 <code>make release-snapshot</code>이 돌리는 Docker 빌드인 <code>Dockerfile.release</code>, GoReleaser 이미지를 다이제스트로 고정하는 <code>images.env</code>, 릴리스 폴더를 점검하는 <code>check-dist.sh</code>가 있어요. <code>check-dist.sh</code>는 정확히 아홉 파일인지, 모든 체크섬, ELF 헤더, <code>install.sh</code>, manifest의 버전을 확인해요. 실행 방법은 <a href="dev-workflow.html#releasing">작업 흐름</a>에서 설명해요.</li>
 <li><code>test/sandbox</code>는 <code>latest</code>와 <code>min</code> 샌드박스 이미지(소스만, <code>.git</code> 없음)를 만들고, README가 사용법을 단계별로 안내해요. <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">테스트</a>를 보세요.</li>
 <li><code>bin/mw-fake-argv</code>는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요. <code>rbt</code>라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요(<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">가짜 rbt</a>).</li>
 <li><code>test/fixtures/rbt06-real</code>에는 진짜 RBTools 0.6과 0.6.3이 출력한 내용을 한 번 받아 둔 파일이 있어요. 그래서 테스트가 가짜 rbt와 애드온의 파서를 진짜 텍스트와 비교할 수 있어요(<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">진짜 출력 픽스처</a>).</li>
 <li><code>tools/shellnames-gen</code>은 <code>make gen-shell-names</code>를 통해 호스트에서 돌아요. Go로 만들어서 호스트의 <code>sed</code>나 <code>awk</code>에 기대지 않아요.</li>
 <li><code>tools/rbt-oracle</code>은 <code>make gen-rbt-oracle</code>을 통해 호스트에서 돌아요. RBTools tarball을 받아 sha256을 확인하고, Python 2.7 컨테이너가 진짜 릴리스에서 읽어 낸 것으로 애드온의 옵션 표와 테스트 데이터, 가짜 rbt의 도움말 텍스트를 써요. 여기서 나오는 것은 배포되지 않아요.</li>
+<li><code>tools/release</code>는 하위 명령마다 파일 하나를 두고, 각각 <code>init()</code>에서 등록해요. <code>stage.go</code>는 애드온을 빌드하고 <code>internal/embedded</code>용 gzip 페이로드와 <code>index.json</code>을 써요. <code>flatten.go</code>는 GoReleaser의 출력을 평평한 자산 이름으로 복사해요. <code>manifest.go</code>는 모든 자산을 <code>checksums.txt</code>와 대조해 다시 해시한 뒤 <code>manifest.json</code>을 써요. <code>installsh.go</code>는 사용자가 <code>sh</code>로 파이프하는 POSIX sh 부트스트랩인 <code>install.sh</code>에 값을 찍어 넣어요. <code>collect.go</code>는 릴리스 파일만 출력 폴더로 복사하면서 하나하나 다시 해시해요. <code>assemble.go</code>는 Docker 빌드 단계의 테스트용 릴리스 폴더를 만들어요. <code>go run ./tools/release &lt;subcommand&gt;</code>로 실행하지만, 보통은 <code>make release-snapshot</code>과 <code>make build-embedded</code>가 대신 불러 줘요.</li>
 </ul>
 </main>
 <footer class="site-footer">
