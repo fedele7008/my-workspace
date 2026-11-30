@@ -495,3 +495,199 @@ func TestInstallRoot(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallEnableRefusedExit1: an add-on whose wrapped command is missing
+// stays installed, the enable command is printed and install exits 1 (A8).
+func TestInstallEnableRefusedExit1(t *testing.T) {
+	installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t, newFakeAddon("rbt", "9.9.9-test", "rbt"))
+	code, stderr := runInstallCLI(t, "--addons", "rbt", "--yes", "--no-hook")
+	if code != 1 || !strings.Contains(stderr, "my-workspace addons enable rbt") {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("MW_ADDON_DIR"), "my-workspace-rbt")); err != nil {
+		t.Errorf("rbt not installed: %v", err)
+	}
+	rec, err := install.LoadRecord(stateDir(t))
+	if err != nil || rec.Addons["rbt"].Version != "9.9.9-test" {
+		t.Errorf("record %+v, %v", rec.Addons, err)
+	}
+}
+
+// TestInstallShadowFlagRouted: --allow-shadow reaches only the add-on that has
+// a command with that id.
+func TestInstallShadowFlagRouted(t *testing.T) {
+	installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test"))
+	old := installEnable
+	t.Cleanup(func() { installEnable = old })
+	got := map[string][]string{}
+	installEnable = func(e *installEnv, name string, yes bool, shadows []string) (bool, error) {
+		if !yes {
+			t.Errorf("%s enabled without yes", name)
+		}
+		got[name] = shadows
+		return true, nil
+	}
+	code, stderr := runInstallCLI(t, "--addons", "repo,rbt", "--yes", "--no-hook", "--allow-shadow", "rbt")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if len(got) != 2 || len(got["repo"]) != 0 || !slices.Equal(got["rbt"], []string{"rbt"}) {
+		t.Errorf("shadows routed %v", got)
+	}
+
+	// An id no installed add-on has is reported.
+	got = map[string][]string{}
+	code, stderr = runInstallCLI(t, "--addons", "repo", "--yes", "--no-hook", "--allow-shadow", "nope")
+	if code != 0 || !strings.Contains(stderr, "--allow-shadow nope matches no installed add-on") {
+		t.Errorf("rc = %d\n%s", code, stderr)
+	}
+}
+
+func TestInstallHookShells(t *testing.T) {
+	home := installHome(t)
+	env := os.Getenv
+	t.Setenv("SHELL", "/bin/zsh")
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("# mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := installHookShells(nil, env); !slices.Equal(got, []dialect.Shell{dialect.Bash, dialect.Zsh}) {
+		t.Errorf("default shells %v", got)
+	}
+	if got := installHookShells([]dialect.Shell{dialect.Fish}, env); !slices.Equal(got, []dialect.Shell{dialect.Fish}) {
+		t.Errorf("--shell fish: %v", got)
+	}
+	// --no-hook: no rc file is planned or touched.
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t)
+	if code, stderr := runInstallCLI(t, "--addons", "none", "--no-hook", "--yes"); code != 0 || strings.Contains(stderr, "hook") {
+		t.Errorf("--no-hook: rc = %d\n%s", code, stderr)
+	}
+	if readOrEmpty(t, filepath.Join(home, ".bashrc")) != "# mine\n" {
+		t.Error(".bashrc changed with --no-hook")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".zshrc")); err == nil {
+		t.Error(".zshrc written with --no-hook")
+	}
+}
+
+// TestInstallHookNoTTY: without a terminal and --yes only the line is shown;
+// the exit status stays 0 (unlike `hook install`).
+func TestInstallHookNoTTY(t *testing.T) {
+	home := installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t)
+	t.Setenv("SHELL", "/bin/bash")
+	rc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(rc, []byte("# mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runInstallCLI(t, "--addons", "none")
+	if code != 0 {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	want := "add this line to ~/.bashrc:\n  eval \"$('" + corePathIn(home) + "' init bash)\"\n"
+	if !strings.Contains(stderr, want) {
+		t.Errorf("stderr lacks %q:\n%s", want, stderr)
+	}
+	if readOrEmpty(t, rc) != "# mine\n" {
+		t.Error("rc file changed without a terminal or --yes")
+	}
+	exe, _ := os.Executable()
+	if strings.Contains(stderr, exe+"' init") {
+		t.Error("the line names the running binary")
+	}
+}
+
+// TestInstallHookYes: --yes writes the block calling the installed core.
+func TestInstallHookYes(t *testing.T) {
+	home := installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t)
+	t.Setenv("SHELL", "/bin/bash")
+	rc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(rc, []byte("# mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runInstallCLI(t, "--addons", "none", "--yes")
+	if code != 0 || !strings.Contains(stderr, "hook: installed in "+rc) || !strings.Contains(stderr, "hook: backup in ") {
+		t.Fatalf("rc = %d\n%s", code, stderr)
+	}
+	if got := readOrEmpty(t, rc); !strings.Contains(got, "eval \"$('"+corePathIn(home)+"' init bash)\"") {
+		t.Errorf("rc = %q", got)
+	}
+	// With the installed core first on PATH the block uses the bare name.
+	t.Setenv("PATH", filepath.Dir(corePathIn(home)))
+	code, stderr = runInstallCLI(t, "--yes")
+	if code != 0 || !strings.Contains(readOrEmpty(t, rc), "eval \"$(my-workspace init bash)\"") {
+		t.Errorf("bare name: rc = %d\n%s\n%s", code, stderr, readOrEmpty(t, rc))
+	}
+	// Nothing left to change.
+	code, stderr = runInstallCLI(t, "--yes")
+	if code != 0 || !strings.Contains(stderr, "hook: already installed") {
+		t.Errorf("again: rc = %d\n%s", code, stderr)
+	}
+}
+
+// TestInstallHookTerminal: on a terminal the preview and one y/N.
+func TestInstallHookTerminal(t *testing.T) {
+	home := installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t)
+	t.Setenv("SHELL", "/bin/bash")
+	oldTTY, oldConfirm := openInstallTTY, confirmApply
+	t.Cleanup(func() { openInstallTTY, confirmApply = oldTTY, oldConfirm })
+	openInstallTTY = func() (*os.File, error) { return os.Open(os.DevNull) }
+	asked := ""
+	confirmApply = func(p string) (bool, bool) { asked = p; return false, true }
+	code, stderr := runInstallCLI(t, "--addons", "none")
+	if code != 0 || !strings.Contains(stderr, "--- ~/.bashrc") || asked != "Add the my-workspace hook to these files? [y/N] " {
+		t.Fatalf("declined: rc = %d asked %q\n%s", code, asked, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".bashrc")); err == nil {
+		t.Error(".bashrc written after n")
+	}
+	confirmApply = func(string) (bool, bool) { return true, true }
+	if code, stderr := runInstallCLI(t); code != 0 || !strings.Contains(stderr, "hook: installed in") {
+		t.Errorf("accepted: rc = %d\n%s", code, stderr)
+	}
+}
+
+func TestInstallPathAdvice(t *testing.T) {
+	for _, c := range []struct{ shell, want string }{
+		{"/bin/bash", "export PATH=\"$HOME/.local/bin:$PATH\""},
+		{"/usr/bin/fish", "set -gx PATH $HOME/.local/bin $PATH"},
+	} {
+		home := installHome(t)
+		setVersion(t, "9.9.9-test")
+		stubEmbedded(t)
+		t.Setenv("SHELL", c.shell)
+		code, stderr := runInstallCLI(t, "--addons", "none", "--no-hook")
+		if code != 0 || !strings.Contains(stderr, "~/.local/bin is not on PATH") || !strings.Contains(stderr, "\n  "+c.want+"\n") {
+			t.Errorf("%s: rc = %d\n%s", c.shell, code, stderr)
+		}
+		t.Setenv("PATH", filepath.Join(home, ".local", "bin")+":"+os.Getenv("PATH"))
+		if code, stderr := runInstallCLI(t, "--addons", "none", "--no-hook"); code != 0 || strings.Contains(stderr, "not on PATH") {
+			t.Errorf("%s on PATH: rc = %d\n%s", c.shell, code, stderr)
+		}
+	}
+}
+
+func TestInstallFinalLine(t *testing.T) {
+	installHome(t)
+	setVersion(t, "9.9.9-test")
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"))
+	t.Setenv("SHELL", "/bin/bash")
+	code, stderr := runInstallCLI(t, "--addons", "repo", "--yes")
+	if code != 0 || !strings.HasSuffix(stderr, "\nopen a new terminal (or run exec $SHELL) to get the new functions\n") {
+		t.Errorf("rc = %d\n%s", code, stderr)
+	}
+	for _, l := range strings.Split(strings.TrimRight(stderr, "\n"), "\n") {
+		if len([]rune(l)) > 80 && !strings.Contains(l, "/") {
+			t.Errorf("line longer than 80 columns: %q", l)
+		}
+	}
+}
