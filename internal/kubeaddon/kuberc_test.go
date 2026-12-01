@@ -154,3 +154,97 @@ func TestResolveKuberc(t *testing.T) {
 		t.Error("a clean kuberc made the registered target unknown")
 	}
 }
+
+// writeKuberc writes body as $HOME/.kube/kuberc of a fresh temp HOME.
+func writeKuberc(t *testing.T, body string) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".kube"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".kube", "kuberc"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// TestKubercSchemas (A-CR-04): kubectl v1.37.3 still reads the v1alpha1
+// schema (overrides/flags) and uses the first document of a multi-document
+// file that is a Preference; the guard checks every document in both schemas.
+// A document that does not parse may hide a default, so it retargets with a
+// problem.
+func TestKubercSchemas(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	for _, c := range []struct {
+		name, body        string
+		retarget, problem bool
+	}{
+		{name: "v1alpha1 overrides with a context flag", body: "apiVersion: kubectl.config.k8s.io/v1alpha1\nkind: Preference\noverrides:\n- command: apply\n  flags:\n  - name: context\n    default: prod-eu\n", retarget: true},
+		{name: "v1alpha1 overrides with a namespace flag", body: "apiVersion: kubectl.config.k8s.io/v1alpha1\nkind: Preference\noverrides:\n- command: apply\n  flags:\n  - name: namespace\n    default: shop\n"},
+		{name: "Preference in the second document", body: "apiVersion: v1\nkind: ConfigMap\ndata: {}\n---\n" + kubercRetargeting, retarget: true},
+		{name: "empty first document", body: "---\n---\n" + kubercRetargeting, retarget: true},
+		{name: "clean documents", body: kubercClean + "---\n" + kubercClean},
+		{name: "a later document does not parse", body: kubercClean + "---\ndefaults: [bad: yaml: here\n", retarget: true, problem: true},
+		{name: "a later document has the wrong shape", body: kubercClean + "---\noverrides: apply\n", retarget: true, problem: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := writeKuberc(t, c.body)
+			retarget, problem := kubercRetargets(Scan([]string{"apply", "-f", "x.yaml"}), noEnv, home)
+			if retarget != c.retarget || (problem != "") != c.problem {
+				t.Errorf("kubercRetargets = %v, %q; want %v, problem set: %v", retarget, problem, c.retarget, c.problem)
+			}
+		})
+	}
+}
+
+// TestKubercAliases (A-CR-03): a kuberc alias can set a target option
+// (options, or flags in v1alpha1) or carry a target flag in its command,
+// prependArgs or appendArgs, and kubectl applies it only to a word that is not
+// a built-in verb. Such an alias retargets every call whose verb the scan does
+// not know (the alias, a plugin, an unknown leading flag); a built-in verb is
+// never aliased, and an alias without a target flag retargets nothing.
+func TestKubercAliases(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	alias := func(fields string) string {
+		return "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\naliases:\n- name: kdp\n  command: delete\n" + fields
+	}
+	for _, c := range []struct {
+		name, body string
+		args       []string
+		retarget   bool
+	}{
+		{name: "option context", body: alias("  options:\n  - name: context\n    default: prod-eu\n"), args: []string{"kdp", "web-0"}, retarget: true},
+		{name: "option kubeconfig", body: alias("  options:\n  - name: kubeconfig\n    default: /x\n"), args: []string{"kdp", "web-0"}, retarget: true},
+		{name: "v1alpha1 flags server", body: "apiVersion: kubectl.config.k8s.io/v1alpha1\nkind: Preference\naliases:\n- name: kdp\n  command: delete\n  flags:\n  - name: server\n    default: https://x\n", args: []string{"kdp"}, retarget: true},
+		{name: "prependArgs --server=", body: alias("  prependArgs: [\"--server=https://x\"]\n"), args: []string{"kdp", "pod", "x"}, retarget: true},
+		{name: "appendArgs -s", body: alias("  appendArgs: [\"-s\", \"https://x\"]\n"), args: []string{"kdp"}, retarget: true},
+		{name: "appendArgs combined -As", body: alias("  appendArgs: [\"-As\", \"https://x\"]\n"), args: []string{"kdp"}, retarget: true},
+		{name: "prependArgs --context value", body: alias("  prependArgs: [\"--context\", \"prod-eu\"]\n"), args: []string{"kdp"}, retarget: true},
+		{name: "prependArgs --user", body: alias("  prependArgs: [\"--user=admin\"]\n"), args: []string{"kdp"}, retarget: true},
+		{name: "a flag in the command", body: "aliases:\n- name: kdp\n  command: delete --context=prod-eu\n", args: []string{"kdp"}, retarget: true},
+		{name: "after a leading global flag", body: alias("  options:\n  - name: context\n    default: prod-eu\n"), args: []string{"-n", "shop", "kdp"}, retarget: true},
+		{name: "any unknown verb", body: alias("  options:\n  - name: context\n    default: prod-eu\n"), args: []string{"myplugin"}, retarget: true},
+		{name: "a built-in verb is never aliased", body: alias("  options:\n  - name: context\n    default: prod-eu\n"), args: []string{"delete", "pod", "x"}},
+		{name: "output option only", body: alias("  options:\n  - name: output\n    default: wide\n  prependArgs: [\"pod\"]\n"), args: []string{"kdp"}},
+		{name: "a namespace in the args", body: alias("  prependArgs: [\"-n\", \"shop\", \"--namespace=shop\"]\n"), args: []string{"kdp"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := writeKuberc(t, c.body)
+			retarget, problem := kubercRetargets(Scan(c.args), noEnv, home)
+			if retarget != c.retarget || problem != "" {
+				t.Errorf("kubercRetargets(%q) = %v, %q; want %v and no problem", c.args, retarget, problem, c.retarget)
+			}
+		})
+	}
+	// Resolve names the alias as the reason, so the user can tell it from a
+	// default.
+	home := writeKuberc(t, alias("  options:\n  - name: context\n    default: prod-eu\n"))
+	kc := "current-context: dev\ncontexts:\n- name: dev\n  context:\n    cluster: dev\nclusters:\n- name: dev\n  cluster:\n    server: https://dev.example.test\n"
+	if err := os.WriteFile(filepath.Join(home, ".kube", "config"), []byte(kc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := Resolve(Scan([]string{"kdp", "web-0"}), noEnv, home)
+	if !got.Retarget || !strings.Contains(got.Why(), "kuberc alias") {
+		t.Errorf("Resolve(kdp): Retarget %v, Why %q; want a retarget naming the kuberc alias", got.Retarget, got.Why())
+	}
+}

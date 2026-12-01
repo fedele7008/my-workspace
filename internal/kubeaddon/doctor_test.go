@@ -322,6 +322,16 @@ func TestDoctorKuberc(t *testing.T) {
 			t.Errorf("message = %q", c.Message)
 		}
 	})
+	t.Run("alias retargets", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\naliases:\n- name: kdp\n  command: delete\n  prependArgs: [\"--context=prod\"]\n")
+		wantCheck(t, docChecks(t, ta), "warn", "the kuberc ~/.kube/kuberc has an alias that sets a context")
+	})
+	t.Run("v1alpha1 override retargets", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), "apiVersion: kubectl.config.k8s.io/v1alpha1\nkind: Preference\noverrides:\n- command: get\n  flags:\n  - name: context\n    default: prod\n")
+		wantCheck(t, docChecks(t, ta), "warn", "the kuberc ~/.kube/kuberc sets a default context")
+	})
 	t.Run("unreadable", func(t *testing.T) {
 		ta := doctorApp(t, "")
 		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), "defaults: [\n")

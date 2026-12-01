@@ -61,6 +61,30 @@ func CountDocuments(data []byte) (int, error) {
 	}
 }
 
+// Documents parses every YAML document in data, in order, each as its
+// document node (decode one into a struct with its Decode method). An empty or
+// comment-only document is left out, as CountDocuments counts it but it holds
+// nothing; a document that does not parse is an error, and the documents
+// before it are not returned.
+func Documents(data []byte) ([]*Node, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var docs []*Node
+	for {
+		var node Node
+		err := dec.Decode(&node)
+		if errors.Is(err, io.EOF) {
+			return docs, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(node.Content) == 0 || (node.Content[0].Kind == ScalarNode && node.Content[0].Tag == "!!null") {
+			continue
+		}
+		docs = append(docs, &node)
+	}
+}
+
 // Marshal encodes v as YAML.
 func Marshal(v any) ([]byte, error) {
 	return yaml.Marshal(v)

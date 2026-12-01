@@ -141,7 +141,8 @@ func Resolve(s ScanResult, getenv func(string) string, home string) Target {
 	}
 	// A kuberc default may pick another context, cluster, user or server for
 	// the command (D-29); one that cannot be read may hide such a default.
-	kubercMoves, kubercProblem := kubercRetargets(s, getenv, home)
+	kubercWhy, kubercProblem := kubercTarget(s, getenv, home)
+	kubercMoves := kubercWhy != "" || kubercProblem != ""
 	if s.Retarget || kubercMoves {
 		// The server kubectl contacts is no longer the context's.
 		t.Retarget = true
@@ -160,8 +161,8 @@ func Resolve(s ScanResult, getenv func(string) string, home string) Target {
 		t.why = "--server or --cluster is given"
 	case kubercProblem != "":
 		t.why = kubercProblem
-	case kubercMoves:
-		t.why = "a kuberc default may change the target"
+	case kubercWhy != "":
+		t.why = kubercWhy
 	case t.Problem != "":
 		t.why = t.Problem
 	case t.Multi:
