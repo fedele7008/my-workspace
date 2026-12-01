@@ -245,7 +245,37 @@ func (o Options) recovered(ws *warnSet, r any) (out []byte) {
 	if err != nil {
 		return nil
 	}
-	return []byte(entry)
+	stubs, sws := o.recoveredStubs()
+	if o.Stderr != nil {
+		diag.Write(o.Stderr, sws.ordered())
+	}
+	return []byte(entry + stubs)
+}
+
+// recoveredStubs is the panic path's share of fail closed (C-CR-02): the
+// refusing stubs of every add-on in the fail-closed record, whose config is
+// unknown here, and the warnings they raised. A second panic, or a record
+// that cannot be read, gives nothing.
+func (o Options) recoveredStubs() (script string, ws *warnSet) {
+	ws = &warnSet{}
+	defer func() {
+		if recover() != nil {
+			script, ws = "", &warnSet{}
+		}
+	}()
+	dirs, _, err := paths.Resolve(o.Getenv)
+	if err != nil {
+		return "", ws
+	}
+	rec, _, rerr := readFailClosed(dirs.State)
+	if rerr != nil || len(rec.Addons) == 0 {
+		return "", ws
+	}
+	names := make([]string, 0, len(rec.Addons))
+	for name := range rec.Addons {
+		names = append(names, name)
+	}
+	return o.stubScript(ws, dirs, rec, names), ws
 }
 
 // tempGCAge is how old a directive temp file must be before init removes it
@@ -325,6 +355,10 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 	var script strings.Builder
 	cfg := config.Default()
 	loadedOK := false
+	// cfgKnown is false when config.yaml exists but cannot be used: then
+	// nothing says which add-ons are on, and the fail-closed record decides
+	// which wrapped commands refuse (C-CR-02).
+	cfgKnown := true
 
 	dirs, pathWarns, err := paths.Resolve(o.Getenv)
 	for _, w := range pathWarns {
@@ -340,12 +374,17 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		switch {
 		case errors.As(lerr, &broken):
 			// D-13: never break the shell. Replay the last good init, or fall
-			// back to the entry function alone. Nothing is persisted from here.
+			// back to the entry function plus the record's refusing stubs.
+			// Nothing is persisted from here.
 			b.broken, b.cfg = broken, cfg
-			b.script = string(o.replay(dirs, broken, ws))
-			return b, dirs
+			if replayed, ok := o.replay(dirs, broken, ws); ok {
+				b.script = replayed
+				return b, dirs
+			}
+			cfgKnown = false
 		case lerr != nil:
 			ws.cfg = append(ws.cfg, diag.Warning{Source: "config.yaml", Msg: fmt.Sprintf("%v; using built-in defaults", lerr)})
+			cfgKnown = false
 		default:
 			cfg = loaded
 			loadedOK = true
@@ -355,13 +394,15 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 	// Without a usable HOME there are no dirs and so no add-ons to load.
 	var addons, stubs []loadedAddon
 	if err == nil {
-		var aw []diag.Warning
-		addons, aw = loadAddonsFn(cfg, dirs, o)
-		ws.addons = append(ws.addons, aw...)
-		// Add-ons are processed in name order whatever order the loader returned.
-		addons = append([]loadedAddon(nil), addons...)
-		sort.SliceStable(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
-		stubs = o.failClosed(ws, cfg, dirs, addons)
+		if cfgKnown {
+			var aw []diag.Warning
+			addons, aw = loadAddonsFn(cfg, dirs, o)
+			ws.addons = append(ws.addons, aw...)
+			// Add-ons are processed in name order whatever order the loader returned.
+			addons = append([]loadedAddon(nil), addons...)
+			sort.SliceStable(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
+		}
+		stubs = o.failClosed(ws, cfg, dirs, addons, cfgKnown)
 	}
 	// The stubs take part in naming like any add-on, so a refusing kubectl claims
 	// its name exactly as the real wrapper would; they are not loaded add-ons, so
@@ -410,6 +451,28 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		}
 	}
 	linkOriginals(specs)
+	o.renderSpecs(&script, ws, specs, withCompletion)
+	o.writePrompts(&script, ws, dirs, named, specs, entryName)
+	for _, a := range addons {
+		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)
+		if derr != nil {
+			ws.tail = append(ws.tail, diag.Warning{
+				Source: "addons." + a.Name,
+				Msg:    fmt.Sprintf("init directives rejected: %v; init directives skipped", derr),
+			})
+			continue
+		}
+		script.WriteString(text)
+	}
+
+	b.script, b.cfg, b.loadedOK, b.specs, b.entry, b.addons, b.stubs = script.String(), cfg, loadedOK, specs, entryName, addons, stubs
+	return b, dirs
+}
+
+// renderSpecs writes the function of every spec, and its completer when
+// withCompletion is set and the kind has one. A spec that cannot be rendered
+// costs a warning and is skipped; a refusing stub costs one line saying so.
+func (o Options) renderSpecs(script *strings.Builder, ws *warnSet, specs []dialect.FunctionSpec, withCompletion bool) {
 	for _, spec := range specs {
 		// A wrapper is the plain function plus the fallback to the real command; the
 		// escape hatch is a function that never involves the core, so it has no
@@ -462,21 +525,6 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		}
 		script.WriteString(comp)
 	}
-	o.writePrompts(&script, ws, dirs, named, specs, entryName)
-	for _, a := range addons {
-		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)
-		if derr != nil {
-			ws.tail = append(ws.tail, diag.Warning{
-				Source: "addons." + a.Name,
-				Msg:    fmt.Sprintf("init directives rejected: %v; init directives skipped", derr),
-			})
-			continue
-		}
-		script.WriteString(text)
-	}
-
-	b.script, b.cfg, b.loadedOK, b.specs, b.entry, b.addons, b.stubs = script.String(), cfg, loadedOK, specs, entryName, addons, stubs
-	return b, dirs
 }
 
 // promptName is the fixed name of an add-on's prompt function (D-27):
@@ -533,22 +581,71 @@ func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.D
 }
 
 // replay is the D-13 path for a config.yaml that does not parse: the last good
-// script when a usable snapshot exists, else only the entry function.
-func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet) []byte {
+// script when a usable snapshot exists, with ok true. A fail-closed add-on in
+// the record that the snapshot's config does not enable (it was enabled after
+// the snapshot was taken, and has not loaded since) gets its refusing stub
+// after the replay, so the replay never leaves its command unguarded
+// (C-CR-02). Without a usable snapshot ok is false: build then defines the
+// entry function and the refusing stubs of every recorded add-on.
+func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet) (string, bool) {
 	warn := func(msg string) {
 		ws.tail = append(ws.tail, diag.Warning{Source: broken.File, Line: broken.Line, Msg: broken.Msg + "; " + msg})
 	}
-	if lg, path, err := ReadLastGood(dirs.Cache, o.Shell); err == nil {
-		warn("using last good init from " + path)
-		return []byte(lg.Script)
+	lg, path, err := ReadLastGood(dirs.Cache, o.Shell)
+	if err != nil {
+		rec, _, rerr := readFailClosed(dirs.State)
+		if rerr == nil && len(rec.Addons) > 0 {
+			warn("no cached init, only the entry function and refusing stubs")
+		} else {
+			warn("no cached init, only the entry function was registered")
+		}
+		return "", false
 	}
-	warn("no cached init, only the entry function was registered")
-	def := config.Default()
-	entry, rerr := o.Shell.RenderEntry(o.CorePath, def.Core.EntryName)
-	if rerr != nil {
-		ws.tail = append(ws.tail, diag.Warning{Source: "core", Msg: fmt.Sprintf("cannot render entry function: %v", rerr)})
+	warn("using last good init from " + path)
+	script := lg.Script
+	if rec, _, rerr := readFailClosed(dirs.State); rerr == nil {
+		var names []string
+		for name := range rec.Addons {
+			if !lg.Config.Addons[name].Enabled {
+				names = append(names, name)
+			}
+		}
+		if len(names) > 0 {
+			script += o.stubScript(ws, dirs, rec, names)
+		}
 	}
-	return []byte(entry)
+	return script, true
+}
+
+// assumedConfig is the config a shell start uses for the record's add-ons
+// when config.yaml cannot be used: the defaults with each of names enabled
+// and no overrides, so each wrapper takes its wrapped command's name.
+func assumedConfig(names []string) config.Config {
+	cfg := config.Default()
+	cfg.Addons = make(map[string]config.Addon, len(names))
+	for _, n := range names {
+		cfg.Addons[n] = config.Addon{Enabled: true}
+	}
+	return cfg
+}
+
+// stubScript renders, on its own, the refusing stubs, escape hatches and stub
+// prompts of the record entries in names under their default names: what a
+// replay or the panic path appends so a recorded fail-closed command never
+// runs unguarded. It renders no entry function and no completer.
+func (o Options) stubScript(ws *warnSet, dirs paths.Dirs, rec failClosedRecord, names []string) string {
+	cfg := assumedConfig(names)
+	stubs := failClosedStubs(cfg, rec, names)
+	if len(stubs) == 0 {
+		return ""
+	}
+	specs, entry, nw := resolveNames(cfg, stubs, o.Shell)
+	ws.names = append(ws.names, nw...)
+	var script strings.Builder
+	linkOriginals(specs)
+	o.renderSpecs(&script, ws, specs, false)
+	o.writePrompts(&script, ws, dirs, stubs, specs, entry)
+	return script.String()
 }
 
 // linkOriginals sets Original on every fail-closed wrapper (and refusing stub)
@@ -577,8 +674,23 @@ func linkOriginals(specs []dialect.FunctionSpec) {
 // every enabled add-on that failed to load and has an entry there gets a stub.
 // A record that cannot be used costs a warning only when a stub needed it, and
 // a write that fails costs a warning; neither breaks the shell start.
-func (o Options) failClosed(ws *warnSet, cfg config.Config, dirs paths.Dirs, loaded []loadedAddon) []loadedAddon {
+//
+// cfgKnown is false when config.yaml could not be used (C-CR-02): the record is
+// then neither updated nor pruned, and every add-on in it counts as enabled
+// and failed, so each of its fail-closed commands refuses.
+func (o Options) failClosed(ws *warnSet, cfg config.Config, dirs paths.Dirs, loaded []loadedAddon, cfgKnown bool) []loadedAddon {
 	rec, raw, rerr := readFailClosed(dirs.State)
+	if !cfgKnown {
+		if rerr != nil {
+			ws.tail = append(ws.tail, failClosedWarning(rerr))
+			return nil
+		}
+		var names []string
+		for name := range rec.Addons {
+			names = append(names, name)
+		}
+		return failClosedStubs(assumedConfig(names), rec, names)
+	}
 	if !o.ReadOnly {
 		if uerr := updateFailClosed(dirs.State, rec, raw, loaded); uerr != nil {
 			ws.tail = append(ws.tail, diag.Warning{Source: "state", Path: failClosedFile,
