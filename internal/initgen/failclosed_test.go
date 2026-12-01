@@ -159,12 +159,13 @@ func TestFailClosedCheckReadOnly(t *testing.T) {
 		if err := os.WriteFile(rec, []byte("not json"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		withLoader(t, loaded(kubeLike()))
+		withLoader(t, loaded(kubeLike(), plainRbt()))
 		f.check(extra)
 		if got := readFile(t, rec); got != "not json" {
 			t.Errorf("Check healed the record: %q", got)
 		}
-		// Generate, which may write, heals it from the loaded manifest.
+		// Generate, which may write, heals it from the loaded manifests once
+		// every enabled add-on loaded (C-WR-01).
 		f.generate(extra)
 		if got := readFile(t, rec); !strings.Contains(got, `"kubectl"`) {
 			t.Errorf("a good generation did not heal the corrupt record: %q", got)
@@ -381,6 +382,50 @@ func TestFailClosedPromptStub(t *testing.T) {
 		script, _ := f.generate(extra)
 		if !strings.Contains(script, "prompt.tsv") || strings.Contains(script, "did not load at shell start, so no cluster") {
 			t.Errorf("a loaded add-on lost its real prompt:\n%s", script)
+		}
+	})
+}
+
+// TestFailClosedUnusableRecordKept (C-WR-01): a record that cannot be used is
+// never replaced by one that lacks the entries it may hold. While an enabled
+// add-on fails to load it stays as it is, so every such start warns again;
+// it is rebuilt only by a start in which every enabled add-on loaded. A
+// record of a newer schema (written by a newer core) is never rewritten.
+func TestFailClosedUnusableRecordKept(t *testing.T) {
+	put := func(t *testing.T, rec, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("an add-on failed", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		put(t, rec, `{"schema":1,"addons":`)
+		withLoader(t, func(c config.Config, d paths.Dirs, o Options) ([]loadedAddon, []diag.Warning) {
+			_, ws := failedLoad("kube")(c, d, o)
+			return []loadedAddon{plainRbt()}, ws
+		})
+		for i := 0; i < 2; i++ {
+			_, stderr := f.generate(extra)
+			if got := readFile(t, rec); got != `{"schema":1,"addons":` {
+				t.Fatalf("start %d rewrote the unusable record: %q", i+1, got)
+			}
+			if !strings.Contains(stderr, failClosedFile) {
+				t.Errorf("start %d did not warn about the record:\n%s", i+1, stderr)
+			}
+		}
+	})
+	t.Run("newer schema", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		const newer = `{"schema":2,"addons":{"kube":{"future":true}}}`
+		put(t, rec, newer)
+		withLoader(t, loaded(kubeLike(), plainRbt()))
+		f.generate(extra)
+		if got := readFile(t, rec); got != newer {
+			t.Errorf("a record of a newer schema was rewritten: %q", got)
 		}
 	})
 }

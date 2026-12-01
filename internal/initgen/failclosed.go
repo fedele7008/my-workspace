@@ -46,6 +46,22 @@ type failClosedRecord struct {
 
 func failClosedPath(stateDir string) string { return filepath.Join(stateDir, failClosedFile) }
 
+// errNewerRecord marks a record written by a newer core (a higher schema):
+// this core never rewrites it (C-WR-01), so a downgrade cannot wipe it.
+var errNewerRecord = errors.New("written by a newer my-workspace")
+
+// mayRewrite says whether a generation may replace the record after reading
+// it with rerr. A usable record may always be brought up to date. One that
+// could not be used may be rebuilt only when every enabled add-on loaded in
+// this generation, since only then does the rebuilt record miss no entry
+// (C-WR-01), and never when a newer core wrote it.
+func mayRewrite(rerr error, allLoaded bool) bool {
+	if rerr == nil {
+		return true
+	}
+	return allLoaded && !errors.Is(rerr, errNewerRecord)
+}
+
 // readFailClosed reads the record. A missing file is an empty record and no
 // error. A file that cannot be used (not a regular file the user owns, larger
 // than 64 KiB, bad JSON, another schema) is an empty record plus the error, which
@@ -64,6 +80,9 @@ func readFailClosed(stateDir string) (rec failClosedRecord, raw []byte, err erro
 	var got failClosedRecord
 	if jerr := json.Unmarshal(data, &got); jerr != nil {
 		return rec, data, fmt.Errorf("decode %s: %w", path, jerr)
+	}
+	if got.Schema > failClosedSchema {
+		return rec, data, fmt.Errorf("%s has schema %d, want %d: %w", path, got.Schema, failClosedSchema, errNewerRecord)
 	}
 	if got.Schema != failClosedSchema {
 		return rec, data, fmt.Errorf("%s has schema %d, want %d", path, got.Schema, failClosedSchema)
