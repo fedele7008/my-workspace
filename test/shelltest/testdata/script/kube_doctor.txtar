@@ -32,7 +32,8 @@ grep 'my-workspace run kube kubectl -- ' out.txt
 grep 'helm, k9s, kubectx, stern' out.txt
 grep 'kuberc' out.txt
 grep 'pinned context is applied only through the wrapper' out.txt
-grep 'tools that write ~/.kube/config .* write into the global cluster.s file' out.txt
+grep 'tools that write ~/.kube/config write into the global cluster.s file' out.txt
+grep 'such tools: kubectl config, kind, minikube, aws/gcloud/az get-credentials' out.txt
 
 # the missing kubeconfig is an error with the fix that re-adds it (D-06)
 grep '✗ cluster prod-eu: its kubeconfig ~/kc/prod-eu.yaml is missing' out.txt
@@ -43,7 +44,7 @@ grep 'fix: kube add prod-eu <new-path>' out.txt
 # with its version beside the one the guard's tables come from (D-31)
 grep '✓ ~/.kube/config: none' out.txt
 grep '✓ the prompt index is up to date' out.txt
-grep '✓ kubectl v1\.30\.2 at .*/bin/kubectl; the guard.s verb and flag tables come from v1\.37\.3' out.txt
+grep '✓ kubectl v1\.30\.2 at .*/bin/kubectl; guard tables from v1\.37\.3' out.txt
 ! grep 'kuberc ~/' out.txt
 
 # an error check makes doctor exit 3; nothing changed, nothing leaked
@@ -61,6 +62,11 @@ exec sh -c 'my-workspace doctor > '$WORK'/out2.txt 2>&1; true'
 grep '! the kuberc ~/prefs/kuberc sets a default context' out2.txt
 grep '✗ ~/.kube/config points at a missing file ~/kc/gone.yaml' out2.txt
 grep 'fix: point it at a registered cluster: kc NAME --global' out2.txt
+
+# every line of the kube section fits 80 columns (the marks are one column
+# each; awk counts bytes, so they become one ASCII letter first)
+exec sh -c 'for f in out.txt out2.txt; do sed -n "/^kube$/,/^$/p" $f; done | sed "s/✓/o/; s/✗/x/" | awk "length > 80" > wide.txt'
+! grep . wide.txt
 
 # a hand edit of kube.yaml leaves the prompt index stale: doctor says so and
 # names kube status, which heals it; doctor itself never rewrites the index

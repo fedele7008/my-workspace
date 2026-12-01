@@ -129,7 +129,8 @@ func TestDoctorCoverage(t *testing.T) {
 		"kuberc",
 		"pinned context is applied only through the wrapper",
 		"kubectl-orig",
-		"tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file",
+		"tools that write ~/.kube/config write into the global cluster's file",
+		"such tools: kubectl config, kind, minikube, aws/gcloud/az get-credentials",
 	} {
 		wantCheck(t, cs, "ok", sub)
 	}
@@ -211,17 +212,17 @@ func TestDoctorContexts(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := docChecks(t, ta)
-	c := wantCheck(t, cs, "error", "cluster gone: context gone is not in ~/kc/gone.yaml")
-	if !strings.Contains(c.Fix, "kube add gone "+gone+" --context ") {
+	c := wantCheck(t, cs, "error", "cluster gone: its file has no context gone; calls count as production")
+	if !strings.Contains(c.Fix, "kube add gone ~/kc/gone.yaml --context CTX") {
 		t.Errorf("gone fix = %q", c.Fix)
 	}
-	c = wantCheck(t, cs, "warn", "cluster drift: its kubeconfig now selects context b, not a")
-	if !strings.Contains(c.Message, "unknown target (production)") || !strings.Contains(c.Fix, "kube add drift "+drift) {
+	c = wantCheck(t, cs, "warn", "cluster drift: file selects context b, not a")
+	if !strings.Contains(c.Message, "treated as production") || !strings.Contains(c.Fix, "kube add drift ~/kc/drift.yaml (--context a pins it)") {
 		t.Errorf("drift = %q | %q", c.Message, c.Fix)
 	}
-	wantCheck(t, cs, "ok", "cluster pinned is pinned to context a; its file's own current-context is b")
-	c = wantCheck(t, cs, "warn", "cluster moved: context m now reaches https://api.m.example.test")
-	if !strings.Contains(c.Fix, "kube add moved "+moved) {
+	wantCheck(t, cs, "ok", "cluster pinned is pinned to context a; helm, k9s, scripts use b")
+	c = wantCheck(t, cs, "warn", "cluster moved: context m now reaches https://api.m.example.test (changed)")
+	if !strings.Contains(c.Fix, "kube add moved ~/kc/moved.yaml --context m") {
 		t.Errorf("moved fix = %q", c.Fix)
 	}
 	wantCheck(t, cs, "error", "cluster broken: its kubeconfig ~/kc/broken.yaml does not parse")
@@ -284,15 +285,15 @@ func TestDoctorGlobalLink(t *testing.T) {
 		if err := os.Symlink(file, cfg(ta)); err != nil {
 			t.Fatal(err)
 		}
-		wantCheck(t, docChecks(t, ta), "ok", "~/.kube/config points at cluster prod-eu (PROD); tools that write ~/.kube/config write into its file")
+		wantCheck(t, docChecks(t, ta), "ok", "~/.kube/config points at cluster prod-eu (PROD); writes go to its file")
 		// B-WR-04: the file changed after the link was made, so a tool
 		// that merges into ~/.kube/config may have written into it.
 		later := time.Now().Add(time.Hour)
 		if err := os.Chtimes(file, later, later); err != nil {
 			t.Fatal(err)
 		}
-		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config points at cluster prod-eu (PROD), and its file ~/kc/prod-eu.yaml changed after the switch")
-		for _, want := range []string{"kubectl config", "kind", "minikube", "get-credentials", "kube add prod-eu"} {
+		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config: file of cluster prod-eu (PROD) changed after the switch")
+		for _, want := range []string{"check ~/kc/prod-eu.yaml", "kube add prod-eu FILE"} {
 			if !strings.Contains(c.Fix, want) {
 				t.Errorf("fix %q lacks %q", c.Fix, want)
 			}
@@ -314,8 +315,8 @@ func TestDoctorGlobalLink(t *testing.T) {
 		if err := os.Symlink(other, cfg(ta)); err != nil {
 			t.Fatal(err)
 		}
-		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config points at ~/kc/other.yaml, which is not registered (treated as production)")
-		if !strings.Contains(c.Fix, "kube add NAME "+other) || !strings.Contains(c.Fix, "kc NAME --global") {
+		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config points at ~/kc/other.yaml (not registered: production)")
+		if !strings.Contains(c.Fix, "kube add NAME ~/kc/other.yaml") || !strings.Contains(c.Fix, "kc NAME --global") {
 			t.Errorf("fix = %q", c.Fix)
 		}
 	})
@@ -323,7 +324,7 @@ func TestDoctorGlobalLink(t *testing.T) {
 		ta := setup(t)
 		writeRealConfig(t, ta.home, kubeconfigBody("r", "r"), 0o600)
 		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config is a real file that is not managed (treated as production)")
-		if !strings.Contains(c.Fix, "kc NAME --global") || !strings.Contains(c.Fix, backupPrefix) ||
+		if !strings.Contains(c.Fix, "kc NAME --global (backs it up)") ||
 			!strings.Contains(c.Fix, "kube add NAME ~/.kube/config --copy") {
 			t.Errorf("fix = %q", c.Fix)
 		}
@@ -357,7 +358,7 @@ func TestDoctorGlobalLink(t *testing.T) {
 		if err := os.Mkdir(cfg(ta), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		wantCheck(t, docChecks(t, ta), "error", "~/.kube/config cannot be used")
+		wantCheck(t, docChecks(t, ta), "error", "~/.kube/config is not a file or a symlink; treated as production")
 	})
 }
 
@@ -390,8 +391,8 @@ func TestDoctorKuberc(t *testing.T) {
 		ta := doctorApp(t, "")
 		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), retarget)
 		c := wantCheck(t, docChecks(t, ta), "warn", "the kuberc ~/.kube/kuberc sets a default context")
-		if !strings.Contains(c.Message, "blocks every call it would confirm") {
-			t.Errorf("message = %q", c.Message)
+		if !strings.Contains(c.Fix, "the guard blocks what it would confirm") {
+			t.Errorf("fix = %q", c.Fix)
 		}
 	})
 	t.Run("alias retargets", func(t *testing.T) {
@@ -407,7 +408,10 @@ func TestDoctorKuberc(t *testing.T) {
 	t.Run("unreadable", func(t *testing.T) {
 		ta := doctorApp(t, "")
 		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), "defaults: [\n")
-		wantCheck(t, docChecks(t, ta), "warn", "the kuberc does not parse")
+		c := wantCheck(t, docChecks(t, ta), "warn", "the kuberc does not parse; the guard blocks every call it would confirm")
+		if c.Fix != "edit ~/.kube/kuberc, or turn it off for kubectl with KUBERC=off" {
+			t.Errorf("fix = %q", c.Fix)
+		}
 	})
 	t.Run("harmless", func(t *testing.T) {
 		ta := doctorApp(t, "")
@@ -436,7 +440,7 @@ func TestDoctorKubectlVersion(t *testing.T) {
 	t.Run("answers", func(t *testing.T) {
 		ta := doctorApp(t, "")
 		stubProbe(t, "v1.30.2", nil)
-		c := wantCheck(t, docChecks(t, ta), "ok", "kubectl v1.30.2 at /usr/bin/kubectl")
+		c := wantCheck(t, docChecks(t, ta), "ok", "kubectl v1.30.2 at /usr/bin/kubectl; guard tables from ")
 		if !strings.Contains(c.Message, "v1.37.3") {
 			t.Errorf("message = %q", c.Message)
 		}
@@ -476,7 +480,7 @@ func TestDoctorSideBySide(t *testing.T) {
 	stubProbe(t, "v1.30.2", nil)
 	ta := doctorApp(t, `{"kube":"kube","switch":"kc","kubectl":"kubectl-enhanced"}`)
 	c := wantCheck(t, docChecks(t, ta), "warn", "plain kubectl is not guarded; only kubectl-enhanced is")
-	if !strings.Contains(c.Fix, "kubectl-enhanced") || !strings.Contains(c.Fix, "override") {
+	if !strings.Contains(c.Fix, "addons.kube.wraps.kubectl.mode: override") || !strings.Contains(c.Fix, "config edit") {
 		t.Errorf("fix = %q", c.Fix)
 	}
 }
@@ -637,8 +641,8 @@ func TestDoctorLineWidth(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := docChecks(t, ta)
-	wantCheck(t, cs, "warn", "state.json")
-	wantCheck(t, cs, "error", "cluster staging-eu:")
-	wantCheck(t, cs, "ok", "cluster prod-admin is pinned to context admin")
-	wantCheck(t, cs, "warn", "cluster prod-ap:")
+	wantCheck(t, cs, "warn", "state.json does not parse; the global cluster is unclear")
+	wantCheck(t, cs, "error", "cluster staging-eu: cannot read ~/kc/staging-eu.yaml (not a regular file)")
+	wantCheck(t, cs, "ok", "cluster prod-admin is pinned to context admin; helm, k9s, scripts use dev")
+	wantCheck(t, cs, "warn", "cluster prod-ap: file selects context dev, not admin; treated as production")
 }

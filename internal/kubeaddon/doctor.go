@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"my-workspace/internal/fsutil"
@@ -45,6 +46,16 @@ func Doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error) {
 	}
 	return a.doctor(), nil
 }
+
+// Doctor prints a check as "  M MESSAGE" and its fix as "    fix: FIX". Each
+// line must fit 80 columns, so the texts are short and the names and paths in
+// them are cut: a path in a message to doctorPathW runes (from the left), a
+// context or server to doctorNameW. Fixes give paths as ~/... (shellarg.Quote
+// keeps the ~ outside the quotes, so the command still pastes).
+const (
+	doctorPathW = 32
+	doctorNameW = 24
+)
 
 // checkList collects doctor checks with every value cleaned of terminal
 // controls.
@@ -141,7 +152,8 @@ func (a *App) coverageChecks(l *checkList) {
 	l.add("ok", "not guarded: helm, k9s, kubectx, stern and other tools reading a kubeconfig", "")
 	l.add("ok", "not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets", "")
 	l.add("ok", "a pinned context is applied only through the wrapper, never in helm or k9s", "")
-	l.add("ok", "tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file", "")
+	l.add("ok", "tools that write ~/.kube/config write into the global cluster's file", "")
+	l.add("ok", "such tools: kubectl config, kind, minikube, aws/gcloud/az get-credentials", "")
 }
 
 // The doctor's own view of the files it checks, past the coverage list.
@@ -153,15 +165,19 @@ func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
 	kc := a.name("switch")
 	switchFix := fmt.Sprintf("point it at a registered cluster: %s NAME --global", kc)
 	if stErr != nil {
-		l.add("warn", fmt.Sprintf("%s; the global cluster cannot be told apart from others in its file", stErr),
+		l.add("warn", stateProblem(stErr)+"; the global cluster is unclear",
 			fmt.Sprintf("switch again to write it anew: %s NAME --global", kc))
 	}
 	cfg := globalConfig(a.Home)
 	target, isLink, err := globalFile(a.Home)
 	switch {
 	case err != nil:
-		l.add("error", fmt.Sprintf("~/.kube/config cannot be used (%s); treated as production", pathReason(err)),
-			"move it aside, then: "+fmt.Sprintf("%s NAME --global", kc))
+		msg := err.Error() + "; treated as production"
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			msg = fmt.Sprintf("~/.kube/config cannot be used (%s); treated as production", pe.Err)
+		}
+		l.add("error", msg, "move it aside, then: "+fmt.Sprintf("%s NAME --global", kc))
 		return
 	case target == "":
 		l.add("ok", "~/.kube/config: none; tools outside a switched terminal have no cluster", "")
@@ -178,19 +194,19 @@ func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
 	}
 	if !isLink {
 		l.add("warn", "~/.kube/config is a real file that is not managed (treated as production)",
-			fmt.Sprintf("register a copy: %s add NAME ~/.kube/config --copy, or switch: %s NAME --global (it is kept as ~/.kube/%s<time>)", a.name("kube"), kc, backupPrefix))
+			fmt.Sprintf("%s add NAME ~/.kube/config --copy, or %s NAME --global (backs it up)", a.name("kube"), kc))
 		return
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(cfg), target)
 	}
-	shown := a.shownPath(target, 60)
+	shown := a.shownPath(target, doctorPathW)
 	if _, err := os.Stat(cfg); err != nil {
-		l.add("error", fmt.Sprintf("~/.kube/config points at a missing file %s; kubectl, helm and k9s fail without KUBECONFIG", shown), switchFix)
+		l.add("error", fmt.Sprintf("~/.kube/config points at a missing file %s; tools fail", shown), switchFix)
 		return
 	}
-	l.add("warn", fmt.Sprintf("~/.kube/config points at %s, which is not registered (treated as production)", shown),
-		fmt.Sprintf("register it: %s add NAME %s, or %s", a.name("kube"), shellarg.Quote(target), fmt.Sprintf("%s NAME --global", kc)))
+	l.add("warn", fmt.Sprintf("~/.kube/config points at %s (not registered: production)", shown),
+		fmt.Sprintf("register it: %s add NAME %s, or %s NAME --global", a.name("kube"), a.pasteable(target), kc))
 }
 
 // globalLinkCheck reports ~/.kube/config as the link to the file of the
@@ -204,12 +220,12 @@ func (a *App) globalLinkCheck(l *checkList, cs []Cluster, cfg string) {
 	li, lerr := os.Lstat(cfg)
 	fi, ferr := os.Stat(cfg)
 	if lerr != nil || ferr != nil || !fi.ModTime().After(li.ModTime()) {
-		l.add("ok", "~/.kube/config points at cluster "+label+"; tools that write ~/.kube/config write into its file", "")
+		l.add("ok", "~/.kube/config points at cluster "+label+"; writes go to its file", "")
 		return
 	}
 	name := shellarg.Quote(cs[0].Name)
-	l.add("warn", fmt.Sprintf("~/.kube/config points at cluster %s, and its file %s changed after the switch", label, a.shownPath(cs[0].Kubeconfig, 60)),
-		fmt.Sprintf("kubectl config, kind, minikube and aws/gcloud/az get-credentials write through the link; check the file, re-add it if it changed: %s add %s FILE", a.name("kube"), name))
+	l.add("warn", fmt.Sprintf("~/.kube/config: file of cluster %s changed after the switch", label),
+		fmt.Sprintf("check %s; re-add it if needed: %s add %s FILE", a.shownPath(cs[0].Kubeconfig, doctorPathW), a.name("kube"), name))
 }
 
 // kubercChecks reports the kuberc kubectl would read (D-29) with the guard's
@@ -226,18 +242,18 @@ func (a *App) kubercChecks(l *checkList) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
-	shown := a.shownPath(path, 50)
-	fix := "edit the kuberc, or turn it off for kubectl with KUBERC=off"
+	shown := a.shownPath(path, doctorPathW)
 	f, problem := readKuberc(path)
 	switch {
 	case problem != "":
-		l.add("warn", fmt.Sprintf("%s (%s); the guard cannot tell the cluster, so it blocks every call it would confirm", problem, shown), fix)
+		l.add("warn", problem+"; the guard blocks every call it would confirm",
+			fmt.Sprintf("edit %s, or turn it off for kubectl with KUBERC=off", shown))
 	case f.defaults:
-		l.add("warn", fmt.Sprintf("the kuberc %s sets a default context, cluster, user, server or kubeconfig; the guard cannot tell the cluster, so it blocks every call it would confirm", shown),
-			"remove that default from the kuberc so the guard can tell the cluster")
+		l.add("warn", fmt.Sprintf("the kuberc %s sets a default context or other target", shown),
+			"remove that default; until then the guard blocks what it would confirm")
 	case f.aliases:
-		l.add("warn", fmt.Sprintf("the kuberc %s has an alias that sets a context, cluster, user, server or kubeconfig; a call through an alias or plugin is blocked when it would be confirmed", shown),
-			"remove the target flag from the alias so the guard can tell the cluster")
+		l.add("warn", fmt.Sprintf("the kuberc %s has an alias that sets a context or target", shown),
+			"remove that flag; alias and plugin calls it would confirm are blocked")
 	default:
 		l.add("ok", fmt.Sprintf("kuberc %s is in play; no default changes the target", shown), "")
 	}
@@ -264,7 +280,7 @@ func (a *App) promptIndexChecks(l *checkList, reg Registry, regOK bool, st State
 	case err != nil:
 		l.add("warn", fmt.Sprintf("the prompt index cannot be read (%s); the prompt shows [k8s:?]", pathReason(err)), fix)
 	case !bytes.Equal(got, want):
-		l.add("warn", "the prompt index is out of date (kube.yaml or ~/.kube/config changed by hand?)", fix)
+		l.add("warn", "the prompt index is out of date (kube.yaml or ~/.kube/config hand-edited?)", fix)
 	case len(want) > 0:
 		l.add("ok", "the prompt index is up to date", "")
 	}
@@ -360,7 +376,7 @@ func (a *App) versionCheck(l *checkList, version string, err error) {
 	if perr != nil {
 		path = "PATH"
 	}
-	l.add("ok", fmt.Sprintf("kubectl %s at %s; the guard's verb and flag tables come from %s", version, a.shownPath(path, 50), kubectlOracleVersion), "")
+	l.add("ok", fmt.Sprintf("kubectl %s at %s; guard tables from %s", version, a.shownPath(path, 28), kubectlOracleVersion), "")
 }
 
 // wrapModeChecks warns when the guarded command is not called kubectl (side by
@@ -371,7 +387,7 @@ func (a *App) wrapModeChecks(l *checkList) {
 		return
 	}
 	l.add("warn", fmt.Sprintf("plain kubectl is not guarded; only %s is", name),
-		fmt.Sprintf("type %s for cluster work, or guard kubectl itself: set addons.kube.wraps.kubectl.mode: override (my-workspace config edit)", name))
+		"set addons.kube.wraps.kubectl.mode: override (my-workspace config edit)")
 }
 
 // maxRegistryProblems caps the kube.yaml problems listed one by one.
@@ -421,18 +437,19 @@ func (a *App) registryChecks(head, clusters *checkList) (Registry, bool) {
 func (a *App) clusterChecks(l *checkList, c Cluster) {
 	kube := a.name("kube")
 	name := clip(c.Name, 40)
-	shown := a.shownPath(c.Kubeconfig, 60)
-	qname, qpath := shellarg.Quote(c.Name), shellarg.Quote(c.Kubeconfig)
+	shown := a.shownPath(c.Kubeconfig, doctorPathW)
+	qname, qpath := shellarg.Quote(c.Name), a.pasteable(c.Kubeconfig)
+	ctx := clip(c.Context, doctorNameW)
 	readd := fmt.Sprintf("%s add %s <new-path>", kube, qname)
 	if !c.IsProduction() {
-		readd += " (re-adding makes it production again)"
+		readd += " (then production again)"
 	}
 	if !c.Copied && leadsTo(c.Kubeconfig, globalConfig(a.Home)) {
 		// kube add refuses this now (B-CR-01); an older entry names whatever
 		// file kc --global links there next.
 		fix := fmt.Sprintf("re-add it as a copy: %s add %s ~/.kube/config --copy", kube, qname)
 		if _, isLink, _ := globalFile(a.Home); isLink {
-			fix = fmt.Sprintf("re-add it from its own file: %s add %s FILE --copy (%s kept the old file as ~/.kube/%s<time>)", kube, qname, a.name("switch"), backupPrefix)
+			fix = fmt.Sprintf("%s add %s FILE --copy; FILE may be ~/.kube/%s<time>", kube, qname, backupPrefix)
 		}
 		l.add("warn", fmt.Sprintf("cluster %s uses ~/.kube/config itself, which %s --global replaces", name, a.name("switch")), fix)
 	}
@@ -442,25 +459,25 @@ func (a *App) clusterChecks(l *checkList, c Cluster) {
 		l.add("error", fmt.Sprintf("cluster %s: its kubeconfig %s is missing", name, shown), readd)
 		return
 	case err != nil:
-		l.add("error", fmt.Sprintf("cluster %s: its kubeconfig %s cannot be read (%s)", name, shown, pathReason(err)),
-			"make the file readable, or re-add it: "+readd)
+		l.add("error", fmt.Sprintf("cluster %s: cannot read %s (%s)", name, shown, shortReason(err, c.Kubeconfig)),
+			"make it readable, or "+readd)
 		return
 	}
 	k, err := ParseKubeconfig(data)
 	if err != nil {
 		l.add("error", fmt.Sprintf("cluster %s: its kubeconfig %s does not parse", name, shown),
-			"repair the file, or re-add it: "+readd)
+			"repair it, or "+readd)
 		return
 	}
 	server, ok := k.ServerOf(c.Context)
 	if !ok {
-		l.add("error", fmt.Sprintf("cluster %s: context %s is not in %s; every call counts as unknown (production)", name, clip(c.Context, 40), shown),
-			fmt.Sprintf("re-add it with a context the file has: %s add %s %s --context CTX", kube, qname, qpath))
+		l.add("error", fmt.Sprintf("cluster %s: its file has no context %s; calls count as production", name, ctx),
+			fmt.Sprintf("pick a context it has: %s add %s %s --context CTX", kube, qname, qpath))
 		return
 	}
 	if c.Server != "" && server != c.Server {
-		l.add("warn", fmt.Sprintf("cluster %s: context %s now reaches %s, not %s as when added", name, clip(c.Context, 40), clip(server, 60), clip(c.Server, 60)),
-			fmt.Sprintf("check it is still the cluster you meant, then re-add it: %s add %s %s --context %s", kube, qname, qpath, shellarg.Quote(c.Context)))
+		l.add("warn", fmt.Sprintf("cluster %s: context %s now reaches %s (changed)", name, ctx, clip(server, 30)),
+			fmt.Sprintf("if still right, re-add: %s add %s %s --context %s", kube, qname, qpath, shellarg.Quote(c.Context)))
 	}
 	if k.CurrentContext == c.Context {
 		return
@@ -470,11 +487,36 @@ func (a *App) clusterChecks(l *checkList, c Cluster) {
 		cur = "(none)"
 	}
 	if c.Pinned {
-		l.add("ok", fmt.Sprintf("cluster %s is pinned to context %s; its file's own current-context is %s, which helm, k9s and scripts use", name, clip(c.Context, 40), clip(cur, 40)), "")
+		l.add("ok", fmt.Sprintf("cluster %s is pinned to context %s; helm, k9s, scripts use %s", name, clip(c.Context, 16), clip(cur, 16)), "")
 		return
 	}
-	l.add("warn", fmt.Sprintf("cluster %s: its kubeconfig now selects context %s, not %s; the guard treats it as an unknown target (production) until it is re-added", name, clip(cur, 40), clip(c.Context, 40)),
-		fmt.Sprintf("re-add it: %s add %s %s (or pin the old context with --context %s)", kube, qname, qpath, shellarg.Quote(c.Context)))
+	l.add("warn", fmt.Sprintf("cluster %s: file selects context %s, not %s; treated as production", name, clip(cur, 16), clip(c.Context, 16)),
+		fmt.Sprintf("re-add: %s add %s %s (--context %s pins it)", kube, qname, qpath, shellarg.Quote(c.Context)))
+}
+
+// pasteable is p as one word to paste into a command: under HOME as ~/...,
+// which is shorter and still expands (shellarg.Quote leaves the ~ bare).
+func (a *App) pasteable(p string) string {
+	return shellarg.Quote(collapseHome(p, a.Home))
+}
+
+// stateProblem says shortly why state.json could not be used.
+func stateProblem(err error) string {
+	var pe *fs.PathError
+	switch {
+	case errors.As(err, &pe):
+		return fmt.Sprintf("state.json cannot be read (%s)", pe.Err)
+	case errors.Is(err, errStateNewer):
+		return "state.json is from a newer my-workspace"
+	}
+	return "state.json does not parse"
+}
+
+// shortReason is why reading path failed, cut to fit a doctor line: the
+// error without the path, which the message already shows.
+func shortReason(err error, path string) string {
+	s := strings.TrimPrefix(pathReason(err), path+" ")
+	return clip(strings.TrimPrefix(s, "is "), 24)
 }
 
 // pathReason is why a file operation failed, without the path the caller
