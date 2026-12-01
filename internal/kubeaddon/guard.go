@@ -63,7 +63,8 @@ func fault(phase string) {
 //     decides: allow runs,
 //     warn warns and runs, block refuses, confirm asks for the typed cluster name
 //     on /dev/tty; on an unknown target it asks for the context name kubectl
-//     would use, and blocks when no such name can be read (D-22).
+//     would use, and blocks when no such name can be read (D-22); after the
+//     confirm the target is resolved again and a changed one is blocked.
 func (a *App) guard(args []string) (code int) {
 	defer func() {
 		r := recover()
@@ -146,7 +147,27 @@ func (a *App) guard(args []string) (code int) {
 		fmt.Fprintf(a.Stderr, "%s: cancelled\n", a.name("kubectl"))
 		return 1
 	}
+	// A-WR-01: the prompt may have stayed open for minutes, and kubectl
+	// resolves its target again when it starts. Resolve it again now: a
+	// target that changed meanwhile is not the one the user confirmed.
+	if !sameTarget(t, a.resolveTarget(s)) {
+		fmt.Fprintf(a.Stderr, "%s: blocked: the target changed while confirming\n", a.name("kubectl"))
+		return 1
+	}
 	return a.runKubectl(args)
+}
+
+// sameTarget reports whether two resolutions of one call name the same
+// target: the same registered cluster, or both unknown, with the same context
+// and server and the same usable registry.
+func sameTarget(x, y target) bool {
+	if (x.cluster == nil) != (y.cluster == nil) || x.blockOnly != y.blockOnly {
+		return false
+	}
+	if x.cluster != nil && x.cluster.Name != y.cluster.Name {
+		return false
+	}
+	return x.context == y.context && x.server == y.server
 }
 
 // scan is Scan with the one file the guard reads before deciding on a dry

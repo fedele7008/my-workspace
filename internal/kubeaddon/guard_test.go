@@ -1354,3 +1354,49 @@ func TestGuardServerDrift(t *testing.T) {
 		wantNoExec(t, rec)
 	})
 }
+
+// TestGuardTargetChangedWhileConfirming (A-WR-01): kubectl resolves its
+// target again when it starts, so after the typed confirm the guard resolves
+// it again too: when the kubeconfig now names another context (a `kubectl
+// config use-context` or a global switch in another terminal while the user
+// read the banner), the confirmed name no longer describes the target and the
+// call is blocked. An unchanged target runs.
+func TestGuardTargetChangedWhileConfirming(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change bool
+	}{{"changed", true}, {"unchanged", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			rec := stubKubectl(t)
+			old := typedName
+			t.Cleanup(func() { typedName = old })
+			typedName = func(banner, want string) (bool, bool) {
+				if c.change {
+					data, err := os.ReadFile(g.kubeconfig)
+					if err != nil {
+						t.Fatal(err)
+					}
+					moved := strings.Replace(string(data), "current-context: prod-eu", "current-context: other", 1)
+					if err := os.WriteFile(g.kubeconfig, []byte(moved), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return want == "prod-eu", true
+			}
+			rc := g.app().guard([]string{"delete", "pod", "x"})
+			if !c.change {
+				if rc != 0 {
+					t.Fatalf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+				}
+				wantArgv(t, rec, "delete", "pod", "x")
+				return
+			}
+			if rc != 1 || !strings.Contains(g.stderr.String(), "blocked: the target changed while confirming") {
+				t.Errorf("rc = %d, stderr %q; want 1 and the target-changed block", rc, g.stderr.String())
+			}
+			wantFits(t, g.stderr.String())
+			wantNoExec(t, rec)
+		})
+	}
+}
