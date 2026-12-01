@@ -1,0 +1,143 @@
+# KUBE-01, D-02, D-06, D-17, T-05-06, T-05-07 through the shipped binaries: `kube
+# add` stores the absolute path, the context and the server of a kubeconfig the
+# user points at, with no production key (production); --context registers one
+# context of a shared file and pins it; files without a usable context are
+# refused; `kube prod off` needs a terminal or --yes; re-adding a name makes it
+# production again; kube.yaml is 0600. Fixture servers are *.example.test and the
+# only credential is a fake token.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+env PATH=$PATH:/usr/bin:/bin
+env REG=$WORK/xdg/config/my-workspace/kube.yaml
+cd $WORK/home
+
+# no verb prints the overview and exits 2; nothing registered yet
+! exec my-workspace run kube kube
+stderr '^usage: kube <verb>'
+stderr '^  add '
+exec my-workspace run kube kube -- ls
+stderr 'no clusters yet; add one with: kube add NAME FILE'
+
+# a relative FILE is made absolute against the working directory
+exec my-workspace run kube kube -- add dev-us kc/dev-us.yaml
+stderr '^added dev-us \(production; .kube prod off dev-us. if it is not\)$'
+grep '^ +kubeconfig: '$WORK'/home/kc/dev-us.yaml$' $REG
+grep '^ +server: https://api.dev-us.example.test$' $REG
+grep '^ +context: dev-us$' $REG
+! grep production $REG
+
+# one file, two contexts, two names, each pinned
+exec my-workspace run kube kube -- add shared-dev kc/shared.yaml --context dev
+exec my-workspace run kube kube -- add shared-prod $WORK/home/kc/shared.yaml --context prod
+grep -count=2 '^ +pinned: true$' $REG
+grep '^ +server: https://api.prod.example.test$' $REG
+
+# no current-context and no --context, or a context the file lacks: refused
+cp $REG before-refused.yaml
+! exec my-workspace run kube kube -- add nocur kc/shared.yaml
+stderr 'has no current-context'
+stderr 'pick one with --context CTX; it has: dev, prod'
+! exec my-workspace run kube kube -- add other kc/shared.yaml --context nosuch
+stderr 'context "nosuch" is not in'
+! exec my-workspace run kube kube -- add other kc/absent.yaml
+stderr 'cannot read'
+cmp $REG before-refused.yaml
+
+# ls shows every new entry as PROD
+exec my-workspace run kube kube -- ls
+stdout '^ +NAME +PROD +CONTEXT +SERVER +KUBECONFIG$'
+stdout '^ +dev-us +PROD +dev-us +https://api\.dev-us\.example\.test +~/kc/dev-us\.yaml$'
+stdout '^ +shared-dev +PROD +dev +https://api\.dev\.example\.test +~/kc/shared\.yaml$'
+stdout '^ +shared-prod +PROD +prod +https://api\.prod\.example\.test +~/kc/shared\.yaml$'
+
+# the no-terminal picker lists the candidates and exits 75 (D-04)
+exec sh -c 'my-workspace run kube switch; echo rc=$?'
+stdout '^rc=75$'
+stderr 'shared-dev'
+
+# prod off without a terminal and without --yes refuses and changes nothing
+cp $REG before-off.yaml
+! exec my-workspace run kube kube -- prod off dev-us
+stderr 'no terminal to ask on; nothing changed'
+stderr 'kube prod off dev-us --yes'
+cmp $REG before-off.yaml
+
+# --yes turns it off
+exec my-workspace run kube kube -- prod off dev-us --yes
+stderr 'dev-us is not production'
+grep -count=1 '^ +production: false$' $REG
+exec my-workspace run kube kube -- ls
+stdout '^ +dev-us +- +dev-us '
+
+# re-adding dev-us with a new path drops the production key (D-06 fix-it path)
+exec my-workspace run kube kube -- add dev-us kc/moved/dev-us.yaml
+stderr 'dev-us is production again'
+grep '^ +kubeconfig: '$WORK'/home/kc/moved/dev-us.yaml$' $REG
+! grep production $REG
+
+# kube.yaml is private (T-05-07)
+exec stat -c %a $REG
+stdout '^600$'
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  kube:
+    enabled: true
+-- home/kc/dev-us.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-us
+clusters:
+- name: dev-us
+  cluster:
+    server: https://api.dev-us.example.test
+contexts:
+- name: dev-us
+  context:
+    cluster: dev-us
+    user: dev-us
+users:
+- name: dev-us
+  user:
+    token: fake-token-for-tests
+-- home/kc/moved/dev-us.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-us
+clusters:
+- name: dev-us
+  cluster:
+    server: https://api.dev-us.example.test
+contexts:
+- name: dev-us
+  context:
+    cluster: dev-us
+    user: dev-us
+users:
+- name: dev-us
+  user:
+    token: fake-token-for-tests
+-- home/kc/shared.yaml --
+apiVersion: v1
+kind: Config
+clusters:
+- name: dev
+  cluster:
+    server: https://api.dev.example.test
+- name: prod
+  cluster:
+    server: https://api.prod.example.test
+contexts:
+- name: dev
+  context:
+    cluster: dev
+    user: shared
+- name: prod
+  context:
+    cluster: prod
+    user: shared
+users:
+- name: shared
+  user:
+    token: fake-token-for-tests
