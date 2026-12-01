@@ -13,6 +13,11 @@ run a real `rbt post` through the wrapper. RBTools 0.6 needs Python 2.7 and its 
 OpenSSL, which is why they are in the image. This is a throwaway sandbox and never a
 place for real logins.
 
+The real `kubectl` v1.37.3 is in `/usr/local/bin`, and `mw-sandbox-kube` starts three
+throwaway Kubernetes clusters (`dev`, `staging` and `prod`) inside the sandbox, with no
+root and no internet, so you can try the kube add-on without touching a real cluster.
+See "kube: local Kubernetes clusters".
+
 The network is on by default, so you can clone from GitHub. `SANDBOX_NET=0` gives an
 offline sandbox with only the private network of the local Review Board (no internet),
 where a read-only module cache still builds everything. There are no host mounts unless
@@ -47,9 +52,11 @@ mkdir -p ~/.local/bin ~/.local/lib/my-workspace/addons
 install -m 0755 bin/my-workspace ~/.local/bin/
 install -m 0755 bin/my-workspace-repo ~/.local/lib/my-workspace/addons/
 install -m 0755 bin/my-workspace-rbt ~/.local/lib/my-workspace/addons/
+install -m 0755 bin/my-workspace-kube ~/.local/lib/my-workspace/addons/
 ```
 
-The last line is the rbt add-on. You only need it for the rbt sections below. On a real machine you add `~/.local/bin` to PATH yourself; the sandbox already has it.
+The last two lines are the rbt and kube add-ons. You only need them for the rbt and
+kube sections below. On a real machine you add `~/.local/bin` to PATH yourself; the sandbox already has it.
 
 ## Configure
 
@@ -125,8 +132,8 @@ A note on safety:
 ## Tools
 
 Besides bash, zsh, fish, tmux and vim, the sandbox has everyday tools: `ssh`, `rg`, `fd`,
-`jq`, `tree`, `htop`, `dig`, `ip`, `ping`, `strace`, `lsof`, `rsync`, `wget`, `zip` and
-`unzip`. Man pages and bash completion work too.
+`jq`, `tree`, `htop`, `dig`, `ip`, `ping`, `strace`, `lsof`, `rsync`, `wget`, `zip`,
+`unzip`, `openssl` and the real `kubectl`. Man pages and bash completion work too.
 
 `locate` uses an index built with the image, so it does not know files you create later.
 
@@ -466,6 +473,626 @@ cd ~ && rm -rf ~/newhome ~/w.mwbundle
 When you are done with the whole walkthrough, `make rb-clean` on the host removes the
 server and its images, and `make sandbox-clean` removes the sandbox.
 
+## kube: local Kubernetes clusters
+
+The kube add-on switches a terminal between Kubernetes clusters (`kc`), keeps
+the list of clusters (`kube`) and puts a production guard in front of `kubectl`.
+To try it you need clusters, and you never want to try a production guard on a
+real one. So the sandbox starts three throwaway clusters of its own:
+
+- `dev`, with its API server at `https://127.0.0.1:6441`
+- `staging`, at `https://127.0.0.1:6442`
+- `prod`, at `https://127.0.0.1:6443`
+
+Each one is a real `kube-apiserver` with its own controller-manager and
+scheduler. The three share one etcd. The nodes are fake: kwok (Kubernetes
+Without Kubelet) pretends there are two nodes per cluster and marks every pod
+Running, so no container ever starts. Everything listens on `127.0.0.1` inside
+the sandbox, runs as `dev` without root, and needs no internet. `dev` and
+`staging` each hold a `web` deployment (2 pods) and an `api` deployment (1 pod)
+in the namespace `shop`. `prod` has `web` (3), `api` (2) and, in the namespace
+`payments`, `billing` (2).
+
+### 1. Start the clusters
+
+Build and install first, with the kube add-on, as shown under "Build and
+install". Then:
+
+```sh
+mw-sandbox-kube up
+```
+
+The first start creates keys and certificates, starts the daemons, and puts two
+nodes and the sample deployments into every cluster. It takes about a minute:
+
+```
+mw-sandbox-kube: creating keys and certificates for dev
+mw-sandbox-kube: creating keys and certificates for staging
+mw-sandbox-kube: creating keys and certificates for prod
+mw-sandbox-kube: started etcd
+mw-sandbox-kube: started dev apiserver
+mw-sandbox-kube: started staging apiserver
+mw-sandbox-kube: started prod apiserver
+mw-sandbox-kube: started dev controller-manager
+mw-sandbox-kube: started dev scheduler
+mw-sandbox-kube: started dev kwok
+mw-sandbox-kube: started staging controller-manager
+mw-sandbox-kube: started staging scheduler
+mw-sandbox-kube: started staging kwok
+mw-sandbox-kube: started prod controller-manager
+mw-sandbox-kube: started prod scheduler
+mw-sandbox-kube: started prod kwok
+mw-sandbox-kube: seeding dev: two nodes, namespaces and deployments
+mw-sandbox-kube: seeding staging: two nodes, namespaces and deployments
+mw-sandbox-kube: seeding prod: two nodes, namespaces and deployments
+mw-sandbox-kube: ~/.kube/config was absent: created it as a copy of dev.yaml
+
+mw-sandbox-kube: clusters up (etcd on 127.0.0.1:2379)
+  dev      https://127.0.0.1:6441  2 nodes  3 pods running
+  staging  https://127.0.0.1:6442  2 nodes  3 pods running
+  prod     https://127.0.0.1:6443  2 nodes  7 pods running
+
+Kubeconfigs: ~/kube-sandbox/{dev,staging,prod,all}.yaml
+Try it:      kubectl --kubeconfig ~/kube-sandbox/prod.yaml get pods -A
+Logs:        ~/kube-sandbox/logs
+Stop:        mw-sandbox-kube down
+```
+
+The four kubeconfig files are your way in. `dev.yaml`, `staging.yaml` and
+`prod.yaml` hold one cluster each. `all.yaml` holds all three as separate
+contexts and has no current one. The line about `~/.kube/config` appears only
+when nothing was there: the script made it as a plain copy of `dev.yaml`, like a
+machine whose kubeconfig was never registered anywhere. You will use that in
+step 8. Look at the dev cluster with the real kubectl, which does not know about
+the add-on yet:
+
+```sh
+kubectl --kubeconfig ~/kube-sandbox/dev.yaml get nodes,deploy,pods -A
+```
+
+You see two Ready nodes, two Available deployments and three Running pods:
+
+```
+NAME              STATUS   ROLES    AGE   VERSION
+node/dev-node-1   Ready    <none>   66s   kwok-v0.8.0
+node/dev-node-2   Ready    <none>   66s   kwok-v0.8.0
+
+NAMESPACE   NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+shop        deployment.apps/api   1/1     1            1           65s
+shop        deployment.apps/web   2/2     2            2           65s
+
+NAMESPACE   NAME                       READY   STATUS    RESTARTS   AGE
+shop        pod/api-7c5b468964-4lc5j   1/1     Running   0          65s
+shop        pod/web-69c6f74b8b-q77fs   1/1     Running   0          65s
+shop        pod/web-69c6f74b8b-v4fsz   1/1     Running   0          65s
+```
+
+Pod names and ages differ on your machine. The clusters keep what you change in
+them: `kubectl scale` takes effect and a deleted pod is replaced by its
+deployment, just like on a real cluster.
+
+### 2. Turn the add-on on
+
+```sh
+my-workspace config init            # skip it if you already ran it
+my-workspace addons enable kube
+```
+
+It lists the names it adds and asks `y/N`; say `y`. A form then offers the three
+function names (`kubectl`, `kube` and `kc`); Enter keeps each one. Last, it asks
+whether the add-on's `kubectl` may take over the name of the real one. Say `y`:
+the real kubectl stays reachable as `kubectl-ordinary`.
+
+```
+…
+enable add-on kube? [y/N] y
+…
+open a new shell or run 'exec $SHELL' to get: kubectl, kube, kc
+```
+
+In a script, give both answers up front: `my-workspace addons enable kube --yes
+--allow-shadow kubectl </dev/null`. The shell hook under "Hook into your shell"
+has to be in `~/.bashrc` (or the file of your shell). Start a fresh shell and
+check the four names:
+
+```sh
+exec bash -i
+type kubectl kubectl-ordinary kube kc | grep 'is a function'
+```
+
+```
+kubectl is a function
+kubectl-ordinary is a function
+kube is a function
+kc is a function
+```
+
+### 3. Register the clusters
+
+The add-on only knows the clusters you register. Do the three in three different
+ways:
+
+```sh
+kube add dev ~/kube-sandbox/dev.yaml
+kube add staging ~/kube-sandbox/staging.yaml --copy
+kube add prod ~/kube-sandbox/prod.yaml
+```
+
+```
+added dev (production; 'kube prod off dev' if it is not)
+added staging (production; 'kube prod off staging' if it is not)
+kept a copy at ~/.config/my-workspace/kube/staging.yaml
+added prod (production; 'kube prod off prod' if it is not)
+```
+
+`dev` and `prod` point at the files in `~/kube-sandbox` and use them in place.
+`staging` has a private copy under `~/.config/my-workspace/kube/`, which is the
+one that travels in an export (step 11). Every new cluster starts as production,
+so a forgotten flag never leaves production unguarded. Turn the guard off on
+`dev` and `staging`, which asks a question each (add `--yes` to skip it), and
+make sure it is on for `prod`:
+
+```sh
+kube prod off dev
+kube prod off staging
+kube prod on prod
+kube ls | cut -c1-50
+```
+
+```
+Turn off the production guard for dev? [y/N] y
+dev is not production: kubectl no longer guards it
+Turn off the production guard for staging? [y/N] y
+staging is not production: kubectl no longer guards it
+prod is production: kubectl asks before risky commands
+   NAME     PROD  CONTEXT  SERVER
+   dev      -     dev      https://127.0.0.1:6441
+   staging  -     staging  https://127.0.0.1:6442
+   prod     PROD  prod     https://127.0.0.1:6443
+```
+
+`kube ls` also shows the kubeconfig of each cluster; `cut` leaves it out so the
+lines fit here.
+
+### 4. Another way in: import a folder
+
+`kube rm` takes a cluster off the list. A file you pointed at is never touched,
+and for a copied cluster it asks first (`--yes` answers for you). Then `kube
+import` registers every kubeconfig file in a folder in one go:
+
+```sh
+kube rm dev
+kube rm prod
+kube rm staging --yes
+kube import ~/kube-sandbox
+```
+
+```
+removed dev; its kubeconfig was not touched
+removed prod; its kubeconfig was not touched
+removed staging and deleted its copy ~/.config/my-workspace/kube/staging.yaml
+kube: import: skipped all.yaml: no current-context
+added dev (production)
+added prod (production)
+added staging (production)
+imported 3 cluster(s), skipped 1
+('kube prod off NAME' for one that is not production)
+```
+
+It skipped `all.yaml` because that file has no current context, so it would not
+know which of its three clusters to register. `all.yaml` is for `--context`,
+which pins one context of a file under a name of your own:
+
+```sh
+kube add all-prod ~/kube-sandbox/all.yaml --context prod
+kube ls | cut -c1-50
+kube rm all-prod
+```
+
+```
+added all-prod (production; 'kube prod off all-prod' if it is not)
+   NAME      PROD  CONTEXT  SERVER
+   dev       PROD  dev      https://127.0.0.1:6441
+   prod      PROD  prod     https://127.0.0.1:6443
+   staging   PROD  staging  https://127.0.0.1:6442
+   all-prod  PROD  prod     https://127.0.0.1:6443
+removed all-prod; its kubeconfig was not touched
+```
+
+Now put things back the way step 3 left them. Adding a name that is registered
+replaces its file and makes it production again, so turn the flags off once
+more:
+
+```sh
+kube add dev ~/kube-sandbox/dev.yaml
+kube add staging ~/kube-sandbox/staging.yaml --copy
+kube add prod ~/kube-sandbox/prod.yaml
+kube prod off dev --yes
+kube prod off staging --yes
+kube prod on prod
+```
+
+### 5. Switch this terminal
+
+```sh
+kc dev
+NO_COLOR=1 mw_kube_prompt; echo
+kube status
+```
+
+```
+→ dev
+[k8s:dev]
+this terminal: dev
+global: ~/.kube/config is not managed (treated as production)
+```
+
+`kc dev` points this terminal at `dev` and nothing else. `mw_kube_prompt` is the
+segment for your prompt (next step). `kube status` shows both sides: the cluster
+of this terminal, and the global one, which is whatever `~/.kube/config` is.
+Right now that is the plain copy of `dev.yaml` that `mw-sandbox-kube` made,
+which the add-on does not manage, so it treats it as production. Step 8 shows
+what that means.
+
+`kc` with no name opens a picker. Move with the arrow keys, Enter picks, Esc
+cancels:
+
+```
+kc: choose a cluster
+>
+  NAME     PROD  CONTEXT  SERVER
+▸ dev      -     dev      https://127.0.0.1:6441
+  prod     PROD  prod     https://127.0.0.1:6443
+  staging  -     staging  https://127.0.0.1:6442
+  3/3
+```
+
+A few letters that match one name switch at once: `kc prod`. Other terminals
+keep their own cluster.
+
+### 6. The cluster in your prompt
+
+Add one line for your shell below the hook line in its rc file, then start a new
+shell. Try the line in the terminal you have open first, to see it work:
+
+```sh
+# bash, in ~/.bashrc:
+PS1='$(mw_kube_prompt --ps1) '"$PS1"
+
+# zsh, in ~/.zshrc:
+setopt PROMPT_SUBST
+PROMPT='$(mw_kube_prompt --ps1) '$PROMPT
+
+# fish, in ~/.config/fish/config.fish:
+functions --copy fish_prompt my_fish_prompt
+function fish_prompt
+    mw_kube_prompt
+    echo -n ' '
+    my_fish_prompt
+end
+```
+
+After the bash line, with a terminal that has no cluster of its own yet:
+
+```
+[k8s:?] $ kc dev
+→ dev
+[k8s:dev] $ kc prod
+→ prod (PROD)
+[k8s:PROD prod] $ kc --unset
+kc: this terminal now follows ~/.kube/config
+[k8s:?] $
+```
+
+`[k8s:dev]` means this terminal uses `dev`, which is not production. `[k8s:PROD
+prod]` is red and means production. `[k8s:?]` means the kubeconfig in use is not
+one of your clusters, which is the plain copy again, and the guard treats it as
+production.
+
+### 7. The production guard
+
+Switch to `prod`. Reading never asks:
+
+```sh
+kc prod
+kubectl get pods -n shop
+```
+
+Pick a pod name from your own list for the next lines (yours differ). A delete
+asks you to type the cluster name; Enter cancels:
+
+```
+$ kubectl delete pod web-69c6f74b8b-jt59n -n shop
+
+  PRODUCTION  prod  (https://127.0.0.1:6443)
+  kubectl delete pod web-69c6f74b8b-jt59n -n shop
+
+  Type the cluster name to run it, or press Enter to cancel:
+  >
+kubectl: cancelled
+```
+
+Nothing was sent to the cluster. Run it again and type `prod`. The delete goes
+through, and `kubectl get pods -n shop` shows a new pod that the deployment made
+in its place:
+
+```
+$ kubectl delete pod web-69c6f74b8b-jt59n -n shop
+
+  PRODUCTION  prod  (https://127.0.0.1:6443)
+  kubectl delete pod web-69c6f74b8b-jt59n -n shop
+
+  Type the cluster name to run it, or press Enter to cancel:
+  > prod
+pod "web-69c6f74b8b-jt59n" deleted from shop namespace
+```
+
+`kubectl scale` asks the same way. The banner shows the exact command that will
+run:
+
+```
+$ kubectl scale deployment web --replicas=4 -n shop
+
+  PRODUCTION  prod  (https://127.0.0.1:6443)
+  kubectl scale deployment web '--replicas=4' -n shop
+
+  Type the cluster name to run it, or press Enter to cancel:
+  > prod
+deployment.apps/web scaled
+```
+
+`kubectl-ordinary` is the real kubectl and never asks. Use it to put the
+replicas back:
+
+```sh
+kubectl-ordinary scale deployment web --replicas=3 -n shop
+```
+
+On `dev` nothing asks: `kc dev`, then the same delete runs at once.
+
+Without a terminal there is nobody to ask, so the guard blocks the command.
+Start it in a new session to see that (put a pod name of `prod` where it says
+`NAME`):
+
+```sh
+setsid -w bash -c 'eval "$(my-workspace init bash)"
+kc prod
+kubectl delete pod -n shop NAME'
+```
+
+```
+→ prod (PROD)
+kubectl: blocked: no terminal to confirm on
+```
+
+The exit status is 1 and the pod is still there. Scripts and cron jobs have no
+terminal either.
+
+### 8. A kubeconfig the add-on does not know
+
+In a terminal that never ran `kc`, `kubectl` follows `~/.kube/config`. Here that
+is the plain copy of `dev.yaml`, which is not registered, so the guard cannot
+tell what it is. It treats it as production and asks for the context name (`kc
+--unset` puts a terminal back in that state):
+
+```
+$ kubectl delete pod api-7c5b468964-6zhgx -n shop
+
+  UNKNOWN TARGET (treated as production)
+  the cluster is not in the kube registry
+  context dev
+  server  https://127.0.0.1:6441
+  kubectl delete pod api-7c5b468964-6zhgx -n shop
+
+  Type the context name to run it, or press Enter to cancel:
+  >
+```
+
+Press Enter. The next step makes `~/.kube/config` a registered cluster.
+
+### 9. Switch every terminal
+
+`kc NAME --global` points `~/.kube/config` itself at a cluster, so every
+terminal that has not picked its own, and every tool that reads
+`~/.kube/config`, follows it:
+
+```sh
+kc dev --global
+kube status
+```
+
+The old `~/.kube/config` was a real file, so it is kept as a backup with the
+time in its name. Then `~/.kube/config` is a link to `dev.yaml`:
+
+```
+kc: your previous ~/.kube/config is saved as
+kc:   ~/.kube/config.mw-backup-20261201T200927Z
+→ dev
+kc: ~/.kube/config now points at it (every terminal without its own)
+this terminal: dev
+global: dev
+```
+
+For a production cluster the same command shows a banner and asks for the name,
+because every terminal would use it:
+
+```
+$ kc prod --global
+
+  PRODUCTION  prod  (https://127.0.0.1:6443)
+  every terminal will use it (~/.kube/config)
+
+  Type the cluster name to run it, or press Enter to cancel:
+  >
+```
+
+Type `prod`, check `kube status`, then go back with `kc dev --global`.
+
+### 10. Check it with doctor
+
+```sh
+my-workspace doctor | sed -n '/^kube$/,$p'
+```
+
+The `kube` section lists what the guard covers and what it does not, and checks
+your setup. Two of the longer lines are shown as `…` here:
+
+```
+kube
+  ✓ not guarded: \kubectl and command kubectl skip the wrapper function
+  ✓ not guarded: an absolute path such as /usr/bin/kubectl skips the wrapper
+  ✓ not guarded: kubectl-ordinary (the escape hatch) runs the real kubectl
+  …
+  ✓ to guard a script, call: my-workspace run kube kubectl -- ARGS
+  …
+  ✓ not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets
+  ✓ a pinned context is applied only through the wrapper, never in helm or k9s
+  ✓ tools that write ~/.kube/config write into the global cluster's file
+  ✓ such tools: kubectl config, kind, minikube, aws/gcloud/az get-credentials
+  ✓ kube.yaml: 3 clusters (1 production)
+  ✓ ~/.kube/config points at cluster dev; writes go to its file
+  ✓ the prompt index is up to date
+  ✓ kubectl v1.37.3 at /usr/local/bin/kubectl; guard tables from v1.37.3
+
+21 ok, 2 warnings, 0 errors
+```
+
+The two warnings are about the zsh and fish hooks you have not added. No line in
+the `kube` section is a failure.
+
+### 11. Export and import
+
+The staging copy travels in an export, because it lives in the add-on's own
+folder. The files that `dev` and `prod` point at do not. A second home folder
+plays the new machine:
+
+```sh
+my-workspace export ~/k.mwbundle 2>&1 | head -n 2
+```
+
+Type a throwaway password of at least 12 characters, twice:
+
+```
+/home/dev/k.mwbundle
+export: wrote /home/dev/k.mwbundle (1 add-ons, 3 files)
+```
+
+The lines after those two say the bundle holds secrets: the private key of the
+staging kubeconfig. Then import it into a second home. Use `OLD=$HOME` as shown,
+so the add-ons are still found:
+
+```sh
+OLD=$HOME
+mkdir -p $OLD/newhome
+HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons \
+  my-workspace import ~/k.mwbundle
+```
+
+Type the password. Answer `n` when it offers to install the shell hook. Among
+its lines are the clusters whose files did not come along:
+
+```
+import: kube: dev: ~/kube-sandbox/dev.yaml is missing
+…
+import: kube: prod: ~/kube-sandbox/prod.yaml is missing
+```
+
+Look at the second home. `dev` and `prod` are marked with `!` and come in as
+production, and `staging` arrived with its copy:
+
+```sh
+HOME=$OLD/newhome kube ls | cut -c1-50
+ls $OLD/newhome/.config/my-workspace/kube
+```
+
+```
+! kubeconfig missing; fix it with: kube add NAME NEWPATH
+   NAME     PROD  CONTEXT  SERVER
+!  dev      PROD  dev      https://127.0.0.1:6441
+!  prod     PROD  prod     https://127.0.0.1:6443
+   staging  -     staging  https://127.0.0.1:6442
+staging.yaml
+```
+
+Remove what you made:
+
+```sh
+cd ~ && rm -r ~/newhome ~/k.mwbundle
+```
+
+### 12. Stop, start and reset
+
+```sh
+mw-sandbox-kube status
+```
+
+```
+  etcd                       running
+  dev apiserver              running  ready
+  dev controller-manager     running
+  dev scheduler              running
+  dev kwok                   running
+  staging apiserver          running  ready
+  staging controller-manager running
+  staging scheduler          running
+  staging kwok               running
+  prod apiserver             running  ready
+  prod controller-manager    running
+  prod scheduler             running
+  prod kwok                  running
+```
+
+The exit status is 0 when everything runs and answers, 1 when something is
+stopped or not ready, and 3 when nothing runs. `mw-sandbox-kube down` stops
+everything and keeps the objects. `mw-sandbox-kube up` brings the same clusters
+back with what you changed in them and the same certificates, so the
+registrations keep working, including the copied one. After the second `up`, its
+summary looks like the first:
+
+```sh
+mw-sandbox-kube down
+mw-sandbox-kube up | tail -n 9
+```
+
+```
+mw-sandbox-kube: clusters up (etcd on 127.0.0.1:2379)
+  dev      https://127.0.0.1:6441  2 nodes  3 pods running
+  staging  https://127.0.0.1:6442  2 nodes  3 pods running
+  prod     https://127.0.0.1:6443  2 nodes  7 pods running
+
+Kubeconfigs: ~/kube-sandbox/{dev,staging,prod,all}.yaml
+Try it:      kubectl --kubeconfig ~/kube-sandbox/prod.yaml get pods -A
+Logs:        ~/kube-sandbox/logs
+Stop:        mw-sandbox-kube down
+```
+
+A container restart stops the clusters, but not their files, so run
+`mw-sandbox-kube up` again. `mw-sandbox-kube reset` stops everything and deletes
+`~/kube-sandbox`: the data, the keys and the four kubeconfigs. It removes
+`~/.kube/config` only if that is still the plain copy it made, and keeps a link,
+which works again after the next `up`. Backups named
+`~/.kube/config.mw-backup-*` are never touched.
+
+```
+mw-sandbox-kube: ~/.kube/config is a link into ~/kube-sandbox; kept
+mw-sandbox-kube: (it works again after the next up)
+mw-sandbox-kube: deleted ~/kube-sandbox
+mw-sandbox-kube: after the next up, clusters registered with --copy need
+mw-sandbox-kube: kube add NAME FILE --copy again (they hold the old keys)
+```
+
+The new keys are different, so a cluster registered with `--copy` holds the old
+keys and needs `kube add NAME FILE --copy` again. A cluster you pointed at works
+again at once.
+
+### zsh and fish
+
+The list of clusters and their flags live in files under
+`~/.config/my-workspace`, so they are already there. Only the hook and the
+prompt line are per shell, as under "Hook into your shell" and step 6. Then
+`type kubectl` says `kubectl is a shell function` in zsh, and fish prints the
+function. Everything behaves the same.
+
 ## Lifecycle
 
 State persists across `make sandbox` sessions and container restarts.
@@ -475,7 +1102,9 @@ State persists across `make sandbox` sessions and container restarts.
   `SANDBOX_NET` or `SANDBOX_SSH` values.
 - `make sandbox-shell` opens another shell in the running sandbox.
 - `make sandbox-reset` discards the container (and its home) and starts a fresh one built
-  from the current source.
+  from the current source. That also discards the local Kubernetes clusters.
+- A container restart (`docker restart mw-sandbox-latest`) stops the local Kubernetes
+  clusters but keeps their files; `mw-sandbox-kube up` brings them back.
 - `make sandbox-clean` removes the container and image of `SANDBOX_LANE`.
 - `make rb-up`, `make rb-down`, `make rb-clean` and `make rb-smoke` start, stop, remove and
   check the local Review Board (see "A local Review Board server"). `make sandbox` joins
@@ -509,6 +1138,9 @@ State persists across `make sandbox` sessions and container restarts.
 - Cache that older runs left in the default builder cannot be separated per project.
   Pruning it is a global decision left to you.
 - The `moby/buildkit` image that buildx pulled is shared tooling and is left in place.
+- Each sandbox image is about 380 MB larger for the Kubernetes binaries (the real
+  kubectl, the API server, controller manager, scheduler, etcd and kwok). The two
+  images measured 1.18 GB (latest) and 1.26 GB (min) in total on arm64.
 - The local Review Board pulls four images, about 1 GB together, and keeps its data in
   Docker volumes. `make rb-down` frees nothing on disk. `make rb-clean` removes the data
   and the images it pulled. `make docker-clean` removes them too, never forced and never
