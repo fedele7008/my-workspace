@@ -82,6 +82,7 @@ func TestPickInvalidRequests(t *testing.T) {
 		{"empty id", pickRequest(t, func(r *protocol.PickRequest) { r.Items[1].ID = "" }), "empty id"},
 		{"duplicate id", pickRequest(t, func(r *protocol.PickRequest) { r.Items[1].ID = "/a" }), "repeats an id"},
 		{"mark longer than one rune", pickRequest(t, func(r *protocol.PickRequest) { r.Items[1].Mark = "ab" }), "mark"},
+		{"tone: loud", pickRequest(t, func(r *protocol.PickRequest) { r.Items[1].Tone = "loud" }), "tone"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,6 +111,31 @@ func TestPickNoTTYListsPlain(t *testing.T) {
 		t.Errorf("stdout = %q, want empty", stdout)
 	}
 	want := "   alias  path\n   aa     ~/a\n✗  bb     ~/b\n   cc     ~/c\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if strings.Contains(stderr, "\x1b") {
+		t.Errorf("stderr holds an escape sequence: %q", stderr)
+	}
+}
+
+// TestPickNoTTYListsPlainTone (D-04): a danger item is listed as text without a
+// terminal: no escape bytes, and its PROD cell carries the meaning.
+func TestPickNoTTYListsPlainTone(t *testing.T) {
+	rc, stdout, stderr := runPickCmd(t, pickRequest(t, func(r *protocol.PickRequest) {
+		r.Header = []string{"NAME", "PROD"}
+		r.Items = []protocol.PickItem{
+			{ID: "dev-us", Cells: []string{"dev-us", "-"}, Search: []string{"dev-us"}},
+			{ID: "prod-eu", Cells: []string{"prod-eu", "PROD"}, Search: []string{"prod-eu"}, Tone: protocol.ToneDanger},
+		}
+	}))
+	if rc != protocol.PickExitNoTTY {
+		t.Fatalf("rc = %d, want %d; stderr %q", rc, protocol.PickExitNoTTY, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	want := "   NAME     PROD\n   dev-us   -\n   prod-eu  PROD\n"
 	if stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}

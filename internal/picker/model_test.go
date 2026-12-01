@@ -525,6 +525,8 @@ func TestValidate(t *testing.T) {
 		"duplicate id":       func(r *protocol.PickRequest) { r.Items[1].ID = r.Items[0].ID },
 		"two-rune mark":      func(r *protocol.PickRequest) { r.Items[0].Mark = "ab" },
 		"two-rune wide mark": func(r *protocol.PickRequest) { r.Items[0].Mark = "✗✗" },
+		"unknown tone":       func(r *protocol.PickRequest) { r.Items[2].Tone = "loud" },
+		"upper-case tone":    func(r *protocol.PickRequest) { r.Items[2].Tone = "DANGER" },
 	}
 	for name, mutate := range cases {
 		r := ok()
@@ -540,6 +542,11 @@ func TestValidate(t *testing.T) {
 	eight := protocol.PickRequest{Header: make([]string, 8), Items: []protocol.PickItem{{ID: "1", Cells: make([]string, 8), Mark: "✗"}}}
 	if err := Validate(eight); err != nil {
 		t.Errorf("eight columns and a one-rune mark rejected: %v", err)
+	}
+	toned := ok()
+	toned.Items[0].Tone = protocol.ToneDanger
+	if err := Validate(toned); err != nil {
+		t.Errorf("tone %q rejected: %v", protocol.ToneDanger, err)
 	}
 }
 
@@ -815,14 +822,48 @@ func TestToneDraw(t *testing.T) {
 		t.Errorf("cursor row on a danger item is red, want the selected style: %q", raw[3])
 	}
 
-	var out strings.Builder
-	profile := colorprofile.Detect(nil, []string{"NO_COLOR=1", "TERM=xterm-256color"})
-	w := &colorprofile.Writer{Forward: &out, Profile: profile}
-	if _, err := w.Write([]byte(styled(m))); err != nil {
-		t.Fatal(err)
+	// Every other line is byte for byte what the request without a tone draws,
+	// and the danger row's text is unchanged.
+	plain := strings.Split(styled(New(threeProfiles())), "\n")
+	raw = strings.Split(styled(m), "\n")
+	if len(raw) != len(plain) {
+		t.Fatalf("toned view has %d lines, want %d", len(raw), len(plain))
 	}
-	if hasColour(out.String()) {
-		t.Errorf("NO_COLOR output holds a colour sequence: %q", out.String())
+	for i := range plain {
+		if i == 3 {
+			if ansi.Strip(raw[i]) != ansi.Strip(plain[i]) {
+				t.Errorf("danger row text = %q, want %q", ansi.Strip(raw[i]), ansi.Strip(plain[i]))
+			}
+			continue
+		}
+		if raw[i] != plain[i] {
+			t.Errorf("line %d changed by a tone elsewhere:\n got %q\nwant %q", i, raw[i], plain[i])
+		}
+	}
+
+	// Under NO_COLOR the profile strips the red, and the view equals the one
+	// without a tone.
+	noColor := func(view string) string {
+		t.Helper()
+		var out strings.Builder
+		profile := colorprofile.Detect(nil, []string{"NO_COLOR=1", "TERM=xterm-256color"})
+		w := &colorprofile.Writer{Forward: &out, Profile: profile}
+		if _, err := w.Write([]byte(view)); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := noColor(styled(m)); hasColour(got) {
+		t.Errorf("NO_COLOR output holds a colour sequence: %q", got)
+	} else if want := noColor(styled(New(threeProfiles()))); got != want {
+		t.Errorf("NO_COLOR view with a tone:\n got %q\nwant %q", got, want)
+	}
+
+	// A dim danger row is both faint and red.
+	req.Items[1].Dim = true
+	raw = strings.Split(styled(New(req)), "\n")
+	if !sgr(raw[3], "31") || !sgr(raw[3], "2") {
+		t.Errorf("dim danger row is not faint and red: %q", raw[3])
 	}
 }
 
@@ -1026,9 +1067,10 @@ func TestValidateSections(t *testing.T) {
 func TestSanitizedKeepsEveryField(t *testing.T) {
 	full := twoSections()
 	full.Header = []string{"h"}
-	full.Items = []protocol.PickItem{{ID: "x", Cells: []string{"x"}, Search: []string{"x"}, Dim: true, Mark: "✗"}}
+	full.Items = []protocol.PickItem{{ID: "x", Cells: []string{"x"}, Search: []string{"x"}, Dim: true, Mark: "✗", Tone: protocol.ToneDanger}}
 	full.Query, full.Prompt, full.Title = "q", ": ", "title"
 	full.Sections[1].Items[0].Dim, full.Sections[1].Items[0].Mark = true, "✗"
+	full.Sections[1].Items[0].Tone = protocol.ToneDanger
 	fv := reflect.ValueOf(full)
 	typ := fv.Type()
 	for i := range typ.NumField() {
