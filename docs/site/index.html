@@ -81,13 +81,13 @@
 <ol class="landing-steps">
 <li class="step-build">
 <h3 id="step-build">Install</h3>
-<p>Copy one line into a terminal: <code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo</code></p>
+<p>Copy one line into a terminal: <code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt,kube</code></p>
 <p>It puts the programs where your shell can find them. You do not need Go.</p>
 <p><a href="en/getting-started.html#install-my-workspace">Install my-workspace</a></p>
 </li>
 <li class="step-turn-on">
 <h3 id="step-turn-on">Turn it on</h3>
-<p>The installer asks to turn on the repo add-on, then offers to add one line to your <a href="en/glossary.html#rc-file">rc file</a>, the file your shell reads at start. Answer <code>y</code> to both, or add the line yourself:</p>
+<p>The installer asks to turn on each add-on you picked, then offers to add one line to your <a href="en/glossary.html#rc-file">rc file</a>, the file your shell reads at start. Answer <code>y</code> to each, or add the line yourself:</p>
 <fieldset class="rc-pick">
 <legend>Your shell</legend>
 <input class="rc-radio" type="radio" name="rc-shell" id="rc-bash">
@@ -102,11 +102,12 @@
 <div class="rc-for rc-for-fish"><code>~/.config/fish/config.fish</code> <code>my-workspace init fish | source</code></div>
 </div>
 </fieldset>
-<p><a href="en/getting-started.html#enable-the-repo-add-on">Enable the repo add-on</a> · <a href="en/getting-started.html#add-one-line-to-your-rc-file">Add the rc line</a></p>
+<p><a href="en/getting-started.html#enable-the-repo-add-on">Turn on the add-ons</a> · <a href="en/getting-started.html#add-one-line-to-your-rc-file">Add the rc line</a></p>
 </li>
 <li class="step-jump">
 <h3 id="step-jump">Add a repo and jump</h3>
 <p>Clone a repo with <code>repo clone</code>, or register one you have with <code>repo add</code>. From then on, <code>rj prod 7.2</code> takes you there from anywhere.</p>
+<p>The guide then <a href="en/getting-started.html#post-a-review">posts a review</a> and <a href="en/getting-started.html#switch-clusters">switches clusters</a>.</p>
 <p><a href="en/getting-started.html#get-your-first-repo">Your first repo</a> · <a href="en/getting-started.html#jump-with-rj">Jump with rj</a></p>
 </li>
 </ol>
@@ -115,7 +116,7 @@
 <div class="landing-more-text">
 <h2 id="read-more">Read more</h2>
 <ul class="landing-links">
-<li><a href="en/getting-started.html"><span>Getting started</span><span>Build it, set it up and make your first jump.</span></a></li>
+<li><a href="en/getting-started.html"><span>Getting started</span><span>Install it, set it up, then jump, review and switch clusters.</span></a></li>
 <li><a href="en/index.html"><span>Documentation overview</span><span>What my-workspace is and how it works.</span></a></li>
 <li><a href="en/addon-repo.html"><span>Repo add-on guide</span><span>Every repo command, the picker and profiles.</span></a></li>
 <li><a href="en/contributing.html"><span>Contributing</span><span>Build, test and change the project itself.</span></a></li>

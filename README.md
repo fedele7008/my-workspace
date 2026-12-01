@@ -2,17 +2,18 @@
 
 A small workspace helper for day-to-day work in Linux terminals. Type one short
 command you choose, and your shell lands in the right state: the right repository
-checkout, the right ReviewBoard profile.
+checkout, the right ReviewBoard profile and the right Kubernetes cluster.
 
 ```sh
 rj prod 7.2        # cd to the checkout of project "prod", version 7.2
-rbt post           # post a review with your profile's server, groups and bug IDs filled in
+rbt post           # post a review, with your profile's options filled in
+kc dev-us          # this terminal's kubectl now talks to cluster dev-us
 ```
 
 A small Go core hooks into your shell (bash, zsh or fish) and defines shell
 functions whose names you pick. The features ship as add-ons, which start
-switched off. Your original `rbt` stays reachable, and every function name can be
-changed.
+switched off. Your original `rbt` and `kubectl` stay reachable, and every function
+name can be changed.
 
 > **Status:** 0.x. It works and is tested, but commands and file formats may still
 > change before 1.0.0. Linux only (amd64 and arm64).
@@ -20,8 +21,11 @@ changed.
 ## Install
 
 ```sh
-curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
+curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt,kube
 ```
+
+You may name fewer, such as `--addons repo`. The rbt add-on needs RBTools (`rbt`)
+and the kube add-on needs `kubectl` on your `PATH`.
 
 `wget -qO- … | sh -s -- …` works too. The installer checks every download against
 the release's `checksums.txt`, puts the core in `~/.local/bin` and the add-ons in
@@ -46,18 +50,21 @@ picking add-ons, upgrading and uninstalling.
 |---|---|---|
 | `repo` | Repository profiles and jumps: clone or register checkouts, then `cd` to one by project and version, with a fuzzy picker when the name is ambiguous | `repo clone ssh://git@example.com/acme/prod.git 7.2`, then `rj prod 7.2` |
 | `rbt` | A ReviewBoard (`rbt`) wrapper with per-repository profiles, review-request aliases, bug ID detection and pickers | `review profile add work --server https://rb.example.com`, then `rbt post` |
+| `kube` | Kubernetes cluster switching for one terminal or all of them, the cluster in your prompt, and a production guard on `kubectl` that fails closed | `kube add prod-eu ~/kc/prod-eu.yaml`, then `kc prod-eu` |
 
 Manage add-ons at any time after installing:
 
 ```sh
 my-workspace addons list
-my-workspace addons install rbt
-my-workspace addons enable repo --name jump=go2   # rename a function when enabling
-my-workspace addons uninstall rbt
-my-workspace doctor                               # check the shell hook, config and add-ons
+my-workspace addons install kube
+my-workspace addons enable repo --name jump=go2   # rename a function
+my-workspace addons uninstall kube
+my-workspace doctor                               # check the setup
 ```
 
-The `rbt` add-on wraps your existing RBTools (0.6 or newer), so install RBTools first.
+The `rbt` add-on wraps your existing RBTools (0.6 or newer), so install RBTools
+first. The `kube` add-on wraps your `kubectl` the same way, so install `kubectl`
+first.
 
 ## Documentation
 
@@ -67,7 +74,8 @@ The user guide and developer guide are in English and Korean (한국어) under
 - [Getting started](docs/site/en/getting-started.html) · [시작하기](docs/site/ko/getting-started.html)
 - [Install](docs/site/en/install.html) · [설치](docs/site/ko/install.html)
 - [Configuration](docs/site/en/configuration.html) · [설정](docs/site/ko/configuration.html)
-- [repo add-on](docs/site/en/addon-repo.html) · [rbt add-on](docs/site/en/addon-rbt.html)
+- [repo add-on](docs/site/en/addon-repo.html) · [rbt add-on](docs/site/en/addon-rbt.html) · [kube add-on](docs/site/en/addon-kube.html)
+- [repo 애드온](docs/site/ko/addon-repo.html) · [rbt 애드온](docs/site/ko/addon-rbt.html) · [kube 애드온](docs/site/ko/addon-kube.html)
 - [Troubleshooting](docs/site/en/troubleshooting.html) · [Glossary](docs/site/en/glossary.html)
 - [Writing an add-on](docs/site/en/authoring.html)
 
