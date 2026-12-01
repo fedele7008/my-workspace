@@ -3,7 +3,7 @@
 #
 # Usage:
 #   curl -fsSL <release>/install.sh | sh -s -- [my-workspace install flags]
-#   wget -qO- <release>/install.sh | sh -s -- --addons repo,rbt
+#   wget -qO- <release>/install.sh | sh -s -- --addons repo,rbt,kube
 #
 # It downloads the my-workspace core for this CPU and checksums.txt, checks
 # the core's sha256 and only then runs `my-workspace install` with your flags.

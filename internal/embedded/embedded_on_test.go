@@ -15,7 +15,7 @@ import (
 const stagedRelease = "9.9.9-test"
 
 // TestEmbedOn: a release build (embedaddons tag, payload staged at 9.9.9-test)
-// lists repo and rbt, and Open yields bytes whose sha256 and size match the
+// lists repo, rbt and kube, and Open yields bytes whose sha256 and size match the
 // index entry (D-02, T-04.2-48). Runs only in the Docker build stage.
 func TestEmbedOn(t *testing.T) {
 	entries, release, ok := Index()
@@ -29,10 +29,10 @@ func TestEmbedOn(t *testing.T) {
 	for _, e := range entries {
 		byName[e.Name] = e
 	}
-	for _, name := range []string{"repo", "rbt"} {
+	for _, name := range []string{"repo", "rbt", "kube"} {
 		want, listed := byName[name]
 		if !listed {
-			t.Fatalf("Index() lists %v, want repo and rbt", entries)
+			t.Fatalf("Index() lists %v, want repo, rbt and kube", entries)
 		}
 		if want.Version != stagedRelease {
 			t.Errorf("%s: version %q, want %q", name, want.Version, stagedRelease)

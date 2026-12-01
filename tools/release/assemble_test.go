@@ -53,7 +53,7 @@ func runAssembleCapture(t *testing.T, args ...string) (int, string) {
 }
 
 // TestAssembleLayout: one release dir for one CPU holds exactly the core, the
-// two add-on assets, checksums.txt, manifest.json and install.sh; checksums.txt
+// three add-on assets, checksums.txt, manifest.json and install.sh; checksums.txt
 // parses, is sorted with two spaces, and the manifest lists only linux/amd64.
 func TestAssembleLayout(t *testing.T) {
 	stubBuild(t, testVersion)
@@ -72,6 +72,7 @@ func TestAssembleLayout(t *testing.T) {
 		"checksums.txt",
 		"install.sh",
 		"manifest.json",
+		"my-workspace-kube_9.9.9-test_linux_amd64",
 		"my-workspace-rbt_9.9.9-test_linux_amd64",
 		"my-workspace-repo_9.9.9-test_linux_amd64",
 		"my-workspace_linux_amd64",
@@ -90,8 +91,8 @@ func TestAssembleLayout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("checksums.txt does not parse: %v\n%s", err, raw)
 	}
-	if len(sums) != 3 {
-		t.Fatalf("checksums.txt lists %d files, want 3:\n%s", len(sums), raw)
+	if len(sums) != 4 {
+		t.Fatalf("checksums.txt lists %d files, want 4:\n%s", len(sums), raw)
 	}
 	var names []string
 	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
@@ -131,8 +132,8 @@ func TestAssembleLayout(t *testing.T) {
 	if keys := mapKeys(m.Core.Files); !reflect.DeepEqual(keys, []string{"linux/amd64"}) {
 		t.Fatalf("manifest core platforms %q, want only linux/amd64", keys)
 	}
-	if keys := mapKeys(m.Addons); !reflect.DeepEqual(keys, []string{"rbt", "repo"}) {
-		t.Fatalf("manifest add-ons %q, want rbt and repo", keys)
+	if keys := mapKeys(m.Addons); !reflect.DeepEqual(keys, []string{"kube", "rbt", "repo"}) {
+		t.Fatalf("manifest add-ons %q, want kube, rbt and repo", keys)
 	}
 	for n, a := range m.Addons {
 		if keys := mapKeys(a.Files); !reflect.DeepEqual(keys, []string{"linux/amd64"}) {

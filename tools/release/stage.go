@@ -82,7 +82,7 @@ var readManifest = func(ctx context.Context, exe string) (protocol.Manifest, err
 	return m, nil
 }
 
-// runStage is `stage --version V [--arch amd64,arm64] [--addons repo,rbt]
+// runStage is `stage --version V [--arch amd64,arm64] [--addons repo,rbt,kube]
 // [--root .]`: it builds each add-on per arch as a standalone release asset
 // (build/addons/my-workspace-<name>_<V>_linux_<arch>), gzips it into the embed
 // payload (internal/embedded/assets/linux_<arch>/my-workspace-<name>.gz) and
@@ -92,7 +92,7 @@ func runStage(args []string) int {
 	fs := flag.NewFlagSet("stage", flag.ContinueOnError)
 	version := fs.String("version", "", "release version (required)")
 	arch := fs.String("arch", "amd64,arm64", "comma separated linux architectures")
-	addons := fs.String("addons", "repo,rbt", "comma separated add-ons to embed")
+	addons := fs.String("addons", "repo,rbt,kube", "comma separated add-ons to embed")
 	root := fs.String("root", ".", "repository root")
 	if err := fs.Parse(args); err != nil {
 		return 2

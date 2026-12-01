@@ -31,17 +31,17 @@ func elfBytes(name string) []byte {
 
 // collectFixture is a GoReleaser-like output: dist holds the two cores,
 // checksums.txt (cores and add-ons), manifest.json, install.sh and two
-// GoReleaser leftovers; build/addons holds the four add-on assets.
+// GoReleaser leftovers; build/addons holds the six add-on assets.
 type collectFixture struct {
 	dist, build, out string
 }
 
-// collectNames are the nine files a collected release directory holds.
+// collectNames are the eleven files a collected release directory holds.
 func collectNames(version string) []string {
 	var names []string
 	for _, arch := range install.Arches {
 		names = append(names, install.CoreAsset(arch))
-		for _, a := range []string{"repo", "rbt"} {
+		for _, a := range []string{"repo", "rbt", "kube"} {
 			names = append(names, install.AddonAsset(a, version, arch))
 		}
 	}
@@ -75,7 +75,7 @@ func newCollectFixture(t *testing.T) *collectFixture {
 		core := install.CoreAsset(arch)
 		write(f.dist, core, elfBytes(core), 0o755)
 		sums[core] = sha(elfBytes(core))
-		for _, a := range []string{"repo", "rbt"} {
+		for _, a := range []string{"repo", "rbt", "kube"} {
 			asset := install.AddonAsset(a, collectVersion, arch)
 			write(addons, asset, elfBytes(asset), 0o755)
 			sums[asset] = sha(elfBytes(asset))

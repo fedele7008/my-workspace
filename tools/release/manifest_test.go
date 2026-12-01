@@ -36,7 +36,7 @@ func sha(b []byte) string {
 }
 
 // newReleaseFixture writes a complete, consistent release for version with the
-// add-ons repo and rbt on amd64 and arm64.
+// add-ons repo, rbt and kube on amd64 and arm64.
 func newReleaseFixture(t *testing.T, version string) *releaseFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -56,7 +56,7 @@ func newReleaseFixture(t *testing.T, version string) *releaseFixture {
 	for _, arch := range install.Arches {
 		f.writeFile(t, filepath.Join(f.dist, install.CoreAsset(arch)))
 		idx := stagedIndex{Schema: 1, Version: version}
-		for _, name := range []string{"rbt", "repo"} {
+		for _, name := range []string{"kube", "rbt", "repo"} {
 			asset := install.AddonAsset(name, version, arch)
 			b := f.writeFile(t, filepath.Join(f.build, "addons", asset))
 			idx.Addons = append(idx.Addons, embedded.Entry{
@@ -186,10 +186,10 @@ func TestManifestFromFixture(t *testing.T) {
 		p := install.Platform(arch)
 		check("core "+p, m.Core.Files[p], install.CoreAsset(arch))
 	}
-	if len(m.Addons) != 2 {
-		t.Fatalf("addons = %v, want repo and rbt", m.Addons)
+	if len(m.Addons) != 3 {
+		t.Fatalf("addons = %v, want repo, rbt and kube", m.Addons)
 	}
-	for _, name := range []string{"repo", "rbt"} {
+	for _, name := range []string{"repo", "rbt", "kube"} {
 		a, ok := m.Addons[name]
 		if !ok {
 			t.Fatalf("add-on %s missing", name)

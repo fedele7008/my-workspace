@@ -370,7 +370,7 @@ docker-clean:
 # release-snapshot builds test/release/Dockerfile.release (GoReleaser image pinned by
 # digest in test/release/images.env) and writes its dist stage, exactly the release files,
 # to RELEASE_DIST: the core for linux/amd64 and linux/arm64 (each with its own CPU's
-# add-ons embedded), the standalone repo and rbt add-ons for both CPUs, checksums.txt,
+# add-ons embedded), the standalone repo, rbt and kube add-ons for both CPUs, checksums.txt,
 # manifest.json and install.sh. test/release/check-dist.sh checks the result. The build is
 # hermetic (only listed sources are copied, no host mount) and reproducible: two runs from
 # the same commit with the same MW_VERSION give byte-identical checksums.txt

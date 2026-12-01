@@ -14,7 +14,7 @@ env EMB=/opt/mw/embedded/bin/my-workspace
 # (a) No terminal, no --addons: the core only, and how to add add-ons.
 exec $EMB install --no-hook
 stderr '^core 9\.9\.9-test \(new\) at ~/\.local/bin/my-workspace$'
-stderr '^add add-ons with: my-workspace addons install <name> \(available: rbt, repo\)$'
+stderr '^add add-ons with: my-workspace addons install <name> \(available: kube, rbt, repo\)$'
 stderr '^~/\.local/bin is not on PATH; add this line to ~/\.bashrc:$'
 stderr '^  export PATH="\$HOME/\.local/bin:\$PATH"$'
 stderr '^open a new terminal \(or run exec \$SHELL\) to get the new functions$'

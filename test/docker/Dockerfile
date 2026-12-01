@@ -43,7 +43,7 @@ RUN mkdir -p /out/bin /out/addons \
  && for f in /out/bin/my-workspace-*; do [ -e "$f" ] || continue; mv "$f" /out/addons/; done
 # Release fixtures (Phase 04.2): two complete release directories for this
 # image's architecture, built by the same tool the release uses. Each holds the
-# core with the repo and rbt add-ons embedded, the standalone add-ons,
+# core with the repo, rbt and kube add-ons embedded, the standalone add-ons,
 # checksums.txt, manifest.json and install.sh. Lanes find them under
 # /opt/mw/release/<version>; 9.9.9-test is assembled last, so the staged embed
 # payload is 9.9.9-test and its core is also /opt/mw/embedded/bin/my-workspace.

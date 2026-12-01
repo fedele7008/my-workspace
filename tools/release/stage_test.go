@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -215,5 +217,32 @@ func TestStageWritesIndex(t *testing.T) {
 	}
 	if !bytes.Equal(raw, raw2) {
 		t.Errorf("index.json differs between two runs")
+	}
+}
+
+// TestStageDefaultAddons: without --addons the payload embeds every shipped
+// add-on: repo, rbt and kube (a new add-on joins the embed list, 04.2).
+func TestStageDefaultAddons(t *testing.T) {
+	stubBuild(t, testVersion)
+	root := t.TempDir()
+	args := []string{"--version", testVersion, "--arch", "amd64", "--root", root}
+	if code, stderr := runStageCapture(t, args...); code != 0 {
+		t.Fatalf("stage %q: exit %d, stderr %q", args, code, stderr)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "internal", "embedded", "assets", "linux_amd64", "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx stagedIndex
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		t.Fatalf("index.json: %v", err)
+	}
+	var names []string
+	for _, e := range idx.Addons {
+		names = append(names, e.Name)
+	}
+	sort.Strings(names)
+	if want := []string{"kube", "rbt", "repo"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("stage %q embeds %q, want %q", args, names, want)
 	}
 }

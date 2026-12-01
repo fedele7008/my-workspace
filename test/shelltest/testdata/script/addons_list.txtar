@@ -18,6 +18,7 @@ env PATH=$WORK/bin:/usr/bin:/bin
 
 exec $CORE addons list
 stdout '^name +installed +enabled +version +source$'
+stdout '^kube +no +- +9\.9\.9-test +available \(embedded\)$'
 stdout '^rbt +no +- +9\.9\.9-test +available \(embedded\)$'
 stdout '^repo +yes +yes +9\.9\.9-test +embedded$'
 stdout '^zz +path +no +- +PATH$'

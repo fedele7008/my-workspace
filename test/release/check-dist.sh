@@ -56,7 +56,7 @@ problem() {
 
 binaries="my-workspace_linux_amd64 my-workspace_linux_arm64"
 for arch in amd64 arm64; do
-	for addon in repo rbt; do
+	for addon in repo rbt kube; do
 		binaries="$binaries my-workspace-${addon}_${version}_linux_${arch}"
 	done
 done

@@ -14,7 +14,7 @@ func TestEmbedOff(t *testing.T) {
 	if ok || len(entries) != 0 || release != "" {
 		t.Fatalf("Index() = %v, %q, %v; want nil, \"\", false", entries, release, ok)
 	}
-	for _, name := range []string{"repo", "rbt", "nope"} {
+	for _, name := range []string{"repo", "rbt", "kube", "nope"} {
 		r, e, err := Open(name)
 		if !errors.Is(err, ErrNotEmbedded) {
 			t.Errorf("Open(%q) err = %v, want ErrNotEmbedded", name, err)

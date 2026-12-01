@@ -53,18 +53,19 @@ func coreBuildArgs(version, defaultSource, out string) []string {
 		"-ldflags", ldflags, "-o", out, "./cmd/my-workspace"}
 }
 
-// runAssemble is `assemble --version V --arch A --dist DIR [--addons repo,rbt]
-// [--default-source S] [--latest-source L] [--root .]`: it builds one complete
-// release directory for linux/A, the same layout a published release has:
-// the core with the add-ons embedded, the standalone add-on assets,
-// checksums.txt, manifest.json and install.sh. DIR must be absent or empty.
+// runAssemble is `assemble --version V --arch A --dist DIR
+// [--addons repo,rbt,kube] [--default-source S] [--latest-source L] [--root .]`:
+// it builds one complete release directory for linux/A, the same layout a
+// published release has: the core with the add-ons embedded, the standalone
+// add-on assets, checksums.txt, manifest.json and install.sh. DIR must be
+// absent or empty.
 // The embed payload under internal/embedded/assets is left staged for V.
 func runAssemble(args []string) int {
 	fs := flag.NewFlagSet("assemble", flag.ContinueOnError)
 	version := fs.String("version", "", "release version (required)")
 	arch := fs.String("arch", "", "one linux architecture (required)")
 	dist := fs.String("dist", "", "release directory to fill (required)")
-	addons := fs.String("addons", "repo,rbt", "comma separated add-ons to embed")
+	addons := fs.String("addons", "repo,rbt,kube", "comma separated add-ons to embed")
 	def := fs.String("default-source", "", "built-in install source; may contain {version}")
 	latest := fs.String("latest-source", "", "source of the latest release, for install.sh")
 	root := fs.String("root", ".", "repository root")
