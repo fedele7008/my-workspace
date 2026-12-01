@@ -474,6 +474,7 @@ build-embedded:
 # A persistent container built from the current working tree (repository source
 # only, see test/sandbox/Dockerfile.dockerignore) for building, installing and
 # configuring my-workspace by hand. Image and container are both mw-sandbox-<lane>.
+# The image also carries kubectl and mw-sandbox-kube (three local clusters, offline).
 #   SANDBOX_LANE   latest (debian:trixie) or min (rockylinux:8)
 #   SANDBOX_SHELL  bash, zsh or fish: the shell make sandbox opens
 #   SANDBOX_NET    1 (default) internet on, 0 only the project's private Review Board network mw-rb-net (no internet); applies when the container is created.

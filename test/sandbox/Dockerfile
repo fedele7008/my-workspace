@@ -3,6 +3,8 @@
 # hand the way a newcomer would. Build it from the repo root with:
 #   make sandbox-up            (or: make sandbox, which also opens a shell)
 # For manual use only: this is never a test lane (see test/docker/Dockerfile).
+# The image also carries the real kubectl and the binaries of three throwaway local clusters
+# (kubebin stage below); the cluster script mw-sandbox-kube starts them as dev, offline.
 # The build context is filtered by test/sandbox/Dockerfile.dockerignore.
 
 # The RBTools release installed in the sandbox (latest lane). Each release has its sha256
@@ -24,6 +26,52 @@ RUN GOPROXY=off go list -deps -test ./... >/dev/null
 # ---- py2: a digest-pinned Python 2.7 that the latest lane copies (RBTools 0.6 is Python 2) --
 FROM python:2.7-slim@sha256:6c1ffdff499e29ea663e6e67c9b6b9a3b401d554d2c9f061f9a45344e3992363 AS py2
 
+# ---- kubebin: pinned kubectl and the binaries of three throwaway local clusters ----
+# Every download is checked against a sha256 before it is kept. The kubectl pins equal the
+# ones in tools/kube-oracle (TestSandboxKubePins keeps them in step); the server binaries
+# are the same release, with the checksums published next to them. etcd and kwok come from
+# their GitHub releases (kwok publishes no checksum file; its pin is the release asset digest).
+# This stage copies no source, so a source change never downloads anything again.
+FROM golang:1.26 AS kubebin
+RUN case "$(uname -m)" in \
+      aarch64) KARCH=arm64 KSHA=da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f ;; \
+      x86_64)  KARCH=amd64 KSHA=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.37.3/bin/linux/${KARCH}/kubectl" \
+ && echo "${KSHA}  /tmp/kubectl" | sha256sum -c - \
+ && install -D -m 0755 /tmp/kubectl /out/bin/kubectl \
+ && rm /tmp/kubectl
+RUN case "$(uname -m)" in \
+      aarch64) KARCH=arm64 \
+        APISHA=b7930e7ef9786181a296bf198315b48615d26b1fab04a416fb2bbbae5f293fcb \
+        CMSHA=cd0c555ef02a54db6ae505a70b8771eb96c2603eef180558ae29bd78411fd3ea \
+        SCHEDSHA=335c0ae4ac7a25ecf48f2b41e89ab36541b74fe32f61d1415189101f019ae55e \
+        ETCDSHA=cb49ad3c3a722957c8ddfd77870539f7db89d00c2a970c014dead2cb62792814 \
+        KWOKSHA=628f7d277860f524a2a775c217adcc58828e7b59ab0933680315784f1b8b0e37 ;; \
+      x86_64) KARCH=amd64 \
+        APISHA=2c834e8bdf2c75ecdf8688634da436eddd972a8222358189171f927ed3356fd9 \
+        CMSHA=8d42590658ec7bb39636429238207df0c6e2afeb034a49d70d068cc5d59fe507 \
+        SCHEDSHA=8f6b624aa497fb86a9bd5b73a5bba3a14f8554b5cbd606cca1433edbd7a07b25 \
+        ETCDSHA=5c6365e03d0c81f605458f3f9a115f6daaebca08d1fb42d3ab0f1a38fd30909c \
+        KWOKSHA=f5a4385a2ae1b9dd7f8acae18e002a75c0ebba124ae9d7259aa8dadb50711f46 ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/kube-apiserver "https://dl.k8s.io/release/v1.37.3/bin/linux/${KARCH}/kube-apiserver" \
+ && echo "${APISHA}  /tmp/kube-apiserver" | sha256sum -c - \
+ && curl -fsSL -o /tmp/kube-controller-manager "https://dl.k8s.io/release/v1.37.3/bin/linux/${KARCH}/kube-controller-manager" \
+ && echo "${CMSHA}  /tmp/kube-controller-manager" | sha256sum -c - \
+ && curl -fsSL -o /tmp/kube-scheduler "https://dl.k8s.io/release/v1.37.3/bin/linux/${KARCH}/kube-scheduler" \
+ && echo "${SCHEDSHA}  /tmp/kube-scheduler" | sha256sum -c - \
+ && curl -fsSL -o /tmp/etcd.tgz "https://github.com/etcd-io/etcd/releases/download/v3.6.17/etcd-v3.6.17-linux-${KARCH}.tar.gz" \
+ && echo "${ETCDSHA}  /tmp/etcd.tgz" | sha256sum -c - \
+ && curl -fsSL -o /tmp/kwok "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/kwok-linux-${KARCH}" \
+ && echo "${KWOKSHA}  /tmp/kwok" | sha256sum -c - \
+ && tar -xzf /tmp/etcd.tgz -C /tmp "etcd-v3.6.17-linux-${KARCH}/etcd" \
+ && install -D -m 0755 -t /out/lib /tmp/kube-apiserver /tmp/kube-controller-manager /tmp/kube-scheduler /tmp/kwok \
+ && install -D -m 0755 "/tmp/etcd-v3.6.17-linux-${KARCH}/etcd" /out/lib/etcd \
+ && rm -rf /tmp/kube-apiserver /tmp/kube-controller-manager /tmp/kube-scheduler /tmp/kwok /tmp/etcd.tgz "/tmp/etcd-v3.6.17-linux-${KARCH}"
+
 # ---- latest: bash 5.2, zsh 5.9, fish 4.9.3 (static release) ----------------------
 FROM debian:trixie AS latest
 RUN apt-get update -qq \
@@ -31,7 +79,7 @@ RUN apt-get update -qq \
       bash zsh git tmux vim nano less make procps ca-certificates curl xz-utils openssh-client \
       tree plocate file wget rsync jq unzip zip htop man-db manpages iputils-ping \
       bind9-dnsutils iproute2 net-tools ripgrep fd-find bash-completion diffutils \
-      findutils bzip2 lsof strace tzdata \
+      findutils bzip2 lsof strace tzdata openssl \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && rm -rf /var/lib/apt/lists/*
 # Pin GitHub's host keys, and fail the build unless they carry GitHub's published fingerprints.
@@ -77,6 +125,11 @@ RUN ldconfig && ln -s python2.7 /usr/local/bin/python2 \
  && rm /tmp/rbt.tgz && rbt --version
 COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
+COPY --from=kubebin /out/bin/kubectl /usr/local/bin/kubectl
+COPY --from=kubebin /out/lib/ /usr/local/lib/mw-sandbox-kube/
+RUN kubectl version --client \
+ && for b in etcd kube-apiserver kube-controller-manager kube-scheduler; do /usr/local/lib/mw-sandbox-kube/$b --version >/dev/null || exit 1; done \
+ && /usr/local/lib/mw-sandbox-kube/kwok --help >/dev/null
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
  && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
  && useradd -m -u 1000 -s /bin/bash dev \
@@ -105,7 +158,7 @@ RUN dnf -y -q install epel-release \
  && dnf -y -q install zsh fish git tmux vim-enhanced nano less make procps-ng which diffutils \
       openssh-clients tree mlocate file wget rsync jq unzip zip htop man-db man-pages \
       iputils bind-utils iproute net-tools ripgrep fd-find bash-completion findutils \
-      tar gzip bzip2 xz lsof strace tzdata \
+      tar gzip bzip2 xz lsof strace tzdata openssl util-linux \
  && dnf clean all
 # Pin GitHub's host keys, and fail the build unless they carry GitHub's published fingerprints.
 COPY test/sandbox/github_known_hosts /etc/ssh/ssh_known_hosts
@@ -138,6 +191,11 @@ RUN case "$RBTOOLS_VERSION" in \
  && rbt --version
 COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
+COPY --from=kubebin /out/bin/kubectl /usr/local/bin/kubectl
+COPY --from=kubebin /out/lib/ /usr/local/lib/mw-sandbox-kube/
+RUN kubectl version --client \
+ && for b in etcd kube-apiserver kube-controller-manager kube-scheduler; do /usr/local/lib/mw-sandbox-kube/$b --version >/dev/null || exit 1; done \
+ && /usr/local/lib/mw-sandbox-kube/kwok --help >/dev/null
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
  && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
  && useradd -m -u 1000 -s /bin/bash dev \
