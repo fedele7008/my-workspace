@@ -78,6 +78,17 @@ function {{.Name}} {
   return "$__mw_rc"
 }
 {{end -}}
+{{- define "wrap-refuse" -}}
+\builtin unalias -- {{.Name}} 2>/dev/null || :
+function {{.Name}} {
+  \builtin printf '%s\n' 'my-workspace: {{.Name}}: add-on '{{.Addon}}' did not load at shell start;' >&2
+  \builtin printf '%s\n' 'refusing to run '{{.Command}}' (it fails closed); see: my-workspace doctor' >&2
+{{- if .Original}}
+  \builtin printf '%s\n' 'my-workspace: the original stays reachable as '{{.Original}} >&2
+{{- end}}
+  return 1
+}
+{{end -}}
 {{- define "wrap-original" -}}
 \builtin unalias -- {{.Name}} 2>/dev/null || :
 function {{.Name}} { \command {{.Command}} "$@"; }

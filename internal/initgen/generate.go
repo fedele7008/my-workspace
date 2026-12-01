@@ -345,7 +345,7 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 	}
 
 	// Without a usable HOME there are no dirs and so no add-ons to load.
-	var addons []loadedAddon
+	var addons, stubs []loadedAddon
 	if err == nil {
 		var aw []diag.Warning
 		addons, aw = loadAddonsFn(cfg, dirs, o)
@@ -353,8 +353,13 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		// Add-ons are processed in name order whatever order the loader returned.
 		addons = append([]loadedAddon(nil), addons...)
 		sort.SliceStable(addons, func(i, j int) bool { return addons[i].Name < addons[j].Name })
+		stubs = o.failClosed(ws, cfg, dirs, addons)
 	}
-	specs, entryName, nw := resolveNames(cfg, addons, o.Shell)
+	// The stubs take part in naming like any add-on, so a refusing kubectl claims
+	// its name exactly as the real wrapper would; they are not loaded add-ons, so
+	// b.addons (what Check reports as loaded) never lists them.
+	named := append(append([]loadedAddon(nil), addons...), stubs...)
+	specs, entryName, nw := resolveNames(cfg, named, o.Shell)
 	ws.names = append(ws.names, nw...)
 
 	if entryName != "" {
@@ -408,6 +413,8 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		switch spec.Kind {
 		case dialect.KindWrap:
 			fn, ferr = o.Shell.RenderWrap(o.CorePath, spec)
+		case dialect.KindRefuse:
+			fn, ferr = o.Shell.RenderWrapRefuse(spec)
 		case dialect.KindOriginal:
 			fn, ferr = o.Shell.RenderWrapOriginal(spec)
 			wpath = "wraps." + spec.Wrap + ".original"
@@ -423,7 +430,17 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 			continue
 		}
 		script.WriteString(fn)
-		if !withCompletion || spec.Kind == dialect.KindOriginal {
+		if spec.Kind == dialect.KindRefuse {
+			// One line per refusing stub, so the user learns at shell start, not at
+			// the first kubectl, that the command refuses (D-25).
+			ws.tail = append(ws.tail, diag.Warning{
+				Source: "addons." + spec.Addon,
+				Msg:    spec.Name + " refuses until it loads (it fails closed); see: my-workspace doctor",
+			})
+		}
+		// Neither the escape hatch nor a refusing stub involves the core, so
+		// neither gets a completer.
+		if !withCompletion || spec.Kind == dialect.KindOriginal || spec.Kind == dialect.KindRefuse {
 			continue
 		}
 		comp, cerr := o.Shell.RenderComplete(o.CorePath, spec)
@@ -472,14 +489,15 @@ func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet
 	return []byte(entry)
 }
 
-// linkOriginals sets Original on every fail-closed wrapper in specs to the name
+// linkOriginals sets Original on every fail-closed wrapper (and refusing stub)
+// in specs to the name
 // of the escape hatch of the same add-on and wrapped command, so the wrapper's
 // refusal can name it (WRAP-04, KUBE-08). It looks only at the final list: a
 // hatch that lost its name to a collision, or side-by-side mode, which has no
 // hatch, leaves Original empty and the refusal names none.
 func linkOriginals(specs []dialect.FunctionSpec) {
 	for i := range specs {
-		if specs[i].Kind != dialect.KindWrap || !specs[i].FailClosed {
+		if (specs[i].Kind != dialect.KindWrap && specs[i].Kind != dialect.KindRefuse) || !specs[i].FailClosed {
 			continue
 		}
 		for _, o := range specs {
@@ -489,4 +507,29 @@ func linkOriginals(specs []dialect.FunctionSpec) {
 			}
 		}
 	}
+}
+
+// failClosed keeps the fail-closed record (D-25) and returns the refusing stubs
+// of this generation. A generation that may write (not o.ReadOnly) first brings
+// <state>/failclosed-wraps.json up to date with the add-ons that loaded; then
+// every enabled add-on that failed to load and has an entry there gets a stub.
+// A record that cannot be used costs a warning only when a stub needed it, and
+// a write that fails costs a warning; neither breaks the shell start.
+func (o Options) failClosed(ws *warnSet, cfg config.Config, dirs paths.Dirs, loaded []loadedAddon) []loadedAddon {
+	rec, raw, rerr := readFailClosed(dirs.State)
+	if !o.ReadOnly {
+		if uerr := updateFailClosed(dirs.State, rec, raw, loaded); uerr != nil {
+			ws.tail = append(ws.tail, diag.Warning{Source: "state", Path: failClosedFile,
+				Msg: fmt.Sprintf("cannot save the fail-closed record: %v", uerr)})
+		}
+	}
+	failed := failedAddons(cfg, loaded)
+	if len(failed) == 0 {
+		return nil
+	}
+	if rerr != nil {
+		ws.tail = append(ws.tail, failClosedWarning(rerr))
+		return nil
+	}
+	return failClosedStubs(cfg, rec, failed)
 }

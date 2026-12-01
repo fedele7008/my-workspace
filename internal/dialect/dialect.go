@@ -124,6 +124,10 @@ const (
 	// KindOriginal is the escape hatch that reaches the real wrapped command
 	// without the core (RenderWrapOriginal).
 	KindOriginal
+	// KindRefuse is the refusing stub that stands in for the fail-closed wrapper
+	// of an add-on that failed to load at shell start (RenderWrapRefuse, D-25): it
+	// never calls the core and never runs the wrapped command.
+	KindRefuse
 )
 
 // FunctionSpec names one generated add-on function: the shell function Name
@@ -278,6 +282,51 @@ func (s Shell) RenderWrapOriginal(f FunctionSpec) (string, error) {
 		return "", fmt.Errorf("description: %w", err)
 	}
 	return s.render("wrap-original", struct{ Name, Command, Description string }{f.Name, cmd, desc})
+}
+
+// RenderWrapRefuse renders the refusing stub f.Name (define "wrap-refuse",
+// D-25): the function init defines in place of the fail-closed wrapper of
+// command f.Wrap when add-on f.Addon did not load at shell start. It prints
+// that the add-on did not load and that it refuses to run the command, points to
+// `my-workspace doctor`, names the escape hatch f.Original when there is one and
+// returns 1. It never references the core and never runs the wrapped command,
+// so a missing or broken add-on cannot leave the command unguarded. Name and
+// Original are validated before they are spliced; the add-on name, the wrapped
+// command and the escape hatch go through the quoter.
+func (s Shell) RenderWrapRefuse(f FunctionSpec) (string, error) {
+	if err := validName(f.Name); err != nil {
+		return "", err
+	}
+	if err := validWrapCommand(f.Wrap); err != nil {
+		return "", err
+	}
+	if !s.hasWrap() {
+		return "", fmt.Errorf("no wrap template for %q", string(s))
+	}
+	addon, err := s.Quote(f.Addon)
+	if err != nil {
+		return "", fmt.Errorf("add-on name: %w", err)
+	}
+	cmd, err := s.Quote(f.Wrap)
+	if err != nil {
+		return "", fmt.Errorf("wrapped command: %w", err)
+	}
+	desc, err := s.Quote("my-workspace: " + f.Addon + " did not load; " + f.Wrap + " refuses")
+	if err != nil {
+		return "", fmt.Errorf("description: %w", err)
+	}
+	var orig string
+	if f.Original != "" {
+		if err := validName(f.Original); err != nil {
+			return "", fmt.Errorf("escape hatch: %w", err)
+		}
+		if orig, err = s.Quote(f.Original); err != nil {
+			return "", fmt.Errorf("escape hatch: %w", err)
+		}
+	}
+	return s.render("wrap-refuse", struct{ Name, Addon, Command, Description, Original string }{
+		f.Name, addon, cmd, desc, orig,
+	})
 }
 
 // HasCompletion reports whether the shell has completer templates. bash does

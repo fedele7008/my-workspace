@@ -51,6 +51,11 @@ func claimants(cfg config.Config, addons []loadedAddon) []claimant {
 			if cl.skip {
 				continue
 			}
+			// The wrapper of an add-on that failed to load is a refusing stub
+			// (D-25): same name, same escape hatch, but it never calls the core.
+			if a.Stub && cl.spec.Kind == dialect.KindWrap {
+				cl.spec.Kind = dialect.KindRefuse
+			}
 			out = append(out, cl)
 			if w, ok := wrapOf(a.Manifest.Wraps, c.ID); ok {
 				if mode, _ := wrapMode(cfg, a.Name, w.Command); mode == config.WrapOverride {

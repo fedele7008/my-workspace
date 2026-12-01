@@ -79,6 +79,16 @@ function {{.Name}} --description {{.Description}}
     return $__mw_rc
 end
 {{end -}}
+{{- define "wrap-refuse" -}}
+function {{.Name}} --description {{.Description}}
+    builtin printf '%s\n' 'my-workspace: {{.Name}}: add-on '{{.Addon}}' did not load at shell start;' >&2
+    builtin printf '%s\n' 'refusing to run '{{.Command}}' (it fails closed); see: my-workspace doctor' >&2
+{{- if .Original}}
+    builtin printf '%s\n' 'my-workspace: the original stays reachable as '{{.Original}} >&2
+{{- end}}
+    return 1
+end
+{{end -}}
 {{- define "wrap-original" -}}
 function {{.Name}} --description {{.Description}}
     command {{.Command}} $argv

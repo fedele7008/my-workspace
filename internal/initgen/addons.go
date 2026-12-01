@@ -15,10 +15,16 @@ import (
 // loadedAddon is an enabled add-on that answered the manifest handshake.
 // InitDirectives holds the validated init directives it contributes: the
 // manifest's own first, then the ones its __init verb returned (D-21).
+//
+// Stub marks a stand-in for an enabled add-on that failed to load: its manifest
+// holds only the fail-closed wraps the record kept for it (failclosed.go), it has
+// no Exe and no init directives, and its wrappers render as refusing functions
+// (D-25).
 type loadedAddon struct {
 	Name, Exe      string
 	Manifest       protocol.Manifest
 	InitDirectives []protocol.Directive
+	Stub           bool
 }
 
 // loadAddons resolves and loads the manifests of ONLY the add-ons whose config entry has

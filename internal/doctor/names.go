@@ -44,7 +44,9 @@ func functionNames(st *State, env Env) []nameClaim {
 		switch s.Kind {
 		case dialect.KindOriginal:
 			out = append(out, nameClaim{Name: s.Name, Key: "addons." + s.Addon + ".wraps." + s.Wrap + ".original"})
-		case dialect.KindWrap:
+		case dialect.KindWrap, dialect.KindRefuse:
+			// A refusing stub (D-25) stands in for the wrapper and shadows the
+			// wrapped command on purpose just as the wrapper does.
 			out = append(out, nameClaim{Name: s.Name, Key: "addons." + s.Addon + ".commands." + s.CommandID, Intended: s.Name == s.Wrap})
 		default:
 			out = append(out, nameClaim{Name: s.Name, Key: "addons." + s.Addon + ".commands." + s.CommandID})
