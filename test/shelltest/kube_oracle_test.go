@@ -518,7 +518,7 @@ func TestKubeGuardBlockedSendsNothing(t *testing.T) {
 	for _, cmdline := range []string{"kubectl delete pod x", "kubectl -n x delete pod y"} {
 		hs.reset()
 		mark := len(s.Transcript())
-		if r := s.RunTypeAhead(cmdline, "\n"); r.RC != 1 {
+		if r := s.RunKeys(cmdline, Key{WaitFor: confirmAsk, Send: "\n"}); r.RC != 1 {
 			t.Errorf("cancelled %q rc = %d, want 1\ntranscript:\n%s", cmdline, r.RC, s.Transcript()[mark:])
 		}
 		if got := hs.seen(); len(got) != 0 {
@@ -542,7 +542,7 @@ func TestKubeGuardBlockedSendsNothing(t *testing.T) {
 
 	hs.reset()
 	mark = len(s.Transcript())
-	if r := s.RunTypeAhead("kubectl delete pod x --wait=false", "prod-eu\n"); r.RC != 0 {
+	if r := s.RunKeys("kubectl delete pod x --wait=false", Key{WaitFor: confirmAsk, Send: "prod-eu\n"}); r.RC != 0 {
 		t.Errorf("confirmed delete rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 	}
 	if got := hs.seen(); !sent(got, http.MethodDelete, "/p/api/v1/namespaces/default/pods/x") {

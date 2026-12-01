@@ -93,7 +93,7 @@ func TestKubeContext(t *testing.T) {
 			mark := len(s.Transcript())
 			var r Result
 			if ahead != "" {
-				r = s.RunTypeAhead(cmdline, ahead)
+				r = s.RunKeys(cmdline, Key{WaitFor: confirmAsk, Send: ahead})
 			} else {
 				r = s.Run(cmdline)
 			}
@@ -206,7 +206,7 @@ func TestKubeContext(t *testing.T) {
 		}
 		hs.reset()
 		mark := len(s.Transcript())
-		if r := s.RunTypeAhead("kubectl delete pod x --wait=false", "\n"); r.RC != 1 {
+		if r := s.RunKeys("kubectl delete pod x --wait=false", Key{WaitFor: confirmAsk, Send: "\n"}); r.RC != 1 {
 			t.Errorf("cancelled delete on shared-prod rc = %d, want 1\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 		}
 		if got := hs.seen(); len(got) != 0 {
@@ -214,7 +214,7 @@ func TestKubeContext(t *testing.T) {
 		}
 		hs.reset()
 		mark = len(s.Transcript())
-		if r := s.RunTypeAhead("kubectl delete pod x --wait=false", "shared-prod\n"); r.RC != 0 {
+		if r := s.RunKeys("kubectl delete pod x --wait=false", Key{WaitFor: confirmAsk, Send: "shared-prod\n"}); r.RC != 0 {
 			t.Errorf("confirmed delete on shared-prod rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 		}
 		got := hs.seen()

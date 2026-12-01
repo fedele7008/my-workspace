@@ -34,12 +34,22 @@ func (fakeRawConn) Write(func(fd uintptr) bool) error {
 	return errors.New("not supported")
 }
 
-// fgWith replaces the foreground check with a fixed answer.
+// fgWith replaces the foreground check with a fixed answer, and the type-ahead
+// flush with one that succeeds (the fake has nothing queued).
 func fgWith(t *testing.T, fg bool) {
 	t.Helper()
 	old := fgCheck
 	fgCheck = func(uintptr) bool { return fg }
 	t.Cleanup(func() { fgCheck = old })
+	flushWith(t, func(uintptr) error { return nil })
+}
+
+// flushWith replaces the type-ahead flush.
+func flushWith(t *testing.T, f func(uintptr) error) {
+	t.Helper()
+	old := flushInput
+	flushInput = f
+	t.Cleanup(func() { flushInput = old })
 }
 
 // confirmWith replaces the terminal seam with a fake that holds keys.

@@ -97,7 +97,7 @@ func TestKubePolicy(t *testing.T) {
 			mark := len(s.Transcript())
 			var r Result
 			if c.ahead != "" {
-				r = s.RunTypeAhead(c.cmd, c.ahead)
+				r = s.RunKeys(c.cmd, Key{WaitFor: confirmAsk, Send: c.ahead})
 			} else {
 				r = s.Run(c.cmd)
 			}

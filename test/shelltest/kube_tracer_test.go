@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+// confirmAsk is the end of the typed-name question on the terminal. A
+// confirm is answered with RunKeys once it is there: the guard flushes keys
+// typed ahead of the banner (A-WR-03), so they can never answer it.
+const confirmAsk = "press Enter to cancel"
+
 // kubeHome is the one fixture every kube shell test starts from: a home whose
 // config enables the kube add-on (and nothing else), a kube.yaml registry with a
 // single cluster prod-eu, and that cluster's kubeconfig under $HOME/kc. With prod
@@ -75,7 +80,7 @@ func TestKubeTracer(t *testing.T) {
 
 		_ = os.Remove(logPath)
 		mark = len(s.Transcript())
-		if r := s.RunTypeAhead("kubectl delete deployment web -n shop", "prod-eu\n"); r.RC != 0 {
+		if r := s.RunKeys("kubectl delete deployment web -n shop", Key{WaitFor: confirmAsk, Send: "prod-eu\n"}); r.RC != 0 {
 			t.Fatalf("confirmed delete rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 		}
 		for _, want := range []string{"PRODUCTION", "prod-eu", "api.prod-eu.example.test", "Type the cluster name"} {
@@ -89,7 +94,7 @@ func TestKubeTracer(t *testing.T) {
 
 		_ = os.Remove(logPath)
 		mark = len(s.Transcript())
-		if r := s.RunTypeAhead("kubectl delete deployment web -n shop", "\n"); r.RC != 1 {
+		if r := s.RunKeys("kubectl delete deployment web -n shop", Key{WaitFor: confirmAsk, Send: "\n"}); r.RC != 1 {
 			t.Errorf("cancelled delete rc = %d, want 1\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 		}
 		if _, err := os.Stat(logPath); !os.IsNotExist(err) {

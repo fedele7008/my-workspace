@@ -431,6 +431,27 @@ func (s *Session) RunTypeAhead(cmdline, ahead string) Result {
 	return s.runWith(cmdline, nil, ahead)
 }
 
+// RunTypeAheadKeys is RunTypeAhead followed by RunKeys' steps: ahead is
+// written in the same burst as the command line, then each key is sent once
+// its WaitFor appears. A test uses it to show that keys typed ahead are
+// thrown away by a prompt that flushes the terminal's input queue.
+// Interactive and Login sessions only.
+func (s *Session) RunTypeAheadKeys(cmdline, ahead string, keys ...Key) Result {
+	s.t.Helper()
+	if s.mode == NonInteractive {
+		s.t.Fatalf("RunTypeAheadKeys needs a live shell: use an Interactive or Login session")
+	}
+	if ahead == "" || len(keys) == 0 {
+		s.t.Fatalf("RunTypeAheadKeys: needs both keys typed ahead and keys; use RunTypeAhead or RunKeys")
+	}
+	for _, k := range keys {
+		if k.WaitFor == "" || strings.Contains(cmdline, k.WaitFor) {
+			s.t.Fatalf("RunTypeAheadKeys: WaitFor %q is empty or occurs in the command line %q", k.WaitFor, cmdline)
+		}
+	}
+	return s.runWith(cmdline, keys, ahead)
+}
+
 // RunTab is Run for a command line completed with Tab: it writes typed and one
 // Tab, waits (up to the step timeout) until waitFor appears in the transcript
 // written from the start of typed's echo on (a completion arrives as the rest of

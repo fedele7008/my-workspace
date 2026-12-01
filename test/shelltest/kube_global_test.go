@@ -121,7 +121,7 @@ func TestKubeSwitchGlobal(t *testing.T) {
 	_ = os.Remove(logPath)
 
 	mark = len(a.Transcript())
-	if r := a.RunTypeAhead("kc prod-eu --global", "\n"); r.RC != 1 {
+	if r := a.RunKeys("kc prod-eu --global", Key{WaitFor: confirmAsk, Send: "\n"}); r.RC != 1 {
 		t.Errorf("cancelled kc prod-eu --global rc = %d, want 1\ntranscript:\n%s", r.RC, a.Transcript()[mark:])
 	}
 	for _, want := range []string{"PRODUCTION", "every terminal will use it", "Type the cluster name"} {
@@ -133,7 +133,7 @@ func TestKubeSwitchGlobal(t *testing.T) {
 		t.Fatalf("a cancelled switch moved ~/.kube/config to %q", got)
 	}
 	mark = len(a.Transcript())
-	if r := a.RunTypeAhead("kc prod-eu --global", "prod-eu\n"); r.RC != 0 {
+	if r := a.RunKeys("kc prod-eu --global", Key{WaitFor: confirmAsk, Send: "prod-eu\n"}); r.RC != 0 {
 		t.Fatalf("confirmed kc prod-eu --global rc = %d\ntranscript:\n%s", r.RC, a.Transcript()[mark:])
 	}
 	if got := readlink(); got != files["prod-eu"] {
@@ -144,7 +144,7 @@ func TestKubeSwitchGlobal(t *testing.T) {
 	}
 
 	mark = len(b.Transcript())
-	if r := b.RunTypeAhead("kubectl delete pod web", "\n"); r.RC != 1 {
+	if r := b.RunKeys("kubectl delete pod web", Key{WaitFor: confirmAsk, Send: "\n"}); r.RC != 1 {
 		t.Errorf("B's delete on production rc = %d, want 1\ntranscript:\n%s", r.RC, b.Transcript()[mark:])
 	}
 	if !strings.Contains(b.Transcript()[mark:], "PRODUCTION") {

@@ -19,11 +19,12 @@ import (
 // a confirm; a guard in a background job is blocked at once (no SIGTTIN hang);
 // and a guard in a new session with no controlling terminal is blocked.
 //
-// zsh's line editor keeps keys typed ahead of a prompt in its own buffer, so
-// they never reach /dev/tty: every answer is sent with RunKeys once the
-// question is on the terminal. The bash-only cases type ahead on purpose: the
-// bytes sit in the terminal's queue while the command starts, exactly where a
-// pipe or a fast typist would put them.
+// Keys typed ahead of the banner never answer it (A-WR-03): in bash they sit
+// in the terminal's queue while the command starts, exactly where a pasted
+// block or a fast typist would put them, and the guard flushes that queue
+// before it draws the banner. (zsh's line editor keeps keys typed ahead in
+// its own buffer, so they never reach /dev/tty at all.) Every answer is sent
+// with RunKeys once the question is on the terminal.
 func TestKubeConfirmTTY(t *testing.T) {
 	RequireContainer(t)
 	const ask = "press Enter to cancel"
@@ -76,17 +77,26 @@ func TestKubeConfirmTTY(t *testing.T) {
 				return
 			}
 
+			// Keys typed ahead in the same burst as the command line are
+			// flushed: the name typed ahead does not confirm, the Enter typed
+			// at the question cancels.
+			mark = len(s.Transcript())
+			if r := s.RunTypeAheadKeys("kubectl delete pod x", "prod-eu\n", Key{WaitFor: ask, Send: "\n"}); r.RC != 1 {
+				t.Errorf("a name typed ahead answered the confirm: rc = %d, want 1\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+			}
+			wantNotCalled(t, logPath, "kubectl delete pod x with the name typed ahead", s.Transcript()[mark:])
+
 			// A pipe on stdin cannot answer: the name piped in is ignored and
 			// the Enter typed at the terminal cancels.
 			mark = len(s.Transcript())
-			if r := s.RunTypeAhead("echo prod-eu | kubectl delete pod x", "\n"); r.RC != 1 {
+			if r := s.RunKeys("echo prod-eu | kubectl delete pod x", Key{WaitFor: confirmAsk, Send: "\n"}); r.RC != 1 {
 				t.Errorf("echo prod-eu | kubectl delete pod x: rc = %d, want 1\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 			}
 			wantNotCalled(t, logPath, "echo prod-eu | kubectl delete pod x", s.Transcript()[mark:])
 
 			// 2>/dev/null cannot hide the banner: it is on the terminal.
 			mark = len(s.Transcript())
-			if r := s.RunTypeAhead("kubectl delete pod x 2>/dev/null", "prod-eu\n"); r.RC != 0 {
+			if r := s.RunKeys("kubectl delete pod x 2>/dev/null", Key{WaitFor: confirmAsk, Send: "prod-eu\n"}); r.RC != 0 {
 				t.Errorf("kubectl delete pod x 2>/dev/null: rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 			}
 			for _, want := range []string{"PRODUCTION", "Type the cluster name"} {
@@ -102,7 +112,7 @@ func TestKubeConfirmTTY(t *testing.T) {
 			// kubectl apply -f - gets its stdin unchanged after a confirm.
 			stdinLog := h.Path("stdin.log")
 			mark = len(s.Transcript())
-			if r := s.RunTypeAhead("printf 'kind: X\\n' | MW_FAKE_STDIN_LOG='"+stdinLog+"' kubectl apply -f -", "prod-eu\n"); r.RC != 0 {
+			if r := s.RunKeys("printf 'kind: X\\n' | MW_FAKE_STDIN_LOG='"+stdinLog+"' kubectl apply -f -", Key{WaitFor: confirmAsk, Send: "prod-eu\n"}); r.RC != 0 {
 				t.Errorf("printf | kubectl apply -f -: rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
 			}
 			if got, err := os.ReadFile(stdinLog); err != nil || string(got) != "kind: X\n" {

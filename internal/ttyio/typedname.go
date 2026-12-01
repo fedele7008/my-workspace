@@ -2,6 +2,7 @@ package ttyio
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -16,6 +17,11 @@ import (
 // replace it.
 var fgCheck = foregroundGroup
 
+// flushInput discards the input already queued on the terminal open on fd
+// (discardTypeAhead: TCFLSH with TCIFLUSH, Linux only; elsewhere an error, so
+// the confirm fails closed). Tests replace it.
+var flushInput = discardTypeAhead
+
 // TypedName writes banner on the controlling terminal and reads one line from
 // it. ok is true only when the line, minus its trailing CR and LF, is exactly
 // want: a different name, a trailing space, another case, an empty line (Enter),
@@ -25,6 +31,11 @@ var fgCheck = foregroundGroup
 // stop it with SIGTTIN, Pitfall 6) or when the banner cannot be written, so the
 // caller can tell "the user cancelled" from "nobody was asked"; the kube guard
 // blocks in both cases (D-13, KUBE-07). Nothing is drawn for a background job.
+//
+// Input already queued on the terminal (a pasted block, keys typed while the
+// command started) is discarded before the banner is drawn (A-WR-03), so only
+// a line typed after the user saw the banner can answer; a terminal whose
+// queue cannot be flushed counts as no terminal.
 //
 // banner ends with the question. It goes to /dev/tty, not stderr, so a
 // 2>/dev/null redirect cannot hide what the user is confirming (D-26), and the
@@ -44,7 +55,9 @@ func TypedName(banner, want string) (ok, haveTTY bool) {
 		return false, false
 	}
 	defer tty.Close()
-	if !inForeground(tty) {
+	if !inForeground(tty) || !onDescriptor(tty, flushInput) {
+		// A background job is never flushed (TCFLSH would stop it with
+		// SIGTTOU): it is told there is no terminal before that.
 		return false, false
 	}
 	sigs := make(chan os.Signal, 1)
@@ -80,6 +93,21 @@ func TypedName(banner, want string) (ok, haveTTY bool) {
 // inForeground asks fgCheck about the terminal's descriptor. A terminal that
 // is not an open file has no descriptor to ask about and is not foreground.
 func inForeground(tty io.ReadWriteCloser) bool {
+	return onDescriptor(tty, func(fd uintptr) error {
+		if !fgCheck(fd) {
+			return errNotForeground
+		}
+		return nil
+	})
+}
+
+// errNotForeground is inForeground's answer for a background job.
+var errNotForeground = errors.New("not the terminal's foreground process group")
+
+// onDescriptor runs f on the terminal's descriptor through RawConn.Control
+// (never Fd, which would make the file blocking) and reports whether it
+// succeeded. A terminal that is not an open file has no descriptor: false.
+func onDescriptor(tty io.ReadWriteCloser, f func(fd uintptr) error) bool {
 	sc, ok := tty.(syscall.Conn)
 	if !ok {
 		return false
@@ -88,9 +116,9 @@ func inForeground(tty io.ReadWriteCloser) bool {
 	if err != nil {
 		return false
 	}
-	fg := false
-	if err := rc.Control(func(fd uintptr) { fg = fgCheck(fd) }); err != nil {
+	var ferr error
+	if err := rc.Control(func(fd uintptr) { ferr = f(fd) }); err != nil {
 		return false
 	}
-	return fg
+	return ferr == nil
 }

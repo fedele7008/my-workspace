@@ -186,3 +186,53 @@ func TestTypedNameInterrupt(t *testing.T) {
 		t.Errorf("terminal output = %q, want the banner and one newline", got)
 	}
 }
+
+// TestTypedNameFlushesTypeAhead (A-WR-03, D-13, D-26): input queued on the
+// terminal before the banner (a pasted block, keys typed while kubectl
+// started) never answers the confirm: it is flushed once the process is known
+// to be in the foreground and before the banner is drawn. A terminal whose
+// queue cannot be flushed fails closed like a missing one, with no banner.
+func TestTypedNameFlushesTypeAhead(t *testing.T) {
+	const banner = "\n  PRODUCTION  prod-eu\n  > "
+	t.Run("flushed before the banner", func(t *testing.T) {
+		term := confirmWith(t, "prod-eu\n")
+		flushes := 0
+		flushWith(t, func(uintptr) error {
+			flushes++
+			if term.out.Len() != 0 {
+				t.Errorf("flushed after the banner was drawn: %q", term.out.String())
+			}
+			return nil
+		})
+		if ok, have := TypedName(banner, "prod-eu"); !ok || !have {
+			t.Errorf("TypedName = %v, %v; want true, true", ok, have)
+		}
+		if flushes != 1 {
+			t.Errorf("flushed %d times, want 1", flushes)
+		}
+	})
+	t.Run("not flushed in the background", func(t *testing.T) {
+		confirmWith(t, "prod-eu\n")
+		fgWith(t, false)
+		flushWith(t, func(uintptr) error {
+			t.Error("a background job flushed the terminal (TCFLSH would stop it with SIGTTOU)")
+			return nil
+		})
+		if ok, have := TypedName(banner, "prod-eu"); ok || have {
+			t.Errorf("TypedName = %v, %v; want false, false", ok, have)
+		}
+	})
+	t.Run("flush fails", func(t *testing.T) {
+		term := confirmWith(t, "prod-eu\n")
+		flushWith(t, func(uintptr) error { return errors.New("not a terminal") })
+		if ok, have := TypedName(banner, "prod-eu"); ok || have {
+			t.Errorf("TypedName = %v, %v; want false, false", ok, have)
+		}
+		if got := term.out.String(); got != "" {
+			t.Errorf("the banner was drawn: %q", got)
+		}
+		if !term.closed {
+			t.Error("the terminal was not closed")
+		}
+	})
+}
