@@ -87,6 +87,29 @@ func TestManageOverview(t *testing.T) {
 	}
 }
 
+// TestVerbExamples: every kube verb's help examples start with the verb, so
+// "kube add -h" prints runnable lines ("kube add dev-us ~/kc/dev-us.yaml").
+func TestVerbExamples(t *testing.T) {
+	for _, v := range verbs {
+		spec := v.spec()
+		if len(spec.Examples) == 0 {
+			t.Errorf("%s: no examples", v.name)
+		}
+		for _, ex := range spec.Examples {
+			if ex != v.name && !strings.HasPrefix(ex, v.name+" ") {
+				t.Errorf("%s: example %q lacks the verb", v.name, ex)
+			}
+		}
+	}
+	ta := newTestApp(t)
+	if code := ta.kube([]string{"add", "-h"}); code != 0 {
+		t.Fatalf("kube add -h = %d", code)
+	}
+	if want := "  kube add dev-us ~/kc/dev-us.yaml\n"; !strings.Contains(ta.out.String(), want) {
+		t.Errorf("kube add -h lacks %q:\n%s", want, ta.out.String())
+	}
+}
+
 // TestAddRefusesControlCharacters (T-05-05): a FILE or --context with a
 // newline or tab is refused before anything is read or written.
 func TestAddRefusesControlCharacters(t *testing.T) {

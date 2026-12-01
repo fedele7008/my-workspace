@@ -115,7 +115,7 @@ func addSpec(name string, ctx *string, cp *bool) addonsdk.CommandSpec {
 		Sub:      "add",
 		Summary:  "register a kubeconfig file as a cluster (new ones are production)",
 		Usage:    "add <name> <file> [--context CTX] [--copy]",
-		Examples: []string{"dev-us ~/kc/dev-us.yaml", "shared-prod ~/kc/shared.yaml --context prod", "ops ~/Downloads/ops.yaml --copy"},
+		Examples: []string{"add dev-us ~/kc/dev-us.yaml", "add shared-prod ~/kc/shared.yaml --context prod", "add ops ~/Downloads/ops.yaml --copy"},
 		Flags:    fs,
 		MinArgs:  2,
 		MaxArgs:  2,
