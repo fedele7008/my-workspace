@@ -42,10 +42,12 @@ var PassthroughEnv = []string{
 }
 
 // lifecycleExtraEnv is what a lifecycle call may need beyond PassthroughEnv: the
-// terminal capabilities for the interactive __import, and the ssh settings a git
-// clone inside an import needs to reach the user's remotes.
+// terminal capabilities for the interactive __import, the ssh settings a git
+// clone inside an import needs to reach the user's remotes, and KUBERC, so the
+// kube doctor checks the kuberc kubectl reads (D-29). KUBECONFIG stays out: a
+// lifecycle call is about the configuration, not one terminal's cluster.
 var lifecycleExtraEnv = []string{
-	"TERM", "COLORTERM", "NO_COLOR", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH",
+	"TERM", "COLORTERM", "NO_COLOR", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH", "KUBERC",
 }
 
 // gitAllowProtocol limits the transports a git process started under a lifecycle

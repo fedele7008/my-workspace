@@ -1,11 +1,18 @@
 package kubeaddon
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"time"
 
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/matcher"
@@ -53,10 +60,29 @@ func (l *checkList) add(status, msg, fix string) {
 // protocol.DoctorMaxChecks and the answer limit, ending with an
 // `... and N more` check that carries the worst status it hides.
 func (a *App) doctor() []protocol.DoctorCheck {
+	// The one program doctor starts runs while the files are read.
+	type probe struct {
+		version string
+		err     error
+	}
+	probed := make(chan probe, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), kubectlProbeTimeout)
+		defer cancel()
+		v, err := kubectlVersion(ctx)
+		probed <- probe{v, err}
+	}()
+
 	var head, clusters, tail checkList
 	a.coverageChecks(&head)
 	a.wrapModeChecks(&head)
-	a.registryChecks(&head, &clusters)
+	reg, regOK := a.registryChecks(&head, &clusters)
+	st, stErr := LoadState(a.StateDir)
+	a.globalChecks(&tail, reg, st, stErr)
+	a.kubercChecks(&tail)
+	a.promptIndexChecks(&tail, reg, regOK, st)
+	p := <-probed
+	a.versionCheck(&tail, p.version, p.err)
 
 	out := append([]protocol.DoctorCheck(nil), head...)
 	room := protocol.DoctorMaxChecks - len(head) - len(tail) - 1
@@ -112,10 +138,198 @@ func (a *App) coverageChecks(l *checkList) {
 	}
 	l.add("ok", "not guarded: scripts and non-interactive shells (no wrapper function there)", "")
 	l.add("ok", "to guard a script, call: my-workspace run kube kubectl -- ARGS", "")
-	l.add("ok", "not guarded: helm, k9s, kubectx, stern and other tools read kubeconfigs directly", "")
-	l.add("ok", "not guarded: kuberc defaults and aliases (kubectl 1.34+), bar the retarget check", "")
-	l.add("ok", "a pinned context is applied only through the wrapper; helm, k9s and", "")
-	l.add("ok", "  scripts see a kubeconfig's own current-context", "")
+	l.add("ok", "not guarded: helm, k9s, kubectx, stern and other tools reading a kubeconfig", "")
+	l.add("ok", "not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets", "")
+	l.add("ok", "a pinned context is applied only through the wrapper, never in helm or k9s", "")
+}
+
+// The doctor's own view of the files it checks, past the coverage list.
+
+// globalChecks reports what ~/.kube/config is (D-05, D-15): the link to a
+// registered cluster, a dangling link, a link to an unregistered file or a
+// real file that is not managed (both treated as production), or none.
+func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
+	kc := a.name("switch")
+	switchFix := fmt.Sprintf("point it at a registered cluster: %s NAME --global", kc)
+	if stErr != nil {
+		l.add("warn", fmt.Sprintf("%s; the global cluster cannot be told apart from others in its file", stErr),
+			fmt.Sprintf("switch again to write it anew: %s NAME --global", kc))
+	}
+	cfg := globalConfig(a.Home)
+	target, isLink, err := globalFile(a.Home)
+	switch {
+	case err != nil:
+		l.add("error", fmt.Sprintf("~/.kube/config cannot be used (%s); treated as production", pathReason(err)),
+			"move it aside, then: "+fmt.Sprintf("%s NAME --global", kc))
+		return
+	case target == "":
+		l.add("ok", "~/.kube/config: none; tools outside a switched terminal have no cluster", "")
+		return
+	}
+	if cs := entriesFor(reg, cfg); len(cs) > 0 {
+		cs = pickEntries(cs, st.Global, cfg)
+		if isLink {
+			l.add("ok", "~/.kube/config points at cluster "+clusterLabels(cs), "")
+		} else {
+			l.add("ok", "~/.kube/config is the kubeconfig of cluster "+clusterLabels(cs), "")
+		}
+		return
+	}
+	if !isLink {
+		l.add("warn", "~/.kube/config is a real file that is not managed (treated as production)",
+			fmt.Sprintf("register it: %s add NAME ~/.kube/config, or switch: %s NAME --global (it is kept as ~/.kube/%s<time>)", a.name("kube"), kc, backupPrefix))
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(cfg), target)
+	}
+	shown := a.shownPath(target, 60)
+	if _, err := os.Stat(cfg); err != nil {
+		l.add("error", fmt.Sprintf("~/.kube/config points at a missing file %s; kubectl, helm and k9s fail without KUBECONFIG", shown), switchFix)
+		return
+	}
+	l.add("warn", fmt.Sprintf("~/.kube/config points at %s, which is not registered (treated as production)", shown),
+		fmt.Sprintf("register it: %s add NAME %s, or %s", a.name("kube"), shellarg.Quote(target), fmt.Sprintf("%s NAME --global", kc)))
+}
+
+// kubercChecks reports the kuberc kubectl would read (D-29) with the guard's
+// own retarget check (kubercRetargets): a default that may change the target,
+// or a file that cannot be read, makes every guarded call an unknown target.
+// No kuberc (absent, or KUBERC=off) adds nothing.
+func (a *App) kubercChecks(l *checkList) {
+	path := kubercPath(ScanResult{}, a.Getenv, a.Home)
+	if path == "" {
+		return
+	}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	shown := a.shownPath(path, 50)
+	fix := "edit the kuberc, or turn it off for kubectl with KUBERC=off"
+	retarget, problem := kubercRetargets(ScanResult{}, a.Getenv, a.Home)
+	switch {
+	case problem != "":
+		l.add("warn", fmt.Sprintf("%s (%s); every guarded kubectl call counts as an unknown target (production)", problem, shown), fix)
+	case retarget:
+		l.add("warn", fmt.Sprintf("the kuberc %s sets a default context, cluster, user, server or kubeconfig; every guarded kubectl call counts as an unknown target (production)", shown),
+			"remove that default from the kuberc so the guard can tell the cluster")
+	default:
+		l.add("ok", fmt.Sprintf("kuberc %s is in play; no default changes the target", shown), "")
+	}
+}
+
+// promptIndexChecks compares <state>/kube/prompt.tsv with the picture of
+// kube.yaml, state.json and ~/.kube/config it should be (D-27): a hand edit
+// of kube.yaml leaves it stale until `kube status` rewrites it. doctor only
+// looks, so it says so and never rewrites it.
+func (a *App) promptIndexChecks(l *checkList, reg Registry, regOK bool, st State) {
+	if a.StateDir == "" {
+		return
+	}
+	if !regOK {
+		reg = Registry{}
+	}
+	want := promptIndexBytes(reg, st, a.Home)
+	fix := fmt.Sprintf("run: %s status", a.name("kube"))
+	got, err := fsutil.ReadResolved(promptIndexPath(a.StateDir), RegistryMax)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && len(want) == 0:
+	case errors.Is(err, fs.ErrNotExist):
+		l.add("warn", "the prompt index is missing; the prompt shows [k8s:?] for every cluster", fix)
+	case err != nil:
+		l.add("warn", fmt.Sprintf("the prompt index cannot be read (%s); the prompt shows [k8s:?]", pathReason(err)), fix)
+	case !bytes.Equal(got, want):
+		l.add("warn", "the prompt index is out of date (kube.yaml or ~/.kube/config changed by hand?)", fix)
+	case len(want) > 0:
+		l.add("ok", "the prompt index is up to date", "")
+	}
+}
+
+// kubectlProbeTimeout bounds the version probe. It stays under the core's
+// default add-on timeout (2 s), so a hanging kubectl costs one warning, not
+// the whole kube section.
+var kubectlProbeTimeout = 1500 * time.Millisecond
+
+// kubectlProbeMax caps what is read from the probe's output.
+const kubectlProbeMax = 64 << 10
+
+// kubectlVersion runs `kubectl version --client -o json` for the kubectl on
+// PATH (exec.LookPath through lookKubectl, never a shell function) under ctx
+// and returns its gitVersion. Apart from the completion relay of __complete
+// it is the only place the add-on runs kubectl for itself. Nothing kubectl
+// printed is ever part of the error. A variable so tests replace it.
+var kubectlVersion = func(ctx context.Context) (string, error) {
+	path, err := lookKubectl()
+	if err != nil {
+		return "", errors.New("not on PATH")
+	}
+	cmd := exec.CommandContext(ctx, path, "version", "--client", "-o", "json")
+	out := &capBuf{max: kubectlProbeMax}
+	cmd.Stdout = out
+	cmd.WaitDelay = 300 * time.Millisecond
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		switch {
+		case ctx.Err() != nil:
+			return "", fmt.Errorf("timed out after %s", kubectlProbeTimeout)
+		case errors.As(err, &ee) && ee.ExitCode() >= 0:
+			return "", fmt.Errorf("exit status %d", ee.ExitCode())
+		case errors.As(err, &ee):
+			return "", errors.New("ended by a signal")
+		}
+		return "", errors.New("cannot be started")
+	}
+	return parseClientVersion(out.b)
+}
+
+// capBuf keeps the first max bytes written to it and drops the rest, without
+// ever blocking the writer.
+type capBuf struct {
+	b   []byte
+	max int
+}
+
+func (c *capBuf) Write(p []byte) (int, error) {
+	if room := c.max - len(c.b); room > 0 {
+		c.b = append(c.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// gitVersionPattern is the only shape of version the report repeats.
+var gitVersionPattern = regexp.MustCompile(`^v[0-9]{1,3}\.[0-9]{1,4}\.[0-9]{1,4}[0-9A-Za-z.+-]{0,40}$`)
+
+// parseClientVersion is clientVersion.gitVersion of `kubectl version
+// --client -o json`, when it has the shape of a version.
+func parseClientVersion(data []byte) (string, error) {
+	var v struct {
+		ClientVersion struct {
+			GitVersion string `json:"gitVersion"`
+		} `json:"clientVersion"`
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return "", errors.New("its answer is not JSON")
+	}
+	if !gitVersionPattern.MatchString(v.ClientVersion.GitVersion) {
+		return "", errors.New("its answer has no version")
+	}
+	return v.ClientVersion.GitVersion, nil
+}
+
+// versionCheck reports the kubectl on PATH and its version beside the one the
+// guard's verb and flag tables come from (kubectl v1.37.3, kubectlOracleVersion),
+// a D-31 UAT input; a probe that fails is a warning.
+func (a *App) versionCheck(l *checkList, version string, err error) {
+	if err != nil {
+		l.add("warn", fmt.Sprintf("kubectl not found or not answering (%s)", err),
+			fmt.Sprintf("install kubectl, or check it runs: %s version --client", a.Ctx.OriginalName("kubectl")))
+		return
+	}
+	path, perr := lookKubectl()
+	if perr != nil {
+		path = "PATH"
+	}
+	l.add("ok", fmt.Sprintf("kubectl %s at %s; the guard's verb and flag tables come from %s", version, a.shownPath(path, 50), kubectlOracleVersion), "")
 }
 
 // wrapModeChecks warns when the guarded command is not called kubectl (side by

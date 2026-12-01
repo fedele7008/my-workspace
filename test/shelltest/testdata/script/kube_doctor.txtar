@@ -16,6 +16,7 @@ cd $WORK/home
 
 exec my-workspace run kube kube -- add dev-us kc/dev-us.yaml
 exec my-workspace run kube kube -- add prod-eu kc/prod-eu.yaml
+exec my-workspace run kube kube -- prod off dev-us --yes
 rm kc/prod-eu.yaml
 cp $REG $WORK/before.yaml
 
@@ -37,10 +38,40 @@ grep '✗ cluster prod-eu: its kubeconfig ~/kc/prod-eu.yaml is missing' out.txt
 grep 'fix: kube add prod-eu <new-path>' out.txt
 ! grep 'cluster dev-us:' out.txt
 
+# the global link, the prompt index kube add wrote, and the kubectl on PATH
+# with its version beside the one the guard's tables come from (D-31)
+grep '✓ ~/.kube/config: none' out.txt
+grep '✓ the prompt index is up to date' out.txt
+grep '✓ kubectl v1\.30\.2 at .*/bin/kubectl; the guard.s verb and flag tables come from v1\.37\.3' out.txt
+! grep 'kuberc ~/' out.txt
+
 # an error check makes doctor exit 3; nothing changed, nothing leaked
 grep '^rc=3$' out.txt
 cmp $REG before.yaml
 ! grep 'fake-token-for-tests' out.txt
+
+# D-29: the core passes KUBERC to doctor, and a kuberc default that picks a
+# context is a warning; a dangling ~/.kube/config fails with the global
+# switch as the fix
+env KUBERC=$WORK/home/prefs/kuberc
+mkdir home/.kube
+symlink home/.kube/config -> $WORK/home/kc/gone.yaml
+exec sh -c 'my-workspace doctor > '$WORK'/out2.txt 2>&1; true'
+grep '! the kuberc ~/prefs/kuberc sets a default context' out2.txt
+grep '✗ ~/.kube/config points at a missing file ~/kc/gone.yaml' out2.txt
+grep 'fix: point it at a registered cluster: kc NAME --global' out2.txt
+
+# a hand edit of kube.yaml leaves the prompt index stale: doctor says so and
+# names kube status, which heals it; doctor itself never rewrites the index
+exec sh -c 'grep -v "production: false" '$REG' > '$WORK'/reg.tmp && cat '$WORK'/reg.tmp > '$REG
+cp xdg/state/my-workspace/kube/prompt.tsv tsv-before.txt
+exec sh -c 'my-workspace doctor > '$WORK'/out3.txt 2>&1; true'
+grep '! the prompt index is out of date' out3.txt
+grep 'fix: run: kube status' out3.txt
+cmp xdg/state/my-workspace/kube/prompt.tsv tsv-before.txt
+exec my-workspace run kube kube -- status
+exec sh -c 'my-workspace doctor > '$WORK'/out4.txt 2>&1; true'
+grep '✓ the prompt index is up to date' out4.txt
 
 -- bin/kubectl --
 #!/bin/sh
@@ -50,6 +81,14 @@ if [ "$1 $2 $3 $4" = "version --client -o json" ]; then
 fi
 echo "fake kubectl: unexpected call" >&2
 exit 9
+-- home/prefs/kuberc --
+apiVersion: kubectl.config.k8s.io/v1beta1
+kind: Preference
+defaults:
+- command: get
+  options:
+  - name: context
+    default: prod-eu
 -- xdg/config/my-workspace/config.yaml --
 schema: 1
 addons:

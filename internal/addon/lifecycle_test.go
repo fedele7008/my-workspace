@@ -608,7 +608,7 @@ func TestLifecycleEnv(t *testing.T) {
 		"TERM": "xterm", "NO_COLOR": "1", "SSH_AUTH_SOCK": "/run/ssh.sock", "GIT_SSH_COMMAND": "ssh -i k",
 		"MW_BUNDLE_PASSWORD": "hunter2", "AWS_SECRET_ACCESS_KEY": "s", "GITHUB_TOKEN": "t",
 		"GIT_ALLOW_PROTOCOL": "ext", "MW_REQUEST_FD": "9", "LD_PRELOAD": "/evil.so", "EMPTY": "",
-		"XDG_CONFIG_HOME": "",
+		"XDG_CONFIG_HOME": "", "KUBERC": "/home/alice/prefs/kuberc", "KUBECONFIG": "/home/alice/kc/prod.yaml",
 	}
 	env := LifecycleEnv("x", dirs, "/core", "1.2.3", map[string]any{"k": 1}, func(k string) string { return host[k] })
 
@@ -620,7 +620,9 @@ func TestLifecycleEnv(t *testing.T) {
 		}
 		have[k] = v
 	}
-	for _, banned := range []string{protocol.EnvBundlePassword, "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "LD_PRELOAD", "EMPTY", "XDG_CONFIG_HOME", protocol.EnvRequestFD} {
+	// KUBECONFIG is the terminal's own cluster: a lifecycle call (doctor, export)
+	// is about the configuration, never about one terminal.
+	for _, banned := range []string{protocol.EnvBundlePassword, "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "LD_PRELOAD", "EMPTY", "XDG_CONFIG_HOME", protocol.EnvRequestFD, "KUBECONFIG"} {
 		if _, ok := have[banned]; ok {
 			t.Errorf("%s is in the lifecycle environment", banned)
 		}
@@ -628,7 +630,8 @@ func TestLifecycleEnv(t *testing.T) {
 	for k, want := range map[string]string{
 		"HOME": "/home/alice", "PATH": "/usr/bin", "USER": "alice", "LANG": "C.UTF-8", "TERM": "xterm", "NO_COLOR": "1",
 		"SSH_AUTH_SOCK": "/run/ssh.sock", "GIT_SSH_COMMAND": "ssh -i k",
-		"GIT_ALLOW_PROTOCOL": "file:git:http:https:ssh", // the host's value never wins
+		"KUBERC":             "/home/alice/prefs/kuberc", // the kube doctor reads the kuberc kubectl reads
+		"GIT_ALLOW_PROTOCOL": "file:git:http:https:ssh",  // the host's value never wins
 		protocol.EnvAddon:    "x", protocol.EnvCore: "/core", protocol.EnvCoreVersion: "1.2.3",
 		protocol.EnvConfigDir: "/c", protocol.EnvAddonSettings: `{"k":1}`, protocol.EnvShell: "",
 	} {

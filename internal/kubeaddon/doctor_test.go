@@ -1,18 +1,24 @@
 package kubeaddon
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
 )
 
 // doctorApp is a testApp whose context carries the command names the core
-// passes (kube, kc, kubectl unless names overrides them) and a state dir.
-// Nothing here runs a real kubectl or touches the developer's ~/.kube.
+// passes (kube, kc, kubectl unless names overrides them) and a state dir; the
+// kubectl probe answers v1.30.2 until a test stubs it again. Nothing here runs
+// a real kubectl or touches the developer's ~/.kube.
 func doctorApp(t *testing.T, names string) *testApp {
 	t.Helper()
 	if names == "" {
@@ -25,6 +31,7 @@ func doctorApp(t *testing.T, names string) *testApp {
 	ta.StateDir = filepath.Join(ta.home, ".local", "state", "my-workspace")
 	ctx.StateDir = ta.StateDir
 	ta.Ctx = ctx
+	stubProbe(t, "v1.30.2", nil)
 	return ta
 }
 
@@ -204,5 +211,317 @@ func checkDoctorSize(t *testing.T, cs []protocol.DoctorCheck) {
 		if n := len([]rune(c.Fix)); n > protocol.DoctorMaxField {
 			t.Errorf("fix of %d runes: %q", n, c.Fix)
 		}
+	}
+}
+
+// stubProbe makes the kubectl probe answer version or err, and kubectl be
+// found at /usr/bin/kubectl; no kubectl runs.
+func stubProbe(t *testing.T, version string, err error) {
+	t.Helper()
+	oldV, oldL := kubectlVersion, lookKubectl
+	t.Cleanup(func() { kubectlVersion, lookKubectl = oldV, oldL })
+	kubectlVersion = func(context.Context) (string, error) { return version, err }
+	lookKubectl = func() (string, error) { return "/usr/bin/kubectl", nil }
+}
+
+// TestDoctorGlobalLink: ~/.kube/config as a link to a registered file names
+// the cluster; a dangling link fails with the global switch as the fix; a
+// real unmanaged file and a link to an unregistered file warn (production);
+// none is a note.
+func TestDoctorGlobalLink(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	setup := func(t *testing.T) *testApp {
+		ta := doctorApp(t, "")
+		ta.seed(t, []string{"dev-us", "prod-eu"}, "dev-us")
+		if err := os.MkdirAll(filepath.Join(ta.home, ".kube"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return ta
+	}
+	cfg := func(ta *testApp) string { return filepath.Join(ta.home, ".kube", "config") }
+
+	t.Run("none", func(t *testing.T) {
+		ta := setup(t)
+		wantCheck(t, docChecks(t, ta), "ok", "~/.kube/config: none")
+	})
+	t.Run("registered link", func(t *testing.T) {
+		ta := setup(t)
+		if err := os.Symlink(filepath.Join(ta.home, "kc", "prod-eu.yaml"), cfg(ta)); err != nil {
+			t.Fatal(err)
+		}
+		wantCheck(t, docChecks(t, ta), "ok", "~/.kube/config points at cluster prod-eu (PROD)")
+	})
+	t.Run("dangling link", func(t *testing.T) {
+		ta := setup(t)
+		if err := os.Symlink(filepath.Join(ta.home, "kc", "gone.yaml"), cfg(ta)); err != nil {
+			t.Fatal(err)
+		}
+		c := wantCheck(t, docChecks(t, ta), "error", "~/.kube/config points at a missing file ~/kc/gone.yaml")
+		if c.Fix != "point it at a registered cluster: kc NAME --global" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+	t.Run("unregistered link", func(t *testing.T) {
+		ta := setup(t)
+		other := ta.writeKC(t, "other.yaml", kubeconfigBody("o", "o"))
+		if err := os.Symlink(other, cfg(ta)); err != nil {
+			t.Fatal(err)
+		}
+		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config points at ~/kc/other.yaml, which is not registered (treated as production)")
+		if !strings.Contains(c.Fix, "kube add NAME "+other) || !strings.Contains(c.Fix, "kc NAME --global") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+	t.Run("real file", func(t *testing.T) {
+		ta := setup(t)
+		writeRealConfig(t, ta.home, kubeconfigBody("r", "r"), 0o600)
+		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config is a real file that is not managed (treated as production)")
+		if !strings.Contains(c.Fix, "kc NAME --global") || !strings.Contains(c.Fix, backupPrefix) {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+	t.Run("directory", func(t *testing.T) {
+		ta := setup(t)
+		if err := os.Mkdir(cfg(ta), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		wantCheck(t, docChecks(t, ta), "error", "~/.kube/config cannot be used")
+	})
+}
+
+// TestDoctorKuberc: no kuberc adds no check; one with a target default warns
+// that every guarded call counts as an unknown target; an unreadable one
+// warns; a harmless one is a note; KUBERC=off and a --kuberc-free $KUBERC
+// path are honoured.
+func TestDoctorKuberc(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	write := func(t *testing.T, ta *testApp, path, body string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retarget := "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ndefaults:\n- command: get\n  options:\n  - name: context\n    default: prod\n"
+	harmless := "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ndefaults:\n- command: delete\n  options:\n  - name: interactive\n    default: \"true\"\n"
+
+	t.Run("absent", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		for _, c := range docChecks(t, ta) {
+			if strings.HasPrefix(c.Message, "the kuberc") || strings.HasPrefix(c.Message, "kuberc ") {
+				t.Errorf("unexpected kuberc check %q", c.Message)
+			}
+		}
+	})
+	t.Run("retargets", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), retarget)
+		c := wantCheck(t, docChecks(t, ta), "warn", "the kuberc ~/.kube/kuberc sets a default context")
+		if !strings.Contains(c.Message, "every guarded kubectl call counts as an unknown target") {
+			t.Errorf("message = %q", c.Message)
+		}
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), "defaults: [\n")
+		wantCheck(t, docChecks(t, ta), "warn", "the kuberc does not parse")
+	})
+	t.Run("harmless", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), harmless)
+		wantCheck(t, docChecks(t, ta), "ok", "kuberc ~/.kube/kuberc is in play")
+	})
+	t.Run("KUBERC path", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		p := filepath.Join(ta.home, "prefs", "kuberc")
+		write(t, ta, p, retarget)
+		ta.env["KUBERC"] = p
+		wantCheck(t, docChecks(t, ta), "warn", "the kuberc ~/prefs/kuberc sets a default context")
+	})
+	t.Run("KUBERC off", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), retarget)
+		ta.env["KUBERC"] = "off"
+		noCheck(t, docChecks(t, ta), "kuberc ~/")
+		noCheck(t, docChecks(t, ta), "the kuberc ~/")
+	})
+}
+
+// TestDoctorKubectlVersion: the version on PATH is reported with the version
+// the guard's tables come from; a probe that fails or times out warns.
+func TestDoctorKubectlVersion(t *testing.T) {
+	t.Run("answers", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		stubProbe(t, "v1.30.2", nil)
+		c := wantCheck(t, docChecks(t, ta), "ok", "kubectl v1.30.2 at /usr/bin/kubectl")
+		if !strings.Contains(c.Message, "v1.37.3") {
+			t.Errorf("message = %q", c.Message)
+		}
+	})
+	t.Run("fails", func(t *testing.T) {
+		ta := doctorApp(t, "")
+		stubProbe(t, "", errors.New("timed out after 1.5s"))
+		c := wantCheck(t, docChecks(t, ta), "warn", "kubectl not found or not answering (timed out after 1.5s)")
+		if !strings.Contains(c.Fix, "kubectl-orig version --client") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+}
+
+// TestDoctorProbeParse: only a well-formed gitVersion is ever reported.
+func TestDoctorProbeParse(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{`{"clientVersion":{"gitVersion":"v1.37.3"}}`, "v1.37.3", true},
+		{`{"clientVersion":{"gitVersion":"v1.34.0-rc.1+abc"}}`, "v1.34.0-rc.1+abc", true},
+		{`{"clientVersion":{"gitVersion":"v1.30.2\u001b[31m"}}`, "", false},
+		{`{"clientVersion":{}}`, "", false},
+		{`not json`, "", false},
+	} {
+		got, err := parseClientVersion([]byte(tc.in))
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("parseClientVersion(%q) = %q, %v; want %q ok=%v", tc.in, got, err, tc.want, tc.ok)
+		}
+	}
+}
+
+// TestDoctorSideBySide: when the guarded command is not called kubectl, plain
+// kubectl is unguarded and doctor warns.
+func TestDoctorSideBySide(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	ta := doctorApp(t, `{"kube":"kube","switch":"kc","kubectl":"kubectl-enhanced"}`)
+	c := wantCheck(t, docChecks(t, ta), "warn", "plain kubectl is not guarded; only kubectl-enhanced is")
+	if !strings.Contains(c.Fix, "kubectl-enhanced") || !strings.Contains(c.Fix, "override") {
+		t.Errorf("fix = %q", c.Fix)
+	}
+}
+
+// TestDoctorPromptIndex: an index that disagrees with kube.yaml (a hand edit)
+// or is missing while clusters exist warns with `kube status` as the fix; an
+// index in step is ok. doctor never rewrites it.
+func TestDoctorPromptIndex(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	ta := doctorApp(t, "")
+	ta.seed(t, []string{"dev-us", "prod-eu"}, "dev-us")
+	c := wantCheck(t, docChecks(t, ta), "warn", "the prompt index is missing")
+	if c.Fix != "run: kube status" {
+		t.Errorf("fix = %q", c.Fix)
+	}
+	ta.refreshPromptIndex()
+	wantCheck(t, docChecks(t, ta), "ok", "the prompt index is up to date")
+	// a hand edit: dev-us becomes production
+	reg, err := os.ReadFile(ta.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ta.registry, []byte(strings.Replace(string(reg), "  production: false\n", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(promptIndexPath(ta.StateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = wantCheck(t, docChecks(t, ta), "warn", "the prompt index is out of date")
+	if c.Fix != "run: kube status" {
+		t.Errorf("fix = %q", c.Fix)
+	}
+	after, _ := os.ReadFile(promptIndexPath(ta.StateDir))
+	if string(after) != string(before) {
+		t.Errorf("doctor rewrote the prompt index")
+	}
+}
+
+// TestDoctorManyClusters: 250 broken clusters stay within DoctorMaxChecks and
+// the answer limit, end the cluster part with a `more` check that carries the
+// error status, and keep the checks after the clusters.
+func TestDoctorManyClusters(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	ta := doctorApp(t, "")
+	var b strings.Builder
+	b.WriteString("schema: 1\nclusters:\n")
+	for i := range 250 {
+		fmt.Fprintf(&b, "- name: c%03d\n  kubeconfig: %s/kc/c%03d-%s.yaml\n  context: c\n", i, ta.home, i, strings.Repeat("x", 40))
+	}
+	if err := os.WriteFile(ta.registry, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cs := docChecks(t, ta)
+	checkDoctorSize(t, cs)
+	data, err := json.Marshal(protocol.DoctorResult{Checks: cs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > protocol.DoctorAnswerLimit {
+		t.Errorf("answer of %d bytes, limit %d", len(data), protocol.DoctorAnswerLimit)
+	}
+	c := wantCheck(t, cs, "error", "more cluster checks not shown")
+	if c.Fix == "" {
+		t.Errorf("the more check has no fix")
+	}
+	wantCheck(t, cs, "ok", "kubectl v1.30.2")
+}
+
+// TestDoctorEntrypoint: Doctor builds its App from the process environment
+// and refuses without HOME or MW_ADDON_CONFIG.
+func TestDoctorEntrypoint(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KUBERC", "")
+	ctx := addonsdk.Context{AddonConfig: filepath.Join(t.TempDir(), "kube.yaml")}
+	cs, err := Doctor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCheck(t, cs, "ok", "kube.yaml: no clusters yet")
+	t.Setenv("HOME", "")
+	if _, err := Doctor(ctx); err == nil {
+		t.Errorf("Doctor without HOME did not fail")
+	}
+}
+
+// TestDoctorProbeRuns: the probe runs the kubectl lookKubectl finds with
+// `version --client -o json` and reads its version; a kubectl that hangs is
+// cut at the timeout and one that fails reports only its exit status. The
+// kubectl here is a fake script, never the host's.
+func TestDoctorProbeRuns(t *testing.T) {
+	dir := t.TempDir()
+	fake := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	oldL, oldT := lookKubectl, kubectlProbeTimeout
+	t.Cleanup(func() { lookKubectl, kubectlProbeTimeout = oldL, oldT })
+	kubectlProbeTimeout = 300 * time.Millisecond
+	probe := func(path string) (string, error) {
+		lookKubectl = func() (string, error) { return path, nil }
+		ctx, cancel := context.WithTimeout(context.Background(), kubectlProbeTimeout)
+		defer cancel()
+		return kubectlVersion(ctx)
+	}
+	ok := fake("ok", `[ "$*" = "version --client -o json" ] || exit 7
+echo '{"clientVersion":{"gitVersion":"v1.34.1"}}'
+`)
+	if v, err := probe(ok); err != nil || v != "v1.34.1" {
+		t.Errorf("probe = %q, %v", v, err)
+	}
+	if _, err := probe(fake("fail", "echo secret-output >&2; exit 3\n")); err == nil || err.Error() != "exit status 3" {
+		t.Errorf("failing probe err = %v", err)
+	}
+	start := time.Now()
+	if _, err := probe(fake("hang", "exec sleep 5\n")); err == nil || !strings.HasPrefix(err.Error(), "timed out after") {
+		t.Errorf("hanging probe err = %v", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("hanging probe took %s", d)
+	}
+	lookKubectl = func() (string, error) { return "", errors.New("nope") }
+	if _, err := kubectlVersion(context.Background()); err == nil || err.Error() != "not on PATH" {
+		t.Errorf("missing kubectl err = %v", err)
 	}
 }
