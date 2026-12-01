@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"my-workspace/pkg/addonsdk"
 	"my-workspace/pkg/protocol"
@@ -35,10 +36,38 @@ func doctorApp(t *testing.T, names string) *testApp {
 	return ta
 }
 
-// docChecks runs the doctor of ta and returns its checks.
+// docChecks runs the doctor of ta and returns its checks, failing when one of
+// them would print wider than a doctor line (checkDoctorWidth).
 func docChecks(t *testing.T, ta *testApp) []protocol.DoctorCheck {
 	t.Helper()
-	return ta.doctor()
+	cs := ta.doctor()
+	checkDoctorWidth(t, ta, cs)
+	return cs
+}
+
+// Doctor prints a check as "  M MESSAGE" and its fix as "    fix: FIX"
+// (internal/doctor/render.go), where the mark M is one column (✓ ! ✗) or two
+// (ascii "ok"). Every line must fit 80 columns with either mark.
+const (
+	doctorMessageWidth = 80 - len("  ok ")
+	doctorFixWidth     = 80 - len("    fix: ")
+)
+
+// checkDoctorWidth fails when a check of cs would print wider than 80
+// columns. The test's temporary HOME stands in for a usual one (/home/me),
+// so a long temp dir does not count against the text.
+func checkDoctorWidth(t *testing.T, ta *testApp, cs []protocol.DoctorCheck) {
+	t.Helper()
+	for _, c := range cs {
+		msg := strings.ReplaceAll(c.Message, ta.home, "/home/me")
+		fix := strings.ReplaceAll(c.Fix, ta.home, "/home/me")
+		if n := utf8.RuneCountInString(msg); n > doctorMessageWidth {
+			t.Errorf("message of %d columns (max %d): %q", n, doctorMessageWidth, msg)
+		}
+		if n := utf8.RuneCountInString(fix); n > doctorFixWidth {
+			t.Errorf("fix of %d columns (max %d): %q", n, doctorFixWidth, fix)
+		}
+	}
 }
 
 // findCheck is the first check whose message holds sub; ok is false when none
@@ -577,4 +606,39 @@ echo '{"clientVersion":{"gitVersion":"v1.34.1"}}'
 	if _, err := kubectlVersion(context.Background()); err == nil || err.Error() != "not on PATH" {
 		t.Errorf("missing kubectl err = %v", err)
 	}
+}
+
+// TestDoctorLineWidth: the checks no other doctor test reaches also fit a
+// doctor line (docChecks checks the width): a state.json that does not
+// parse, a kubeconfig that cannot be read, and realistic names in the
+// pinned and drift notes.
+func TestDoctorLineWidth(t *testing.T) {
+	stubProbe(t, "v1.30.2", nil)
+	ta := doctorApp(t, "")
+	ta.seed(t, []string{"dev-us", "prod-eu"}, "dev-us")
+	state := statePath(ta.StateDir)
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(ta.home, "kc", "staging-eu.yaml")
+	if err := os.Mkdir(unreadable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pinned := ta.writeKC(t, "prod-admin.yaml", kubeconfigBody("dev", "admin", "dev"))
+	drift := ta.writeKC(t, "prod-ap.yaml", kubeconfigBody("dev", "admin", "dev"))
+	reg := ta.readReg(t) +
+		"- name: staging-eu\n  kubeconfig: " + unreadable + "\n  context: staging-eu\n" +
+		"- name: prod-admin\n  kubeconfig: " + pinned + "\n  context: admin\n  pinned: true\n" +
+		"- name: prod-ap\n  kubeconfig: " + drift + "\n  context: admin\n"
+	if err := os.WriteFile(ta.registry, []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cs := docChecks(t, ta)
+	wantCheck(t, cs, "warn", "state.json")
+	wantCheck(t, cs, "error", "cluster staging-eu:")
+	wantCheck(t, cs, "ok", "cluster prod-admin is pinned to context admin")
+	wantCheck(t, cs, "warn", "cluster prod-ap:")
 }
