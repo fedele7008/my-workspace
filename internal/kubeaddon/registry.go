@@ -244,8 +244,8 @@ func appendCluster(root *yamlio.Node, c Cluster) {
 	yamlio.SeqAppend(clusterSeq(root), item)
 }
 
-// setTarget writes the target of c (kubeconfig, context, pinned, server) into
-// the entry node m, keeping its other keys and their comments.
+// setTarget writes the target of c (kubeconfig, context, pinned, server,
+// copied) into the entry node m, keeping its other keys and their comments.
 func setTarget(m *yamlio.Node, c Cluster) {
 	yamlio.MapSetScalar(m, "kubeconfig", c.Kubeconfig)
 	yamlio.MapSetScalar(m, "context", c.Context)
@@ -253,6 +253,11 @@ func setTarget(m *yamlio.Node, c Cluster) {
 		yamlio.MapSetTagged(m, "pinned", "true", "!!bool")
 	} else {
 		yamlio.MapDelete(m, "pinned")
+	}
+	if c.Copied {
+		yamlio.MapSetTagged(m, "copied", "true", "!!bool")
+	} else {
+		yamlio.MapDelete(m, "copied")
 	}
 	if c.Server != "" {
 		yamlio.MapSetScalar(m, "server", c.Server)

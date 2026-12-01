@@ -25,7 +25,7 @@ func init() {
 		m.Commands = append(m.Commands, protocol.Command{ID: "kube", DefaultName: "kube", Summary: "manage the clusters kc switches to"})
 	})
 	commands["kube"] = (*App).kube
-	registerVerb(verb{name: "add", run: (*App).addCluster, spec: func() addonsdk.CommandSpec { var s string; return addSpec("kube", &s) }})
+	registerVerb(verb{name: "add", run: (*App).addCluster, spec: func() addonsdk.CommandSpec { var s string; var c bool; return addSpec("kube", &s, &c) }})
 	registerVerb(verb{name: "ls", run: (*App).listClusters, spec: lsSpec})
 	registerVerb(verb{name: "prod", run: (*App).prodCluster, spec: func() addonsdk.CommandSpec { var b bool; return prodSpec("kube", &b) }})
 }
@@ -105,15 +105,17 @@ func (a *App) kubeOverview(w io.Writer) {
 	fmt.Fprintf(w, "\nrun '%s <verb> -h' for a verb's help\n", kube)
 }
 
-// addSpec is the one definition of `kube add`. ctx receives --context.
-func addSpec(name string, ctx *string) addonsdk.CommandSpec {
+// addSpec is the one definition of `kube add`. ctx receives --context, cp
+// --copy.
+func addSpec(name string, ctx *string, cp *bool) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.StringVar(ctx, "context", "", "register this context of the file and pin it")
+	fs.BoolVar(cp, "copy", false, "keep a private copy of the file and use that")
 	return addonsdk.CommandSpec{
 		Sub:      "add",
 		Summary:  "register a kubeconfig file as a cluster (new ones are production)",
-		Usage:    "add <name> <file> [--context CTX]",
-		Examples: []string{"dev-us ~/kc/dev-us.yaml", "shared-prod ~/kc/shared.yaml --context prod"},
+		Usage:    "add <name> <file> [--context CTX] [--copy]",
+		Examples: []string{"dev-us ~/kc/dev-us.yaml", "shared-prod ~/kc/shared.yaml --context prod", "ops ~/Downloads/ops.yaml --copy"},
 		Flags:    fs,
 		MinArgs:  2,
 		MaxArgs:  2,
@@ -129,9 +131,16 @@ func addSpec(name string, ctx *string) addonsdk.CommandSpec {
 // NAME gets the new target in place, keeps its color and policy, and loses its
 // production key: re-adding only ever errs toward production (D-06 fix-it
 // path, T-05-06).
+//
+// With --copy (D-02 copy mode) the bytes just read and checked are written to
+// <config>/kube/NAME.yaml (copyKubeconfig's rules) inside the registry's lock,
+// and the entry points at the copy with copied: true. Re-adding a copied NAME
+// replaces its own copy; a file there that no entry owns is never replaced.
+// A re-add that drops an entry's copy keeps the file and says so.
 func (a *App) addCluster(args []string) int {
 	var ctxFlag string
-	spec := addSpec(a.name("kube"), &ctxFlag)
+	var copyFlag bool
+	spec := addSpec(a.name("kube"), &ctxFlag, &copyFlag)
 	args, code, done := spec.Parse(a.Ctx, "kube", args, a.Stdout, a.Stderr)
 	if done {
 		return code
@@ -187,27 +196,48 @@ func (a *App) addCluster(args []string) int {
 	if !ok {
 		a.errf("warning: context %q names no cluster in the file\n", matcher.Sanitize(ctx))
 	}
-	c := Cluster{Name: name, Kubeconfig: abs, Context: ctx, Pinned: pinned, Server: server}
+	c := Cluster{Name: name, Kubeconfig: abs, Context: ctx, Pinned: pinned, Server: server, Copied: copyFlag}
 	replaced, wasOff := false, false
+	var created, dropped string
 	err = editRegistry(a.Ctx.AddonConfig, func(r *Registry, root *yamlio.Node) error {
+		var old *Cluster
+		for i := range r.Clusters {
+			if r.Clusters[i].Name == name {
+				old = &r.Clusters[i]
+			}
+		}
+		if copyFlag {
+			dst := copyPath(a.configDir(), name)
+			owned := old != nil && old.Copied && filepath.Clean(old.Kubeconfig) == dst
+			out, err := writeCopy(data, a.configDir(), name, owned)
+			if err != nil {
+				return err
+			}
+			if !owned {
+				created = out
+			}
+			c.Kubeconfig = out
+		}
+		if old != nil && old.Copied && filepath.Clean(old.Kubeconfig) != filepath.Clean(c.Kubeconfig) {
+			dropped = old.Kubeconfig
+		}
 		node := clusterNode(root, name)
 		if node == nil {
 			appendCluster(root, c)
 			return nil
 		}
 		replaced = true
-		for _, old := range r.Clusters {
-			if old.Name == name {
-				wasOff = !old.IsProduction()
-			}
-		}
+		wasOff = old != nil && !old.IsProduction()
 		setTarget(node, c)
 		yamlio.MapDelete(node, "production")
-		yamlio.MapDelete(node, "copied")
 		return nil
 	})
 	if err != nil {
-		a.errf("add: %v\n", err)
+		if created != "" {
+			// The registry kept its old state: the new copy belongs to nothing.
+			_ = os.Remove(created)
+		}
+		a.errf("add: %s\n", matcher.Sanitize(err.Error()))
 		return 1
 	}
 	off := fmt.Sprintf("'%s prod off %s' if it is not", a.name("kube"), name)
@@ -219,6 +249,13 @@ func (a *App) addCluster(args []string) int {
 		fmt.Fprintf(a.Stderr, "(%s)\n", off)
 	default:
 		fmt.Fprintf(a.Stderr, "updated %s (production; %s)\n", name, off)
+	}
+	if copyFlag {
+		fmt.Fprintf(a.Stderr, "kept a copy at %s\n", matcher.Sanitize(collapseHome(c.Kubeconfig, a.Home)))
+	}
+	if dropped != "" {
+		a.errf("add: %s no longer uses its copy %s\n", name, matcher.Sanitize(collapseHome(dropped, a.Home)))
+		a.errf("add: the file is kept; delete it by hand if you do not need it\n")
 	}
 	return 0
 }

@@ -1,0 +1,219 @@
+# KUBE-01, D-02, D-03, D-07, D-08, T-05-29..31 through the shipped binaries:
+# `kube import FOLDER --copy` registers every kubeconfig in a folder as an owned
+# copy under <config>/kube (0600 in a 0700 directory), all production, and
+# reports what it skipped; `kube add --copy` copies one file and never
+# overwrites a file the registry does not own; `kube rm` asks before deleting a
+# copy (no terminal needs --yes), never touches a pointed-to file, and refuses
+# the cluster ~/.kube/config points to. Fixture servers are *.example.test and
+# the only credential is a fake token.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+env PATH=$PATH:/usr/bin:/bin
+env CFG=$WORK/xdg/config/my-workspace
+env REG=$CFG/kube.yaml
+cd $WORK/home
+
+# dev-us is already registered (pointed)
+exec my-workspace run kube kube -- add dev-us kc/dev-us.yaml
+
+# import --copy: two new clusters, three files skipped with a reason, the
+# dotfile ignored without a word
+exec my-workspace run kube kube -- import kcs --copy
+stderr '^kube: import: skipped dev-us\.yaml: dev-us is already registered$'
+stderr '^kube: import: skipped nocur\.yaml: no current-context$'
+stderr '^kube: import: skipped notes\.txt: not a kubeconfig$'
+stderr '^imported 2 cluster\(s\), skipped 3$'
+! stderr 'hidden'
+grep '^ +kubeconfig: '$CFG'/kube/prod-eu\.yaml$' $REG
+grep '^ +kubeconfig: '$CFG'/kube/stage\.yaml$' $REG
+grep -count=2 '^ +copied: true$' $REG
+! grep 'name: hidden' $REG
+! grep production $REG
+exec stat -c %a $CFG/kube $CFG/kube/prod-eu.yaml $CFG/kube/stage.yaml
+stdout '^700\n600\n600\n$'
+cmp $CFG/kube/prod-eu.yaml kcs/prod-eu.yml
+
+# every imported cluster is production
+exec my-workspace run kube kube -- ls
+stdout '^ +prod-eu +PROD +prod-eu +https://api\.prod-eu\.example\.test +'$CFG'/kube/prod-eu\.yaml$'
+stdout '^ +stage +PROD +stage +https://api\.stage\.example\.test '
+
+# add --copy copies one file and registers the copy
+exec my-workspace run kube kube -- add solo kc/solo.yaml --copy
+stderr '^added solo \(production; '
+grep '^ +kubeconfig: '$CFG'/kube/solo\.yaml$' $REG
+cmp $CFG/kube/solo.yaml kc/solo.yaml
+
+# a file in <config>/kube the registry does not own is never overwritten
+cp $REG before-stray.yaml
+! exec my-workspace run kube kube -- add stray kc/solo.yaml --copy
+stderr 'stray\.yaml exists; not overwriting it'
+cmp $CFG/kube/stray.yaml stray-original.yaml
+cmp $REG before-stray.yaml
+
+# an unknown name
+! exec my-workspace run kube kube -- rm nosuch
+stderr '^kube: rm: no cluster "nosuch"; see: kube ls$'
+
+# rm of a copy without a terminal and without --yes refuses and keeps it
+cp $REG before-rm.yaml
+! exec my-workspace run kube kube -- rm solo
+stderr 'no terminal to ask on; nothing removed'
+stderr 'kube rm solo --yes'
+exists $CFG/kube/solo.yaml
+cmp $REG before-rm.yaml
+
+# --yes removes the entry and deletes the copy
+exec my-workspace run kube kube -- rm solo --yes
+stderr '^removed solo and deleted its copy'
+! exists $CFG/kube/solo.yaml
+! grep 'name: solo' $REG
+exists kc/solo.yaml
+
+# a pointed-to cluster: only the entry goes, never its file
+exec my-workspace run kube kube -- rm dev-us
+stderr '^removed dev-us; its kubeconfig was not touched'
+! grep 'name: dev-us' $REG
+exists kc/dev-us.yaml
+
+# the cluster ~/.kube/config points to is refused, so the link never dangles
+exec my-workspace run kube kube -- prod off stage --yes
+exec my-workspace run kube switch -- stage --global
+exists $WORK/home/.kube/config
+cp $REG before-global.yaml
+! exec my-workspace run kube kube -- rm stage --yes
+stderr '^kube: rm: stage is the global cluster \(~/\.kube/config points to it\)$'
+stderr 'kc OTHER --global first'
+cmp $REG before-global.yaml
+exists $CFG/kube/stage.yaml
+exists $WORK/home/.kube/config
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  kube:
+    enabled: true
+-- xdg/config/my-workspace/kube/stray.yaml --
+not mine: the user put this here
+-- home/stray-original.yaml --
+not mine: the user put this here
+-- home/kc/dev-us.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-us
+clusters:
+- name: dev-us
+  cluster:
+    server: https://api.dev-us.example.test
+contexts:
+- name: dev-us
+  context:
+    cluster: dev-us
+    user: dev-us
+users:
+- name: dev-us
+  user:
+    token: fake-token-for-tests
+-- home/kc/solo.yaml --
+apiVersion: v1
+kind: Config
+current-context: solo
+clusters:
+- name: solo
+  cluster:
+    server: https://api.solo.example.test
+contexts:
+- name: solo
+  context:
+    cluster: solo
+    user: solo
+users:
+- name: solo
+  user:
+    token: fake-token-for-tests
+-- home/kcs/dev-us.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-us
+clusters:
+- name: dev-us
+  cluster:
+    server: https://api.dev-us.example.test
+contexts:
+- name: dev-us
+  context:
+    cluster: dev-us
+    user: dev-us
+users:
+- name: dev-us
+  user:
+    token: fake-token-for-tests
+-- home/kcs/prod-eu.yml --
+apiVersion: v1
+kind: Config
+current-context: prod-eu
+clusters:
+- name: prod-eu
+  cluster:
+    server: https://api.prod-eu.example.test
+contexts:
+- name: prod-eu
+  context:
+    cluster: prod-eu
+    user: prod-eu
+users:
+- name: prod-eu
+  user:
+    token: fake-token-for-tests
+-- home/kcs/stage.kubeconfig --
+apiVersion: v1
+kind: Config
+current-context: stage
+clusters:
+- name: stage
+  cluster:
+    server: https://api.stage.example.test
+contexts:
+- name: stage
+  context:
+    cluster: stage
+    user: stage
+users:
+- name: stage
+  user:
+    token: fake-token-for-tests
+-- home/kcs/notes.txt --
+just some notes, not a kubeconfig
+-- home/kcs/nocur.yaml --
+apiVersion: v1
+kind: Config
+clusters:
+- name: nocur
+  cluster:
+    server: https://api.nocur.example.test
+contexts:
+- name: nocur
+  context:
+    cluster: nocur
+    user: nocur
+users:
+- name: nocur
+  user:
+    token: fake-token-for-tests
+-- home/kcs/.hidden.yaml --
+apiVersion: v1
+kind: Config
+current-context: hidden
+clusters:
+- name: hidden
+  cluster:
+    server: https://api.hidden.example.test
+contexts:
+- name: hidden
+  context:
+    cluster: hidden
+    user: hidden
+users:
+- name: hidden
+  user:
+    token: fake-token-for-tests
