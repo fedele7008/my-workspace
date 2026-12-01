@@ -50,10 +50,10 @@ func parseAction(s string) (Action, bool) {
 	return Confirm, false
 }
 
-// defaultPolicy is the built-in table, keyed by verb path (a verb, or a group
-// word and its sub-verb separated by one space). Plan 06 replaces the tracer's
-// scanner with a table generated from the pinned kubectl; the keys carry over.
-// A verb path that is not listed is Confirm (D-11).
+// defaultPolicy is the built-in table for writes and unknown verbs, keyed by
+// verb path (a verb, or a group word and its sub-verb separated by one space)
+// and looked up by longest match. A path it does not list is Confirm (D-11).
+// There is no default warn or block (D-09).
 var defaultPolicy = map[string]Action{
 	// D-09: the default confirm verbs.
 	"delete": Confirm, "drain": Confirm, "scale": Confirm,
@@ -72,47 +72,165 @@ var defaultPolicy = map[string]Action{
 	"port-forward": Allow, "proxy": Allow,
 }
 
-// readOnlyVerbs pass at once on any cluster, before any file is read (D-10,
-// Pitfall 1): kubectl's own Tab completion calls __complete through the
-// wrapper, so it must never prompt.
-var readOnlyVerbs = map[string]bool{
-	"get": true, "describe": true, "logs": true, "top": true, "explain": true,
-	"api-resources": true, "api-versions": true, "version": true, "diff": true,
-	"cluster-info": true, "events": true, "wait": true,
-	"auth can-i": true, "auth whoami": true, "config view": true,
-	"rollout status": true, "rollout history": true, "apply view-last-applied": true,
-	"help": true, "completion": true, "options": true,
-	"__complete": true, "__completeNoDesc": true,
+// Class is what a kubectl call does, as far as the scan can tell.
+type Class int
+
+// The classes. Only Write and Unknown are guarded on a production target.
+const (
+	// ReadOnly changes nothing anywhere: it runs at once on any cluster,
+	// before any file is read (D-10, Pitfall 1).
+	ReadOnly Class = iota
+	// Allowed talks to the cluster but is allowed on production (D-09).
+	Allowed
+	// LocalEdit changes a local kubeconfig or kuberc and no cluster; the next
+	// call resolves its target afresh.
+	LocalEdit
+	// Write is a known verb that may change the cluster.
+	Write
+	// Unknown is a call whose verb the scan cannot vouch for (D-11).
+	Unknown
+)
+
+// String is the class name for messages and tests.
+func (c Class) String() string {
+	switch c {
+	case ReadOnly:
+		return "read-only"
+	case Allowed:
+		return "allowed"
+	case LocalEdit:
+		return "local-edit"
+	case Write:
+		return "write"
+	case Unknown:
+		return "unknown"
+	}
+	return "invalid"
 }
 
-// groupWords are the verbs whose next word (when it is not a flag) is part of
-// the verb path.
-var groupWords = map[string]bool{"rollout": true, "certificate": true, "auth": true, "apply": true, "config": true}
+// readOnlyPaths are the verb paths that change nothing (D-10). Only an exact
+// match counts: a group word alone is read-only only when every one of its
+// sub-verbs is (top, completion).
+var readOnlyPaths = setOf(
+	"get", "describe", "logs", "top", "top node", "top pod", "explain",
+	"api-resources", "api-versions", "version", "cluster-info", "diff", "events",
+	"wait", "kustomize", "options", "help",
+	"completion", "completion bash", "completion fish", "completion powershell", "completion zsh",
+	"auth can-i", "auth whoami",
+	"config view", "config get-contexts", "config get-clusters", "config get-users", "config current-context",
+	"plugin list", "kuberc view", "apply view-last-applied", "rollout history", "rollout status",
+)
 
-// lookupAction is the action for verb path on a production target: the
-// cluster's own policy, then kube.yaml's global policy, then the built-in table,
-// first for the whole path and then for its group word; anything not found is
-// Confirm (D-11, D-12). An empty verb (the scan could not tell) is Confirm.
+// allowedPaths reach the cluster but are allowed on production (D-09).
+var allowedPaths = setOf("port-forward", "proxy")
+
+// localEditPaths edit a local kubeconfig or kuberc only.
+var localEditPaths = setOf(
+	"config set", "config set-cluster", "config set-context", "config set-credentials",
+	"config unset", "config use-context", "config rename-context",
+	"config delete-cluster", "config delete-context", "config delete-user",
+	"kuberc set",
+)
+
+// writeGroups are the group verbs whose own rule is write: left without a
+// recognised sub-verb (a per-verb flag first, or an unknown sub-verb) they are
+// Write. Any other group word alone is Unknown.
+var writeGroups = setOf("apply", "create", "rollout", "set")
+
+func setOf(paths ...string) map[string]bool {
+	m := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		m[p] = true
+	}
+	return m
+}
+
+// Classify maps a scan to the verb path the policy is looked up by and the
+// call's class (D-09, D-10, D-11, D-24, D-30). Tab completion, help for a known
+// verb or for kubectl itself, and a known verb whose last --dry-run is client
+// or server are read-only. An unknown flag before the verb, a -- before it, a
+// word outside the verb tree (help and --dry-run mean nothing to a plugin) and
+// a non-write group word alone are Unknown. path is nil for an unknown verb.
+func Classify(s ScanResult) (path []string, class Class) {
+	switch {
+	case s.Complete:
+		return []string{s.Word}, ReadOnly
+	case s.UnknownPre || s.NoVerb:
+		return nil, Unknown
+	case s.Help && (s.Verb != nil || s.Word == ""):
+		return s.Verb, ReadOnly
+	case s.Verb == nil:
+		return nil, Unknown
+	case s.DryRun == "client" || s.DryRun == "server":
+		return s.Verb, ReadOnly
+	}
+	key := strings.Join(s.Verb, " ")
+	switch {
+	case readOnlyPaths[key]:
+		return s.Verb, ReadOnly
+	case allowedPaths[key]:
+		return s.Verb, Allowed
+	case localEditPaths[key]:
+		return s.Verb, LocalEdit
+	}
+	if _, group := kubectlGroups[key]; group && !writeGroups[key] {
+		return s.Verb, Unknown
+	}
+	return s.Verb, Write
+}
+
+// policyKeys are the lookup keys for a verb path, longest first: the whole
+// path, then its group word.
+func policyKeys(path []string) []string {
+	switch len(path) {
+	case 0:
+		return nil
+	case 1:
+		return []string{path[0]}
+	}
+	return []string{strings.Join(path[:2], " "), path[0]}
+}
+
+// longestMatch looks path up in table, the two-word path before its group word.
+func longestMatch(table map[string]Action, path []string) (Action, bool) {
+	for _, k := range policyKeys(path) {
+		if act, ok := table[k]; ok {
+			return act, true
+		}
+	}
+	return Confirm, false
+}
+
+// defaultAction is the built-in action for a call on a production or unknown
+// target: ReadOnly, Allowed and LocalEdit are allowed; Write and Unknown are
+// looked up in the built-in table by longest match, and Confirm when it does
+// not list them (D-11).
+func defaultAction(path []string, class Class) Action {
+	switch class {
+	case ReadOnly, Allowed, LocalEdit:
+		return Allow
+	}
+	act, _ := longestMatch(defaultPolicy, path)
+	return act
+}
+
+// lookupAction is the action for a call on a production target: for each key
+// of the verb path (the whole path, then its group word) the cluster's own
+// policy, then kube.yaml's global policy, then the built-in table; anything not
+// found falls back to defaultAction (D-11, D-12; Plan 13 refines the layering).
 // The policy maps were validated when kube.yaml was read; a value that still
 // does not parse counts as Confirm.
-func lookupAction(verb string, global, cluster map[string]string) Action {
-	if verb == "" {
-		return Confirm
-	}
-	keys := []string{verb}
-	if group, _, ok := strings.Cut(verb, " "); ok {
-		keys = append(keys, group)
-	}
-	for _, k := range keys {
+func lookupAction(path []string, class Class, global, cluster map[string]string) Action {
+	for _, k := range policyKeys(path) {
 		for _, layer := range []map[string]string{cluster, global} {
 			if s, ok := layer[k]; ok {
 				act, _ := parseAction(s)
 				return act
 			}
 		}
-		if act, ok := defaultPolicy[k]; ok {
+		if act, ok := defaultPolicy[k]; ok && (class == Write || class == Unknown) {
 			return act
 		}
 	}
-	return Confirm
+	return defaultAction(path, class)
 }

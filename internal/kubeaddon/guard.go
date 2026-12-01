@@ -46,7 +46,8 @@ func fault(phase string) {
 // refusal, never in running kubectl. It never reads stdin (kubectl apply -f -
 // needs it) and has no nested-call bypass. In order:
 //
-//  1. a read-only verb runs kubectl at once, before any file is read;
+//  1. the arguments are scanned and classified (Scan, Classify); a read-only
+//     call runs kubectl at once, before any file is read;
 //  2. the target is resolved; a registered non-production target runs kubectl;
 //  3. on a production or unknown target the verb's action decides: allow runs,
 //     warn warns and runs, block refuses, confirm asks for the typed cluster name
@@ -67,18 +68,19 @@ func (a *App) guard(args []string) (code int) {
 	}()
 	fault("start")
 	s := Scan(args)
-	verb, readOnly := strings.Join(s.Verb, " "), scanReadOnly(s)
-	if readOnly {
+	path, class := Classify(s)
+	if class == ReadOnly {
 		return a.runKubectl(args)
 	}
+	verb := strings.Join(path, " ")
 	t := a.resolveTarget(s)
 	fault("resolved")
-	action := lookupAction(verb, nil, nil)
+	action := lookupAction(path, class, nil, nil)
 	if t.cluster != nil {
 		if !t.cluster.IsProduction() {
 			return a.runKubectl(args)
 		}
-		action = lookupAction(verb, t.global, t.cluster.Policy)
+		action = lookupAction(path, class, t.global, t.cluster.Policy)
 	}
 	switch action {
 	case Allow:
@@ -108,25 +110,6 @@ func (a *App) guard(args []string) (code int) {
 		return 1
 	}
 	return a.runKubectl(args)
-}
-
-// scanReadOnly reports whether the scanned call runs nothing that changes a
-// cluster: Tab completion, help for a known verb (or kubectl itself), a
-// known verb whose last --dry-run is client or server, or a read-only verb.
-func scanReadOnly(s ScanResult) bool {
-	switch {
-	case s.Complete:
-		return true
-	case s.UnknownPre || s.NoVerb:
-		return false
-	case s.Help && (s.Verb != nil || s.Word == ""):
-		return true
-	case s.Verb == nil:
-		return false
-	case s.DryRun == "client" || s.DryRun == "server":
-		return true
-	}
-	return readOnlyVerbs[strings.Join(s.Verb, " ")]
 }
 
 // shownVerb is the verb for a message; an unknown one reads "this command".
