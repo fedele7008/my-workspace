@@ -186,7 +186,11 @@ stop_pid() {
 	done
 	if alive "$_p"; then
 		kill -s KILL -- "$_g" 2>/dev/null || true
-		sleep 1
+		_i=0
+		while alive "$_p" && [ "$_i" -lt 10 ]; do
+			sleep 1
+			_i=$((_i + 1))
+		done
 	fi
 	if alive "$_p"; then return 1; fi
 	say "stopped $1"
@@ -484,7 +488,7 @@ _home_copy() {
 	cp "$KS/dev.yaml" "$_cfg"
 	chmod 0600 "$_cfg"
 	sha256sum "$_cfg" | cut -d' ' -f1 >"$KCSHA"
-	say "$(tp "$_cfg") was absent; it is now a copy of ~/kube-sandbox/dev.yaml"
+	say "$(tp "$_cfg") was absent: created it as a copy of dev.yaml"
 }
 
 _summary() {
@@ -508,7 +512,7 @@ cmd_status() {
 	_bad=0
 	_line() { # LABEL PIDFILE BIN [CLUSTER]
 		if [ ! -e "$2" ]; then
-			printf '  %-26s not started\n' "$1"
+			printf '  %-26s stopped\n' "$1"
 			return 0
 		fi
 		if running "$2" "$3"; then
@@ -574,11 +578,12 @@ cmd_reset() {
 	[ "$KS" = "$HOME/kube-sandbox" ] || die 1 "refusing to delete $KS"
 	_cfg=$HOME/.kube/config
 	if [ -L "$_cfg" ]; then
-		say "$(tp "$_cfg") is a link into ~/kube-sandbox; kept (it works again after up)"
+		say "$(tp "$_cfg") is a link into ~/kube-sandbox; kept"
+		say "(it works again after the next up)"
 	elif [ -f "$_cfg" ] && [ -f "$KCSHA" ]; then
 		if [ "$(sha256sum "$_cfg" | cut -d' ' -f1)" = "$(cat "$KCSHA")" ]; then
 			rm -f "$_cfg"
-			say "removed $(tp "$_cfg"), the copy of dev.yaml that up made"
+			say "removed $(tp "$_cfg"), the copy of dev.yaml up made"
 		else
 			say "$(tp "$_cfg") was changed since up made it; kept"
 		fi
