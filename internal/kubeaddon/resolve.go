@@ -49,7 +49,8 @@ func (t Target) Why() string { return t.why }
 //
 //  1. the file list: a non-empty --kubeconfig is exactly one path, never split
 //     and never merged; else a non-empty $KUBECONFIG split by the list
-//     separator with empty entries dropped; else $HOME/.kube/config;
+//     separator with empty and repeated entries dropped; else
+//     $HOME/.kube/config;
 //  2. each file in order: a missing one is skipped as kubectl does, one that
 //     cannot be read or parsed sets Problem; names merge first-wins and the
 //     first file that sets current-context gives it;
@@ -73,8 +74,12 @@ func Resolve(s ScanResult, getenv func(string) string, home string) Target {
 	case explicit:
 		t.Files = []string{s.Kubeconfig}
 	case getenv("KUBECONFIG") != "":
+		// kubectl drops repeated entries (exact strings, first kept), so
+		// KUBECONFIG=a:a is one file (A-IN-06).
+		seen := map[string]bool{}
 		for _, p := range filepath.SplitList(getenv("KUBECONFIG")) {
-			if p != "" {
+			if p != "" && !seen[p] {
+				seen[p] = true
 				t.Files = append(t.Files, p)
 			}
 		}

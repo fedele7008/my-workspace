@@ -334,7 +334,8 @@ func TestGuardUnknownTarget(t *testing.T) {
 			return args
 		}},
 		{"several files", "prod-eu", func(t *testing.T, g *guardEnv) []string {
-			g.env["KUBECONFIG"] = g.kubeconfig + string(os.PathListSeparator) + g.kubeconfig
+			// Two entries (kubectl de-duplicates a repeated one, A-IN-06).
+			g.env["KUBECONFIG"] = g.kubeconfig + string(os.PathListSeparator) + filepath.Join(g.home, "kc", "missing.yaml")
 			return args
 		}},
 		{"--context unregistered", "other", func(t *testing.T, g *guardEnv) []string { return append(args, "--context", "other") }},

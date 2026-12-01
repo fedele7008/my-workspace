@@ -87,6 +87,9 @@ func TestResolve(t *testing.T) {
 		{name: "KUBECONFIG=missing", home: "a.yaml", env: map[string]string{"KUBECONFIG": list("missing.yaml")}, want: want{file: "missing.yaml", unresolvable: true}},
 		{name: "KUBECONFIG empty", home: "a.yaml", env: map[string]string{"KUBECONFIG": ""}, want: want{file: "~", context: "ctx-a", server: "https://a.example.test"}},
 		{name: "KUBECONFIG=:b::", env: map[string]string{"KUBECONFIG": list("", "b.yaml", "", "")}, want: want{file: "b.yaml", context: "ctx-b", server: "https://b.example.test"}},
+		// A-IN-06: kubectl de-duplicates the list (exact strings, in order).
+		{name: "KUBECONFIG=a:a is one file", env: map[string]string{"KUBECONFIG": list("a.yaml", "a.yaml")}, want: want{file: "a.yaml", context: "ctx-a", server: "https://a.example.test"}},
+		{name: "KUBECONFIG=a::b:a is two files", env: map[string]string{"KUBECONFIG": list("a.yaml", "", "b.yaml", "a.yaml")}, want: want{multi: true, context: "ctx-a", server: "https://a.example.test"}},
 		{name: "KUBECONFIG only separators", home: "a.yaml", env: map[string]string{"KUBECONFIG": list("", "")}, want: want{unresolvable: true}},
 		{name: "KUBECONFIG=a:bad", env: map[string]string{"KUBECONFIG": list("a.yaml", "bad.yaml")}, want: want{multi: true, problem: true, context: "ctx-a", server: "https://a.example.test"}},
 		{name: "KUBECONFIG=bad", env: map[string]string{"KUBECONFIG": list("bad.yaml")}, want: want{file: "bad.yaml", problem: true, unresolvable: true}},

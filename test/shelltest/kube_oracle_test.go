@@ -363,8 +363,9 @@ func TestKubeResolveOracle(t *testing.T) {
 		// 05-06 pin: an emptied --context means the default context to kubectl;
 		// the scan cannot vouch for that reading (Ambiguous), so it is unknown.
 		{name: "--context=ctx-b --context= uses the default context", args: pre("--context=ctx-b", "--context="), kubeconfig: list("a", "b"), home: homeA, hit: "a", want: wantUnknown},
-		// 05-09 pins: the guard is stricter than kubectl here.
-		{name: "KUBECONFIG=b:b repeats one file", args: raw, kubeconfig: list("b", "b"), home: homeA, hit: "b", want: wantMulti},
+		// A-IN-06: kubectl de-duplicates the list, and so does the resolver.
+		{name: "KUBECONFIG=b:b repeats one file", args: raw, kubeconfig: list("b", "b"), home: homeA, hit: "b", want: wantSame},
+		// 05-09 pin: the guard is stricter than kubectl here.
 		{name: "KUBECONFIG of separators only", args: raw, kubeconfig: "::", home: homeA, hit: "", want: wantUnknown},
 	} {
 		t.Run(row.name, func(t *testing.T) {
