@@ -199,7 +199,7 @@ func (a *App) addCluster(args []string) int {
 	c := Cluster{Name: name, Kubeconfig: abs, Context: ctx, Pinned: pinned, Server: server, Copied: copyFlag}
 	replaced, wasOff := false, false
 	var created, dropped string
-	err = editRegistry(a.Ctx.AddonConfig, func(r *Registry, root *yamlio.Node) error {
+	err = a.editRegistry(func(r *Registry, root *yamlio.Node) error {
 		var old *Cluster
 		for i := range r.Clusters {
 			if r.Clusters[i].Name == name {
@@ -398,7 +398,7 @@ func (a *App) prodCluster(args []string) int {
 			return 1
 		}
 	}
-	err = editRegistry(a.Ctx.AddonConfig, func(_ *Registry, root *yamlio.Node) error {
+	err = a.editRegistry(func(_ *Registry, root *yamlio.Node) error {
 		node := clusterNode(root, name)
 		if node == nil {
 			return fmt.Errorf("no cluster %q", shown)

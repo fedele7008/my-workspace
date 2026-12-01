@@ -108,7 +108,7 @@ func (a *App) removeCluster(name string, yes bool) int {
 		if a.globalRefused(r, now) {
 			return errRmRefused
 		}
-		if err := editRegistry(a.Ctx.AddonConfig, func(_ *Registry, root *yamlio.Node) error {
+		if err := a.editRegistry(func(_ *Registry, root *yamlio.Node) error {
 			if !dropClusterNode(root, name) {
 				return fmt.Errorf("no cluster %q", shown)
 			}

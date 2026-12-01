@@ -290,3 +290,136 @@ func checkPrompt(t *testing.T, sh Shell, c promptCase, got string) {
 		t.Errorf("%s: prompt printed %q, want %q", c.name, got, want)
 	}
 }
+
+// kubeLiveHome is a home with the kube add-on enabled and nothing
+// registered: two kubeconfig files under $HOME/kc (dev-us and staging), no
+// kube.yaml, no prompt index and no ~/.kube/config. The live test builds the
+// registry through the real commands.
+func kubeLiveHome(t *testing.T) *Home {
+	t.Helper()
+	h := NewHome(t)
+	h.WriteConfig("schema: 1\naddons:\n  kube:\n    enabled: true\n")
+	for _, n := range []string{"dev-us", "staging"} {
+		h.WriteFile("kc/"+n+".yaml", `apiVersion: v1
+kind: Config
+current-context: `+n+`
+clusters:
+- name: `+n+`
+  cluster:
+    server: https://api.`+n+`.example.test
+contexts:
+- name: `+n+`
+  context:
+    cluster: `+n+`
+    user: `+n+`
+users:
+- name: `+n+`
+  user:
+    token: fake-token-for-tests
+`)
+	}
+	return h
+}
+
+// TestKubePromptLive (KUBE-09, D-15, D-27, T-05-32): the prompt index is kept
+// by the real commands. In a live shell, kube add and kube prod off then kc
+// dev-us make mw_kube_prompt print [k8s:dev-us]; kube prod on shows PROD on
+// the very next prompt without a switch; kc dev-us --global (typed name) and
+// kc --unset show the global [k8s:PROD dev-us*]. With the state dir's kube
+// folder read-only, a registry edit still succeeds, warns naming status, and
+// leaves no stale index, so the prompt shows the red [k8s:?]; kube status
+// heals it once the folder is writable again. bash and fish run in lane
+// latest, bash and zsh in lane min.
+func TestKubePromptLive(t *testing.T) {
+	RequireContainer(t)
+	var shells []Shell
+	switch Lane() {
+	case "latest":
+		shells = []Shell{Bash, Fish}
+	case "min":
+		shells = []Shell{Bash, Zsh}
+	default:
+		t.Skipf("lane %q: TestKubePromptLive runs in lanes min and latest", Lane())
+	}
+	t.Run(Lane(), func(t *testing.T) {
+		for _, sh := range shells {
+			t.Run(string(sh), func(t *testing.T) { kubePromptLiveIn(t, sh) })
+		}
+	})
+}
+
+// livePrompt runs mw_kube_prompt in s as the terminal is now (NO_COLOR set
+// for that one call when noColor) and returns what it printed.
+func livePrompt(t *testing.T, s *Session, h *Home, sh Shell, noColor bool) string {
+	t.Helper()
+	_ = os.Remove(h.Path("out/p"))
+	line := `mw_kube_prompt > "$MW_OUT/p"`
+	switch {
+	case sh == Fish && noColor:
+		line = `begin; set -lx TERM xterm-256color; set -lx NO_COLOR 1; ` + line + `; end`
+	case sh == Fish:
+		// The harness TERM is dumb; see promptLine.
+		line = `begin; set -lx TERM xterm-256color; ` + line + `; end`
+	case noColor:
+		line = `(export NO_COLOR=1; ` + line + `)`
+	}
+	mark := len(s.Transcript())
+	if r := s.Run(line); r.RC != 0 {
+		t.Fatalf("mw_kube_prompt rc = %d\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+	}
+	got, err := os.ReadFile(h.Path("out/p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
+}
+
+func kubePromptLiveIn(t *testing.T, sh Shell) {
+	h := kubeLiveHome(t)
+	index := promptIndexPath(h)
+	kubeDir := h.Path(".local/state/my-workspace/kube")
+	s := Start(t, h, sh, Interactive, StartOpts{})
+	run := func(cmdline string) string {
+		t.Helper()
+		mark := len(s.Transcript())
+		if r := s.Run(cmdline); r.RC != 0 {
+			t.Fatalf("%s: rc = %d\ntranscript:\n%s", cmdline, r.RC, s.Transcript()[mark:])
+		}
+		return s.Transcript()[mark:]
+	}
+	const red = "31"
+
+	run("kube add dev-us '" + h.Path("kc/dev-us.yaml") + "'")
+	run("kube prod off dev-us --yes")
+	run("kc dev-us")
+	checkPrompt(t, sh, promptCase{name: "after kc dev-us", text: "[k8s:dev-us]"}, livePrompt(t, s, h, sh, false))
+
+	run("kube prod on dev-us")
+	checkPrompt(t, sh, promptCase{name: "after kube prod on", text: "[k8s:PROD dev-us]", sgr: red}, livePrompt(t, s, h, sh, false))
+
+	mark := len(s.Transcript())
+	if r := s.RunKeys("kc dev-us --global", Key{WaitFor: "press Enter to cancel", Send: "dev-us\n"}); r.RC != 0 {
+		t.Fatalf("kc dev-us --global rc = %d\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+	}
+	run("kc --unset")
+	checkPrompt(t, sh, promptCase{name: "global after kc --unset", text: "[k8s:PROD dev-us*]", sgr: red}, livePrompt(t, s, h, sh, false))
+
+	// A read-only kube folder: the edit happens, the old index does not stay.
+	if err := os.Chmod(kubeDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(kubeDir, 0o700) })
+	out := run("kube prod off dev-us --yes")
+	if !strings.Contains(out, "prompt index not updated; run 'kube status' to retry") {
+		t.Errorf("an index that cannot be written did not warn\ntranscript:\n%s", out)
+	}
+	if b, err := os.ReadFile(index); err == nil && len(b) != 0 {
+		t.Errorf("the old index stayed after a failed write: %q", b)
+	}
+	checkPrompt(t, sh, promptCase{name: "index not written", text: "[k8s:?]", sgr: red}, livePrompt(t, s, h, sh, false))
+	if err := os.Chmod(kubeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run("kube status")
+	checkPrompt(t, sh, promptCase{name: "healed by kube status", text: "[k8s:dev-us*]"}, livePrompt(t, s, h, sh, false))
+}

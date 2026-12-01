@@ -120,7 +120,7 @@ func TestRegistryRules(t *testing.T) {
 func TestRegistryEditCreates(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub", "kube.yaml")
-	err := editRegistry(path, func(r *Registry, root *yamlio.Node) error {
+	err := editRegistryFile(path, func(r *Registry, root *yamlio.Node) error {
 		if len(r.Clusters) != 0 {
 			t.Errorf("fresh registry has %d clusters", len(r.Clusters))
 		}
@@ -170,7 +170,7 @@ clusters:
   kubeconfig: /k/prod-eu.yaml
   context: prod-eu # pinned later
 `)
-	err := editRegistry(path, func(r *Registry, root *yamlio.Node) error {
+	err := editRegistryFile(path, func(r *Registry, root *yamlio.Node) error {
 		setProduction(clusterNode(root, "prod-eu"), false)
 		return nil
 	})
@@ -203,7 +203,7 @@ func TestRegistryEditRefuses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := writeRegistry(t, body)
-			err := editRegistry(path, func(r *Registry, root *yamlio.Node) error {
+			err := editRegistryFile(path, func(r *Registry, root *yamlio.Node) error {
 				appendCluster(root, c.add)
 				if c.add.Color != "" {
 					yamlio.MapSetScalar(clusterNode(root, c.add.Name), "color", c.add.Color)
@@ -222,7 +222,7 @@ func TestRegistryEditRefuses(t *testing.T) {
 		broken := "schema: 1\nclusters:\n- name: Bad Name\n  kubeconfig: /k/a.yaml\n  context: a\n"
 		path := writeRegistry(t, broken)
 		called := false
-		err := editRegistry(path, func(*Registry, *yamlio.Node) error { called = true; return nil })
+		err := editRegistryFile(path, func(*Registry, *yamlio.Node) error { called = true; return nil })
 		if err == nil || called {
 			t.Errorf("editRegistry on a broken file: err %v, fn called %v", err, called)
 		}

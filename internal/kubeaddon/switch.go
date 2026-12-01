@@ -72,11 +72,20 @@ func (a *App) switchCluster(args []string) int {
 		if len(args) > 0 {
 			return spec.UsageError(a.Stderr, a.Ctx, "switch", errors.New("--unset takes no cluster name"))
 		}
-		return a.unsetCluster()
+		code := a.unsetCluster()
+		a.refreshPromptIndex()
+		return code
 	}
-	to := a.switchTo
+	switchFn := a.switchTo
 	if global {
-		to = a.switchGlobalTo
+		switchFn = a.switchGlobalTo
+	}
+	// Every switch, done or not, rewrites the prompt index from the files as
+	// they are now (D-27), so a deleted or stale index heals here too.
+	to := func(c Cluster) int {
+		code := switchFn(c)
+		a.refreshPromptIndex()
+		return code
 	}
 	r, err := LoadRegistry(a.Ctx.AddonConfig)
 	if err != nil {

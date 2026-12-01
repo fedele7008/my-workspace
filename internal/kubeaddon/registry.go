@@ -142,7 +142,9 @@ func checkPolicy(p map[string]string) error {
 // (C0 and C1 controls, DEL, bidirectional controls) or invalid UTF-8.
 func hasControl(s string) bool { return matcher.Sanitize(s) != s }
 
-// editRegistry is the only writer of kube.yaml. Inside the file lock it reads
+// editRegistryFile is the file half of App.editRegistry, the only writer of
+// kube.yaml; call it only through that method, which keeps the prompt index
+// in step. Inside the file lock it reads
 // the current file (a missing, empty or comment-only file starts as `schema:
 // 1`), decodes and checks it, and hands fn the decoded registry (for lookups)
 // and the root mapping node (to edit). The edited tree is encoded with its
@@ -150,7 +152,7 @@ func hasControl(s string) bool { return matcher.Sanitize(s) != s }
 // with mode 0600. A file that already breaks a rule is never rewritten (fn is
 // not called), and an edit whose result breaks one (a second entry with the
 // same name, a bad path, context or color) leaves the file as it was.
-func editRegistry(path string, fn func(r *Registry, root *yamlio.Node) error) error {
+func editRegistryFile(path string, fn func(r *Registry, root *yamlio.Node) error) error {
 	return fsutil.UpdatePrivateFile(path, RegistryMax, func(old []byte) ([]byte, error) {
 		doc, fresh, err := registryDoc(old)
 		if err != nil {
@@ -178,6 +180,44 @@ func editRegistry(path string, fn func(r *Registry, root *yamlio.Node) error) er
 		}
 		return out, nil
 	})
+}
+
+// editRegistry is the only way the add-on changes kube.yaml (editRegistryFile
+// has the rules) and keeps the prompt index in step with it (D-27): under the
+// prompt lock it edits the file, reads the result back and rewrites
+// <state>/kube/prompt.tsv from it, so no other writer of either file can come
+// in between and the next prompt already shows the change. An index that
+// cannot be written is dropped (the prompt shows unknown, the safe direction)
+// and costs one warning, never the edit: `kube prod on` must work even with a
+// broken state dir. When the prompt lock cannot be taken the edit still runs,
+// with the old index dropped first. fn runs at most once.
+func (a *App) editRegistry(fn func(r *Registry, root *yamlio.Node) error) error {
+	path := a.Ctx.AddonConfig
+	if a.StateDir == "" {
+		return editRegistryFile(path, fn)
+	}
+	ran := false
+	var editErr error
+	idxErr := fsutil.WithLock(promptLockPath(a.StateDir), func() error {
+		ran = true
+		if editErr = editRegistryFile(path, fn); editErr != nil {
+			return nil
+		}
+		reg, err := LoadRegistry(path)
+		if err != nil {
+			reg = Registry{}
+		}
+		st, _ := LoadState(a.StateDir)
+		return writePromptIndex(a.StateDir, reg, st, a.Home)
+	})
+	if !ran {
+		dropPromptIndex(a.StateDir)
+		editErr = editRegistryFile(path, fn)
+	}
+	if editErr == nil && idxErr != nil {
+		a.promptIndexWarning()
+	}
+	return editErr
 }
 
 // registryDoc parses kube.yaml into its document node. An empty, null or

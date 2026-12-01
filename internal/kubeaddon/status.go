@@ -47,6 +47,8 @@ func (a *App) kubeStatus(args []string) int {
 	if _, code, done := statusSpec().Parse(a.Ctx, "kube", args, a.Stdout, a.Stderr); done {
 		return code
 	}
+	// status is the documented way to heal the prompt index (D-27).
+	a.refreshPromptIndex()
 	reg, err := LoadRegistry(a.Ctx.AddonConfig)
 	if err != nil {
 		a.errf("warning: kube.yaml cannot be read or is invalid (see: %s ls)\n", a.name("kube"))

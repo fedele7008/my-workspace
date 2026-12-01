@@ -82,7 +82,7 @@ func (a *App) importFolder(dir string, copy bool) int {
 		added   []string
 		created []string
 	)
-	err = editRegistry(a.Ctx.AddonConfig, func(r *Registry, root *yamlio.Node) error {
+	err = a.editRegistry(func(r *Registry, root *yamlio.Node) error {
 		skips, added, created = nil, nil, nil
 		taken := map[string]string{}
 		for _, c := range r.Clusters {
