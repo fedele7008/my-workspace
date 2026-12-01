@@ -1,0 +1,91 @@
+# KUBE-10, D-06, D-21, D-23, D-29 through the shipped binaries: `my-workspace
+# doctor` has a kube section that names every path the guard does not see
+# (\kubectl, an absolute path, scripts, helm and k9s, kuberc) with the guarded
+# way for a script, and flags a registered kubeconfig that is gone with the
+# fix that re-adds it. A fake kubectl on PATH answers the version probe.
+# Fixture servers are *.example.test and the only credential is a fake token.
+#
+# Prohibitions covered here:
+#  - doctor MUST NOT change kube.yaml (it only looks): byte-identical after.
+#  - doctor MUST NOT print a credential from a kubeconfig.
+env MW_ADDON_DIR=/opt/mw/addons
+env PATH=$WORK/bin:$PATH:/usr/bin:/bin
+env REG=$WORK/xdg/config/my-workspace/kube.yaml
+chmod 755 bin/kubectl
+cd $WORK/home
+
+exec my-workspace run kube kube -- add dev-us kc/dev-us.yaml
+exec my-workspace run kube kube -- add prod-eu kc/prod-eu.yaml
+rm kc/prod-eu.yaml
+cp $REG $WORK/before.yaml
+
+exec sh -c 'my-workspace doctor > '$WORK'/out.txt 2>&1; echo rc=$? >> '$WORK'/out.txt'
+cd $WORK
+
+# the coverage list (KUBE-10, D-21, D-23, D-29)
+grep '^kube$' out.txt
+grep '\\kubectl and command kubectl' out.txt
+grep 'absolute path such as /usr/bin/kubectl' out.txt
+grep 'scripts and non-interactive shells' out.txt
+grep 'my-workspace run kube kubectl -- ' out.txt
+grep 'helm, k9s, kubectx, stern' out.txt
+grep 'kuberc' out.txt
+grep 'pinned context is applied only through the wrapper' out.txt
+
+# the missing kubeconfig is an error with the fix that re-adds it (D-06)
+grep '✗ cluster prod-eu: its kubeconfig ~/kc/prod-eu.yaml is missing' out.txt
+grep 'fix: kube add prod-eu <new-path>' out.txt
+! grep 'cluster dev-us:' out.txt
+
+# an error check makes doctor exit 3; nothing changed, nothing leaked
+grep '^rc=3$' out.txt
+cmp $REG before.yaml
+! grep 'fake-token-for-tests' out.txt
+
+-- bin/kubectl --
+#!/bin/sh
+if [ "$1 $2 $3 $4" = "version --client -o json" ]; then
+	printf '%s\n' '{"clientVersion":{"major":"1","minor":"30","gitVersion":"v1.30.2"}}'
+	exit 0
+fi
+echo "fake kubectl: unexpected call" >&2
+exit 9
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  kube:
+    enabled: true
+-- home/kc/dev-us.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-us
+clusters:
+- name: dev-us
+  cluster:
+    server: https://api.dev-us.example.test
+contexts:
+- name: dev-us
+  context:
+    cluster: dev-us
+    user: dev-us
+users:
+- name: dev-us
+  user:
+    token: fake-token-for-tests
+-- home/kc/prod-eu.yaml --
+apiVersion: v1
+kind: Config
+current-context: prod-eu
+clusters:
+- name: prod-eu
+  cluster:
+    server: https://api.prod-eu.example.test
+contexts:
+- name: prod-eu
+  context:
+    cluster: prod-eu
+    user: prod-eu
+users:
+- name: prod-eu
+  user:
+    token: fake-token-for-tests
