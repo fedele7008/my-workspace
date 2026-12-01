@@ -7,11 +7,13 @@
 # clusters as exported, flags the pointed file that is missing there with the
 # `kube add` fix, rewrites the prompt index, and never overwrites a kubeconfig.
 # Fixture servers are *.example.test and the only credentials are fake tokens.
+# A fake kubectl on PATH lets import leave the add-on enabled; it is never run.
 env MW_ADDON_DIR=/opt/mw/addons
 env MW_BUNDLE_PASSWORD=correct-horse-battery
-env PATH=$PATH:/usr/bin:/bin
+env PATH=$WORK/bin:$PATH:/usr/bin:/bin
 env CFG=$WORK/xdg/config/my-workspace
 env REG=$CFG/kube.yaml
+chmod 755 $WORK/bin/kubectl
 cd $WORK/home
 
 # Home A: prod-eu is an owned copy, dev-us is pointed, not production, yellow,
@@ -37,13 +39,13 @@ stdout 'secrets: .*kubeconfig'
 
 # The bundle holds the registry and prod-eu's copy; dev-us travels as a path.
 exec my-workspace inspect --extract $WORK/x $WORK/a.mwbundle
-exists x/addons/kube/kube.yaml
-cmp x/addons/kube/kube/prod-eu.yaml kc/prod-eu.yaml
-! exists x/addons/kube/kube/dev-us.yaml
-grep '^ +kubeconfig: ~/kc/dev-us\.yaml$' x/addons/kube/kube.yaml
-grep '^ +copied: true$' x/addons/kube/kube.yaml
-! grep 'fake-dev-token-for-tests' x/addons/kube/kube.yaml
-! grep 'fake-token-for-tests' x/addons/kube/kube.yaml
+exists $WORK/x/addons/kube/kube.yaml
+cmp $WORK/x/addons/kube/kube/prod-eu.yaml kc/prod-eu.yaml
+! exists $WORK/x/addons/kube/kube/dev-us.yaml
+grep '^ +kubeconfig: ~/kc/dev-us\.yaml$' $WORK/x/addons/kube/kube.yaml
+grep '^ +copied: true$' $WORK/x/addons/kube/kube.yaml
+! grep 'fake-dev-token-for-tests' $WORK/x/addons/kube/kube.yaml
+! grep 'fake-token-for-tests' $WORK/x/addons/kube/kube.yaml
 
 # Home B: nothing of A's, and no kc/dev-us.yaml.
 env HOME=$WORK/b
@@ -53,7 +55,7 @@ env XDG_CACHE_HOME=$WORK/b/.cache
 env CFGB=$WORK/b/.config/my-workspace
 env REGB=$CFGB/kube.yaml
 env IDX=$WORK/b/.local/state/my-workspace/kube/prompt.tsv
-mkdir b/.config/my-workspace
+mkdir $WORK/b/.config/my-workspace
 cd $WORK/b
 
 # A dry run lists what it would do and writes nothing of kube's.
@@ -87,7 +89,7 @@ exec sh -c 'echo "# my edit" >> '$CFGB'/kube/prod-eu.yaml'
 exec my-workspace run kube kube -- color dev-us blue
 exec my-workspace import $WORK/a.mwbundle --yes
 stderr 'import: kube: 0 added, 1 unchanged, 2 kept'
-stderr 'kube: prod-eu kubeconfig: kept'
+stderr 'kube: prod-eu kubeconfig: kept: your file differs; not overwritten'
 stderr 'kube: dev-us: kept: kept local entry'
 grep '# my edit' $CFGB/kube/prod-eu.yaml
 grep '^ +color: blue$' $REGB
@@ -97,6 +99,10 @@ schema: 1
 addons:
   kube:
     enabled: true
+-- bin/kubectl --
+#!/bin/sh
+echo "fake kubectl: unexpected call" >&2
+exit 9
 -- home/kc/prod-eu.yaml --
 apiVersion: v1
 kind: Config
