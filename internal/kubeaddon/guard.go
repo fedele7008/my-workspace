@@ -40,17 +40,24 @@ func fault(phase string) {
 
 // guard is the kubectl wrapper (KUBE-05, KUBE-06, KUBE-07). It decides from the
 // arguments, the environment and the files at call time, never from what the
-// registry or an env var says is active, and it fails closed: a panic, an
+// registry or an env var says is active (those only pick the context added for
+// a pinned cluster; the decision is taken on the argv with it), and it fails
+// closed: a panic, an
 // unreadable registry or an unresolvable target on a confirm verb ends in a
 // refusal, never in running kubectl. It never reads stdin (kubectl apply -f -
 // needs it) and has no nested-call bypass. In order:
 //
 //  1. the arguments are scanned and classified (Scan, Classify); help, Tab
 //     completion and --dry-run=client|server run kubectl at once, before any
-//     file is read; another read-only call does too unless kube.yaml names its
-//     verb path in a policy map (the user tightened it; readOnlyTightened);
-//  2. the target is resolved; a registered non-production target runs kubectl;
-//  3. on a production or unknown target the verb's action (effectiveAction:
+//     file is read;
+//  2. when the terminal's cluster is pinned to a context and the user gave no
+//     target flag, --context=<ctx> is added in front (contextToInject,
+//     injectContext, D-23) and the new argv is scanned and classified again;
+//     every later step, the banner and the exec use that argv;
+//  3. a read-only call runs kubectl unless kube.yaml names its verb path in a
+//     policy map (the user tightened it; readOnlyTightened);
+//  4. the target is resolved; a registered non-production target runs kubectl;
+//  5. on a production or unknown target the verb's action (effectiveAction:
 //     the cluster's policy, kube.yaml's global policy, the built-in table)
 //     decides: allow runs,
 //     warn warns and runs, block refuses, confirm asks for the typed cluster name
@@ -72,7 +79,18 @@ func (a *App) guard(args []string) (code int) {
 	fault("start")
 	s := Scan(args)
 	path, class := Classify(s)
-	if class == ReadOnly && (alwaysReadOnly(s) || !a.readOnlyTightened(path)) {
+	if alwaysReadOnly(s) {
+		return a.runKubectl(args)
+	}
+	if ctx, ok := a.pinnedContext(s, class); ok {
+		// D-23: the terminal's pinned cluster picks the context. Everything
+		// below decides on the argv that will run, rescanned, never on the
+		// env var or state that chose the context.
+		args = injectContext(args, ctx)
+		s = Scan(args)
+		path, class = Classify(s)
+	}
+	if class == ReadOnly && !a.readOnlyTightened(path) {
 		return a.runKubectl(args)
 	}
 	verb := shownVerb(strings.Join(path, " "))
@@ -194,6 +212,29 @@ func (a *App) resolveTarget(s ScanResult) target {
 		why = "the cluster is not in the kube registry"
 	}
 	return target{global: reg.Policy, context: rt.Context, server: rt.Server, why: why}
+}
+
+// pinnedContext is contextToInject on the registry and state.json as they are
+// now. An unusable kube.yaml or state.json, or a registry with no pinned
+// cluster, adds nothing; the environment is only read when some cluster is
+// pinned.
+func (a *App) pinnedContext(s ScanResult, class Class) (string, bool) {
+	reg, err := LoadRegistry(a.Ctx.AddonConfig)
+	if err != nil {
+		return "", false
+	}
+	pinned := false
+	for _, c := range reg.Clusters {
+		pinned = pinned || c.Pinned
+	}
+	if !pinned {
+		return "", false
+	}
+	st, err := LoadState(a.StateDir)
+	if err != nil {
+		st = emptyState()
+	}
+	return contextToInject(reg, s, class, a.Getenv, a.Home, st)
 }
 
 // readOnlyTightened reports whether kube.yaml names the read-only verb path in
