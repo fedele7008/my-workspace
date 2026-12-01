@@ -73,6 +73,12 @@ func completeFn(args []string, getenv func(string) string, out io.Writer) {
 	_, _ = io.WriteString(out, b.String())
 }
 
+// completeExtraEnv is what a completion call gets beyond the handshake set:
+// the terminal's kubeconfig and kuberc, so the kube add-on's relay to kubectl's
+// own completion asks the cluster this terminal uses (05-17), not the one
+// ~/.kube/config points at. The manifest call never gets them.
+var completeExtraEnv = []string{"KUBECONFIG", "KUBERC"}
+
 func completeLines(args []string, getenv func(string) string) (lines []string, directive int, ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -123,6 +129,11 @@ func completeLines(args []string, getenv func(string) string) (lines []string, d
 	env = append(env,
 		protocol.EnvCommandID+"="+cmdID,
 		protocol.EnvCommandNames+"="+addon.NamesEnv(initgen.ResolvedNames(cfg, name, m, sh)))
+	for _, k := range completeExtraEnv {
+		if v := getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
 	ans, err := addon.RunComplete(exe, env, cmdID, words, timeout)
 	if err != nil {
 		return nil, 0, false
