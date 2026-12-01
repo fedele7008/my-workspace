@@ -50,7 +50,9 @@ type kubeBundle struct {
 //   - A cluster whose name is new is added exactly as exported: production
 //     flag (an absent one stays absent, which is production), color, policy,
 //     context, pinned. A name this machine already has is kept and reported
-//     `kept local entry`, naming the fields that differ.
+//     `kept local entry`, naming the fields that differ. A new copied cluster
+//     whose copy's name is taken by a different file is skipped with a
+//     warning: an entry over it would label a file the bundle never saw.
 //   - A global policy key this machine does not have is added; one it has is
 //     kept.
 //   - A copied kubeconfig is written under <config>/kube (0700) with mode 0600,
@@ -86,6 +88,9 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	}
 	if !b.found {
 		return res, nil
+	}
+	if !req.DryRun && req.BackupDir == "" {
+		return res, errors.New("no backup folder; refusing to change files")
 	}
 
 	if req.DryRun {
@@ -339,6 +344,14 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 				local = false // the entry is the bundle's: its file is checked below
 			}
 		} else {
+			if bc.Copied && !copyFits(copyPath(cfgDir, bc.Name), b.copies[bc.Name]) {
+				// A file of the user's own already has the copy's name: an
+				// entry over it would label a file the bundle never saw.
+				m.add("skip", "cluster", bc.Name, "a different file has its copy's name")
+				m.warnings = append(m.warnings, fmt.Sprintf("%s: %s/%s.yaml is not its copy", bc.Name, copiesDirName, bc.Name),
+					bc.Name+": move that file away and import again")
+				continue
+			}
 			yamlio.SeqAppend(clusterSeq(root), cleanNode(b.nodes[bc.Name]))
 			m.changed = true
 			m.add("add", "cluster", bc.Name, "")
@@ -372,6 +385,17 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 		}
 	}
 	return m
+}
+
+// copyFits reports whether a new copied entry may take the name dst: nothing
+// stands there yet, or a regular file with exactly the bundle's bytes (data;
+// nil when the bundle has no copy, which only an empty name fits).
+func copyFits(dst string, data []byte) bool {
+	fi, err := os.Lstat(dst)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return err == nil && data != nil && fi.Mode().IsRegular() && sameBytes(dst, data)
 }
 
 // clusterDiff names the fields, by their kube.yaml keys, in which two entries
