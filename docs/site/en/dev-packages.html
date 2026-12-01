@@ -449,7 +449,7 @@
 </tr>
 <tr>
 <td><code>resolve.go</code>, <code>kubeconfig.go</code>, <code>kuberc.go</code></td>
-<td>The target kubectl would use (<code>Resolve</code>, <code>Target</code>), the minimal kubeconfig parser and the kuberc settings that change the target.</td>
+<td>The target kubectl would use (<code>Resolve</code>, <code>Target</code>), the minimal kubeconfig parser and the kuberc settings that change the target. <code>kuberc.go</code> reads every YAML document of the file in both schemas (v1beta1 <code>defaults</code>/<code>options</code>, v1alpha1 <code>overrides</code>/<code>flags</code>) and its <code>aliases</code>, with their flags and words (<code>readKuberc</code>).</td>
 </tr>
 <tr>
 <td><code>registry.go</code>, <code>validate.go</code></td>

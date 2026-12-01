@@ -200,14 +200,14 @@ kube 애드온(`my-workspace-kube`, 로직은 `internal/kubeaddon`)은 rbt 애�
 
 `internal/kubeaddon/guard.go`의 `(*App).guard`는 호출하는 순간의 인자, 환경, 파일로 판단해요. 레지스트리나 export된 변수가 무엇이 활성이라고 말하든 믿지 않아요. 그런 값은 고정된 클러스터에 붙일 컨텍스트를 고르는 데만 쓰이고, 판단은 그렇게 바뀐 인자로 다시 해요. stdin은 절대 읽지 않아요. `kubectl apply -f -`가 stdin을 써야 하기 때문이에요. 순서는 이래요.
 
-1. **훑기.** `Scan`은 `optable_gen.go`의 표(전역 플래그와 그 인자 수, 동사, 묶음 하위 동사)를 써서 kubectl v1.37.3의 플래그 파서와 똑같이 argv를 읽어요. 플래그는 접두사가 아니라 정확히 맞춰요. 모르는 플래그의 값일 수도 있는 단어처럼 알 수 없는 부분이 있으면 그렇다고 알리고, 가드는 그 호출을 모호하다고 다뤄요.
+1. **훑기.** `Scan`은 `optable_gen.go`의 표(전역 플래그와 그 인자 수, 동사, 묶음 하위 동사)를 써서 kubectl v1.37.3의 플래그 파서와 똑같이 argv를 읽어요. 플래그는 접두사가 아니라 정확히 맞춰요. 모르는 플래그의 값일 수도 있는 단어처럼 알 수 없는 부분이 있으면 그렇다고 알리고, 가드는 그 호출을 모호하다고 다뤄요. 붙여 쓴 짧은 플래그는 pflag처럼 한 글자씩 따라가므로(`shortGroup`), `-As` 안에 숨은 `-s`도 대상을 바꿔요. 묶음 동사면 `subStep`이 cobra v1.10.2와 같은 방식(그 `stripFlags`와 `findNext`)으로 하위 동사를 찾아요. 플래그의 값은 건너뛰고, cobra 별칭은 그 하위 동사를 가리켜요(`kubectlSubAliases`, 예를 들면 `create deploy`). 훑기가 모르는 `apply`나 `create`의 플래그가 하위 동사 낱말 앞의 불리언일 수 있거나, `--`가 플래그의 값일 수 있으면 `SubUnsure`를 켜요.
 2. **분류.** `Classify`는 훑은 결과를 동사 경로와 분류(읽기 전용, 쓰기, 로컬 편집, 알 수 없음)로 바꿔요. 도움말, 탭 완성, `--dry-run`은 파일을 하나도 읽기 전에 곧바로 kubectl을 실행해요(`alwaysReadOnly`).
-3. **끼워 넣기.** 터미널의 클러스터가 컨텍스트에 고정돼 있고 사용자가 대상 플래그를 주지 않았으면, 인자 맨 앞에 `--context=<ctx>`를 넣고(`injectContext`) 새 argv를 다시 훑고 분류해요. 이후의 모든 단계, 배너, exec가 그 argv를 써요. 로컬 편집, 도움말, Tab, 드라이 런, `config`, `kuberc`, `plugin`, `completion`, `options`, `kustomize`에는 절대 넣지 않아요.
+3. **끼워 넣기.** 터미널의 클러스터가 컨텍스트에 고정돼 있고 사용자가 대상 플래그를 주지 않았으면, 인자 맨 앞에 `--context=<ctx>`를 넣고(`injectContext`) 새 argv를 다시 훑고 분류해요. 이후의 모든 단계, 배너, exec가 그 argv를 써요. 로컬 편집, 도움말, Tab, 드라이 런, `config`, `kuberc`, `plugin`, `completion`, `options`, `kustomize`에는 절대 넣지 않아요. 어떤 고정 클러스터가 활성인지는 `activePinned`가 정하고, Tab 중계도 같은 규칙을 써요([Tab을 누르면 코어가 하는 일](#what-the-core-does-on-a-tab) 참고).
 4. **읽기 전용 호출.** 읽기 전용 호출은 `kube.yaml`의 정책 맵이 그 동사 경로를 적어 두지 않은 한 그대로 실행돼요.
-5. **대상 알아내기.** `resolve.go`의 `Resolve`는 kubectl을 실행하지 않고, 플래그, `KUBECONFIG`, `KUBERC`, kubeconfig 파일로 kubectl이 쓸 파일, 컨텍스트, 서버를 알아내요. 등록된 클러스터는 `Registry.Match`가 찾아요. 프로덕션이 아닌 등록된 클러스터면 실행돼요. 가드가 알아볼 수 없는 대상은 알 수 없음이고 프로덕션으로 셈해요.
-6. **정책.** 프로덕션이나 알 수 없는 대상이면 `effectiveAction`이 동사 경로를 층마다 찾아요. 클러스터의 정책 맵, `kube.yaml`의 전역 맵, 그다음 내장 표 순서예요. 답은 allow, warn, block, confirm 중 하나예요.
-7. **확인.** confirm이면 `/dev/tty`에 배너를 그리고 클러스터 이름을 정확히 입력하라고 해요(`ttyio.TypedName`). 알 수 없는 대상이면 컨텍스트 이름을 물어요. 답은 `/dev/tty`에서만, 그리고 터미널의 포그라운드 프로세스 그룹에서만 읽어요. 그래서 파이프나 백그라운드 작업은 절대 답할 수 없어요. Ctrl-C를 누르면 `kubectl: cancelled`와 종료 코드 1로 취소돼요.
-8. **실행.** 애드온은 `syscall.Exec`로 자기 자신을 진짜 kubectl로 바꿔요. 그래서 kubectl이 사용자의 터미널과 프로세스 그룹을 받고, 셸은 kubectl 자신의 종료 코드를 봐요.
+5. **대상 알아내기.** `resolve.go`의 `Resolve`는 kubectl을 실행하지 않고, 플래그, `KUBECONFIG`, `KUBERC`, kubeconfig 파일로 kubectl이 쓸 파일, 컨텍스트, 서버를 알아내요. 등록된 클러스터는 `Registry.MatchReason`(`Match`는 이것을 감싼 함수예요)이 찾아요. 같은 파일과 컨텍스트에 대한 항목은 모두 따지고, 프로덕션 항목이 이겨요. 프로덕션이 아닌 항목은 `kube add`가 기록한 서버가 컨텍스트의 지금 서버와 같을 때만 보증하고, 아니면 대상은 알 수 없음이 되고 그 이유가 함께 나와요. 프로덕션이 아닌 등록된 클러스터면 실행돼요. 가드가 알아볼 수 없는 대상은 알 수 없음이고 프로덕션으로 셈해요.
+6. **정책.** 프로덕션이나 알 수 없는 대상이면 `effectiveAction`이 동사 경로를 층마다 찾아요. 클러스터의 정책 맵, `kube.yaml`의 전역 맵, 그다음 내장 표 순서예요. 답은 allow, warn, block, confirm 중 하나예요. `SubUnsure`면 어느 층도 혼자 정하지 않아요. 어느 층이나 내장 표가 그 묶음이나 그 하위 동사에 주는 동작 가운데 가장 엄격한 것을 따라요.
+7. **확인.** confirm이면 `/dev/tty`에 배너를 그리고 클러스터 이름을 정확히 입력하라고 해요(`ttyio.TypedName`). 알 수 없는 대상이면 컨텍스트 이름을 물어요. 답은 `/dev/tty`에서만, 그리고 터미널의 포그라운드 프로세스 그룹에서만 읽어요. 그래서 파이프나 백그라운드 작업은 절대 답할 수 없어요. Ctrl-C를 누르면 `kubectl: cancelled`와 종료 코드 1로 취소돼요. 배너를 그리기 전에 `TypedName`이 터미널의 입력 대기열을 비우므로(TCIFLUSH), 미리 친 이름은 답이 되지 않아요. 예라고 답하면 가드는 대상을 다시 알아내고, 확인하는 동안 대상이 바뀌었으면 `kubectl: blocked: the target changed while confirming`으로 막아요(`sameTarget`).
+8. **실행.** 애드온은 `syscall.Exec`로 자기 자신을 진짜 kubectl로 바꿔요. 그래서 kubectl이 사용자의 터미널과 프로세스 그룹을 받고, 셸은 kubectl 자신의 종료 코드를 봐요. 그 전에 실행 계약을 kubectl의 환경에서 지워요(`kubectlEnv`: `MW_DIRECTIVES`와 실행 범위의 다른 `MW_*` 변수). 사용자가 보는 `MW_KUBE_CLUSTER`와 `MW_KUBE_PROD`, 디렉터리 재정의 변수는 남겨요.
 
 두 가지 사실이 이 순서를 안전하게 지켜 줘요. 판단은 kubectl이 볼 것에만 기대므로, 오래된 `MW_KUBE_PROD`나 손으로 고친 레지스트리가 프로덕션 호출을 가드 없는 호출로 바꿀 수 없어요. 그리고 kubectl을 일찍 실행하는 단계는 클러스터를 바꿀 수 없는 호출에만 그렇게 하고, 가드가 읽어 낼 수 없는 것은 모두 확인이나 막기로 끝나요.
 
@@ -338,7 +338,7 @@ bash, zsh, fish에서 함수 이름을 입력하고 Tab을 누르면 완성이 �
 
 ### Tab을 누르면 코어가 하는 일
 
-`__complete-fn`(`internal/cli/complete.go`)은 실패하는 법이 없고 stderr에도 쓰지 않아요. 셸이 입력한 단어를 아무것도 평가하지 않고 해석하고(`dequote`가 셸마다 다른 인용 규칙을 따라요), `config.yaml`을 조용히 읽되 안 읽히면 마지막 정상 스냅숏으로 되돌아가요. 애드온은 켜져 있고, 찾을 수 있고, `complete` 기능을 선언해야 해요. 그런 다음 보호된 실행기(`addon.RunComplete`)로 애드온의 `__complete` 동사를 500 ms와 `core.addon_timeout` 중 작은 값을 기한으로 삼아 실행하고, 커서 아래 단어로 시작하는 후보만 남겨서 출력해요. 출력 형식, 지시 비트, 정리 규칙은 [프로토콜 페이지](addon-protocol.md#completion-and-help)에 정확히 나와 있어요.
+`__complete-fn`(`internal/cli/complete.go`)은 실패하는 법이 없고 stderr에도 쓰지 않아요. 셸이 입력한 단어를 아무것도 평가하지 않고 해석하고(`dequote`가 셸마다 다른 인용 규칙을 따라요), `config.yaml`을 조용히 읽되 안 읽히면 마지막 정상 스냅숏으로 되돌아가요. 애드온은 켜져 있고, 찾을 수 있고, `complete` 기능을 선언해야 해요. 그런 다음 보호된 실행기(`addon.RunComplete`)로 애드온의 `__complete` 동사를 500 ms와 `core.addon_timeout` 중 작은 값을 기한으로 삼아 실행하고, 커서 아래 단어로 시작하는 후보만 남겨서 출력해요. 출력 형식, 지시 비트, 정리 규칙은 [프로토콜 페이지](addon-protocol.md#completion-and-help)에 정확히 나와 있어요. 이 호출은 핸드셰이크 변수 말고도 터미널의 `KUBECONFIG`, `KUBERC`, `MW_KUBE_CLUSTER`를 받아요(`completeExtraEnv`). kube 애드온은 이 환경으로 kubectl 자신의 완성을 중계하고, 낱말 앞에 활성 고정 클러스터의 `--context=<ctx>`를 붙여요(`relayWords`, 래퍼의 `activePinned` 규칙). 사용자가 대상 플래그를 입력했거나, 로컬 전용 동사이거나, 아직 동사를 모르거나, `kube.yaml`을 쓸 수 없으면 붙이지 않아요.
 
 진입 함수의 완성기는 켜지 않은 애드온을 절대 실행하지 않아요. 애드온의 명령 id나 파일 id가 필요할 때는 설정과, 켜진 애드온의 매니페스트만 읽어요(`loadedManifest`, 매니페스트 캐시를 거치므로 캐시에 있으면 아무것도 실행하지 않고, 없으면 시간 제한이 있는 매니페스트 호출을 해요). 꺼진 애드온은 절대 실행하지 않고, `config.yaml`에 이미 있는 것만 제안해요.
 

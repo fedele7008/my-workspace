@@ -157,7 +157,7 @@ Each feature file registers its own `kube` verbs (`registerVerb`) and manifest p
 | `guard.go` | The guard: the decision order, the confirm and the exec of the real kubectl (`execKubectl`, a seam the tests replace). |
 | `scan.go`, `policy.go`, `optable_gen.go` | Reading argv the way kubectl does (`Scan`), the verb classes and the built-in policy table (`Classify`, `effectiveAction`), and the tables generated from the real kubectl. Never edit `optable_gen.go` by hand. |
 | `inject.go` | Adding `--context` for a pinned cluster, and the verbs it is never added to. |
-| `resolve.go`, `kubeconfig.go`, `kuberc.go` | The target kubectl would use (`Resolve`, `Target`), the minimal kubeconfig parser and the kuberc settings that change the target. |
+| `resolve.go`, `kubeconfig.go`, `kuberc.go` | The target kubectl would use (`Resolve`, `Target`), the minimal kubeconfig parser and the kuberc settings that change the target. `kuberc.go` reads every YAML document of the file in both schemas (v1beta1 `defaults`/`options`, v1alpha1 `overrides`/`flags`) and its `aliases`, with their flags and words (`readKuberc`). |
 | `registry.go`, `validate.go` | `kube.yaml`: loading, the checks (`checkRegistry`, also the `__validate` answer) and every write through `App.editRegistry`. |
 | `manage.go`, `importcmd.go`, `rm.go`, `color.go`, `status.go` | The `kube` verbs: `add`, `ls` and `prod`, then `import`, `rm`, `color` and `status`. |
 | `copy.go` | The copies under `<config>/kube/` that `kube add --copy` makes. |

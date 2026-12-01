@@ -627,7 +627,7 @@ RBTools 0.6은 post 뒤에 버그에 대해 아무것도 출력하지 않아요.
 
 ### kube 가드
 
-kube 애드온은 가드예요. 그래서 테스트는 무엇을 실행하는지만큼 무엇을 거부하는지도 꼼꼼히 증명해요. `internal/kubeaddon`의 단위 테스트는 `make test`로 내 컴퓨터에서 돌아요. 바깥에 영향을 주는 일은 모두 이음새로 바꿔 끼워요. 진짜 kubectl 대신 `execKubectl`과 `lookKubectl`, 터미널 대신 `typedName`과 `stubConfirm`, 백업 뒤의 `linkFn`과 `nowFn`, doctor 검사 뒤의 `kubectlVersion`이에요. 그래서 어떤 호스트 테스트도 kubectl을 실행하거나, `/dev/tty`를 열거나, 내 `~/.kube`를 읽지 않아요. `internal/ttyio`의 `TestTypedName`과 `TestTypedNameForeground`는 `SyscallConn`을 제공하는 가짜 터미널로 이름 입력 확인을 움직여 봐요.
+kube 애드온은 가드예요. 그래서 테스트는 무엇을 실행하는지만큼 무엇을 거부하는지도 꼼꼼히 증명해요. `internal/kubeaddon`의 단위 테스트는 `make test`로 내 컴퓨터에서 돌아요. 바깥에 영향을 주는 일은 모두 이음새로 바꿔 끼워요. 진짜 kubectl 대신 `execKubectl`과 `lookKubectl`, 터미널 대신 `typedName`과 `stubConfirm`, 백업 뒤의 `linkFn`과 `nowFn`, doctor 검사 뒤의 `kubectlVersion`이에요. 그래서 어떤 호스트 테스트도 kubectl을 실행하거나, `/dev/tty`를 열거나, 내 `~/.kube`를 읽지 않아요. `internal/ttyio`의 `TestTypedName`과 `TestTypedNameForeground`는 `SyscallConn`을 제공하는 가짜 터미널로 이름 입력 확인을 움직여 봐요. `fgWith`와 `flushWith`가 포그라운드 그룹과 아무 일도 하지 않는 입력 비우기를 줘요. `importCopyFn`은 번들의 개인 사본 쓰기를 대신하므로, 테스트가 그 사이에 사본 이름이 생기게 할 수 있어요. `TestRelayKillsGroup`(`procgroup_unix_test.go`, unix 빌드 태그)은 기한을 넘긴 Tab 중계나 doctor 검사가 kubectl의 프로세스 그룹 전체를 죽인다는 것을 증명해요.
 
 셸 테스트는 `test/shelltest`의 `kube_*_test.go` 파일들이에요. 모두 `kubeHome`에서 시작해요. 애드온이 켜져 있고, kubeconfig가 가짜 토큰과 함께 `https://api.prod-eu.example.test`를 가리키는 클러스터 하나가 있는 홈이에요. kubectl이 실행됐는지, 어떤 낱말로 실행됐는지는 인자를 기록하는 가짜(`kubectl`이라는 이름으로 링크한 `mw-fake-argv`)로 봐요.
 
@@ -644,10 +644,11 @@ kube 애드온은 가드예요. 그래서 테스트는 무엇을 실행하는지
 | `TestKubeSwitchTerminal`, `TestKubeSwitchGlobal` | `kc`는 터미널 하나만 바꿔요. `kc --global`은 진짜 `~/.kube/config`를 백업하고, 이름 입력을 요구하고, 20번 바꾸는 동안 그 경로가 비는 순간이 없어요. |
 | `TestKubePrompt`, `TestKubePromptLive` | 인덱스만으로 동작하는 `mw_kube_prompt`, `PATH`를 빈 폴더로 둔 채 모든 경우를 한 번 더(그래서 함수가 프로그램을 시작하지 않아요), 그리고 실제 명령이 유지하는 인덱스. 읽기 전용 상태 폴더를 `kube status`가 고치는 경우도 들어 있어요. |
 | `TestKubeComplete` | 사용자가 고른 이름으로 하는 Tab, 그리고 배너 없이 가드를 거치는 kubectl 자체 완성. |
+| `TestKubeKubercOracle`, `TestKubeKubercFlagOracle`, `TestKubeDryRunBypassOracle`, `TestKubeShorthandOracle`, `TestKubeCobraOracle` | `kube_reviewfix_test.go`의 진짜 kubectl 오라클로, 히트 서버에서 돌아요. 두 스키마와 여러 문서 파일의 kuberc 기본값과 별칭, kubectl과 같은 방식으로 읽는 `--kuberc`, kubectl이 무시하는 드라이 런(`--raw`, `create --edit`, kuberc의 `raw`나 `edit` 기본값), 세 낱말 깊이까지 모든 명령의 짧은 플래그 글자(`shortKind`를 고정해요), 플래그가 섞인 argv에서 cobra가 고르는 명령과 cobra가 나열하는 모든 별칭(`subStep`과 `kubectlSubAliases`를 고정해요)을 확인해요. kubectl을 올렸을 때 이 가운데 하나라도 바뀌면 여기서 실패해요. |
 
 `kube_*.txtar`라는 이름의 스크립트(`kube_registry`, `kube_manage`, `kube_doctor`, `kube_portable`, `kube_enable`)는 터미널이 필요 없는 명령을 배포되는 바이너리로 확인해요.
 
-이 테스트에서 zsh는 습관 하나가 필요해요. zsh의 줄 편집기는 프롬프트보다 먼저 입력된 키를 자기 버퍼에 두기 때문에, 그 키는 `/dev/tty`에 닿지 않아요. 그래서 이름 입력 확인에 대한 zsh의 답은 `WaitFor`가 터미널에서 질문을 본 뒤 `RunKeys`로 보내요. `TestKubeConfirmTTY`의 bash 전용 경우들은 일부러 미리 입력해요. 파이프나 빠르게 치는 사람이 바이트를 두는 곳이 바로 거기이기 때문이에요.
+이름 입력 확인에는 모든 셸에서 `RunKeys`로 답하고, `WaitFor`는 `confirmAsk`(질문의 끝부분)로 두세요. `TypedName`이 묻기 전에 터미널의 입력 대기열을 비우므로 미리 친 키는 버려지고, zsh의 줄 편집기는 어차피 그런 키를 자기 버퍼에 둬요. `RunTypeAheadKeys`는 명령 줄과 같은 묶음으로 키를 미리 보낸 뒤 답을 보내요. `TestKubeConfirmTTY`의 bash 경우 하나가 이것으로 미리 친 이름이 답이 되지 않는다는 것을 증명해요.
 
 `MW_FAKE_STDIN_LOG`를 정하면 가짜 kubectl이 stdin 전체를 그 파일에 복사해요. `TestKubeConfirmTTY`는 이것으로 가드가 질문은 `/dev/tty`에서 하고 stdin은 kubectl에 남겨 뒀다는 것을 증명해요. 가짜의 다른 스위치처럼 이것도 `test/fixtures` 아래에만 있어요.
 

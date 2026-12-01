@@ -450,7 +450,7 @@
 </tr>
 <tr>
 <td><code>resolve.go</code>, <code>kubeconfig.go</code>, <code>kuberc.go</code></td>
-<td>kubectl이 쓸 대상(<code>Resolve</code>, <code>Target</code>), 최소한의 kubeconfig 파서, 대상을 바꾸는 kuberc 설정.</td>
+<td>kubectl이 쓸 대상(<code>Resolve</code>, <code>Target</code>), 최소한의 kubeconfig 파서, 대상을 바꾸는 kuberc 설정. <code>kuberc.go</code>는 파일의 모든 YAML 문서를 두 스키마(v1beta1 <code>defaults</code>/<code>options</code>, v1alpha1 <code>overrides</code>/<code>flags</code>)로 읽고, <code>aliases</code>도 그 플래그와 낱말까지 읽어요(<code>readKuberc</code>).</td>
 </tr>
 <tr>
 <td><code>registry.go</code>, <code>validate.go</code></td>

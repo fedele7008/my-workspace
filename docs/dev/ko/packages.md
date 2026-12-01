@@ -159,7 +159,7 @@ kube 애드온은 `kubectl`을 지키고, `kube.yaml`에 클러스터 목록을 
 | `guard.go` | 가드. 판단 순서, 확인, 진짜 kubectl의 exec(`execKubectl`, 테스트가 바꿔 끼우는 이음새). |
 | `scan.go`, `policy.go`, `optable_gen.go` | kubectl처럼 argv 읽기(`Scan`), 동사 분류와 내장 정책 표(`Classify`, `effectiveAction`), 진짜 kubectl에서 생성한 표. `optable_gen.go`는 절대 손으로 고치지 않아요. |
 | `inject.go` | 고정된 클러스터를 위한 `--context` 넣기와, 절대 넣지 않는 동사들. |
-| `resolve.go`, `kubeconfig.go`, `kuberc.go` | kubectl이 쓸 대상(`Resolve`, `Target`), 최소한의 kubeconfig 파서, 대상을 바꾸는 kuberc 설정. |
+| `resolve.go`, `kubeconfig.go`, `kuberc.go` | kubectl이 쓸 대상(`Resolve`, `Target`), 최소한의 kubeconfig 파서, 대상을 바꾸는 kuberc 설정. `kuberc.go`는 파일의 모든 YAML 문서를 두 스키마(v1beta1 `defaults`/`options`, v1alpha1 `overrides`/`flags`)로 읽고, `aliases`도 그 플래그와 낱말까지 읽어요(`readKuberc`). |
 | `registry.go`, `validate.go` | `kube.yaml`. 불러오기, 검사(`checkRegistry`, `__validate` 답으로도 쓰여요), `App.editRegistry`를 거치는 모든 쓰기. |
 | `manage.go`, `importcmd.go`, `rm.go`, `color.go`, `status.go` | `kube` 동사. `add`, `ls`, `prod`, 그다음 `import`, `rm`, `color`, `status`. |
 | `copy.go` | `kube add --copy`가 만드는 `<config>/kube/` 아래의 사본. |
