@@ -30,8 +30,9 @@ func TestAddonsInstallPickTTY(t *testing.T) {
 		{WaitFor: "which add-on to install?", Send: ""},
 		// "re" would also match rbt's summary ("wrapper and review"): the
 		// picker matches every cell, so type the whole name.
-		{WaitFor: "2/2", Send: "repo"},
-		{WaitFor: "1/2", Send: "\r"},
+		// The image ships repo, rbt and kube.
+		{WaitFor: "3/3", Send: "repo"},
+		{WaitFor: "1/3", Send: "\r"},
 		{WaitFor: "enable add-on repo? [y/N]", Send: "y\r"},
 		{WaitFor: "(command jump)", Send: "\r"},
 		{WaitFor: "submit", Send: "\r"},

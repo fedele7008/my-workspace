@@ -1842,3 +1842,67 @@ func TestFillEditsComments(t *testing.T) {
 		t.Errorf("knownKeyEdits has %d edits, want %d", len(kk), n)
 	}
 }
+
+// failClosedAddon is a POSIX sh add-on shaped like the kube add-on: a kubectl
+// wrapper whose wrap fails closed (WRAP-04), and a second command.
+const failClosedAddon = "#!/bin/sh\n" +
+	"if [ \"$1\" = __manifest ]; then\n" +
+	"  printf '%s\\n' '{\"protocol\":1,\"name\":\"kube\",\"version\":\"0.1.0\",\"commands\":[" +
+	"{\"id\":\"kubectl\",\"default_name\":\"kubectl\",\"summary\":\"kubectl with the guard\"}," +
+	"{\"id\":\"kube\",\"default_name\":\"kube\",\"summary\":\"clusters\"}]," +
+	"\"wraps\":[{\"command\":\"kubectl\",\"summary\":\"guards\",\"fail_closed\":true}]}'\n" +
+	"fi\n"
+
+// TestEnableWrapFailClosedListing (KUBE-08, WRAP-04): the enable listing of a
+// wrap that fails closed says so in one line of at most 80 columns, built from
+// the resolved names, in override and side-by-side mode; the wrap without it
+// (rbt) never gets the line.
+func TestEnableWrapFailClosedListing(t *testing.T) {
+	for _, tc := range []struct {
+		name, start, want string
+	}{
+		{"override", "schema: 1\n",
+			"  kubectl  refuses to run kubectl when the add-on cannot (fails closed)\n"},
+		{"renamed escape hatch", "schema: 1\naddons:\n  kube:\n    commands:\n      kubectl: kgd\n",
+			"  kgd  refuses to run kubectl when the add-on cannot (fails closed)\n"},
+		{"side-by-side", "schema: 1\naddons:\n  kube:\n    enabled: false\n    wraps:\n      kubectl:\n        mode: side-by-side\n",
+			"  kubectl-enhanced  refuses to run kubectl when the add-on cannot (fails closed)\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, bin := wrapEnv(t, false)
+			writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-kube", failClosedAddon)
+			writeExe(t, bin, "kubectl", "#!/bin/sh\n")
+			writeConfig(t, cfg, tc.start)
+			stubConfirm(t, func(string) (bool, bool) { t.Error("asked although --yes"); return true, true })
+			args := []string{"addons", "enable", "kube", "--yes", "--allow-shadow", "kubectl"}
+			rc, out, errb := runCLI(args...)
+			if rc != 0 {
+				t.Fatalf("%q: rc = %d, stderr = %q", args, rc, errb)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("%q: the listing lacks %q:\n%s", args, tc.want, out)
+			}
+			if n := strings.Count(out, "fails closed"); n != 1 {
+				t.Errorf("%q: %d fails-closed lines, want 1:\n%s", args, n, out)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if strings.Contains(line, "fails closed") && len(line) > 80 {
+					t.Errorf("%q: line over 80 columns: %q", args, line)
+				}
+			}
+		})
+	}
+
+	// rbt's wrap does not fail closed: its listing is what it was.
+	cfg, _ := wrapEnv(t, true)
+	writeConfig(t, cfg, "schema: 1\n")
+	stubConfirm(t, func(string) (bool, bool) { t.Error("asked although --yes"); return true, true })
+	args := []string{"addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt"}
+	rc, out, errb := runCLI(args...)
+	if rc != 0 {
+		t.Fatalf("%q: rc = %d, stderr = %q", args, rc, errb)
+	}
+	if strings.Contains(out, "fails closed") || strings.Contains(out, "refuses to run") {
+		t.Errorf("%q: a wrap without fail_closed lists the fails-closed line:\n%s", args, out)
+	}
+}

@@ -1369,13 +1369,16 @@ func (s *addonSession) wrappedOnPath(name string, m protocol.Manifest, require b
 // listWraps says what each wrap of the add-on does, below the list of its
 // commands: in override mode the wrapper takes the name of the PATH command it
 // wraps and the escape hatch keeps the original reachable; in side-by-side mode
-// the wrapped command is left alone (D-28). names are the function names the
+// the wrapped command is left alone (D-28). A wrap that fails closed adds one
+// line saying the wrapper refuses rather than runs the command unguarded when
+// the add-on cannot run (WRAP-04, KUBE-08). names are the function names the
 // commands will have; wrapped is wrappedOnPath's answer.
 func (s *addonSession) listWraps(out io.Writer, name string, m protocol.Manifest, names []string, wrapped map[string]string) {
 	for _, w := range initgen.WrapNames(cfgWithNames(s.cfg, name, m, names), name, m) {
 		wrapper, cmd := matcher.Sanitize(w.Wrapper), matcher.Sanitize(w.Command)
 		if w.Mode != config.WrapOverride {
 			fmt.Fprintf(out, "  %s  wraps %s; %s itself is untouched\n", wrapper, cmd, cmd)
+			listFailClosed(out, m, w.Command, wrapper, cmd)
 			continue
 		}
 		orig := matcher.Sanitize(w.Original)
@@ -1384,7 +1387,19 @@ func (s *addonSession) listWraps(out io.Writer, name string, m protocol.Manifest
 		} else {
 			fmt.Fprintf(out, "  %s  wraps %s; the original stays reachable as %s\n", wrapper, cmd, orig)
 		}
+		listFailClosed(out, m, w.Command, wrapper, cmd)
 		fmt.Fprintf(out, "  %s  runs the original %s (escape hatch)\n", orig, cmd)
+	}
+}
+
+// listFailClosed prints the fails-closed line of listWraps when the manifest's
+// wrap of command declares fail_closed; wrapper and cmd are already sanitized.
+func listFailClosed(out io.Writer, m protocol.Manifest, command, wrapper, cmd string) {
+	for _, w := range m.Wraps {
+		if w.Command == command && w.FailClosed {
+			fmt.Fprintf(out, "  %s  refuses to run %s when the add-on cannot (fails closed)\n", wrapper, cmd)
+			return
+		}
 	}
 }
 

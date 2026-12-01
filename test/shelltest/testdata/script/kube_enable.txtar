@@ -1,0 +1,50 @@
+# KUBE-08, WRAP-04, Phase 4 D-28/D-30 through the shipped binaries: enabling the
+# kube add-on refuses without kubectl on PATH, shows before it asks that kubectl
+# becomes the guard, that the guard fails closed and that the original stays
+# reachable as kubectl-ordinary, takes the intended shadow only with
+# --allow-shadow kubectl (no terminal here) and writes the wraps block. The fake
+# kubectl stands in for the real one; no cluster is contacted.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_SHELL=bash
+
+exec my-workspace config init
+cp xdg/config/my-workspace/config.yaml before.yaml
+
+# D-30: no kubectl on PATH, so there is nothing to guard: refused, nothing written.
+env PATH=/opt/mw/bin
+! exec my-workspace addons enable kube --yes
+stderr 'cannot enable kube: it wraps kubectl, which is not on PATH; install kubectl first; nothing was written'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+
+# With kubectl on PATH the listing says what kubectl will mean, that it fails
+# closed and where the original stays. --yes alone does not accept the shadow of
+# the real kubectl: it names --allow-shadow kubectl.
+env PATH=/opt/mw/fixtures/bin:/opt/mw/bin
+! exec my-workspace addons enable kube --yes
+stdout 'wraps the PATH command /opt/mw/fixtures/bin/kubectl; the original stays reachable as kubectl-ordinary'
+stdout '^  kubectl  refuses to run kubectl when the add-on cannot \(fails closed\)$'
+stdout '^  kubectl-ordinary  runs the original kubectl'
+stderr '"kubectl" wraps the PATH command /opt/mw/fixtures/bin/kubectl on purpose'
+stderr '--allow-shadow kubectl'
+cmp xdg/config/my-workspace/config.yaml before.yaml
+
+# The intended shadow is accepted on purpose; the wraps block shows where
+# side-by-side would be chosen, and the starter's comments stay.
+exec my-workspace addons enable kube --yes --allow-shadow kubectl
+stdout 'fails closed'
+grep '^  kube:$' xdg/config/my-workspace/config.yaml
+grep '^    enabled: true$' xdg/config/my-workspace/config.yaml
+grep '^    wraps:$' xdg/config/my-workspace/config.yaml
+grep '^      kubectl:$' xdg/config/my-workspace/config.yaml
+grep '^        mode: override$' xdg/config/my-workspace/config.yaml
+grep '^        original: kubectl-ordinary$' xdg/config/my-workspace/config.yaml
+grep '^# my-workspace configuration' xdg/config/my-workspace/config.yaml
+
+# A new shell's init defines the guard, the escape hatch, kube, kc and the
+# prompt function.
+exec my-workspace init bash
+stdout 'function kubectl '
+stdout 'function kubectl-ordinary '
+stdout 'function kube '
+stdout 'function kc '
+stdout 'mw_kube_prompt'

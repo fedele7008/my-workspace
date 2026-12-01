@@ -31,18 +31,29 @@ type fakeAddon struct {
 // fakeAddonBody is a script add-on answering __manifest for name at version
 // with one command (id <name>-jump, default name <name>j) and the given wraps.
 func fakeAddonBody(name, version string, wraps []string) string {
+	return fakeAddonBodyCmd(name, version, name, wraps)
+}
+
+// fakeAddonBodyCmd is fakeAddonBody with a command id other than the add-on's
+// name (kube's wrapper command is kubectl).
+func fakeAddonBodyCmd(name, version, cmdID string, wraps []string) string {
 	ws := make([]string, 0, len(wraps))
 	for _, w := range wraps {
 		ws = append(ws, fmt.Sprintf(`{"command":"%s","summary":"wraps %s"}`, w, w))
 	}
 	m := fmt.Sprintf(`{"protocol":1,"name":"%s","version":"%s","summary":"%s things",`+
 		`"commands":[{"id":"%s","default_name":"%sj","summary":"jump"}],"wraps":[%s]}`,
-		name, version, name, name, name, strings.Join(ws, ","))
+		name, version, name, cmdID, cmdID, strings.Join(ws, ","))
 	return "#!/bin/sh\nif [ \"$1\" = __manifest ]; then\n  printf '%s\\n' '" + m + "'\nfi\n"
 }
 
 func newFakeAddon(name, version string, wraps ...string) fakeAddon {
-	body := fakeAddonBody(name, version, wraps)
+	return newFakeAddonCmd(name, version, name, wraps...)
+}
+
+// newFakeAddonCmd is newFakeAddon whose one command has the id cmdID.
+func newFakeAddonCmd(name, version, cmdID string, wraps ...string) fakeAddon {
+	body := fakeAddonBodyCmd(name, version, cmdID, wraps)
 	sum := sha256.Sum256([]byte(body))
 	return fakeAddon{name: name, version: version, wraps: wraps, body: body, sha: hex.EncodeToString(sum[:])}
 }
@@ -194,6 +205,7 @@ func TestApplyHooksBacksUp(t *testing.T) {
 // open question 1).
 func TestInstallAddonChoice(t *testing.T) {
 	repo, rbt := newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test", "rbt")
+	kube := newFakeAddonCmd("kube", "9.9.9-test", "kubectl", "kubectl")
 	cases := []struct {
 		name     string
 		opts     installOpts
@@ -203,7 +215,7 @@ func TestInstallAddonChoice(t *testing.T) {
 		hint     bool
 	}{
 		{name: "flag one", opts: installOpts{addons: "repo", addonsGiven: true}, want: []string{"repo"}},
-		{name: "flag all", opts: installOpts{addons: "all", addonsGiven: true}, want: []string{"repo", "rbt"}},
+		{name: "flag all", opts: installOpts{addons: "all", addonsGiven: true}, want: []string{"repo", "rbt", "kube"}},
 		{name: "flag none", opts: installOpts{addons: "none", addonsGiven: true}, want: nil},
 		{name: "kept", recorded: []string{"repo"}, tty: true, want: []string{"repo"}},
 		{name: "terminal", tty: true, want: []string{"rbt"}},
@@ -213,7 +225,7 @@ func TestInstallAddonChoice(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			installHome(t)
 			setVersion(t, "9.9.9-test")
-			stubEmbedded(t, repo, rbt)
+			stubEmbedded(t, repo, rbt, kube)
 			rec := install.Record{Schema: 1}
 			if c.recorded != nil {
 				rec.Core = &install.Component{Version: "9.9.9-test"}
@@ -230,11 +242,12 @@ func TestInstallAddonChoice(t *testing.T) {
 			}
 			chooseAddons = func(_ *os.File, entries []embedded.Entry, pre map[string]bool) ([]string, error) {
 				asked = true
-				if len(entries) != 2 {
+				if len(entries) != 3 {
 					t.Errorf("form offered %d add-ons", len(entries))
 				}
-				// rbt wraps rbt, which is not on PATH: not preselected.
-				if !pre["repo"] || pre["rbt"] {
+				// rbt and kube wrap rbt and kubectl, which are not on PATH:
+				// not preselected.
+				if !pre["repo"] || pre["rbt"] || pre["kube"] {
 					t.Errorf("preselect = %v", pre)
 				}
 				return []string{"rbt"}, nil
@@ -254,7 +267,7 @@ func TestInstallAddonChoice(t *testing.T) {
 			if asked != (c.name == "terminal") {
 				t.Errorf("form asked = %v", asked)
 			}
-			hint := "add add-ons with: my-workspace addons install <name> (available: repo, rbt)"
+			hint := "add add-ons with: my-workspace addons install <name> (available: repo, rbt, kube)"
 			if strings.Contains(errb.String(), hint) != c.hint {
 				t.Errorf("hint shown = %v, stderr %q", !c.hint, errb.String())
 			}
@@ -522,7 +535,8 @@ func TestInstallEnableRefusedExit1(t *testing.T) {
 func TestInstallShadowFlagRouted(t *testing.T) {
 	installHome(t)
 	setVersion(t, "9.9.9-test")
-	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test"))
+	stubEmbedded(t, newFakeAddon("repo", "9.9.9-test"), newFakeAddon("rbt", "9.9.9-test"),
+		newFakeAddonCmd("kube", "9.9.9-test", "kubectl"))
 	old := installEnable
 	t.Cleanup(func() { installEnable = old })
 	got := map[string][]string{}
@@ -533,11 +547,13 @@ func TestInstallShadowFlagRouted(t *testing.T) {
 		got[name] = shadows
 		return true, nil
 	}
-	code, stderr := runInstallCLI(t, "--addons", "repo,rbt", "--yes", "--no-hook", "--allow-shadow", "rbt")
+	code, stderr := runInstallCLI(t, "--addons", "all", "--yes", "--no-hook",
+		"--allow-shadow", "rbt", "--allow-shadow", "kubectl")
 	if code != 0 {
 		t.Fatalf("rc = %d\n%s", code, stderr)
 	}
-	if len(got) != 2 || len(got["repo"]) != 0 || !slices.Equal(got["rbt"], []string{"rbt"}) {
+	if len(got) != 3 || len(got["repo"]) != 0 || !slices.Equal(got["rbt"], []string{"rbt"}) ||
+		!slices.Equal(got["kube"], []string{"kubectl"}) {
 		t.Errorf("shadows routed %v", got)
 	}
 

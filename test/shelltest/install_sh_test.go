@@ -663,7 +663,7 @@ func TestInstallArch(t *testing.T) {
 	m := startMirror(t)
 	h := NewHome(t)
 	env := append([]string{fakePATH}, installEnv...)
-	if r := runExe(t, h, embeddedCore, env, "install", "--addons", "repo,rbt", "--allow-shadow", "rbt", "--yes", "--no-hook"); r.RC != 0 {
+	if r := runExe(t, h, embeddedCore, env, "install", "--addons", "all", "--allow-shadow", "rbt", "--allow-shadow", "kubectl", "--yes", "--no-hook"); r.RC != 0 {
 		t.Fatalf("install: rc = %d\n%s", r.RC, r.Stderr)
 	}
 	core := h.Path(".local/bin/my-workspace")
@@ -675,7 +675,7 @@ func TestInstallArch(t *testing.T) {
 	if rec.Core == nil || rec.Core.Arch != runtime.GOARCH {
 		t.Errorf("core arch = %+v, want %s", rec.Core, runtime.GOARCH)
 	}
-	for _, n := range []string{"repo", "rbt"} {
+	for _, n := range []string{"repo", "rbt", "kube"} {
 		if a, ok := rec.Addons[n]; !ok || a.Arch != runtime.GOARCH {
 			t.Errorf("add-on %s = %+v (recorded %v), want arch %s", n, a, ok, runtime.GOARCH)
 		}
