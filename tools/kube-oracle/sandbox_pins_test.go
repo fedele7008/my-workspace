@@ -112,4 +112,15 @@ func TestSandboxKubePins(t *testing.T) {
 	if n := strings.Count(df, "COPY --from=kubebin /out/lib/ /usr/local/lib/mw-sandbox-kube/"); n != 2 {
 		t.Errorf("%d lane(s) copy the server binaries to /usr/local/lib/mw-sandbox-kube/, want 2 (latest and min)", n)
 	}
+
+	// Both lanes install the cluster script, which is POSIX sh; the lane check
+	// script is POSIX sh as well.
+	if n := strings.Count(df, "COPY --chmod=0755 test/sandbox/mw-sandbox-kube /usr/local/bin/mw-sandbox-kube"); n != 2 {
+		t.Errorf("%d lane(s) copy mw-sandbox-kube to /usr/local/bin/mw-sandbox-kube, want 2 (latest and min)", n)
+	}
+	for _, rel := range []string{"test/sandbox/mw-sandbox-kube", "test/sandbox/kube-check.sh"} {
+		if !strings.HasPrefix(readSandboxFile(t, rel), "#!/bin/sh\n") {
+			t.Errorf("%s does not start with #!/bin/sh", rel)
+		}
+	}
 }
