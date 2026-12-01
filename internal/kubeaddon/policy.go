@@ -248,7 +248,9 @@ func userKeys(path []string, class Class) []string {
 // --dry-run=client|server are allowed whatever the policy says. Otherwise the
 // verb path is looked up by longest match in the cluster's own policy map,
 // then in kube.yaml's global map, then in the built-in table (defaultAction):
-// the first layer that names the path decides. An unknown target uses the
+// the first layer that names the path decides. When the sub-verb of a group
+// is unsure (ScanResult.SubUnsure), no layer decides alone: the strictest
+// action across every layer and the built-in table wins. An unknown target uses the
 // global map and the built-in table, never a cluster's overrides (T-05-37). A
 // user map may tighten or relax any verb path, read-only ones included; an
 // unknown verb (nil path) cannot be named, so it stays Confirm. The maps were
@@ -263,12 +265,16 @@ func effectiveAction(reg Registry, c *Cluster, path []string, class Class, s Sca
 		layers = []map[string]string{c.Policy, reg.Policy}
 	}
 	if s.SubUnsure && len(path) == 1 {
-		// A-WR-04: the sub-verb cannot be told for sure, so the strictest
-		// of the group word and every sub-verb the layer names decides.
+		// A-WR-04: the sub-verb cannot be told for sure, so no layer
+		// decides alone: the strictest action any layer or the built-in
+		// table gives the group word or any of its sub-verbs wins. A key
+		// that relaxes one sub-verb then never relaxes a call that may be
+		// another one.
 		keys := groupKeys(path[0])
+		best := defaultAction(path, class)
 		for _, layer := range layers {
 			if act, ok := strictest(layer, keys); ok {
-				return act
+				best = max(best, act)
 			}
 		}
 		builtin := map[string]string{}
@@ -276,9 +282,9 @@ func effectiveAction(reg Registry, c *Cluster, path []string, class Class, s Sca
 			builtin[k] = act.String()
 		}
 		if act, ok := strictest(builtin, keys); ok {
-			return max(act, defaultAction(path, class))
+			best = max(best, act)
 		}
-		return defaultAction(path, class)
+		return best
 	}
 	for _, layer := range layers {
 		for _, k := range userKeys(path, class) {

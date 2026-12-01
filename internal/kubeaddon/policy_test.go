@@ -392,3 +392,38 @@ func TestEffectiveActionPastFlags(t *testing.T) {
 		t.Errorf("an empty first word: effectiveAction = %v, want block", got)
 	}
 }
+
+// TestEffectiveActionUnsureStrictest: when the sub-verb is unsure, a layer
+// that names one sub-verb does not decide for the whole group. The strictest
+// action of every layer and of the built-in table wins, so a relaxing key for
+// one sub-verb never relaxes a call that may be another sub-verb.
+func TestEffectiveActionUnsureStrictest(t *testing.T) {
+	for _, x := range []struct {
+		name    string
+		cluster map[string]string
+		global  map[string]string
+		argv    string
+		want    Action
+	}{
+		{"global relaxes one sub-verb", nil, map[string]string{"rollout pause": "allow"}, "rollout --foo -- restart deploy/x", Confirm},
+		{"cluster relaxes one sub-verb", map[string]string{"rollout pause": "allow"}, nil, "rollout --foo -- restart deploy/x", Confirm},
+		{"cluster allows, global blocks", map[string]string{"rollout": "allow"}, map[string]string{"rollout undo": "block"}, "rollout --foo -- undo deploy/x", Block},
+		{"apply flag relaxed", nil, map[string]string{"apply": "allow", "apply view-last-applied": "allow"}, "apply --server-side edit-last-applied deploy/x", Confirm},
+		{"stricter user key kept", nil, map[string]string{"rollout status": "block"}, "rollout --foo -- restart deploy/x", Block},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			s := Scan(words(x.argv))
+			if !s.SubUnsure {
+				t.Fatalf("Scan(%q) is not SubUnsure; the case does not test the branch", x.argv)
+			}
+			path, class := Classify(s)
+			var c *Cluster
+			if x.cluster != nil {
+				c = &Cluster{Name: "prod-eu", Policy: x.cluster}
+			}
+			if got := effectiveAction(Registry{Policy: x.global}, c, path, class, s); got != x.want {
+				t.Errorf("effectiveAction(%q) = %v, want %v", x.argv, got, x.want)
+			}
+		})
+	}
+}
