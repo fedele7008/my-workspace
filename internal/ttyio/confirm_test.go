@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -20,6 +21,27 @@ func (c *confirmTerm) Read(p []byte) (int, error)  { return c.in.Read(p) }
 func (c *confirmTerm) Write(p []byte) (int, error) { return c.out.Write(p) }
 func (c *confirmTerm) Close() error                { c.closed = true; return nil }
 
+// SyscallConn makes the fake look like an open file, so TypedName gets as far
+// as its foreground check (which the tests replace with fgWith).
+func (c *confirmTerm) SyscallConn() (syscall.RawConn, error) { return fakeRawConn{}, nil }
+
+// fakeRawConn hands descriptor 0 to Control; the fgCheck stub ignores it.
+type fakeRawConn struct{}
+
+func (fakeRawConn) Control(f func(fd uintptr)) error { f(0); return nil }
+func (fakeRawConn) Read(func(fd uintptr) bool) error { return errors.New("not supported") }
+func (fakeRawConn) Write(func(fd uintptr) bool) error {
+	return errors.New("not supported")
+}
+
+// fgWith replaces the foreground check with a fixed answer.
+func fgWith(t *testing.T, fg bool) {
+	t.Helper()
+	old := fgCheck
+	fgCheck = func(uintptr) bool { return fg }
+	t.Cleanup(func() { fgCheck = old })
+}
+
 // confirmWith replaces the terminal seam with a fake that holds keys.
 func confirmWith(t *testing.T, keys string) *confirmTerm {
 	t.Helper()
@@ -27,6 +49,7 @@ func confirmWith(t *testing.T, keys string) *confirmTerm {
 	old := confirmTTY
 	confirmTTY = func() (io.ReadWriteCloser, error) { return term, nil }
 	t.Cleanup(func() { confirmTTY = old })
+	fgWith(t, true)
 	return term
 }
 

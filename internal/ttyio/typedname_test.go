@@ -1,10 +1,15 @@
 package ttyio
 
 import (
+	"bytes"
 	"errors"
 	"io"
+	"os"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // failingTerm is a terminal whose reads fail.
@@ -61,6 +66,7 @@ func TestTypedName(t *testing.T) {
 		old := confirmTTY
 		confirmTTY = func() (io.ReadWriteCloser, error) { return term, nil }
 		t.Cleanup(func() { confirmTTY = old })
+		fgWith(t, true)
 		if ok, have := TypedName(banner, "prod-eu"); ok || !have {
 			t.Errorf("TypedName on a read error = %v, %v; want false, true", ok, have)
 		}
@@ -74,4 +80,109 @@ func TestTypedName(t *testing.T) {
 			t.Errorf("TypedName without a terminal = %v, %v; want false, false", ok, have)
 		}
 	})
+}
+
+// plainTerm is a terminal that is not an open file: no descriptor to ask the
+// foreground question about.
+type plainTerm struct{ confirmTerm }
+
+func (p *plainTerm) SyscallConn() {} // shadows confirmTerm's: not a syscall.Conn
+
+// TestTypedNameForeground (KUBE-07, T-05-52, T-05-54, Pitfall 6): a process
+// that is not in the terminal's foreground process group (a background job)
+// is told there is no terminal, before the banner is drawn and before a key is
+// read, so it is blocked at once instead of being stopped by SIGTTIN; and a
+// terminal whose descriptor cannot be asked fails closed the same way.
+func TestTypedNameForeground(t *testing.T) {
+	const banner = "\n  PRODUCTION  prod-eu\n  > "
+	t.Run("background", func(t *testing.T) {
+		term := confirmWith(t, "prod-eu\n")
+		fgWith(t, false)
+		if ok, have := TypedName(banner, "prod-eu"); ok || have {
+			t.Errorf("TypedName in the background = %v, %v; want false, false", ok, have)
+		}
+		if got := term.out.String(); got != "" {
+			t.Errorf("the banner was drawn for a background job: %q", got)
+		}
+		if !term.closed {
+			t.Error("the terminal was not closed")
+		}
+	})
+	t.Run("no descriptor", func(t *testing.T) {
+		term := &plainTerm{confirmTerm{in: strings.NewReader("prod-eu\n")}}
+		old := confirmTTY
+		confirmTTY = func() (io.ReadWriteCloser, error) { return term, nil }
+		t.Cleanup(func() { confirmTTY = old })
+		fgWith(t, true)
+		if ok, have := TypedName(banner, "prod-eu"); ok || have {
+			t.Errorf("TypedName without a descriptor = %v, %v; want false, false", ok, have)
+		}
+		if got := term.out.String(); got != "" {
+			t.Errorf("the banner was drawn: %q", got)
+		}
+	})
+}
+
+// blockingTerm is a terminal nobody types on: Read waits until Close, as a
+// read of a real terminal in Go's poller does.
+type blockingTerm struct {
+	mu     sync.Mutex
+	out    bytes.Buffer
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (b *blockingTerm) Read([]byte) (int, error) { <-b.closed; return 0, os.ErrClosed }
+func (b *blockingTerm) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.out.Write(p)
+}
+func (b *blockingTerm) Close() error                          { b.once.Do(func() { close(b.closed) }); return nil }
+func (b *blockingTerm) SyscallConn() (syscall.RawConn, error) { return fakeRawConn{}, nil }
+func (b *blockingTerm) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.out.String()
+}
+
+// TestTypedNameInterrupt (D-13): Ctrl-C at the question (SIGINT to this
+// process) cancels: the blocked read ends, the answer is not ok, a terminal
+// was there, and the process is not ended by the signal (so the guard exits 1,
+// not 130). The cursor is moved past the echoed ^C.
+func TestTypedNameInterrupt(t *testing.T) {
+	const banner = "\n  PRODUCTION  prod-eu\n  > "
+	term := &blockingTerm{closed: make(chan struct{})}
+	old := confirmTTY
+	confirmTTY = func() (io.ReadWriteCloser, error) { return term, nil }
+	t.Cleanup(func() { confirmTTY = old })
+	fgWith(t, true)
+
+	type result struct{ ok, have bool }
+	done := make(chan result, 1)
+	go func() {
+		ok, have := TypedName(banner, "prod-eu")
+		done <- result{ok, have}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.HasPrefix(term.String(), banner) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the banner never appeared; output %q", term.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.ok || !r.have {
+			t.Errorf("TypedName after SIGINT = %v, %v; want false, true", r.ok, r.have)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("TypedName did not return after SIGINT")
+	}
+	if got := term.String(); got != banner+"\n" {
+		t.Errorf("terminal output = %q, want the banner and one newline", got)
+	}
 }
