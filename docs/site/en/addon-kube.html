@@ -505,8 +505,8 @@ deployment.apps/web scaled</code></pre>
 <p>How the guard finds the action:</p>
 <ul>
 <li>A key is a verb, or a verb and its sub-verb, such as <code>delete</code> or <code>rollout restart</code>. The longer key wins: with <code>rollout: block</code> and <code>rollout restart: allow</code>, a restart runs and an undo is blocked.</li>
-<li>The sub-verb is found the way kubectl finds it, even behind flags: <code>rollout --to-revision=2 undo</code> answers to <code>rollout undo</code>, and <code>create deploy</code> to <code>create deployment</code>. When the guard cannot tell the sub-verb for sure, because a flag of <code>apply</code> or <code>create</code> it does not know comes first, the strictest of the group's keys applies.</li>
-<li>It looks in the cluster's map first, then in the top map, then in the built-in defaults. The first one that names the verb decides.</li>
+<li>The sub-verb is found the way kubectl finds it, even behind flags: <code>rollout --to-revision=2 undo</code> answers to <code>rollout undo</code>, and <code>create deploy</code> to <code>create deployment</code>. When the guard cannot tell the sub-verb for sure, because a flag of <code>apply</code> or <code>create</code> it does not know comes first, no map decides alone: the strictest action that any map or the defaults give the group or one of its sub-verbs applies. So <code>rollout pause: allow</code> never relaxes a call that may be a <code>rollout restart</code>.</li>
+<li>It looks in the cluster's map first, then in the top map, then in the built-in defaults. The first one that names the verb decides (except for an unsure sub-verb, see above).</li>
 <li>A key for a whole group, such as <code>rollout</code>, covers the sub-verbs that change things, never those that only read: <code>rollout: block</code> leaves <code>rollout status</code> alone.</li>
 <li>A command that only reads can be tightened by naming it exactly, such as <code>get: confirm</code>.</li>
 <li>An unknown target uses the top map and the defaults, never a cluster's own map.</li>
@@ -523,7 +523,8 @@ deployment.apps/web scaled</code></pre>
     wraps:
       kubectl:
         mode: side-by-side</code></pre>
-<p>Think twice before you choose it: plain <code>kubectl</code> is then not guarded at all, and <code>my-workspace doctor</code> warns <code>plain kubectl is not guarded; only kubectl-enhanced is</code>. The keys are explained in <a href="configuration.html#wrapping-a-command">Wrapping a command</a>.</p>
+<p>Think twice before you choose it: plain <code>kubectl</code> is then not guarded at all, and <code>my-workspace doctor</code> warns <code>plain kubectl is not guarded; only kubectl-enhanced is</code>. Renaming the guard (<code>addons.kube.commands.kubectl</code>) has the same effect and gets the same warning with the new name. The keys are explained in <a href="configuration.html#wrapping-a-command">Wrapping a command</a>.</p>
+<p>A mistake in these keys never leaves <code>kubectl</code> unguarded. A <code>mode</code> the core does not know counts as <code>override</code>, because the wrap fails closed. When another function wants the name <code>kubectl</code> (your <code>core.entry_name</code>, another add-on's command, or an escape hatch you named <code>kubectl</code>), the guard keeps it, and the other function is not defined. Init says so at shell start: <code>"kubectl" stays with add-on kube (it fails closed); function skipped</code>.</p>
 <h2 id="fails-closed"><a class="anchor" href="#fails-closed">When something is broken: it fails closed</a></h2>
 <p>The rbt wrapper runs the real rbt when the add-on is broken. The kubectl guard does the opposite: it <a href="glossary.html#fail-closed">fails closed</a>. When the core, the add-on, the config or the temporary folder cannot be used, <code>kubectl</code> refuses and runs nothing, because an unguarded delete on production is worse than a refused command:</p>
 <figure class="term" data-ui>
@@ -532,13 +533,20 @@ deployment.apps/web scaled</code></pre>
 <span class="e">my-workspace: kubectl fails closed; see: my-workspace doctor</span></code></pre>
 <figcaption>Exit 127. Other reasons are "core binary not found", "mktemp failed" and a config that cannot be read.</figcaption>
 </figure>
-<p>The same holds when a shell starts. If the add-on is turned on but cannot load, the shell warns <code>my-workspace: addons.kube: kubectl refuses until it loads (it fails closed); see: my-workspace doctor</code>, and <code>kubectl</code> becomes a small function that only refuses:</p>
+<p>The same holds when a shell starts. If the add-on is turned on but cannot load, the shell warns in two lines, <code>my-workspace: addons.kube: kubectl refuses until it loads (fails closed)</code> and <code>my-workspace: addons.kube: see: my-workspace doctor</code>, and <code>kubectl</code> becomes a small function that only refuses:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kubectl get pods
 <span class="e">my-workspace: kubectl: add-on kube did not load at shell start;</span>
 <span class="e">refusing to run kubectl (it fails closed); see: my-workspace doctor</span>
 <span class="e">my-workspace: the original stays reachable as kubectl-ordinary</span></code></pre>
 </figure>
+<p>The shell knows that <code>kubectl</code> must refuse even when the add-on has never loaded on this machine: <code>my-workspace addons enable kube</code> writes <code>fail_closed: true</code> into the <code>kubectl</code> entry of <code>config.yaml</code>, and that line travels with your exported workspace. The add-on is also remembered in a small file in the state folder. So <code>kubectl</code> refuses in these cases too:</p>
+<ul>
+<li>the first shell after <code>my-workspace addons enable kube</code>, when the add-on cannot start;</li>
+<li>a new machine you imported your workspace to, before the add-on works there;</li>
+<li>a <code>config.yaml</code> that cannot be read (wrong owner, too large) or that does not parse. Nothing then says which add-ons are on, so every add-on that guards a command counts as on, and its command refuses.</li>
+</ul>
+<p>An older setup gets the <code>fail_closed</code> line by running <code>my-workspace addons enable kube</code> again: it adds the line and says <code>kubectl marked fail_closed in config.yaml</code>. Until then <code>my-workspace doctor</code> warns <code>kubectl is not marked fail_closed in config.yaml</code>.</p>
 <p>While the add-on does not load, <code>mw_kube_prompt</code> still exists and shows a red <code>[k8s:?]</code>, so your prompt keeps working. To get out of this state:</p>
 <ul>
 <li>Run <code>my-workspace doctor</code>. It says why the add-on did not load and how to fix it.</li>
@@ -648,7 +656,8 @@ note: shared-prod is pinned to context prod
 <li>a kuberc whose defaults or aliases may change the target (doctor reads the same <code>KUBERC</code> kubectl does);</li>
 <li>a prompt file that is missing or out of date, with the fix <code>run: kube status</code>;</li>
 <li>kubectl missing or not answering;</li>
-<li>side-by-side mode, where plain <code>kubectl</code> is not guarded;</li>
+<li>side-by-side mode or a renamed guard, where plain <code>kubectl</code> is not guarded: <code>plain kubectl is not guarded; only kubectl-enhanced is</code>;</li>
+<li>a guard that <code>config.yaml</code> does not mark <code>fail_closed: true</code>: <code>kubectl is not marked fail_closed in config.yaml</code>, with the fix <code>run my-workspace addons enable kube; it adds the mark</code>;</li>
 <li>in the Add-ons section, an add-on that did not load: <code>kube did not load: kubectl refuses (fails closed); mw_kube_prompt shows [k8s:?]</code>.</li>
 </ul>
 <p><a href="troubleshooting.html#the-kube-add-on">Troubleshooting</a> explains the messages you are most likely to meet.</p>

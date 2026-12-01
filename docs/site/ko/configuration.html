@@ -178,7 +178,7 @@ addons:
 <td><code>addons.NAME.wraps</code></td>
 <td>매핑</td>
 <td>없음</td>
-<td>rbt나 kube 애드온처럼 이미 있는 명령을 감싸는 애드온을 위한 키예요. 감싸는 명령마다 항목 하나를 두고 <code>mode</code>와 <code>original</code>을 적어요. <a href="#wrapping-a-command">명령 감싸기</a>를 보세요.</td>
+<td>rbt나 kube 애드온처럼 이미 있는 명령을 감싸는 애드온을 위한 키예요. 감싸는 명령마다 항목 하나를 두고 <code>mode</code>, <code>original</code>, <code>fail_closed</code>를 적어요. <a href="#wrapping-a-command">명령 감싸기</a>를 보세요.</td>
 </tr>
 <tr>
 <td><code>ui</code></td>
@@ -223,13 +223,20 @@ addons:
 <td><code>rbt-ordinary</code></td>
 <td><code>override</code> 방식에서만 써요. 탈출구의 이름이고, 진짜 명령을 아무 손도 대지 않고 늘 실행하는 함수예요.</td>
 </tr>
+<tr>
+<td><code>addons.NAME.wraps.CMD.fail_closed</code></td>
+<td><code>true</code>, <code>false</code></td>
+<td>없음</td>
+<td><code>true</code>면 래퍼가 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패</a>해요. 애드온을 실행할 수 없으면 진짜 명령을 실행하지 않고 거절하고, 애드온을 한 번도 불러온 적이 없어도 새 셸이 거절하는 <code>CMD</code>를 정의해요. kube처럼 명령을 지키는 애드온이면 <code>my-workspace addons enable</code>이 써 줘요. <code>false</code>나 값이 없으면 애드온에 맡기므로, 애드온이 선언한 가드를 끌 수는 없어요.</td>
+</tr>
 </tbody>
 </table>
 </div>
 <p><code>CMD</code>는 감싸는 명령을 뜻해요. 탈출구의 기본 이름은 명령 이름에 <code>-ordinary</code>를 붙인 것이고, 나란히 두기 방식의 기본 이름은 명령 이름에 <code>-enhanced</code>를 붙인 것이에요. 두 이름 모두 다른 함수 이름과 똑같이 검사해요. <a href="#function-names">함수 이름</a>을 보세요. bash, zsh, fish가 쓰는 이름이나 다른 함수가 이미 쓰는 이름은 거부해요.</p>
 <ul>
-<li><code>my-workspace addons enable rbt</code>는 파일에 <code>wraps</code> 항목이 아직 없을 때 <code>mode: override</code>와 <code>original: rbt-ordinary</code>를 대신 써 줘요. 이미 있는 <code>wraps</code> 항목은 절대 바꾸지 않아요.</li>
-<li>위의 두 값이 아닌 방식을 적으면 그 래퍼 하나만 건너뛰고, 키 이름이 들어간 경고를 stderr로 한 번 내요. 예를 들면 <code>addons.rbt.wraps.rbt.mode: must be override or side-by-side; this wrap is skipped</code>예요. 애드온의 다른 함수는 그대로 불러와요.</li>
+<li><code>my-workspace addons enable rbt</code>는 파일에 <code>wraps</code> 항목이 아직 없을 때 <code>mode: override</code>와 <code>original: rbt-ordinary</code>를 대신 써 줘요. 이미 있는 <code>mode</code>나 <code>original</code>은 절대 바꾸지 않아요. 닫힌 쪽으로 실패하는 래퍼라면 <code>fail_closed: true</code>만 더해요.</li>
+<li>위의 두 값이 아닌 방식을 적으면 그 래퍼 하나만 건너뛰고, 키 이름이 들어간 경고를 stderr로 한 번 내요. 예를 들면 <code>addons.rbt.wraps.rbt.mode: must be override or side-by-side; this wrap is skipped unless it fails closed</code>예요. 애드온의 다른 함수는 그대로 불러와요. 닫힌 쪽으로 실패하는 래퍼는 건너뛰지 않고 <code>override</code>를 써요.</li>
+<li>두 함수가 같은 이름을 원하면 보통은 둘 다 빠져요. 닫힌 쪽으로 실패하는 래퍼만은 예외예요. 이 래퍼가 이름을 지키고 다른 함수만 빠져요.</li>
 <li><code>wraps</code> 아래의 키가 올바른 명령 이름이 아니면 경고와 함께 무시해요.</li>
 <li>바꾼 뒤에는 새 셸을 여세요. 함수는 셸이 시작할 때 정의되기 때문이에요.</li>
 </ul>
@@ -241,8 +248,9 @@ addons:
     wraps:
       kubectl:
         mode: override
-        original: kubectl-ordinary</code></pre>
-<p>이 래퍼는 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패</a>해요. 애드온이나 코어가 고장 나면 <code>kubectl</code>은 진짜 kubectl을 실행하지 않고 거절해요. <code>side-by-side</code> 방식에서는 평범한 <code>kubectl</code>이 전혀 지켜지지 않아요. <a href="addon-kube.html#wrap-modes">탈출구와 래핑 방식</a>을 보세요.</p>
+        original: kubectl-ordinary
+        fail_closed: true</code></pre>
+<p>이 래퍼는 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패</a>해요. 애드온이나 코어가 고장 나면 <code>kubectl</code>은 진짜 kubectl을 실행하지 않고 거절하고, <code>fail_closed: true</code> 덕분에 애드온을 한 번도 불러온 적이 없는 곳에서도 새 셸이 거절해요(<a href="addon-kube.html#fails-closed">무언가 고장 났을 때</a>를 보세요). <code>side-by-side</code> 방식에서는 평범한 <code>kubectl</code>이 전혀 지켜지지 않아요. <a href="addon-kube.html#wrap-modes">탈출구와 래핑 방식</a>을 보세요.</p>
 <h3 id="kube-yaml"><a class="anchor" href="#kube-yaml">kube 애드온의 파일: kube.yaml</a></h3>
 <p>kube 애드온은 클러스터와 정책을 <code>config.yaml</code> 옆의 <code>kube.yaml</code>에 둬요. <code>kube</code> 명령이 대신 써 주고, 정책을 바꾸려면 <code>my-workspace config edit kube</code>로 열면 돼요. 저장하기 전에 파일을 검사해 줘요. 직접 고친 뒤에는 프롬프트도 알 수 있게 <code>kube status</code>를 실행하세요.</p>
 <pre><code class="language-yaml">schema: 1
@@ -838,6 +846,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <li>이름은 아무것도 쓰기 전에 검사해요. 셸 내장 명령은 늘 거부해요. <code>PATH</code>에 있는 명령이나 alias를 가리는 이름은 일부러 받아들이지 않는 한 거부해요. 모든 규칙은 <a href="#function-names">함수 이름</a>에 있어요.</li>
 <li>명령을 감싸는 애드온에는 그 명령이 필요해요. <code>my-workspace addons enable rbt</code>는 먼저 <code>PATH</code>에서 <code>rbt</code>를 찾고, 없으면 <code>cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</code>이라고 알린 뒤 종료 코드 1로 끝나요. 명령을 설치한 다음 enable 명령을 다시 실행하세요.</li>
 <li><code>override</code> 방식에서는 래퍼가 감싸는 명령의 이름을 가져가요. 그래서 목록에 그 사실이 나오고, 켜는 과정에 가리기 질문이 들어 있어요. 터미널에서는 y/N 한 번이고, 스크립트에서는 <code>--yes --allow-shadow rbt</code>예요. <code>--yes</code>만 쓰면 명령은 거부하고, <code>--allow-shadow rbt</code>를 알려 주고, 아무것도 쓰지 않아요. 진짜 명령은 탈출구 이름으로 계속 쓸 수 있고, 기본값은 <code>rbt-ordinary</code>예요. <a href="#wrapping-a-command">명령 감싸기</a>와 <a href="addon-rbt.html#quick-start">rbt 애드온 가이드</a>를 보세요.</li>
+<li>kube 애드온의 kubectl처럼 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패</a>하는 래퍼라면 목록에 그 사실을 알리는 줄이 더해지고, 명령이 그 래퍼 항목에 <code>fail_closed: true</code>를 써요. 이미 켜진 애드온에 실행하면 빠진 <code>fail_closed</code> 줄을 더하고 <code>kubectl marked fail_closed in config.yaml</code>이라고 알려 줘요. <code>addons enable</code>과 <code>addons disable</code>은 상태 폴더의 작은 파일에 있는 애드온 항목도 최신으로 맞춰요. 새 셸은 <code>config.yaml</code>을 읽을 수 없을 때 이 파일을 써요.</li>
 </ul>
 <h3 id="cmd-addons-disable"><a class="anchor" href="#cmd-addons-disable">addons disable</a></h3>
 <p>애드온을 꺼요. 함수 이름과 설정은 파일에 그대로 남으므로, 나중에 다시 켜면 예전 그대로 돌아와요.</p>

@@ -505,8 +505,8 @@ deployment.apps/web scaled</code></pre>
 <p>가드가 동작을 찾는 방법은 다음과 같아요.</p>
 <ul>
 <li>키는 <code>delete</code>나 <code>rollout restart</code>처럼 동사 하나, 또는 동사와 하위 동사예요. 긴 키가 이겨요. <code>rollout: block</code>과 <code>rollout restart: allow</code>가 함께 있으면 restart는 실행되고 undo는 막혀요.</li>
-<li>하위 동사는 플래그 뒤에 있어도 kubectl과 같은 방식으로 찾아요. <code>rollout --to-revision=2 undo</code>는 <code>rollout undo</code>로, <code>create deploy</code>는 <code>create deployment</code>로 찾아요. 가드가 모르는 <code>apply</code>나 <code>create</code>의 플래그가 앞에 있어서 하위 동사를 확실히 알 수 없으면, 그 묶음의 키 가운데 가장 엄격한 것을 따라요.</li>
-<li>클러스터의 맵을 먼저 보고, 그다음 맨 위의 맵, 마지막으로 내장 기본값을 봐요. 그 동사를 처음으로 적어 둔 곳이 결정해요.</li>
+<li>하위 동사는 플래그 뒤에 있어도 kubectl과 같은 방식으로 찾아요. <code>rollout --to-revision=2 undo</code>는 <code>rollout undo</code>로, <code>create deploy</code>는 <code>create deployment</code>로 찾아요. 가드가 모르는 <code>apply</code>나 <code>create</code>의 플래그가 앞에 있어서 하위 동사를 확실히 알 수 없으면, 어느 맵도 혼자 정하지 않아요. 모든 맵과 기본값이 그 묶음이나 그 하위 동사에 주는 동작 가운데 가장 엄격한 것을 따라요. 그래서 <code>rollout pause: allow</code>가 <code>rollout restart</code>일 수도 있는 호출을 느슨하게 만들지 않아요.</li>
+<li>클러스터의 맵을 먼저 보고, 그다음 맨 위의 맵, 마지막으로 내장 기본값을 봐요. 그 동사를 처음으로 적어 둔 곳이 결정해요(하위 동사가 확실하지 않을 때는 빼고요. 위를 보세요).</li>
 <li><code>rollout</code>처럼 묶음 전체에 대한 키는 무언가를 바꾸는 하위 동사에만 적용되고, 읽기만 하는 하위 동사에는 적용되지 않아요. <code>rollout: block</code>이어도 <code>rollout status</code>는 그대로예요.</li>
 <li>읽기만 하는 명령은 <code>get: confirm</code>처럼 정확히 적으면 더 엄격하게 만들 수 있어요.</li>
 <li>알 수 없는 대상에는 맨 위의 맵과 기본값만 쓰고, 클러스터 자신의 맵은 절대 쓰지 않아요.</li>
@@ -523,7 +523,8 @@ deployment.apps/web scaled</code></pre>
     wraps:
       kubectl:
         mode: side-by-side</code></pre>
-<p>고르기 전에 한 번 더 생각하세요. 이 방식에서는 평범한 <code>kubectl</code>이 전혀 지켜지지 않고, <code>my-workspace doctor</code>가 <code>plain kubectl is not guarded; only kubectl-enhanced is</code>라고 경고해요. 키 설명은 <a href="configuration.html#wrapping-a-command">명령 감싸기</a>에 있어요.</p>
+<p>고르기 전에 한 번 더 생각하세요. 이 방식에서는 평범한 <code>kubectl</code>이 전혀 지켜지지 않고, <code>my-workspace doctor</code>가 <code>plain kubectl is not guarded; only kubectl-enhanced is</code>라고 경고해요. 가드 이름을 바꿔도(<code>addons.kube.commands.kubectl</code>) 똑같고, 새 이름으로 같은 경고가 나와요. 키 설명은 <a href="configuration.html#wrapping-a-command">명령 감싸기</a>에 있어요.</p>
+<p>이 키들을 잘못 적어도 <code>kubectl</code>이 무방비로 남지는 않아요. 코어가 모르는 <code>mode</code>는 <code>override</code>로 쳐요. 이 래퍼는 닫힌 쪽으로 실패하기 때문이에요. 다른 함수가 <code>kubectl</code>이라는 이름을 원하면(<code>core.entry_name</code>, 다른 애드온의 명령, <code>kubectl</code>로 이름 붙인 탈출구), 가드가 이름을 지키고 다른 함수는 정의되지 않아요. 셸이 시작될 때 init이 <code>"kubectl" stays with add-on kube (it fails closed); function skipped</code>라고 알려 줘요.</p>
 <h2 id="fails-closed"><a class="anchor" href="#fails-closed">무언가 고장 났을 때: 닫힌 쪽으로 실패</a></h2>
 <p>rbt 래퍼는 애드온이 고장 나면 진짜 rbt를 실행해요. kubectl 가드는 반대로 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패(fail closed)</a>해요. 코어, 애드온, 설정, 임시 폴더를 쓸 수 없으면 <code>kubectl</code>은 거절하고 아무것도 실행하지 않아요. 프로덕션에서 지켜지지 않은 delete가 거절된 명령보다 훨씬 나쁘기 때문이에요.</p>
 <figure class="term" data-ui>
@@ -532,13 +533,20 @@ deployment.apps/web scaled</code></pre>
 <span class="e">my-workspace: kubectl fails closed; see: my-workspace doctor</span></code></pre>
 <figcaption>종료 코드 127이에요. 다른 이유로는 "core binary not found", "mktemp failed", 읽을 수 없는 설정이 있어요.</figcaption>
 </figure>
-<p>셸이 시작될 때도 마찬가지예요. 애드온이 켜져 있는데 불러올 수 없으면 셸이 <code>my-workspace: addons.kube: kubectl refuses until it loads (it fails closed); see: my-workspace doctor</code>라고 경고하고, <code>kubectl</code>은 거절만 하는 작은 함수가 돼요.</p>
+<p>셸이 시작될 때도 마찬가지예요. 애드온이 켜져 있는데 불러올 수 없으면 셸이 <code>my-workspace: addons.kube: kubectl refuses until it loads (fails closed)</code>와 <code>my-workspace: addons.kube: see: my-workspace doctor</code> 두 줄로 경고하고, <code>kubectl</code>은 거절만 하는 작은 함수가 돼요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kubectl get pods
 <span class="e">my-workspace: kubectl: add-on kube did not load at shell start;</span>
 <span class="e">refusing to run kubectl (it fails closed); see: my-workspace doctor</span>
 <span class="e">my-workspace: the original stays reachable as kubectl-ordinary</span></code></pre>
 </figure>
+<p>이 컴퓨터에서 애드온을 한 번도 불러온 적이 없어도 셸은 <code>kubectl</code>이 거절해야 한다는 것을 알아요. <code>my-workspace addons enable kube</code>가 <code>config.yaml</code>의 <code>kubectl</code> 항목에 <code>fail_closed: true</code>를 적고, 이 줄은 내보낸 작업 공간과 함께 옮겨 가요. 애드온은 상태 폴더의 작은 파일에도 기억돼요. 그래서 다음 경우에도 <code>kubectl</code>이 거절해요.</p>
+<ul>
+<li><code>my-workspace addons enable kube</code> 뒤 첫 셸에서 애드온을 시작할 수 없을 때</li>
+<li>작업 공간을 가져온 새 컴퓨터에서 애드온이 아직 동작하지 않을 때</li>
+<li><code>config.yaml</code>을 읽을 수 없거나(소유자가 다르거나 너무 큰 경우) 해석할 수 없을 때. 이때는 어떤 애드온이 켜져 있는지 알 수 없으므로, 명령을 지키는 애드온은 모두 켜진 것으로 치고 그 명령이 거절해요.</li>
+</ul>
+<p>예전 설정은 <code>my-workspace addons enable kube</code>를 한 번 더 실행하면 <code>fail_closed</code> 줄을 받아요. 줄을 더하고 <code>kubectl marked fail_closed in config.yaml</code>이라고 알려 줘요. 그전까지는 <code>my-workspace doctor</code>가 <code>kubectl is not marked fail_closed in config.yaml</code>이라고 경고해요.</p>
 <p>애드온을 불러오지 못하는 동안에도 <code>mw_kube_prompt</code>는 남아 있고 빨간 <code>[k8s:?]</code>를 보여 줘서 프롬프트는 계속 동작해요. 이 상태에서 빠져나오는 방법은 다음과 같아요.</p>
 <ul>
 <li><code>my-workspace doctor</code>를 실행하세요. 애드온을 왜 불러오지 못했는지, 어떻게 고치는지 알려 줘요.</li>
@@ -648,7 +656,8 @@ note: shared-prod is pinned to context prod
 <li>기본값이나 별칭이 대상을 바꿀 수 있는 kuberc(doctor는 kubectl과 같은 <code>KUBERC</code>를 읽어요)</li>
 <li>없거나 낡은 프롬프트 파일과 고치는 방법 <code>run: kube status</code></li>
 <li>없거나 응답하지 않는 kubectl</li>
-<li>평범한 <code>kubectl</code>이 지켜지지 않는 나란히 두기 방식</li>
+<li>평범한 <code>kubectl</code>이 지켜지지 않는 나란히 두기 방식이나 이름을 바꾼 가드: <code>plain kubectl is not guarded; only kubectl-enhanced is</code></li>
+<li><code>config.yaml</code>이 <code>fail_closed: true</code>로 표시하지 않은 가드: <code>kubectl is not marked fail_closed in config.yaml</code>과 고치는 방법 <code>run my-workspace addons enable kube; it adds the mark</code></li>
 <li>Add-ons 구역에서는 불러오지 못한 애드온: <code>kube did not load: kubectl refuses (fails closed); mw_kube_prompt shows [k8s:?]</code></li>
 </ul>
 <p>자주 만나는 메시지는 <a href="troubleshooting.html#the-kube-add-on">문제 해결</a>에서 설명해요.</p>

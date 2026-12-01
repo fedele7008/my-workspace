@@ -178,7 +178,7 @@ addons:
 <td><code>addons.NAME.wraps</code></td>
 <td>mapping</td>
 <td>none</td>
-<td>For an add-on that wraps a command you already have, such as the rbt or kube add-on: one entry per wrapped command, with <code>mode</code> and <code>original</code>. See <a href="#wrapping-a-command">Wrapping a command</a>.</td>
+<td>For an add-on that wraps a command you already have, such as the rbt or kube add-on: one entry per wrapped command, with <code>mode</code>, <code>original</code> and <code>fail_closed</code>. See <a href="#wrapping-a-command">Wrapping a command</a>.</td>
 </tr>
 <tr>
 <td><code>ui</code></td>
@@ -223,13 +223,20 @@ addons:
 <td><code>rbt-ordinary</code></td>
 <td>Only in <code>override</code> mode: the name of the escape hatch, a function that always runs the real command, untouched.</td>
 </tr>
+<tr>
+<td><code>addons.NAME.wraps.CMD.fail_closed</code></td>
+<td><code>true</code>, <code>false</code></td>
+<td>unset</td>
+<td><code>true</code> makes the wrapper <a href="glossary.html#fail-closed">fail closed</a>: it refuses instead of running the real command when the add-on cannot run, and a new shell defines a refusing <code>CMD</code> even before the add-on has ever loaded. <code>my-workspace addons enable</code> writes it for an add-on that guards its command, such as kube. <code>false</code> or no value leaves it to the add-on, so it cannot switch off a guard the add-on declares.</td>
+</tr>
 </tbody>
 </table>
 </div>
 <p><code>CMD</code> stands for the wrapped command. The default escape hatch is the command name with <code>-ordinary</code> added, and the default side-by-side name is the command name with <code>-enhanced</code> added. Both names are checked like every function name, see <a href="#function-names">Function names</a>: a name that bash, zsh or fish owns, or that another function already uses, is refused.</p>
 <ul>
-<li><code>my-workspace addons enable rbt</code> writes <code>mode: override</code> and <code>original: rbt-ordinary</code> for you when the file has no <code>wraps</code> entry yet. It never changes a <code>wraps</code> entry that is already there.</li>
-<li>A mode other than the two above skips only that wrap, with one warning on stderr that names the key, for example <code>addons.rbt.wraps.rbt.mode: must be override or side-by-side; this wrap is skipped</code>. The add-on's other functions still load.</li>
+<li><code>my-workspace addons enable rbt</code> writes <code>mode: override</code> and <code>original: rbt-ordinary</code> for you when the file has no <code>wraps</code> entry yet. It never changes a <code>mode</code> or <code>original</code> that is already there; for a wrap that fails closed it only adds <code>fail_closed: true</code>.</li>
+<li>A mode other than the two above skips only that wrap, with one warning on stderr that names the key, for example <code>addons.rbt.wraps.rbt.mode: must be override or side-by-side; this wrap is skipped unless it fails closed</code>. The add-on's other functions still load. A wrap that fails closed is never skipped: it uses <code>override</code>.</li>
+<li>When two functions want the same name, both are normally left out. A wrapper that fails closed is the exception: it keeps the name, and only the other one is left out.</li>
 <li>A key under <code>wraps</code> that is not a valid command name is ignored with a warning.</li>
 <li>Open a new shell after a change, because the functions are defined when a shell starts.</li>
 </ul>
@@ -241,8 +248,9 @@ addons:
     wraps:
       kubectl:
         mode: override
-        original: kubectl-ordinary</code></pre>
-<p>Its wrapper <a href="glossary.html#fail-closed">fails closed</a>: when the add-on or the core is broken, <code>kubectl</code> refuses instead of running the real kubectl. In <code>side-by-side</code> mode plain <code>kubectl</code> is not guarded at all. See <a href="addon-kube.html#wrap-modes">The escape hatch and wrap modes</a>.</p>
+        original: kubectl-ordinary
+        fail_closed: true</code></pre>
+<p>Its wrapper <a href="glossary.html#fail-closed">fails closed</a>: when the add-on or the core is broken, <code>kubectl</code> refuses instead of running the real kubectl, and <code>fail_closed: true</code> makes a new shell refuse even where the add-on has never loaded (see <a href="addon-kube.html#fails-closed">When something is broken</a>). In <code>side-by-side</code> mode plain <code>kubectl</code> is not guarded at all. See <a href="addon-kube.html#wrap-modes">The escape hatch and wrap modes</a>.</p>
 <h3 id="kube-yaml"><a class="anchor" href="#kube-yaml">The kube add-on's file: kube.yaml</a></h3>
 <p>The kube add-on keeps your clusters and policies in <code>kube.yaml</code>, next to <code>config.yaml</code>. The <code>kube</code> commands write it for you; open it with <code>my-workspace config edit kube</code> to change a policy, and the file is checked before it is saved. After any change by hand, run <code>kube status</code>, so your prompt sees it too.</p>
 <pre><code class="language-yaml">schema: 1
@@ -838,6 +846,7 @@ my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-r
 <li>Names are checked before anything is written. A shell builtin is always refused. A name that hides a command on your <code>PATH</code> or an alias is refused unless you accept it on purpose. <a href="#function-names">Function names</a> lists every rule.</li>
 <li>An add-on that wraps a command needs that command. <code>my-workspace addons enable rbt</code> looks for <code>rbt</code> on your <code>PATH</code> first, and without it says <code>cannot enable rbt: it wraps rbt, which is not on PATH; install rbt first; nothing was written</code> and exits with 1. Install the command, then run the enable command again.</li>
 <li>In <code>override</code> mode the wrapper takes the name of the command it wraps, so the listing says so and the shadow question is part of enabling: on a terminal one y/N, in a script <code>--yes --allow-shadow rbt</code>. With <code>--yes</code> alone the command refuses, names <code>--allow-shadow rbt</code> and writes nothing. The real command stays reachable under the name of the escape hatch, <code>rbt-ordinary</code> by default. See <a href="#wrapping-a-command">Wrapping a command</a> and the <a href="addon-rbt.html#quick-start">rbt add-on guide</a>.</li>
+<li>For a wrap that <a href="glossary.html#fail-closed">fails closed</a>, such as kubectl in the kube add-on, the listing adds a line saying so, and the command writes <code>fail_closed: true</code> into that wrap's entry. Run on an add-on that is already enabled, it adds a missing <code>fail_closed</code> line and says <code>kubectl marked fail_closed in config.yaml</code>. <code>addons enable</code> and <code>addons disable</code> also keep the add-on's entry in a small file in the state folder up to date, which a new shell uses when <code>config.yaml</code> cannot be read.</li>
 </ul>
 <h3 id="cmd-addons-disable"><a class="anchor" href="#cmd-addons-disable">addons disable</a></h3>
 <p>Turns an add-on off. Your function names and settings stay in the file, so enabling the add-on later brings it back as it was.</p>
