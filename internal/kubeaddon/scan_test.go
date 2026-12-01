@@ -101,6 +101,25 @@ func TestScan(t *testing.T) {
 		// it are then ambiguous, anything else after it is ignored.
 		{[]string{"exec", "pod", "-it", "--", "kubectl", "--context=evil"}, with(found("exec"), func(s *ScanResult) { s.Ambiguous = true })},
 		{[]string{"exec", "pod", "-it", "--", "bash", "-h"}, found("exec")},
+		// A-CR-02: pflag reads a single-dash group letter by letter; booleans
+		// go on, a value letter takes the rest (or the next word), and -s is
+		// the --server shorthand wherever the group reaches it.
+		{[]string{"exec", "-its", "https://prod.example", "web-0", "--", "sh"}, with(found("exec"), func(s *ScanResult) { s.Retarget = true })},
+		{[]string{"exec", "-is=https://prod.example", "web-0"}, with(found("exec"), func(s *ScanResult) { s.Retarget = true })},
+		{[]string{"exec", "-ishttps://prod.example", "web-0"}, with(found("exec"), func(s *ScanResult) { s.Retarget = true })},
+		{[]string{"delete", "-As", "https://prod.example", "pods", "--all"}, with(found("delete"), func(s *ScanResult) { s.Retarget = true })},
+		{[]string{"logs", "-fs", "https://prod.example", "web"}, with(found("logs"), func(s *ScanResult) { s.Retarget = true })},
+		{[]string{"get", "-hs", "https://prod.example"}, with(found("get"), func(s *ScanResult) { s.Retarget = true })},
+		{[]string{"-is", "https://prod.example", "delete", "pod", "x"}, ScanResult{UnknownPre: true, Retarget: true}},
+		{[]string{"get", "-l", "-is", "https://prod.example"}, with(found("get"), func(s *ScanResult) { s.Retarget, s.Ambiguous = true, true })},
+		// A value letter takes the rest of the group: no -s in it.
+		{[]string{"get", "pods", "-ojsonpath={.items[*].status}"}, found("get")},
+		{[]string{"apply", "-fservices.yaml"}, found("apply")},
+		{[]string{"delete", "-Als", "pods"}, found("delete")},
+		{[]string{"proxy", "-ws", "-p", "8001"}, found("proxy")},
+		// A letter the scan cannot vouch for: an s after it may be -s.
+		{[]string{"exec", "-iXs", "https://prod.example", "web-0"}, with(found("exec"), func(s *ScanResult) { s.Ambiguous = true })},
+		{[]string{"myplugin", "-fs", "https://prod.example"}, ScanResult{Word: "myplugin", Ambiguous: true}},
 		// Plugins and kuberc aliases are not in the verb tree.
 		{[]string{"myplugin", "arg"}, ScanResult{Word: "myplugin"}},
 		{[]string{"-n", "x", "myplugin"}, ScanResult{Word: "myplugin"}},
@@ -161,6 +180,21 @@ func TestScanEveryGlobalFlag(t *testing.T) {
 			args := append(append([]string{}, form...), "delete", "pod", "x")
 			if got := Scan(args); len(got.Verb) != 1 || got.Verb[0] != "delete" || got.UnknownPre {
 				t.Errorf("Scan(%q) = %+v, want verb delete", args, got)
+			}
+		}
+	}
+}
+
+// TestShortKindGlobals (A-CR-02): every global shorthand takes a value, for
+// every verb, so a group that reaches -n, -s or -v ends there.
+func TestShortKindGlobals(t *testing.T) {
+	for _, f := range kubectlGlobalFlags {
+		if f.Short == "" {
+			continue
+		}
+		for _, verb := range append([]string{""}, kubectlVerbs...) {
+			if got := shortKind(verb, f.Short[1]); got != shortValue || !f.TakesValue {
+				t.Errorf("shortKind(%q, %q) = %d (flag takes a value: %v), want a value letter", verb, f.Short, got, f.TakesValue)
 			}
 		}
 	}

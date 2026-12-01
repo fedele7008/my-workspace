@@ -1275,3 +1275,28 @@ func TestGuardDryRunBypass(t *testing.T) {
 		wantArgv(t, rec, args...)
 	})
 }
+
+// TestGuardShortGroups (A-CR-02): a -s hidden in a group of shorthands
+// (-its URL, -As=URL) sends kubectl to another server, so a registered
+// non-production context is no longer the target: the call is guarded as an
+// unknown target instead of running at once.
+func TestGuardShortGroups(t *testing.T) {
+	for _, args := range [][]string{
+		{"exec", "-its", "https://prod-api.example.test", "web-0", "--", "sh"},
+		{"delete", "-As=https://prod-api.example.test", "pods", "--all"},
+		{"apply", "-Rs", "https://prod-api.example.test", "-f", "dir/"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			g := newGuardEnv(t, "  production: false\n")
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(args); rc != 1 {
+				t.Errorf("%q rc = %d, want 1 (guarded)", args, rc)
+			}
+			if conf.calls == 1 && !strings.Contains(conf.banner, "UNKNOWN TARGET") {
+				t.Errorf("banner %q, want the unknown-target banner", conf.banner)
+			}
+			wantNoExec(t, rec)
+		})
+	}
+}

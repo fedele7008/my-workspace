@@ -139,6 +139,90 @@ func parseGlobal(tok string) (spec flagSpec, value string, hasValue, ok bool) {
 	return spec, "", false, true
 }
 
+// The kinds of a per-verb shorthand letter (shortKind).
+const (
+	shortUnsure = iota // not known for this verb: the scan cannot vouch for it
+	shortBool          // a boolean: the group goes on after it
+	shortValue         // takes a value: the rest of the group, or the next word
+)
+
+// shortBoolLetters and shortValueLetters classify kubectl v1.37.3's shorthand
+// letters over every verb and sub-verb that defines them (A-CR-02): -A
+// all-namespaces, -R recursive, -i stdin or interactive, -q quiet, -t tty, -w
+// watch, -h help are booleans; -c container(s), -e env, -f filename, -k
+// kustomize, -l selector or labels, -L label-columns, -o output, -p patch or
+// port, -P www-prefix, -r replicas, -u unix-socket and the global -n, -s, -v
+// take a value. The exceptions are logs (-f follow and -p previous are
+// booleans) and proxy (-w www takes a value). TestKubeShorthandOracle checks
+// the classes against `kubectl <verb> --help` of the pinned kubectl; a letter
+// a verb does not define makes kubectl refuse the command, so its class there
+// does not matter.
+const (
+	shortBoolLetters  = "ARhiqtw"
+	shortValueLetters = "cefklLnoprPsuv"
+)
+
+// shortKind is the kind of shorthand letter c for verb (the first word of the
+// verb path, "" when the verb is unknown: then a letter whose kind depends on
+// the verb is unsure).
+func shortKind(verb string, c byte) int {
+	switch {
+	case verb == "logs" && (c == 'f' || c == 'p'):
+		return shortBool
+	case verb == "proxy" && c == 'w':
+		return shortValue
+	case verb == "" && strings.IndexByte("fpw", c) >= 0:
+		return shortUnsure
+	case strings.IndexByte(shortBoolLetters, c) >= 0:
+		return shortBool
+	case strings.IndexByte(shortValueLetters, c) >= 0:
+		return shortValue
+	}
+	return shortUnsure
+}
+
+// shortGroup reads a single-dash token of several letters that is not a known
+// global flag the way pflag does (A-CR-02): a boolean letter goes on to the
+// next one (unless an = follows it, which gives it the rest as its value), a
+// value letter takes the rest of the token (or, at its end, the next word)
+// and ends the group, and s is the --server shorthand: a non-empty rest, or
+// the next word, is its value. A letter the scan cannot vouch for ends the
+// group, and an s in the rest may then be -s, which is ambiguous. It reports
+// whether it took next as the value of -s.
+func (s *ScanResult) shortGroup(tok, next string, hasNext, maybeValue bool, seen map[string]bool) (tookNext bool) {
+	verb := ""
+	if len(s.Verb) > 0 {
+		verb = s.Verb[0]
+	}
+	for j := 1; j < len(tok); j++ {
+		c, rest := tok[j], tok[j+1:]
+		if c == 's' {
+			switch {
+			case rest != "":
+				s.setTarget("--server", rest, maybeValue, seen)
+			case hasNext:
+				s.setTarget("--server", next, maybeValue, seen)
+				return true
+			}
+			return false
+		}
+		switch shortKind(verb, c) {
+		case shortBool:
+			if strings.HasPrefix(rest, "=") {
+				return false
+			}
+		case shortValue:
+			return false
+		default:
+			if strings.IndexByte(rest, 's') >= 0 {
+				s.Ambiguous = true
+			}
+			return false
+		}
+	}
+	return false
+}
+
 // isFlag reports whether tok is a flag token; a lone "-" is a word.
 func isFlag(tok string) bool { return len(tok) > 1 && tok[0] == '-' }
 
@@ -290,6 +374,16 @@ func Scan(args []string) ScanResult {
 			s.UnknownPre = true
 		}
 		state = scanPost
+		if len(tok) > 2 && tok[1] != '-' {
+			next, hasNext := "", i+1 < len(args)
+			if hasNext {
+				next = args[i+1]
+			}
+			if s.shortGroup(tok, next, hasNext, maybeValue, seen) {
+				i++
+				continue
+			}
+		}
 		loose = !strings.Contains(tok, "=")
 	}
 	return s

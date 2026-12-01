@@ -3,6 +3,7 @@ package shelltest
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -127,6 +128,111 @@ func TestKubeDryRunBypassOracle(t *testing.T) {
 			}
 			if _, class := kubeaddon.Classify(kubeaddon.Scan(row.args)); class == kubeaddon.ReadOnly {
 				t.Errorf("Classify(Scan(%q)) = read-only; kubectl writes", row.args)
+			}
+		})
+	}
+}
+
+// helpFlagLine is one flag line of `kubectl <cmd> --help` with a shorthand:
+// "    -A, --all-namespaces=false:" (a string default is quoted).
+var helpFlagLine = regexp.MustCompile(`(?m)^    -([A-Za-z]), --([a-z0-9-]+)=(.*):$`)
+
+// helpCommandHeader starts a list of sub-commands in kubectl's help, such as
+// "Available Commands:" or "Basic Commands (Beginner):".
+var helpCommandHeader = regexp.MustCompile(`^[A-Z][A-Za-z ,()]*Commands( \([^)]*\))?:$`)
+
+// helpCommandLine is one entry of such a list: "  create   Create a resource".
+var helpCommandLine = regexp.MustCompile(`^  ([a-z][a-z0-9-]*)  +\S`)
+
+// helpCommands lists the sub-commands a help text names.
+func helpCommands(help string) []string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(help, "\n") {
+		switch {
+		case helpCommandHeader.MatchString(l):
+			in = true
+		case strings.TrimSpace(l) == "":
+			in = false
+		case in:
+			if m := helpCommandLine.FindStringSubmatch(l); m != nil {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+// TestKubeShorthandOracle (A-CR-02): every shorthand letter of every kubectl
+// command, read from the pinned kubectl's own help, is scanned as pflag reads
+// it. For each command and letter, `<cmd> -<letter>s URL`: after a boolean
+// letter the s is -s (the call is retargeted), after a value letter the s is
+// that letter's value (no retarget, nothing ambiguous). A new letter or a
+// changed kind in a kubectl bump fails here until shortKind follows. The real
+// kubectl also proves the groups the review found: each row contacts the -s
+// server (tag x), and the scan retargets.
+func TestKubeShorthandOracle(t *testing.T) {
+	o := newReviewfixOracle(t)
+	empty := o.h.Path("home-none")
+	if err := os.MkdirAll(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	help := func(path []string) string {
+		t.Helper()
+		r := runRealKubectl(t, empty, []string{"HOME=" + empty, "PATH=/usr/bin:/bin"}, append(append([]string{}, path...), "--help"))
+		if r.rc != 0 {
+			t.Fatalf("kubectl %q --help rc=%d\noutput:\n%s", path, r.rc, r.out)
+		}
+		return r.out
+	}
+	queue := [][]string{nil}
+	letters := 0
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		text := help(path)
+		if len(path) < 3 {
+			for _, c := range helpCommands(text) {
+				next := append(append([]string{}, path...), c)
+				if key := strings.Join(next, " "); !seen[key] && c != "help" {
+					seen[key] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		if len(path) == 0 {
+			continue
+		}
+		for _, m := range helpFlagLine.FindAllStringSubmatch(text, -1) {
+			letters++
+			isBool := m[3] == "false" || m[3] == "true"
+			args := append(append([]string{}, path...), "-"+m[1]+"s", "https://prod.example.test")
+			sc := kubeaddon.Scan(args)
+			switch {
+			case isBool && !sc.Retarget:
+				t.Errorf("kubectl %s: -%s (--%s) is a boolean, so -%ss is -s; Scan(%q) does not retarget", strings.Join(path, " "), m[1], m[2], m[1], args)
+			case !isBool && (sc.Retarget || sc.Ambiguous):
+				t.Errorf("kubectl %s: -%s (--%s=%s) takes a value, so -%ss is its value; Scan(%q) = retarget %v ambiguous %v", strings.Join(path, " "), m[1], m[2], m[3], m[1], args, sc.Retarget, sc.Ambiguous)
+			}
+		}
+	}
+	if len(seen) < 60 || letters < 80 {
+		t.Fatalf("read %d commands and %d shorthand flags from kubectl's help; the help format changed", len(seen), letters)
+	}
+
+	x := o.hs.url("x")
+	for _, args := range [][]string{
+		{"delete", "-As", x, "pods", "--all", "--wait=false"},
+		{"exec", "-is=" + x, "web", "--", "true"},
+		{"logs", "-fs", x, "web"},
+	} {
+		t.Run(strings.Join(args[:2], " "), func(t *testing.T) {
+			if got := o.contacted(t, nil, args); got != "x" {
+				t.Fatalf("kubectl %q contacted %q, want x", args, got)
+			}
+			if sc := kubeaddon.Scan(args); !sc.Retarget {
+				t.Errorf("Scan(%q) does not retarget", args)
 			}
 		})
 	}
