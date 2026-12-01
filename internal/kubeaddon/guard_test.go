@@ -279,36 +279,31 @@ func TestGuardConfirm(t *testing.T) {
 	})
 }
 
-// TestGuardUnknownTarget (D-22 tracer half, T-05-02): whatever makes the target
-// unknown, a confirm verb is blocked without asking and kubectl never runs.
+// TestGuardUnknownTarget (KUBE-04, D-22, T-05-02, T-05-26): the guard
+// resolves the target like kubectl. A target that cannot be identified at all
+// (no context name to type) is blocked without asking; an unknown target with a
+// context name asks for that name under the UNKNOWN TARGET banner; and a flag
+// that picks a registered (file, context) pair is that registered cluster.
 func TestGuardUnknownTarget(t *testing.T) {
 	args := []string{"delete", "pod", "x"}
+	type setup func(t *testing.T, g *guardEnv) []string
 	for _, c := range []struct {
 		name  string
-		setup func(t *testing.T, g *guardEnv) []string
+		setup setup
 	}{
 		{"registry unreadable", func(t *testing.T, g *guardEnv) []string { g.registry = t.TempDir(); return args }},
 		{"registry bad schema", func(t *testing.T, g *guardEnv) []string { g.writeRegistry(t, "schema: 9\n"); return args }},
-		{"not registered", func(t *testing.T, g *guardEnv) []string { g.writeRegistry(t, "schema: 1\nclusters: []\n"); return args }},
-		{"other context", func(t *testing.T, g *guardEnv) []string {
-			g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: other\n")
-			return args
-		}},
 		{"kubeconfig missing", func(t *testing.T, g *guardEnv) []string {
 			g.env["KUBECONFIG"] = filepath.Join(g.home, "nope.yaml")
 			return args
 		}},
-		{"several files", func(t *testing.T, g *guardEnv) []string {
-			g.env["KUBECONFIG"] = g.kubeconfig + string(os.PathListSeparator) + g.kubeconfig
-			return args
-		}},
 		{"default kubeconfig absent", func(t *testing.T, g *guardEnv) []string { delete(g.env, "KUBECONFIG"); return args }},
-		{"--context", func(t *testing.T, g *guardEnv) []string { return append(args, "--context", "prod-eu") }},
-		{"--kubeconfig=", func(t *testing.T, g *guardEnv) []string { return append(args, "--kubeconfig="+g.kubeconfig) }},
-		{"-s", func(t *testing.T, g *guardEnv) []string { return append(args, "-shttps://x.example.test") }},
-		{"--cluster", func(t *testing.T, g *guardEnv) []string { return append(args, "--cluster=prod-eu") }},
+		{"--kubeconfig missing", func(t *testing.T, g *guardEnv) []string {
+			return append(args, "--kubeconfig", filepath.Join(g.home, "nope.yaml"))
+		}},
+		{"ambiguous --context", func(t *testing.T, g *guardEnv) []string { return append(args, "-l", "--context=prod-eu") }},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run("blocked/"+c.name, func(t *testing.T) {
 			g := newGuardEnv(t, "  production: false\n")
 			a := c.setup(t, g)
 			rec := stubKubectl(t)
@@ -318,12 +313,101 @@ func TestGuardUnknownTarget(t *testing.T) {
 			}
 			wantNoExec(t, rec)
 			if conf.calls != 0 {
-				t.Error("an unknown target asked for confirmation; the tracer blocks it")
+				t.Error("a target with no context name to type asked for confirmation")
 			}
-			if !strings.Contains(g.stderr.String(), "the target cluster is unknown") {
+			if !strings.Contains(g.stderr.String(), "blocked") {
 				t.Errorf("stderr = %q", g.stderr.String())
 			}
 			wantFits(t, g.stderr.String())
+		})
+	}
+	for _, c := range []struct {
+		name, ctx string
+		setup     setup
+	}{
+		{"not registered", "prod-eu", func(t *testing.T, g *guardEnv) []string { g.writeRegistry(t, "schema: 1\nclusters: []\n"); return args }},
+		{"other context", "prod-eu", func(t *testing.T, g *guardEnv) []string {
+			g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: other\n  production: false\n")
+			return args
+		}},
+		{"several files", "prod-eu", func(t *testing.T, g *guardEnv) []string {
+			g.env["KUBECONFIG"] = g.kubeconfig + string(os.PathListSeparator) + g.kubeconfig
+			return args
+		}},
+		{"--context unregistered", "other", func(t *testing.T, g *guardEnv) []string { return append(args, "--context", "other") }},
+		{"-s", "prod-eu", func(t *testing.T, g *guardEnv) []string { return append(args, "-shttps://x.example.test") }},
+		{"--cluster", "prod-eu", func(t *testing.T, g *guardEnv) []string { return append(args, "--cluster=prod-eu") }},
+	} {
+		t.Run("confirm/"+c.name, func(t *testing.T) {
+			g := newGuardEnv(t, "  production: false\n")
+			a := c.setup(t, g)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(a); rc != 1 {
+				t.Errorf("rc = %d, want 1 (cancelled)\nstderr: %s", rc, g.stderr.String())
+			}
+			wantNoExec(t, rec)
+			if conf.calls != 1 || conf.want != c.ctx {
+				t.Fatalf("confirm asked %d time(s) for %q, want once for %q", conf.calls, conf.want, c.ctx)
+			}
+			for _, want := range []string{"UNKNOWN TARGET (treated as production)", "context " + c.ctx,
+				"Type the context name to run it, or press Enter to cancel:"} {
+				if !strings.Contains(conf.banner, want) {
+					t.Errorf("banner lacks %q:\n%s", want, conf.banner)
+				}
+			}
+			if strings.Contains(conf.banner, "PRODUCTION  ") {
+				t.Errorf("an unknown target shows the registered banner:\n%s", conf.banner)
+			}
+			wantFits(t, g.stderr.String())
+		})
+	}
+	t.Run("confirmed unknown runs kubectl unchanged", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		g.env["KUBECONFIG"] = g.kubeconfig + string(os.PathListSeparator) + g.kubeconfig
+		rec := stubKubectl(t)
+		stubTypedName(t, true, true)
+		if rc := g.app().guard(args); rc != 0 {
+			t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, args...)
+	})
+	for _, c := range []struct {
+		name  string
+		setup setup
+	}{
+		{"--context registered", func(t *testing.T, g *guardEnv) []string { return append(args, "--context", "prod-eu") }},
+		{"--kubeconfig registered", func(t *testing.T, g *guardEnv) []string {
+			g.env["KUBECONFIG"] = filepath.Join(g.home, "nope.yaml")
+			return append(args, "--kubeconfig="+g.kubeconfig)
+		}},
+		{"--context and --kubeconfig", func(t *testing.T, g *guardEnv) []string {
+			delete(g.env, "KUBECONFIG")
+			return append(args, "--context=prod-eu", "--kubeconfig", g.kubeconfig)
+		}},
+		{"default kubeconfig is a symlink to it", func(t *testing.T, g *guardEnv) []string {
+			delete(g.env, "KUBECONFIG")
+			if err := os.MkdirAll(filepath.Join(g.home, ".kube"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(g.kubeconfig, filepath.Join(g.home, ".kube", "config")); err != nil {
+				t.Fatal(err)
+			}
+			return args
+		}},
+	} {
+		t.Run("registered/"+c.name, func(t *testing.T) {
+			g := newGuardEnv(t, "  production: false\n")
+			a := c.setup(t, g)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(a); rc != 0 {
+				t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+			}
+			wantArgv(t, rec, a...)
+			if conf.calls != 0 {
+				t.Error("a registered non-production target asked for confirmation")
+			}
 		})
 	}
 	t.Run("after --", func(t *testing.T) {

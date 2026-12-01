@@ -1,0 +1,201 @@
+package kubeaddon
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+)
+
+// Target is the effective target kubectl would use for one call, worked out
+// the way kubectl v1.37.3 does (KUBE-04, RESEARCH Pattern 2) from the scanned
+// flags, $KUBECONFIG and the kubeconfig files, without running kubectl. It
+// says what it can show (the file, context and server) and every reason the
+// registry cannot vouch for it.
+type Target struct {
+	// Files is the kubeconfig file list: the --kubeconfig path, the non-empty
+	// $KUBECONFIG entries, or $HOME/.kube/config.
+	Files []string
+	// File is the one file when the list has exactly one entry ("" otherwise).
+	File string
+	// Context is the context kubectl would use ("" when none can be named);
+	// Server is that context's server from the merged files ("" when unknown or
+	// when a flag replaces it).
+	Context, Server string
+	// Multi: the list has more than one entry, so the merge picks values from
+	// several files and the registry cannot vouch for the result.
+	Multi bool
+	// Retarget: --server/-s/--cluster (or, see kubercRetargets, a kuberc
+	// default) may send kubectl elsewhere than the context says.
+	Retarget bool
+	// Unresolvable: kubectl would not reach the context's server: no file
+	// exists, no context is set or the context is not defined, HOME is unset,
+	// or the scan cannot say which value kubectl takes.
+	Unresolvable bool
+	// Problem: a file that exists cannot be read or does not parse (kubectl
+	// refuses to run then), or a kuberc that cannot be read.
+	Problem string
+	// why is the one reason shown to the user, the most serious one first.
+	why string
+}
+
+// Why is the reason the target is not a registered one, for a message line
+// ("" when nothing is wrong with it; then only the registry can say whether
+// it is known).
+func (t Target) Why() string { return t.why }
+
+// Resolve works out the target kubectl would use (KUBE-04):
+//
+//  1. the file list: a non-empty --kubeconfig is exactly one path, never split
+//     and never merged; else a non-empty $KUBECONFIG split by the list
+//     separator with empty entries dropped; else $HOME/.kube/config;
+//  2. each file in order: a missing one is skipped as kubectl does, one that
+//     cannot be read or parsed sets Problem; names merge first-wins and the
+//     first file that sets current-context gives it;
+//  3. the context: a non-empty --context, else the merged current-context;
+//     the server is that context's cluster's server.
+//
+// It reads files only and never runs kubectl (no recursion, no exec-credential
+// plugins). The registry match is Registry.Match's job.
+func Resolve(s ScanResult, getenv func(string) string, home string) Target {
+	var t Target
+	unresolved := ""
+	fail := func(why string) {
+		if !t.Unresolvable {
+			t.Unresolvable, unresolved = true, why
+		}
+	}
+	explicit := s.Kubeconfig != ""
+	switch {
+	case explicit:
+		t.Files = []string{s.Kubeconfig}
+	case getenv("KUBECONFIG") != "":
+		for _, p := range filepath.SplitList(getenv("KUBECONFIG")) {
+			if p != "" {
+				t.Files = append(t.Files, p)
+			}
+		}
+		if len(t.Files) == 0 {
+			// kubectl takes the list as given: nothing to load, so it talks to
+			// localhost:8080, never to ~/.kube/config.
+			fail("KUBECONFIG names no file")
+		}
+	case home == "":
+		fail("HOME is not set, so there is no kubeconfig")
+	default:
+		t.Files = []string{filepath.Join(home, ".kube", "config")}
+	}
+	switch len(t.Files) {
+	case 0:
+	case 1:
+		t.File = t.Files[0]
+	default:
+		t.Multi = true
+	}
+
+	merged := Kubeconfig{Contexts: map[string]string{}, Servers: map[string]string{}}
+	loaded := 0
+	for _, f := range t.Files {
+		data, err := readKubeconfig(f)
+		if errors.Is(err, os.ErrNotExist) {
+			// --kubeconfig=missing stops kubectl before any request;
+			// KUBECONFIG=missing runs against localhost:8080 (Pitfall 7).
+			// Both have no target to show.
+			continue
+		}
+		if err == nil {
+			var k Kubeconfig
+			if k, err = ParseKubeconfig(data); err == nil {
+				loaded++
+				mergeKubeconfig(&merged, k)
+				continue
+			}
+		}
+		if t.Problem == "" {
+			t.Problem = "a kubeconfig cannot be read or does not parse"
+		}
+	}
+	if loaded == 0 && t.Problem == "" && len(t.Files) > 0 {
+		fail("no kubeconfig file exists")
+	}
+
+	if s.Ambiguous {
+		// A target flag may be another flag's value: whichever reading kubectl
+		// takes, no context name can be vouched for, so none is shown.
+		t.Unresolvable, unresolved = true, "a target flag may be the value of another flag"
+	} else {
+		t.Context = s.Context
+		if t.Context == "" {
+			t.Context = merged.CurrentContext
+		}
+		switch server, ok := merged.ServerOf(t.Context); {
+		case t.Context == "":
+			fail("no current context is set")
+		case !ok || server == "":
+			fail("the context is not defined in the kubeconfig")
+		default:
+			t.Server = server
+		}
+	}
+	if s.Retarget {
+		t.Retarget = true
+		t.Server = ""
+	}
+
+	switch {
+	case t.Unresolvable && t.Problem != "" && t.Context == "":
+		t.why = t.Problem
+	case t.Unresolvable:
+		t.why = unresolved
+	case t.Retarget:
+		t.why = "--server or --cluster is given"
+	case t.Problem != "":
+		t.why = t.Problem
+	case t.Multi:
+		t.why = "KUBECONFIG lists several files"
+	}
+	return t
+}
+
+// mergeKubeconfig merges k into m the way kubectl merges a file list: the
+// first file that sets current-context gives it, and the first definition of a
+// context or cluster name wins.
+func mergeKubeconfig(m *Kubeconfig, k Kubeconfig) {
+	if m.CurrentContext == "" {
+		m.CurrentContext = k.CurrentContext
+	}
+	for name, cl := range k.Contexts {
+		if _, dup := m.Contexts[name]; !dup {
+			m.Contexts[name] = cl
+		}
+	}
+	for name, srv := range k.Servers {
+		if _, dup := m.Servers[name]; !dup {
+			m.Servers[name] = srv
+		}
+	}
+}
+
+// Match is the registered cluster the target is, if any: the target is a
+// single file that os.SameFile's the entry's kubeconfig (so a symlink to it
+// counts) and its context equals the entry's context. A multi-file,
+// retargeted, unresolvable or problem target never matches: it is unknown,
+// which is production (KUBE-04, D-22).
+func (r Registry) Match(t Target) (Cluster, bool) {
+	if t.Multi || t.Retarget || t.Unresolvable || t.Problem != "" || t.File == "" || t.Context == "" {
+		return Cluster{}, false
+	}
+	fi, err := os.Stat(t.File)
+	if err != nil {
+		return Cluster{}, false
+	}
+	for _, c := range r.Clusters {
+		if c.Context != t.Context {
+			continue
+		}
+		st, err := os.Stat(c.Kubeconfig)
+		if err == nil && os.SameFile(fi, st) {
+			return c, true
+		}
+	}
+	return Cluster{}, false
+}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -51,8 +50,8 @@ func fault(phase string) {
 //  2. the target is resolved; a registered non-production target runs kubectl;
 //  3. on a production or unknown target the verb's action decides: allow runs,
 //     warn warns and runs, block refuses, confirm asks for the typed cluster name
-//     on /dev/tty (an unknown target on a confirm verb is blocked in the tracer;
-//     a later plan adds the typed-context confirm of D-22).
+//     on /dev/tty; on an unknown target it asks for the context name kubectl
+//     would use, and blocks when no such name can be read (D-22).
 func (a *App) guard(args []string) (code int) {
 	defer func() {
 		r := recover()
@@ -92,14 +91,20 @@ func (a *App) guard(args []string) (code int) {
 		fmt.Fprintf(a.Stderr, "%s: blocked: %s is not allowed on production %s\n", a.name("kubectl"), shownVerb(verb), t.label())
 		return 1
 	}
-	if t.cluster == nil {
+	want := ""
+	if t.cluster != nil {
+		want = t.cluster.Name
+	} else if !t.blockOnly {
+		want = t.context
+	}
+	if want == "" {
 		// Three lines, so each stays within 80 columns whatever the reason.
 		fmt.Fprintf(a.Stderr, "%s: blocked: the target cluster is unknown\n", a.name("kubectl"))
 		fmt.Fprintf(a.Stderr, "%s: %s\n", a.name("kubectl"), t.why)
 		fmt.Fprintf(a.Stderr, "%s: an unknown target counts as production\n", a.name("kubectl"))
 		return 1
 	}
-	ok, haveTTY := typedName(a.banner(t, args), t.cluster.Name)
+	ok, haveTTY := typedName(a.banner(t, args), want)
 	fault("confirmed")
 	switch {
 	case !haveTTY:
@@ -122,13 +127,18 @@ func shownVerb(verb string) string {
 
 // target is the guard's view of what kubectl would talk to: the registered
 // cluster whose kubeconfig file (by os.SameFile) and context match the resolved
-// pair, or nil with the reason it is unknown.
+// pair, or nil with the reason it is unknown. For an unknown target, context
+// and server are what Resolve could read, for the banner; context is "" when
+// no name can be vouched for (then the command is blocked, D-22). blockOnly is
+// set when the registry itself is unusable: no policy can be read, so an
+// unknown confirm verb is blocked rather than confirmed.
 type target struct {
-	cluster *Cluster
-	global  map[string]string
-	context string
-	server  string
-	why     string
+	cluster   *Cluster
+	global    map[string]string
+	context   string
+	server    string
+	why       string
+	blockOnly bool
 }
 
 // label is the target for a message: the cluster name, or "an unknown target".
@@ -139,98 +149,71 @@ func (t target) label() string {
 	return matcher.Sanitize(t.cluster.Name)
 }
 
-// resolveTarget resolves the target from the scan, $KUBECONFIG, the kubeconfig
-// file and the registry. Anything it cannot pin to exactly one registered
-// (file, context) pair is unknown. A registry that cannot be read or does not
-// validate is never trusted, not even for its non-production entries: it gets
-// a warning line and every target is unknown (fail safe). A target flag is
-// unknown in the tracer (Plan 09 resolves --kubeconfig, --context and kuberc).
+// resolveTarget resolves the target from the scan, the environment, the
+// kubeconfig files and the registry (Resolve, then Registry.Match). The
+// registry is loaded first: one that cannot be read or does not validate is
+// never trusted, not even for its non-production entries: it gets a warning
+// line and the target is unknown with nothing to confirm (fail safe).
 func (a *App) resolveTarget(s ScanResult) target {
-	unknown := func(why string) target { return target{why: why} }
 	reg, err := LoadRegistry(a.Ctx.AddonConfig)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "%s: warning: kube.yaml cannot be read or is invalid (see: %s ls)\n", a.name("kubectl"), a.name("kube"))
-		return unknown("kube.yaml is unusable, so no cluster is known")
+		return target{why: "kube.yaml is unusable, so no cluster is known", blockOnly: true}
 	}
-	switch {
-	case s.Ambiguous:
-		return unknown("a target flag may be the value of another flag")
-	case s.Retarget:
-		return unknown("--server or --cluster is given")
-	case s.Kubeconfig != "":
-		return unknown("--kubeconfig is given")
-	case s.Context != "":
-		return unknown("--context is given")
-	case s.Kuberc != "":
-		return unknown("--kuberc is given")
+	rt := Resolve(s, a.Getenv, a.Home)
+	if s.Kuberc != "" && rt.why == "" {
+		// Plan 09 task 2 reads the kuberc; until then it is unknown.
+		return target{context: rt.Context, server: rt.Server, why: "--kuberc is given"}
 	}
-	file := ""
-	var files []string
-	for _, p := range filepath.SplitList(a.Getenv("KUBECONFIG")) {
-		if p != "" {
-			files = append(files, p)
-		}
-	}
-	switch len(files) {
-	case 0:
-		file = filepath.Join(a.Home, ".kube", "config")
-	case 1:
-		file = files[0]
-	default:
-		return unknown("KUBECONFIG lists several files")
-	}
-	data, err := readKubeconfig(file)
-	if err != nil {
-		return unknown("the kubeconfig cannot be read")
-	}
-	kc, err := ParseKubeconfig(data)
-	if err != nil {
-		return unknown("the kubeconfig does not parse")
-	}
-	if kc.CurrentContext == "" {
-		return unknown("the kubeconfig has no current context")
-	}
-	fi, err := os.Stat(file)
-	if err != nil {
-		return unknown("the kubeconfig cannot be read")
-	}
-	for i := range reg.Clusters {
-		c := &reg.Clusters[i]
-		if c.Context != kc.CurrentContext {
-			continue
-		}
-		st, err := os.Stat(c.Kubeconfig)
-		if err != nil || !os.SameFile(fi, st) {
-			continue
-		}
-		server := kc.Server(kc.CurrentContext)
+	if c, ok := reg.Match(rt); ok && s.Kuberc == "" {
+		server := rt.Server
 		if server == "" {
 			server = c.Server
 		}
-		return target{cluster: c, global: reg.Policy, context: kc.CurrentContext, server: server}
+		return target{cluster: &c, global: reg.Policy, context: rt.Context, server: server}
 	}
-	return unknown("the cluster is not in the kube registry")
+	why := rt.Why()
+	if why == "" {
+		why = "the cluster is not in the kube registry"
+	}
+	return target{context: rt.Context, server: rt.Server, why: why}
 }
 
-// banner is the confirm text written to the terminal (D-13, D-26): PRODUCTION
-// (red unless NO_COLOR is set), the cluster name and server, the kubectl command
-// exactly as it will run, and the question. Every shown word is cleaned of
-// terminal controls, since names and servers come from files (T-05-04).
+// banner is the confirm text written to the terminal (D-13, D-22, D-26). For a
+// registered cluster: PRODUCTION (red unless NO_COLOR is set), the cluster name
+// and server, and the question for the cluster name. For an unknown target:
+// UNKNOWN TARGET (treated as production), why it is unknown, the context and
+// server when known, and the question for the context name. Then the kubectl
+// command exactly as it will run. Every shown word is cleaned of terminal
+// controls, since names and servers come from files (T-05-04, T-05-28).
 func (a *App) banner(t target, args []string) string {
-	prod := "PRODUCTION"
-	if a.Getenv("NO_COLOR") == "" {
-		prod = "\x1b[1;31mPRODUCTION\x1b[0m"
+	red := func(s string) string {
+		if a.Getenv("NO_COLOR") == "" {
+			return "\x1b[1;31m" + s + "\x1b[0m"
+		}
+		return s
 	}
-	head := "  " + prod + "  " + matcher.Sanitize(t.cluster.Name)
-	if t.server != "" {
-		head += "  (" + matcher.Sanitize(t.server) + ")"
+	var head, ask string
+	if t.cluster != nil {
+		head = "  " + red("PRODUCTION") + "  " + matcher.Sanitize(t.cluster.Name)
+		if t.server != "" {
+			head += "  (" + matcher.Sanitize(t.server) + ")"
+		}
+		ask = "Type the cluster name to run it, or press Enter to cancel:"
+	} else {
+		head = "  " + red("UNKNOWN TARGET (treated as production)") + "\n  " + matcher.Sanitize(t.why) +
+			"\n  context " + matcher.Sanitize(t.context)
+		if t.server != "" {
+			head += "\n  server  " + matcher.Sanitize(t.server)
+		}
+		ask = "Type the context name to run it, or press Enter to cancel:"
 	}
 	words := []string{"kubectl"}
 	for _, w := range args {
 		words = append(words, shellarg.Quote(matcher.Sanitize(w)))
 	}
 	return "\n" + head + "\n  " + strings.Join(words, " ") +
-		"\n\n  Type the cluster name to run it, or press Enter to cancel:\n  > "
+		"\n\n  " + ask + "\n  > "
 }
 
 // runKubectl replaces the process with real kubectl, the arguments unchanged
