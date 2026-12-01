@@ -12,6 +12,21 @@ ENV CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+# The real kubectl v1.37.3 for the oracle shell tests (D-31), for this image's
+# architecture, checked against the sha256 pinned in tools/kube-oracle
+# (TestKubectlPins keeps both in step) before it is kept. Lanes find it at
+# /opt/mw/fixtures/real/kubectl, off the default PATH, and run it only against a
+# loopback server: the lanes have no network. It is fetched before the sources
+# are copied, so a source change does not download it again.
+RUN case "$(uname -m)" in \
+      aarch64) KARCH=arm64 KSHA=da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f ;; \
+      x86_64)  KARCH=amd64 KSHA=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c ;; \
+      *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.37.3/bin/linux/${KARCH}/kubectl" \
+ && echo "${KSHA}  /tmp/kubectl" | sha256sum -c - \
+ && install -D -m 0755 /tmp/kubectl /out/fixtures/real/kubectl \
+ && rm /tmp/kubectl
 COPY cmd ./cmd
 COPY pkg ./pkg
 COPY internal ./internal
