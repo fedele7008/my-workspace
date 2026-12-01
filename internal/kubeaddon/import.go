@@ -47,9 +47,9 @@ type kubeBundle struct {
 // a copy that is not a kubeconfig, or a registry that breaks a rule of
 // kube.yaml fails the call before anything is written.
 //
-//   - A cluster whose name is new is added exactly as exported: production
-//     flag (an absent one stays absent, which is production), color, policy,
-//     context, pinned. A name this machine already has is kept and reported
+//   - A cluster whose name is new is added as exported: production flag (an
+//     absent one stays absent, which is production), color, policy, context,
+//     pinned, bar the rules below. A name this machine already has is kept and reported
 //     `kept local entry`, naming the fields that differ. A new copied cluster
 //     whose copy's name is taken by a different file is skipped with a
 //     warning: an entry over it would label a file the bundle never saw.
@@ -60,6 +60,10 @@ type kubeBundle struct {
 //     neutral, the built-in table applies.
 //   - A new pointed entry at ~/.kube/config is skipped: kc --global replaces
 //     that path (B-CR-01).
+//   - A new pointed entry marked production: false keeps the mark only when
+//     its file here selects the server the bundle recorded for its context;
+//     otherwise it is imported as production, with the prod off hint
+//     (B-WR-03).
 //   - A copied kubeconfig is written under <config>/kube (0700) with mode 0600,
 //     created with O_EXCL through os.Root: a file already there is never
 //     overwritten (identical bytes are reported unchanged, others kept).
@@ -356,6 +360,7 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 	}
 
 	for _, bc := range b.reg.Clusters {
+		why := "" // set when a non-production entry is imported as production
 		entry, local := findCluster(cur, bc.Name)
 		if local {
 			if diff := clusterDiff(entry, bc); len(diff) > 0 {
@@ -385,9 +390,18 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 			if dropRelaxing(&m, node, bc, global) {
 				relaxed = true
 			}
+			note := ""
+			if !bc.Copied && !bc.IsProduction() {
+				if why = nonProdMismatch(bc); why != "" {
+					// B-WR-03: the path may hold another cluster here;
+					// absent is production.
+					yamlio.MapDelete(node, "production")
+					note = "imported as production"
+				}
+			}
 			yamlio.SeqAppend(clusterSeq(root), node)
 			m.changed = true
-			m.add("add", "cluster", bc.Name, "")
+			m.add("add", "cluster", bc.Name, note)
 			entry = bc
 		}
 
@@ -416,12 +430,43 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 				m.warnings = append(m.warnings, fmt.Sprintf("%s: %s is missing", bc.Name, matcher.Sanitize(collapseHome(bc.Kubeconfig, a.Home))), fix)
 			}
 		}
+		if why != "" {
+			m.warnings = append(m.warnings, bc.Name+": imported as production"+why,
+				fmt.Sprintf("%s: once it is right: %s prod off %s", bc.Name, kube, bc.Name))
+		}
 	}
 	if relaxed {
 		m.warnings = append(m.warnings, "some policy keys were not imported: they relax the guard here",
 			"add them by hand if you mean them: my-workspace config edit kube")
 	}
 	return m
+}
+
+// nonProdMismatch is why the non-production mark of bc, a pointed entry of
+// the bundle, cannot be kept on this machine, as the tail of "imported as
+// production...", or "" when its file here selects the server the bundle
+// recorded for its context (B-WR-03). The same path can hold another
+// cluster's kubeconfig here, and the mark would then cover that cluster.
+func nonProdMismatch(bc Cluster) string {
+	data, err := readKubeconfig(bc.Kubeconfig)
+	if err != nil {
+		return " until its file is checked here"
+	}
+	if bc.Server == "" {
+		return ": the bundle recorded no server"
+	}
+	k, err := ParseKubeconfig(data)
+	if err != nil {
+		return ": its file here is not a kubeconfig"
+	}
+	server, ok := k.ServerOf(bc.Context)
+	switch {
+	case !ok:
+		return ": its file here lacks its context"
+	case server != bc.Server:
+		return ": its file here has another server"
+	}
+	return ""
 }
 
 // noteRelaxes is the report note of a bundle policy key that is not added

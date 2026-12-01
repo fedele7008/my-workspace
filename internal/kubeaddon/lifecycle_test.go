@@ -370,7 +370,9 @@ func TestImportRoundTrip(t *testing.T) {
 			t.Errorf("%s %s: %+v, want %s", want.kind, want.subject, c, want.action)
 		}
 	}
-	wantWarn := []string{"dev-us: ~/kc/dev-us.yaml is missing", "dev-us: fix with: kube add dev-us NEWPATH"}
+	wantWarn := []string{"dev-us: ~/kc/dev-us.yaml is missing", "dev-us: fix with: kube add dev-us NEWPATH",
+		"dev-us: imported as production until its file is checked here",
+		"dev-us: once it is right: kube prod off dev-us"}
 	if !slices.Equal(res.Warnings, wantWarn) {
 		t.Errorf("warnings = %q, want %q", res.Warnings, wantWarn)
 	}
@@ -389,14 +391,14 @@ func TestImportRoundTrip(t *testing.T) {
 	if c, _ := findCluster(r, "prod-eu"); c.Kubeconfig != copyPath(b.cfg, "prod-eu") || !c.Copied || c.Production != nil {
 		t.Errorf("prod-eu = %+v", c)
 	}
-	if c, _ := findCluster(r, "dev-us"); c.Kubeconfig != filepath.Join(b.home, "kc", "dev-us.yaml") || c.IsProduction() || c.Color != "yellow" || c.Policy["delete"] != "block" {
+	if c, _ := findCluster(r, "dev-us"); c.Kubeconfig != filepath.Join(b.home, "kc", "dev-us.yaml") || !c.IsProduction() || c.Color != "yellow" || c.Policy["delete"] != "block" {
 		t.Errorf("dev-us = %+v", c)
 	}
 	if r.Policy["drain"] != "block" {
 		t.Errorf("global policy = %v", r.Policy)
 	}
 	idx := slurpFile(t, promptIndexPath(b.state))
-	if !strings.Contains(idx, "prod-eu\t1\t-\t0\t"+copyPath(b.cfg, "prod-eu")+"\n") || !strings.Contains(idx, "dev-us\t0\tyellow\t0\t") {
+	if !strings.Contains(idx, "prod-eu\t1\t-\t0\t"+copyPath(b.cfg, "prod-eu")+"\n") || !strings.Contains(idx, "dev-us\t1\tyellow\t0\t") {
 		t.Errorf("prompt index:\n%s", idx)
 	}
 
@@ -406,7 +408,9 @@ func TestImportRoundTrip(t *testing.T) {
 		t.Fatalf("second Import: %v", err)
 	}
 	for _, c := range res.Changes {
-		if c.Action != "same" {
+		// dev-us was imported as production (its file is missing here), so
+		// the bundle's production: false now differs from the local entry.
+		if c.Action != "same" && (c.Subject != "dev-us" || c.Note != "kept local entry; differs in production") {
 			t.Errorf("second import: %+v", c)
 		}
 	}
@@ -554,9 +558,10 @@ func TestImportNeverOverwrites(t *testing.T) {
 // production) and an explicit false stays false (KUBE-01).
 func TestImportProductionKept(t *testing.T) {
 	b := newLCWorld(t)
+	b.put(t, filepath.Join(b.home, "kc", "off.yaml"), []byte(kubeconfigBody("off", "off")))
 	payload := "schema: 1\nclusters:\n" +
 		"  - name: plain\n    kubeconfig: ~/kc/plain.yaml\n    context: plain\n" +
-		"  - name: off\n    kubeconfig: ~/kc/off.yaml\n    context: off\n    production: false\n" +
+		"  - name: off\n    kubeconfig: ~/kc/off.yaml\n    context: off\n    server: https://api.off.example.test\n    production: false\n" +
 		"  - name: on\n    kubeconfig: /srv/kc/on.yaml\n    context: on\n    production: true\n"
 	if _, err := b.imp(t, []protocol.PayloadFile{{Path: "kube.yaml", Mode: 0o600, Data: []byte(payload)}}, false); err != nil {
 		t.Fatal(err)
@@ -601,7 +606,7 @@ func TestImportDryRun(t *testing.T) {
 	if c, _ := changeOf(res, "cluster", "dev-us"); c.Action != "add" {
 		t.Errorf("dev-us change = %+v", c)
 	}
-	if !slices.Equal(res.BackedUp, []string{"kube.yaml"}) || len(res.Warnings) != 2 {
+	if !slices.Equal(res.BackedUp, []string{"kube.yaml"}) || len(res.Warnings) != 4 {
 		t.Errorf("backed up %q warnings %q", res.BackedUp, res.Warnings)
 	}
 	real, err := b.imp(t, files, false)
@@ -757,5 +762,67 @@ func TestImportPolicyNeverRelaxes(t *testing.T) {
 		if len("import: kube: "+w) > 80 {
 			t.Errorf("warning over 80 columns: %q", w)
 		}
+	}
+}
+
+// TestImportNonProdChecked (B-WR-03): a new pointed entry marked not
+// production keeps that mark only when its file here selects the recorded
+// server for its context; otherwise (missing file, another server, no such
+// context, no recorded server, not a kubeconfig) it is imported as
+// production with the prod off hint. A copied entry carries its own bytes.
+func TestImportNonProdChecked(t *testing.T) {
+	b := newLCWorld(t)
+	b.withNames(t)
+	b.put(t, filepath.Join(b.home, "kc", "same.yaml"), []byte(kubeconfigBody("same", "same")))
+	b.put(t, filepath.Join(b.home, "kc", "moved.yaml"), []byte(strings.ReplaceAll(kubeconfigBody("moved", "moved"), "api.moved", "api.prod")))
+	b.put(t, filepath.Join(b.home, "kc", "noctx.yaml"), []byte(kubeconfigBody("other", "other")))
+	b.put(t, filepath.Join(b.home, "kc", "noserver.yaml"), []byte(kubeconfigBody("noserver", "noserver")))
+	b.put(t, filepath.Join(b.home, "kc", "junk.yaml"), []byte("clusters: [unclosed\n"))
+	entry := func(name, server string) string {
+		e := "  - name: " + name + "\n    kubeconfig: ~/kc/" + name + ".yaml\n    context: " + name + "\n"
+		if server != "" {
+			e += "    server: " + server + "\n"
+		}
+		return e + "    production: false\n"
+	}
+	payload := "schema: 1\nclusters:\n" +
+		entry("same", "https://api.same.example.test") +
+		entry("moved", "https://api.moved.example.test") +
+		entry("noctx", "https://api.noctx.example.test") +
+		entry("noserver", "") +
+		entry("junk", "https://api.junk.example.test") +
+		entry("gone", "https://api.gone.example.test")
+	res, err := b.imp(t, []protocol.PayloadFile{{Path: "kube.yaml", Mode: 0o600, Data: []byte(payload)}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := mustLoad(t, b)
+	for name, prod := range map[string]bool{"same": false, "moved": true, "noctx": true, "noserver": true, "junk": true, "gone": true} {
+		c, ok := findCluster(r, name)
+		if !ok || c.IsProduction() != prod {
+			t.Errorf("%s: found %v production %v, want %v", name, ok, c.IsProduction(), prod)
+		}
+		ch, _ := changeOf(res, "cluster", name)
+		if wantNote := map[bool]string{true: "imported as production", false: ""}[prod]; ch.Action != "add" || ch.Note != wantNote {
+			t.Errorf("%s change = %+v", name, ch)
+		}
+	}
+	for _, want := range []string{
+		"moved: imported as production: its file here has another server",
+		"moved: once it is right: kube prod off moved",
+		"gone: imported as production until its file is checked here",
+		"gone: once it is right: kube prod off gone",
+	} {
+		if !slices.Contains(res.Warnings, want) {
+			t.Errorf("warnings lack %q:\n%q", want, res.Warnings)
+		}
+	}
+	for _, w := range res.Warnings {
+		if len("import: kube: "+w) > 80 {
+			t.Errorf("warning over 80 columns: %q", w)
+		}
+	}
+	if strings.Count(slurpFile(t, b.reg()), "production: false") != 1 {
+		t.Errorf("kube.yaml:\n%s", slurpFile(t, b.reg()))
 	}
 }

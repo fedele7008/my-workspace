@@ -5,7 +5,8 @@
 # secrets; a pointed-to kubeconfig never travels. `my-workspace import` on a
 # fresh home restores the copies 0600 in a 0700 folder, registers both
 # clusters as exported, flags the pointed file that is missing there with the
-# `kube add` fix, rewrites the prompt index, and never overwrites a kubeconfig.
+# `kube add` fix and imports it as production (B-WR-03: its file is not
+# checked), rewrites the prompt index, and never overwrites a kubeconfig.
 # Fixture servers are *.example.test and the only credentials are fake tokens.
 # A fake kubectl on PATH lets import leave the add-on enabled; it is never run.
 env MW_ADDON_DIR=/opt/mw/addons
@@ -69,20 +70,22 @@ exec my-workspace import $WORK/a.mwbundle --yes
 stderr 'import: kube: 3 added, 0 unchanged, 0 kept'
 stderr 'kube: dev-us: ~/kc/dev-us\.yaml is missing'
 stderr 'kube: dev-us: fix with: kube add dev-us NEWPATH'
+stderr 'kube: dev-us: imported as production until its file is checked here'
+stderr 'kube: dev-us: once it is right: kube prod off dev-us'
 ! stderr 'fake-token-for-tests'
 cmp $CFGB/kube/prod-eu.yaml $WORK/home/kc/prod-eu.yaml
 exec stat -c %a $CFGB/kube $CFGB/kube/prod-eu.yaml
 stdout '^700\n600\n$'
 grep '^ +kubeconfig: '$CFGB'/kube/prod-eu\.yaml$' $REGB
 grep '^ +kubeconfig: '$WORK'/b/kc/dev-us\.yaml$' $REGB
-grep -count=1 '^ +production:' $REGB
-grep '^ +production: false$' $REGB
+! grep '^ +production:' $REGB
 grep '^ +color: yellow$' $REGB
 grep '^ +delete: block$' $REGB
 
-# The prompt index knows both clusters.
+# The prompt index knows both clusters; dev-us is production until its file
+# here is checked (B-WR-03).
 grep '^prod-eu\t1\t-\t0\t'$CFGB'/kube/prod-eu\.yaml$' $IDX
-grep '^dev-us\t0\tyellow\t0\t' $IDX
+grep '^dev-us\t1\tyellow\t0\t' $IDX
 
 # B edits its copy and recolors dev-us; a second import keeps both and says so.
 exec sh -c 'echo "# my edit" >> '$CFGB'/kube/prod-eu.yaml'
