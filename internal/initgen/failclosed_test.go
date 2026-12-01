@@ -349,8 +349,8 @@ func TestFailClosedPromptStub(t *testing.T) {
 		}
 		withLoader(t, failedLoad("kube"))
 		script, stderr := f.generate(extra)
-		if n := strings.Count(stderr, "my-workspace:"); n != 2 {
-			t.Errorf("init printed %d lines, want the two it printed before (no line of its own for the prompt):\n%s", n, stderr)
+		if n := strings.Count(stderr, "my-workspace:"); n != 3 {
+			t.Errorf("init printed %d lines, want the add-on's line and the stub's two (no line of its own for the prompt):\n%s", n, stderr)
 		}
 		if !strings.Contains(script, "function mw_kube_prompt {") || !strings.Contains(script, "'[k8s:?]'") {
 			t.Errorf("no stub prompt for the add-on that did not load:\n%s", script)

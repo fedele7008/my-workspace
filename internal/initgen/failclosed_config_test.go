@@ -223,3 +223,26 @@ func TestFailClosedFromConfig(t *testing.T) {
 		}
 	})
 }
+
+// TestFailClosedWarningWidth: the shell-start lines about a refusing stub fit
+// 80 columns, and they still name the command and point to doctor.
+func TestFailClosedWarningWidth(t *testing.T) {
+	f, extra, _ := failClosedFixture(t, kubeMarked)
+	withLoader(t, failedLoad("kube"))
+	_, stderr := f.generate(extra)
+	var stub []string
+	for _, line := range strings.Split(strings.TrimRight(stderr, "\n"), "\n") {
+		if strings.Contains(line, "refuses") || strings.Contains(line, "doctor") {
+			stub = append(stub, line)
+			if len(line) > 80 {
+				t.Errorf("line over 80 columns (%d): %q", len(line), line)
+			}
+		}
+	}
+	joined := strings.Join(stub, "\n")
+	for _, want := range []string{"kubectl refuses until it loads", "see: my-workspace doctor"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the stub lines lack %q:\n%s", want, joined)
+		}
+	}
+}

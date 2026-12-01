@@ -502,12 +502,10 @@ func (o Options) renderSpecs(script *strings.Builder, ws *warnSet, specs []diale
 		}
 		script.WriteString(fn)
 		if spec.Kind == dialect.KindRefuse {
-			// One line per refusing stub, so the user learns at shell start, not at
-			// the first kubectl, that the command refuses (D-25).
-			ws.tail = append(ws.tail, diag.Warning{
-				Source: "addons." + spec.Addon,
-				Msg:    spec.Name + " refuses until it loads (it fails closed); see: my-workspace doctor",
-			})
+			// Two short lines per refusing stub, so the user learns at shell
+			// start, not at the first kubectl, that the command refuses (D-25);
+			// each fits 80 columns for the usual names.
+			ws.tail = append(ws.tail, refuseWarnings(spec)...)
 		}
 		// Neither the escape hatch nor a refusing stub involves the core, so
 		// neither gets a completer.
@@ -525,6 +523,18 @@ func (o Options) renderSpecs(script *strings.Builder, ws *warnSet, specs []diale
 		}
 		script.WriteString(comp)
 	}
+}
+
+// refuseWarnings are the shell-start lines of one refusing stub: that the
+// command refuses until its add-on loads, then where to look. The first line
+// drops "(fails closed)" when a long name would push it past 80 columns.
+func refuseWarnings(spec dialect.FunctionSpec) []diag.Warning {
+	src := "addons." + spec.Addon
+	first := diag.Warning{Source: src, Msg: spec.Name + " refuses until it loads (fails closed)"}
+	if len(first.String()) > 80 {
+		first.Msg = spec.Name + " refuses until it loads"
+	}
+	return []diag.Warning{first, {Source: src, Msg: "see: my-workspace doctor"}}
 }
 
 // promptName is the fixed name of an add-on's prompt function (D-27):
