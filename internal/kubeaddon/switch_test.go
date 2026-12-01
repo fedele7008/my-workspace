@@ -285,6 +285,31 @@ func TestSwitchPicker(t *testing.T) {
 	})
 }
 
+// TestSwitchTone (D-04): in the picker a production cluster carries Tone danger
+// and a PROD cell, so it is drawn red and still says PROD without colour; a
+// cluster with production off has no tone and "-".
+func TestSwitchTone(t *testing.T) {
+	ta := newTestApp(t)
+	ta.seed(t, []string{"dev-us", "prod-eu"}, "dev-us")
+	reqs := stubPick(t, "", addonsdk.ErrCancelled)
+	if code := ta.switchCluster(nil); code != protocol.PickExitCancelled {
+		t.Fatalf("switch = %d, want %d\nstderr:\n%s", code, protocol.PickExitCancelled, ta.err.String())
+	}
+	if len(*reqs) != 1 {
+		t.Fatalf("picker asked %d times, want 1", len(*reqs))
+	}
+	got := map[string]protocol.PickItem{}
+	for _, it := range (*reqs)[0].Items {
+		got[it.ID] = it
+	}
+	if it := got["prod-eu"]; it.Tone != protocol.ToneDanger || it.Cells[1] != "PROD" {
+		t.Errorf("prod-eu item: tone %q, PROD cell %q; want %q and PROD", it.Tone, it.Cells[1], protocol.ToneDanger)
+	}
+	if it := got["dev-us"]; it.Tone != "" || it.Cells[1] != "-" {
+		t.Errorf("dev-us item: tone %q, PROD cell %q; want no tone and -", it.Tone, it.Cells[1])
+	}
+}
+
 // TestSwitchEmptyRegistry: nothing registered exits 1 with a hint naming the
 // add command.
 func TestSwitchEmptyRegistry(t *testing.T) {

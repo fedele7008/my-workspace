@@ -158,6 +158,9 @@ func (a *App) pickCluster(cands []Cluster, query string) (Cluster, int) {
 			Cells:  []string{c.Name, prodCell(c), c.Context, c.Server},
 			Search: []string{c.Name, c.Context, c.Server},
 		}
+		if c.IsProduction() {
+			it.Tone = protocol.ToneDanger // red in the picker; the PROD cell says it in text
+		}
 		if _, err := os.Stat(c.Kubeconfig); err != nil {
 			it.Dim, it.Mark = true, a.Ctx.Symbols().Warn
 		}

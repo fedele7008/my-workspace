@@ -592,6 +592,11 @@ func (m Model) row(row int) string {
 	if row == m.cursor {
 		base, matchStyle = m.st.selected, m.st.matchSel
 	}
+	if it.Tone == protocol.ToneDanger && row != m.cursor {
+		// Red through the lipgloss style, so the colour profile (NO_COLOR, a
+		// terminal without colour) strips it like every other colour.
+		base = base.Foreground(lipgloss.Red)
+	}
 	if it.Dim {
 		base = base.Faint(true)
 	}

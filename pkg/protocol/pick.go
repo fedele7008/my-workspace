@@ -63,7 +63,17 @@ type PickItem struct {
 	Dim bool `json:"dim,omitempty"`
 	// Mark is at most one rune shown in the gutter in front of the row.
 	Mark string `json:"mark,omitempty"`
+	// Tone is "" (drawn as before) or ToneDanger (the row is drawn in a warning
+	// colour, red, unless it is the cursor row, which keeps the selected look).
+	// The core refuses any other value. Colour is a hint only: NO_COLOR and the
+	// no-terminal listing draw text, so put the meaning in a cell too (kc's
+	// PROD column). A core that predates Tone ignores it.
+	Tone string `json:"tone,omitempty"`
 }
+
+// ToneDanger is the PickItem.Tone of a row that needs care before Enter (a
+// production cluster, for example).
+const ToneDanger = "danger"
 
 // PickResult is the single JSON line `pick` writes on stdout when an item is chosen.
 type PickResult struct {

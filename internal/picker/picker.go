@@ -20,7 +20,8 @@ import (
 // Validate rejects a request the picker will not draw: more than
 // protocol.PickMaxItems items, a header outside 1..PickMaxColumns columns, cells
 // that do not match the header, an empty or duplicate id, or a mark longer than
-// one rune (the two-cell gutter must stay aligned). An empty item list is valid
+// one rune (the two-cell gutter must stay aligned), or a tone other than "" and
+// protocol.ToneDanger. An empty item list is valid
 // here; the `pick` command refuses it with its own message.
 //
 // A sectioned request (Sections set; Header and Items are then ignored) is
@@ -80,6 +81,9 @@ func checkItems(where string, header []string, items []protocol.PickItem, seen m
 		}
 		if utf8.RuneCountInString(it.Mark) > 1 {
 			return fmt.Errorf("%s item %d has a mark longer than one character", where, i)
+		}
+		if it.Tone != "" && it.Tone != protocol.ToneDanger {
+			return fmt.Errorf("%s item %d has an unknown tone %q (want %q or none)", where, i, matcher.Sanitize(it.Tone), protocol.ToneDanger)
 		}
 	}
 	return nil
@@ -150,6 +154,7 @@ func cleanItems(items []protocol.PickItem) []protocol.PickItem {
 			Search: cleanAll(it.Search),
 			Dim:    it.Dim,
 			Mark:   matcher.Sanitize(it.Mark),
+			Tone:   it.Tone,
 		}
 	}
 	return out

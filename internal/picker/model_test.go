@@ -793,6 +793,39 @@ func TestTheme(t *testing.T) {
 	})
 }
 
+// TestToneDraw (D-04): a danger row that is not the cursor row is drawn with a
+// red foreground; the cursor row keeps its selected style; NO_COLOR (the colour
+// profile) strips the red, and the row's text is unchanged.
+func TestToneDraw(t *testing.T) {
+	req := threeProfiles()
+	req.Items[1].Tone = protocol.ToneDanger // p72, not the cursor row
+	m := New(req)
+	raw := strings.Split(styled(m), "\n")
+	if !sgr(raw[3], "31") {
+		t.Errorf("danger row is not red: %q", raw[3])
+	}
+	if sgr(raw[2], "31") || sgr(raw[4], "31") {
+		t.Errorf("a row without tone is red: %q, %q", raw[2], raw[4])
+	}
+
+	// On the danger row the cursor's selected style wins.
+	onDanger := send(t, m, keyDown)
+	raw = strings.Split(styled(onDanger), "\n")
+	if sgr(raw[3], "31") {
+		t.Errorf("cursor row on a danger item is red, want the selected style: %q", raw[3])
+	}
+
+	var out strings.Builder
+	profile := colorprofile.Detect(nil, []string{"NO_COLOR=1", "TERM=xterm-256color"})
+	w := &colorprofile.Writer{Forward: &out, Profile: profile}
+	if _, err := w.Write([]byte(styled(m))); err != nil {
+		t.Fatal(err)
+	}
+	if hasColour(out.String()) {
+		t.Errorf("NO_COLOR output holds a colour sequence: %q", out.String())
+	}
+}
+
 func TestFullscreen(t *testing.T) {
 	if withOptions(DefaultOptions()).View().AltScreen {
 		t.Error("the default layout uses the alternate screen")
