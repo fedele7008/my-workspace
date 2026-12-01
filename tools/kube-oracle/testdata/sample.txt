@@ -1,0 +1,168 @@
+@@MW-SECTION version@@
+{
+  "clientVersion": {
+    "major": "1",
+    "minor": "37",
+    "gitVersion": "v1.37.3",
+    "platform": "linux/arm64"
+  },
+  "kustomizeVersion": "v5.7.1"
+}
+@@MW-SECTION options@@
+The following options can be passed to any command:
+
+    --as='':
+	A hand-made description line for the test stream.
+
+    --cluster='':
+	A hand-made description line for the test stream.
+
+    --context='':
+	A hand-made description line for the test stream.
+
+    --disable-compression=false:
+	A hand-made description line for the test stream.
+
+    --insecure-skip-tls-verify=false:
+	A hand-made description line for the test stream.
+
+    --kubeconfig='':
+	A hand-made description line for the test stream.
+
+    --kuberc='':
+	A hand-made description line for the test stream.
+
+    --match-server-version=false:
+	A hand-made description line for the test stream.
+
+    -n, --namespace='':
+	A hand-made description line for the test stream.
+
+    -s, --server='':
+	A hand-made description line for the test stream.
+
+    --token='':
+	A hand-made description line for the test stream.
+
+    --user='':
+	A hand-made description line for the test stream.
+
+    -v, --v=0:
+	A hand-made description line for the test stream.
+
+    --warnings-as-errors=false:
+	A hand-made description line for the test stream.
+
+@@MW-SECTION complete-root@@
+annotate	Description of annotate
+api-resources	Description of api-resources
+api-versions	Description of api-versions
+apply	Description of apply
+attach	Description of attach
+auth	Description of auth
+autoscale	Description of autoscale
+certificate	Description of certificate
+cluster-info	Description of cluster-info
+completion	Description of completion
+config	Description of config
+cordon	Description of cordon
+cp	Description of cp
+create	Description of create
+debug	Description of debug
+delete	Description of delete
+describe	Description of describe
+diff	Description of diff
+drain	Description of drain
+edit	Description of edit
+events	Description of events
+exec	Description of exec
+explain	Description of explain
+expose	Description of expose
+get	Description of get
+help	Description of help
+kuberc	Description of kuberc
+kustomize	Description of kustomize
+label	Description of label
+logs	Description of logs
+options	Description of options
+patch	Description of patch
+plugin	Description of plugin
+port-forward	Description of port-forward
+proxy	Description of proxy
+replace	Description of replace
+rollout	Description of rollout
+run	Description of run
+scale	Description of scale
+set	Description of set
+taint	Description of taint
+top	Description of top
+uncordon	Description of uncordon
+version	Description of version
+wait	Description of wait
+:4
+@@MW-SECTION complete-rollout@@
+history	Description of history
+pause	Description of pause
+restart	Description of restart
+resume	Description of resume
+status	Description of status
+undo	Description of undo
+:4
+@@MW-SECTION complete-config@@
+current-context	Description of current-context
+use-context	Description of use-context
+view	Description of view
+:4
+@@MW-SECTION complete-auth@@
+can-i	Description of can-i
+reconcile	Description of reconcile
+whoami	Description of whoami
+:4
+@@MW-SECTION complete-certificate@@
+approve	Description of approve
+deny	Description of deny
+:4
+@@MW-SECTION complete-set@@
+env	Description of env
+image	Description of image
+:4
+@@MW-SECTION complete-top@@
+node	Description of node
+pod	Description of pod
+:4
+@@MW-SECTION complete-plugin@@
+list	Description of list
+:4
+@@MW-SECTION complete-kuberc@@
+set	Description of set
+view	Description of view
+:4
+@@MW-SECTION complete-completion@@
+bash	Description of bash
+fish	Description of fish
+powershell	Description of powershell
+zsh	Description of zsh
+:4
+@@MW-SECTION complete-create@@
+configmap	Description of configmap
+deployment	Description of deployment
+secret	Description of secret
+:4
+@@MW-SECTION help-apply@@
+Apply a configuration to a resource by file name or stdin.
+
+Examples:
+  # Apply the configuration in pod.json to a pod
+  kubectl apply -f ./pod.json
+
+Available Commands:
+  edit-last-applied   Edit latest last-applied-configuration annotations of a resource/object
+  set-last-applied    Set the last-applied-configuration annotation on a live object
+  view-last-applied   View the latest last-applied-configuration annotations of a resource/object
+
+Options:
+    --all=false:
+	Select all resources in the namespace of the specified resource types.
+
+Usage:
+  kubectl apply (-f FILENAME | -k DIRECTORY) [options]

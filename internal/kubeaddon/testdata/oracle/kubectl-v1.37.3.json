@@ -1,0 +1,303 @@
+{
+  "schema": 1,
+  "kubectl": "v1.37.3",
+  "flags": [
+    {
+      "long": "--as",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--as-group",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--as-uid",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--as-user-extra",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--cache-dir",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--certificate-authority",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--client-certificate",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--client-key",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--cluster",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--context",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--disable-compression",
+      "short": "",
+      "takes_value": false
+    },
+    {
+      "long": "--insecure-skip-tls-verify",
+      "short": "",
+      "takes_value": false
+    },
+    {
+      "long": "--kubeconfig",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--kuberc",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--log-flush-frequency",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--match-server-version",
+      "short": "",
+      "takes_value": false
+    },
+    {
+      "long": "--namespace",
+      "short": "-n",
+      "takes_value": true
+    },
+    {
+      "long": "--password",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--profile",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--profile-output",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--proxy-url",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--request-timeout",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--server",
+      "short": "-s",
+      "takes_value": true
+    },
+    {
+      "long": "--tls-server-name",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--token",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--user",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--username",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--v",
+      "short": "-v",
+      "takes_value": true
+    },
+    {
+      "long": "--vmodule",
+      "short": "",
+      "takes_value": true
+    },
+    {
+      "long": "--warnings-as-errors",
+      "short": "",
+      "takes_value": false
+    }
+  ],
+  "verbs": [
+    "annotate",
+    "api-resources",
+    "api-versions",
+    "apply",
+    "attach",
+    "auth",
+    "autoscale",
+    "certificate",
+    "cluster-info",
+    "completion",
+    "config",
+    "cordon",
+    "cp",
+    "create",
+    "debug",
+    "delete",
+    "describe",
+    "diff",
+    "drain",
+    "edit",
+    "events",
+    "exec",
+    "explain",
+    "expose",
+    "get",
+    "help",
+    "kuberc",
+    "kustomize",
+    "label",
+    "logs",
+    "options",
+    "patch",
+    "plugin",
+    "port-forward",
+    "proxy",
+    "replace",
+    "rollout",
+    "run",
+    "scale",
+    "set",
+    "taint",
+    "top",
+    "uncordon",
+    "version",
+    "wait"
+  ],
+  "groups": {
+    "apply": [
+      "edit-last-applied",
+      "set-last-applied",
+      "view-last-applied"
+    ],
+    "auth": [
+      "can-i",
+      "reconcile",
+      "whoami"
+    ],
+    "certificate": [
+      "approve",
+      "deny"
+    ],
+    "completion": [
+      "bash",
+      "fish",
+      "powershell",
+      "zsh"
+    ],
+    "config": [
+      "current-context",
+      "delete-cluster",
+      "delete-context",
+      "delete-user",
+      "get-clusters",
+      "get-contexts",
+      "get-users",
+      "rename-context",
+      "set",
+      "set-cluster",
+      "set-context",
+      "set-credentials",
+      "unset",
+      "use-context",
+      "view"
+    ],
+    "create": [
+      "clusterrole",
+      "clusterrolebinding",
+      "configmap",
+      "cronjob",
+      "deployment",
+      "ingress",
+      "job",
+      "namespace",
+      "poddisruptionbudget",
+      "priorityclass",
+      "quota",
+      "role",
+      "rolebinding",
+      "secret",
+      "service",
+      "serviceaccount",
+      "token"
+    ],
+    "kuberc": [
+      "set",
+      "view"
+    ],
+    "plugin": [
+      "list"
+    ],
+    "rollout": [
+      "history",
+      "pause",
+      "restart",
+      "resume",
+      "status",
+      "undo"
+    ],
+    "set": [
+      "env",
+      "image",
+      "resources",
+      "selector",
+      "serviceaccount",
+      "subject"
+    ],
+    "top": [
+      "node",
+      "pod"
+    ]
+  },
+  "raw": {
+    "complete-auth": "can-i\tCheck whether an action is allowed\nreconcile\tReconciles rules for RBAC role, role binding, cluster role, and cluster role binding objects\nwhoami\tExperimental: Check self subject attributes\n:4\n",
+    "complete-certificate": "approve\tApprove a certificate signing request\ndeny\tDeny a certificate signing request\n:4\n",
+    "complete-completion": "bash\nfish\npowershell\nzsh\n:4\n",
+    "complete-config": "current-context\tDisplay the current-context\ndelete-cluster\tDelete the specified cluster from the kubeconfig\ndelete-context\tDelete the specified context from the kubeconfig\ndelete-user\tDelete the specified user from the kubeconfig\nget-clusters\tDisplay clusters defined in the kubeconfig\nget-contexts\tDescribe one or many contexts\nget-users\tDisplay users defined in the kubeconfig\nrename-context\tRename a context from the kubeconfig file\nset\tSet an individual value in a kubeconfig file\nset-cluster\tSet a cluster entry in kubeconfig\nset-context\tSet a context entry in kubeconfig\nset-credentials\tSet a user entry in kubeconfig\nunset\tUnset an individual value in a kubeconfig file\nuse-context\tSet the current-context in a kubeconfig file\nview\tDisplay merged kubeconfig settings or a specified kubeconfig file\n:4\n",
+    "complete-create": "clusterrole\tCreate a cluster role\nclusterrolebinding\tCreate a cluster role binding for a particular cluster role\nconfigmap\tCreate a config map from a local file, directory or literal value\ncronjob\tCreate a cron job with the specified name\ndeployment\tCreate a deployment with the specified name\ningress\tCreate an ingress with the specified name\njob\tCreate a job with the specified name\nnamespace\tCreate a namespace with the specified name\npoddisruptionbudget\tCreate a pod disruption budget with the specified name\npriorityclass\tCreate a priority class with the specified name\nquota\tCreate a quota with the specified name\nrole\tCreate a role with single rule\nrolebinding\tCreate a role binding for a particular role or cluster role\nsecret\tCreate a secret using a specified subcommand\nservice\tCreate a service using a specified subcommand\nserviceaccount\tCreate a service account with the specified name\ntoken\tRequest a service account token\n:4\n",
+    "complete-kuberc": "set\tSet values in the kuberc configuration\nview\tDisplay the current kuberc configuration\n:4\n",
+    "complete-plugin": "list\tList all visible plugin executables on a user's PATH\n:4\n",
+    "complete-rollout": "history\tView rollout history\npause\tMark the provided resource as paused\nrestart\tRestart a resource\nresume\tResume a paused resource\nstatus\tShow the status of the rollout\nundo\tUndo a previous rollout\n:4\n",
+    "complete-root": "annotate\tUpdate the annotations on a resource\napi-resources\tPrint the supported API resources on the server\napi-versions\tPrint the supported API versions on the server, in the form of \"group/version\"\napply\tApply a configuration to a resource by file name or stdin\nattach\tAttach to a running container\nauth\tInspect authorization\nautoscale\tAuto-scale a deployment, replica set, stateful set, or replication controller\ncertificate\tModify certificate resources\ncluster-info\tDisplay cluster information\ncompletion\tOutput shell completion code for the specified shell (bash, zsh, fish, or powershell)\nconfig\tModify kubeconfig files\ncordon\tMark node as unschedulable\ncp\tCopy files and directories to and from containers\ncreate\tCreate a resource from a file or from stdin\ndebug\tCreate debugging sessions for troubleshooting workloads and nodes\ndelete\tDelete resources by file names, stdin, resources and names, or by resources and label selector\ndescribe\tShow details of a specific resource or group of resources\ndiff\tDiff the live version against a would-be applied version\ndrain\tDrain node in preparation for maintenance\nedit\tEdit a resource on the server\nevents\tList events\nexec\tExecute a command in a container\nexplain\tGet documentation for a resource\nexpose\tTake a replication controller, service, deployment or pod and expose it as a new Kubernetes service\nget\tDisplay one or many resources\nhelp\tHelp about any command\nkuberc\tManage kuberc configuration files\nkustomize\tBuild a kustomization target from a directory or URL\nlabel\tUpdate the labels on a resource\nlogs\tPrint the logs for a container in a pod\noptions\tPrint the list of flags inherited by all commands\npatch\tUpdate fields of a resource\nplugin\tProvides utilities for interacting with plugins\nport-forward\tForward one or more local ports to a pod\nproxy\tRun a proxy to the Kubernetes API server\nreplace\tReplace a resource by file name or stdin\nrollout\tManage the rollout of a resource\nrun\tRun a particular image on the cluster\nscale\tSet a new size for a deployment, replica set, or replication controller\nset\tSet specific features on objects\ntaint\tUpdate the taints on one or more nodes\ntop\tDisplay resource (CPU/memory) usage\nuncordon\tMark node as schedulable\nversion\tPrint the client and server version information\nwait\tWait for a specific condition on one or many resources\n:4\n",
+    "complete-set": "env\tUpdate environment variables on a pod template\nimage\tUpdate the image of a pod template\nresources\tUpdate resource requests/limits on objects with pod templates\nselector\tSet the selector on a resource\nserviceaccount\tUpdate the service account of a resource\nsubject\tUpdate the user, group, or service account in a role binding or cluster role binding\n:4\n",
+    "complete-top": "node\tDisplay resource (CPU/memory) usage of nodes\npod\tDisplay resource (CPU/memory) usage of pods\n:4\n",
+    "help-apply": "Apply a configuration to a resource by file name or stdin. The resource name must be specified. This resource will be created if it doesn't exist yet. To use 'apply', always create the resource initially with either 'apply' or 'create --save-config'.\n\n JSON and YAML formats are accepted.\n\n Alpha Disclaimer: the --prune functionality is not yet complete. Do not use unless you are aware of what the current state is. See https://issues.k8s.io/34274.\n\nExamples:\n  # Apply the configuration in pod.json to a pod\n  kubectl apply -f ./pod.json\n  \n  # Apply resources from a directory containing kustomization.yaml - e.g. dir/kustomization.yaml\n  kubectl apply -k dir/\n  \n  # Apply the JSON passed into stdin to a pod\n  cat pod.json | kubectl apply -f -\n  \n  # Apply the configuration from all files that end with '.json'\n  kubectl apply -f '*.json'\n  \n  # Note: --prune is still in Alpha\n  # Apply the configuration in manifest.yaml that matches label app=nginx and delete all other resources that are not in the file and match label app=nginx\n  kubectl apply --prune -f manifest.yaml -l app=nginx\n  \n  # Apply the configuration in manifest.yaml and delete all the other config maps that are not in the file\n  kubectl apply --prune -f manifest.yaml --all --prune-allowlist=core/v1/ConfigMap\n\nAvailable Commands:\n  edit-last-applied   Edit latest last-applied-configuration annotations of a resource/object\n  set-last-applied    Set the last-applied-configuration annotation on a live object to match the contents of a file\n  view-last-applied   View the latest last-applied-configuration annotations of a resource/object\n\nOptions:\n    --all=false:\n\tSelect all resources in the namespace of the specified resource types.\n\n    --allow-missing-template-keys=true:\n\tIf true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats.\n\n    --cascade='background':\n\tMust be \"background\", \"orphan\", or \"foreground\". Selects the deletion cascading strategy for the dependents (e.g. Pods created by a ReplicationController). Defaults to background.\n\n    --dry-run='none':\n\tMust be \"none\", \"server\", or \"client\". If client strategy, only print the object that would be sent, without sending it. If server strategy, submit server-side request without persisting the resource.\n\n    --field-manager='kubectl-client-side-apply':\n\tName of the manager used to track field ownership.\n\n    -f, --filename=[]:\n\tThe files, directories or URLs that contain the configurations to apply.\n\n    --force=false:\n\tIf true, immediately remove resources from API and bypass graceful deletion. Note that immediate deletion of some resources may result in inconsistency or data loss and requires confirmation.\n\n    --force-conflicts=false:\n\tIf true, server-side apply will force the changes against conflicts.\n\n    --grace-period=-1:\n\tPeriod of time in seconds given to the resource to terminate gracefully. Ignored if negative. Set to 1 for immediate shutdown. Can only be set to 0 when --force is true (force deletion).\n\n    -k, --kustomize='':\n\tProcess a kustomization directory. This flag can't be used together with -f or -R.\n\n    --openapi-patch=true:\n\tIf true, use openapi to calculate diff when the openapi presents and the resource can be found in the openapi spec. Otherwise, fall back to use baked-in types.\n\n    -o, --output='':\n\tOutput format. One of: (json, yaml, kyaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).\n\n    --overwrite=true:\n\tAutomatically resolve conflicts between the modified and live configuration by using values from the modified configuration\n\n    --prune=false:\n\tAutomatically delete resource objects, that do not appear in the configs and are created by either apply or create --save-config. Should be used with either -l or --all.\n\n    --prune-allowlist=[]:\n\tOverwrite the default allowlist with <group/version/kind> for --prune\n\n    -R, --recursive=false:\n\tProcess the directory used in -f, --filename recursively. Useful when you want to manage related manifests organized within the same directory.\n\n    -l, --selector='':\n\tSelector (label query) to filter on, supports '=', '==', '!=', 'in', 'notin'.(e.g. -l key1=value1,key2=value2,key3 in (value3)). Matching objects must satisfy all of the specified label constraints.\n\n    --server-side=false:\n\tIf true, apply runs in the server instead of the client.\n\n    --show-managed-fields=false:\n\tIf true, keep the managedFields when printing objects in JSON or YAML format.\n\n    --subresource='':\n\tIf specified, apply will operate on the subresource of the requested object.  Only allowed when using --server-side.\n\n    --template='':\n\tTemplate string or path to template file to use when -o=go-template, -o=go-template-file. The template format is golang templates [http://golang.org/pkg/text/template/#pkg-overview].\n\n    --timeout=0s:\n\tThe length of time to wait before giving up on a delete, zero means determine a timeout from the size of the object\n\n    --validate='strict':\n\tMust be one of: strict (or true), warn, ignore (or false). \"true\" or \"strict\" will use a schema to validate the input and fail the request if invalid. It will perform server side validation if ServerSideFieldValidation is enabled on the api-server, but will fall back to less reliable client-side validation if not. \"warn\" will warn about unknown or duplicate fields without blocking the request if server-side field validation is enabled on the API server, and behave as \"ignore\" otherwise. \"false\" or \"ignore\" will not perform any schema validation, silently dropping any unknown or duplicate fields.\n\n    --wait=false:\n\tIf true, wait for resources to be gone before returning. This waits for finalizers.\n\nUsage:\n  kubectl apply (-f FILENAME | -k DIRECTORY) [options]\n\nUse \"kubectl apply <command> --help\" for more information about a given command.\nUse \"kubectl options\" for a list of global command-line options (applies to all commands).\n",
+    "options": "The following options can be passed to any command:\n\n    --as='':\n\tUsername to impersonate for the operation. User could be a regular user or a service account in a namespace.\n\n    --as-group=[]:\n\tGroup to impersonate for the operation, this flag can be repeated to specify multiple groups.\n\n    --as-uid='':\n\tUID to impersonate for the operation.\n\n    --as-user-extra=[]:\n\tUser extras to impersonate for the operation, this flag can be repeated to specify multiple values for the same key.\n\n    --cache-dir='/tmp/.kube/cache':\n\tDefault cache directory\n\n    --certificate-authority='':\n\tPath to a cert file for the certificate authority\n\n    --client-certificate='':\n\tPath to a client certificate file for TLS\n\n    --client-key='':\n\tPath to a client key file for TLS\n\n    --cluster='':\n\tThe name of the kubeconfig cluster to use\n\n    --context='':\n\tThe name of the kubeconfig context to use\n\n    --disable-compression=false:\n\tIf true, opt-out of response compression for all requests to the server\n\n    --insecure-skip-tls-verify=false:\n\tIf true, the server's certificate will not be checked for validity. This will make your HTTPS connections insecure\n\n    --kubeconfig='':\n\tPath to the kubeconfig file to use for CLI requests.\n\n    --kuberc='':\n\tPath to the kuberc file to use for preferences. This can be disabled by exporting KUBECTL_KUBERC=false feature gate or turning off the feature KUBERC=off.\n\n    --log-flush-frequency=5s:\n\tMaximum number of seconds between log flushes\n\n    --match-server-version=false:\n\tRequire server version to match client version\n\n    -n, --namespace='':\n\tIf present, the namespace scope for this CLI request\n\n    --password='':\n\tPassword for basic authentication to the API server\n\n    --profile='none':\n\tName of profile to capture. One of (none|cpu|heap|goroutine|threadcreate|block|mutex|trace)\n\n    --profile-output='profile.pprof':\n\tName of the file to write the profile to\n\n    --proxy-url='':\n\tProxy URL to use for requests to the API server\n\n    --request-timeout='0':\n\tThe length of time to wait before giving up on a single server request. Non-zero values should contain a corresponding time unit (e.g. 1s, 2m, 3h). A value of zero means don't timeout requests.\n\n    -s, --server='':\n\tThe address and port of the Kubernetes API server\n\n    --tls-server-name='':\n\tServer name to use for server certificate validation. If it is not provided, the hostname used to contact the server is used\n\n    --token='':\n\tBearer token for authentication to the API server\n\n    --user='':\n\tThe name of the kubeconfig user to use\n\n    --username='':\n\tUsername for basic authentication to the API server\n\n    -v, --v=0:\n\tnumber for the log level verbosity\n\n    --vmodule=:\n\tcomma-separated list of pattern=N settings for file-filtered logging (only works for the default text log format)\n\n    --warnings-as-errors=false:\n\tTreat warnings received from the server as errors and exit with a non-zero exit code\n\n"
+  }
+}

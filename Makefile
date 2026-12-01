@@ -3,8 +3,9 @@
 #
 # Docker housekeeping knobs (see the variables below):
 #   KEEP_IMAGES=1      keep the lane images a test-docker / gen-shell-names run built,
-#                      the python:2.7-slim image gen-rbt-oracle pulled and the GoReleaser
-#                      image a builder-less release-snapshot pulled
+#                      the python:2.7-slim image gen-rbt-oracle pulled, the alpine:3
+#                      image gen-kube-oracle pulled and the GoReleaser image a
+#                      builder-less release-snapshot pulled
 #   MW_BUILDER=        the project buildx builder (empty falls back to plain docker build)
 #   make test-install-oneshots  install.sh under busybox wget/ash, and a root --prefix
 #                      install, each in a hardened one-shot container
@@ -109,7 +110,7 @@ RUN_FLAGS := --rm --network none --read-only --cap-drop ALL \
 	--tmpfs /home/tester:exec,uid=1000,gid=1000 \
 	-e HOME=/home/tester -e MW_REQUIRE_CONTAINER=1
 
-.PHONY: test test-docker test-docker-amd64 test-install-oneshots gen-shell-names gen-rbt-oracle docker-clean
+.PHONY: test test-docker test-docker-amd64 test-install-oneshots gen-shell-names gen-rbt-oracle gen-kube-oracle docker-clean
 
 # Host-safe unit tests only: shell tests skip outside a lane.
 test:
@@ -258,6 +259,41 @@ gen-rbt-oracle:
 	status=$$?; \
 	rm -rf "$$tmp"; \
 	if [ "$$had" = 0 ] && [ "$(KEEP_IMAGES)" != 1 ]; then $(DOCKER) image rm -f $(PY2_IMAGE) >/dev/null 2>&1 || true; fi; \
+	exit $$status
+
+# Regenerate the kube add-on's kubectl tables from the REAL kubectl v1.37.3 (D-31):
+# internal/kubeaddon/optable_gen.go (global flags with their arity, top-level verbs,
+# group sub-verbs) and internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json.
+# Developer step, needs the network once; commit the result. TestOracleDrift is the
+# read-only gate that the generated tables still match the committed JSON.
+#   1. tools/kube-oracle -fetch downloads kubectl for linux/amd64 and linux/arm64
+#      from dl.k8s.io and refuses unless the published .sha256 file and the binary
+#      both match the pinned sha256 (nothing is kept, Docker never starts).
+#   2. tools/kube-oracle -pack streams the binary of the engine's architecture and
+#      introspect.sh as one tar into an alpine:3 container that has no network, no
+#      capabilities, a read-only root and NO host mount; the script only runs
+#      kubectl (options, __complete, apply --help) and prints the sections.
+#   3. tools/kube-oracle -out parses and validates the stream in Go (never sh or awk
+#      on the host) and writes both files, or none. As for gen-rbt-oracle, the
+#      pipeline status (the last stage) is the whole answer.
+# alpine:3 is removed afterwards when this run pulled it, unless KEEP_IMAGES=1; an
+# image that was already present is left alone, and no other image is ever touched.
+KUBE_ORACLE_IMAGE := alpine:3
+gen-kube-oracle:
+	@set -u; \
+	tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/mw-kube-oracle.XXXXXX") || exit 1; \
+	go run ./tools/kube-oracle -fetch "$$tmp" || { rm -rf "$$tmp"; exit 1; }; \
+	arch=$$($(DOCKER) version -f '{{.Server.Arch}}') || { rm -rf "$$tmp"; exit 1; }; \
+	had=0; if $(DOCKER) image inspect $(KUBE_ORACLE_IMAGE) >/dev/null 2>&1; then had=1; fi; \
+	go run ./tools/kube-oracle -pack "$$tmp" -arch "$$arch" \
+	| $(DOCKER) run -i --rm --network none --read-only --cap-drop ALL \
+		--security-opt no-new-privileges --user 1000:1000 \
+		--tmpfs /w:exec,mode=1777,uid=1000,gid=1000 --tmpfs /tmp:exec,mode=1777 -e HOME=/tmp \
+		$(KUBE_ORACLE_IMAGE) sh -c 'mkdir -p /w/in && tar xf - -C /w/in && exec sh /w/in/introspect.sh' \
+	| go run ./tools/kube-oracle -out .; \
+	status=$$?; \
+	rm -rf "$$tmp"; \
+	if [ "$$had" = 0 ] && [ "$(KEEP_IMAGES)" != 1 ]; then $(DOCKER) image rm -f $(KUBE_ORACLE_IMAGE) >/dev/null 2>&1 || true; fi; \
 	exit $$status
 
 # Remove everything this project left in Docker: its containers (mw-sandbox-*, mw-rb-*,
