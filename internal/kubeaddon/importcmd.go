@@ -135,7 +135,7 @@ func (a *App) importFolder(dir string, copy bool) int {
 func (a *App) importOne(path, base string, taken map[string]string, copy bool, created *[]string) (Cluster, string) {
 	name, ok := deriveName(base)
 	if !ok {
-		return Cluster{}, "no valid cluster name (use a-z, 0-9, '.', '_' or '-')"
+		return Cluster{}, "not a valid cluster name"
 	}
 	if first, dup := taken[name]; dup {
 		if first == "" {

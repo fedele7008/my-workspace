@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -318,5 +319,620 @@ func TestManageLs(t *testing.T) {
 	}
 	if code := ta.listClusters([]string{"extra"}); code != 2 {
 		t.Errorf("ls extra = %d, want 2", code)
+	}
+}
+
+// copyEnv is a config dir under a temp home and a kubeconfig source in it.
+func copyEnv(t *testing.T) (cfg, src string) {
+	t.Helper()
+	home := t.TempDir()
+	cfg = filepath.Join(home, "cfg")
+	src = filepath.Join(home, "src.yaml")
+	if err := os.WriteFile(src, []byte(kubeconfigBody("ops", "ops")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, src
+}
+
+// wantMode fails unless path has the permission bits want.
+func wantMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != want {
+		t.Errorf("%s mode = %o, want %o", path, got, want)
+	}
+}
+
+// TestCopyKubeconfig: a parsable source lands at <config>/kube/NAME.yaml with
+// mode 0600 in a 0700 directory, byte for byte, and no temp file stays.
+func TestCopyKubeconfig(t *testing.T) {
+	cfg, src := copyEnv(t)
+	dst, err := copyKubeconfig(src, cfg, "ops", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(cfg, "kube", "ops.yaml"); dst != want {
+		t.Errorf("dst = %s, want %s", dst, want)
+	}
+	got, _ := os.ReadFile(dst)
+	if string(got) != kubeconfigBody("ops", "ops") {
+		t.Errorf("copy differs from the source:\n%s", got)
+	}
+	wantMode(t, dst, 0o600)
+	wantMode(t, filepath.Join(cfg, "kube"), 0o700)
+	ents, _ := os.ReadDir(filepath.Join(cfg, "kube"))
+	if len(ents) != 1 {
+		t.Errorf("kube dir holds %d entries, want only the copy", len(ents))
+	}
+}
+
+// TestCopyRefusesUnparsable: a source that is not a kubeconfig, or cannot be
+// read, is refused before the directory is even created (T-05-29).
+func TestCopyRefusesUnparsable(t *testing.T) {
+	cfg, src := copyEnv(t)
+	if err := os.WriteFile(src, []byte("just: [notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyKubeconfig(src, cfg, "ops", false); err == nil || !strings.Contains(err.Error(), "not a kubeconfig") {
+		t.Errorf("unparsable source: err = %v", err)
+	}
+	if _, err := copyKubeconfig(filepath.Join(filepath.Dir(src), "absent.yaml"), cfg, "ops", false); err == nil {
+		t.Error("a missing source was copied")
+	}
+	if os.Geteuid() != 0 {
+		// Root reads a 0000 file, so only a normal user can check this one.
+		if err := os.WriteFile(src, []byte(kubeconfigBody("ops", "ops")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(src, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := copyKubeconfig(src, cfg, "ops", false); err == nil {
+			t.Error("an unreadable source was copied")
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(cfg, "kube")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused copy created the directory: %v", err)
+	}
+}
+
+// TestCopyRefusesUnowned: a destination that is already there is never
+// replaced unless the caller owns it; any kind of file counts.
+func TestCopyRefusesUnowned(t *testing.T) {
+	cfg, src := copyEnv(t)
+	dir := filepath.Join(cfg, "kube")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "ops.yaml")
+	if err := os.WriteFile(dst, []byte("theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := copyKubeconfig(src, cfg, "ops", false)
+	if !errors.Is(err, errCopyExists) || !strings.Contains(err.Error(), dst+" exists; not overwriting it") {
+		t.Errorf("unowned destination: err = %v", err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "theirs\n" {
+		t.Errorf("the unowned file changed: %q", got)
+	}
+	// A dangling symlink there is not replaced either.
+	link := filepath.Join(dir, "lnk.yaml")
+	if err := os.Symlink(filepath.Join(cfg, "nowhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyKubeconfig(src, cfg, "lnk", false); !errors.Is(err, errCopyExists) {
+		t.Errorf("dangling symlink destination: err = %v", err)
+	}
+	if _, err := copyKubeconfig(src, cfg, "lnk", true); err == nil {
+		t.Error("an owned copy that is a symlink was replaced")
+	}
+	// The race window: a file that appears after the check is not clobbered.
+	old := linkFn
+	t.Cleanup(func() { linkFn = old })
+	linkFn = func(o, n string) error {
+		if err := os.WriteFile(n, []byte("raced\n"), 0o600); err != nil {
+			return err
+		}
+		return os.Link(o, n)
+	}
+	if _, err := copyKubeconfig(src, cfg, "late", false); !errors.Is(err, errCopyExists) {
+		t.Errorf("raced destination: err = %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "late.yaml")); string(got) != "raced\n" {
+		t.Errorf("the raced file changed: %q", got)
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
+	}
+}
+
+// TestCopyReplacesOwned: an owned copy is replaced in place by rename, mode
+// 0600; a directory with looser bits is tightened to 0700; a symlinked or
+// non-directory copies folder is refused.
+func TestCopyReplacesOwned(t *testing.T) {
+	cfg, src := copyEnv(t)
+	dir := filepath.Join(cfg, "kube")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "ops.yaml")
+	if err := os.WriteFile(dst, []byte("old copy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyKubeconfig(src, cfg, "ops", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != kubeconfigBody("ops", "ops") {
+		t.Errorf("owned copy not replaced: %q", got)
+	}
+	wantMode(t, dst, 0o600)
+	wantMode(t, dir, 0o700)
+
+	cfg2 := filepath.Join(t.TempDir(), "cfg")
+	if err := os.MkdirAll(cfg2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, filepath.Join(cfg2, "kube")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyKubeconfig(src, cfg2, "two", false); err == nil {
+		t.Error("a symlinked copies folder was written through")
+	}
+	if _, err := copyKubeconfig(src, cfg, "../evil", false); err == nil {
+		t.Error("a name with a slash was copied")
+	}
+}
+
+// TestDeriveName: the base name lowercased, minus one known extension; a name
+// the registry would refuse is not ok.
+func TestDeriveName(t *testing.T) {
+	for _, c := range []struct {
+		base, want string
+		ok         bool
+	}{
+		{"Prod-EU.yaml", "prod-eu", true},
+		{"a.b.kubeconfig", "a.b", true},
+		{"config", "config", true},
+		{"dev.yml", "dev", true},
+		{"ops.conf", "ops", true},
+		{"ops.config", "ops", true},
+		{"stage.yaml.yaml", "stage.yaml", true},
+		{"notes.txt", "notes.txt", true},
+		{"x y.yaml", "x y", false},
+		{"_x.yaml", "_x", false},
+		{".yaml", ".yaml", false},
+		{strings.Repeat("a", 65) + ".yaml", strings.Repeat("a", 65), false},
+	} {
+		got, ok := deriveName(c.base)
+		if got != c.want || ok != c.ok {
+			t.Errorf("deriveName(%q) = %q, %v; want %q, %v", c.base, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// importDir fills a folder with the D-03 cases.
+func importDir(t *testing.T, ta *testApp) string {
+	t.Helper()
+	dir := filepath.Join(ta.home, "kcs")
+	files := map[string]string{
+		"dev-us.yaml":      kubeconfigBody("dev-us", "dev-us"),
+		"Prod-EU.yml":      kubeconfigBody("prod-eu", "prod-eu"),
+		"stage.kubeconfig": kubeconfigBody("stage", "stage"),
+		"stage.yaml":       kubeconfigBody("stage", "stage"),
+		"notes.txt":        "just some notes\n",
+		"empty.yaml":       "",
+		"nocur.yaml":       kubeconfigBody("", "nocur"),
+		"badcur.yaml":      kubeconfigBody("gone", "here"),
+		"x y.yaml":         kubeconfigBody("xy", "xy"),
+		".hidden.yaml":     kubeconfigBody("hidden", "hidden"),
+		"sub/inner.yaml":   kubeconfigBody("inner", "inner"),
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "nowhere.yaml"), filepath.Join(dir, "dangling.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestImport: every regular non-dot file is considered once; the D-03 skips
+// are reported with their reasons and a summary; the rest are production
+// entries pointed at their files.
+func TestImport(t *testing.T) {
+	ta := newTestApp(t)
+	ta.seed(t, []string{"dev-us"})
+	dir := importDir(t, ta)
+	stubGetwd(t, ta.home)
+	if code := ta.kube([]string{"import", "kcs"}); code != 0 {
+		t.Fatalf("import = %d\n%s", code, ta.err.String())
+	}
+	errs := ta.err.String()
+	for _, want := range []string{
+		"kube: import: skipped dev-us.yaml: dev-us is already registered\n",
+		"kube: import: skipped notes.txt: not a kubeconfig\n",
+		"kube: import: skipped empty.yaml: not a kubeconfig\n",
+		"kube: import: skipped nocur.yaml: no current-context\n",
+		"kube: import: skipped badcur.yaml: current-context \"gone\" is not defined in it\n",
+		"kube: import: skipped x y.yaml: not a valid cluster name\n",
+		"kube: import: skipped stage.yaml: stage is taken by stage.kubeconfig\n",
+		"added prod-eu (production)\n",
+		"added stage (production)\n",
+		"imported 2 cluster(s), skipped 7\n",
+	} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errs)
+		}
+	}
+	for _, never := range []string{"hidden", "inner", "dangling", "sub"} {
+		if strings.Contains(errs, never) {
+			t.Errorf("stderr mentions %q:\n%s", never, errs)
+		}
+	}
+	r, err := LoadRegistry(ta.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Clusters) != 3 {
+		t.Fatalf("clusters = %+v", r.Clusters)
+	}
+	for _, c := range r.Clusters[1:] {
+		if !c.IsProduction() || c.Copied || filepath.Dir(c.Kubeconfig) != dir {
+			t.Errorf("imported entry %+v: want production, pointed into %s", c, dir)
+		}
+	}
+	if r.Clusters[1].Name != "prod-eu" || r.Clusters[1].Server != "https://api.prod-eu.example.test" {
+		t.Errorf("prod-eu entry = %+v", r.Clusters[1])
+	}
+	checkWidth(t, ta)
+}
+
+// TestImportCopy: with --copy each imported file becomes an owned copy; a
+// stray file where a copy would go skips that file only.
+func TestImportCopy(t *testing.T) {
+	ta := newTestApp(t)
+	dir := importDir(t, ta)
+	kube := filepath.Join(ta.Ctx.ConfigDir, "kube")
+	if err := os.MkdirAll(kube, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kube, "stage.yaml"), []byte("theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := ta.kube([]string{"import", dir, "--copy"}); code != 0 {
+		t.Fatalf("import --copy = %d\n%s", code, ta.err.String())
+	}
+	if !strings.Contains(ta.err.String(), "stage.yaml exists; not overwriting it") {
+		t.Errorf("the stray copy was not reported:\n%s", ta.err.String())
+	}
+	r, _ := LoadRegistry(ta.registry)
+	names := []string{}
+	for _, c := range r.Clusters {
+		names = append(names, c.Name)
+		if !c.Copied || c.Kubeconfig != filepath.Join(kube, c.Name+".yaml") {
+			t.Errorf("entry %+v: want copied: true at its copy", c)
+		}
+		wantMode(t, c.Kubeconfig, 0o600)
+	}
+	slices.Sort(names)
+	if strings.Join(names, ",") != "dev-us,prod-eu" {
+		t.Errorf("imported %v, want dev-us, prod-eu", names)
+	}
+	if got, _ := os.ReadFile(filepath.Join(kube, "stage.yaml")); string(got) != "theirs\n" {
+		t.Errorf("the stray file changed: %q", got)
+	}
+}
+
+// TestImportSkipsGlobalConfig: importing ~/.kube never registers
+// ~/.kube/config, the link kc --global replaces; a missing folder exits 1.
+func TestImportSkipsGlobalConfig(t *testing.T) {
+	ta := newTestApp(t)
+	kc := ta.writeKC(t, "dev.yaml", kubeconfigBody("dev", "dev"))
+	if err := os.MkdirAll(filepath.Join(ta.home, ".kube"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(kc, filepath.Join(ta.home, ".kube", "config")); err != nil {
+		t.Fatal(err)
+	}
+	if code := ta.kube([]string{"import", filepath.Join(ta.home, ".kube")}); code != 0 {
+		t.Fatalf("import ~/.kube = %d\n%s", code, ta.err.String())
+	}
+	if !strings.Contains(ta.err.String(), "skipped config: it is ~/.kube/config") {
+		t.Errorf("~/.kube/config was not skipped:\n%s", ta.err.String())
+	}
+	if strings.Contains(ta.readReg(t), "name: config") {
+		t.Errorf("~/.kube/config was registered:\n%s", ta.readReg(t))
+	}
+	ta.err.Reset()
+	if code := ta.kube([]string{"import", filepath.Join(ta.home, "absent")}); code != 1 {
+		t.Errorf("import of a missing folder = %d, want 1", code)
+	}
+	checkWidth(t, ta)
+}
+
+// TestAddCopy: add --copy registers the copy with copied: true; re-adding
+// replaces the owned copy; an unowned file there refuses with the registry
+// and the file unchanged; re-adding without --copy keeps the old copy and
+// says so.
+func TestAddCopy(t *testing.T) {
+	ta := newTestApp(t)
+	src := ta.writeKC(t, "ops.yaml", kubeconfigBody("ops", "ops"))
+	dst := filepath.Join(ta.Ctx.ConfigDir, "kube", "ops.yaml")
+	if code := ta.kube([]string{"add", "ops", src, "--copy"}); code != 0 {
+		t.Fatalf("add --copy = %d\n%s", code, ta.err.String())
+	}
+	r, _ := LoadRegistry(ta.registry)
+	if c := r.Clusters[0]; !c.Copied || c.Kubeconfig != dst {
+		t.Errorf("entry = %+v, want copied at %s", c, dst)
+	}
+	// re-add from a changed source replaces the owned copy
+	if err := os.WriteFile(src, []byte(kubeconfigBody("ops", "ops", "spare")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := ta.kube([]string{"add", "ops", src, "--copy"}); code != 0 {
+		t.Fatalf("re-add --copy = %d\n%s", code, ta.err.String())
+	}
+	if got, _ := os.ReadFile(dst); !strings.Contains(string(got), "spare") {
+		t.Errorf("owned copy not replaced:\n%s", got)
+	}
+	// an unowned file at the destination of another name
+	stray := filepath.Join(ta.Ctx.ConfigDir, "kube", "stray.yaml")
+	if err := os.WriteFile(stray, []byte("theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := ta.readReg(t)
+	ta.err.Reset()
+	if code := ta.kube([]string{"add", "stray", src, "--copy"}); code != 1 {
+		t.Errorf("add --copy over a stray file = %d, want 1", code)
+	}
+	if !strings.Contains(ta.err.String(), "stray.yaml exists; not overwriting it") {
+		t.Errorf("stderr: %s", ta.err.String())
+	}
+	if ta.readReg(t) != before {
+		t.Error("a refused add --copy changed kube.yaml")
+	}
+	if got, _ := os.ReadFile(stray); string(got) != "theirs\n" {
+		t.Errorf("the stray file changed: %q", got)
+	}
+	// re-add pointed: copied: goes, the copy stays, the user is told
+	ta.err.Reset()
+	if code := ta.kube([]string{"add", "ops", src}); code != 0 {
+		t.Fatalf("re-add pointed = %d\n%s", code, ta.err.String())
+	}
+	if strings.Contains(ta.readReg(t), "copied") {
+		t.Errorf("copied: kept after a pointed re-add:\n%s", ta.readReg(t))
+	}
+	if _, err := os.Stat(dst); err != nil {
+		t.Errorf("the old copy was deleted: %v", err)
+	}
+	if !strings.Contains(ta.err.String(), "ops no longer uses its copy") {
+		t.Errorf("no note about the old copy:\n%s", ta.err.String())
+	}
+	checkWidth(t, ta)
+}
+
+// rmApp is a test app with a state dir, a pointed cluster and a copied one.
+func rmApp(t *testing.T) (ta *testApp, pointed, copied string) {
+	t.Helper()
+	ta = newTestApp(t)
+	ta.StateDir = filepath.Join(ta.home, ".local", "state", "my-workspace")
+	ta.Ctx.StateDir = ta.StateDir
+	pointed = ta.writeKC(t, "dev.yaml", kubeconfigBody("dev", "dev"))
+	src := ta.writeKC(t, "ops.yaml", kubeconfigBody("ops", "ops"))
+	if code := ta.kube([]string{"add", "dev", pointed}); code != 0 {
+		t.Fatal(ta.err.String())
+	}
+	if code := ta.kube([]string{"add", "ops", src, "--copy"}); code != 0 {
+		t.Fatal(ta.err.String())
+	}
+	ta.err.Reset()
+	return ta, pointed, filepath.Join(ta.Ctx.ConfigDir, "kube", "ops.yaml")
+}
+
+// TestRmPointed: a pointed-to entry goes without a question; its file stays.
+// An unknown name exits 1 with an ls hint.
+func TestRmPointed(t *testing.T) {
+	ta, pointed, _ := rmApp(t)
+	calls := stubConfirm(t, false, true)
+	if code := ta.kube([]string{"rm", "dev"}); code != 0 {
+		t.Fatalf("rm dev = %d\n%s", code, ta.err.String())
+	}
+	if *calls != 0 {
+		t.Error("rm of a pointed-to entry asked")
+	}
+	if _, err := os.Stat(pointed); err != nil {
+		t.Errorf("the pointed-to file was touched: %v", err)
+	}
+	if strings.Contains(ta.readReg(t), "name: dev\n") {
+		t.Errorf("entry kept:\n%s", ta.readReg(t))
+	}
+	if code := ta.kube([]string{"rm", "dev"}); code != 1 || !strings.Contains(ta.err.String(), `rm: no cluster "dev"; see: kube ls`) {
+		t.Errorf("rm of an unknown name = %d\n%s", code, ta.err.String())
+	}
+	checkWidth(t, ta)
+}
+
+// TestRmCopied: a copied entry asks y/N; no answers no; no terminal refuses
+// even when the stub would say yes (a confirm that could not ask is never a
+// yes); yes, or --yes, removes the entry and deletes the copy.
+func TestRmCopied(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		yes, haveTTY  bool
+		args          []string
+		code          int
+		removed, asks bool
+	}{
+		{"no", false, true, nil, 1, false, true},
+		{"no terminal", true, false, nil, 1, false, true},
+		{"yes", true, true, nil, 0, true, true},
+		{"--yes", false, false, []string{"--yes"}, 0, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ta, _, cp := rmApp(t)
+			calls := stubConfirm(t, c.yes, c.haveTTY)
+			before := ta.readReg(t)
+			code := ta.kube(append([]string{"rm", "ops"}, c.args...))
+			if code != c.code {
+				t.Errorf("rm ops %v = %d, want %d\n%s", c.args, code, c.code, ta.err.String())
+			}
+			if (*calls > 0) != c.asks {
+				t.Errorf("asked %d times, want asks=%v", *calls, c.asks)
+			}
+			_, statErr := os.Stat(cp)
+			if c.removed {
+				if !errors.Is(statErr, os.ErrNotExist) || strings.Contains(ta.readReg(t), "name: ops") {
+					t.Errorf("entry or copy kept: %v\n%s", statErr, ta.readReg(t))
+				}
+			} else if statErr != nil || ta.readReg(t) != before {
+				t.Errorf("a refused rm changed something: %v", statErr)
+			}
+			checkWidth(t, ta)
+		})
+	}
+}
+
+// TestRmCopyOutside: a copied entry whose path was hand-edited to point
+// outside <config>/kube/ loses its entry, but no file is deleted (T-05-30).
+func TestRmCopyOutside(t *testing.T) {
+	ta, pointed, _ := rmApp(t)
+	outside := ta.writeKC(t, "victim.yaml", kubeconfigBody("victim", "victim"))
+	inKubeSub := filepath.Join(ta.Ctx.ConfigDir, "kube", "sub", "x.yaml")
+	if err := os.MkdirAll(filepath.Dir(inKubeSub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inKubeSub, []byte(kubeconfigBody("x", "x")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := "schema: 1\nclusters:\n" +
+		"- name: victim\n  kubeconfig: " + outside + "\n  context: victim\n  copied: true\n" +
+		"- name: dotdot\n  kubeconfig: " + filepath.Join(ta.Ctx.ConfigDir, "kube", "..", "..", "kc", "dev.yaml") + "\n  context: dev\n  copied: true\n" +
+		"- name: deep\n  kubeconfig: " + inKubeSub + "\n  context: x\n  copied: true\n"
+	if err := os.WriteFile(ta.registry, []byte(reg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stubConfirm(t, true, true)
+	for _, n := range []string{"victim", "dotdot", "deep"} {
+		if code := ta.kube([]string{"rm", n, "--yes"}); code != 0 {
+			t.Errorf("rm %s = %d\n%s", n, code, ta.err.String())
+		}
+	}
+	for _, p := range []string{outside, pointed, inKubeSub} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was deleted: %v", p, err)
+		}
+	}
+	if !strings.Contains(ta.err.String(), "so it was not deleted") {
+		t.Errorf("stderr: %s", ta.err.String())
+	}
+	if strings.Contains(ta.readReg(t), "name:") {
+		t.Errorf("entries kept:\n%s", ta.readReg(t))
+	}
+}
+
+// TestRmGlobal: the cluster the ~/.kube/config link points to is refused with
+// the way out and nothing changes (D-08); another entry over the same file is
+// removable while state.json names a different one; a real ~/.kube/config
+// file registered as a cluster is removable (no link can dangle).
+func TestRmGlobal(t *testing.T) {
+	ta, _, cp := rmApp(t)
+	ta.Ctx.CommandID = "kube"
+	if err := os.MkdirAll(filepath.Join(ta.home, ".kube"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(ta.home, ".kube", "config")
+	if err := os.Symlink(cp, cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := ta.readReg(t)
+	if code := ta.kube([]string{"rm", "ops", "--yes"}); code != 1 {
+		t.Errorf("rm of the global cluster = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"kube: rm: ops is the global cluster (~/.kube/config points to it)\n",
+		"kube: rm: run " + ta.name("switch") + " OTHER --global first, so the link never dangles\n",
+	} {
+		if !strings.Contains(ta.err.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+		}
+	}
+	if ta.readReg(t) != before {
+		t.Error("a refused rm changed kube.yaml")
+	}
+	if _, err := os.Stat(cp); err != nil {
+		t.Errorf("the global copy is gone: %v", err)
+	}
+	checkWidth(t, ta)
+
+	// two names over the shared file: the one state.json does not name goes
+	shared := ta.writeKC(t, "shared.yaml", kubeconfigBody("a", "a", "b"))
+	for _, a := range [][]string{{"add", "sa", shared, "--context", "a"}, {"add", "sb", shared, "--context", "b"}} {
+		if code := ta.kube(a); code != 0 {
+			t.Fatal(ta.err.String())
+		}
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateState(ta.StateDir, func(s *State) bool { s.Global = "sb"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	ta.err.Reset()
+	if code := ta.kube([]string{"rm", "sb"}); code != 1 {
+		t.Errorf("rm of the state.json global = %d, want 1\n%s", code, ta.err.String())
+	}
+	if code := ta.kube([]string{"rm", "sa"}); code != 0 {
+		t.Errorf("rm of the other shared entry = %d, want 0\n%s", code, ta.err.String())
+	}
+
+	// a real file at ~/.kube/config, registered as a cluster
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(kubeconfigBody("dev", "dev")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := ta.kube([]string{"add", "mine", cfg}); code != 0 {
+		t.Fatal(ta.err.String())
+	}
+	if code := ta.kube([]string{"rm", "mine"}); code != 0 {
+		t.Errorf("rm of a real ~/.kube/config entry = %d\n%s", code, ta.err.String())
+	}
+	if _, err := os.Stat(cfg); err != nil {
+		t.Errorf("~/.kube/config was touched: %v", err)
+	}
+}
+
+// TestRmClearsStateGlobal: removing the entry state.json names (its file no
+// longer the global one) clears the name.
+func TestRmClearsStateGlobal(t *testing.T) {
+	ta, _, _ := rmApp(t)
+	if err := updateState(ta.StateDir, func(s *State) bool { s.Global = "dev"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if code := ta.kube([]string{"rm", "dev"}); code != 0 {
+		t.Fatalf("rm dev = %d\n%s", code, ta.err.String())
+	}
+	st, err := LoadState(ta.StateDir)
+	if err != nil || st.Global != "" {
+		t.Errorf("state.json global = %q, %v; want cleared", st.Global, err)
 	}
 }
