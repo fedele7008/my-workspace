@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/pflag"
 
@@ -60,6 +61,10 @@ var errRmRefused = errors.New("refused")
 //     terminal unless yes; no terminal and no yes refuses, and only y or yes
 //     removes. After the entry is gone the copy is deleted, but only when its
 //     cleaned path lies directly inside <config>/kube/ (T-05-30).
+//   - A copy another entry still uses (the same file, D-17's second context)
+//     is never deleted: only the entry goes, with no question, and the
+//     message names the entry that keeps the file (B-WR-01). The global link
+//     then keeps its file too (D-08).
 //
 // The check and the edit run under the global-switch lock, so a concurrent
 // kc --global cannot point ~/.kube/config at the entry in between.
@@ -79,7 +84,10 @@ func (a *App) removeCluster(name string, yes bool) int {
 		return 1
 	}
 	copyShown := matcher.Sanitize(collapseHome(c.Kubeconfig, a.Home))
-	if c.Copied && !yes {
+	keptFor := sharedWith(r, c)
+	asked := false
+	if c.Copied && keptFor == "" && !yes {
+		asked = true
 		ok, haveTTY := confirmFn(fmt.Sprintf("Remove %s and delete its copy %s? [y/N] ", shown, copyShown))
 		if !haveTTY {
 			a.errf("rm: no terminal to ask on; nothing removed\n")
@@ -108,6 +116,7 @@ func (a *App) removeCluster(name string, yes bool) int {
 		if a.globalRefused(r, now) {
 			return errRmRefused
 		}
+		keptFor = sharedWith(r, now)
 		if err := a.editRegistry(func(_ *Registry, root *yamlio.Node) error {
 			if !dropClusterNode(root, name) {
 				return fmt.Errorf("no cluster %q", shown)
@@ -136,11 +145,44 @@ func (a *App) removeCluster(name string, yes bool) int {
 		a.errf("rm: %s\n", matcher.Sanitize(err.Error()))
 		return 1
 	}
-	if !c.Copied {
+	switch {
+	case !c.Copied:
 		fmt.Fprintf(a.Stderr, "removed %s; its kubeconfig was not touched\n", shown)
+		return 0
+	case keptFor != "":
+		fmt.Fprintf(a.Stderr, "removed %s\n", shown)
+		a.errf("rm: its copy is kept: %s still uses it\n", matcher.Sanitize(keptFor))
+		return 0
+	case !asked && !yes:
+		// Another entry used the copy when no question was asked, and has
+		// gone since: a copy is never deleted without a yes.
+		fmt.Fprintf(a.Stderr, "removed %s\n", shown)
+		a.errf("rm: its copy %s is kept; delete it by hand\n", copyShown)
 		return 0
 	}
 	return a.deleteCopy(c, shown, copyShown)
+}
+
+// sharedWith is the name of another entry of r whose kubeconfig is the same
+// file as c's (by inode, or by cleaned path when c's file cannot be read), or
+// "" when none is.
+func sharedWith(r Registry, c Cluster) string {
+	fi, err := os.Stat(c.Kubeconfig)
+	for _, o := range r.Clusters {
+		if o.Name == c.Name {
+			continue
+		}
+		if filepath.Clean(o.Kubeconfig) == filepath.Clean(c.Kubeconfig) {
+			return o.Name
+		}
+		if err != nil {
+			continue
+		}
+		if ofi, oerr := os.Stat(o.Kubeconfig); oerr == nil && os.SameFile(fi, ofi) {
+			return o.Name
+		}
+	}
+	return ""
 }
 
 // deleteCopy deletes the copy of the removed entry c, but only a file directly
@@ -168,9 +210,10 @@ func (a *App) deleteCopy(c Cluster, shown, copyShown string) int {
 }
 
 // globalRefused prints the D-08 refusal and reports true when c is the
-// cluster the ~/.kube/config symlink points to. When the link's file is shared by several
-// entries, c is still removable if state.json names another entry over the
-// same file as the global one: the link keeps a registered owner.
+// cluster the ~/.kube/config symlink points to. When the link's file is shared
+// by several entries, c is still removable if state.json names another entry
+// over the same file as the global one: the link keeps a registered owner,
+// and removeCluster keeps that file (sharedWith).
 func (a *App) globalRefused(r Registry, c Cluster) bool {
 	// Only a link can dangle: a real ~/.kube/config that is c's own file stays.
 	if _, isLink, err := globalFile(a.Home); err != nil || !isLink || !isGlobal(a.Home, c) {

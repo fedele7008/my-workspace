@@ -1020,6 +1020,76 @@ func TestRmGlobal(t *testing.T) {
 	}
 }
 
+// TestRmSharedCopy (B-WR-01, D-08): a copy that another entry still uses
+// (here ops-b, pointed at the copy for its second context and made global)
+// is kept when its owner is removed, with no question; the global link still
+// has its file. Once nothing else uses it, the copy goes as usual.
+func TestRmSharedCopy(t *testing.T) {
+	ta, _, cp := rmApp(t)
+	ta.Ctx.CommandID = "kube"
+	if err := os.WriteFile(cp, []byte(kubeconfigBody("a", "a", "b")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := ta.kube([]string{"add", "ops-b", cp, "--context", "b"}); code != 0 {
+		t.Fatal(ta.err.String())
+	}
+	cfg := filepath.Join(ta.home, ".kube", "config")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(cp, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := updateState(ta.StateDir, func(s *State) bool { s.Global = "ops-b"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	calls := stubConfirm(t, true, true)
+	ta.err.Reset()
+	if code := ta.kube([]string{"rm", "ops"}); code != 0 {
+		t.Fatalf("rm ops = %d\n%s", code, ta.err.String())
+	}
+	if *calls != 0 {
+		t.Error("rm asked to delete a copy it keeps")
+	}
+	if _, err := os.Stat(cfg); err != nil {
+		t.Fatalf("~/.kube/config dangles: %v", err)
+	}
+	for _, want := range []string{"removed ops\n", "kube: rm: its copy is kept: ops-b still uses it\n"} {
+		if !strings.Contains(ta.err.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+		}
+	}
+	r := mustReg(t, ta)
+	if _, ok := findCluster(r, "ops"); ok {
+		t.Error("ops kept")
+	}
+	if _, ok := findCluster(r, "ops-b"); !ok {
+		t.Error("ops-b lost")
+	}
+	checkWidth(t, ta)
+
+	// --yes keeps a shared copy too, with no global link in play
+	ta, _, cp = rmApp(t)
+	if code := ta.kube([]string{"add", "ops-b", cp}); code != 0 {
+		t.Fatal(ta.err.String())
+	}
+	ta.err.Reset()
+	if code := ta.kube([]string{"rm", "ops", "--yes"}); code != 0 {
+		t.Fatalf("rm ops --yes = %d\n%s", code, ta.err.String())
+	}
+	if _, err := os.Stat(cp); err != nil {
+		t.Fatalf("the copy ops-b uses was deleted: %v", err)
+	}
+	// the last user of the file is a pointed entry: removing it never
+	// touches the file
+	if code := ta.kube([]string{"rm", "ops-b"}); code != 0 {
+		t.Fatalf("rm ops-b = %d\n%s", code, ta.err.String())
+	}
+	if _, err := os.Stat(cp); err != nil {
+		t.Errorf("rm of a pointed entry deleted its file: %v", err)
+	}
+}
+
 // TestRmClearsStateGlobal: removing the entry state.json names (its file no
 // longer the global one) clears the name.
 func TestRmClearsStateGlobal(t *testing.T) {
