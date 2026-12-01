@@ -215,8 +215,10 @@ func TestGuardConfirm(t *testing.T) {
 		if strings.Contains(conf.banner, "\x1b") {
 			t.Errorf("banner has an escape with NO_COLOR set or from an argument:\n%q", conf.banner)
 		}
-		// The escape byte is dropped; what is left is plain text, quoted as one word.
-		if !strings.Contains(conf.banner, "kubectl delete pod 'a[2Jb' 'two words'") {
+		// An argument with a terminal control cannot be shown as kubectl gets it,
+		// so it is marked as such (never a cleaned look-alike); the rest is
+		// quoted as one word each.
+		if !strings.Contains(conf.banner, "kubectl delete pod <name with unprintable characters> 'two words'") {
 			t.Errorf("banner does not show the cleaned command:\n%q", conf.banner)
 		}
 	})

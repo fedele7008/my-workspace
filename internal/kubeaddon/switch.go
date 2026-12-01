@@ -264,18 +264,10 @@ func (a *App) switchGlobalTo(c Cluster) int {
 }
 
 // globalBanner is the confirm text of a production global switch (D-13,
-// D-26), written to the terminal by typedName.
+// D-26), built by confirmBanner and written to the terminal by typedName.
 func (a *App) globalBanner(c Cluster) string {
-	prod := "PRODUCTION"
-	if a.Getenv("NO_COLOR") == "" {
-		prod = "\x1b[1;31mPRODUCTION\x1b[0m"
-	}
-	head := "  " + prod + "  " + matcher.Sanitize(c.Name)
-	if c.Server != "" {
-		head += "  (" + matcher.Sanitize(c.Server) + ")"
-	}
-	return "\n" + head + "\n  every terminal will use it (~/.kube/config)" +
-		"\n\n  Type the cluster name to run it, or press Enter to cancel:\n  > "
+	return confirmBanner(bannerProduction, c.Name, c.Server, nil, a.Getenv("NO_COLOR") == "",
+		"every terminal will use it (~/.kube/config)")
 }
 
 // registeredFile reports whether path (a symlink's text, relative to ~/.kube

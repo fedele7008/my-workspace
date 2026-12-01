@@ -9,7 +9,6 @@ import (
 	"syscall"
 
 	"my-workspace/internal/matcher"
-	"my-workspace/internal/shellarg"
 	"my-workspace/internal/ttyio"
 )
 
@@ -218,61 +217,17 @@ func (a *App) policyLine(line, first, second string) {
 	fmt.Fprintf(a.Stderr, "%s: %s\n%s: %s\n", k, first, k, second)
 }
 
-// banner is the confirm text written to the terminal (D-13, D-22, D-26). For a
-// registered cluster: PRODUCTION (red unless NO_COLOR is set), the cluster name
-// and server, and the question for the cluster name. For an unknown target:
-// UNKNOWN TARGET (treated as production), why it is unknown, the context and
-// server when known, and the question for the context name. Then the kubectl
-// command exactly as it will run. Every shown word is cleaned of terminal
-// controls, since names and servers come from files (T-05-04, T-05-28).
+// banner is the confirm text for t (D-13, D-22, D-26), built by
+// confirmBanner: for a registered cluster the PRODUCTION banner with its name
+// and server; for an unknown target the UNKNOWN TARGET banner with why it is
+// unknown, the context to type and the server when known. Then the kubectl
+// command exactly as it will run. Red unless NO_COLOR is set.
 func (a *App) banner(t target, args []string) string {
-	red := func(s string) string {
-		if a.Getenv("NO_COLOR") == "" {
-			return "\x1b[1;31m" + s + "\x1b[0m"
-		}
-		return s
-	}
-	var head, ask string
+	color := a.Getenv("NO_COLOR") == ""
 	if t.cluster != nil {
-		head = "  " + red("PRODUCTION") + "  " + matcher.Sanitize(t.cluster.Name)
-		if t.server != "" {
-			head += "  (" + shownServer(t.server) + ")"
-		}
-		ask = "Type the cluster name to run it, or press Enter to cancel:"
-	} else {
-		head = "  " + red("UNKNOWN TARGET (treated as production)") + "\n  " + matcher.Sanitize(t.why) +
-			"\n  context " + matcher.Sanitize(t.context)
-		if t.server != "" {
-			head += "\n  server  " + shownServer(t.server)
-		}
-		ask = "Type the context name to run it, or press Enter to cancel:"
+		return confirmBanner(bannerProduction, t.cluster.Name, t.server, args, color)
 	}
-	words := []string{"kubectl"}
-	for _, w := range args {
-		words = append(words, shellarg.Quote(matcher.Sanitize(w)))
-	}
-	return "\n" + head + "\n  " + strings.Join(words, " ") +
-		"\n\n  " + ask + "\n  > "
-}
-
-// shownServer is a server URL for the banner: cleaned of terminal controls and
-// without the user:password@ part, which a kubeconfig may carry (T-05-28).
-func shownServer(server string) string {
-	s := matcher.Sanitize(server)
-	prefix, rest := "", s
-	if scheme, r, ok := strings.Cut(s, "://"); ok {
-		prefix, rest = scheme+"://", r
-	}
-	host, path, hasPath := strings.Cut(rest, "/")
-	i := strings.LastIndex(host, "@")
-	if i < 0 {
-		return s
-	}
-	s = prefix + host[i+1:]
-	if hasPath {
-		s += "/" + path
-	}
-	return s
+	return confirmBanner(bannerUnknown, t.context, t.server, args, color, t.why)
 }
 
 // runKubectl replaces the process with real kubectl, the arguments unchanged
