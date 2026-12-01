@@ -320,3 +320,87 @@ func TestRelayKubectl(t *testing.T) {
 		t.Errorf("no kubectl on PATH gave no error")
 	}
 }
+
+// TestCompleteKubectlPinned (B-WR-06, D-23): Tab on a terminal or global
+// cluster pinned to a context asks kubectl with that context in front, the
+// rule the wrapper follows, so the candidates come from the cluster the
+// command will run on. A target flag the user typed, a local-only verb, a
+// word that is no known verb, an unpinned cluster and an unusable kube.yaml
+// relay the words unchanged.
+func TestCompleteKubectlPinned(t *testing.T) {
+	setup := func(t *testing.T) (*testApp, string, *[]string) {
+		ta := newTestApp(t)
+		ta.StateDir = filepath.Join(ta.home, ".local", "state", "my-workspace")
+		ta.Ctx.StateDir = ta.StateDir
+		t.Setenv("HOME", ta.home)
+		file := ta.writeKC(t, "shared.yaml", kubeconfigBody("prod", "prod", "staging"))
+		reg := "schema: 1\nclusters:\n" +
+			"- name: stage\n  kubeconfig: " + file + "\n  context: staging\n  server: https://api.staging.example.test\n  pinned: true\n  production: false\n" +
+			"- name: prod\n  kubeconfig: " + file + "\n  context: prod\n  server: https://api.prod.example.test\n"
+		if err := os.WriteFile(ta.registry, []byte(reg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		old := relayComplete
+		relayComplete = func(_ context.Context, words []string) (protocol.CompleteAnswer, error) {
+			got = slices.Clone(words)
+			return protocol.CompleteAnswer{Candidates: []protocol.CompleteCandidate{{Value: "web"}}}, nil
+		}
+		t.Cleanup(func() { relayComplete = old })
+		return ta, file, &got
+	}
+	relayed := func(t *testing.T, ta *testApp, got *[]string, words []string, want ...string) {
+		t.Helper()
+		*got = nil
+		wantValues(t, fmt.Sprintf("kubectl %q", words), complete(t, ta, "kubectl", words...), "web")
+		if !slices.Equal(*got, want) {
+			t.Errorf("kubectl %q relayed %q, want %q", words, *got, want)
+		}
+	}
+
+	t.Run("terminal", func(t *testing.T) {
+		ta, file, got := setup(t)
+		t.Setenv("KUBECONFIG", file)
+		t.Setenv("MW_KUBE_CLUSTER", "stage")
+		relayed(t, ta, got, []string{"delete", "pod", ""}, "--context=staging", "delete", "pod", "")
+		relayed(t, ta, got, []string{"-n", "shop", "get", "pods", "w"}, "--context=staging", "-n", "shop", "get", "pods", "w")
+		for _, words := range [][]string{
+			{"--context", "prod", "delete", "pod", ""},
+			{"--context=prod", "delete", "pod", ""},
+			{"--kubeconfig", file, "get", "pods", ""},
+			{"-s", "https://x.example.test", "get", "pods", ""},
+			{"config", "use-context", ""},
+			{"my-plugin", "a", ""},
+			{"del"},
+		} {
+			relayed(t, ta, got, words, words...)
+		}
+		t.Setenv("MW_KUBE_CLUSTER", "prod")
+		relayed(t, ta, got, []string{"delete", "pod", ""}, "delete", "pod", "")
+	})
+	t.Run("global", func(t *testing.T) {
+		ta, file, got := setup(t)
+		t.Setenv("KUBECONFIG", "")
+		t.Setenv("MW_KUBE_CLUSTER", "")
+		if err := os.MkdirAll(filepath.Join(ta.home, ".kube"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(file, filepath.Join(ta.home, ".kube", "config")); err != nil {
+			t.Fatal(err)
+		}
+		relayed(t, ta, got, []string{"delete", "pod", ""}, "delete", "pod", "")
+		if err := updateState(ta.StateDir, func(s *State) bool { s.Global = "stage"; return true }); err != nil {
+			t.Fatal(err)
+		}
+		relayed(t, ta, got, []string{"delete", "pod", ""}, "--context=staging", "delete", "pod", "")
+	})
+	t.Run("broken kube.yaml", func(t *testing.T) {
+		ta, file, got := setup(t)
+		t.Setenv("KUBECONFIG", file)
+		t.Setenv("MW_KUBE_CLUSTER", "stage")
+		if err := os.WriteFile(ta.registry, []byte("schema: 1\nclusters: [unclosed\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		relayed(t, ta, got, []string{"delete", "pod", ""}, "delete", "pod", "")
+	})
+}

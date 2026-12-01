@@ -40,6 +40,14 @@ func contextToInject(reg Registry, s ScanResult, class Class, getenv func(string
 	case localOnlyVerbs[s.Verb[0]]:
 		return "", false
 	}
+	return activePinned(reg, getenv, home, st)
+}
+
+// activePinned is the context of the active cluster when it is pinned: the
+// entry named by MW_KUBE_CLUSTER over the one-file $KUBECONFIG, or, with
+// $KUBECONFIG empty, the entry state.json records as global while
+// ~/.kube/config is its file (contextToInject's rule).
+func activePinned(reg Registry, getenv func(string) string, home string, st State) (string, bool) {
 	var c Cluster
 	var ok bool
 	if env := getenv("KUBECONFIG"); env != "" {

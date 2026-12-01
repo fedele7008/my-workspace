@@ -68,13 +68,45 @@ func Complete(ctx addonsdk.Context, cmdID string, words []string) (ans protocol.
 	}
 	switch cmdID {
 	case "kubectl":
-		return completeKubectl(words), nil
+		return completeKubectl(relayWords(ctx, words, home)), nil
 	case "switch":
 		return tidy(completeSwitch(ctx, words)), nil
 	case "kube":
 		return tidy(completeKube(ctx, home, words)), nil
 	}
 	return ans, nil
+}
+
+// relayWords is words with --context=<ctx> in front when the active cluster
+// is pinned to ctx (B-WR-06, D-23), the rule the wrapper follows, so Tab asks
+// the cluster the command will run on rather than the file's current-context.
+// Nothing is added when the user typed a target flag (--context,
+// --kubeconfig, --server/--cluster, or one the scan cannot read for sure), for
+// a verb that never talks to a cluster, or when no known verb is typed yet (a
+// plugin, or the verb itself being completed). An unusable kube.yaml adds
+// nothing, as in the wrapper. KUBECONFIG and MW_KUBE_CLUSTER come from the
+// terminal through the core (completeExtraEnv).
+func relayWords(ctx addonsdk.Context, words []string, home string) []string {
+	reg, err := LoadRegistry(ctx.AddonConfig)
+	if err != nil || !slices.ContainsFunc(reg.Clusters, func(c Cluster) bool { return c.Pinned }) {
+		return words
+	}
+	s := Scan(words)
+	switch {
+	case s.Context != "", s.Kubeconfig != "", s.Retarget, s.Ambiguous:
+		return words
+	case s.Verb == nil, localOnlyVerbs[s.Verb[0]]:
+		return words
+	}
+	st, err := LoadState(ctx.StateDir)
+	if err != nil {
+		st = emptyState()
+	}
+	pinned, ok := activePinned(reg, os.Getenv, home, st)
+	if !ok {
+		return words
+	}
+	return injectContext(words, pinned)
 }
 
 // completeKubectl relays words to the real kubectl within relayBudget. It never

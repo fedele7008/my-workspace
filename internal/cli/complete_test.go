@@ -26,7 +26,7 @@ func completeAddon(t *testing.T, features string) string {
 		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"probe\",\"version\":\"1\"," + features + "\"commands\":[{\"id\":\"go\",\"default_name\":\"pg\"}]}'\n" +
 		"  exit 0\n" +
 		"fi\n" +
-		"{ printf 'ARGV:'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; echo \"ID=$MW_COMMAND_ID\"; echo \"NAMES=$MW_COMMAND_NAMES\"; echo \"KC=${KUBECONFIG-unset} KR=${KUBERC-unset}\"; } >> '" + log + "'\n" +
+		"{ printf 'ARGV:'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; echo \"ID=$MW_COMMAND_ID\"; echo \"NAMES=$MW_COMMAND_NAMES\"; echo \"KC=${KUBECONFIG-unset} KR=${KUBERC-unset}\"; echo \"CLUSTER=${MW_KUBE_CLUSTER-unset}\"; } >> '" + log + "'\n" +
 		"[ -f '" + home + "/exit' ] && exit \"$(cat '" + home + "/exit')\"\n" +
 		"cat '" + home + "/answer.json'\n"
 	writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-probe", body)
@@ -80,13 +80,18 @@ func TestCompleteFn(t *testing.T) {
 		t.Setenv("PATH", "/usr/bin:/bin")
 		t.Setenv("KUBECONFIG", "/tmp/kc/dev.yaml")
 		t.Setenv("KUBERC", "/tmp/kc/kuberc")
+		// B-WR-06: the terminal's cluster name, so the relay can add the
+		// context the cluster is pinned to.
+		t.Setenv("MW_KUBE_CLUSTER", "stage")
 		writeConfigYAML(t, enabledProbe)
 		log := completeAddon(t, `"features":["complete"],`)
 		completeAnswer(t, `{"candidates":[]}`)
 		runComplete(t, "probe", "go", "--", "")
 		logged, _ := os.ReadFile(log)
-		if want := "KC=/tmp/kc/dev.yaml KR=/tmp/kc/kuberc\n"; !strings.Contains(string(logged), want) {
-			t.Errorf("the add-on saw %q, want a line %q", logged, want)
+		for _, want := range []string{"KC=/tmp/kc/dev.yaml KR=/tmp/kc/kuberc\n", "CLUSTER=stage\n"} {
+			if !strings.Contains(string(logged), want) {
+				t.Errorf("the add-on saw %q, want a line %q", logged, want)
+			}
 		}
 	})
 
@@ -95,13 +100,16 @@ func TestCompleteFn(t *testing.T) {
 		t.Setenv("PATH", "/usr/bin:/bin")
 		t.Setenv("KUBECONFIG", "")
 		t.Setenv("KUBERC", "")
+		t.Setenv("MW_KUBE_CLUSTER", "")
 		writeConfigYAML(t, enabledProbe)
 		log := completeAddon(t, `"features":["complete"],`)
 		completeAnswer(t, `{"candidates":[]}`)
 		runComplete(t, "probe", "go", "--", "")
 		logged, _ := os.ReadFile(log)
-		if want := "KC=unset KR=unset\n"; !strings.Contains(string(logged), want) {
-			t.Errorf("the add-on saw %q, want a line %q", logged, want)
+		for _, want := range []string{"KC=unset KR=unset\n", "CLUSTER=unset\n"} {
+			if !strings.Contains(string(logged), want) {
+				t.Errorf("the add-on saw %q, want a line %q", logged, want)
+			}
 		}
 	})
 
