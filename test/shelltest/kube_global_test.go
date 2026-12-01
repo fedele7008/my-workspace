@@ -52,7 +52,8 @@ users:
 // TestKubeSwitchGlobal (KUBE-03, D-05): in a live bash, `kc dev-us --global`
 // backs up the real ~/.kube/config, points it at dev-us's file and switches
 // the terminal it runs in. A second terminal with no KUBECONFIG follows the
-// link: its kubectl reaches dev-us (not production, so no banner). `kc prod-eu
+// link: its `kube status` reads "global: dev-us" and its kubectl reaches
+// dev-us (not production, so no banner). `kc prod-eu
 // --global` asks for the typed name: Enter returns 1 and leaves the link on
 // dev-us, the name switches it, and the second terminal's delete now meets the
 // PRODUCTION confirm. A reader stat-ing ~/.kube/config during 20 alternating
@@ -97,6 +98,15 @@ func TestKubeSwitchGlobal(t *testing.T) {
 
 	if _, ok := b.Getenv("KUBECONFIG"); ok {
 		t.Fatalf("terminal B has KUBECONFIG set")
+	}
+	mark = len(b.Transcript())
+	if r := b.Run("kube status"); r.RC != 0 {
+		t.Errorf("B's kube status rc = %d\ntranscript:\n%s", r.RC, b.Transcript()[mark:])
+	}
+	for _, want := range []string{"this terminal: follows global", "global: dev-us"} {
+		if !strings.Contains(b.Transcript()[mark:], want) {
+			t.Errorf("B's kube status lacks %q\ntranscript:\n%s", want, b.Transcript()[mark:])
+		}
 	}
 	mark = len(b.Transcript())
 	if r := b.Run("kubectl delete pod web"); r.RC != 0 {
