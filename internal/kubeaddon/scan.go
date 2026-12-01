@@ -28,10 +28,14 @@ type ScanResult struct {
 	// Word is the first word in the verb position as typed ("" when there is
 	// none), also when it is not in the verb tree.
 	Word string
-	// Kubeconfig, Context and Kuberc are the last non-empty --kubeconfig,
-	// --context and --kuberc values before the first -- ("" when not given or
-	// when the last one is empty, which kubectl reads as not given).
-	Kubeconfig, Context, Kuberc string
+	// Kubeconfig and Context are the last non-empty --kubeconfig and
+	// --context values before the first -- ("" when not given or when the
+	// last one is empty, which kubectl reads as not given).
+	Kubeconfig, Context string
+	// Kuberc is the kuberc path kubectl takes from argv before it parses any
+	// flag (explicitKuberc, A-WR-05): "" when none is given, or when kubectl
+	// refuses the value and runs nothing.
+	Kuberc string
 	// Retarget is set when --server/-s or --cluster has a non-empty value: the
 	// registry cannot vouch for a target picked that way.
 	Retarget bool
@@ -314,10 +318,38 @@ func knownVerb(w string) bool {
 	return ok
 }
 
+// explicitKuberc is the kuberc path kubectl v1.37.3 takes from argv
+// (getExplicitKuberc in k8s.io/kubectl/pkg/kuberc), which reads the words as
+// text, before and apart from flag parsing: up to the first word that is
+// exactly --, the first word that is exactly --kuberc gives the next word
+// (whatever it is), and the first word that holds --kuberc= anywhere gives
+// the text between its first and second =. "" when there is none; also when
+// kubectl refuses (--kuberc is the last word, or the value is empty), as it
+// then exits before it runs anything.
+func explicitKuberc(args []string) string {
+	for i, arg := range args {
+		switch {
+		case arg == "--":
+			return ""
+		case arg == "--kuberc":
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		case strings.Contains(arg, "--kuberc="):
+			if parts := strings.Split(arg, "="); len(parts) > 1 {
+				return parts[1]
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 // targetFlag reports whether spec is one of the flags that pick the target.
 func targetFlag(spec flagSpec) bool {
 	switch spec.Long {
-	case "--kubeconfig", "--context", "--kuberc", "--cluster", "--server":
+	case "--kubeconfig", "--context", "--cluster", "--server":
 		return true
 	}
 	return false
@@ -345,6 +377,7 @@ func Scan(args []string) ScanResult {
 		s.Help = true
 		return s
 	}
+	s.Kuberc = explicitKuberc(args)
 	state := scanPre
 	seen := map[string]bool{}
 	loose := false     // the previous token may take this one as its value
@@ -511,8 +544,6 @@ func (s *ScanResult) setTarget(long, val string, maybeValue bool, seen map[strin
 		field = &s.Kubeconfig
 	case "--context":
 		field = &s.Context
-	case "--kuberc":
-		field = &s.Kuberc
 	default: // --cluster, --server
 		if val != "" {
 			s.Retarget = true

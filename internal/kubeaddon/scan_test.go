@@ -101,6 +101,17 @@ func TestScan(t *testing.T) {
 		{[]string{"--context=a", "--context=", "get"}, with(found("get"), func(s *ScanResult) { s.Ambiguous = true })},
 		{[]string{"--kubeconfig=a", "--kubeconfig=", "get"}, with(found("get"), func(s *ScanResult) { s.Ambiguous = true })},
 		{[]string{"--kuberc", "/k", "get"}, with(found("get"), func(s *ScanResult) { s.Kuberc = "/k" })},
+		// A-WR-05: the kuberc path is read the way kubectl reads it (before
+		// any flag parsing): the first --kuberc word takes the next word, or
+		// the first word holding --kuberc= gives the text between its first
+		// and second =, all before the first --.
+		{[]string{"--kuberc=/a", "get", "--kuberc=/b"}, with(found("get"), func(s *ScanResult) { s.Kuberc = "/a" })},
+		{[]string{"--kuberc=/cfg/a=b.yaml", "get"}, with(found("get"), func(s *ScanResult) { s.Kuberc = "/cfg/a" })},
+		{[]string{"--kuberc=/a", "--kuberc=", "get"}, with(found("get"), func(s *ScanResult) { s.Kuberc = "/a" })},
+		{[]string{"get", "-l", "--kuberc=/x", "pods"}, with(found("get"), func(s *ScanResult) { s.Kuberc = "/x" })},
+		{[]string{"get", "--namespace", "--kuberc", "/x"}, with(found("get"), func(s *ScanResult) { s.Kuberc = "/x" })},
+		{[]string{"-n", "--", "--kuberc=/x", "delete"}, found("delete")},
+		{[]string{"--kuberc"}, ScanResult{}},
 		{[]string{"-s", "https://x", "get"}, with(found("get"), func(s *ScanResult) { s.Retarget = true })},
 		{[]string{"-shttps://x", "get"}, with(found("get"), func(s *ScanResult) { s.Retarget = true })},
 		{[]string{"-s=https://x", "get"}, with(found("get"), func(s *ScanResult) { s.Retarget = true })},

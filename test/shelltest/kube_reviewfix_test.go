@@ -94,6 +94,35 @@ func TestKubeKubercOracle(t *testing.T) {
 	}
 }
 
+// TestKubeKubercFlagOracle (A-WR-05): kubectl reads --kuberc from argv as
+// text before it parses flags: the first one wins and a value is cut at its
+// second =. With a retargeting kuberc first and a clean one last, or a
+// retargeting /x behind --kuberc= with =ignored after it, the real kubectl
+// contacts the kuberc's server (tag x), and Resolve retargets.
+func TestKubeKubercFlagOracle(t *testing.T) {
+	o := newReviewfixOracle(t)
+	x := o.hs.url("x")
+	moves := o.h.Path("k/moves")
+	o.write(t, moves, "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ndefaults:\n- command: get\n  options:\n  - name: server\n    default: "+x+"\n")
+	clean := o.h.Path("k/clean")
+	o.write(t, clean, "apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\n")
+	for _, args := range [][]string{
+		{"--kuberc=" + moves, "get", "--raw", "/healthz", "--kuberc=" + clean},
+		{"--kuberc", moves, "get", "--raw", "/healthz", "--kuberc", clean},
+		{"--kuberc=" + moves + "=ignored", "get", "--raw", "/healthz"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			if got := o.contacted(t, nil, args); got != "x" {
+				t.Fatalf("kubectl %q contacted %q, want x", args, got)
+			}
+			tg := kubeaddon.Resolve(kubeaddon.Scan(args), func(k string) string { return envValue(o.env, k) }, o.home)
+			if !tg.Retarget || !strings.Contains(tg.Why(), "kuberc") {
+				t.Errorf("Resolve(%q): retarget=%v why %q; want a kuberc retarget", args, tg.Retarget, tg.Why())
+			}
+		})
+	}
+}
+
 // TestKubeDryRunBypassOracle (A-CR-01, D-11): the real kubectl ignores
 // --dry-run for --raw (delete, create, replace) and reads --dry_run as
 // --dry-run, so each row sends a write the server would persist (no dryRun

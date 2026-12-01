@@ -1400,3 +1400,25 @@ func TestGuardTargetChangedWhileConfirming(t *testing.T) {
 		})
 	}
 }
+
+// TestGuardKubercFirstWins (A-WR-05): kubectl loads the first --kuberc it
+// finds, so a retargeting kuberc given first is in play even when a clean one
+// comes last: the registered non-production target is not vouched for.
+func TestGuardKubercFirstWins(t *testing.T) {
+	g := newGuardEnv(t, "  production: false\n")
+	moves := filepath.Join(g.home, "kuberc-ops")
+	clean := filepath.Join(g.home, "empty.yaml")
+	if err := os.WriteFile(moves, []byte(kubercRetargeting), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(clean, []byte(kubercClean), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := stubKubectl(t)
+	stubTypedName(t, false, true)
+	args := []string{"--kuberc=" + moves, "delete", "pod", "x", "--kuberc=" + clean}
+	if rc := g.app().guard(args); rc != 1 {
+		t.Errorf("%q rc = %d, want 1 (guarded); stderr %q", args, rc, g.stderr.String())
+	}
+	wantNoExec(t, rec)
+}
