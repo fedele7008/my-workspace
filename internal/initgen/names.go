@@ -58,7 +58,7 @@ func claimants(cfg config.Config, addons []loadedAddon) []claimant {
 			}
 			out = append(out, cl)
 			if w, ok := wrapOf(a.Manifest.Wraps, c.ID); ok {
-				if mode, _ := wrapMode(cfg, a.Name, w.Command); mode == config.WrapOverride {
+				if mode, _ := wrapMode(cfg, a.Name, w); mode == config.WrapOverride {
 					out = append(out, originalClaimant(cfg, a.Name, c.ID, w.Command))
 				}
 			}
@@ -86,20 +86,33 @@ const originalSuffix = "-ordinary"
 // wrapper in side-by-side mode (D-28): rbt becomes rbt-enhanced.
 const enhancedSuffix = "-enhanced"
 
-// wrapMode reads the mode of the wrap of command cmd of addon from config: absent
+// wrapMode reads the mode of the manifest wrap w of addon from config: absent
 // is override, and any value other than override or side-by-side (the empty string
-// included) comes back with ok false, which skips the whole wrap. It is the one
-// rule the claimants, ResolvedNames and WrapNames share.
-func wrapMode(cfg config.Config, addon, cmd string) (mode string, ok bool) {
-	w, has := cfg.Addons[addon].Wraps[cmd]
-	if !has || w.Mode == nil {
+// included) comes back with ok false, which skips the whole wrap. A wrap that
+// fails closed is never skipped that way (C-CR-01): a mode it does not know
+// reads as override, so the guard keeps the wrapped command's own name
+// rather than leaving the real command unguarded. It is the one rule the
+// claimants, ResolvedNames and WrapNames share.
+func wrapMode(cfg config.Config, addon string, w protocol.Wrap) (mode string, ok bool) {
+	cw, has := cfg.Addons[addon].Wraps[w.Command]
+	if !has || cw.Mode == nil {
 		return config.WrapOverride, true
 	}
-	switch *w.Mode {
+	switch *cw.Mode {
 	case config.WrapOverride, config.WrapSideBySide:
-		return *w.Mode, true
+		return *cw.Mode, true
 	}
-	return *w.Mode, false
+	if wrapFailsClosed(cfg, addon, w) {
+		return config.WrapOverride, true
+	}
+	return *cw.Mode, false
+}
+
+// wrapFailsClosed reports whether the manifest wrap w of addon fails closed:
+// its wrapper refuses, rather than runs the real command, when the add-on
+// cannot run.
+func wrapFailsClosed(_ config.Config, _ string, w protocol.Wrap) bool {
+	return w.FailClosed
 }
 
 // originalClaimant builds the claim of the escape-hatch function of the wrap of
@@ -132,12 +145,12 @@ func commandClaimant(cfg config.Config, addon string, c protocol.Command, wraps 
 	cl := claimant{cfgPath: cfgPath, spec: dialect.FunctionSpec{Addon: addon, CommandID: c.ID}}
 	defName := c.DefaultName
 	if w, ok := wrapOf(wraps, c.ID); ok {
-		mode, valid := wrapMode(cfg, addon, w.Command)
+		mode, valid := wrapMode(cfg, addon, w)
 		if !valid {
 			cl.skip = true
 			return cl
 		}
-		cl.spec.Wrap, cl.spec.Kind, cl.spec.FailClosed = w.Command, dialect.KindWrap, w.FailClosed
+		cl.spec.Wrap, cl.spec.Kind, cl.spec.FailClosed = w.Command, dialect.KindWrap, wrapFailsClosed(cfg, addon, w)
 		defName = w.Command
 		if mode == config.WrapSideBySide {
 			defName += enhancedSuffix
@@ -186,7 +199,7 @@ func ResolvedNames(cfg config.Config, addon string, m protocol.Manifest, sh dial
 		if !ok {
 			continue
 		}
-		if mode, valid := wrapMode(cfg, addon, w.Command); !valid || mode != config.WrapOverride {
+		if mode, valid := wrapMode(cfg, addon, w); !valid || mode != config.WrapOverride {
 			continue
 		}
 		oc := originalClaimant(cfg, addon, c.ID, w.Command)
@@ -231,7 +244,7 @@ func WrapNames(cfg config.Config, addon string, m protocol.Manifest) []WrapName 
 		if !ok {
 			continue
 		}
-		mode, valid := wrapMode(cfg, addon, w.Command)
+		mode, valid := wrapMode(cfg, addon, w)
 		if !valid {
 			continue
 		}
@@ -365,6 +378,9 @@ func CheckName(cfg config.Config, others []LoadedAddon, addon, id, name string, 
 //  1. Every claim is collected (the entry and each add-on command).
 //  2. A name with two or more claimants is dropped for every claimant, in every
 //     shell, with one warning per claimant that lists all claimants (D-06, A11).
+//     The one exception is a fail-closed wrapper or its refusing stub: it keeps
+//     the name and only the other claimants are dropped, each with a warning
+//     naming the add-on that keeps it (C-CR-01).
 //  3. Each remaining claim passes the tiers in order, and the first one it fails
 //     skips that one function with a warning naming its config path: charset,
 //     internal names, the shell's builtins and reserved words (D-05, D-19; no
@@ -407,6 +423,33 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 		if len(idxs) < 2 {
 			continue
 		}
+		skippedOf := func(c claimant) string {
+			if c.entry {
+				return "entry function not defined"
+			}
+			return "function skipped"
+		}
+		// C-CR-01: a fail-closed wrapper (or its refusing stub) is never
+		// dropped over a collision, since that would leave the wrapped
+		// command unguarded. It keeps the name and every other claimant
+		// loses it. Of two fail-closed claims, the first by config path keeps
+		// it, so the name is always one of the guards.
+		if keep := failClosedKeeper(claims, idxs); keep >= 0 {
+			for _, i := range idxs {
+				if i == keep {
+					continue
+				}
+				dropped[i] = true
+				c := claims[i]
+				warns = append(warns, diag.Warning{
+					Source: c.source,
+					Path:   c.path,
+					Msg: fmt.Sprintf("%q stays with add-on %s (it fails closed); %s",
+						name, claims[keep].spec.Addon, skippedOf(c)),
+				})
+			}
+			continue
+		}
 		paths := make([]string, 0, len(idxs))
 		for _, i := range idxs {
 			paths = append(paths, claims[i].cfgPath)
@@ -415,14 +458,10 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 		for _, i := range idxs {
 			dropped[i] = true
 			c := claims[i]
-			skipped := "function skipped"
-			if c.entry {
-				skipped = "entry function not defined"
-			}
 			warns = append(warns, diag.Warning{
 				Source: c.source,
 				Path:   c.path,
-				Msg:    fmt.Sprintf("%q is claimed by %s; %s", name, strings.Join(paths, ", "), skipped),
+				Msg:    fmt.Sprintf("%q is claimed by %s; %s", name, strings.Join(paths, ", "), skippedOf(c)),
 			})
 		}
 	}
@@ -454,4 +493,22 @@ func resolveNames(cfg config.Config, addons []loadedAddon, sh dialect.Shell) ([]
 		return a.Msg < b.Msg
 	})
 	return specs, entry, warns
+}
+
+// failClosedKeeper is the index, among the claims at idxs, of the fail-closed
+// wrapper or refusing stub that keeps a name several claims want: the one
+// with the first config path when there are several. It is -1 when no claim
+// there fails closed.
+func failClosedKeeper(claims []claimant, idxs []int) int {
+	keep := -1
+	for _, i := range idxs {
+		c := claims[i]
+		if !c.spec.FailClosed || (c.spec.Kind != dialect.KindWrap && c.spec.Kind != dialect.KindRefuse) {
+			continue
+		}
+		if keep < 0 || c.cfgPath < claims[keep].cfgPath {
+			keep = i
+		}
+	}
+	return keep
 }

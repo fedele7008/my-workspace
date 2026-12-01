@@ -222,7 +222,7 @@ func TestLoadWraps(t *testing.T) {
 			}
 			w := warns[0]
 			if w.Source != "config.yaml" || w.Path != "addons.rbt.wraps.rbt.mode" || w.Line != 7 ||
-				!strings.Contains(w.Msg, "must be override or side-by-side; this wrap is skipped") {
+				!strings.Contains(w.Msg, "must be override or side-by-side; this wrap is skipped unless it fails closed") {
 				t.Fatalf("warning = %+v", w)
 			}
 			if strings.Contains(w.String(), "sideways") {

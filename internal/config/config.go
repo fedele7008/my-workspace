@@ -548,7 +548,8 @@ func (w *walker) addons(n *yamlio.Node) *BrokenError {
 // that is not a valid command name, an unknown key under a wrap and a mode that is
 // neither override nor side-by-side each warn at their own key path and line; the
 // value is never echoed. Load drops the invalid command names after decoding, and
-// names skips a wrap whose mode is unknown (D-28).
+// names skips a wrap whose mode is unknown (D-28) unless it fails closed,
+// which reads as override (C-CR-01).
 func (w *walker) wraps(n *yamlio.Node, path string) *BrokenError {
 	return w.section(n, path, nil, func(cmd string, ck, wv *yamlio.Node) *BrokenError {
 		wp := join(path, cmd)
@@ -559,7 +560,7 @@ func (w *walker) wraps(n *yamlio.Node, path string) *BrokenError {
 		return w.section(wv, wp, wrapKeys, func(key string, k, v *yamlio.Node) *BrokenError {
 			if key == "mode" && v.Kind == yamlio.ScalarNode && v.Tag != "!!null" &&
 				v.Value != WrapOverride && v.Value != WrapSideBySide {
-				w.warn(k.Line, join(wp, key), "must be "+WrapOverride+" or "+WrapSideBySide+"; this wrap is skipped")
+				w.warn(k.Line, join(wp, key), "must be "+WrapOverride+" or "+WrapSideBySide+"; this wrap is skipped unless it fails closed")
 			}
 			return nil
 		})
