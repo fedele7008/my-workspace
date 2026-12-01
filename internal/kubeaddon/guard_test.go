@@ -1092,3 +1092,119 @@ func TestGuardPolicyFits(t *testing.T) {
 		}
 	}
 }
+
+// sharedGuardEnv is a guard fixture with one kubeconfig holding two contexts,
+// dev and prod (current-context prod), registered twice: shared-dev pinned to
+// dev with production: false and shared-prod pinned to prod (production). The
+// terminal is on shared-dev (KUBECONFIG and MW_KUBE_CLUSTER as kc exports them).
+func sharedGuardEnv(t *testing.T) (*guardEnv, string) {
+	t.Helper()
+	home := t.TempDir()
+	g := &guardEnv{home: home, env: map[string]string{}}
+	g.kubeconfig = filepath.Join(home, "kc", "shared.yaml")
+	if err := os.MkdirAll(filepath.Dir(g.kubeconfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(g.kubeconfig, []byte(`current-context: prod
+contexts:
+- name: dev
+  context:
+    cluster: dev
+- name: prod
+  context:
+    cluster: prod
+clusters:
+- name: dev
+  cluster:
+    server: https://api.dev.example.test
+- name: prod
+  cluster:
+    server: https://api.prod.example.test
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.registry = filepath.Join(home, "kube.yaml")
+	g.writeRegistry(t, "schema: 1\nclusters:\n"+
+		"- name: shared-dev\n  kubeconfig: "+g.kubeconfig+"\n  context: dev\n  pinned: true\n  production: false\n"+
+		"- name: shared-prod\n  kubeconfig: "+g.kubeconfig+"\n  context: prod\n  pinned: true\n")
+	g.env["KUBECONFIG"] = g.kubeconfig
+	g.env["MW_KUBE_CLUSTER"] = "shared-dev"
+	stateDir := filepath.Join(home, "state")
+	return g, stateDir
+}
+
+// TestGuardPinnedContext (D-17, D-23, KUBE-04): the guard adds --context for
+// the terminal's pinned cluster at the front of the argv, then decides on the
+// argv it runs. On shared-dev a delete runs with no confirm against
+// --context=dev; the user's own --context prod is left alone and confirms for
+// shared-prod; on shared-prod the delete confirms and the banner shows the
+// injected flag; following the recorded global cluster injects its context.
+func TestGuardPinnedContext(t *testing.T) {
+	t.Run("pinned non-production runs on its context", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"get", "pods"}, {"delete", "pod", "x"}, {"exec", "web", "--", "ls"},
+			{"-n", "--", "delete", "pod", "x"},
+		} {
+			g, _ := sharedGuardEnv(t)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(args); rc != 0 {
+				t.Errorf("%q: rc = %d, want 0\nstderr: %s", args, rc, g.stderr.String())
+			}
+			wantArgv(t, rec, append([]string{"--context=dev"}, args...)...)
+			if conf.calls != 0 {
+				t.Errorf("%q asked for a confirm on shared-dev", args)
+			}
+		}
+	})
+	t.Run("user context wins", func(t *testing.T) {
+		g, _ := sharedGuardEnv(t)
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"--context", "prod", "delete", "pod", "x"}); rc != 1 {
+			t.Errorf("rc = %d, want 1", rc)
+		}
+		wantNoExec(t, rec)
+		if conf.want != "shared-prod" || strings.Contains(conf.banner, "--context=dev") {
+			t.Errorf("confirm for %q with banner:\n%s\nwant shared-prod, no injected flag", conf.want, conf.banner)
+		}
+	})
+	t.Run("pinned production confirms the injected argv", func(t *testing.T) {
+		g, _ := sharedGuardEnv(t)
+		g.env["MW_KUBE_CLUSTER"] = "shared-prod"
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, true, true)
+		if rc := g.app().guard([]string{"delete", "pod", "x"}); rc != 0 {
+			t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, "--context=prod", "delete", "pod", "x")
+		if conf.want != "shared-prod" || !strings.Contains(conf.banner, "kubectl '--context=prod' delete pod x") {
+			t.Errorf("confirm for %q with banner:\n%s\nwant shared-prod and the injected argv", conf.want, conf.banner)
+		}
+	})
+	t.Run("global cluster", func(t *testing.T) {
+		g, stateDir := sharedGuardEnv(t)
+		delete(g.env, "KUBECONFIG")
+		delete(g.env, "MW_KUBE_CLUSTER")
+		if err := os.MkdirAll(filepath.Join(g.home, ".kube"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(g.kubeconfig, filepath.Join(g.home, ".kube", "config")); err != nil {
+			t.Fatal(err)
+		}
+		if err := updateState(stateDir, func(s *State) bool { s.Global = "shared-dev"; return true }); err != nil {
+			t.Fatal(err)
+		}
+		a := g.app()
+		a.StateDir = stateDir
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := a.guard([]string{"delete", "pod", "x"}); rc != 0 {
+			t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, "--context=dev", "delete", "pod", "x")
+		if conf.calls != 0 {
+			t.Errorf("the global shared-dev asked for a confirm")
+		}
+	})
+}
