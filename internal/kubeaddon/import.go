@@ -111,14 +111,15 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	err = a.editRegistry(func(r *Registry, root *yamlio.Node) error {
 		m = mergeInto(a, *r, root, b)
 		for _, w := range m.writes {
-			written, err := importCopy(cfgDir, w.name, b.copies[w.name])
+			written, err := importCopyFn(cfgDir, w.name, b.copies[w.name])
 			if err != nil {
 				return fmt.Errorf("write the copy of %s: %w", w.name, err)
 			}
 			if !written {
-				// Something took the name since the merge looked: it stays.
-				m.changes[w.at] = protocol.Change{Action: "keep", Kind: "kubeconfig", Subject: w.name + " kubeconfig", Note: noteDiffers}
-				continue
+				// Something took the name since the merge looked. The new
+				// entry would label that file (B-IN-01): fail, and the
+				// copies written so far are removed below.
+				return fmt.Errorf("%s's copy appeared meanwhile; import again", w.name)
 			}
 			created = append(created, copyPath(cfgDir, w.name))
 		}
@@ -148,6 +149,10 @@ func Import(ctx addonsdk.Context, req protocol.ImportRequest) (protocol.ImportRe
 	}
 	return res, nil
 }
+
+// importCopyFn writes a copy for Import (importCopy); a test replaces it to
+// stage a file that appears between the merge and the write.
+var importCopyFn = importCopy
 
 // noteDiffers is the report note of a copy that is kept because a file
 // already stands at its name.

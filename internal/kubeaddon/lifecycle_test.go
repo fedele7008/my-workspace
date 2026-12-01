@@ -826,3 +826,28 @@ func TestImportNonProdChecked(t *testing.T) {
 		t.Errorf("kube.yaml:\n%s", slurpFile(t, b.reg()))
 	}
 }
+
+// TestImportCopyRace (B-IN-01): when a new copied entry's copy cannot be
+// written because a file took its name after the merge looked, the import
+// fails and leaves nothing: no entry labels a file the bundle never saw, and
+// the copies it did write are removed.
+func TestImportCopyRace(t *testing.T) {
+	files := exported(t)
+	b := newLCWorld(t)
+	old := importCopyFn
+	t.Cleanup(func() { importCopyFn = old })
+	importCopyFn = func(cfgDir, name string, data []byte) (bool, error) {
+		b.put(t, copyPath(cfgDir, name), []byte("someone else's file\n"))
+		return false, nil
+	}
+	_, err := b.imp(t, files, false)
+	if err == nil || !strings.Contains(err.Error(), "prod-eu's copy appeared meanwhile; import again") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := slurpFile(t, b.reg()); got != "" {
+		t.Errorf("kube.yaml written:\n%s", got)
+	}
+	if got := slurpFile(t, copyPath(b.cfg, "prod-eu")); got != "someone else's file\n" {
+		t.Errorf("the other file changed: %q", got)
+	}
+}
