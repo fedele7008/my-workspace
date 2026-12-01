@@ -371,6 +371,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 4. 맞는 곳에서 돌리세요. 단위 테스트는 `make test`, 셸 테스트는 `make test-docker LANES=latest SHELLTEST_RUN=TestName`으로 돌려요. 커밋하기 전에는 전체 `make test-docker`를 돌리세요.
 5. 새 애드온은 `confAddons`에 행 하나를 추가하는 것으로 공통 도움말·완성 검사에 들어가요([애드온 적합성 검사](#add-on-conformance)).
 6. 감싼 명령이 받은 낱말을 봐야 하는 스크립트는 인자를 기록하는 가짜를 써요. `MW_FAKE_LOG`를 정하고, 명령을 실행하고, `argvlog`로 확인해요([가짜 rbt와 RBTools 오라클](#the-fake-rbt-and-the-rbtools-oracle)).
+7. 릴리스에 들어가는 새 애드온은 같은 변경 안에서 이것들도 필요해요. `tools/release/stage.go`와 `tools/release/assemble.go`의 기본값에 이름 넣기(`TestStageDefaultAddons`, `assemble_test.go`의 배치와 개수도 함께), `test/release/check-dist.sh`의 반복문, `internal/embedded/embedded_on_test.go`, `tools/release`의 manifest와 collect 픽스처, 스크립트 `release_fixture`, `install_basic`, `addons_list`, `TestAddonsInstallPickTTY`와 `TestInstallAddonChoice`의 개수, wrap이 있으면 `TestInstallShadowFlagRouted`, 그리고 `TestInstallArch`예요. 기존 애드온의 이름으로 저장소를 검색하면 자리를 모두 찾을 수 있어요.
 
 이 단계에서 쓰는 도우미는 아래 '자세한 내용' 절에서 설명해요.
 
@@ -515,7 +516,7 @@ go test ./test/shelltest -run '^TestRenderGolden$' -update
 
 저장소에 있는 모든 애드온은 도움말과 완성에 같은 규칙을 따라야 해서, 테스트 하나가 전부를 증명해요. `conformance_help_test.go`의 `TestAddonConformanceHelp`가 `confAddons` 표를 돌면서, 애드온 바이너리를 `/opt/mw/addons`에서 직접 실행해요. 프로토콜 환경이 있고, 터미널은 없고, stdin은 비어 있어요. 명령 id마다 id 앞에 `x`를 붙인 사용자 이름을 정해 주기 때문에, 사용자 이름 대신 기본 명령 이름을 말하는 메시지는 실패로 드러나요.
 
-`confAddons`의 행은 `Name`, `Commands`, `ConfigBody` 필드와 선택 필드 `PassThrough`로 되어 있어요. `Commands`는 명령 id를 그 하위 명령에 대응시키고, 빈 문자열은 명령 자체를 뜻해요. 그래서 `"repo": {"", "add"}`는 `repo`와 `repo add`를 검사해요. `ConfigBody`는 실행 전에 써 두는, 그 애드온의 올바른 설정 파일이에요. 지금은 `example`, `repo`, `rbt`가 있어요. Phase 5와 6의 kube, env 애드온이 각각 행을 하나씩 더하면 되고, 다른 테스트 코드는 필요 없어요. `PassThrough`는 자기가 모르는 낱말을 감싸는 프로그램에 넘기는 명령 id를 적어요. 그래서 잘못된 플래그는 사용법 오류가 아니라 그 프로그램이 판단할 일이에요. `rbt` 행은 `rbt`에 이것을 설정해요. 사용법 오류 검사는 맨 `rbt`에서만 건너뛰고, 도움말 검사와 하위 명령마다의 잘못된 플래그 검사는 그대로 돌아요.
+`confAddons`의 행은 `Name`, `Commands`, `ConfigBody` 필드와 선택 필드 `PassThrough`로 되어 있어요. `Commands`는 명령 id를 그 하위 명령에 대응시키고, 빈 문자열은 명령 자체를 뜻해요. 그래서 `"repo": {"", "add"}`는 `repo`와 `repo add`를 검사해요. `ConfigBody`는 실행 전에 써 두는, 그 애드온의 올바른 설정 파일이에요. 지금은 `example`, `repo`, `rbt`, `kube`가 있어요. Phase 6의 env 애드온이 행을 하나 더하면 되고, 다른 테스트 코드는 필요 없어요. `PassThrough`는 자기가 모르는 낱말을 감싸는 프로그램에 넘기는 명령 id를 적어요. 그래서 잘못된 플래그는 사용법 오류가 아니라 그 프로그램이 판단할 일이에요. `rbt` 행은 `rbt`에 이것을 설정해요. 사용법 오류 검사는 맨 `rbt`에서만 건너뛰고, 도움말 검사와 하위 명령마다의 잘못된 플래그 검사는 그대로 돌아요. `kube` 행도 `kubectl`에 이것을 설정하고, 선택 필드 `HelpToWrapped`도 설정해요. 이 필드는 명령의 맨 `-h`, `--help`, `help`가 어느 프로그램의 것인지 적어요. 가드는 이 셋을 그대로 kubectl에 넘기므로, `kubectl`의 도움말 검사 셋은 가짜를 `PATH` 맨 앞에 두고 돌며, 호출이 입력한 그대로 가짜에 닿고, 종료 코드 0이고, 자기 말은 아무것도 출력하지 않아야 해요.
 
 모든 행에 대해 테스트가 증명하는 것은 아래와 같아요.
 
@@ -623,6 +624,57 @@ RBTools 0.6은 post 뒤에 버그에 대해 아무것도 출력하지 않아요.
 래퍼는 Python 2.7 argparse가 허용하는 모든 표기로 rbt 0.6이 받는 옵션을 알아야 해요. 이 지식은 진짜 릴리스에서 생성하고 손으로 쓰지 않아요. `make gen-rbt-oracle`은 RBTools 0.6, 0.6.1, 0.6.2, 0.6.3을 내려받고, sha256이 고정된 값과 다른 tarball은 거부해요. 그런 다음 `python:2.7-slim` 컨테이너(네트워크 없음, capability 없음, 읽기 전용 루트, 호스트 마운트 없음)에서 오프라인으로 설치하고, 진짜 argparse 파서를 읽어서 `internal/rbtaddon/optable_gen.go`, `internal/rbtaddon/testdata/oracle/optable.json`, `internal/rbtaddon/testdata/oracle/argparse-corpus.json`, `test/fixtures/rbt-help.txt`를 써요. 네트워크가 한 번 필요해요. 끝나면 `python:2.7-slim` 이미지를 지우고, 이미 있던 이미지이거나 `KEEP_IMAGES=1`이면 지우지 않으며, 다른 이미지는 건드리지 않아요. 일부러 실행하고 결과를 커밋하세요.
 
 `TestOracleDrift`는 읽기 전용 게이트예요. `optable_gen.go`와 `optable.json`이 다르면 실패하므로 둘 다 손으로 고칠 수 없어요. `TestOracleCorpus`는 진짜 argparse가 답한 모든 사례를 애드온의 매처로 다시 돌려요. 할당된 옵션, 남은 자유 인자, 낸 오류를 비교해요. 코퍼스에는 문자열 옵션마다 argparse가 남긴 값(`values`)도 기록돼요. `TestOracleCorpusValues`는 모든 `post` 사례에서 이 값을 다시 돌려요. 래퍼가 여러분의 `--bugs-closed`에서 읽은 버그 ID가 rbt가 남긴 값과 같아야 해요. 그래서 진짜 파서로 두 가지 사실이 고정돼요. `--bug`는 `--bugs-closed`의 줄임말로 받아들여지고, 옵션을 되풀이하면 마지막 값만 남아요. 래퍼가 여러분의 ID를 여러 낱말로 넘기지 않고 `--bugs-closed` 낱말 하나로 합치는 이유가 이거예요. 셋 다 `internal/rbtaddon`의 단위 테스트예요. Docker가 필요 없고 `make test`가 돌려요. 새 테스트만 돌리려면 `go test ./internal/rbtaddon -run TestOracleCorpusValues`를 쓰세요.
+
+### kube 가드
+
+kube 애드온은 가드예요. 그래서 테스트는 무엇을 실행하는지만큼 무엇을 거부하는지도 꼼꼼히 증명해요. `internal/kubeaddon`의 단위 테스트는 `make test`로 내 컴퓨터에서 돌아요. 바깥에 영향을 주는 일은 모두 이음새로 바꿔 끼워요. 진짜 kubectl 대신 `execKubectl`과 `lookKubectl`, 터미널 대신 `typedName`과 `stubConfirm`, 백업 뒤의 `linkFn`과 `nowFn`, doctor 검사 뒤의 `kubectlVersion`이에요. 그래서 어떤 호스트 테스트도 kubectl을 실행하거나, `/dev/tty`를 열거나, 내 `~/.kube`를 읽지 않아요. `internal/ttyio`의 `TestTypedName`과 `TestTypedNameForeground`는 `SyscallConn`을 제공하는 가짜 터미널로 이름 입력 확인을 움직여 봐요.
+
+셸 테스트는 `test/shelltest`의 `kube_*_test.go` 파일들이에요. 모두 `kubeHome`에서 시작해요. 애드온이 켜져 있고, kubeconfig가 가짜 토큰과 함께 `https://api.prod-eu.example.test`를 가리키는 클러스터 하나가 있는 홈이에요. kubectl이 실행됐는지, 어떤 낱말로 실행됐는지는 인자를 기록하는 가짜(`kubectl`이라는 이름으로 링크한 `mw-fake-argv`)로 봐요.
+
+| 테스트 | 증명하는 것 |
+| --- | --- |
+| `TestKubeTracer` | 살아 있는 bash에서 가드 전체. 읽기 전용 호출은 조용히 kubectl에 닿고, 프로덕션의 delete는 배너를 보여 주고 이름을 입력한 뒤에만 실행되며, Enter는 종료 코드 1로 취소하고, 코어를 지우면 래퍼가 거부하면서 탈출구 이름을 알려 줘요. |
+| `TestKubeFailClosed` | 셸이 시작된 뒤 코어나 애드온이 망가지는 모든 경우가 bash, zsh, fish에서 0이 아닌 종료 코드의 거부로 끝나고, kubectl은 절대 불리지 않아요. 코어를 지우거나 실행할 수 없게 함, `mktemp` 없음, 애드온을 끄거나 지우거나 프로그램이 아닌 것으로 바꿈, 마지막 정상 스냅숏 없이 `config.yaml`을 읽을 수 없게 함이 그 경우예요. |
+| `TestKubeInitStub` | 셸 시작 쪽 절반. 첫 시작이 `failclosed-wraps.json`을 모드 0600으로 써요. 애드온 바이너리가 없어지면 다음 시작은 거부하는 `kubectl`을 정의하고, 경고를 한 번 내고, `kubectl-ordinary`는 그대로 동작하게 두고, `mw_kube_prompt`를 `[k8s:?]` 대역으로 정의해요. 애드온을 끄면 평범한 kubectl이 돌아와요. |
+| `TestKubeWrapOriginal`, `TestKubeScriptRun` | 두 wrap 방식 모두에서 원래 kubectl에 닿을 수 있고, 터미널 없이 코어를 통해 가드를 부르는 스크립트는 막혀요. |
+| `TestKubeConfirmTTY` | 이름 입력 확인에는 터미널 앞의 사람만 답할 수 있어요. 정확한 이름은 실행되고, 뒤에 붙은 공백과 Ctrl-C는 종료 코드 1로 취소하고, stdin의 파이프는 답할 수 없고, `2>/dev/null`로 배너를 숨길 수 없고, `kubectl apply -f -`는 여전히 stdin을 바이트 그대로 받고, 백그라운드 작업이나 제어 터미널이 없는 프로세스는 곧바로 막혀요. |
+| `TestKubePolicy`, `TestKubeContext` | 살아 있는 래퍼를 통한 정책(block, warn, allow, 드라이 런, 프로덕션이 아닌 클러스터)과, 인자 맨 앞에 넣는 고정된 컨텍스트. |
+| `TestKubeSwitchTerminal`, `TestKubeSwitchGlobal` | `kc`는 터미널 하나만 바꿔요. `kc --global`은 진짜 `~/.kube/config`를 백업하고, 이름 입력을 요구하고, 20번 바꾸는 동안 그 경로가 비는 순간이 없어요. |
+| `TestKubePrompt`, `TestKubePromptLive` | 인덱스만으로 동작하는 `mw_kube_prompt`, `PATH`를 빈 폴더로 둔 채 모든 경우를 한 번 더(그래서 함수가 프로그램을 시작하지 않아요), 그리고 실제 명령이 유지하는 인덱스. 읽기 전용 상태 폴더를 `kube status`가 고치는 경우도 들어 있어요. |
+| `TestKubeComplete` | 사용자가 고른 이름으로 하는 Tab, 그리고 배너 없이 가드를 거치는 kubectl 자체 완성. |
+
+`kube_*.txtar`라는 이름의 스크립트(`kube_registry`, `kube_manage`, `kube_doctor`, `kube_portable`, `kube_enable`)는 터미널이 필요 없는 명령을 배포되는 바이너리로 확인해요.
+
+이 테스트에서 zsh는 습관 하나가 필요해요. zsh의 줄 편집기는 프롬프트보다 먼저 입력된 키를 자기 버퍼에 두기 때문에, 그 키는 `/dev/tty`에 닿지 않아요. 그래서 이름 입력 확인에 대한 zsh의 답은 `WaitFor`가 터미널에서 질문을 본 뒤 `RunKeys`로 보내요. `TestKubeConfirmTTY`의 bash 전용 경우들은 일부러 미리 입력해요. 파이프나 빠르게 치는 사람이 바이트를 두는 곳이 바로 거기이기 때문이에요.
+
+`MW_FAKE_STDIN_LOG`를 정하면 가짜 kubectl이 stdin 전체를 그 파일에 복사해요. `TestKubeConfirmTTY`는 이것으로 가드가 질문은 `/dev/tty`에서 하고 stdin은 kubectl에 남겨 뒀다는 것을 증명해요. 가짜의 다른 스위치처럼 이것도 `test/fixtures` 아래에만 있어요.
+
+가짜는 우리가 kubectl이 그렇게 한다고 믿는 것만 말할 수 있어요. 가드가 kubectl 자신과 맞아야 하는 곳에서는 테스트가 진짜 kubectl을 실행해요. 모든 레인 이미지에는 기본 `PATH` 밖의 `/opt/mw/fixtures/real/kubectl`에 kubectl v1.37.3이 있어요. `test/docker/Dockerfile`이 이미지의 아키텍처에 맞는 것을 받고, sha256이 고정값과 맞을 때만 남겨 둬요. 레인에는 네트워크가 없으므로, 이 kubectl은 루프백 서버에만 닿을 수 있어요.
+
+그 서버가 `kube_oracle_test.go`의 hit-server 오라클이에요. `hitServer`는 127.0.0.1에서 기다리고, 테스트 kubeconfig마다 이를 `http://127.0.0.1:PORT/<tag>`로 적어요. 그래서 요청 경로의 첫 부분이 kubectl이 실제로 어느 클러스터에 연결했는지 알려 줘요. `fakeAPI`는 진짜 `delete pod`가 DELETE를 보낼 수 있을 만큼만, 즉 예전 방식의 discovery와 pod만 Kubernetes API처럼 답해요. `TestKubeResolveOracle`은 대상 경우들의 모음(`KUBECONFIG` 목록, 빈 항목, 없거나 깨진 파일, `--kubeconfig`, `--context`, `--server`, 동사 뒤의 대상 플래그)으로 진짜 kubectl을 실행하고, `kubeaddon.Resolve`가 kubectl이 연결한 서버를 가리키거나 대상을 알 수 없음이라고 하는지 확인해요. `TestKubeGuardBlockedSendsNothing`은 확인에서 취소한 delete가 요청을 하나도 보내지 않는다는 것을 증명해요. 확인한 delete는 DELETE를 보내므로, 빈 기록이 아무것도 증명하지 않는 기록이 아니라는 것도 함께 보여요. 새 오라클 경우에는 `hitServer`, `runRealKubectl`, `fakeAPI`를 다시 써요.
+
+가드의 스캐너는 같은 kubectl에서 생성한 표로 argv를 읽고, 이 표는 절대 손으로 쓰지 않아요. `internal/kubeaddon/optable_gen.go`와 `internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json`이에요. `make gen-kube-oracle`이 세 단계로 만들어요.
+
+1. `tools/kube-oracle -fetch`가 dl.k8s.io에서 linux/amd64와 linux/arm64용 kubectl을 받아요. 공개된 `.sha256` 파일과 바이너리가 둘 다 `pins`에 고정된 sha256과 맞지 않으면 거부하고, 맞지 않으면 Docker는 시작하지도 않아요.
+2. `tools/kube-oracle -pack`이 Docker 엔진의 아키텍처에 맞는 바이너리와 `introspect.sh`를 tar 하나로 묶어 `alpine:3` 컨테이너에 흘려보내요. 이 컨테이너에는 네트워크도, 권한도 없고, 루트는 읽기 전용이고, 사용자는 1000이고, 호스트 마운트가 없어요. 스크립트는 kubectl만 실행하고(`options`, `__complete`, `apply --help`) 본 것을 출력해요.
+3. `tools/kube-oracle -out .`이 그 출력을 Go로 파싱하고 검사한 뒤, 두 파일을 모두 쓰거나 아무것도 쓰지 않아요.
+
+네트워크는 한 번만 필요해요. 끝나면 이번 실행이 `alpine:3`을 받아 왔을 때만 지우고(`KEEP_IMAGES=1`이면 남겨요), 다른 이미지는 건드리지 않아요. 일부러 실행하고 결과를 커밋해요. `internal/kubeaddon`의 `TestOracleDrift`가 Go 표가 여전히 JSON과 맞는지 확인하는 읽기 전용 관문이고, `TestOracleExpectations`가 스캐너가 기대는 kubectl 사실들을 고정해요.
+
+```
+make gen-kube-oracle
+go test ./internal/kubeaddon -run 'TestOracle'
+```
+
+다른 kubectl 릴리스로 옮기려면 `tools/kube-oracle/main.go`의 버전과 sha256 두 값(`kubectlVersion`과 `pins`), 그리고 `test/docker/Dockerfile`의 같은 값을 바꿔요. 그다음 `make gen-kube-oracle`과 전체 `make test-docker`를 실행해요. Dockerfile과 도구가 맞을 때까지 `TestKubectlPins`가 실패하고, 오라클 셸 테스트는 새 kubectl이 인자를 다르게 읽는 곳을 모두 보여 줘요. 버전은 `kubectl-v1.37.3.json` 같은 이름에도 들어 있으니 검색해서 찾아요.
+
+kube 셸 테스트만 돌리려면 레인 하나와 `TestKube` 접두사를 골라요.
+
+```
+make test-docker LANES=latest SHELLTEST_RUN='^TestKube'
+```
+
+진짜 kubectl은 레인 이미지 안에 들어 있으므로, 실행 뒤 레인 이미지를 지우면 함께 지워져요. `KEEP_IMAGES=1`로 남겨 둔 것은 `make docker-clean`이 지워요.
 
 ### 워크스페이스 옮기기와 점검하기
 

@@ -567,6 +567,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <li>Run it where it belongs: <code>make test</code> for unit tests, and <code>make test-docker LANES=latest SHELLTEST_RUN=TestName</code> for a shell test. Run the full <code>make test-docker</code> before you commit.</li>
 <li>A new add-on joins the shared help and completion checks by adding one row to <code>confAddons</code> (<a href="#add-on-conformance">Add-on conformance</a>).</li>
 <li>A script that must see the words a wrapped command received uses the argv-logging fakes: set <code>MW_FAKE_LOG</code>, run the command and assert with <code>argvlog</code> (<a href="#the-fake-rbt-and-the-rbtools-oracle">The fake rbt and the RBTools oracle</a>).</li>
+<li>A new add-on that ships in the release also needs, in the same change: its name in the defaults of <code>tools/release/stage.go</code> and <code>tools/release/assemble.go</code> (with <code>TestStageDefaultAddons</code> and the layout and count in <code>assemble_test.go</code>), the loop of <code>test/release/check-dist.sh</code>, <code>internal/embedded/embedded_on_test.go</code>, the manifest and collect fixtures of <code>tools/release</code>, the scripts <code>release_fixture</code>, <code>install_basic</code> and <code>addons_list</code>, the counts in <code>TestAddonsInstallPickTTY</code>, <code>TestInstallAddonChoice</code> and, for a wrap, <code>TestInstallShadowFlagRouted</code>, and <code>TestInstallArch</code>. Search the tree for an existing add-on's name to find each place.</li>
 </ol>
 <p>The helpers these steps use are described in the Details sections below.</p>
 <h2 id="details-test-helpers"><a class="anchor" href="#details-test-helpers">Details: test helpers</a></h2>
@@ -841,7 +842,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <pre><code>go test ./test/shelltest -run '^TestRenderGolden$' -update</code></pre>
 <h3 id="add-on-conformance"><a class="anchor" href="#add-on-conformance">Add-on conformance</a></h3>
 <p>Every add-on in the repository has to follow the same rules for help and completion, so one test proves them for all of them. <code>TestAddonConformanceHelp</code> in <code>conformance_help_test.go</code> loops over the <code>confAddons</code> table. It runs each add-on binary directly from <code>/opt/mw/addons</code>, with the protocol environment, no terminal and an empty stdin. Every command id gets a user name made of the id with an <code>x</code> in front, so a message that names a default command instead shows up as a failure.</p>
-<p>A row of <code>confAddons</code> has the fields <code>Name</code>, <code>Commands</code> and <code>ConfigBody</code>, and an optional <code>PassThrough</code>. <code>Commands</code> maps a command id to its sub-commands, where the empty string is the command itself, so <code>"repo": {"", "add"}</code> checks <code>repo</code> and <code>repo add</code>. <code>ConfigBody</code> is a valid config file for the add-on, written before the run. The rows today are <code>example</code>, <code>repo</code> and <code>rbt</code>. The kube and env add-ons of Phases 5 and 6 each add a row, and no other test code is needed. <code>PassThrough</code> lists the command ids whose bare command hands words it does not know to the program it wraps, so a bad flag is that program's to judge and not a usage error. The <code>rbt</code> row sets it for <code>rbt</code>: the usage-error check is skipped for the bare <code>rbt</code> only, and its help checks and every sub-command's bad-flag check still run.</p>
+<p>A row of <code>confAddons</code> has the fields <code>Name</code>, <code>Commands</code> and <code>ConfigBody</code>, and an optional <code>PassThrough</code>. <code>Commands</code> maps a command id to its sub-commands, where the empty string is the command itself, so <code>"repo": {"", "add"}</code> checks <code>repo</code> and <code>repo add</code>. <code>ConfigBody</code> is a valid config file for the add-on, written before the run. The rows today are <code>example</code>, <code>repo</code>, <code>rbt</code> and <code>kube</code>. The env add-on of Phase 6 adds a row, and no other test code is needed. <code>PassThrough</code> lists the command ids whose bare command hands words it does not know to the program it wraps, so a bad flag is that program's to judge and not a usage error. The <code>rbt</code> row sets it for <code>rbt</code>: the usage-error check is skipped for the bare <code>rbt</code> only, and its help checks and every sub-command's bad-flag check still run. The <code>kube</code> row sets it for <code>kubectl</code> too, and also the optional <code>HelpToWrapped</code>, which names the program a command's bare <code>-h</code>, <code>--help</code> and <code>help</code> belong to. The guard hands those to kubectl unchanged, so for <code>kubectl</code> the three help checks run with the fakes first on <code>PATH</code> and require the call to reach the fake as typed, exit 0 and print nothing of its own.</p>
 <p>For every row the test proves:</p>
 <div class="table-wrap">
 <table>
@@ -1084,6 +1085,75 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <p>The promise that people whose branch and commits name no bug see no change has its own tests. <code>TestPostInertWithoutBugs</code> runs eight common <code>post</code> lines under two profiles, each as typed and with <code>--dry-run</code>, against literal expectations. The second profile has a <code>bug_url</code> and a <code>bug_from_branch</code> that matches nothing. Because a profile without patterns uses the built-in default, both profiles scan the branch once on a new post, and never for <code>post -r</code>, a typed <code>--bugs-closed</code> or another verb. The branch in the test holds no ID. The scripts' no-bug cases say the same through the shipped binaries.</p>
 <p>The wrapper must know which options rbt 0.6 accepts, in every spelling that Python 2.7's argparse allows. That knowledge is generated from the real releases, never written by hand. <code>make gen-rbt-oracle</code> downloads RBTools 0.6, 0.6.1, 0.6.2 and 0.6.3 and refuses any tarball whose sha256 differs from the pinned value. It then installs them offline in a <code>python:2.7-slim</code> container (no network, no capabilities, a read-only root and no host mount), reads the real argparse parsers and writes <code>internal/rbtaddon/optable_gen.go</code>, <code>internal/rbtaddon/testdata/oracle/optable.json</code>, <code>internal/rbtaddon/testdata/oracle/argparse-corpus.json</code> and <code>test/fixtures/rbt-help.txt</code>. It needs the network once. Afterwards it removes the <code>python:2.7-slim</code> image, unless that image was already there or <code>KEEP_IMAGES=1</code>, and it touches no other image. Run it on purpose and commit the result.</p>
 <p><code>TestOracleDrift</code> is the read-only gate. It fails when <code>optable_gen.go</code> and <code>optable.json</code> disagree, so neither can be edited by hand. <code>TestOracleCorpus</code> replays every case that the real argparse answered through the add-on's matcher: the options assigned, the free arguments left and the error it gave. The corpus also records the value argparse kept for each string option (<code>values</code>). <code>TestOracleCorpusValues</code> replays it on every <code>post</code> case: the bug IDs the wrapper reads from your <code>--bugs-closed</code> must equal the value rbt itself kept. That pins two facts with the real parser: <code>--bug</code> is accepted as an abbreviation of <code>--bugs-closed</code>, and when the option is repeated only the last value counts. This is why the wrapper merges all your IDs into one <code>--bugs-closed</code> word instead of passing several. All three are unit tests in <code>internal/rbtaddon</code>. They need no Docker, and <code>make test</code> runs them. To run only the new one, use <code>go test ./internal/rbtaddon -run TestOracleCorpusValues</code>.</p>
+<h3 id="the-kube-guard"><a class="anchor" href="#the-kube-guard">The kube guard</a></h3>
+<p>The kube add-on is a guard, so its tests prove what it refuses as carefully as what it runs. The unit tests in <code>internal/kubeaddon</code> run on your machine with <code>make test</code>. They replace every outside effect through a seam: <code>execKubectl</code> and <code>lookKubectl</code> instead of the real kubectl, <code>typedName</code> and <code>stubConfirm</code> instead of the terminal, <code>linkFn</code> and <code>nowFn</code> behind a backup and <code>kubectlVersion</code> behind doctor's probe. So no host test runs kubectl, opens <code>/dev/tty</code> or reads your <code>~/.kube</code>. <code>TestTypedName</code> and <code>TestTypedNameForeground</code> in <code>internal/ttyio</code> drive the typed confirm over fake terminals that offer <code>SyscallConn</code>.</p>
+<p>The shell tests are the <code>kube_*_test.go</code> files of <code>test/shelltest</code>. They start from <code>kubeHome</code>: a home with the add-on enabled and one cluster whose kubeconfig names <code>https://api.prod-eu.example.test</code> with a fake token. They see whether kubectl ran, and with which words, through the argv-logging fake (<code>mw-fake-argv</code> linked as <code>kubectl</code>).</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestKubeTracer</code></td>
+<td>The whole guard in a live bash: a read-only call reaches kubectl silently, a delete on production shows the banner and runs only after the typed name, Enter cancels with status 1, and with the core removed the wrapper refuses and names the escape hatch.</td>
+</tr>
+<tr>
+<td><code>TestKubeFailClosed</code></td>
+<td>Every way the core or the add-on can break after the shell started ends in a refusal with a non-zero status, in bash, zsh and fish, and kubectl is never called: the core removed or not executable, no <code>mktemp</code>, the add-on disabled, removed or not a program, and <code>config.yaml</code> unparsable with no last good snapshot.</td>
+</tr>
+<tr>
+<td><code>TestKubeInitStub</code></td>
+<td>The shell-start half: the first start writes <code>failclosed-wraps.json</code> with mode 0600. With the add-on binary gone, the next start defines a refusing <code>kubectl</code>, warns once, keeps <code>kubectl-ordinary</code> working and defines <code>mw_kube_prompt</code> as the <code>[k8s:?]</code> stub. Disabling the add-on gives plain kubectl back.</td>
+</tr>
+<tr>
+<td><code>TestKubeWrapOriginal</code>, <code>TestKubeScriptRun</code></td>
+<td>The original kubectl stays reachable in both wrap modes, and a script that calls the guard through the core with no terminal is blocked.</td>
+</tr>
+<tr>
+<td><code>TestKubeConfirmTTY</code></td>
+<td>Only the person at the terminal can answer the typed confirm. The exact name runs, a trailing space and Ctrl-C cancel with status 1, a pipe on stdin cannot answer, <code>2&gt;/dev/null</code> cannot hide the banner, <code>kubectl apply -f -</code> still gets its stdin byte for byte, and a background job or a process without a controlling terminal is blocked at once.</td>
+</tr>
+<tr>
+<td><code>TestKubePolicy</code>, <code>TestKubeContext</code></td>
+<td>Policies through the live wrapper (block, warn, allow, a dry run, a cluster that is not production), and the pinned context added at the front of the arguments.</td>
+</tr>
+<tr>
+<td><code>TestKubeSwitchTerminal</code>, <code>TestKubeSwitchGlobal</code></td>
+<td><code>kc</code> switches one terminal only. <code>kc --global</code> backs up a real <code>~/.kube/config</code>, asks for the typed name, and never leaves the path missing during 20 switches.</td>
+</tr>
+<tr>
+<td><code>TestKubePrompt</code>, <code>TestKubePromptLive</code></td>
+<td><code>mw_kube_prompt</code> from the index alone, every case again with <code>PATH</code> set to an empty folder, so the function starts no program, and the index kept by the real commands, including a read-only state folder that <code>kube status</code> heals.</td>
+</tr>
+<tr>
+<td><code>TestKubeComplete</code></td>
+<td>Tab under the user's names, and kubectl's own completion through the guard with no banner.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Scripts named <code>kube_*.txtar</code> (<code>kube_registry</code>, <code>kube_manage</code>, <code>kube_doctor</code>, <code>kube_portable</code> and <code>kube_enable</code>) cover the commands that need no terminal, through the shipped binaries.</p>
+<p>zsh needs one habit in these tests. Its line editor keeps keys typed ahead of a prompt in its own buffer, so they never reach <code>/dev/tty</code>. A zsh answer to the typed confirm is therefore sent with <code>RunKeys</code> after <code>WaitFor</code> has seen the question on the terminal. The bash-only cases of <code>TestKubeConfirmTTY</code> type ahead on purpose, because that is where a pipe or a fast typist puts the bytes.</p>
+<p><code>MW_FAKE_STDIN_LOG</code> makes the fake kubectl copy its whole stdin into that file. It is how <code>TestKubeConfirmTTY</code> proves that the guard asked its question on <code>/dev/tty</code> and left stdin to kubectl. Like the other switches of the fake, it exists only under <code>test/fixtures</code>.</p>
+<p>A fake can only say what we believe kubectl does. Where the guard must agree with kubectl itself, the tests run the real one. Every lane image holds kubectl v1.37.3 at <code>/opt/mw/fixtures/real/kubectl</code>, off the default <code>PATH</code>. <code>test/docker/Dockerfile</code> downloads it for the image's architecture and keeps it only when its sha256 matches the pin. The lanes have no network, so it can only reach a loopback server.</p>
+<p>That server is the hit-server oracle in <code>kube_oracle_test.go</code>. <code>hitServer</code> listens on 127.0.0.1, and each test kubeconfig names it as <code>http://127.0.0.1:PORT/&lt;tag&gt;</code>, so the first path segment of a request tells which cluster kubectl really contacted. <code>fakeAPI</code> answers just enough of the Kubernetes API, legacy discovery and pods, for a real <code>delete pod</code> to send its DELETE. <code>TestKubeResolveOracle</code> runs the real kubectl over a corpus of target cases (<code>KUBECONFIG</code> lists, empty entries, missing and broken files, <code>--kubeconfig</code>, <code>--context</code>, <code>--server</code>, target flags after the verb) and checks that <code>kubeaddon.Resolve</code> names the server kubectl contacted, or calls the target unknown. <code>TestKubeGuardBlockedSendsNothing</code> proves that a delete cancelled at the confirm sends no request at all, while a confirmed delete does send its DELETE, so the empty log is not vacuous. Reuse <code>hitServer</code>, <code>runRealKubectl</code> and <code>fakeAPI</code> for a new oracle case.</p>
+<p>The guard's scanner reads argv from tables generated from the same kubectl, never written by hand: <code>internal/kubeaddon/optable_gen.go</code> and <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>. <code>make gen-kube-oracle</code> makes them in three steps:</p>
+<ol>
+<li><code>tools/kube-oracle -fetch</code> downloads kubectl for linux/amd64 and linux/arm64 from dl.k8s.io. It refuses unless the published <code>.sha256</code> file and the binary both match the sha256 pinned in its <code>pins</code>, and on a mismatch Docker never starts.</li>
+<li><code>tools/kube-oracle -pack</code> streams the binary for the Docker engine's architecture and <code>introspect.sh</code> as one tar into an <code>alpine:3</code> container with no network, no capabilities, a read-only root, user 1000 and no host mount. The script only runs kubectl (<code>options</code>, <code>__complete</code>, <code>apply --help</code>) and prints what it saw.</li>
+<li><code>tools/kube-oracle -out .</code> parses and checks that stream in Go and writes both files, or none.</li>
+</ol>
+<p>It needs the network once. Afterwards it removes <code>alpine:3</code> when this run pulled it, unless <code>KEEP_IMAGES=1</code> is set, and it touches no other image. Run it on purpose and commit the result. <code>TestOracleDrift</code> in <code>internal/kubeaddon</code> is the read-only gate that the Go tables still match the JSON, and <code>TestOracleExpectations</code> pins the kubectl facts the scanner depends on:</p>
+<pre><code>make gen-kube-oracle
+go test ./internal/kubeaddon -run 'TestOracle'</code></pre>
+<p>To move to another kubectl release, change the version and both sha256 values in <code>tools/kube-oracle/main.go</code> (<code>kubectlVersion</code> and <code>pins</code>) and the same values in <code>test/docker/Dockerfile</code>. Then run <code>make gen-kube-oracle</code> and the full <code>make test-docker</code>. <code>TestKubectlPins</code> fails until the Dockerfile and the tool agree, and the oracle shell tests show every place where the new kubectl reads arguments differently. The version is also part of names such as <code>kubectl-v1.37.3.json</code>, so search for it.</p>
+<p>To run only the kube shell tests, select one lane and the <code>TestKube</code> prefix:</p>
+<pre><code>make test-docker LANES=latest SHELLTEST_RUN='^TestKube'</code></pre>
+<p>The real kubectl arrives inside the lane image, so removing the lane image after the run removes it too, and <code>make docker-clean</code> removes whatever a <code>KEEP_IMAGES=1</code> run kept.</p>
 <h3 id="moving-a-workspace-and-checking-it"><a class="anchor" href="#moving-a-workspace-and-checking-it">Moving a workspace and checking it</a></h3>
 <p>Export, import, the shell hook and <code>doctor</code> change files in the user's home, so their tests use real files in throwaway homes. Most of them are txtar scripts, and each script has one question to answer. A script that exports or imports sets the password in the environment and checks the result with <code>grep</code> and <code>cmp</code>:</p>
 <pre><code>env MW_BUNDLE_PASSWORD=correct-horse-battery
