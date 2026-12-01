@@ -396,6 +396,7 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 			script.WriteString(comp)
 		}
 	}
+	linkOriginals(specs)
 	for _, spec := range specs {
 		// A wrapper is the plain function plus the fallback to the real command; the
 		// escape hatch is a function that never involves the core, so it has no
@@ -469,4 +470,23 @@ func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet
 		ws.tail = append(ws.tail, diag.Warning{Source: "core", Msg: fmt.Sprintf("cannot render entry function: %v", rerr)})
 	}
 	return []byte(entry)
+}
+
+// linkOriginals sets Original on every fail-closed wrapper in specs to the name
+// of the escape hatch of the same add-on and wrapped command, so the wrapper's
+// refusal can name it (WRAP-04, KUBE-08). It looks only at the final list: a
+// hatch that lost its name to a collision, or side-by-side mode, which has no
+// hatch, leaves Original empty and the refusal names none.
+func linkOriginals(specs []dialect.FunctionSpec) {
+	for i := range specs {
+		if specs[i].Kind != dialect.KindWrap || !specs[i].FailClosed {
+			continue
+		}
+		for _, o := range specs {
+			if o.Kind == dialect.KindOriginal && o.Addon == specs[i].Addon && o.Wrap == specs[i].Wrap {
+				specs[i].Original = o.Name
+				break
+			}
+		}
+	}
 }

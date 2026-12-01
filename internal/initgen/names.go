@@ -132,7 +132,7 @@ func commandClaimant(cfg config.Config, addon string, c protocol.Command, wraps 
 			cl.skip = true
 			return cl
 		}
-		cl.spec.Wrap, cl.spec.Kind = w.Command, dialect.KindWrap
+		cl.spec.Wrap, cl.spec.Kind, cl.spec.FailClosed = w.Command, dialect.KindWrap, w.FailClosed
 		defName = w.Command
 		if mode == config.WrapSideBySide {
 			defName += enhancedSuffix

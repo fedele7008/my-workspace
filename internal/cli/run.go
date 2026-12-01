@@ -98,8 +98,9 @@ func settingsWarnings(ws []diag.Warning) []diag.Warning {
 // calls (__manifest, __init) are the ones that carry a timeout and an output cap.
 func newRunCmd() *cobra.Command {
 	var wrap string
+	var failClosed bool
 	cmd := &cobra.Command{
-		Use:                "run [--wrap <cmd>] <addon> <cmd-id> -- [args...]",
+		Use:                "run [--wrap <cmd> [--fail-closed]] <addon> <cmd-id> -- [args...]",
 		Short:              "Run an enabled add-on command (called by the generated shell functions)",
 		Hidden:             true,
 		DisableFlagParsing: false,
@@ -108,7 +109,10 @@ func newRunCmd() *cobra.Command {
 			if cmd.Flags().Changed("wrap") && !wrapCommandRule.MatchString(wrap) {
 				return usageErrorf("--wrap %q: the wrapped command must match %s", wrap, wrapCommandRule)
 			}
-			code := runAddon(cmd.ErrOrStderr(), args[0], args[1], wrap, args[2:])
+			if failClosed && !cmd.Flags().Changed("wrap") {
+				return usageErrorf("--fail-closed is only valid with --wrap")
+			}
+			code := runAddonWrap(cmd.ErrOrStderr(), args[0], args[1], wrap, failClosed, args[2:])
 			if code != 0 {
 				return &exitError{code: code}
 			}
@@ -120,6 +124,11 @@ func newRunCmd() *cobra.Command {
 	// protocol change. It names the real command the add-on wraps.
 	cmd.Flags().StringVar(&wrap, "wrap", "", "the command the add-on command wraps (set by generated wrapper functions)")
 	_ = cmd.Flags().MarkHidden("wrap")
+	// --fail-closed is baked into the generated wrapper of a manifest wrap that
+	// declares fail_closed (WRAP-04): the decision must travel in the function,
+	// because the manifest cannot be read when the add-on is the thing missing.
+	cmd.Flags().BoolVar(&failClosed, "fail-closed", false, "refuse instead of running the wrapped command when the add-on cannot run (set by generated wrapper functions)")
+	_ = cmd.Flags().MarkHidden("fail-closed")
 	return cmd
 }
 
@@ -139,14 +148,27 @@ var execWrapped = syscall.Exec
 // Once the add-on has started, its own status is the answer and is never a reason
 // to fall back, because the real command may then have run already.
 func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
+	return runAddonWrap(stderr, name, cmdID, wrap, false, rest)
+}
+
+// runAddonWrap is runAddon with the wrap's failure policy. failClosed (only
+// meaningful with wrap set, WRAP-04) turns every pre-start fallback into a
+// refusal: the failure's own exit code, two stderr lines, and the real command
+// never run. A wrap that guards something must not run unguarded because the
+// guard could not start.
+func runAddonWrap(stderr io.Writer, name, cmdID, wrap string, failClosed bool, rest []string) int {
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "my-workspace: "+format+"\n", a...)
 		return code
 	}
 	// bail reports a failure before the add-on started: without a wrap it is the
-	// failure's own exit code, with one it is the fallback. addonName is the add-on
-	// the reason is about ("" when the reason is not about one).
+	// failure's own exit code, with one it is the fallback, or the refusal when the
+	// wrap fails closed. addonName is the add-on the reason is about ("" when the
+	// reason is not about one).
 	bail := func(code int, addonName, reason, format string, a ...any) int {
+		if wrap != "" && failClosed {
+			return wrapRefuse(stderr, code, wrap, addonName, reason)
+		}
 		if wrap != "" {
 			return wrapFallback(stderr, wrap, addonName, reason, rest)
 		}
@@ -227,6 +249,9 @@ func runAddon(stderr io.Writer, name, cmdID, wrap string, rest []string) int {
 	if err != nil {
 		if !started && wrap != "" {
 			_ = os.Remove(df.Name())
+			if failClosed {
+				return wrapRefuse(stderr, 1, wrap, name, "could not start")
+			}
 			return wrapFallback(stderr, wrap, name, "could not start", rest)
 		}
 		return fail(1, "run add-on %s: %v", name, err)
@@ -282,6 +307,23 @@ func wrapFallback(stderr io.Writer, wrap, name, reason string, args []string) in
 		return 126
 	}
 	return 0
+}
+
+// wrapRefuse is wrapFallback for a wrap that fails closed (WRAP-04): it says why
+// and that the wrapped command is refused, points at doctor, and returns code,
+// the failure's own exit code. The real command is never run. name is the add-on
+// the reason is about, as for wrapFallback. The refusal is one line when it fits
+// in 80 columns and is split in two otherwise.
+func wrapRefuse(stderr io.Writer, code int, wrap, name, reason string) int {
+	if name != "" {
+		reason = "add-on " + name + " " + reason
+	}
+	line := fmt.Sprintf("my-workspace: %s: %s; refusing to run %s", wrap, reason, wrap)
+	if len(line) > 80 {
+		line = fmt.Sprintf("my-workspace: %s: %s\nmy-workspace: refusing to run %s", wrap, reason, wrap)
+	}
+	fmt.Fprintf(stderr, "%s\nmy-workspace: %s fails closed; see: my-workspace doctor\n", line, wrap)
+	return code
 }
 
 // commandNames resolves the names of the add-on's own commands as init defines

@@ -106,9 +106,17 @@ type InitSpec struct {
 // override mode, an escape hatch that reaches the real command without the core
 // (the wrap modes live in config under addons.<name>.wraps). Wrap was decoded and
 // validated from protocol 1 on, so declaring one needs no version bump.
+//
+// FailClosed changes what the wrapper does when the core or the add-on cannot
+// run (WRAP-04). False, the default, keeps the fallback: the real command runs
+// with the arguments unchanged. True makes the wrapper refuse instead, with a
+// non-zero status and a line naming the escape hatch, for a wrap that guards
+// something (the kube add-on's kubectl guard). The field is additive: a core
+// that predates it ignores it, and ParseManifest ignores unknown fields.
 type Wrap struct {
-	Command string `json:"command"`
-	Summary string `json:"summary,omitempty"`
+	Command    string `json:"command"`
+	Summary    string `json:"summary,omitempty"`
+	FailClosed bool   `json:"fail_closed,omitempty"`
 }
 
 // Manifest is the add-on's answer to the __manifest verb.

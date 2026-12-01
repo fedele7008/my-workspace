@@ -118,7 +118,8 @@ const (
 	// KindFunction is the plain add-on function (RenderFunction).
 	KindFunction FuncKind = iota
 	// KindWrap is the wrapper of a command the add-on wraps (RenderWrap): it falls
-	// back to the real command when the core or the add-on cannot run.
+	// back to the real command when the core or the add-on cannot run, unless its
+	// FunctionSpec says FailClosed, in which case it refuses instead (WRAP-04).
 	KindWrap
 	// KindOriginal is the escape hatch that reaches the real wrapped command
 	// without the core (RenderWrapOriginal).
@@ -129,10 +130,18 @@ const (
 // that runs command CommandID of add-on Addon through the core. Wrap is the
 // command the function wraps ("" for a plain function) and Kind says which
 // template renders it; the zero Kind is a plain function.
+//
+// FailClosed (a wrapper only) is the manifest wrap's fail_closed: the wrapper
+// refuses instead of running the real command when the core or the add-on
+// cannot run. Original is the name of the wrap's escape hatch, shown in that
+// refusal; it is "" when there is none (side-by-side mode, or a hatch whose name
+// was dropped), and the refusal then names no hatch.
 type FunctionSpec struct {
 	Name, Addon, CommandID string
 	Wrap                   string
 	Kind                   FuncKind
+	FailClosed             bool
+	Original               string
 }
 
 // RenderFunction renders the add-on function Name: it creates a private
@@ -190,6 +199,13 @@ func (s Shell) hasWrap() bool { return s == Bash || s == Zsh || s == Fish }
 // call is `corePath run --wrap <cmd> <addon> <cmd-id> -- args`. The name is
 // checked against the anchored charset before it is spliced bare; the core path,
 // add-on name, command id and the wrapped command always go through the quoter.
+//
+// With f.FailClosed the define "wrap-failclosed" renders instead (WRAP-04): the
+// same function, except that both branches refuse with a non-zero status and
+// never run the real command (127 when the core is gone, 1 when mktemp failed),
+// each adding a line naming the escape hatch f.Original when there is one, and
+// the core call passes --fail-closed right after --wrap <cmd>, so the core
+// refuses too instead of falling back.
 func (s Shell) RenderWrap(corePath string, f FunctionSpec) (string, error) {
 	if err := validName(f.Name); err != nil {
 		return "", err
@@ -220,8 +236,22 @@ func (s Shell) RenderWrap(corePath string, f FunctionSpec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("description: %w", err)
 	}
-	return s.render("wrap", struct{ Name, CorePath, Addon, CommandID, Command, Description string }{
-		f.Name, core, addon, cmdID, cmd, desc,
+	if !f.FailClosed {
+		return s.render("wrap", struct{ Name, CorePath, Addon, CommandID, Command, Description string }{
+			f.Name, core, addon, cmdID, cmd, desc,
+		})
+	}
+	var orig string
+	if f.Original != "" {
+		if err := validName(f.Original); err != nil {
+			return "", fmt.Errorf("escape hatch: %w", err)
+		}
+		if orig, err = s.Quote(f.Original); err != nil {
+			return "", fmt.Errorf("escape hatch: %w", err)
+		}
+	}
+	return s.render("wrap-failclosed", struct{ Name, CorePath, Addon, CommandID, Command, Description, Original string }{
+		f.Name, core, addon, cmdID, cmd, desc, orig,
 	})
 }
 
