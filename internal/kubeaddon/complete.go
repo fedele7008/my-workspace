@@ -3,6 +3,7 @@ package kubeaddon
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,9 +126,10 @@ func completeKubectl(words []string) protocol.CompleteAnswer {
 // kubectlRelay runs `kubectl __complete <words...>` with the kubectl found on
 // PATH (lookKubectl: files only, never the shell function that guards it),
 // KUBECTL_ACTIVE_HELP=0, stdin from /dev/null and no stderr, and reads its
-// answer with parseKubectlComplete. ctx bounds the call; once it ends the
-// process is killed and its pipes are closed shortly after, so a credential
-// plugin kubectl started cannot hold the Tab open.
+// answer with parseKubectlComplete. ctx bounds the call; once it ends
+// kubectl's whole process group is killed (ownGroup) and its pipes are closed
+// shortly after, so a credential plugin kubectl started can neither hold the
+// Tab open nor outlive it.
 func kubectlRelay(ctx context.Context, words []string) (protocol.CompleteAnswer, error) {
 	path, err := lookKubectl()
 	if err != nil {
@@ -135,10 +137,15 @@ func kubectlRelay(ctx context.Context, words []string) (protocol.CompleteAnswer,
 	}
 	cmd := exec.CommandContext(ctx, path, append([]string{"__complete"}, words...)...)
 	cmd.Env = relayEnv(os.Environ())
+	ownGroup(cmd)
 	cmd.WaitDelay = 50 * time.Millisecond
 	out := &capped{max: relayMaxOutput}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) || ctx.Err() != nil {
+		killGroup(cmd)
+	}
+	if err != nil {
 		return protocol.CompleteAnswer{}, err
 	}
 	if ctx.Err() != nil {

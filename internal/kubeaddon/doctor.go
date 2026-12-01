@@ -291,8 +291,14 @@ var kubectlVersion = func(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, path, "version", "--client", "-o", "json")
 	out := &capBuf{max: kubectlProbeMax}
 	cmd.Stdout = out
+	ownGroup(cmd)
 	cmd.WaitDelay = 300 * time.Millisecond
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) || ctx.Err() != nil {
+		// Nothing kubectl started (a credential plugin) outlives the probe.
+		killGroup(cmd)
+	}
+	if err != nil {
 		var ee *exec.ExitError
 		switch {
 		case ctx.Err() != nil:
