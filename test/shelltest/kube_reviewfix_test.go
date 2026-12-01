@@ -163,16 +163,11 @@ func helpCommands(help string) []string {
 	return out
 }
 
-// TestKubeShorthandOracle (A-CR-02): every shorthand letter of every kubectl
-// command, read from the pinned kubectl's own help, is scanned as pflag reads
-// it. For each command and letter, `<cmd> -<letter>s URL`: after a boolean
-// letter the s is -s (the call is retargeted), after a value letter the s is
-// that letter's value (no retarget, nothing ambiguous). A new letter or a
-// changed kind in a kubectl bump fails here until shortKind follows. The real
-// kubectl also proves the groups the review found: each row contacts the -s
-// server (tag x), and the scan retargets.
-func TestKubeShorthandOracle(t *testing.T) {
-	o := newReviewfixOracle(t)
+// kubectlHelpTree is `kubectl <cmd> --help` of every kubectl command up to
+// three words deep (help aside), keyed by the command path, read from the
+// pinned kubectl with a HOME that has no kubeconfig.
+func kubectlHelpTree(t *testing.T, o *reviewfixOracle) map[string]string {
+	t.Helper()
 	empty := o.h.Path("home-none")
 	if err := os.MkdirAll(empty, 0o700); err != nil {
 		t.Fatal(err)
@@ -185,25 +180,42 @@ func TestKubeShorthandOracle(t *testing.T) {
 		}
 		return r.out
 	}
+	tree := map[string]string{}
 	queue := [][]string{nil}
-	letters := 0
-	seen := map[string]bool{}
 	for len(queue) > 0 {
 		path := queue[0]
 		queue = queue[1:]
 		text := help(path)
-		if len(path) < 3 {
-			for _, c := range helpCommands(text) {
-				next := append(append([]string{}, path...), c)
-				if key := strings.Join(next, " "); !seen[key] && c != "help" {
-					seen[key] = true
-					queue = append(queue, next)
-				}
-			}
+		if len(path) > 0 {
+			tree[strings.Join(path, " ")] = text
 		}
-		if len(path) == 0 {
+		if len(path) == 3 {
 			continue
 		}
+		for _, c := range helpCommands(text) {
+			next := append(append([]string{}, path...), c)
+			if _, done := tree[strings.Join(next, " ")]; !done && c != "help" {
+				queue = append(queue, next)
+			}
+		}
+	}
+	return tree
+}
+
+// TestKubeShorthandOracle (A-CR-02): every shorthand letter of every kubectl
+// command, read from the pinned kubectl's own help, is scanned as pflag reads
+// it. For each command and letter, `<cmd> -<letter>s URL`: after a boolean
+// letter the s is -s (the call is retargeted), after a value letter the s is
+// that letter's value (no retarget, nothing ambiguous). A new letter or a
+// changed kind in a kubectl bump fails here until shortKind follows. The real
+// kubectl also proves the groups the review found: each row contacts the -s
+// server (tag x), and the scan retargets.
+func TestKubeShorthandOracle(t *testing.T) {
+	o := newReviewfixOracle(t)
+	cmds := kubectlHelpTree(t, o)
+	letters := 0
+	for key, text := range cmds {
+		path := strings.Fields(key)
 		for _, m := range helpFlagLine.FindAllStringSubmatch(text, -1) {
 			letters++
 			isBool := m[3] == "false" || m[3] == "true"
@@ -211,14 +223,14 @@ func TestKubeShorthandOracle(t *testing.T) {
 			sc := kubeaddon.Scan(args)
 			switch {
 			case isBool && !sc.Retarget:
-				t.Errorf("kubectl %s: -%s (--%s) is a boolean, so -%ss is -s; Scan(%q) does not retarget", strings.Join(path, " "), m[1], m[2], m[1], args)
+				t.Errorf("kubectl %s: -%s (--%s) is a boolean, so -%ss is -s; Scan(%q) does not retarget", key, m[1], m[2], m[1], args)
 			case !isBool && (sc.Retarget || sc.Ambiguous):
-				t.Errorf("kubectl %s: -%s (--%s=%s) takes a value, so -%ss is its value; Scan(%q) = retarget %v ambiguous %v", strings.Join(path, " "), m[1], m[2], m[3], m[1], args, sc.Retarget, sc.Ambiguous)
+				t.Errorf("kubectl %s: -%s (--%s=%s) takes a value, so -%ss is its value; Scan(%q) = retarget %v ambiguous %v", key, m[1], m[2], m[3], m[1], args, sc.Retarget, sc.Ambiguous)
 			}
 		}
 	}
-	if len(seen) < 60 || letters < 80 {
-		t.Fatalf("read %d commands and %d shorthand flags from kubectl's help; the help format changed", len(seen), letters)
+	if len(cmds) < 60 || letters < 80 {
+		t.Fatalf("read %d commands and %d shorthand flags from kubectl's help; the help format changed", len(cmds), letters)
 	}
 
 	x := o.hs.url("x")
@@ -235,5 +247,85 @@ func TestKubeShorthandOracle(t *testing.T) {
 				t.Errorf("Scan(%q) does not retarget", args)
 			}
 		})
+	}
+}
+
+// usedCommand is the command path kubectl names in its help ("Usage:" and the
+// next line "  kubectl rollout undo (TYPE NAME ...") or in a flag error
+// ("See 'kubectl rollout --help' for usage."): the command cobra found.
+var usedCommand = regexp.MustCompile(`(?:Usage:\n  kubectl|See 'kubectl)((?: [a-z][a-z0-9-]*)*)`)
+
+// TestKubeCobraOracle (A-WR-04): the sub-verb the guard looks a policy up by
+// is the one the pinned kubectl runs. For argv shapes with a flag or an empty
+// word before the sub-verb, or a cobra alias, kubectl names the command it
+// found (its help, or its flag error), and Scan's verb path is exactly that
+// path; where Scan says the sub-verb is unsure, kubectl's path is in the same
+// group. Every alias kubectl's help lists is read as its sub-verb, and no
+// top-level verb has one.
+func TestKubeCobraOracle(t *testing.T) {
+	o := newReviewfixOracle(t)
+	empty := o.h.Path("home-none")
+	if err := os.MkdirAll(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"rollout", "--to-revision=2", "undo", "deploy/x"},
+		{"rollout", "--to-revision", "2", "undo", "deploy/x"},
+		{"rollout", "--timeout", "5s", "restart", "deploy/x"},
+		{"rollout", "--watch", "undo", "deploy/x"},
+		{"rollout", "-q", "undo", "deploy/x"},
+		{"rollout", "-Rq", "undo", "deploy/x"},
+		{"rollout", "", "undo", "deploy/x"},
+		{"rollout", "--insecure-skip-tls-verify", "undo", "deploy/x"},
+		{"", "delete", "pod", "x"},
+		{"create", "deploy", "web", "--image=x"},
+		{"top", "po"},
+		{"set", "sa", "deploy/x", "default"},
+		{"config", "use", "prod"},
+		{"apply", "-f", "x.yaml", "view-last-applied"},
+		{"apply", "--server-side", "edit-last-applied", "deploy/x"},
+		{"create", "--save-config", "deploy", "web"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			r := runRealKubectl(t, empty, []string{"HOME=" + empty, "PATH=/usr/bin:/bin"}, append(append([]string{}, args...), "--help"))
+			m := usedCommand.FindStringSubmatch(r.out)
+			if m == nil {
+				t.Fatalf("kubectl %q --help names no command (rc=%d)\noutput:\n%s", args, r.rc, r.out)
+			}
+			ran := strings.Fields(m[1])
+			sc := kubeaddon.Scan(args)
+			switch {
+			case sc.SubUnsure:
+				if len(ran) == 0 || len(sc.Verb) != 1 || ran[0] != sc.Verb[0] {
+					t.Errorf("kubectl %q ran %q; Scan is unsure in group %q", args, ran, sc.Verb)
+				}
+			case strings.Join(sc.Verb, " ") != strings.Join(ran, " "):
+				t.Errorf("kubectl %q ran %q; Scan found %q", args, ran, sc.Verb)
+			}
+		})
+	}
+
+	aliases := 0
+	for key, text := range kubectlHelpTree(t, o) {
+		path := strings.Fields(key)
+		_, list, ok := strings.Cut(text, "\nAliases:\n")
+		if !ok {
+			continue
+		}
+		names := strings.Split(strings.SplitN(list, "\n", 2)[0], ", ")
+		switch len(path) {
+		case 1:
+			t.Errorf("kubectl %s has aliases %q; the scan reads no alias of a top-level verb", key, names)
+		case 2:
+			for _, a := range names[1:] {
+				aliases++
+				if got := kubeaddon.Scan([]string{path[0], a}).Verb; strings.Join(got, " ") != key {
+					t.Errorf("kubectl %s has the alias %q, but Scan(%q) found %q", key, a, []string{path[0], a}, got)
+				}
+			}
+		}
+	}
+	if aliases < 10 {
+		t.Fatalf("read %d sub-verb aliases from kubectl's help; the help format changed", aliases)
 	}
 }

@@ -54,7 +54,33 @@ func TestScan(t *testing.T) {
 		// Group verbs: the sub-verb follows the group word behind global flags only.
 		{[]string{"rollout", "--namespace", "x", "restart", "deploy/y"}, found("rollout", "restart")},
 		{[]string{"rollout", "-n", "x", "status"}, found("rollout", "status")},
-		{[]string{"rollout", "--timeout", "5s", "restart"}, found("rollout")},
+		// A-WR-04: past a flag the sub-verb is still found the way cobra's
+		// stripFlags finds it: --x=v and -abc stand alone, --x and -x take
+		// the next word (a flag the group itself does not know), the global
+		// booleans take none, and an empty word is skipped.
+		{[]string{"rollout", "--timeout", "5s", "restart"}, found("rollout", "restart")},
+		{[]string{"rollout", "--to-revision=2", "undo", "deploy/x"}, found("rollout", "undo")},
+		{[]string{"rollout", "--to-revision", "2", "undo", "deploy/x"}, found("rollout", "undo")},
+		{[]string{"rollout", "-Rq", "undo"}, found("rollout", "undo")},
+		{[]string{"rollout", "--insecure-skip-tls-verify", "undo"}, found("rollout", "undo")},
+		{[]string{"rollout", "--watch", "undo", "deploy/x"}, found("rollout")},
+		{[]string{"rollout", "-q", "undo"}, found("rollout")},
+		{[]string{"rollout", "", "undo"}, found("rollout", "undo")},
+		{[]string{"", "delete", "pod", "x"}, found("delete")},
+		// cobra's aliases of a sub-verb name the sub-verb.
+		{[]string{"create", "deploy", "web", "--image=x"}, found("create", "deployment")},
+		{[]string{"top", "po"}, found("top", "pod")},
+		{[]string{"set", "sa", "deploy/x", "default"}, found("set", "serviceaccount")},
+		{[]string{"config", "use", "prod"}, found("config", "use-context")},
+		// apply and create have flags of their own the scan does not know: one
+		// may be a boolean, so a sub-verb word after it is unsure.
+		{[]string{"apply", "--server-side", "edit-last-applied", "deploy/x"}, with(found("apply"), func(s *ScanResult) { s.SubUnsure = true })},
+		{[]string{"create", "--save-config", "deploy", "web"}, with(found("create"), func(s *ScanResult) { s.SubUnsure = true })},
+		{[]string{"apply", "--server-side", "-f", "x.yaml"}, found("apply")},
+		{[]string{"apply", "-f", "x.yaml", "view-last-applied"}, found("apply", "view-last-applied")},
+		{[]string{"apply", "-R", "set-last-applied", "-f", "x"}, found("apply", "set-last-applied")},
+		// A -- that may be a value hides where the sub-verb search goes on.
+		{[]string{"rollout", "--foo", "--", "undo"}, with(found("rollout"), func(s *ScanResult) { s.SubUnsure = true })},
 		{[]string{"rollout", "frobnicate"}, found("rollout")},
 		{[]string{"apply", "set-last-applied", "-f", "x"}, found("apply", "set-last-applied")},
 		{[]string{"apply", "-f", "x"}, found("apply")},

@@ -13,11 +13,18 @@ import (
 // that as risky.
 type ScanResult struct {
 	// Verb is the verb path kubectl will run: a verb from the generated verb
-	// tree, plus its sub-verb for a group verb when the sub-verb directly
-	// follows (behind global flags only). Nil when the verb is unknown: an
-	// unknown flag before it, a word not in the tree (a plugin or kuberc alias),
-	// a -- before it, or no verb at all.
+	// tree, plus its sub-verb for a group verb, found past flags the way
+	// cobra finds it (subStep; a cobra alias such as create deploy names the
+	// sub-verb). Nil when the verb is unknown: an unknown flag before it, a
+	// word not in the tree (a plugin or kuberc alias), a -- before it, or no
+	// verb at all.
 	Verb []string
+	// SubUnsure is set when the group's sub-verb cannot be told for sure: a
+	// flag of apply's or create's own that the scan does not know may or may
+	// not take the next word and a sub-verb word follows, or a -- that may be
+	// a value stands before it. Verb is then the group word alone and the
+	// policy takes the strictest of the group and its sub-verbs (A-WR-04).
+	SubUnsure bool
 	// Word is the first word in the verb position as typed ("" when there is
 	// none), also when it is not in the verb tree.
 	Word string
@@ -223,6 +230,81 @@ func (s *ScanResult) shortGroup(tok, next string, hasNext, maybeValue bool, seen
 	return false
 }
 
+// kubectlSubAliases are cobra's aliases of kubectl v1.37.3's sub-verbs, by
+// group: kubectl runs the sub-verb for its alias (create deploy is create
+// deployment). No top-level verb has one. TestKubeCobraOracle checks the
+// table against the Aliases section of every command's help.
+var kubectlSubAliases = map[string]map[string]string{
+	"config": {"use": "use-context"},
+	"create": {
+		"cj": "cronjob", "cm": "configmap", "deploy": "deployment", "ing": "ingress",
+		"ns": "namespace", "pc": "priorityclass", "pdb": "poddisruptionbudget",
+		"resourcequota": "quota", "sa": "serviceaccount", "svc": "service",
+	},
+	"set": {"sa": "serviceaccount"},
+	"top": {"no": "node", "nodes": "node", "po": "pod", "pods": "pod"},
+}
+
+// groupOwnFlags are the group verbs with flags of their own (they run
+// themselves too: apply -f, create -f): cobra's sub-verb search knows those
+// flags, the scan does not.
+var groupOwnFlags = setOf("apply", "create")
+
+// subVerbOf is the sub-verb of group that word names (itself or by alias).
+func subVerbOf(group, word string) (string, bool) {
+	if _, ok := slices.BinarySearch(kubectlGroups[group], word); ok {
+		return word, true
+	}
+	sub, ok := kubectlSubAliases[group][word]
+	return sub, ok
+}
+
+// subStep is one token of cobra v1.10.2's sub-verb search (stripFlags and
+// findNext on the group command) after the group word s.Verb[0]: a token with
+// an = or a single-dash group of letters stands alone, a --name or -x the
+// group does not know takes the next token (skip), a global boolean takes
+// none, the empty word and a lone - are skipped, and the first other word is
+// the command: its sub-verb (by name or alias) is added to Verb, and a word
+// that is neither leaves the group word alone, which kubectl then runs or
+// refuses. A known global flag's value is taken by Scan itself. For apply and
+// create, whose own flags the scan does not know, a --name may be a boolean
+// that takes nothing (maybe), and a -x is read with shortKind. done reports
+// that the search is over.
+func (s *ScanResult) subStep(tok string, skip, maybe *bool) (done bool) {
+	group := s.Verb[0]
+	own := groupOwnFlags[group]
+	switch {
+	case *skip:
+		*skip = false
+	case tok == "" || tok == "-" || strings.Contains(tok, "=") && isFlag(tok):
+	case !isFlag(tok):
+		if sub, ok := subVerbOf(group, tok); ok {
+			s.Verb = append(s.Verb, sub)
+		}
+		return true
+	case strings.HasPrefix(tok, "--"):
+		if _, _, _, ok := parseGlobal(tok); !ok {
+			*maybe = *maybe || own
+			*skip = true
+		}
+	case len(tok) == 2:
+		if _, _, _, ok := parseGlobal(tok); ok {
+			break
+		}
+		kind := shortValue
+		if own {
+			kind = shortKind(group, tok[1])
+		}
+		switch kind {
+		case shortValue:
+			*skip = true
+		case shortUnsure:
+			*maybe, *skip = true, true
+		}
+	}
+	return false
+}
+
 // isFlag reports whether tok is a flag token; a lone "-" is a word.
 func isFlag(tok string) bool { return len(tok) > 1 && tok[0] == '-' }
 
@@ -267,6 +349,10 @@ func Scan(args []string) ScanResult {
 	seen := map[string]bool{}
 	loose := false     // the previous token may take this one as its value
 	afterDash := false // a -- that may have been a value: watch target flags only
+	// The sub-verb search after a group word (subStep): skip is set when
+	// cobra takes the next token as a flag's value, maybe when that may be
+	// wrong (apply, create), and groupAt is where the group word stands.
+	skip, maybe, groupAt := false, false, -1
 	for i := 0; i < len(args); i++ {
 		tok := normFlag(args[i])
 		maybeValue := loose
@@ -285,8 +371,12 @@ func Scan(args []string) ScanResult {
 			continue
 		}
 		if tok == "--" {
-			if maybeValue {
+			if maybeValue || skip {
 				afterDash = true
+				if state == scanSub {
+					// cobra may have taken the -- as a value and gone on.
+					s.SubUnsure, state = true, scanPost
+				}
 				continue
 			}
 			if state == scanPre {
@@ -294,9 +384,17 @@ func Scan(args []string) ScanResult {
 			}
 			break
 		}
+		if state == scanSub && s.subStep(tok, &skip, &maybe) {
+			state = scanPost
+			continue
+		}
 		if !isFlag(tok) {
 			switch state {
 			case scanPre:
+				if tok == "" {
+					// cobra skips an empty word when it looks for the verb.
+					continue
+				}
 				s.Word = tok
 				if tok == "__complete" || tok == "__completeNoDesc" {
 					s.Complete = true
@@ -306,14 +404,9 @@ func Scan(args []string) ScanResult {
 				if knownVerb(tok) {
 					s.Verb = []string{tok}
 					if _, ok := kubectlGroups[tok]; ok {
-						state = scanSub
+						state, groupAt = scanSub, i
 					}
 				}
-			case scanSub:
-				if _, ok := slices.BinarySearch(kubectlGroups[s.Verb[0]], tok); ok {
-					s.Verb = append(s.Verb, tok)
-				}
-				state = scanPost
 			}
 			continue
 		}
@@ -364,16 +457,12 @@ func Scan(args []string) ScanResult {
 				}
 				// The plain form never takes the next token (kubectl reads
 				// `--dry-run client` as a positional "client").
-				if state == scanSub {
-					state = scanPost
-				}
 				continue
 			}
 		}
 		if state == scanPre {
-			s.UnknownPre = true
+			s.UnknownPre, state = true, scanPost
 		}
-		state = scanPost
 		if len(tok) > 2 && tok[1] != '-' {
 			next, hasNext := "", i+1 < len(args)
 			if hasNext {
@@ -386,7 +475,27 @@ func Scan(args []string) ScanResult {
 		}
 		loose = !strings.Contains(tok, "=")
 	}
+	if maybe {
+		s.checkSubUnsure(args[groupAt+1:])
+	}
 	return s
+}
+
+// checkSubUnsure is the end of an apply or create sub-verb search in which a
+// flag of the group's own may have been a boolean (maybe): then any word
+// before the first -- may have been the command word, so when one of them
+// names a sub-verb, the sub-verb is unsure and Verb is the group word alone.
+// When none does, every reading runs the group word itself.
+func (s *ScanResult) checkSubUnsure(rest []string) {
+	for _, w := range rest {
+		if w == "--" {
+			break
+		}
+		if _, ok := subVerbOf(s.Verb[0], w); ok && !isFlag(w) {
+			s.SubUnsure, s.Verb = true, s.Verb[:1]
+			return
+		}
+	}
 }
 
 // setTarget records one target flag value: last one wins, an empty value

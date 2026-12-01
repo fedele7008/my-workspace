@@ -262,6 +262,24 @@ func effectiveAction(reg Registry, c *Cluster, path []string, class Class, s Sca
 	if c != nil {
 		layers = []map[string]string{c.Policy, reg.Policy}
 	}
+	if s.SubUnsure && len(path) == 1 {
+		// A-WR-04: the sub-verb cannot be told for sure, so the strictest
+		// of the group word and every sub-verb the layer names decides.
+		keys := groupKeys(path[0])
+		for _, layer := range layers {
+			if act, ok := strictest(layer, keys); ok {
+				return act
+			}
+		}
+		builtin := map[string]string{}
+		for k, act := range defaultPolicy {
+			builtin[k] = act.String()
+		}
+		if act, ok := strictest(builtin, keys); ok {
+			return max(act, defaultAction(path, class))
+		}
+		return defaultAction(path, class)
+	}
 	for _, layer := range layers {
 		for _, k := range userKeys(path, class) {
 			if v, ok := layer[k]; ok {
@@ -271,6 +289,30 @@ func effectiveAction(reg Registry, c *Cluster, path []string, class Class, s Sca
 		}
 	}
 	return defaultAction(path, class)
+}
+
+// groupKeys are the policy keys of a group verb: the group word and each of
+// its sub-verb paths.
+func groupKeys(group string) []string {
+	keys := []string{group}
+	for _, sub := range kubectlGroups[group] {
+		keys = append(keys, group+" "+sub)
+	}
+	return keys
+}
+
+// strictest is the strictest action (Block > Confirm > Warn > Allow) layer
+// gives any of keys, and whether it names one at all. A value that does not
+// parse counts as Confirm.
+func strictest(layer map[string]string, keys []string) (Action, bool) {
+	best, found := Allow, false
+	for _, k := range keys {
+		if v, ok := layer[k]; ok {
+			act, _ := parseAction(v)
+			best, found = max(best, act), true
+		}
+	}
+	return best, found
 }
 
 // tightens reports whether reg's global policy or any cluster's policy names

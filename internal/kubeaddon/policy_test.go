@@ -101,7 +101,8 @@ func TestClassifyPath(t *testing.T) {
 	}{
 		{"-n x delete pod y", []string{"delete"}},
 		{"rollout --namespace x restart deploy/y", []string{"rollout", "restart"}},
-		{"rollout --timeout 5s restart", []string{"rollout"}},
+		{"rollout --timeout 5s restart", []string{"rollout", "restart"}},
+		{"rollout --watch restart", []string{"rollout"}},
 		{"config frobnicate", []string{"config"}},
 		{"__complete get", []string{"__complete"}},
 		{"myplugin", nil},
@@ -327,5 +328,67 @@ func TestEffectiveActionNoPolicy(t *testing.T) {
 				t.Errorf("effectiveAction(%q, cluster %v) = %v, want built-in %v", argv, c != nil, got, want)
 			}
 		}
+	}
+}
+
+// TestEffectiveActionPastFlags (A-WR-04): a flag between the group word and
+// its sub-verb never drops a sub-verb key: rollout undo is found past
+// --to-revision=2, and when the scan cannot tell the sub-verb for sure (a
+// flag of apply's own it does not know), the strictest of the group word and
+// every sub-verb key of the layer decides.
+func TestEffectiveActionPastFlags(t *testing.T) {
+	c := &Cluster{Name: "prod-eu", Policy: map[string]string{
+		"rollout": "allow", "rollout undo": "block",
+		"apply": "allow", "apply edit-last-applied": "block",
+		"create": "warn", "create deployment": "block",
+	}}
+	for _, x := range []struct {
+		argv string
+		want Action
+	}{
+		{"rollout undo deploy/x", Block},
+		{"rollout --to-revision=2 undo deploy/x", Block},
+		{"rollout --to-revision 3 undo deploy/x", Block},
+		{"rollout restart deploy/x", Allow},
+		{"rollout --timeout 5s restart deploy/x", Allow},
+		{"apply --server-side edit-last-applied deploy/x", Block},
+		{"apply --server-side -f x.yaml", Allow},
+		{"create deploy web --image=x", Block},
+		{"create --save-config deploy web", Block},
+		{"create configmap x", Warn},
+		{"rollout --foo -- undo deploy/x", Block},
+		{"'' delete pod x", Confirm},
+	} {
+		s := Scan(words(x.argv))
+		path, class := Classify(s)
+		if got := effectiveAction(Registry{}, c, path, class, s); got != x.want {
+			t.Errorf("effectiveAction(%q) = %v (path %q), want %v", x.argv, got, path, x.want)
+		}
+	}
+	// The global layer and the built-in table follow the same rule.
+	reg := Registry{Policy: map[string]string{"apply": "allow", "apply set-last-applied": "block"}}
+	for _, x := range []struct {
+		argv string
+		want Action
+	}{
+		{"apply --force set-last-applied -f x", Block},
+		{"apply --force -f x", Allow},
+	} {
+		s := Scan(words(x.argv))
+		path, class := Classify(s)
+		if got := effectiveAction(reg, nil, path, class, s); got != x.want {
+			t.Errorf("unknown target: effectiveAction(%q) = %v, want %v", x.argv, got, x.want)
+		}
+	}
+	s := Scan(words("apply --force edit-last-applied deploy/x"))
+	path, class := Classify(s)
+	if got := effectiveAction(Registry{}, nil, path, class, s); got != Confirm {
+		t.Errorf("built-in: effectiveAction(apply --force edit-last-applied) = %v, want confirm", got)
+	}
+	dp := map[string]string{"delete": "block"}
+	s = Scan([]string{"", "delete", "pod", "x"})
+	path, class = Classify(s)
+	if got := effectiveAction(Registry{Policy: dp}, nil, path, class, s); got != Block {
+		t.Errorf("an empty first word: effectiveAction = %v, want block", got)
 	}
 }
