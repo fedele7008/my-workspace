@@ -83,13 +83,13 @@ func TestRegistryRules(t *testing.T) {
 		return "schema: 1\nclusters:\n- name: " + name + "\n  kubeconfig: " + kc + "\n  context: c\n" + extra
 	}
 	for _, c := range []struct{ name, body, want string }{
-		{"schema missing", "clusters: []\n", "schema 0"},
+		{"schema missing", "clusters: []\n", "schema is missing"},
 		{"schema 2", "schema: 2\nclusters: []\n", "schema 2"},
-		{"upper-case name", entry("Prod-EU", "/k/a.yaml", ""), "must match"},
-		{"name with a space", entry("'prod eu'", "/k/a.yaml", ""), "must match"},
-		{"leading dash", entry("-prod", "/k/a.yaml", ""), "must match"},
-		{"empty name", entry("''", "/k/a.yaml", ""), "must match"},
-		{"name too long", entry(strings.Repeat("a", 65), "/k/a.yaml", ""), "must match"},
+		{"upper-case name", entry("Prod-EU", "/k/a.yaml", ""), "use a-z"},
+		{"name with a space", entry("'prod eu'", "/k/a.yaml", ""), "use a-z"},
+		{"leading dash", entry("-prod", "/k/a.yaml", ""), "use a-z"},
+		{"empty name", entry("''", "/k/a.yaml", ""), "use a-z"},
+		{"name too long", entry(strings.Repeat("a", 65), "/k/a.yaml", ""), "use a-z"},
 		{"duplicate name", entry("a", "/k/a.yaml", "- name: a\n  kubeconfig: /k/b.yaml\n  context: c\n"), "listed twice"},
 		{"relative kubeconfig", entry("a", "k/a.yaml", ""), "absolute"},
 		{"empty kubeconfig", entry("a", "''", ""), "absolute"},

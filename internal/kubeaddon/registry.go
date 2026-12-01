@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"my-workspace/internal/fsutil"
@@ -72,9 +70,9 @@ type Registry struct {
 
 // LoadRegistry reads kube.yaml at path. A missing file is an empty registry
 // with no error: nothing is registered yet. A file that cannot be read, does not
-// parse or breaks a rule (schema 1, valid unique names, absolute kubeconfig
-// paths, known policy actions) is an error; the guard then treats every target
-// as unknown, which is production.
+// parse or breaks a rule of checkRegistry (schema 1, valid unique names,
+// absolute kubeconfig paths, verb-path policy keys, known policy actions) is an
+// error; the guard then treats every target as unknown, which is production.
 func LoadRegistry(path string) (Registry, error) {
 	data, err := fsutil.ReadResolved(path, RegistryMax)
 	if errors.Is(err, os.ErrNotExist) {
@@ -86,56 +84,15 @@ func LoadRegistry(path string) (Registry, error) {
 	return parseRegistry(data)
 }
 
+// parseRegistry decodes kube.yaml and applies checkRegistry, the rules Validate
+// reports, so the file `config edit kube` accepts is the file the guard and
+// the commands accept. The error names the first problem and its line.
 func parseRegistry(data []byte) (Registry, error) {
-	var r Registry
-	if err := yamlio.Unmarshal(data, &r); err != nil {
-		return Registry{}, fmt.Errorf("kube.yaml: %w", err)
-	}
-	if r.Schema != registrySchema {
-		return Registry{}, fmt.Errorf("kube.yaml: schema %d is not supported (want %d)", r.Schema, registrySchema)
-	}
-	if err := checkPolicy(r.Policy); err != nil {
-		return Registry{}, fmt.Errorf("kube.yaml: policy: %w", err)
-	}
-	seen := map[string]bool{}
-	for i, c := range r.Clusters {
-		if !clusterNamePattern.MatchString(c.Name) {
-			return Registry{}, fmt.Errorf("kube.yaml: clusters[%d]: name %q must match %s", i, c.Name, clusterNamePattern)
-		}
-		if seen[c.Name] {
-			return Registry{}, fmt.Errorf("kube.yaml: clusters[%d]: name %q is listed twice", i, c.Name)
-		}
-		seen[c.Name] = true
-		if !filepath.IsAbs(c.Kubeconfig) {
-			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: kubeconfig must be an absolute path", c.Name)
-		}
-		// Path and context reach directives, the prompt index and messages: a
-		// control character (tab and newline included) has no place in either.
-		if hasControl(c.Kubeconfig) {
-			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: kubeconfig contains a control character", c.Name)
-		}
-		if c.Context == "" || hasControl(c.Context) {
-			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: context must be set, without control characters", c.Name)
-		}
-		if c.Color != "" && !slices.Contains(clusterColors, c.Color) {
-			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: color %q must be one of %s", c.Name, c.Color, strings.Join(clusterColors, ", "))
-		}
-		if err := checkPolicy(c.Policy); err != nil {
-			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: policy: %w", c.Name, err)
-		}
+	r, ps := decodeRegistry(data)
+	if len(ps) > 0 {
+		return Registry{}, registryError(ps[0])
 	}
 	return r, nil
-}
-
-// checkPolicy refuses a policy map with an action that is not allow, warn,
-// confirm or block.
-func checkPolicy(p map[string]string) error {
-	for verb, act := range p {
-		if _, ok := parseAction(act); !ok {
-			return fmt.Errorf("%q: action %q must be allow, warn, confirm or block", verb, act)
-		}
-	}
-	return nil
 }
 
 // hasControl reports whether s holds a character matcher.Sanitize would strip
