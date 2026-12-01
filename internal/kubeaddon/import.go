@@ -54,7 +54,12 @@ type kubeBundle struct {
 //     whose copy's name is taken by a different file is skipped with a
 //     warning: an entry over it would label a file the bundle never saw.
 //   - A global policy key this machine does not have is added; one it has is
-//     kept.
+//     kept. A key that would lower what the guard does here (the local global
+//     map, then the built-in table) is skipped and reported, and so is such a
+//     key in a new cluster's own policy (B-WR-02): an absent key is not
+//     neutral, the built-in table applies.
+//   - A new pointed entry at ~/.kube/config is skipped: kc --global replaces
+//     that path (B-CR-01).
 //   - A copied kubeconfig is written under <config>/kube (0700) with mode 0600,
 //     created with O_EXCL through os.Root: a file already there is never
 //     overwritten (identical bytes are reported unchanged, others kept).
@@ -318,13 +323,29 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 	kube := a.name("kube")
 	cfgDir := a.configDir()
 
+	// global is the global policy as the merge leaves it so far: each key is
+	// judged against what the guard does with the keys already added.
+	global := maps.Clone(cur.Policy)
+	if global == nil {
+		global = map[string]string{}
+	}
+	relaxed := false
 	keys := slices.Sorted(maps.Keys(b.reg.Policy))
 	for _, k := range keys {
 		want := b.reg.Policy[k]
 		have, ok := cur.Policy[k]
 		switch {
 		case !ok:
+			if before, weaker := relaxes(global, nil, k, want); weaker {
+				// B-WR-02: an absent key is not neutral, the built-in
+				// table applies; a weaker bundle key would lower the guard
+				// for every production cluster here.
+				m.add("skip", "policy", "policy "+k, fmt.Sprintf(noteRelaxes, before))
+				relaxed = true
+				continue
+			}
 			addPolicy(root, k, want)
+			global[k] = want
 			m.changed = true
 			m.add("add", "policy", "policy "+k, want)
 		case have == want:
@@ -360,7 +381,11 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 					bc.Name+": move that file away and import again")
 				continue
 			}
-			yamlio.SeqAppend(clusterSeq(root), cleanNode(b.nodes[bc.Name]))
+			node := cleanNode(b.nodes[bc.Name])
+			if dropRelaxing(&m, node, bc, global) {
+				relaxed = true
+			}
+			yamlio.SeqAppend(clusterSeq(root), node)
 			m.changed = true
 			m.add("add", "cluster", bc.Name, "")
 			entry = bc
@@ -392,7 +417,95 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 			}
 		}
 	}
+	if relaxed {
+		m.warnings = append(m.warnings, "some policy keys were not imported: they relax the guard here",
+			"add them by hand if you mean them: my-workspace config edit kube")
+	}
 	return m
+}
+
+// noteRelaxes is the report note of a bundle policy key that is not added
+// because it is weaker than the action the guard uses here (B-WR-02).
+const noteRelaxes = "weaker than %s here; add it by hand if meant"
+
+// dropRelaxing removes from node, a new cluster's entry, every policy key of
+// bc that relaxes the guard for it compared with the global policy global and
+// the built-in table, and reports each as skipped. It reports whether it
+// dropped any.
+func dropRelaxing(m *merge, node *yamlio.Node, bc Cluster, global map[string]string) bool {
+	_, pol, idx := yamlio.MapLookup(node, "policy")
+	if idx < 0 || pol.Kind != yamlio.MappingNode || len(bc.Policy) == 0 {
+		return false
+	}
+	own := map[string]string{}
+	dropped := false
+	for _, k := range slices.Sorted(maps.Keys(bc.Policy)) {
+		if before, weaker := relaxes(global, own, k, bc.Policy[k]); weaker {
+			yamlio.MapDelete(pol, k)
+			m.add("skip", "policy", bc.Name+" policy "+k, fmt.Sprintf(noteRelaxes, before))
+			dropped = true
+			continue
+		}
+		own[k] = bc.Policy[k]
+	}
+	if len(pol.Content) == 0 {
+		yamlio.MapDelete(node, "policy")
+	}
+	return dropped
+}
+
+// relaxes reports whether setting policy key to action lowers the action the
+// guard takes for any call the key decides, and the action it lowers. The
+// guard's lookup (effectiveAction) is run before and after the key is added,
+// with the global map global and, for a cluster's own key, its map cluster
+// (nil for a global key): for the key's verb path, for every sub-verb of a
+// group word, and for a group call whose sub-verb the scan cannot tell
+// (SubUnsure). A key that does not parse counts as lowering.
+func relaxes(global, cluster map[string]string, key, action string) (Action, bool) {
+	words := strings.Fields(key)
+	if len(words) == 0 {
+		return Confirm, true
+	}
+	if _, ok := parseAction(action); !ok {
+		return Confirm, true
+	}
+	scans := []ScanResult{{Verb: words}}
+	if subs, group := kubectlGroups[words[0]]; group {
+		if len(words) == 1 {
+			for _, sub := range subs {
+				scans = append(scans, ScanResult{Verb: []string{words[0], sub}})
+			}
+		}
+		scans = append(scans, ScanResult{Verb: words[:1], SubUnsure: true})
+	}
+	with := func(m map[string]string) map[string]string {
+		out := maps.Clone(m)
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[key] = action
+		return out
+	}
+	lookup := func(g, c map[string]string, s ScanResult) Action {
+		path, class := Classify(s)
+		reg := Registry{Policy: g}
+		if cluster == nil {
+			return effectiveAction(reg, nil, path, class, s)
+		}
+		return effectiveAction(reg, &Cluster{Policy: c}, path, class, s)
+	}
+	for _, s := range scans {
+		var before, after Action
+		if cluster == nil {
+			before, after = lookup(global, nil, s), lookup(with(global), nil, s)
+		} else {
+			before, after = lookup(global, cluster, s), lookup(global, with(cluster), s)
+		}
+		if after < before {
+			return before, true
+		}
+	}
+	return Confirm, false
 }
 
 // copyFits reports whether a new copied entry may take the name dst: nothing

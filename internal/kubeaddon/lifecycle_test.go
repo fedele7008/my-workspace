@@ -701,3 +701,61 @@ func TestImportRefusesGlobalConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestImportPolicyNeverRelaxes (B-WR-02): a bundle policy key this machine
+// lacks is added only when it is as strict as what the guard does here now
+// (the local global map, then the built-in table), for every call it would
+// decide; a weaker one is skipped and reported. The same holds for the
+// policy of a cluster the bundle adds.
+func TestImportPolicyNeverRelaxes(t *testing.T) {
+	b := newLCWorld(t)
+	b.put(t, b.reg(), []byte("schema: 1\npolicy:\n  rollout: block\n"))
+	payload := "schema: 1\npolicy:\n" +
+		"  delete: allow\n  exec: warn\n  drain: block\n  port-forward: warn\n  get: confirm\n" +
+		"  rollout restart: confirm\n  set: confirm\n  set image: allow\n" +
+		"clusters:\n" +
+		"  - name: lab\n    kubeconfig: ~/kc/lab.yaml\n    context: lab\n" +
+		"    policy:\n      scale: allow\n      cordon: block\n"
+	res, err := b.imp(t, []protocol.PayloadFile{{Path: "kube.yaml", Mode: 0o600, Data: []byte(payload)}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for subject, action := range map[string]string{
+		"policy delete": "skip", "policy exec": "skip", "policy drain": "add",
+		"policy port-forward": "add", "policy get": "add",
+		"policy rollout restart": "skip", "policy set": "add", "policy set image": "skip",
+		"lab policy scale": "skip",
+	} {
+		if c, ok := changeOf(res, "policy", subject); !ok || c.Action != action {
+			t.Errorf("%s: %+v, want %s", subject, c, action)
+		}
+	}
+	if c, _ := changeOf(res, "policy", "policy delete"); c.Note != "weaker than confirm here; add it by hand if meant" {
+		t.Errorf("note = %q", c.Note)
+	}
+	r := mustLoad(t, b)
+	want := map[string]string{"rollout": "block", "drain": "block", "port-forward": "warn", "get": "confirm", "set": "confirm"}
+	if len(r.Policy) != len(want) {
+		t.Errorf("global policy = %v, want %v", r.Policy, want)
+	}
+	for k, v := range want {
+		if r.Policy[k] != v {
+			t.Errorf("global policy %s = %q, want %q", k, r.Policy[k], v)
+		}
+	}
+	if lab, _ := findCluster(r, "lab"); len(lab.Policy) != 1 || lab.Policy["cordon"] != "block" {
+		t.Errorf("lab policy = %v, want only cordon: block", lab.Policy)
+	}
+	wantWarn := []string{"some policy keys were not imported: they relax the guard here",
+		"add them by hand if you mean them: my-workspace config edit kube"}
+	for _, w := range wantWarn {
+		if !slices.Contains(res.Warnings, w) {
+			t.Errorf("warnings = %q, want %q", res.Warnings, w)
+		}
+	}
+	for _, w := range res.Warnings {
+		if len("import: kube: "+w) > 80 {
+			t.Errorf("warning over 80 columns: %q", w)
+		}
+	}
+}
