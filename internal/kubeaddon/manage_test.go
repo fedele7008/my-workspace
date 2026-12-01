@@ -2,6 +2,7 @@ package kubeaddon
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1104,4 +1105,97 @@ func TestRmClearsStateGlobal(t *testing.T) {
 	if err != nil || st.Global != "" {
 		t.Errorf("state.json global = %q, %v; want cleared", st.Global, err)
 	}
+}
+
+// TestLongNamesFit (B-IN-05): with realistic long names and paths the
+// messages of add, rm, kc and the context hint stay within 80 columns,
+// splitting onto a second line where one does not fit; short names keep
+// the one-line form.
+func TestLongNamesFit(t *testing.T) {
+	width := func(t *testing.T, ta *testApp) {
+		t.Helper()
+		for _, line := range strings.Split(strings.TrimRight(ta.err.String(), "\n"), "\n") {
+			if n := len([]rune(line)); n > 80 {
+				t.Errorf("line of %d columns: %q", n, line)
+			}
+		}
+	}
+	long := "staging-eu-west-1-blue"
+	t.Run("add", func(t *testing.T) {
+		ta := newTestApp(t)
+		kc := ta.writeKC(t, "s.yaml", kubeconfigBody("s", "s"))
+		if code := ta.kube([]string{"add", long, kc}); code != 0 {
+			t.Fatal(ta.err.String())
+		}
+		if code := ta.kube([]string{"add", long, kc}); code != 0 {
+			t.Fatal(ta.err.String())
+		}
+		for _, want := range []string{"added " + long + " (production)\n", "updated " + long + " (production)\n",
+			"('kube prod off " + long + "' if it is not)\n"} {
+			if !strings.Contains(ta.err.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+			}
+		}
+		width(t, ta)
+	})
+	t.Run("context hint", func(t *testing.T) {
+		ta := newTestApp(t)
+		var ctxs []string
+		for i := range 30 {
+			ctxs = append(ctxs, fmt.Sprintf("arn-aws-eks-eu-west-1-cluster-%02d", i))
+		}
+		kc := ta.writeKC(t, "many.yaml", kubeconfigBody("", ctxs...))
+		if code := ta.kube([]string{"add", "x", kc}); code != 1 {
+			t.Fatal(ta.err.String())
+		}
+		for _, want := range []string{"kube: add: pick one with --context CTX; it has:\n", "arn-aws-eks-eu-west-1-cluster-00, ", "... and "} {
+			if !strings.Contains(ta.err.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+			}
+		}
+		width(t, ta)
+	})
+	t.Run("rm global", func(t *testing.T) {
+		ta, _, _ := rmApp(t)
+		ta.Ctx.CommandID = "kube"
+		kc := ta.writeKC(t, "s.yaml", kubeconfigBody("s", "s"))
+		if code := ta.kube([]string{"add", long, kc}); code != 0 {
+			t.Fatal(ta.err.String())
+		}
+		cfg := filepath.Join(ta.home, ".kube", "config")
+		if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(kc, cfg); err != nil {
+			t.Fatal(err)
+		}
+		ta.err.Reset()
+		if code := ta.kube([]string{"rm", long}); code != 1 {
+			t.Fatal(ta.err.String())
+		}
+		if want := "kube: rm: " + long + " is the global cluster\nkube: rm: (~/.kube/config points to it)\n"; !strings.Contains(ta.err.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+		}
+		width(t, ta)
+	})
+	t.Run("kc to a missing file", func(t *testing.T) {
+		ta := newTestApp(t)
+		ta.Ctx.CommandID = "switch"
+		dir := filepath.Join("clusters", "europe", "west", "production", "blue-green")
+		kc := ta.writeKC(t, filepath.Join(dir, long+".yaml"), kubeconfigBody("s", "s"))
+		if code := ta.kube([]string{"add", long, kc}); code != 0 {
+			t.Fatal(ta.err.String())
+		}
+		if err := os.Remove(kc); err != nil {
+			t.Fatal(err)
+		}
+		ta.err.Reset()
+		if code := ta.switchCluster([]string{long}); code != 1 {
+			t.Fatal(ta.err.String())
+		}
+		if !strings.Contains(ta.err.String(), "is missing") {
+			t.Errorf("stderr: %s", ta.err.String())
+		}
+		width(t, ta)
+	})
 }

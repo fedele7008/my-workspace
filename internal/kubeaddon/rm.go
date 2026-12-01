@@ -225,7 +225,12 @@ func (a *App) globalRefused(r Registry, c Cluster) bool {
 		}
 	}
 	shown := matcher.Sanitize(c.Name)
-	a.errf("rm: %s is the global cluster (~/.kube/config points to it)\n", shown)
+	if line := fmt.Sprintf("rm: %s is the global cluster (~/.kube/config points to it)", shown); fits(a.invoked() + ": " + line) {
+		a.errf("%s\n", line)
+	} else {
+		a.errf("rm: %s is the global cluster\n", shown)
+		a.errf("rm: (~/.kube/config points to it)\n")
+	}
 	a.errf("rm: run %s OTHER --global first, so the link never dangles\n", a.name("switch"))
 	return true
 }

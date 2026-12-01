@@ -167,7 +167,7 @@ func (a *App) addCluster(args []string) int {
 		abs = filepath.Join(wd, abs)
 	}
 	abs = filepath.Clean(abs)
-	shown := matcher.Sanitize(abs)
+	shown := a.shownPath(abs, 40)
 	if !copyFlag && leadsTo(abs, globalConfig(a.Home)) {
 		// kc --global turns ~/.kube/config into a link to another cluster's
 		// file: an entry for the path would then name that file (B-CR-01).
@@ -181,7 +181,8 @@ func (a *App) addCluster(args []string) int {
 	}
 	k, err := ParseKubeconfig(data)
 	if err != nil {
-		a.errf("add: %s is not a kubeconfig: %s\n", shown, matcher.Sanitize(err.Error()))
+		a.errf("add: %s is not a kubeconfig:\n", shown)
+		a.errf("add:   %s\n", clip(err.Error(), 60))
 		return 1
 	}
 	ctx, pinned := ctxFlag, ctxFlag != ""
@@ -248,13 +249,19 @@ func (a *App) addCluster(args []string) int {
 	}
 	off := fmt.Sprintf("'%s prod off %s' if it is not", a.name("kube"), name)
 	switch {
-	case !replaced:
-		fmt.Fprintf(a.Stderr, "added %s (production; %s)\n", name, off)
 	case wasOff:
 		fmt.Fprintf(a.Stderr, "updated %s; %s is production again\n", name, name)
 		fmt.Fprintf(a.Stderr, "(%s)\n", off)
 	default:
-		fmt.Fprintf(a.Stderr, "updated %s (production; %s)\n", name, off)
+		done := "added"
+		if replaced {
+			done = "updated"
+		}
+		if line := fmt.Sprintf("%s %s (production; %s)", done, name, off); fits(line) {
+			fmt.Fprintln(a.Stderr, line)
+		} else {
+			fmt.Fprintf(a.Stderr, "%s %s (production)\n(%s)\n", done, name, off)
+		}
 	}
 	if copyFlag {
 		fmt.Fprintf(a.Stderr, "kept a copy at %s\n", matcher.Sanitize(collapseHome(c.Kubeconfig, a.Home)))
@@ -292,8 +299,40 @@ func (a *App) contextHint(k Kubeconfig) {
 		a.errf("add: the file defines no contexts\n")
 		return
 	}
-	a.errf("add: pick one with --context CTX; it has: %s\n", strings.Join(names, ", "))
+	head := "add: pick one with --context CTX; it has:"
+	if fits(a.invoked() + ": " + head + " " + strings.Join(names, ", ")) {
+		a.errf("%s %s\n", head, strings.Join(names, ", "))
+		return
+	}
+	// One name list per line, at most maxHintLines lines (B-IN-05).
+	a.errf("%s\n", head)
+	indent := "add:   "
+	room := 80 - len([]rune(a.invoked()+": "+indent))
+	line, lines := "", 0
+	for i, n := range names {
+		n = clip(n, room-1)
+		switch {
+		case line == "":
+			line = n
+		case len([]rune(line+", "+n))+1 <= room:
+			line += ", " + n
+		default:
+			a.errf("%s%s,\n", indent, line)
+			line, lines = n, lines+1
+		}
+		if lines == maxHintLines {
+			a.errf("%s... and %d more\n", indent, len(names)-i)
+			return
+		}
+	}
+	a.errf("%s%s\n", indent, line)
 }
+
+// maxHintLines caps the lines of names a hint lists.
+const maxHintLines = 4
+
+// fits reports whether line fits a terminal line of 80 columns.
+func fits(line string) bool { return len([]rune(line)) <= 80 }
 
 // bareErr is err without the path an *fs.PathError repeats.
 func bareErr(err error) string {

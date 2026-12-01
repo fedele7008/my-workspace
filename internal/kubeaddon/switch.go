@@ -210,7 +210,7 @@ func (a *App) fileOK(c Cluster) bool {
 		if err == nil {
 			why = "is not a regular file"
 		}
-		a.errf("%s: %s %s\n", name, matcher.Sanitize(c.Kubeconfig), why)
+		a.errf("%s: %s %s\n", clip(c.Name, 24), a.shownPath(c.Kubeconfig, 30), why)
 		a.errf("fix it with: %s add %s NEWPATH\n", a.name("kube"), name)
 		return false
 	}
