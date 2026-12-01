@@ -150,7 +150,7 @@
 <li>프롬프트에 클러스터를 보여 줄 수 있고, 프로덕션이면 빨간색으로 보여요.</li>
 <li><code>kubectl</code> 가드는 <code>delete</code>나 <code>apply</code>처럼 프로덕션에서 무언가를 바꾸는 명령 앞에서 클러스터 이름을 입력하라고 해요. <code>get</code>, <code>logs</code>처럼 읽기만 하는 명령은 바로 실행돼요.</li>
 </ul>
-<p>클러스터 하나는 <a href="glossary.html">kubeconfig</a> 파일 하나예요. kubeconfig는 kubectl이 클러스터가 어디 있는지, 어떻게 로그인하는지 알아내려고 읽는 파일이에요. 이 애드온은 kubeconfig 파일을 절대 고치지 않고, 클러스터와 직접 통신하지도 않아요. 클러스터를 바꾸는 일은 셸의 <code>KUBECONFIG</code>를 설정하는 것뿐이에요.</p>
+<p>클러스터 하나는 <a href="glossary.html#kubeconfig">kubeconfig</a> 파일 하나예요. kubeconfig는 kubectl이 클러스터가 어디 있는지, 어떻게 로그인하는지 알아내려고 읽는 파일이에요. 이 애드온은 kubeconfig 파일을 절대 고치지 않고, 클러스터와 직접 통신하지도 않아요. 클러스터를 바꾸는 일은 셸의 <code>KUBECONFIG</code>를 설정하는 것뿐이에요.</p>
 <p>이 페이지에는 다음 네 단어가 자주 나와요.</p>
 <div class="table-wrap">
 <table>
@@ -163,7 +163,7 @@
 <tbody>
 <tr>
 <td>클러스터</td>
-<td><code>dev-us</code>처럼 내가 정한 이름, kubeconfig 파일, 그 파일 안의 <a href="glossary.html">컨텍스트(context)</a> 하나를 묶은 거예요. 목록은 설정 디렉터리의 <code>kube.yaml</code>에 있어요.</td>
+<td><code>dev-us</code>처럼 내가 정한 이름, kubeconfig 파일, 그 파일 안의 <a href="glossary.html#context">컨텍스트(context)</a> 하나를 묶은 거예요. 목록은 설정 디렉터리의 <code>kube.yaml</code>에 있어요.</td>
 </tr>
 <tr>
 <td>프로덕션</td>
@@ -171,7 +171,7 @@
 </tr>
 <tr>
 <td>전역 클러스터</td>
-<td><code>~/.kube/config</code>가 가리키는 클러스터예요. 자기 클러스터를 고르지 않은 터미널과 다른 도구들이 이걸 써요. <a href="glossary.html">전역 클러스터</a>를 보세요.</td>
+<td><code>~/.kube/config</code>가 가리키는 클러스터예요. 자기 클러스터를 고르지 않은 터미널과 다른 도구들이 이걸 써요. <a href="glossary.html#global-cluster">전역 클러스터</a>를 보세요.</td>
 </tr>
 <tr>
 <td>알 수 없는 대상</td>
@@ -277,7 +277,7 @@ added shared-prod (production; 'kube prod off shared-prod' if it is not)</code><
 added staging (production; 'kube prod off staging' if it is not)
 kept a copy at ~/.config/my-workspace/kube/staging.yaml</code></pre>
 </figure>
-<p>그 폴더에 이미 있는데 어떤 클러스터의 것도 아닌 파일은 절대 덮어쓰지 않아요(<code>stray.yaml exists; not overwriting it</code>). 새 컴퓨터로 옮길 때 복사한 kubeconfig는 암호화된 번들에 담겨 함께 가지만, 가리키기만 한 파일은 가지 않아요.</p>
+<p>그 폴더에 이미 있는데 어떤 클러스터의 것도 아닌 파일은 절대 덮어쓰지 않아요(<code>stray.yaml exists; not overwriting it</code>). 새 컴퓨터로 옮길 때 복사한 kubeconfig는 암호화된 번들에 담겨 함께 가지만, 가리키기만 한 파일은 가지 않아요. 나중에 같은 이름을 <code>--copy</code> 없이 다시 추가하면 예전 사본은 남겨 두고 그렇다고 알려 줘요(<code>the file is kept; delete it by hand if you do not need it</code>).</p>
 <h3 id="import-a-folder"><a class="anchor" href="#import-a-folder">폴더 통째로 가져오기</a></h3>
 <p><code>kube import FOLDER</code>는 폴더 안의 kubeconfig 파일을 모두 등록하고, 각각 확장자를 뺀 파일 이름을 붙여요. <code>--copy</code>는 <code>add</code>와 똑같이 동작해요. 가져온 클러스터는 모두 프로덕션이고, 가져오지 않은 파일마다 이유가 한 줄씩 나와요.</p>
 <figure class="term" data-ui>
@@ -411,7 +411,7 @@ prod-eu is production: the prompt shows it in red</code></pre>
 <p>이 함수는 프롬프트를 그릴 때마다 실행되기 때문에 클러스터에 연결하지도, 프로그램을 띄우지도 않아요. 상태 디렉터리의 작은 파일 <code>kube/prompt.tsv</code> 하나를 셸 내장 명령으로만 읽어요. 애드온은 클러스터 목록이 바뀔 때마다, 그리고 <code>kc</code>를 실행할 때마다 이 파일을 다시 써요. 예외가 하나 있어요. 3.5보다 오래된 fish에서 전역 클러스터를 따라가는 터미널은 <code>~/.kube/config</code>가 어디를 가리키는지 보려고 프롬프트마다 <code>readlink</code>를 한 번 실행해요.</p>
 <p><code>kube.yaml</code>을 직접 고치거나 <code>my-workspace config edit kube</code>로 고치면 프롬프트 파일은 다시 쓰이지 않아요. 그다음에 <code>kube status</code>를 실행하세요. 파일을 다시 써 줘요. 가드는 늘 <code>kube.yaml</code>을 직접 읽기 때문에 낡은 정보를 쓰는 일이 없어요. 파일을 쓸 수 없으면 <code>kube: warning: prompt index not updated; run 'kube status' to retry</code>가 나오고, 고칠 때까지 프롬프트는 <code>[k8s:?]</code>를 보여 줘요.</p>
 <h2 id="the-guard"><a class="anchor" href="#the-guard">kubectl 앞의 가드</a></h2>
-<p><code>kubectl</code> 함수는 <a href="glossary.html">프로덕션 가드</a>예요. 부를 때마다 kubectl이 실제로 어느 클러스터와 이야기할지, 명령이 무엇을 할지 알아내요. 변수가 주장하는 값이 아니라, 그 순간의 내 명령어, <code>KUBECONFIG</code>, 파일, 목록을 읽어요. 그런 다음 이렇게 해요.</p>
+<p><code>kubectl</code> 함수는 <a href="glossary.html#production-guard">프로덕션 가드</a>예요. 부를 때마다 kubectl이 실제로 어느 클러스터와 이야기할지, 명령이 무엇을 할지 알아내요. 변수가 주장하는 값이 아니라, 그 순간의 내 명령어, <code>KUBECONFIG</code>, 파일, 목록을 읽어요. 그런 다음 이렇게 해요.</p>
 <ol>
 <li>읽기만 하는 명령은 바로 실행돼요.</li>
 <li>프로덕션이 아닌 클러스터에서는 무엇이든 바로 실행돼요.</li>
@@ -455,7 +455,7 @@ deployment.apps/web scaled</code></pre>
 
   Type the context name to run it, or press Enter to cancel:
   &gt; </code></pre>
-<figcaption>두 번째 줄이 왜 알 수 없는 대상인지 알려 줘요.</figcaption>
+<figcaption>두 번째 줄이 왜 알 수 없는 대상인지 알려 줘요. 이유가 "a kuberc default may change the target"이면, 보이는 컨텍스트는 kubeconfig에서 온 것이고 kuberc 기본값이 그걸 바꿀 수도 있어요.</figcaption>
 </figure>
 <p>컨텍스트조차 읽을 수 없거나 그 이름을 안전하게 입력할 수 없으면, 묻지 않고 막아요.</p>
 <figure class="term" data-ui>
@@ -503,7 +503,7 @@ deployment.apps/web scaled</code></pre>
 <li>도움말, 탭 자동 완성, <code>--dry-run=client|server</code>는 정책과 상관없이 항상 실행돼요. 모르는 동사나 플러그인은 적을 수 없어서 항상 물어봐요.</li>
 <li>프로덕션이 아닌 클러스터는 지키지 않으니 정책도 적용되지 않아요.</li>
 </ul>
-<p>이 파일은 일부러 엄격해요. 같은 키를 두 번 쓰거나, 위의 네 가지가 아닌 동작을 쓰거나, <code>production</code>, <code>pinned</code>, <code>copied</code>에 <code>true</code>나 <code>false</code>가 아닌 값을 쓰거나(그래서 <code>yes</code>는 거절돼요), 모르는 색을 쓰면 실수로 보고 <code>kube.yaml line 10: production must be true or false</code>처럼 줄 번호와 함께 알려 줘요. 모든 키는 <a href="configuration.html">kube.yaml</a>에 정리되어 있어요.</p>
+<p>이 파일은 일부러 엄격해요. 같은 키를 두 번 쓰거나, 위의 네 가지가 아닌 동작을 쓰거나, <code>production</code>, <code>pinned</code>, <code>copied</code>에 <code>true</code>나 <code>false</code>가 아닌 값을 쓰거나(그래서 <code>yes</code>는 거절돼요), 모르는 색을 쓰면 실수로 보고 <code>kube.yaml line 10: production must be true or false</code>처럼 줄 번호와 함께 알려 줘요. 모든 키는 <a href="configuration.html#kube-yaml">kube.yaml</a>에 정리되어 있어요.</p>
 <h2 id="wrap-modes"><a class="anchor" href="#wrap-modes">탈출구와 래핑 방식</a></h2>
 <p><code>kubectl-ordinary</code>는 언제나 가드 없이 진짜 kubectl을 실행해요. 무엇을 하는지 잘 알고 있어서 질문을 받고 싶지 않을 때나, 애드온이 고장 났을 때 쓰세요. 가드의 탈출구이고, <code>config.yaml</code>에서 이름을 바꿀 수 있어요.</p>
 <p>기본은 <a href="glossary.html#override-mode">덮어쓰기 방식(override mode)</a>이라서 가드가 <code>kubectl</code>이라는 이름을 가져가요. <a href="glossary.html#side-by-side-mode">나란히 두기 방식(side-by-side mode)</a>에서는 내 <code>kubectl</code>이 가드 없는 평범한 프로그램으로 남고, 가드는 두 번째 함수 <code>kubectl-enhanced</code>가 돼요.</p>
@@ -515,7 +515,7 @@ deployment.apps/web scaled</code></pre>
         mode: side-by-side</code></pre>
 <p>고르기 전에 한 번 더 생각하세요. 이 방식에서는 평범한 <code>kubectl</code>이 전혀 지켜지지 않고, <code>my-workspace doctor</code>가 <code>plain kubectl is not guarded; only kubectl-enhanced is</code>라고 경고해요. 키 설명은 <a href="configuration.html#wrapping-a-command">명령 감싸기</a>에 있어요.</p>
 <h2 id="fails-closed"><a class="anchor" href="#fails-closed">무언가 고장 났을 때: 닫힌 쪽으로 실패</a></h2>
-<p>rbt 래퍼는 애드온이 고장 나면 진짜 rbt를 실행해요. kubectl 가드는 반대로 <a href="glossary.html">닫힌 쪽으로 실패(fail closed)</a>해요. 코어, 애드온, 설정, 임시 폴더를 쓸 수 없으면 <code>kubectl</code>은 거절하고 아무것도 실행하지 않아요. 프로덕션에서 지켜지지 않은 delete가 거절된 명령보다 훨씬 나쁘기 때문이에요.</p>
+<p>rbt 래퍼는 애드온이 고장 나면 진짜 rbt를 실행해요. kubectl 가드는 반대로 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패(fail closed)</a>해요. 코어, 애드온, 설정, 임시 폴더를 쓸 수 없으면 <code>kubectl</code>은 거절하고 아무것도 실행하지 않아요. 프로덕션에서 지켜지지 않은 delete가 거절된 명령보다 훨씬 나쁘기 때문이에요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kubectl delete pod web-0
 <span class="e">my-workspace: kubectl: add-on kube not found; refusing to run kubectl</span>
@@ -632,7 +632,7 @@ note: shared-prod is pinned to context prod
 <li>평범한 <code>kubectl</code>이 지켜지지 않는 나란히 두기 방식</li>
 <li>Add-ons 구역에서는 불러오지 못한 애드온: <code>kube did not load: kubectl refuses (fails closed); mw_kube_prompt shows [k8s:?]</code></li>
 </ul>
-<p>자주 만나는 메시지는 <a href="troubleshooting.html">문제 해결</a>에서 설명해요.</p>
+<p>자주 만나는 메시지는 <a href="troubleshooting.html#the-kube-add-on">문제 해결</a>에서 설명해요.</p>
 <h2 id="commands"><a class="anchor" href="#commands">명령 레퍼런스</a></h2>
 <p>모든 명령은 <code>-h</code>로 도움말을 보여 줘요. 이름은 기본값이니, 바꿨다면 내 이름으로 읽으세요.</p>
 <div class="table-wrap">

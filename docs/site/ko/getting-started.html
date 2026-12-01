@@ -74,7 +74,7 @@
 <span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span></code></pre>
 <figcaption>한 줄마다 프로그램 하나와 그 버전, 놓인 위치가 나와요. 버전은 다르게 나올 수 있어요.</figcaption>
 </figure>
-<p>이제 프로그램이 두 개 생겼어요. <code>my-workspace</code>는 셸이 직접 상대하는 중심 프로그램, 곧 <a href="glossary.html#core">코어(core)</a>예요. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 코어에 끼워 쓰는 별도 프로그램이에요. 코어 파일에는 같은 릴리스의 다른 애드온도 들어 있어서, 나중에 내려받지 않고도 추가할 수 있어요. ReviewBoard 명령줄 도구인 rbt를 위한 애드온도 그중 하나예요. <a href="addon-rbt.html">rbt 애드온</a>을 보세요.</p>
+<p>이제 프로그램이 두 개 생겼어요. <code>my-workspace</code>는 셸이 직접 상대하는 중심 프로그램, 곧 <a href="glossary.html#core">코어(core)</a>예요. <code>my-workspace-repo</code>는 저장소를 관리하는 <a href="glossary.html#add-on">애드온(add-on)</a>이에요. 코어에 끼워 쓰는 별도 프로그램이에요. 코어 파일에는 같은 릴리스의 다른 애드온도 들어 있어서, 나중에 내려받지 않고도 추가할 수 있어요. ReviewBoard 명령줄 도구인 rbt를 위한 애드온도 그중 하나예요. <a href="addon-rbt.html">rbt 애드온</a>을 보세요. Kubernetes 클러스터를 바꿔 주는 애드온도 들어 있어요. <a href="addon-kube.html">kube 애드온</a>을 보세요.</p>
 <p>작은 스크립트 <code>install.sh</code>는 코어를 실행하기 전에 내려받은 파일을 릴리스의 체크섬 목록과 비교하고, 다르면 멈춰요. 모든 옵션과 질문은 <a href="install.html#install-with-one-command">명령 하나로 설치하기</a>에서 설명해요.</p>
 <p>파일을 직접 내려받고 싶거나, 이 컴퓨터에서 인터넷을 쓸 수 없나요? 코어 파일 <code>my-workspace_linux_amd64</code>(또는 <code>my-workspace_linux_arm64</code>)를 그 컴퓨터로 복사하고 설치를 실행하세요. 같은 질문을 해요.</p>
 <pre><code>chmod +x my-workspace_linux_amd64
@@ -276,6 +276,7 @@ Add-on functions:
 <li><a href="configuration.html#display-options">화면 옵션</a>: 색, 기호, 피커의 모양</li>
 <li><a href="addon-repo.html">repo 애드온</a>: 수정, 삭제, 스캔과 여러 가지 이동 방법</li>
 <li><a href="addon-rbt.html">rbt 애드온</a>: ReviewBoard로 코드를 리뷰한다면 선택으로 해 볼 다음 단계예요. 지금 있는 저장소에 맞는 rbt 프로필을 적용하고, 짧은 이름으로 리뷰를 업데이트하게 해 줘요. 진짜 rbt는 언제나 명령 하나로 닿는 곳에 있어요.</li>
+<li><a href="addon-kube.html">kube 애드온</a>: Kubernetes로 일한다면 선택으로 해 볼 다음 단계예요. <code>mw addons install kube</code>로 켜고, <code>kube add NAME FILE</code>로 kubeconfig를 등록하고, <code>kc NAME</code>으로 이 터미널을 바꿔요. 프로덕션에서 위험한 <code>kubectl</code> 명령 앞에서는 가드가 클러스터 이름을 입력하라고 해요. <code>PATH</code>에 <code>kubectl</code>이 있어야 해요.</li>
 <li><a href="install.html#add-and-remove-add-ons-later">나중에 애드온 추가하고 제거하기</a>: <code>mw addons install rbt</code>로 애드온을 추가하고, <code>mw addons uninstall rbt</code>로 다시 제거하기</li>
 <li><a href="install.html#upgrade-repair-or-downgrade">업그레이드</a>: 새 릴리스의 설치를 2단계와 같은 방법으로 실행하기</li>
 <li><a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>: 설정을 내보내서 다른 컴퓨터로 가져오기</li>

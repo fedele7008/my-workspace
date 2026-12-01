@@ -81,6 +81,7 @@
 <li>Linux on an amd64 (x86_64) or arm64 (aarch64) CPU. Run <code>uname -m</code> to see yours.</li>
 <li>bash 4.4 or newer, zsh 5.5 or newer, or fish 3.1 or newer. These are the oldest versions the project tests against.</li>
 <li><code>git</code> on your <code>PATH</code>. my-workspace calls it to clone, to scan and to read details from a checkout.</li>
+<li>Only for the add-ons that wrap a command: <code>rbt</code> for the rbt add-on and <code>kubectl</code> for the kube add-on. An add-on that wraps a missing command is installed but not turned on.</li>
 <li><code>curl</code> or <code>wget</code>, and <code>sha256sum</code>, for the one-command install. You need none of them when you copy the file to the machine yourself.</li>
 <li>A terminal, for the questions and for the lists you pick from. Every question also has a flag, so the install works without one.</li>
 </ul>
@@ -150,16 +151,16 @@ enable add-on repo? [y/N] y</code></pre>
 </table>
 </div>
 <h3 id="choose-add-ons"><a class="anchor" href="#choose-add-ons">Choose add-ons</a></h3>
-<p>An <a href="glossary.html#add-on">add-on</a> adds one feature area, such as repo profiles or rbt profiles. <code>--addons</code> says which ones to install:</p>
+<p>An <a href="glossary.html#add-on">add-on</a> adds one feature area, such as repo profiles, rbt profiles or Kubernetes cluster switching. <code>--addons</code> says which ones to install:</p>
 <ul>
 <li><code>--addons repo,rbt</code> installs the add-ons you name, separated by commas.</li>
 <li><code>--addons all</code> installs every add-on the release carries.</li>
 <li><code>--addons none</code> installs the core only.</li>
 </ul>
 <p>A name this release does not carry is downloaded from the <a href="#point-my-workspace-at-the-mirror">install source</a>, which <code>--from</code> sets. When that is the built-in source, the installer says <code>add-on NAME is not in this build: fetched from the built-in source</code> before it downloads anything.</p>
-<p>Leave <code>--addons</code> out, and a terminal shows a checklist titled <code>Install which add-ons?</code>. Space ticks or unticks a row, and Enter installs the ticked ones. An add-on is ticked already when the command it needs is on your <code>PATH</code>: the rbt add-on, for example, needs <code>rbt</code>. Esc stops, and nothing is installed. With <code>--yes</code> on a terminal no checklist opens: <code>--yes</code> takes the add-ons that are ticked already and prints which ones it chose.</p>
+<p>Leave <code>--addons</code> out, and a terminal shows a checklist titled <code>Install which add-ons?</code>. Space ticks or unticks a row, and Enter installs the ticked ones. An add-on is ticked already when the command it needs is on your <code>PATH</code>: the rbt add-on, for example, needs <code>rbt</code>, and the kube add-on needs <code>kubectl</code>. Esc stops, and nothing is installed. With <code>--yes</code> on a terminal no checklist opens: <code>--yes</code> takes the add-ons that are ticked already and prints which ones it chose.</p>
 <p>The questions work under <code>curl | sh</code> too, because the installer asks them on your terminal, not through the pipe.</p>
-<p>Without a terminal and without <code>--addons</code>, only the core is installed. The installer then says how to add the rest, for example <code>add add-ons with: my-workspace addons install &lt;name&gt; (available: rbt, repo)</code>.</p>
+<p>Without a terminal and without <code>--addons</code>, only the core is installed. The installer then says how to add the rest, for example <code>add add-ons with: my-workspace addons install &lt;name&gt; (available: kube, rbt, repo)</code>.</p>
 <p>In a script with no terminal, add <code>--yes</code> as well. Without it an add-on is placed but not turned on, because there is nobody to answer the question, and the exit code is 1. The installer then prints the command that turns it on, such as <code>my-workspace addons enable repo</code>.</p>
 <h3 id="the-shell-hook-step"><a class="anchor" href="#the-shell-hook-step">The shell hook step</a></h3>
 <p>The shell hook is the line in your <a href="glossary.html#rc-file">rc file</a> that loads your functions in every new shell. The installer offers it for the shell in <code>$SHELL</code> and for every other shell whose rc file exists. <code>--shell bash,zsh</code> names the shells yourself.</p>
@@ -259,9 +260,10 @@ chmod +x ~/mw-release/my-workspace_linux_amd64
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons list
 name  installed  enabled  version  source
+kube  no         -        0.1.0    available (embedded)
 rbt   no         -        0.1.0    available (embedded)
 repo  yes        yes      0.1.0    embedded</code></pre>
-<figcaption>rbt is not installed yet, but the core carries a copy of it.</figcaption>
+<figcaption>kube and rbt are not installed yet, but the core carries a copy of each.</figcaption>
 </figure>
 <ul>
 <li><code>installed</code> is <code>yes</code>, <code>no</code>, or <code>path</code> for an add-on found only on your <code>PATH</code>, which the installer does not manage.</li>
@@ -273,7 +275,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <pre><code>my-workspace addons install rbt</code></pre>
 <p>Without a name, a terminal shows a list of the add-ons the core carries that are not installed yet. The add-on comes from the core itself, so no network is needed. To get another version, add it after an <code>@</code>:</p>
 <pre><code>my-workspace addons install repo@0.1.0</code></pre>
-<p>That version is downloaded from the <a href="#point-my-workspace-at-the-mirror">install source</a> and checked against the release's checksums. It is refused when it does not work with your core. When the add-on cannot be turned on, for example because <code>rbt</code> is not on your <code>PATH</code>, it stays installed and the command exits with 1.</p>
+<p>That version is downloaded from the <a href="#point-my-workspace-at-the-mirror">install source</a> and checked against the release's checksums. It is refused when it does not work with your core. When the add-on cannot be turned on, for example because <code>rbt</code> or <code>kubectl</code> is not on your <code>PATH</code>, it stays installed and the command exits with 1.</p>
 <p>To remove an add-on:</p>
 <pre><code>my-workspace addons uninstall rbt</code></pre>
 <p>This turns the add-on off and removes its file and its entry in the install record. Its settings in <code>config.yaml</code> and its data files stay, so <code>addons install</code> brings it back as it was. An add-on found only on your <code>PATH</code> is never removed: remove that file yourself.</p>
@@ -422,6 +424,7 @@ my-workspace import alice.mwbundle</code></pre>
 <li>It carries <code>config.yaml</code>, each profile with its remote and branch, and the names of the shells where you installed the hook.</li>
 <li>It does not carry the files inside your checkouts. Import clones them again from the remote. Add <code>--with-trees</code> to carry the folders themselves, for repos that have no remote: see <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</li>
 <li>It does not carry your rc files, ssh keys or git credentials, and it carries no programs unless you ask for <code>--with-binaries</code>.</li>
+<li>For the kube add-on it carries your list of clusters and the kubeconfig files you added with <code>--copy</code>, but never a kubeconfig you only pointed at: see <a href="addon-kube.html#moving-to-another-machine">Moving to another machine</a>.</li>
 </ul>
 <p>So install my-workspace on the new machine the usual way first. Import brings your settings, not the programs.</p>
 <h3 id="export-your-workspace"><a class="anchor" href="#export-your-workspace">Export your workspace</a></h3>

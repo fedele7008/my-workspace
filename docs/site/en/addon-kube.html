@@ -150,7 +150,7 @@
 <li>Your prompt can show the cluster, in red when it is production.</li>
 <li>The <code>kubectl</code> guard asks you to type the cluster's name before a command that changes something on production, such as <code>delete</code> or <code>apply</code>. Commands that only read, such as <code>get</code> and <code>logs</code>, run at once.</li>
 </ul>
-<p>Each cluster is one <a href="glossary.html">kubeconfig</a> file, the file kubectl reads to know where a cluster is and how to log in. The add-on never edits your kubeconfig files and never talks to a cluster itself. Switching only sets <code>KUBECONFIG</code> in your shell.</p>
+<p>Each cluster is one <a href="glossary.html#kubeconfig">kubeconfig</a> file, the file kubectl reads to know where a cluster is and how to log in. The add-on never edits your kubeconfig files and never talks to a cluster itself. Switching only sets <code>KUBECONFIG</code> in your shell.</p>
 <p>Four words come up on the rest of the page:</p>
 <div class="table-wrap">
 <table>
@@ -163,7 +163,7 @@
 <tbody>
 <tr>
 <td>cluster</td>
-<td>A name you chose, such as <code>dev-us</code>, plus a kubeconfig file and one <a href="glossary.html">context</a> in it. The list lives in <code>kube.yaml</code> in your config directory.</td>
+<td>A name you chose, such as <code>dev-us</code>, plus a kubeconfig file and one <a href="glossary.html#context">context</a> in it. The list lives in <code>kube.yaml</code> in your config directory.</td>
 </tr>
 <tr>
 <td>production</td>
@@ -171,7 +171,7 @@
 </tr>
 <tr>
 <td>global cluster</td>
-<td>The cluster <code>~/.kube/config</code> points at. Terminals that have not picked their own use it, and so do other tools. See <a href="glossary.html">global cluster</a>.</td>
+<td>The cluster <code>~/.kube/config</code> points at. Terminals that have not picked their own use it, and so do other tools. See <a href="glossary.html#global-cluster">global cluster</a>.</td>
 </tr>
 <tr>
 <td>unknown target</td>
@@ -277,7 +277,7 @@ added shared-prod (production; 'kube prod off shared-prod' if it is not)</code><
 added staging (production; 'kube prod off staging' if it is not)
 kept a copy at ~/.config/my-workspace/kube/staging.yaml</code></pre>
 </figure>
-<p>A file already in that folder that no cluster owns is never overwritten (<code>stray.yaml exists; not overwriting it</code>). A copied kubeconfig travels in the encrypted bundle when you move to a new machine; a file you pointed at does not.</p>
+<p>A file already in that folder that no cluster owns is never overwritten (<code>stray.yaml exists; not overwriting it</code>). A copied kubeconfig travels in the encrypted bundle when you move to a new machine; a file you pointed at does not. If you later add the same name again without <code>--copy</code>, the old copy is kept and the add-on says so (<code>the file is kept; delete it by hand if you do not need it</code>).</p>
 <h3 id="import-a-folder"><a class="anchor" href="#import-a-folder">Import a whole folder</a></h3>
 <p><code>kube import FOLDER</code> registers every kubeconfig file in a folder, each named after its file without the extension. <code>--copy</code> works as for <code>add</code>. Every imported cluster is production, and each file that was not imported gets one line that says why:</p>
 <figure class="term" data-ui>
@@ -411,7 +411,7 @@ prod-eu is production: the prompt shows it in red</code></pre>
 <p>The function runs every time your prompt is drawn, so it never contacts a cluster and never starts a program. It reads one small file in your state directory, <code>kube/prompt.tsv</code>, with shell builtins only. The add-on rewrites that file whenever your clusters change and whenever you run <code>kc</code>. One exception: fish older than 3.5, on a terminal that follows the global cluster, runs <code>readlink</code> once per prompt to see where <code>~/.kube/config</code> points.</p>
 <p>If you edit <code>kube.yaml</code> by hand, or with <code>my-workspace config edit kube</code>, the prompt file is not rewritten. Run <code>kube status</code> afterwards; it rewrites the file. The guard itself always reads <code>kube.yaml</code> directly, so it is never out of date. When the file cannot be written you see <code>kube: warning: prompt index not updated; run 'kube status' to retry</code>, and the prompt shows <code>[k8s:?]</code> until it is fixed.</p>
 <h2 id="the-guard"><a class="anchor" href="#the-guard">The guard in front of kubectl</a></h2>
-<p>The <code>kubectl</code> function is a <a href="glossary.html">production guard</a>. Every time you call it, it works out which cluster kubectl would really talk to and what the command would do. It reads your words, <code>KUBECONFIG</code>, the files and your list at that moment, never what a variable claims. Then:</p>
+<p>The <code>kubectl</code> function is a <a href="glossary.html#production-guard">production guard</a>. Every time you call it, it works out which cluster kubectl would really talk to and what the command would do. It reads your words, <code>KUBECONFIG</code>, the files and your list at that moment, never what a variable claims. Then:</p>
 <ol>
 <li>A command that only reads runs at once.</li>
 <li>A cluster that is not production runs anything at once.</li>
@@ -455,7 +455,7 @@ deployment.apps/web scaled</code></pre>
 
   Type the context name to run it, or press Enter to cancel:
   &gt; </code></pre>
-<figcaption>The second line says why the target is unknown.</figcaption>
+<figcaption>The second line says why the target is unknown. With the reason "a kuberc default may change the target", the context shown is the one from your kubeconfig, which the kuberc default may override.</figcaption>
 </figure>
 <p>When even the context cannot be read, or its name cannot be typed safely, the command is blocked without a question:</p>
 <figure class="term" data-ui>
@@ -503,7 +503,7 @@ deployment.apps/web scaled</code></pre>
 <li>Help, Tab completion and <code>--dry-run=client|server</code> always run, whatever a policy says. An unknown verb or a plugin cannot be named, so it always asks.</li>
 <li>Clusters that are not production are never guarded, so a policy never applies to them.</li>
 </ul>
-<p>The file is strict on purpose. A key written twice, an action other than the four above, a <code>production</code>, <code>pinned</code> or <code>copied</code> value other than <code>true</code> or <code>false</code> (so <code>yes</code> is refused), or an unknown color is a mistake, reported with its line, such as <code>kube.yaml line 10: production must be true or false</code>. All keys are listed in <a href="configuration.html">kube.yaml</a>.</p>
+<p>The file is strict on purpose. A key written twice, an action other than the four above, a <code>production</code>, <code>pinned</code> or <code>copied</code> value other than <code>true</code> or <code>false</code> (so <code>yes</code> is refused), or an unknown color is a mistake, reported with its line, such as <code>kube.yaml line 10: production must be true or false</code>. All keys are listed in <a href="configuration.html#kube-yaml">kube.yaml</a>.</p>
 <h2 id="wrap-modes"><a class="anchor" href="#wrap-modes">The escape hatch and wrap modes</a></h2>
 <p><code>kubectl-ordinary</code> always runs the real kubectl with no guard. Use it when you know what you are doing and do not want to be asked, or when the add-on is broken. It is the guard's escape hatch, and you can rename it in <code>config.yaml</code>.</p>
 <p>By default the add-on works in <a href="glossary.html#override-mode">override mode</a>: the guard takes the name <code>kubectl</code>. In <a href="glossary.html#side-by-side-mode">side-by-side mode</a> your <code>kubectl</code> stays the plain, unguarded program, and the guard is a second function, <code>kubectl-enhanced</code>:</p>
@@ -515,7 +515,7 @@ deployment.apps/web scaled</code></pre>
         mode: side-by-side</code></pre>
 <p>Think twice before you choose it: plain <code>kubectl</code> is then not guarded at all, and <code>my-workspace doctor</code> warns <code>plain kubectl is not guarded; only kubectl-enhanced is</code>. The keys are explained in <a href="configuration.html#wrapping-a-command">Wrapping a command</a>.</p>
 <h2 id="fails-closed"><a class="anchor" href="#fails-closed">When something is broken: it fails closed</a></h2>
-<p>The rbt wrapper runs the real rbt when the add-on is broken. The kubectl guard does the opposite: it <a href="glossary.html">fails closed</a>. When the core, the add-on, the config or the temporary folder cannot be used, <code>kubectl</code> refuses and runs nothing, because an unguarded delete on production is worse than a refused command:</p>
+<p>The rbt wrapper runs the real rbt when the add-on is broken. The kubectl guard does the opposite: it <a href="glossary.html#fail-closed">fails closed</a>. When the core, the add-on, the config or the temporary folder cannot be used, <code>kubectl</code> refuses and runs nothing, because an unguarded delete on production is worse than a refused command:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kubectl delete pod web-0
 <span class="e">my-workspace: kubectl: add-on kube not found; refusing to run kubectl</span>
@@ -632,7 +632,7 @@ note: shared-prod is pinned to context prod
 <li>side-by-side mode, where plain <code>kubectl</code> is not guarded;</li>
 <li>in the Add-ons section, an add-on that did not load: <code>kube did not load: kubectl refuses (fails closed); mw_kube_prompt shows [k8s:?]</code>.</li>
 </ul>
-<p><a href="troubleshooting.html">Troubleshooting</a> explains the messages you are most likely to meet.</p>
+<p><a href="troubleshooting.html#the-kube-add-on">Troubleshooting</a> explains the messages you are most likely to meet.</p>
 <h2 id="commands"><a class="anchor" href="#commands">Command reference</a></h2>
 <p>Every command takes <code>-h</code> for its help. The names are the defaults; read your own if you renamed them.</p>
 <div class="table-wrap">

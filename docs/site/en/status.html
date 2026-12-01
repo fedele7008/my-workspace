@@ -52,10 +52,10 @@
 <main id="main">
 <h1>Status</h1>
 <p>This page tells you what works today and what is still to come. Read it before you rely on a feature, or when you wonder whether a planned one has arrived.</p>
-<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>e45befa</code>, the last commit that changed the code, checked on 2026-11-30.</p>
+<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>ae4f721</code>, the last commit that changed the code, checked on 2026-12-01.</p>
 <p>The documentation exists in English and in Korean. Use the language switch at the top of any page to change language.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
-<p>Six phases have shipped. Together they give you the shell setup, the repo add-on, a way to move and check your workspace, a command line that explains itself, a wrapper for rbt, and an installer that also adds and removes add-ons.</p>
+<p>Seven phases have shipped. Together they give you the shell setup, the repo add-on, a way to move and check your workspace, a command line that explains itself, a wrapper for rbt, an installer that also adds and removes add-ons, and cluster switching with a production guard for kubectl.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -95,6 +95,10 @@
 <td>4.2. Installer and add-on manager</td>
 <td>One command installs my-workspace with the add-ons you choose, also from an <a href="glossary.html#internal-mirror">internal mirror</a> or a copied file on a machine without internet. Running it again upgrades, repairs or downgrades, and <code>my-workspace uninstall</code> removes it. The <a href="glossary.html#add-on-manager">add-on manager</a> adds and removes add-ons at any time. The fourth list below names each part.</td>
 <td>Built and checked by the automated tests. The first public release and a final hands-on check by the maintainer are still open.</td>
+<tr>
+<td>5. kube cluster switching and production guard</td>
+<td>The kube <a href="glossary.html#add-on">add-on</a>: a list of your Kubernetes clusters, <code>kc</code> to switch one terminal or every terminal, the cluster in your prompt, and a <a href="glossary.html#production-guard">production guard</a> in front of <code>kubectl</code> that <a href="glossary.html#fail-closed">fails closed</a>. The fifth list below names each part.</td>
+<td>Built and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
 </tr>
 </tbody>
 </table>
@@ -139,11 +143,21 @@
 <li><strong>The add-on manager:</strong> <code>addons install</code>, <code>addons uninstall</code> and <code>addons list</code> add, remove and list add-ons after the first install. See <a href="install.html#add-and-remove-add-ons-later">Add and remove add-ons later</a>.</li>
 <li><strong>Checks and the install record:</strong> every file is compared with the release's sha256 sums, and an add-on that does not fit your core is refused. The <a href="glossary.html#install-record">install record</a> notes what was installed, from where. See <a href="install.html#what-is-checked-and-what-is-not">What is checked and what is not</a>, and <a href="troubleshooting.html#installing-and-add-ons">Installing and add-ons</a> for the messages.</li>
 </ul>
-<p>The guide pages cover exactly what has shipped: <a href="install.html">Install</a>, <a href="configuration.html">Configuration</a>, the <a href="addon-repo.html">repo add-on</a>, the <a href="addon-rbt.html">rbt add-on</a>, <a href="troubleshooting.html">Troubleshooting</a> and <a href="authoring.html">Add-on authoring</a>.</p>
+<p>Phase 5 gives you these parts. The <a href="addon-kube.html">kube add-on guide</a> explains each one:</p>
+<ul>
+<li><strong>Clusters:</strong> <code>kube add</code> registers a kubeconfig file under a short name, with <code>--context</code> for one context of a shared file and <code>--copy</code> for a private copy. <code>kube import</code> registers a whole folder, and <code>kube ls</code> and <code>kube rm</code> list and remove. See <a href="addon-kube.html#registering-clusters">Registering clusters</a>.</li>
+<li><strong>Production by default:</strong> every cluster is production until <code>kube prod off</code> says it is not. See <a href="addon-kube.html#the-production-flag">The production flag</a>.</li>
+<li><strong>Switching:</strong> <code>kc NAME</code> switches this terminal, with the picker when a name is unclear, and <code>kc NAME --global</code> points <code>~/.kube/config</code> at the cluster for every terminal, keeping a backup of a real file. <code>kube status</code> shows both. See <a href="addon-kube.html#switch-this-terminal">Switching this terminal</a>.</li>
+<li><strong>The prompt:</strong> <code>mw_kube_prompt</code> shows <code>[k8s:dev-us]</code>, or a red <code>[k8s:PROD prod-eu]</code>, without contacting a cluster. <code>MW_KUBE_CLUSTER</code> and <code>MW_KUBE_PROD</code> serve starship and powerlevel10k. See <a href="addon-kube.html#the-prompt">The cluster in your prompt</a>.</li>
+<li><strong>The guard:</strong> on production, a risky <code>kubectl</code> command runs only after you type the cluster name on the terminal; commands that only read run at once. A target the guard cannot identify counts as production, and policies in <code>kube.yaml</code> can allow, warn, confirm or block each verb. See <a href="addon-kube.html#the-guard">The guard in front of kubectl</a>.</li>
+<li><strong>Fails closed:</strong> when the core or the add-on is broken, <code>kubectl</code> refuses instead of running unguarded, and <code>kubectl-ordinary</code> stays reachable. See <a href="addon-kube.html#fails-closed">When something is broken</a>.</li>
+<li><strong>An honest coverage list:</strong> the guide and <code>my-workspace doctor</code> name what the guard does not cover, such as scripts, helm and k9s. See <a href="addon-kube.html#not-covered">What the guard does not cover</a>.</li>
+<li><strong>Pinned contexts, Tab, doctor and moving:</strong> a cluster pinned to one context gets <code>--context</code> through the guard, Tab completes cluster names and kubectl's own words, doctor has a kube section, and export and import carry the list and copied kubeconfigs. See <a href="addon-kube.html#pinned-contexts">Pinned contexts</a>.</li>
+</ul>
+<p>The guide pages cover exactly what has shipped: <a href="install.html">Install</a>, <a href="configuration.html">Configuration</a>, the <a href="addon-repo.html">repo add-on</a>, the <a href="addon-rbt.html">rbt add-on</a>, the <a href="addon-kube.html">kube add-on</a>, <a href="troubleshooting.html">Troubleshooting</a> and <a href="authoring.html">Add-on authoring</a>.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">Planned, not available</a></h2>
 <p>These phases are planned but not built yet, so nothing in the guide depends on them. The details may still change before they ship.</p>
 <dl class="rows">
-<div><dt>Phase 5: kube cluster switching and production guard</dt><dd>planned</dd></div>
 <div><dt>Phase 6: env toolchain and shell polish</dt><dd>planned</dd></div>
 <div><dt>Remote clone-ref completion</dt><dd>not available</dd></div>
 <div><dt>Update checks and an update command</dt><dd>not available</dd></div>
@@ -151,7 +165,6 @@
 <div><dt>A mirror command</dt><dd>not available</dd></div>
 </dl>
 <ul>
-<li><strong>Phase 5:</strong> switch Kubernetes clusters in one terminal or in all of them, and see the current cluster in your prompt. A guard in front of <code>kubectl</code> warns, asks or blocks before risky commands on production, and treats a cluster it can't identify as production.</li>
 <li><strong>Phase 6:</strong> put hand-built toolchains on your <code>PATH</code> from one YAML file. This phase also adds a check that keeps shell start fast. Tab completion itself has already shipped.</li>
 </ul>
 <p><strong>Remote clone-ref completion:</strong> pressing Tab after <code>repo clone URL</code> does not list the branches and tags of the remote. Completion never uses the network, so that was left out. A later phase may add it with a time limit.</p>

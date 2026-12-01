@@ -107,9 +107,9 @@
 <dt id="working-tree">Working tree</dt>
 <dd>The whole folder of a checkout: the files you edit, plus the hidden <code>.git</code> folder that holds the history, plus files git does not track or ignores. <code>my-workspace export --with-trees</code> packs these folders into the bundle, which is how a repo that was never pushed survives a move. See <a href="addon-repo.html#moving-working-trees">Moving working trees</a>.</dd>
 <dt id="wrapper">Wrapper</dt>
-<dd>A shell function that stands in front of a command you already have and adds something to it. The <code>rbt</code> function of the rbt add-on is a wrapper: it adds your rbt profile to the options, and then runs the real rbt. If the wrapper cannot run, it runs the real command with your words unchanged. See <a href="addon-rbt.html#how-the-wrapper-works">rbt add-on</a>.</dd>
+<dd>A shell function that stands in front of a command you already have and adds something to it. The <code>rbt</code> function of the rbt add-on is a wrapper: it adds your rbt profile to the options, and then runs the real rbt. If the rbt wrapper cannot run, it runs the real command with your words unchanged. The <code>kubectl</code> function of the kube add-on is a wrapper too, but it <a href="#fail-closed">fails closed</a> and refuses instead. See <a href="addon-rbt.html#how-the-wrapper-works">rbt add-on</a>.</dd>
 <dt id="escape-hatch">Escape hatch</dt>
-<dd>A function that always runs the real command, untouched, so the original stays one word away. For the rbt add-on it is <code>rbt-ordinary</code> by default. It does not need my-workspace, so it works even when my-workspace is broken. See <a href="addon-rbt.html#the-escape-hatch">The escape hatch</a>.</dd>
+<dd>A function that always runs the real command, untouched, so the original stays one word away. For the rbt add-on it is <code>rbt-ordinary</code> by default, and for the kube add-on <code>kubectl-ordinary</code>. It does not need my-workspace, so it works even when my-workspace is broken. See <a href="addon-rbt.html#the-escape-hatch">The escape hatch</a>.</dd>
 <dt id="rbt-profile">rbt profile</dt>
 <dd>A saved set of rbt options with a name, such as the server and the target group. When you run rbt, the options of the profile that applies are added for you. It is not the same as a repo <a href="#profile">profile</a>, which is one saved checkout. See <a href="addon-rbt.html#profiles">rbt add-on</a>.</dd>
 <dt id="review-request-alias">Review request alias</dt>
@@ -124,6 +124,20 @@
 <dd>A regular expression that finds bug IDs in your branch name and commit messages when you post a new review request. The first group in parentheses is the ID, or a template such as <code>{1}-{2}</code> puts it together. Without patterns of your own, the rbt add-on uses a built-in one for IDs such as <code>JIRA-15</code>, and it asks before it sends what it found. See <a href="addon-rbt.html#finding-bug-ids">Finding bug IDs on a new post</a>.</dd>
 <dt id="api-token">API token</dt>
 <dd>A long secret string from Review Board that lets rbt log in without your password. An rbt profile can hold one in <code>api_token</code>. It is shown only as <code>****</code> and is sent only to an rbt that accepts <code>--api-token</code>, which RBTools 0.6 does not. See <a href="addon-rbt.html#api-token">API token</a>.</dd>
+<dt id="kubeconfig">kubeconfig</dt>
+<dd>The file kubectl reads to find a Kubernetes cluster and log in to it, such as <code>~/.kube/config</code>. One file can describe several clusters. The kube add-on registers each cluster as one kubeconfig file plus one context in it, and never edits the file. See <a href="addon-kube.html#registering-clusters">kube add-on</a>.</dd>
+<dt id="context">Context</dt>
+<dd>A named entry in a kubeconfig that says which cluster and which login kubectl uses. The file's <code>current-context</code> picks one, and <code>kubectl --context NAME</code> picks another for one call. See <a href="addon-kube.html#one-file-several-contexts">One file with several contexts</a>.</dd>
+<dt id="production-guard">Production guard</dt>
+<dd>The <code>kubectl</code> function of the kube add-on. On a production cluster, or on a target it cannot identify, it asks you to type the cluster name before a command that changes something, and follows your policies. Commands that only read run at once. See <a href="addon-kube.html#the-guard">The guard in front of kubectl</a>.</dd>
+<dt id="fail-closed">Fail closed</dt>
+<dd>Refusing when something is broken, instead of carrying on without the check. The kubectl guard fails closed: when the core or the add-on cannot run, <code>kubectl</code> refuses and runs nothing. The rbt wrapper does the opposite and runs the real rbt. See <a href="addon-kube.html#fails-closed">When something is broken</a>.</dd>
+<dt id="global-cluster">Global cluster</dt>
+<dd>The cluster <code>~/.kube/config</code> points at. <code>kc NAME --global</code> sets it. Terminals that have not picked their own cluster, and other tools such as helm, use it. The prompt marks it with <code>*</code>. See <a href="addon-kube.html#switch-every-terminal">Switching every terminal</a>.</dd>
+<dt id="pinned-context">Pinned context</dt>
+<dd>The context a cluster was registered with through <code>kube add --context</code>. The guard adds <code>--context</code> for it, so kubectl uses it even when the file's <code>current-context</code> names another one. Tools outside the guard do not see it. See <a href="addon-kube.html#pinned-contexts">Pinned contexts</a>.</dd>
+<dt id="prompt-segment">Prompt segment</dt>
+<dd>A short piece of text in your shell prompt. <code>mw_kube_prompt</code> prints one for the active cluster, such as <code>[k8s:dev-us]</code>, or a red <code>[k8s:PROD prod-eu]</code>. You add it to your prompt yourself. See <a href="addon-kube.html#the-prompt">The cluster in your prompt</a>.</dd>
 <dt id="internal-mirror">Internal mirror</dt>
 <dd>A copy of the release files on your company network, for machines that cannot reach the internet. It is nothing more than the files of one release in one folder, served by any web server or shared folder. There is no mirror tool: you copy the files. You point my-workspace at it with <code>MW_INSTALL_SOURCE</code>, <code>core.install_source</code> or <code>--from</code>. See <a href="install.html#set-up-an-internal-mirror">Set up an internal mirror</a>.</dd>
 </dl>

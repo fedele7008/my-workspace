@@ -178,7 +178,7 @@ addons:
 <td><code>addons.NAME.wraps</code></td>
 <td>mapping</td>
 <td>none</td>
-<td>For an add-on that wraps a command you already have, such as the rbt add-on: one entry per wrapped command, with <code>mode</code> and <code>original</code>. See <a href="#wrapping-a-command">Wrapping a command</a>.</td>
+<td>For an add-on that wraps a command you already have, such as the rbt or kube add-on: one entry per wrapped command, with <code>mode</code> and <code>original</code>. See <a href="#wrapping-a-command">Wrapping a command</a>.</td>
 </tr>
 <tr>
 <td><code>ui</code></td>
@@ -234,6 +234,90 @@ addons:
 <li>Open a new shell after a change, because the functions are defined when a shell starts.</li>
 </ul>
 <p>The <a href="addon-rbt.html#override-and-side-by-side">rbt add-on guide</a> shows both modes at work, and <a href="troubleshooting.html#a-wrap-setting-was-ignored">Troubleshooting</a> explains the warning.</p>
+<p>The kube add-on wraps <code>kubectl</code> the same way. <code>my-workspace addons enable kube</code> writes this entry:</p>
+<pre><code class="language-yaml">addons:
+  kube:
+    enabled: true
+    wraps:
+      kubectl:
+        mode: override
+        original: kubectl-ordinary</code></pre>
+<p>Its wrapper <a href="glossary.html#fail-closed">fails closed</a>: when the add-on or the core is broken, <code>kubectl</code> refuses instead of running the real kubectl. In <code>side-by-side</code> mode plain <code>kubectl</code> is not guarded at all. See <a href="addon-kube.html#wrap-modes">The escape hatch and wrap modes</a>.</p>
+<h3 id="kube-yaml"><a class="anchor" href="#kube-yaml">The kube add-on's file: kube.yaml</a></h3>
+<p>The kube add-on keeps your clusters and policies in <code>kube.yaml</code>, next to <code>config.yaml</code>. The <code>kube</code> commands write it for you; open it with <code>my-workspace config edit kube</code> to change a policy, and the file is checked before it is saved. After any change by hand, run <code>kube status</code>, so your prompt sees it too.</p>
+<pre><code class="language-yaml">schema: 1
+policy:
+  scale: warn
+clusters:
+  - name: dev-us
+    kubeconfig: /home/you/kc/dev-us.yaml
+    context: dev-us
+    server: https://api.dev-us.example.test
+    production: false
+    color: green
+  - name: prod-eu
+    kubeconfig: /home/you/kc/prod-eu.yaml
+    context: prod-eu
+    server: https://api.prod-eu.example.test
+    policy:
+      delete: block</code></pre>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code></td>
+<td>Required. Only <code>1</code> exists.</td>
+</tr>
+<tr>
+<td><code>policy</code></td>
+<td>Optional. Verb to action for all production clusters: <code>allow</code>, <code>warn</code>, <code>confirm</code> or <code>block</code>. A key is a verb or a verb and its sub-verb, such as <code>rollout restart</code>. See <a href="addon-kube.html#policies">Policies</a>.</td>
+</tr>
+<tr>
+<td><code>clusters[].name</code></td>
+<td>Required and unique: lower-case letters, digits, <code>.</code>, <code>_</code> and <code>-</code>, at most 64 characters.</td>
+</tr>
+<tr>
+<td><code>clusters[].kubeconfig</code></td>
+<td>Required. The absolute path of the kubeconfig file.</td>
+</tr>
+<tr>
+<td><code>clusters[].context</code></td>
+<td>Required. The context of that file the cluster stands for.</td>
+</tr>
+<tr>
+<td><code>clusters[].server</code></td>
+<td>Written by <code>kube add</code> from the file, and shown by <code>kube ls</code>. The guard reads the server from the file itself, and doctor warns when the two differ.</td>
+</tr>
+<tr>
+<td><code>clusters[].production</code></td>
+<td><code>true</code> or <code>false</code>. Left out means production. Only <code>false</code> turns the guard off.</td>
+</tr>
+<tr>
+<td><code>clusters[].pinned</code></td>
+<td><code>true</code> or <code>false</code>. Set by <code>kube add --context</code>: the guard adds <code>--context</code> for this cluster. See <a href="addon-kube.html#pinned-contexts">Pinned contexts</a>.</td>
+</tr>
+<tr>
+<td><code>clusters[].copied</code></td>
+<td><code>true</code> or <code>false</code>. Set by <code>kube add --copy</code>: the file is the add-on's private copy in <code>kube/</code>.</td>
+</tr>
+<tr>
+<td><code>clusters[].color</code></td>
+<td>Optional prompt color: <code>red</code>, <code>green</code>, <code>yellow</code>, <code>blue</code>, <code>magenta</code> or <code>cyan</code>. Production is red anyway.</td>
+</tr>
+<tr>
+<td><code>clusters[].policy</code></td>
+<td>Optional. The same as <code>policy</code>, for this cluster only. It beats the top-level map.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The file is strict. A key written twice, a <code>true</code> or <code>false</code> key with any other value (<code>yes</code> included), an unknown color or action, or a relative path is an error that names its line, such as <code>kube.yaml line 10: production must be true or false</code>. While the file has an error, the guard trusts none of it: every target counts as production, and risky commands are blocked. <code>my-workspace doctor</code> lists every error. The file is readable only by you (mode 600).</p>
 <h2 id="function-names"><a class="anchor" href="#function-names">Function names</a></h2>
 <p>Rename a function when you want a shorter name, or when the default clashes with something you already use. The entry name and each add-on command become <a href="glossary.html#shell-function">shell functions</a>, and you name them all in <code>config.yaml</code>.</p>
 <p>Every name, yours or the add-on's default, must pass these checks in order. A name that fails one is skipped with a warning that names the config key. Your other functions still load.</p>
@@ -395,8 +479,8 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <p>To move a directory, set its override variable to an absolute path. The override beats the XDG variable, which beats the default. An empty value counts as unset.</p>
 <p>What lives where:</p>
 <ul>
-<li><strong>Config:</strong> <code>config.yaml</code>, plus one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). The rbt add-on keeps two files here: <code>rbt.yaml</code> with your rbt profiles and links, and <code>rbt.reviews.yaml</code> with your review request aliases and bugs. This is the directory to back up.</li>
-<li><strong>State:</strong> things that change as you work, such as when each repo <a href="glossary.html#profile">profile</a> was last used (<code>repo/recent.json</code>). A profile is one saved checkout.</li>
+<li><strong>Config:</strong> <code>config.yaml</code>, plus one <code>NAME.yaml</code> per add-on (the repo add-on's is <code>repo.yaml</code>). The rbt add-on keeps two files here: <code>rbt.yaml</code> with your rbt profiles and links, and <code>rbt.reviews.yaml</code> with your review request aliases and bugs. The kube add-on keeps <code>kube.yaml</code>, see <a href="#kube-yaml">kube.yaml</a>, and the kubeconfig files you added with <code>--copy</code> in <code>kube/</code>. This is the directory to back up.</li>
+<li><strong>State:</strong> things that change as you work, such as when each repo <a href="glossary.html#profile">profile</a> was last used (<code>repo/recent.json</code>). A profile is one saved checkout. The kube add-on keeps the global cluster's name in <code>kube/state.json</code> and the file its prompt function reads in <code>kube/prompt.tsv</code>; the add-on rewrites both as you work, so you never edit them.</li>
 <li><strong>Install record:</strong> <code>&lt;state&gt;/installed.yaml</code>, by default <code>~/.local/state/my-workspace/installed.yaml</code>. The installer writes the version, source and sha256 of the core and of every add-on it placed. <code>addons list</code> and <code>doctor</code> read it, and <code>uninstall</code> removes it. Do not edit it by hand.</li>
 <li><strong>Backups:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>. Before an import changes a file you already have, it copies the old file here. The folder is named for the time the import started, for example <code>20261122T093000Z</code>, and holds one folder per part, such as <code>repo/</code>. Nothing deletes it for you. See <a href="install.html#when-something-is-already-there">When something is already there</a>.</li>
 <li><strong>Pending import data:</strong> <code>&lt;state&gt;/pending/</code>. When an add-on could not take its data at import time, an encrypted copy waits here until <code>my-workspace import --resume</code> applies it. A small index file says what waits for what, and holds no values. See <a href="install.html#add-ons-that-are-not-installed-yet">Add-ons that are not installed yet</a>.</li>
@@ -457,6 +541,10 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <tr>
 <td><code>MW_RBT_PROFILE_TERMINAL</code></td>
 <td>The rbt profile this terminal is switched to. <code>review profile use NAME</code> sets it and <code>review profile use --auto</code> removes it, so you never set it by hand. It lives only as long as the terminal.</td>
+</tr>
+<tr>
+<td><code>MW_KUBE_CLUSTER</code>, <code>MW_KUBE_PROD</code></td>
+<td>Set by <code>kc</code> in this terminal: the cluster's name, and <code>1</code> for production or <code>0</code>. Read them in prompt tools such as starship. The guard never trusts them: it reads <code>KUBECONFIG</code> and the files. See <a href="addon-kube.html#prompt-other-tools">starship, powerlevel10k and other prompts</a>.</td>
 </tr>
 <tr>
 <td><code>MW_EVENT_DEPTH</code></td>

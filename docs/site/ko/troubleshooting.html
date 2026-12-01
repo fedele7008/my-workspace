@@ -68,6 +68,7 @@
 <li><a href="#repo-commands-and-repo-yaml">클론과 repo.yaml</a></li>
 <li><a href="#moving-trees">작업 트리 옮기기</a></li>
 <li><a href="#the-rbt-add-on">rbt 애드온</a></li>
+<li><a href="#the-kube-add-on">kube 애드온</a></li>
 <li><a href="#getting-a-clean-shell">깨끗한 셸 띄우기</a></li>
 <li><a href="#how-stop-signals-are-handled">Ctrl-C와 다른 중지 시그널을 다루는 방식</a></li>
 </ul>
@@ -897,6 +898,78 @@ remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N]
 </figure>
 <p><strong>원인:</strong> 그 종류로 저장된 것이 아직 없어서 고를 것이 없어요. 터미널이 있어도 도움이 안 되니, 터미널이 있든 없든 종료 코드는 1이에요. 그래서 스크립트는 "저장된 것 없음"(1)을 "물어볼 터미널 없음"(75)이나 사용법 오류(2)와 구별할 수 있어요.</p>
 <p><strong>해결:</strong> 줄이 알려 주는 명령으로 먼저 하나 저장하세요. <code>review alias add</code>, <code>review profile add</code>, <code>review link</code>예요. 저장해 둔 것이 있을 줄 알았다면 <code>my-workspace doctor</code>를 실행하세요. 애드온이 찾은 프로필, 연결, 별칭, 버그의 개수를 세어 주고, 읽지 못한 파일이 있으면 알려 줘요.</p>
+<h2 id="the-kube-add-on"><a class="anchor" href="#the-kube-add-on">kube 애드온</a></h2>
+<p>이 항목들은 kube 애드온과 그 <code>kubectl</code> 가드가 내는 메시지를 다뤄요. 동작 방식은 <a href="addon-kube.html">kube 애드온 가이드</a>에서 설명해요. 예시는 기본 이름 <code>kube</code>, <code>kc</code>, <code>kubectl</code>을 써요. 이름을 바꿨다면 내 이름으로 바꿔 읽으세요.</p>
+<h3 id="refusing-to-run-kubectl"><a class="anchor" href="#refusing-to-run-kubectl">kubectl이 실행을 거절할 때</a></h3>
+<p><strong>증상:</strong> <code>kubectl</code>이 아무것도 실행하지 않고 다음 중 하나를 출력해요. 첫 번째는 부를 때 나오고, 두 번째는 셸이 시작될 때 남겨 둔 함수가 내요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: kubectl: add-on kube not found; refusing to run kubectl</span>
+<span class="e">my-workspace: kubectl fails closed; see: my-workspace doctor</span></code></pre>
+</figure>
+<figure class="term" data-ui>
+<pre><code><span class="e">my-workspace: kubectl: add-on kube did not load at shell start;</span>
+<span class="e">refusing to run kubectl (it fails closed); see: my-workspace doctor</span>
+<span class="e">my-workspace: the original stays reachable as kubectl-ordinary</span></code></pre>
+</figure>
+<p><code>refusing to run kubectl</code> 앞부분은 원인에 따라 달라요. <code>core binary not found</code>, <code>mktemp failed</code>, <code>add-on kube is not enabled</code>, 읽을 수 없는 설정 등이 있어요. 종료 코드는 절대 0이 아니에요. 코어나 애드온이 없으면 127이고, 다른 원인에는 0이 아닌 다른 코드가 나와요. 셸이 시작될 때 <code>my-workspace: addons.kube: kubectl refuses until it loads (it fails closed); see: my-workspace doctor</code>도 함께 나와요.</p>
+<p><strong>원인:</strong> 가드는 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패</a>해요. rbt 래퍼와 달리, 확인할 수 없을 때 진짜 명령을 실행하지 않아요. 프로덕션에서 지켜지지 않은 delete가 거절된 명령보다 훨씬 나쁘기 때문이에요.</p>
+<p><strong>해결:</strong> <code>my-workspace doctor</code>를 실행하세요. Add-ons 구역에 <code>kube did not load: kubectl refuses (fails closed); mw_kube_prompt shows [k8s:?]</code>가 나오고, 그 위에 <code>my-workspace-kube</code>가 없다는 것 같은 문제가 나와요. 그걸 고치고 새 터미널을 여세요. 그때까지는 <code>kubectl-ordinary</code>가 진짜 kubectl을 실행해요. 가드가 필요 없으면 <code>my-workspace addons disable kube</code>를 실행하고 새 터미널을 열면 평범한 <code>kubectl</code>로 돌아가요. <a href="addon-kube.html#fails-closed">무언가 고장 났을 때</a>를 보세요.</p>
+<h3 id="blocked-no-terminal"><a class="anchor" href="#blocked-no-terminal">blocked: no terminal to confirm on</a></h3>
+<p><strong>증상:</strong> <code>kubectl: blocked: no terminal to confirm on</code>이 나오고 종료 코드는 1이며 kubectl은 실행되지 않아요. <code>kc NAME --global</code>도 같은 식으로 <code>kc: blocked: no terminal to confirm on</code>을 낼 수 있어요.</p>
+<p><strong>원인:</strong> 이 명령은 클러스터 이름을 입력해야 하는데, 터미널의 포그라운드에 있는 사람만 답할 수 있어요. 스크립트, cron, CI, 파이프, <code>setsid</code>, 백그라운드 작업(<code>kubectl delete pod x &amp;</code>)에는 물을 터미널이 없어서, 질문 없이 실행하는 대신 막아요.</p>
+<p><strong>해결:</strong> 대화형 터미널의 포그라운드에서 명령을 실행하세요. 정말로 프로덕션을 바꿔야 하는 스크립트라면 일부러 정하세요. 가드를 건너뛰려면 <code>kubectl-ordinary</code>를 부르고, 아니면 그 동사에 <code>allow</code> 같은 <a href="addon-kube.html#policies">정책</a>을 두세요. 가드의 검사가 필요한 스크립트는 <code>my-workspace run kube kubectl -- ARGS</code>를 부르는데, 질문이 필요하면 똑같이 막혀요. <a href="addon-kube.html#guard-typed-name">클러스터 이름 입력하기</a>를 보세요.</p>
+<h3 id="target-cannot-be-identified"><a class="anchor" href="#target-cannot-be-identified">blocked: the target cannot be identified</a></h3>
+<p><strong>증상:</strong> 세 줄이 나오고 종료 코드는 1이며 kubectl은 실행되지 않아요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">kubectl: blocked: the target cannot be identified</span>
+<span class="e">kubectl: KUBECONFIG lists several files</span>
+<span class="e">kubectl: an unknown target counts as production</span></code></pre>
+</figure>
+<p>가운데 줄이 이유예요. <code>no kubeconfig file exists</code>, <code>no current context is set</code>, <code>the context is not defined in the kubeconfig</code>, <code>a target flag may be the value of another flag</code>, <code>the context name cannot be typed safely</code> 같은 것이 있어요. 가드가 컨텍스트를 읽을 수 있으면 대신 <code>UNKNOWN TARGET (treated as production)</code> 질문이 나오고, 컨텍스트 이름을 입력하면 돼요.</p>
+<p><strong>원인:</strong> 가드가 kubeconfig와 컨텍스트를 내 클러스터 중 하나와 맞추지 못했고, 물어볼 컨텍스트의 이름조차 알 수 없었어요. 알아낼 수 없는 대상은 프로덕션으로 쳐요.</p>
+<p><strong>해결:</strong> <code>kc NAME</code>으로 터미널을 등록된 클러스터에 맞추거나, <code>kube add NAME FILE</code>로 파일을 등록하세요. <code>KUBECONFIG</code>에는 목록이 아니라 파일 하나만 두세요. 읽기만 하는 명령은 그래도 실행돼요. <a href="addon-kube.html#guard-unknown-targets">알 수 없는 대상</a>을 보세요.</p>
+<h3 id="blocked-by-policy"><a class="anchor" href="#blocked-by-policy">정책으로 막혔거나 정책 경고가 나올 때</a></h3>
+<p><strong>증상:</strong> <code>kubectl: blocked: delete is blocked on prod-eu by policy</code>와 종료 코드 1이 나오거나, kubectl이 실행되기 전에 <code>kubectl: warning: scale on production prod-eu (policy warn)</code>이 나와요.</p>
+<p><strong>원인:</strong> <code>kube.yaml</code>의 <code>policy</code> 맵이 이 클러스터나 모든 프로덕션 클러스터에 대해 그 동사를 <code>block</code>이나 <code>warn</code>으로 정해 뒀어요.</p>
+<p><strong>해결:</strong> 원하는 동작이 아니면 <code>my-workspace config edit kube</code>로 맵을 바꾸세요. 한 번만 필요하다면 <code>kubectl-ordinary</code>가 가드를 건너뛰어요. <a href="addon-kube.html#policies">정책</a>을 보세요.</p>
+<h3 id="kube-yaml-is-invalid"><a class="anchor" href="#kube-yaml-is-invalid">kube.yaml을 읽을 수 없거나 잘못되었을 때</a></h3>
+<p><strong>증상:</strong> <code>kubectl: warning: kube.yaml cannot be read or is invalid (see: kube ls)</code>가 나오고, 프로덕션이 아니라고 표시한 클러스터까지 모든 클러스터에서 위험한 명령이 막혀요. <code>kube ls</code>가 <code>kube: kube.yaml line 10: production must be true or false</code>처럼 문제를 알려 줘요.</p>
+<p><strong>원인:</strong> 실수가 있는 파일은 절대 믿지 않기 때문에 모든 대상을 프로덕션으로 쳐요. 이 파일은 엄격해요. 같은 키를 두 번 쓰거나, <code>true</code> 대신 <code>yes</code>를 쓰거나, 모르는 색이나 동작을 쓰거나, 상대 경로를 쓰면 실수예요.</p>
+<p><strong>해결:</strong> <code>my-workspace config edit kube</code>로 여세요. 오류마다 줄 번호를 보여 주고, 저장하기 전에 파일을 검사해요. 그다음 프롬프트도 따라오도록 <code>kube status</code>를 실행하세요. <code>my-workspace doctor</code>도 오류를 모두 보여 줘요. <a href="configuration.html#kube-yaml">kube.yaml</a>을 보세요.</p>
+<h3 id="the-prompt-shows-a-question-mark"><a class="anchor" href="#the-prompt-shows-a-question-mark">프롬프트에 빨간 [k8s:?]가 보일 때</a></h3>
+<p><strong>증상:</strong> 프롬프트에서 클러스터가 보이던 자리에 빨간 <code>[k8s:?]</code>가 보여요.</p>
+<p><strong>원인:</strong> kubeconfig를 쓰고 있지만, 프롬프트가 그걸 내 클러스터 중 하나와 맞추지 못해요. 흔한 원인은 이래요. <code>KUBECONFIG</code>를 등록하지 않은 파일로 직접 설정했거나 파일을 여러 개 나열했어요. <code>~/.kube/config</code>가 애드온이 관리하지 않는 파일이거나 없는 파일을 가리켜요. 프롬프트 파일이 없거나 낡았어요(<code>kube: warning: prompt index not updated; run 'kube status' to retry</code>). 아니면 셸이 시작될 때 kube 애드온을 불러오지 못했어요.</p>
+<p><strong>해결:</strong> <code>kube status</code>를 실행하세요. 프롬프트 파일을 다시 쓰고, 이 터미널과 <code>~/.kube/config</code>가 무엇을 가리키는지 알려 줘요. 그다음 <code>kc NAME</code>으로 바꾸거나 <code>kube add</code>로 파일을 등록하세요. 애드온을 불러오지 못했다면 <a href="#refusing-to-run-kubectl">kubectl이 실행을 거절할 때</a>를 보세요. 애드온을 끄면 <code>mw_kube_prompt</code>도 없어지니 프롬프트에서도 빼세요. 그러지 않으면 프롬프트마다 셸이 명령을 찾을 수 없다는 오류를 내요.</p>
+<h3 id="kubeconfig-is-missing"><a class="anchor" href="#kubeconfig-is-missing">클러스터의 kubeconfig가 없을 때</a></h3>
+<p><strong>증상:</strong> <code>kc</code>가 아무것도 바꾸지 않고 이렇게 출력해요.</p>
+<figure class="term" data-ui>
+<pre><code><span class="e">kc: dev-us: /home/you/kc/dev-us.yaml is missing</span>
+<span class="e">kc: fix it with: kube add dev-us NEWPATH</span></code></pre>
+</figure>
+<p><code>kube ls</code>는 그 클러스터에 표시를 붙이고, doctor는 <code>its kubeconfig ~/kc/dev-us.yaml is missing</code>을 알려요. 가져오기 뒤에는 <code>import: kube: dev-us: fix with: kube add dev-us NEWPATH</code>가 나와요.</p>
+<p><strong>원인:</strong> <code>--copy</code>를 쓰지 않았다면 애드온은 내 파일을 가리키기만 하고 사본을 두지 않아요. 파일이 옮겨졌거나, 이름이 바뀌었거나, 지워졌어요. 아니면 가리키기만 한 파일은 번들에 담기지 않아서 이 컴퓨터에 오지 않았어요.</p>
+<p><strong>해결:</strong> 파일을 제자리에 두거나, <code>kube add dev-us NEWPATH</code>로 새 위치를 등록하세요. 다시 추가하면 클러스터가 다시 프로덕션이 되니, 프로덕션이 아니라면 그다음에 <code>kube prod off dev-us</code>를 실행하세요. <a href="addon-kube.html#switch-this-terminal">이 터미널 바꾸기</a>를 보세요.</p>
+<h3 id="other-tools-use-another-context"><a class="anchor" href="#other-tools-use-another-context">helm이나 k9s가 kubectl과 다른 컨텍스트를 쓸 때</a></h3>
+<p><strong>증상:</strong> <code>kubectl</code>은 고른 클러스터에서 동작하는데, helm, k9s, 스크립트, <code>kubectl-ordinary</code>는 다른 클러스터와 이야기해요. <code>kube status</code>에 <code>note: shared-prod is pinned to context prod</code>로 시작하는 메모가 나와요.</p>
+<p><strong>원인:</strong> 그 클러스터는 공유 kubeconfig의 컨텍스트 하나에 고정되어 있어요. <code>--context</code>를 붙이는 건 가드뿐이고 내 파일은 절대 고치지 않으니, 다른 도구는 파일 자신의 <code>current-context</code>를 써요.</p>
+<p><strong>해결:</strong> <code>helm --kube-context prod</code>나 <code>k9s --context prod</code>처럼 그 도구에 컨텍스트를 직접 주거나, kubeconfig 파일마다 컨텍스트를 하나만 두세요. <a href="addon-kube.html#pinned-contexts">고정된 컨텍스트</a>를 보세요.</p>
+<h3 id="kubectl-ran-without-asking"><a class="anchor" href="#kubectl-ran-without-asking">위험한 명령이 묻지 않고 실행되었을 때</a></h3>
+<p><strong>증상:</strong> <code>delete</code> 같은 명령이 프로덕션 클러스터를 바꿨는데, 이름을 입력하라는 질문이 없었어요.</p>
+<p><strong>원인:</strong> 가드는 대화형 셸에서 <code>kubectl</code> 함수를 거치는 호출 중, 프로덕션으로 다루는 클러스터에 대한 것만 봐요. 다음은 막지 못해요.</p>
+<ul>
+<li>함수를 건너뛰는 <code>\kubectl</code>, <code>command kubectl</code>, <code>/usr/local/bin/kubectl</code> 같은 절대 경로</li>
+<li>탈출구인 <code>kubectl-ordinary</code></li>
+<li>함수가 없는 스크립트와 비대화형 셸</li>
+<li>helm, k9s, kubectx, stern 등 kubeconfig를 읽는 다른 모든 도구</li>
+<li>대상을 바꿀 수 있는 기본값을 뺀 kuberc 별칭과 기본값</li>
+<li><code>kube prod off</code>로 프로덕션이 아니라고 표시한 클러스터, 그리고 정책에서 <code>allow</code>로 정한 동사</li>
+<li>평범한 <code>kubectl</code>이 가드가 아닌 나란히 두기 방식</li>
+</ul>
+<p><strong>해결:</strong> <code>kube ls</code>로 PROD 칸을 확인하고, <code>my-workspace doctor</code>를 실행하세요. kube 구역이 내 설정에 맞춰 이 목록을 다시 보여 줘요. 가드가 필요한 스크립트는 <code>my-workspace run kube kubectl -- ARGS</code>를 부르세요. <a href="addon-kube.html#not-covered">가드가 막지 못하는 것</a>을 보세요.</p>
+<h3 id="kube-will-not-turn-on"><a class="anchor" href="#kube-will-not-turn-on">kube 애드온이 켜지지 않을 때</a></h3>
+<p><strong>증상:</strong> <code>my-workspace: cannot enable kube: it wraps kubectl, which is not on PATH; install kubectl first; nothing was written</code>이 나오거나, 스크립트에서 <code>pass --allow-shadow kubectl to shadow it on purpose</code>로 끝나는 거절이 나와요.</p>
+<p><strong>원인:</strong> 애드온이 kubectl을 감싸기 때문에 kubectl이 필요하고, <code>kubectl</code>이라는 이름을 가져가는 일은 일부러 동의해야 해요.</p>
+<p><strong>해결:</strong> kubectl을 설치한 다음 <code>my-workspace addons enable kube</code>를 다시 실행하세요. 스크립트에서는 <code>--yes --allow-shadow kubectl</code>을 붙이세요. <a href="addon-kube.html#quick-start">애드온 켜기</a>를 보세요.</p>
 <h2 id="getting-a-clean-shell"><a class="anchor" href="#getting-a-clean-shell">깨끗한 셸 띄우기</a></h2>
 <p>문제의 원인이 my-workspace인지 헷갈릴 때는 my-workspace 없이 셸을 띄워 보세요. 아래 줄은 <a href="glossary.html#kill-switch">비상 스위치(kill switch)</a>를 켜고 새 bash를 열어요.</p>
 <pre><code>MW_DISABLE=1 bash</code></pre>

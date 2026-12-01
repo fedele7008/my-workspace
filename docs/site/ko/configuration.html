@@ -178,7 +178,7 @@ addons:
 <td><code>addons.NAME.wraps</code></td>
 <td>매핑</td>
 <td>없음</td>
-<td>rbt 애드온처럼 이미 있는 명령을 감싸는 애드온을 위한 키예요. 감싸는 명령마다 항목 하나를 두고 <code>mode</code>와 <code>original</code>을 적어요. <a href="#wrapping-a-command">명령 감싸기</a>를 보세요.</td>
+<td>rbt나 kube 애드온처럼 이미 있는 명령을 감싸는 애드온을 위한 키예요. 감싸는 명령마다 항목 하나를 두고 <code>mode</code>와 <code>original</code>을 적어요. <a href="#wrapping-a-command">명령 감싸기</a>를 보세요.</td>
 </tr>
 <tr>
 <td><code>ui</code></td>
@@ -234,6 +234,90 @@ addons:
 <li>바꾼 뒤에는 새 셸을 여세요. 함수는 셸이 시작할 때 정의되기 때문이에요.</li>
 </ul>
 <p><a href="addon-rbt.html#override-and-side-by-side">rbt 애드온 가이드</a>에서 두 방식이 동작하는 모습을 볼 수 있고, <a href="troubleshooting.html#a-wrap-setting-was-ignored">문제 해결</a>에서 경고를 설명해요.</p>
+<p>kube 애드온도 같은 방식으로 <code>kubectl</code>을 감싸요. <code>my-workspace addons enable kube</code>는 이 항목을 써 줘요.</p>
+<pre><code class="language-yaml">addons:
+  kube:
+    enabled: true
+    wraps:
+      kubectl:
+        mode: override
+        original: kubectl-ordinary</code></pre>
+<p>이 래퍼는 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패</a>해요. 애드온이나 코어가 고장 나면 <code>kubectl</code>은 진짜 kubectl을 실행하지 않고 거절해요. <code>side-by-side</code> 방식에서는 평범한 <code>kubectl</code>이 전혀 지켜지지 않아요. <a href="addon-kube.html#wrap-modes">탈출구와 래핑 방식</a>을 보세요.</p>
+<h3 id="kube-yaml"><a class="anchor" href="#kube-yaml">kube 애드온의 파일: kube.yaml</a></h3>
+<p>kube 애드온은 클러스터와 정책을 <code>config.yaml</code> 옆의 <code>kube.yaml</code>에 둬요. <code>kube</code> 명령이 대신 써 주고, 정책을 바꾸려면 <code>my-workspace config edit kube</code>로 열면 돼요. 저장하기 전에 파일을 검사해 줘요. 직접 고친 뒤에는 프롬프트도 알 수 있게 <code>kube status</code>를 실행하세요.</p>
+<pre><code class="language-yaml">schema: 1
+policy:
+  scale: warn
+clusters:
+  - name: dev-us
+    kubeconfig: /home/you/kc/dev-us.yaml
+    context: dev-us
+    server: https://api.dev-us.example.test
+    production: false
+    color: green
+  - name: prod-eu
+    kubeconfig: /home/you/kc/prod-eu.yaml
+    context: prod-eu
+    server: https://api.prod-eu.example.test
+    policy:
+      delete: block</code></pre>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>키</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code></td>
+<td>꼭 있어야 해요. <code>1</code>만 있어요.</td>
+</tr>
+<tr>
+<td><code>policy</code></td>
+<td>선택이에요. 모든 프로덕션 클러스터에 대해 동사마다 동작을 정해요. <code>allow</code>, <code>warn</code>, <code>confirm</code>, <code>block</code> 중 하나예요. 키는 동사 하나, 또는 <code>rollout restart</code>처럼 동사와 하위 동사예요. <a href="addon-kube.html#policies">정책</a>을 보세요.</td>
+</tr>
+<tr>
+<td><code>clusters[].name</code></td>
+<td>꼭 있어야 하고 겹치면 안 돼요. 영어 소문자, 숫자, <code>.</code>, <code>_</code>, <code>-</code>로 최대 64자예요.</td>
+</tr>
+<tr>
+<td><code>clusters[].kubeconfig</code></td>
+<td>꼭 있어야 해요. kubeconfig 파일의 절대 경로예요.</td>
+</tr>
+<tr>
+<td><code>clusters[].context</code></td>
+<td>꼭 있어야 해요. 이 클러스터가 뜻하는, 그 파일 안의 컨텍스트예요.</td>
+</tr>
+<tr>
+<td><code>clusters[].server</code></td>
+<td><code>kube add</code>가 파일에서 읽어 쓰고, <code>kube ls</code>가 보여 줘요. 가드는 서버를 파일에서 직접 읽고, 둘이 다르면 doctor가 경고해요.</td>
+</tr>
+<tr>
+<td><code>clusters[].production</code></td>
+<td><code>true</code> 또는 <code>false</code>예요. 빠지면 프로덕션이에요. <code>false</code>만 가드를 꺼요.</td>
+</tr>
+<tr>
+<td><code>clusters[].pinned</code></td>
+<td><code>true</code> 또는 <code>false</code>예요. <code>kube add --context</code>가 설정하고, 가드가 이 클러스터에 <code>--context</code>를 붙여요. <a href="addon-kube.html#pinned-contexts">고정된 컨텍스트</a>를 보세요.</td>
+</tr>
+<tr>
+<td><code>clusters[].copied</code></td>
+<td><code>true</code> 또는 <code>false</code>예요. <code>kube add --copy</code>가 설정하고, 파일이 <code>kube/</code> 안에 있는 애드온의 개인 사본이라는 뜻이에요.</td>
+</tr>
+<tr>
+<td><code>clusters[].color</code></td>
+<td>선택인 프롬프트 색이에요. <code>red</code>, <code>green</code>, <code>yellow</code>, <code>blue</code>, <code>magenta</code>, <code>cyan</code> 중 하나예요. 프로덕션은 어차피 빨간색이에요.</td>
+</tr>
+<tr>
+<td><code>clusters[].policy</code></td>
+<td>선택이에요. <code>policy</code>와 같은데 이 클러스터에만 적용되고, 맨 위의 맵보다 우선해요.</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>이 파일은 엄격해요. 같은 키를 두 번 쓰거나, <code>true</code>나 <code>false</code>만 받는 키에 다른 값(<code>yes</code>도 포함)을 쓰거나, 모르는 색이나 동작을 쓰거나, 상대 경로를 쓰면 <code>kube.yaml line 10: production must be true or false</code>처럼 줄 번호를 알려 주는 오류가 돼요. 파일에 오류가 있는 동안 가드는 그 내용을 하나도 믿지 않아요. 모든 대상을 프로덕션으로 치고 위험한 명령을 막아요. <code>my-workspace doctor</code>가 오류를 모두 보여 줘요. 이 파일은 나만 읽을 수 있어요(모드 600).</p>
 <h2 id="function-names"><a class="anchor" href="#function-names">함수 이름</a></h2>
 <p>더 짧은 이름을 쓰고 싶거나, 기본 이름이 이미 쓰는 명령과 겹친다면 이름을 바꾸세요. 진입 이름과 애드온 명령은 하나하나 <a href="glossary.html#shell-function">셸 함수(shell function)</a>가 되고, 이름은 모두 <code>config.yaml</code>에서 정해요.</p>
 <p>직접 정한 이름이든 애드온의 기본 이름이든, 아래 검사를 차례로 통과해야 해요. 하나라도 걸리면 그 함수만 건너뛰고, 어느 설정 키인지 알려 주는 경고가 나와요. 나머지 함수는 그대로 만들어져요.</p>
@@ -395,8 +479,8 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <p>디렉터리를 옮기려면 덮어쓰는 변수에 절대 경로를 넣으세요. 이 변수가 XDG 변수보다 우선하고, XDG 변수는 기본값보다 우선해요. 빈 값은 설정하지 않은 것으로 봐요.</p>
 <p>디렉터리별로 들어 있는 것은 이래요.</p>
 <ul>
-<li><strong>설정:</strong> <code>config.yaml</code>, 그리고 애드온마다 하나씩 있는 <code>NAME.yaml</code>(repo 애드온은 <code>repo.yaml</code>)이에요. rbt 애드온은 여기에 파일을 두 개 둬요. rbt 프로필과 연결이 들어 있는 <code>rbt.yaml</code>, 그리고 리뷰 요청 별칭과 버그가 들어 있는 <code>rbt.reviews.yaml</code>이에요. 백업할 디렉터리는 바로 여기예요.</li>
-<li><strong>상태:</strong> 작업하면서 바뀌는 것들이에요. 예를 들어 각 repo <a href="glossary.html#profile">프로필(profile)</a>을 마지막으로 쓴 시각(<code>repo/recent.json</code>)이 있어요. 프로필은 저장해 둔 체크아웃 하나예요.</li>
+<li><strong>설정:</strong> <code>config.yaml</code>, 그리고 애드온마다 하나씩 있는 <code>NAME.yaml</code>(repo 애드온은 <code>repo.yaml</code>)이에요. rbt 애드온은 여기에 파일을 두 개 둬요. rbt 프로필과 연결이 들어 있는 <code>rbt.yaml</code>, 그리고 리뷰 요청 별칭과 버그가 들어 있는 <code>rbt.reviews.yaml</code>이에요. kube 애드온은 <code>kube.yaml</code>(<a href="#kube-yaml">kube.yaml</a> 참고)을 두고, <code>--copy</code>로 추가한 kubeconfig 파일은 <code>kube/</code>에 둬요. 백업할 디렉터리는 바로 여기예요.</li>
+<li><strong>상태:</strong> 작업하면서 바뀌는 것들이에요. 예를 들어 각 repo <a href="glossary.html#profile">프로필(profile)</a>을 마지막으로 쓴 시각(<code>repo/recent.json</code>)이 있어요. 프로필은 저장해 둔 체크아웃 하나예요. kube 애드온은 전역 클러스터의 이름을 <code>kube/state.json</code>에, 프롬프트 함수가 읽는 파일을 <code>kube/prompt.tsv</code>에 둬요. 둘 다 쓰는 동안 애드온이 다시 써 주니, 직접 고칠 일은 없어요.</li>
 <li><strong>설치 기록:</strong> <code>&lt;state&gt;/installed.yaml</code>이고, 기본 위치는 <code>~/.local/state/my-workspace/installed.yaml</code>이에요. 설치 프로그램이 코어와 자기가 둔 애드온마다 버전, 출처, sha256을 적어요. <code>addons list</code>와 <code>doctor</code>가 이 파일을 읽고, <code>uninstall</code>이 지워요. 직접 고치지 마세요.</li>
 <li><strong>백업:</strong> <code>&lt;state&gt;/backups/&lt;timestamp&gt;/</code>예요. 가져오기가 이미 있는 파일을 바꾸기 전에 예전 파일을 여기에 복사해요. 폴더 이름은 가져오기를 시작한 시각이고(예: <code>20261122T093000Z</code>), 부분마다 폴더가 하나씩 있어요(예: <code>repo/</code>). 자동으로 지워지지 않아요. <a href="install.html#when-something-is-already-there">이미 있는 것이 있을 때</a>를 보세요.</li>
 <li><strong>보류 중인 가져오기 데이터:</strong> <code>&lt;state&gt;/pending/</code>예요. 가져올 때 애드온이 자기 데이터를 받지 못했다면, 암호화된 사본이 <code>my-workspace import --resume</code>이 적용할 때까지 여기서 기다려요. 작은 색인 파일이 무엇이 무엇을 기다리는지 알려 주고, 값은 담지 않아요. <a href="install.html#add-ons-that-are-not-installed-yet">아직 설치하지 않은 애드온</a>을 보세요.</li>
@@ -457,6 +541,10 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 <tr>
 <td><code>MW_RBT_PROFILE_TERMINAL</code></td>
 <td>이 터미널이 바꿔 둔 rbt 프로필이에요. <code>review profile use NAME</code>이 설정하고 <code>review profile use --auto</code>가 지우기 때문에 직접 설정할 일은 없어요. 터미널이 열려 있는 동안에만 살아 있어요.</td>
+</tr>
+<tr>
+<td><code>MW_KUBE_CLUSTER</code>, <code>MW_KUBE_PROD</code></td>
+<td>이 터미널에서 <code>kc</code>가 설정해요. 클러스터 이름과, 프로덕션이면 <code>1</code> 아니면 <code>0</code>이에요. starship 같은 프롬프트 도구에서 읽어 쓰세요. 가드는 이 값을 믿지 않고 <code>KUBECONFIG</code>와 파일을 읽어요. <a href="addon-kube.html#prompt-other-tools">starship, powerlevel10k와 다른 프롬프트</a>를 보세요.</td>
 </tr>
 <tr>
 <td><code>MW_EVENT_DEPTH</code></td>

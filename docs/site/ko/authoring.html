@@ -252,11 +252,15 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>wraps</code></td>
-<td>선택. 애드온이 감싸는 명령으로, 항목마다 <code>command</code>와 선택인 <code>summary</code>가 있음. id가 같은 명령이 래퍼예요. <a href="#wrapping-a-command">명령 감싸기</a> 참고</td>
+<td>선택. 애드온이 감싸는 명령으로, 항목마다 <code>command</code>, 선택인 <code>summary</code>, 선택인 <code>fail_closed</code>가 있음. id가 같은 명령이 래퍼예요. <a href="#wrapping-a-command">명령 감싸기</a> 참고</td>
 </tr>
 <tr>
 <td><code>events</code></td>
 <td>선택. 애드온이 알림을 받고 싶은 이벤트로, 각각 <code>SENDER.word</code> 모양으로 씀. SDK가 대신 넣어 주지 않음. <a href="#listening-for-an-event">이벤트 듣기</a> 참고</td>
+</tr>
+<tr>
+<td><code>prompt</code></td>
+<td>선택. <code>{"kind": "kubeconfig", "index": "kube/prompt.tsv"}</code>처럼 코어에 프롬프트 함수를 요청함. 표 아래 문단 참고</td>
 </tr>
 </tbody>
 </table>
@@ -271,6 +275,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
       label: "" # text shown before each bookmark
       quiet: false</code></pre>
 <p>설명은 80자 이하의 평범한 글이어야 해요. 그보다 길거나 제어 문자가 들어 있으면 코어가 설명만 버리고 설정은 주석 없이 남겨요. 설명이 없는 설정에는 주석이 붙지 않아요. 사용자가 쓴 값은 절대 바뀌지 않고, 이미 있는 키에는 주석을 더하지 않아요.</p>
+<p><strong>prompt 필드.</strong> 프롬프트 함수는 사용자의 프롬프트를 그릴 때마다 실행되기 때문에 애드온 프로그램을 띄우면 안 돼요. <code>prompt</code>를 주면 코어가 자기의 검증된 템플릿으로 <code>mw_NAME_prompt</code>라는 함수를 만들어요. 그 함수는 애드온이 상태 디렉터리에 최신으로 유지하는 색인 파일 하나만 읽고, 그 파일은 <code>index</code>(애드온 이름 아래의 상대 경로)로 정해요. 지금 있는 <code>kind</code>는 <code>kubeconfig</code> 하나뿐이고, kube 애드온이 <code>mw_kube_prompt</code>에 써요. 함수를 프롬프트에 넣는 건 사용자이고, 코어는 절대 넣지 않아요. 색인 형식과 규칙은 <a href="dev-addon-protocol.html">애드온 프로토콜과 SDK</a>에 있어요.</p>
 <p>코어는 모르는 필드를 무시해요. 그래서 매니페스트에 필드가 늘어나도 예전 버전이 깨지지 않아요. 거부된 매니페스트는 파일이 바뀔 때까지 기억되는데, 자세한 건 <a href="#the-manifest-cache">자세한 내용</a>에 있어요.</p>
 <h2 id="environment"><a class="anchor" href="#environment">환경 변수</a></h2>
 <p>코어는 필요한 위치를 환경 변수로 알려 줘요. 덕분에 애드온 코드에 경로를 박아 둘 필요가 없어요. 모든 호출에 아래 변수가 들어가요.</p>
@@ -462,7 +467,7 @@ func run(ctx addonsdk.Context, cmdID string, args []string) int {
 </tr>
 <tr>
 <td><code>items</code></td>
-<td>최대 10000개. 항목마다 겹치지 않고 비어 있지 않은 <code>id</code>가 있고, 고르면 그대로 돌려줌. <code>cells</code>는 헤더 열마다 값 하나. <code>search</code>는 필터가 맞춰 보는 부분들로, 공백으로 이어 붙임. <code>dim</code>은 행을 흐리게 그리고, <code>mark</code>는 왼쪽 여백에 보이는 한 글자 이하의 표시</td>
+<td>최대 10000개. 항목마다 겹치지 않고 비어 있지 않은 <code>id</code>가 있고, 고르면 그대로 돌려줌. <code>cells</code>는 헤더 열마다 값 하나. <code>search</code>는 필터가 맞춰 보는 부분들로, 공백으로 이어 붙임. <code>dim</code>은 행을 흐리게 그리고, <code>mark</code>는 왼쪽 여백에 보이는 한 글자 이하의 표시. <code>tone</code>은 <code>""</code> 또는 <code>"danger"</code>이고, danger 행은 커서가 있는 행만 빼고 빨간색으로 그림. 색은 힌트일 뿐이라서 kube 애드온의 PROD 칸처럼 뜻을 칸에도 적어 둘 것. 다른 값은 거절함</td>
 </tr>
 <tr>
 <td><code>query</code>, <code>prompt</code></td>
@@ -766,6 +771,7 @@ func doctor(ctx addonsdk.Context) ([]protocol.DoctorCheck, error)</code></pre>
 <p>온라인이든 아니든 doctor 점검은 살펴보기만 해요. 무엇도 바꾸거나 클론하거나 지우면 안 돼요. 애드온에 <code>doctor</code>가 없으면 사용자는 점검이 없다는 줄을 봐요. 호출이 실패하거나 시간이 초과되면 이유와 함께 <code>__doctor failed</code>가 보여요.</p>
 <h2 id="wrapping-a-command"><a class="anchor" href="#wrapping-a-command">명령 감싸기</a></h2>
 <p>사용자가 하루 종일 입력하는 명령이 있어요. 예를 들면 <code>rbt</code>예요. 애드온은 그런 명령 하나를 <a href="glossary.html#wrapper">감쌀(wrap)</a> 수 있어요. 사용자는 같은 명령을 그대로 입력하고, 애드온이 먼저 실행되어 인자를 보거나 바꿀 수 있고, 그다음에 진짜 명령이 실행돼요. 사람들은 진짜 명령에 기대고 있어서, 코어는 애드온이 없거나, 꺼져 있거나, 고장 났을 때도 진짜 명령이 실행되도록 보장해요.</p>
+<p>래핑 항목에 <code>"fail_closed": true</code>를 주면 반대로 동작해요. 그러면 대신 실행해 주는 일이 없어요. 코어나 애드온을 실행할 수 없으면 래퍼가 거절하고, 이유를 출력하고, <code>my-workspace doctor</code>를 가리키며, 진짜 명령은 실행되지 않아요. 애드온이 켜져 있는데 셸이 시작될 때 불러오지 못하면, 코어가 래퍼 이름으로 거절만 하는 함수를 정의해요. kube 애드온의 <code>kubectl</code> 프로덕션 가드처럼, 확인 없이 실행되는 것이 실행되지 않는 것보다 나쁜 안전 장치 래퍼에만 쓰세요. <code>kubectl-ordinary</code> 같은 탈출구는 그래도 진짜 명령을 실행해요. 규약은 <a href="dev-addon-protocol.html#wrapped-commands">애드온 프로토콜과 SDK</a>에 있어요.</p>
 <p>래퍼는 세 가지로 만들어요.</p>
 <ol>
 <li>매니페스트의 <code>wraps</code>에 그 명령을 적어요.</li>
@@ -964,7 +970,7 @@ if err != nil {
 <li>로캘 변수 <code>LANG</code>, <code>LANGUAGE</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LC_MESSAGES</code>, <code>LC_COLLATE</code></li>
 <li>설정돼 있을 때의 XDG 디렉터리 변수</li>
 </ul>
-<p><code>__complete</code>, <code>__validate</code>, <code>__fill</code> 호출은 매니페스트 호출과 같은 환경에 <code>MW_COMMAND_NAMES</code>를 더해 받아요. <code>__complete</code> 호출은 <code>MW_COMMAND_ID</code>도 받아요. 질의 제공자는 <code>MW_QUERY_DEPTH=1</code>도 받아요. 매니페스트 캐시는 설정을 보지 않으므로 매니페스트가 <code>MW_ADDON_SETTINGS</code>에 기대면 안 돼요.</p>
+<p><code>__complete</code>, <code>__validate</code>, <code>__fill</code> 호출은 매니페스트 호출과 같은 환경에 <code>MW_COMMAND_NAMES</code>를 더해 받아요. <code>__complete</code> 호출은 <code>MW_COMMAND_ID</code>도 받고, 사용자의 <code>KUBECONFIG</code>와 <code>KUBERC</code>가 설정되어 있으면 그것도 받아요. 질의 제공자는 <code>MW_QUERY_DEPTH=1</code>도 받아요. 매니페스트 캐시는 설정을 보지 않으므로 매니페스트가 <code>MW_ADDON_SETTINGS</code>에 기대면 안 돼요.</p>
 <h3 id="refused-variable-names"><a class="anchor" href="#refused-variable-names">디렉티브가 건드릴 수 없는 변수 이름</a></h3>
 <p>셸을 제어하거나 셸이 직접 관리하는 변수에는 <code>export</code>나 <code>unset</code> 디렉티브를 쓸 수 없어요.</p>
 <ul>
@@ -993,6 +999,7 @@ if err != nil {
 <li>터미널 이름 <code>TERM</code>, <code>COLORTERM</code>, <code>NO_COLOR</code></li>
 <li>git 클론이 사용자의 원격에 닿도록 하는 ssh 이름 <code>SSH_AUTH_SOCK</code>, <code>GIT_SSH_COMMAND</code>, <code>GIT_SSH</code></li>
 <li><code>GIT_ALLOW_PROTOCOL</code>. git이 쓸 수 있는 전송 방식을 <code>file</code>, <code>git</code>, <code>http</code>, <code>https</code>, <code>ssh</code>로 제한해요.</li>
+<li><code>KUBERC</code>. doctor 점검이 kubectl과 같은 kuberc를 읽게 해요.</li>
 </ul>
 <p><code>__doctor</code> 호출은 <code>MW_COMMAND_NAMES</code>도 받아요. 그래서 해결 방법 줄에 사용자가 정한 명령 이름을 쓸 수 있어요. 그 밖에는 아무것도 애드온에 닿지 않아요. 번들 비밀번호도 마찬가지예요. 코어는 비밀번호를 <code>MW_BUNDLE_PASSWORD</code>에서 한 번 읽고 자기 환경에서 지워요. import 호출에는 <code>MW_REQUEST_FD</code>와 <code>MW_RESULT_FD</code>도 있어요.</p>
 <p><code>__event</code> 호출도 같은 명시적 환경을 받고, <code>MW_COMMAND_NAMES</code>와 <code>MW_EVENT_DEPTH=1</code>이 더해져요.</p>
