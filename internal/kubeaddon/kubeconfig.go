@@ -99,3 +99,15 @@ func readKubeconfig(path string) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// ServerOf follows context ctx to its cluster and returns the cluster's server.
+// ok is false when the context is not defined or names a cluster the file does
+// not define.
+func (k Kubeconfig) ServerOf(ctx string) (server string, ok bool) {
+	cl, ok := k.Contexts[ctx]
+	if !ok {
+		return "", false
+	}
+	server, ok = k.Servers[cl]
+	return server, ok
+}

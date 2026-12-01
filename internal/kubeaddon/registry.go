@@ -6,10 +6,29 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"my-workspace/internal/fsutil"
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/yamlio"
+	"my-workspace/pkg/addonsdk"
+	"my-workspace/pkg/protocol"
 )
+
+// registryFileID is the manifest id of kube.yaml, the file `my-workspace config
+// edit kube` opens.
+const registryFileID = "kube"
+
+func init() {
+	registerHook(func(m *protocol.Manifest, _ *addonsdk.Handlers) {
+		m.Files = append(m.Files, protocol.ConfigFile{ID: registryFileID, Path: "kube.yaml", Summary: "kube clusters and policy"})
+	})
+}
+
+// clusterColors are the per-cluster colors a user may set (D-16). Production
+// is always shown red, whatever is set.
+var clusterColors = []string{"red", "green", "yellow", "blue", "magenta", "cyan"}
 
 // RegistryMax caps the bytes read from kube.yaml.
 const RegistryMax = 1 << 20
@@ -90,6 +109,17 @@ func parseRegistry(data []byte) (Registry, error) {
 		if !filepath.IsAbs(c.Kubeconfig) {
 			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: kubeconfig must be an absolute path", c.Name)
 		}
+		// Path and context reach directives, the prompt index and messages: a
+		// control character (tab and newline included) has no place in either.
+		if hasControl(c.Kubeconfig) {
+			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: kubeconfig contains a control character", c.Name)
+		}
+		if c.Context == "" || hasControl(c.Context) {
+			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: context must be set, without control characters", c.Name)
+		}
+		if c.Color != "" && !slices.Contains(clusterColors, c.Color) {
+			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: color %q must be one of %s", c.Name, c.Color, strings.Join(clusterColors, ", "))
+		}
 		if err := checkPolicy(c.Policy); err != nil {
 			return Registry{}, fmt.Errorf("kube.yaml: cluster %s: policy: %w", c.Name, err)
 		}
@@ -106,4 +136,136 @@ func checkPolicy(p map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// hasControl reports whether s holds a character matcher.Sanitize would strip
+// (C0 and C1 controls, DEL, bidirectional controls) or invalid UTF-8.
+func hasControl(s string) bool { return matcher.Sanitize(s) != s }
+
+// editRegistry is the only writer of kube.yaml. Inside the file lock it reads
+// the current file (a missing, empty or comment-only file starts as `schema:
+// 1`), decodes and checks it, and hands fn the decoded registry (for lookups)
+// and the root mapping node (to edit). The edited tree is encoded with its
+// comments, checked again by the same rules LoadRegistry applies, and written
+// with mode 0600. A file that already breaks a rule is never rewritten (fn is
+// not called), and an edit whose result breaks one (a second entry with the
+// same name, a bad path, context or color) leaves the file as it was.
+func editRegistry(path string, fn func(r *Registry, root *yamlio.Node) error) error {
+	return fsutil.UpdatePrivateFile(path, RegistryMax, func(old []byte) ([]byte, error) {
+		doc, fresh, err := registryDoc(old)
+		if err != nil {
+			return nil, err
+		}
+		root := doc.Content[0]
+		if root.Kind != yamlio.MappingNode {
+			return nil, errors.New("kube.yaml: the top level must be a mapping with schema and clusters")
+		}
+		r := Registry{Schema: registrySchema}
+		if !fresh {
+			if r, err = parseRegistry(old); err != nil {
+				return nil, err
+			}
+		}
+		if err := fn(&r, root); err != nil {
+			return nil, err
+		}
+		out, err := yamlio.Encode(doc)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := parseRegistry(out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	})
+}
+
+// registryDoc parses kube.yaml into its document node. An empty, null or
+// comment-only file becomes `schema: 1`, carrying the comments as its head
+// comment, and fresh is true.
+func registryDoc(data []byte) (doc *yamlio.Node, fresh bool, err error) {
+	n, err := yamlio.UnmarshalNode(data)
+	if err != nil {
+		return nil, false, fmt.Errorf("kube.yaml: %w", err)
+	}
+	if n.Kind != 0 && len(n.Content) > 0 && (n.Content[0].Kind != yamlio.ScalarNode || n.Content[0].Tag != "!!null") {
+		return n, false, nil
+	}
+	var comments []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "#") {
+			comments = append(comments, line)
+		}
+	}
+	root := yamlio.NewMapping()
+	root.Content = append(root.Content, yamlio.NewScalar("schema"), &yamlio.Node{Kind: yamlio.ScalarNode, Tag: "!!int", Value: "1"})
+	doc = yamlio.NewDocument(root)
+	doc.HeadComment = strings.Join(comments, "\n")
+	return doc, true, nil
+}
+
+// clusterSeq returns the clusters sequence of root, creating it (block style)
+// when it is missing or null.
+func clusterSeq(root *yamlio.Node) *yamlio.Node {
+	_, v, idx := yamlio.MapLookup(root, "clusters")
+	if idx >= 0 && v.Kind == yamlio.SequenceNode {
+		v.Style &^= yamlio.FlowStyle
+		return v
+	}
+	seq := &yamlio.Node{Kind: yamlio.SequenceNode, Tag: "!!seq"}
+	if idx >= 0 {
+		root.Content[idx+1] = seq
+	} else {
+		root.Content = append(root.Content, yamlio.NewScalar("clusters"), seq)
+	}
+	return seq
+}
+
+// clusterNode is the mapping node of the cluster called name, or nil.
+func clusterNode(root *yamlio.Node, name string) *yamlio.Node {
+	_, v, idx := yamlio.MapLookup(root, "clusters")
+	if idx < 0 || v.Kind != yamlio.SequenceNode {
+		return nil
+	}
+	for _, item := range v.Content {
+		if _, n, i := yamlio.MapLookup(item, "name"); i >= 0 && n.Value == name {
+			return item
+		}
+	}
+	return nil
+}
+
+// appendCluster appends c as a new entry: name, kubeconfig, context, pinned
+// (only when true) and server (only when known). It never writes a production
+// key, so the new entry is production (KUBE-01).
+func appendCluster(root *yamlio.Node, c Cluster) {
+	item := yamlio.NewMapping("name", c.Name)
+	setTarget(item, c)
+	yamlio.SeqAppend(clusterSeq(root), item)
+}
+
+// setTarget writes the target of c (kubeconfig, context, pinned, server) into
+// the entry node m, keeping its other keys and their comments.
+func setTarget(m *yamlio.Node, c Cluster) {
+	yamlio.MapSetScalar(m, "kubeconfig", c.Kubeconfig)
+	yamlio.MapSetScalar(m, "context", c.Context)
+	if c.Pinned {
+		yamlio.MapSetTagged(m, "pinned", "true", "!!bool")
+	} else {
+		yamlio.MapDelete(m, "pinned")
+	}
+	if c.Server != "" {
+		yamlio.MapSetScalar(m, "server", c.Server)
+	} else {
+		yamlio.MapDelete(m, "server")
+	}
+}
+
+// setProduction writes production: true or false into the entry node m.
+func setProduction(m *yamlio.Node, on bool) {
+	v := "false"
+	if on {
+		v = "true"
+	}
+	yamlio.MapSetTagged(m, "production", v, "!!bool")
 }

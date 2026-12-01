@@ -42,13 +42,20 @@ func newApp(ctx addonsdk.Context, stdout, stderr io.Writer) (*App, error) {
 // to type or who is speaking builds its text from it, never from a literal default.
 func (a *App) name(id string) string { return a.Ctx.CommandName(id) }
 
-// Run is the add-on's run handler: cmdID kubectl is the guard.
+// commands maps every command id other than kubectl to its handler. Each
+// feature file registers its own from init() (kube in manage.go, switch in
+// switch.go), so adding a command never edits this file.
+var commands = map[string]func(a *App, args []string) int{}
+
+// Run is the add-on's run handler: cmdID kubectl is the guard; the other ids
+// are in commands.
 func Run(ctx addonsdk.Context, cmdID string, args []string) int {
 	return run(ctx, cmdID, args, os.Stdout, os.Stderr)
 }
 
 func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Writer) int {
-	if cmdID != "kubectl" {
+	handler, known := commands[cmdID]
+	if cmdID != "kubectl" && !known {
 		fmt.Fprintf(stderr, "%s: unknown command id %q\n", ctx.CommandName("kubectl"), cmdID)
 		return 2
 	}
@@ -56,6 +63,13 @@ func run(ctx addonsdk.Context, cmdID string, args []string, stdout, stderr io.Wr
 	// hand-started add-on) still gets messages that name the command that ran.
 	ctx.CommandID = cmdID
 	a, err := newApp(ctx, stdout, stderr)
+	if err != nil && known {
+		fmt.Fprintf(stderr, "%s: %v\n", ctx.CommandName(cmdID), err)
+		return 1
+	}
+	if known {
+		return handler(a, args)
+	}
 	if err != nil {
 		// Unlike the rbt wrapper, a problem with the add-on's own setup never runs
 		// kubectl unguarded (WRAP-04): say why and refuse.

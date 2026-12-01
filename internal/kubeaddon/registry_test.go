@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"my-workspace/internal/yamlio"
 )
 
 // writeRegistry writes body as kube.yaml in a fresh temp dir and returns its
@@ -111,4 +113,146 @@ func TestRegistryRules(t *testing.T) {
 			t.Error("LoadRegistry of a directory succeeded")
 		}
 	})
+}
+
+// TestRegistryEditCreates (T-05-07): the first edit creates kube.yaml with mode
+// 0600 and schema 1, takes the lock file next to it, and the result reads back.
+func TestRegistryEditCreates(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", "kube.yaml")
+	err := editRegistry(path, func(r *Registry, root *yamlio.Node) error {
+		if len(r.Clusters) != 0 {
+			t.Errorf("fresh registry has %d clusters", len(r.Clusters))
+		}
+		appendCluster(root, Cluster{Name: "dev-us", Kubeconfig: "/k/dev-us.yaml", Context: "dev-us", Server: "https://api.dev-us.example.test"})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("editRegistry: %v", err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o600 {
+		t.Errorf("kube.yaml mode = %o, want 600", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sub", ".kube.yaml.lock")); err != nil {
+		t.Errorf("no lock file next to kube.yaml: %v", err)
+	}
+	r, err := LoadRegistry(path)
+	if err != nil {
+		t.Fatalf("LoadRegistry after the edit: %v", err)
+	}
+	if len(r.Clusters) != 1 {
+		t.Fatalf("got %d clusters, want 1", len(r.Clusters))
+	}
+	c := r.Clusters[0]
+	if c.Name != "dev-us" || c.Kubeconfig != "/k/dev-us.yaml" || c.Context != "dev-us" || c.Server != "https://api.dev-us.example.test" || c.Pinned {
+		t.Errorf("cluster read back as %+v", c)
+	}
+	if !c.IsProduction() {
+		t.Error("a new entry is not production")
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "production") {
+		t.Errorf("a new entry carries a production key:\n%s", data)
+	}
+}
+
+// TestRegistryEditKeepsComments: a hand-written comment survives an edit.
+func TestRegistryEditKeepsComments(t *testing.T) {
+	path := writeRegistry(t, `# my clusters, by hand
+schema: 1
+clusters:
+# the shared EU cluster
+- name: prod-eu
+  kubeconfig: /k/prod-eu.yaml
+  context: prod-eu # pinned later
+`)
+	err := editRegistry(path, func(r *Registry, root *yamlio.Node) error {
+		setProduction(clusterNode(root, "prod-eu"), false)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("editRegistry: %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	for _, want := range []string{"# my clusters, by hand", "# the shared EU cluster", "# pinned later", "production: false"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("kube.yaml lacks %q after the edit:\n%s", want, data)
+		}
+	}
+}
+
+// TestRegistryEditRefuses: an edit that would leave a second entry with the
+// same name, a bad path or a bad color is refused and the file is unchanged; a
+// file that already breaks a rule is never rewritten.
+func TestRegistryEditRefuses(t *testing.T) {
+	body := "schema: 1\nclusters:\n- name: dev-us\n  kubeconfig: /k/dev-us.yaml\n  context: dev-us\n"
+	for _, c := range []struct {
+		name string
+		add  Cluster
+		want string
+	}{
+		{"duplicate name", Cluster{Name: "dev-us", Kubeconfig: "/k/other.yaml", Context: "x"}, "listed twice"},
+		{"newline in path", Cluster{Name: "b", Kubeconfig: "/k/a\nb.yaml", Context: "x"}, "control character"},
+		{"tab in path", Cluster{Name: "b", Kubeconfig: "/k/a\tb.yaml", Context: "x"}, "control character"},
+		{"bad color", Cluster{Name: "b", Kubeconfig: "/k/b.yaml", Context: "x", Color: "pink"}, "color"},
+		{"empty context", Cluster{Name: "b", Kubeconfig: "/k/b.yaml"}, "context"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := writeRegistry(t, body)
+			err := editRegistry(path, func(r *Registry, root *yamlio.Node) error {
+				appendCluster(root, c.add)
+				if c.add.Color != "" {
+					yamlio.MapSetScalar(clusterNode(root, c.add.Name), "color", c.add.Color)
+				}
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("editRegistry error = %v, want one naming %q", err, c.want)
+			}
+			if data, _ := os.ReadFile(path); string(data) != body {
+				t.Errorf("a refused edit changed kube.yaml:\n%s", data)
+			}
+		})
+	}
+	t.Run("broken file", func(t *testing.T) {
+		broken := "schema: 1\nclusters:\n- name: Bad Name\n  kubeconfig: /k/a.yaml\n  context: a\n"
+		path := writeRegistry(t, broken)
+		called := false
+		err := editRegistry(path, func(*Registry, *yamlio.Node) error { called = true; return nil })
+		if err == nil || called {
+			t.Errorf("editRegistry on a broken file: err %v, fn called %v", err, called)
+		}
+		if data, _ := os.ReadFile(path); string(data) != broken {
+			t.Errorf("a broken kube.yaml was rewritten:\n%s", data)
+		}
+	})
+}
+
+// TestKubeconfigServerOf: context to cluster to server; an unknown context or
+// a context whose cluster is not defined is not found.
+func TestKubeconfigServerOf(t *testing.T) {
+	k, err := ParseKubeconfig([]byte(`contexts:
+- name: dev
+  context: {cluster: c1}
+- name: orphan
+  context: {cluster: gone}
+clusters:
+- name: c1
+  cluster: {server: https://c1.example.test}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := k.ServerOf("dev"); !ok || s != "https://c1.example.test" {
+		t.Errorf("ServerOf(dev) = %q, %v", s, ok)
+	}
+	for _, ctx := range []string{"orphan", "nope", ""} {
+		if s, ok := k.ServerOf(ctx); ok {
+			t.Errorf("ServerOf(%q) = %q, true; want not found", ctx, s)
+		}
+	}
 }
