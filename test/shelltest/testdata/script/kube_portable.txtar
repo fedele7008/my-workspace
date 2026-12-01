@@ -1,0 +1,133 @@
+# KUBE-01, D-20 (ROADMAP SC5 as amended), T-05-45..47 through the shipped
+# binaries: `my-workspace export` carries the kube registry (names, production
+# flags, colors, policy, pointed paths home-relative) and the kubeconfig copies
+# the add-on owns, inside the encrypted bundle and declared as kubeconfig
+# secrets; a pointed-to kubeconfig never travels. `my-workspace import` on a
+# fresh home restores the copies 0600 in a 0700 folder, registers both
+# clusters as exported, flags the pointed file that is missing there with the
+# `kube add` fix, rewrites the prompt index, and never overwrites a kubeconfig.
+# Fixture servers are *.example.test and the only credentials are fake tokens.
+env MW_ADDON_DIR=/opt/mw/addons
+env MW_BUNDLE_PASSWORD=correct-horse-battery
+env PATH=$PATH:/usr/bin:/bin
+env CFG=$WORK/xdg/config/my-workspace
+env REG=$CFG/kube.yaml
+cd $WORK/home
+
+# Home A: prod-eu is an owned copy, dev-us is pointed, not production, yellow,
+# with a per-cluster policy.
+exec my-workspace run kube kube -- add prod-eu kc/prod-eu.yaml --copy
+exec my-workspace run kube kube -- add dev-us kc/dev-us.yaml
+exec my-workspace run kube kube -- prod off dev-us --yes
+exec my-workspace run kube kube -- color dev-us yellow
+exec sh -c 'printf "    policy:\n      delete: block\n" >> '$REG
+exec my-workspace run kube kube -- ls
+stdout 'dev-us'
+
+exec my-workspace export $WORK/a.mwbundle
+stderr 'kubeconfig in kube/kube/prod-eu\.yaml file \(prod-eu kubeconfig\)'
+! stderr 'fake-token-for-tests'
+! stderr 'fake-dev-token-for-tests'
+
+# inspect names the kubeconfig secret and never shows a token.
+exec my-workspace inspect $WORK/a.mwbundle
+stdout 'secrets: .*kubeconfig'
+! stdout 'fake-token-for-tests'
+! stdout 'fake-dev-token-for-tests'
+
+# The bundle holds the registry and prod-eu's copy; dev-us travels as a path.
+exec my-workspace inspect --extract $WORK/x $WORK/a.mwbundle
+exists x/addons/kube/kube.yaml
+cmp x/addons/kube/kube/prod-eu.yaml kc/prod-eu.yaml
+! exists x/addons/kube/kube/dev-us.yaml
+grep '^ +kubeconfig: ~/kc/dev-us\.yaml$' x/addons/kube/kube.yaml
+grep '^ +copied: true$' x/addons/kube/kube.yaml
+! grep 'fake-dev-token-for-tests' x/addons/kube/kube.yaml
+! grep 'fake-token-for-tests' x/addons/kube/kube.yaml
+
+# Home B: nothing of A's, and no kc/dev-us.yaml.
+env HOME=$WORK/b
+env XDG_CONFIG_HOME=$WORK/b/.config
+env XDG_STATE_HOME=$WORK/b/.local/state
+env XDG_CACHE_HOME=$WORK/b/.cache
+env CFGB=$WORK/b/.config/my-workspace
+env REGB=$CFGB/kube.yaml
+env IDX=$WORK/b/.local/state/my-workspace/kube/prompt.tsv
+mkdir b/.config/my-workspace
+cd $WORK/b
+
+# A dry run lists what it would do and writes nothing of kube's.
+exec my-workspace import --dry-run $WORK/a.mwbundle --yes
+stderr 'import \(dry run\): kube: 3 added, 0 unchanged, 0 kept'
+! exists $REGB
+! exists $CFGB/kube
+! exists $IDX
+
+exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'import: kube: 3 added, 0 unchanged, 0 kept'
+stderr 'kube: dev-us: ~/kc/dev-us\.yaml is missing'
+stderr 'kube: dev-us: fix with: kube add dev-us NEWPATH'
+! stderr 'fake-token-for-tests'
+cmp $CFGB/kube/prod-eu.yaml $WORK/home/kc/prod-eu.yaml
+exec stat -c %a $CFGB/kube $CFGB/kube/prod-eu.yaml
+stdout '^700\n600\n$'
+grep '^ +kubeconfig: '$CFGB'/kube/prod-eu\.yaml$' $REGB
+grep '^ +kubeconfig: '$WORK'/b/kc/dev-us\.yaml$' $REGB
+grep -count=1 '^ +production:' $REGB
+grep '^ +production: false$' $REGB
+grep '^ +color: yellow$' $REGB
+grep '^ +delete: block$' $REGB
+
+# The prompt index knows both clusters.
+grep '^prod-eu\t1\t-\t0\t'$CFGB'/kube/prod-eu\.yaml$' $IDX
+grep '^dev-us\t0\tyellow\t0\t' $IDX
+
+# B edits its copy and recolors dev-us; a second import keeps both and says so.
+exec sh -c 'echo "# my edit" >> '$CFGB'/kube/prod-eu.yaml'
+exec my-workspace run kube kube -- color dev-us blue
+exec my-workspace import $WORK/a.mwbundle --yes
+stderr 'import: kube: 0 added, 1 unchanged, 2 kept'
+stderr 'kube: prod-eu kubeconfig: kept'
+stderr 'kube: dev-us: kept: kept local entry'
+grep '# my edit' $CFGB/kube/prod-eu.yaml
+grep '^ +color: blue$' $REGB
+
+-- xdg/config/my-workspace/config.yaml --
+schema: 1
+addons:
+  kube:
+    enabled: true
+-- home/kc/prod-eu.yaml --
+apiVersion: v1
+kind: Config
+current-context: prod-eu
+clusters:
+- name: prod-eu
+  cluster:
+    server: https://api.prod-eu.example.test
+contexts:
+- name: prod-eu
+  context:
+    cluster: prod-eu
+    user: prod-eu
+users:
+- name: prod-eu
+  user:
+    token: fake-token-for-tests
+-- home/kc/dev-us.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-us
+clusters:
+- name: dev-us
+  cluster:
+    server: https://api.dev-us.example.test
+contexts:
+- name: dev-us
+  context:
+    cluster: dev-us
+    user: dev-us
+users:
+- name: dev-us
+  user:
+    token: fake-dev-token-for-tests
