@@ -270,8 +270,44 @@ func addonsSection(env Env, st *State) []Check {
 		out = append(out, Check{ID: "addons.problem", Addon: name, Status: Error,
 			Message: fmt.Sprintf("%s: %s", name, msg), Fix: fix})
 	}
+	out = append(out, stubChecks(rep)...)
 	if len(out) == 0 {
 		out = append(out, Check{ID: "addons.none", Status: OK, Message: "no add-ons enabled"})
+	}
+	return out
+}
+
+// stubChecks says, for each add-on that did not load but has a fail-closed
+// record entry (D-25), what init defines in its place: each wrapped command
+// refuses until the add-on loads, with the escape hatch that still reaches the
+// real command, and a declared prompt function shows an unknown cluster
+// ([k8s:?]) instead of failing. The add-on's own problem is the check above.
+func stubChecks(rep initgen.Report) []Check {
+	var out []Check
+	for _, a := range rep.Stubs {
+		var refusing []string
+		orig, wrapped := "", ""
+		for _, s := range rep.Specs {
+			if s.Addon != a.Name || s.Kind != dialect.KindRefuse {
+				continue
+			}
+			refusing = append(refusing, s.Name)
+			if orig == "" {
+				orig, wrapped = s.Original, s.Wrap
+				if orig == "" {
+					orig = "command " + s.Wrap
+				}
+			}
+		}
+		if len(refusing) == 0 {
+			continue
+		}
+		msg := fmt.Sprintf("%s did not load: %s refuses (fails closed)", a.Name, strings.Join(refusing, ", "))
+		if a.Manifest.Prompt != nil {
+			msg += fmt.Sprintf("; mw_%s_prompt shows [k8s:?]", strings.ReplaceAll(a.Name, "-", "_"))
+		}
+		out = append(out, Check{ID: "addons.stub", Addon: a.Name, Status: Warn, Message: msg,
+			Fix: fmt.Sprintf("fix the %s problem above; until then the real %s stays reachable as %s", a.Name, wrapped, orig)})
 	}
 	return out
 }

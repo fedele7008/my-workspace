@@ -102,3 +102,54 @@ func TestRenderPrompt(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderPromptRefuse (D-25 with KUBE-09): the prompt function of an
+// add-on that did not load is defined under the same name and prints a red
+// [k8s:?] (plain under NO_COLOR, width-marked under --ps1) whenever there is
+// a cluster to show, using builtins only and no index; a name that could
+// splice code is refused.
+func TestRenderPromptRefuse(t *testing.T) {
+	for _, sh := range promptShells {
+		t.Run(string(sh), func(t *testing.T) {
+			got, err := sh.RenderPromptRefuse("mw_kube_prompt", "kube")
+			if err != nil {
+				t.Fatal(err)
+			}
+			head := "function mw_kube_prompt {"
+			if sh == Fish {
+				head = "function mw_kube_prompt --description "
+			}
+			for _, want := range []string{head, "[k8s:?]", "NO_COLOR", "KUBECONFIG", ".kube/config"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("RenderPromptRefuse lacks %q:\n%s", want, got)
+				}
+			}
+			if sh != Fish && !strings.HasPrefix(got, `\builtin unalias -- mw_kube_prompt 2>/dev/null || :`) {
+				t.Errorf("%s stub prompt does not drop an alias of the same name first:\n%s", sh, got)
+			}
+			if sh == Bash && !strings.Contains(got, `\001`) {
+				t.Errorf("bash stub prompt has no \\001 marker for --ps1:\n%s", got)
+			}
+			if sh == Zsh && !strings.Contains(got, `%%{`) {
+				t.Errorf("zsh stub prompt has no %%{ marker for --ps1:\n%s", got)
+			}
+			if sh == Fish && !strings.Contains(got, "set_color red") {
+				t.Errorf("fish stub prompt does not print red through set_color:\n%s", got)
+			}
+			if strings.Contains(got, "prompt.tsv") || strings.Contains(got, "read ") {
+				t.Errorf("%s stub prompt reads an index:\n%s", sh, got)
+			}
+			ext := regexp.MustCompile(`\b(cat|awk|sed|readlink|realpath|head|tail|cut|grep|tr|stat|ls)\b`)
+			if ext.MatchString(got) || strings.Contains(got, "eval") {
+				t.Errorf("%s stub prompt runs an external program or evals:\n%s", sh, got)
+			}
+		})
+	}
+	for _, sh := range promptShells {
+		for _, bad := range []string{"mw_kube_prompt;id", "mw kube", ""} {
+			if got, err := sh.RenderPromptRefuse(bad, "kube"); err == nil {
+				t.Errorf("%s: RenderPromptRefuse(%q) rendered, want an error:\n%s", sh, bad, got)
+			}
+		}
+	}
+}

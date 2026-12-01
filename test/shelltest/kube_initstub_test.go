@@ -12,7 +12,8 @@ import (
 // binary then gone, the next shell start still defines kubectl, as a function
 // that refuses: it says the add-on did not load, points to doctor, returns 1
 // and never runs kubectl, while kubectl-ordinary still reaches the real one and
-// init warned once that kubectl refuses until the add-on loads. Disabling the
+// init warned once that kubectl refuses until the add-on loads; mw_kube_prompt
+// is still defined and shows a red [k8s:?]. Disabling the
 // add-on is a choice, not a failure: the next shell has plain kubectl again.
 func TestKubeInitStub(t *testing.T) {
 	ForEachShellModeIn(t, []Mode{Interactive}, func(t *testing.T, sh Shell, mode Mode) {
@@ -65,6 +66,27 @@ func TestKubeInitStub(t *testing.T) {
 			}
 		}
 		wantNotCalled(t, logPath, "the refusing stub", out)
+
+		// The prompt function stays defined, as the stub: a PS1 that calls it
+		// shows a red unknown cluster instead of "command not found" (D-25 with
+		// KUBE-09), and it runs no program.
+		if got := s.TypeOf("mw_kube_prompt"); got != "function" {
+			t.Errorf("second shell: type of mw_kube_prompt = %q, want function (the stub)\ntranscript:\n%s", got, s.Transcript())
+		}
+		_ = os.Remove(h.Path("out/p"))
+		promptLine := `mw_kube_prompt > "$MW_OUT/p"`
+		if sh == Fish {
+			promptLine = `begin; set -lx TERM xterm-256color; mw_kube_prompt > "$MW_OUT/p"; end`
+		}
+		mark = len(s.Transcript())
+		if r := s.Run(promptLine); r.RC != 0 {
+			t.Errorf("mw_kube_prompt rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+		}
+		got, _ := os.ReadFile(h.Path("out/p"))
+		if !strings.Contains(string(got), "[k8s:?]") || !strings.Contains(string(got), "\x1b[31m") {
+			t.Errorf("the stub prompt printed %q, want a red [k8s:?]", got)
+		}
+		wantNotCalled(t, logPath, "the stub prompt", s.Transcript()[mark:])
 
 		mark = len(s.Transcript())
 		if r := s.Run("kubectl-ordinary get pods"); r.RC != 0 {

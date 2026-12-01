@@ -175,8 +175,12 @@ type Report struct {
 	EntryName string // "" when the entry function was dropped
 	Specs     []dialect.FunctionSpec
 	Addons    []LoadedAddon
-	Warnings  Warnings
-	Config    config.Config
+	// Stubs are the enabled add-ons that did not load but have a fail-closed
+	// record entry: init defines refusing stubs (and a stub prompt) for them
+	// (D-25). Exe is empty; the manifest is the record entry.
+	Stubs    []LoadedAddon
+	Warnings Warnings
+	Config   config.Config
 	// ConfigLoaded is true when config.yaml parsed (a missing file counts as
 	// loaded: it means the defaults); Broken is set when it did not parse, and
 	// Script is then the replay init would print.
@@ -213,6 +217,9 @@ func Check(o Options) (r Report) {
 	}
 	for _, a := range b.addons {
 		r.Addons = append(r.Addons, LoadedAddon{Name: a.Name, Exe: a.Exe, Manifest: a.Manifest})
+	}
+	for _, a := range b.stubs {
+		r.Stubs = append(r.Stubs, LoadedAddon{Name: a.Name, Manifest: a.Manifest})
 	}
 	return r
 }
@@ -291,6 +298,7 @@ type built struct {
 	specs    []dialect.FunctionSpec
 	entry    string
 	addons   []loadedAddon
+	stubs    []loadedAddon
 	broken   *config.BrokenError
 }
 
@@ -454,7 +462,7 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		}
 		script.WriteString(comp)
 	}
-	o.writePrompts(&script, ws, dirs, addons, specs, entryName)
+	o.writePrompts(&script, ws, dirs, named, specs, entryName)
 	for _, a := range addons {
 		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)
 		if derr != nil {
@@ -467,7 +475,7 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		script.WriteString(text)
 	}
 
-	b.script, b.cfg, b.loadedOK, b.specs, b.entry, b.addons = script.String(), cfg, loadedOK, specs, entryName, addons
+	b.script, b.cfg, b.loadedOK, b.specs, b.entry, b.addons, b.stubs = script.String(), cfg, loadedOK, specs, entryName, addons, stubs
 	return b, dirs
 }
 
@@ -478,12 +486,15 @@ func promptName(addon string) string {
 	return "mw_" + strings.ReplaceAll(addon, "-", "_") + "_prompt"
 }
 
-// writePrompts renders the prompt function of every loaded add-on that declares
-// one (KUBE-09), reading <state>/<index>. A refusing stub is not a loaded add-on
-// and gets none. A name the entry function or another generated function
-// already holds is left to it, and like a render error costs one warning naming
-// the add-on; the rest of init is unaffected. Init only defines the function:
-// putting it into the prompt is the user's choice (D-14).
+// writePrompts renders the prompt function of every add-on in addons that
+// declares one (KUBE-09): for a loaded add-on the function reading
+// <state>/<index>; for the stub of a fail-closed add-on that did not load
+// (its prompt comes from the record) the function that shows an unknown
+// cluster and reads nothing, so a PS1 calling it keeps working (D-25). A name
+// the entry function or another generated function already holds is left to
+// it, and like a render error costs one warning naming the add-on; the rest of
+// init is unaffected. Init only defines the function: putting it into the
+// prompt is the user's choice (D-14).
 func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.Dirs, addons []loadedAddon, specs []dialect.FunctionSpec, entryName string) {
 	taken := map[string]bool{entryName: entryName != ""}
 	for _, s := range specs {
@@ -491,7 +502,7 @@ func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.D
 	}
 	for _, a := range addons {
 		p := a.Manifest.Prompt
-		if a.Stub || p == nil {
+		if p == nil || (a.Stub && p.Kind != protocol.PromptKubeconfig) {
 			continue
 		}
 		name := promptName(a.Name)
@@ -502,7 +513,13 @@ func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.D
 			})
 			continue
 		}
-		fn, err := o.Shell.RenderPrompt(name, filepath.Join(dirs.State, filepath.FromSlash(p.Index)))
+		var fn string
+		var err error
+		if a.Stub {
+			fn, err = o.Shell.RenderPromptRefuse(name, a.Name)
+		} else {
+			fn, err = o.Shell.RenderPrompt(name, filepath.Join(dirs.State, filepath.FromSlash(p.Index)))
+		}
 		if err != nil {
 			ws.tail = append(ws.tail, diag.Warning{
 				Source: "addons." + a.Name,

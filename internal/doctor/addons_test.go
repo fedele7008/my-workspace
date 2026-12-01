@@ -377,3 +377,36 @@ func TestAddonSectionsNames(t *testing.T) {
 		}
 	})
 }
+
+// TestStubbedAddon (D-25): an enabled add-on that did not load but has an
+// entry in the fail-closed record is reported with what its stubs do: the
+// wrapped command refuses until it loads (with the escape hatch that still
+// reaches the real one) and its prompt function shows an unknown cluster.
+func TestStubbedAddon(t *testing.T) {
+	f := newFixture(t)
+	f.config("schema: 1\naddons:\n  ghost:\n    enabled: true\n")
+	rec := `{"schema":1,"addons":{"ghost":{"commands":[{"id":"kubectl","default_name":"kubectl"}],` +
+		`"wraps":[{"command":"kubectl","fail_closed":true}],"prompt":{"kind":"kubeconfig","index":"ghost/prompt.tsv"}}}}`
+	if err := os.MkdirAll(filepath.Join(f.home, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(filepath.Join(f.home, "state", "failclosed-wraps.json"), rec, 0o600)
+	cs := f.run()
+	c, ok := find(cs, "ghost did not load: kubectl refuses (fails closed)")
+	if !ok {
+		t.Fatalf("no check for the stubbed add-on: %+v", cs)
+	}
+	if c.Status != Warn || !strings.Contains(c.Message, "mw_ghost_prompt shows [k8s:?]") {
+		t.Errorf("stub check = %+v", c)
+	}
+	if !strings.Contains(c.Fix, "the real kubectl stays reachable as kubectl-ordinary") {
+		t.Errorf("stub fix = %q", c.Fix)
+	}
+
+	// Without a record entry there is no stub and no such check.
+	g := newFixture(t)
+	g.config("schema: 1\naddons:\n  ghost:\n    enabled: true\n")
+	if c, ok := find(g.run(), "did not load: "); ok {
+		t.Errorf("a stub check without a record: %+v", c)
+	}
+}

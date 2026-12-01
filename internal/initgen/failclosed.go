@@ -24,12 +24,15 @@ const failClosedMax = 64 << 10
 // failClosedSchema is the record's schema version.
 const failClosedSchema = 1
 
-// failClosedEntry is what the record keeps of one add-on: its fail-closed wraps
-// and the manifest commands that are their wrappers (a command whose id is the
-// wrapped command's name), nothing else.
+// failClosedEntry is what the record keeps of one add-on: its fail-closed wraps,
+// the manifest commands that are their wrappers (a command whose id is the
+// wrapped command's name) and the prompt it declares, nothing else. Prompt is
+// optional and additive (schema stays 1): a record written before it existed
+// reads as no prompt, and an older core ignores it.
 type failClosedEntry struct {
-	Commands []protocol.Command `json:"commands"`
-	Wraps    []protocol.Wrap    `json:"wraps"`
+	Commands []protocol.Command   `json:"commands"`
+	Wraps    []protocol.Wrap      `json:"wraps"`
+	Prompt   *protocol.PromptSpec `json:"prompt,omitempty"`
 }
 
 // failClosedRecord is <state>/failclosed-wraps.json: per add-on, the fail-closed
@@ -72,8 +75,10 @@ func readFailClosed(stateDir string) (rec failClosedRecord, raw []byte, err erro
 }
 
 // failClosedEntryOf is the record entry of one loaded add-on: its wraps with
-// fail_closed set and the commands whose id equals one of them. ok is false when
-// the add-on has none.
+// fail_closed set, the commands whose id equals one of them and its prompt, so
+// a shell start where it cannot load still defines the prompt function (as a
+// stub showing unknown) for a PS1 that calls it. ok is false when the add-on
+// has no fail-closed wrap.
 func failClosedEntryOf(m protocol.Manifest) (e failClosedEntry, ok bool) {
 	for _, w := range m.Wraps {
 		if !w.FailClosed {
@@ -87,7 +92,14 @@ func failClosedEntryOf(m protocol.Manifest) (e failClosedEntry, ok bool) {
 			}
 		}
 	}
-	return e, len(e.Wraps) > 0
+	if len(e.Wraps) == 0 {
+		return failClosedEntry{}, false
+	}
+	if m.Prompt != nil {
+		p := *m.Prompt
+		e.Prompt = &p
+	}
+	return e, true
 }
 
 // updateFailClosed brings the record up to date with the add-ons that loaded:
@@ -126,9 +138,10 @@ func updateFailClosed(stateDir string, rec failClosedRecord, raw []byte, loaded 
 }
 
 // failClosedStubs returns a stub add-on for each name in failed that is enabled
-// in cfg and has a record entry: the entry's commands and wraps as its manifest,
-// no executable and no init directives, flagged Stub so its wrappers render as
-// refusing functions (dialect.KindRefuse). The result is in name order.
+// in cfg and has a record entry: the entry's commands, wraps and prompt as its
+// manifest, no executable and no init directives, flagged Stub so its wrappers
+// render as refusing functions (dialect.KindRefuse) and its prompt as the
+// unknown-cluster stub (writePrompts). The result is in name order.
 func failClosedStubs(cfg config.Config, rec failClosedRecord, failed []string) []loadedAddon {
 	names := append([]string(nil), failed...)
 	sort.Strings(names)
@@ -141,11 +154,16 @@ func failClosedStubs(cfg config.Config, rec failClosedRecord, failed []string) [
 		if !ok || len(e.Wraps) == 0 {
 			continue
 		}
-		out = append(out, loadedAddon{Name: name, Stub: true, Manifest: protocol.Manifest{
+		m := protocol.Manifest{
 			Name:     name,
 			Commands: append([]protocol.Command(nil), e.Commands...),
 			Wraps:    append([]protocol.Wrap(nil), e.Wraps...),
-		}})
+		}
+		if e.Prompt != nil {
+			p := *e.Prompt
+			m.Prompt = &p
+		}
+		out = append(out, loadedAddon{Name: name, Stub: true, Manifest: m})
 	}
 	return out
 }

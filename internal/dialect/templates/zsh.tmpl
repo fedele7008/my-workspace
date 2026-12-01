@@ -193,6 +193,26 @@ __mw_register {{.Name}} 2>/dev/null || :
 __mw_e_{{.Name}}() { __mw_complete {{.CorePath}} __complete; }
 __mw_register {{.Name}} e 2>/dev/null || :
 {{end -}}
+{{- define "prompt-refuse" -}}
+\builtin unalias -- {{.Name}} 2>/dev/null || :
+function {{.Name}} {
+  emulate -L zsh
+  # The add-on {{.Addon}} did not load at shell start, so no cluster can be
+  # named: a red [k8s:?] (unknown, treated as production) whenever there is a
+  # KUBECONFIG or a ~/.kube/config, nothing otherwise.
+  if [[ -z ${KUBECONFIG-} && ! -L ${HOME-}/.kube/config && ! -e ${HOME-}/.kube/config ]]; then
+    return 0
+  fi
+  if [[ -n ${NO_COLOR-} ]]; then
+    \builtin printf '%s' '[k8s:?]'
+  elif [[ ${1-} == --ps1 ]]; then
+    \builtin printf '%%{\033[31m%%}%s%%{\033[0m%%}' '[k8s:?]'
+  else
+    \builtin printf '\033[31m%s\033[0m' '[k8s:?]'
+  fi
+  return 0
+}
+{{end -}}
 {{- define "prompt-kubeconfig" -}}
 \builtin unalias -- {{.Name}} 2>/dev/null || :
 function {{.Name}} {

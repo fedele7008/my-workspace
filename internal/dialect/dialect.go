@@ -360,6 +360,29 @@ func (s Shell) RenderPrompt(name, indexPath string) (string, error) {
 	return s.render("prompt-kubeconfig", struct{ Name, Index, Description string }{name, idx, desc})
 }
 
+// RenderPromptRefuse renders the prompt function name of the add-on addon when
+// it failed to load at shell start but its last good load declared a
+// kubeconfig prompt (define "prompt-refuse", D-25 with KUBE-09): a PS1 that
+// calls the function keeps working and shows a red [k8s:?] (plain under
+// NO_COLOR, width-marked under --ps1) whenever there is a KUBECONFIG or a
+// ~/.kube/config, since no cluster can be named without the add-on. It reads
+// no index and uses shell builtins only. The name is checked against the
+// anchored charset before it is spliced bare; the add-on name only reaches a
+// comment after the same check.
+func (s Shell) RenderPromptRefuse(name, addon string) (string, error) {
+	if err := validName(name); err != nil {
+		return "", err
+	}
+	if err := validName(addon); err != nil {
+		return "", fmt.Errorf("add-on name: %w", err)
+	}
+	desc, err := s.Quote("my-workspace: " + addon + " did not load; cluster unknown")
+	if err != nil {
+		return "", fmt.Errorf("description: %w", err)
+	}
+	return s.render("prompt-refuse", struct{ Name, Addon, Description string }{name, addon, desc})
+}
+
 // HasCompletion reports whether the shell has completer templates. bash does
 // (Plan 03.2-09), zsh and fish do (Plan 03.2-14), so every shell completes.
 func (s Shell) HasCompletion() bool { return s == Bash || s == Zsh || s == Fish }

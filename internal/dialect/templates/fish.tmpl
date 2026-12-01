@@ -148,6 +148,24 @@ end
 builtin complete -c {{.Name}} -e
 builtin complete -c {{.Name}} -f -a '(__mw_e_{{.Name}})'
 {{end -}}
+{{- define "prompt-refuse" -}}
+function {{.Name}} --description {{.Description}}
+    # The add-on {{.Addon}} did not load at shell start, so no cluster can be
+    # named: a red [k8s:?] (unknown, treated as production) whenever there is
+    # a KUBECONFIG or a ~/.kube/config, nothing otherwise. --ps1 needs nothing.
+    if test -z "$KUBECONFIG"; and not test -L "$HOME/.kube/config"; and not test -e "$HOME/.kube/config"
+        return 0
+    end
+    if test -n "$NO_COLOR"
+        builtin printf '%s' '[k8s:?]'
+    else
+        set_color red
+        builtin printf '%s' '[k8s:?]'
+        set_color normal
+    end
+    return 0
+end
+{{end -}}
 {{- define "prompt-kubeconfig" -}}
 function {{.Name}} --description {{.Description}}
     # --ps1 is accepted and needs nothing: fish measures its prompt itself.

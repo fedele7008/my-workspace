@@ -317,3 +317,65 @@ func TestFailClosedStubs(t *testing.T) {
 		}
 	})
 }
+
+// TestFailClosedPromptStub (D-25 with KUBE-09): the record keeps the prompt a
+// fail-closed add-on declared, so a shell start where it cannot load still
+// defines mw_<name>_prompt, as the stub that prints [k8s:?] without reading
+// the index: a PS1 that calls it never hits "command not found". A record
+// written before the field existed has no prompt and gets no stub prompt.
+func TestFailClosedPromptStub(t *testing.T) {
+	kubePrompt := func() loadedAddon {
+		a := kubeLike()
+		a.Manifest.Prompt = &protocol.PromptSpec{Kind: protocol.PromptKubeconfig, Index: "kube/prompt.tsv"}
+		return a
+	}
+	t.Run("recorded prompt", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubePrompt(), plainRbt()))
+		f.generate(extra)
+		data, err := os.ReadFile(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"prompt":{"kind":"kubeconfig","index":"kube/prompt.tsv"}`) {
+			t.Errorf("the record does not keep the prompt:\n%s", data)
+		}
+		withLoader(t, failedLoad("kube"))
+		script, stderr := f.generate(extra)
+		if n := strings.Count(stderr, "my-workspace:"); n != 2 {
+			t.Errorf("init printed %d lines, want the two it printed before (no line of its own for the prompt):\n%s", n, stderr)
+		}
+		if !strings.Contains(script, "function mw_kube_prompt {") || !strings.Contains(script, "'[k8s:?]'") {
+			t.Errorf("no stub prompt for the add-on that did not load:\n%s", script)
+		}
+		if strings.Contains(script, "prompt.tsv") {
+			t.Errorf("the stub prompt reads the index:\n%s", script)
+		}
+	})
+	t.Run("old record", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"schema":1,"addons":{"kube":{"commands":[{"id":"kubectl","default_name":"kubectl"}],"wraps":[{"command":"kubectl","fail_closed":true}]}}}`
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withLoader(t, failedLoad("kube"))
+		script, _ := f.generate(extra)
+		if !strings.Contains(script, "function kubectl {") {
+			t.Fatalf("the old record no longer stubs kubectl:\n%s", script)
+		}
+		if strings.Contains(script, "mw_kube_prompt") {
+			t.Errorf("a record without a prompt got a stub prompt:\n%s", script)
+		}
+	})
+	t.Run("loaded add-on keeps the real prompt", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubePrompt()))
+		script, _ := f.generate(extra)
+		if !strings.Contains(script, "prompt.tsv") || strings.Contains(script, "did not load at shell start, so no cluster") {
+			t.Errorf("a loaded add-on lost its real prompt:\n%s", script)
+		}
+	})
+}
