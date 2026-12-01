@@ -690,3 +690,49 @@ func TestDoctorWrap(t *testing.T) {
 		}
 	})
 }
+
+// kubeWrapManifest is a kube-like add-on: kubectl's wrapper fails closed.
+const kubeWrapManifest = `{"protocol":1,"name":"kube","version":"0.1.0","commands":[{"id":"kubectl","default_name":"kubectl"},{"id":"kc","default_name":"kc"}],"wraps":[{"command":"kubectl","fail_closed":true}]}`
+
+// TestDoctorUnguardedWrap (C-IN-06): a wrap that fails closed is a guard, so
+// doctor warns when typing the wrapped command bypasses it: side-by-side mode,
+// or a wrapper renamed away from the command. The fix says how to guard the
+// command itself. Override mode under the command's own name is fine, and
+// rbt (no fail_closed) keeps its plain side-by-side line.
+func TestDoctorUnguardedWrap(t *testing.T) {
+	const enable = "schema: 1\naddons:\n  kube:\n    enabled: true\n"
+	for _, tc := range []struct {
+		name, cfg, msg, fix string
+	}{
+		{"side by side", enable + "    wraps:\n      kubectl:\n        mode: side-by-side\n",
+			"plain kubectl is not guarded; only kubectl-enhanced is", "addons.kube.wraps.kubectl.mode: override"},
+		{"renamed", enable + "    commands:\n      kubectl: kg\n",
+			"plain kubectl is not guarded; only kg is", "remove addons.kube.commands.kubectl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.shells("kubectl")
+			f.addon("kube", kubeWrapManifest)
+			f.config(tc.cfg)
+			c, ok := findCheck(f.run(), "names.wrap", tc.msg)
+			if !ok {
+				t.Fatalf("no names.wrap check %q", tc.msg)
+			}
+			if c.Status != Warn || !strings.Contains(c.Fix, tc.fix) {
+				t.Errorf("check = %+v, want a warning whose fix names %s", c, tc.fix)
+			}
+			if len("  ! "+c.Message) > 80 || len("    fix: "+c.Fix) > 80 {
+				t.Errorf("a line is over 80 columns: %q / %q", c.Message, c.Fix)
+			}
+		})
+	}
+	t.Run("override under its own name", func(t *testing.T) {
+		f := newFixture(t)
+		f.shells("kubectl")
+		f.addon("kube", kubeWrapManifest)
+		f.config(enable)
+		if c, ok := findCheck(f.run(), "names.wrap", "not guarded"); ok {
+			t.Errorf("override mode was reported unguarded: %+v", c)
+		}
+	})
+}

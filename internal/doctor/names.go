@@ -216,6 +216,10 @@ func wrapTargets(env Env, st *State) []Check {
 					wn = &names[i]
 				}
 			}
+			if initgen.WrapFailsClosed(rep.Config, a.Name, w) && (wn == nil || wn.Wrapper != w.Command) {
+				out = append(out, unguardedCheck(a.Name, w.Command, wn))
+				continue
+			}
 			switch {
 			case wn == nil:
 				out = append(out, Check{
@@ -244,6 +248,28 @@ func wrapTargets(env Env, st *State) []Check {
 		}
 	}
 	return out
+}
+
+// unguardedCheck is the warning for a wrap that fails closed, a guard, whose
+// wrapper is not the wrapped command's own name, so typing the command runs
+// it unguarded (C-IN-06): side-by-side mode, a wrapper renamed away from the
+// command, or a wrapper init did not define (wn nil). The fix says how to
+// guard the command itself.
+func unguardedCheck(addon, cmd string, wn *initgen.WrapName) Check {
+	c := Check{ID: "names.wrap", Addon: addon, Status: Warn}
+	cmd = matcher.Sanitize(cmd)
+	switch {
+	case wn == nil:
+		c.Message = fmt.Sprintf("plain %s is not guarded; its guard has no usable name", cmd)
+		c.Fix = fmt.Sprintf("choose a valid name at addons.%s.commands.%s", addon, cmd)
+	case wn.Mode != initgen.WrapModeOverride:
+		c.Message = fmt.Sprintf("plain %s is not guarded; only %s is", cmd, matcher.Sanitize(wn.Wrapper))
+		c.Fix = fmt.Sprintf("to guard %s itself, set addons.%s.wraps.%s.mode: override", cmd, addon, cmd)
+	default:
+		c.Message = fmt.Sprintf("plain %s is not guarded; only %s is", cmd, matcher.Sanitize(wn.Wrapper))
+		c.Fix = fmt.Sprintf("to guard %s itself, remove %s", cmd, wn.WrapperPath)
+	}
+	return c
 }
 
 func namesSection(env Env, st *State) []Check {

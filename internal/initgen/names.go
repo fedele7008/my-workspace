@@ -108,6 +108,13 @@ func wrapMode(cfg config.Config, addon string, w protocol.Wrap) (mode string, ok
 	return *cw.Mode, false
 }
 
+// WrapFailsClosed reports whether the manifest wrap w of addon fails closed,
+// by the rule init renders wrappers with: the manifest declares it, or
+// config.yaml marks it fail_closed: true. Doctor reads it.
+func WrapFailsClosed(cfg config.Config, addon string, w protocol.Wrap) bool {
+	return wrapFailsClosed(cfg, addon, w)
+}
+
 // wrapFailsClosed reports whether the manifest wrap w of addon fails closed:
 // its wrapper refuses, rather than runs the real command, when the add-on
 // cannot run. The manifest declares it, or config.yaml marks it with
