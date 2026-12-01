@@ -692,7 +692,7 @@ func (o Options) failClosed(ws *warnSet, cfg config.Config, dirs paths.Dirs, loa
 		return failClosedStubs(assumedConfig(names), rec, names)
 	}
 	if !o.ReadOnly {
-		if uerr := updateFailClosed(dirs.State, rec, raw, loaded); uerr != nil {
+		if uerr := updateFailClosed(dirs.State, cfg, rec, raw, loaded); uerr != nil {
 			ws.tail = append(ws.tail, diag.Warning{Source: "state", Path: failClosedFile,
 				Msg: fmt.Sprintf("cannot save the fail-closed record: %v", uerr)})
 		}
@@ -702,8 +702,8 @@ func (o Options) failClosed(ws *warnSet, cfg config.Config, dirs paths.Dirs, loa
 		return nil
 	}
 	if rerr != nil {
+		// The marks in config.yaml still stub what they name (C-CR-03).
 		ws.tail = append(ws.tail, failClosedWarning(rerr))
-		return nil
 	}
 	return failClosedStubs(cfg, rec, failed)
 }

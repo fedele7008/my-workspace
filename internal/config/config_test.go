@@ -257,6 +257,27 @@ func TestLoadWraps(t *testing.T) {
 			t.Fatalf("the valid sibling was lost: %+v", cfg.Addons["rbt"].Wraps)
 		}
 	})
+	t.Run("fail_closed", func(t *testing.T) {
+		// C-CR-03: the mark addons enable writes for a wrap that fails closed.
+		_, cfg, warns, err := load(t, str(head+"    wraps:\n      rbt:\n        mode: override\n        fail_closed: true\n"))
+		if err != nil || len(warns) != 0 {
+			t.Fatalf("err %v warnings %+v", err, warns)
+		}
+		if w := cfg.Addons["rbt"].Wraps["rbt"]; w.FailClosed == nil || !*w.FailClosed {
+			t.Fatalf("FailClosed = %v, want true", w.FailClosed)
+		}
+		_, cfg, _, err = load(t, str(head+"    wraps:\n      rbt: {fail_closed: false}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := cfg.Addons["rbt"].Wraps["rbt"]; w.FailClosed == nil || *w.FailClosed {
+			t.Fatalf("FailClosed = %v, want false", w.FailClosed)
+		}
+		_, _, _, err = load(t, str(head+"    wraps:\n      rbt: {fail_closed: s3cr3t}\n"))
+		if b := mustBroken(t, err); strings.Contains(b.Error(), "s3cr3t") || !strings.Contains(b.Error(), "fail_closed") {
+			t.Fatalf("broken = %+v", b)
+		}
+	})
 	t.Run("wrong type is a broken file without the value", func(t *testing.T) {
 		_, _, _, err := load(t, str(head+"    wraps: s3cr3t\n"))
 		b := mustBroken(t, err)

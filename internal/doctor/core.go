@@ -12,6 +12,7 @@ import (
 	"my-workspace/internal/dialect"
 	"my-workspace/internal/fsutil"
 	"my-workspace/internal/initgen"
+	"my-workspace/internal/matcher"
 	"my-workspace/internal/rchook"
 	"my-workspace/pkg/protocol"
 )
@@ -270,9 +271,30 @@ func addonsSection(env Env, st *State) []Check {
 		out = append(out, Check{ID: "addons.problem", Addon: name, Status: Error,
 			Message: fmt.Sprintf("%s: %s", name, msg), Fix: fix})
 	}
+	out = append(out, markChecks(rep)...)
 	out = append(out, stubChecks(rep)...)
 	if len(out) == 0 {
 		out = append(out, Check{ID: "addons.none", Status: OK, Message: "no add-ons enabled"})
+	}
+	return out
+}
+
+// markChecks warns, for each loaded add-on, about every wrap its manifest
+// declares fail_closed that config.yaml does not mark fail_closed: true
+// (C-CR-03). The mark is what makes init refuse the wrapped command at a
+// shell start where the add-on has never loaded (a new machine, a wiped state
+// dir); `addons enable` writes it, also for an add-on already enabled.
+func markChecks(rep initgen.Report) []Check {
+	var out []Check
+	for _, a := range rep.Addons {
+		for _, w := range a.Manifest.Wraps {
+			if !w.FailClosed || rep.Config.MarkedFailClosed(a.Name, w.Command) {
+				continue
+			}
+			out = append(out, Check{ID: "addons.failclosed-mark", Addon: a.Name, Status: Warn,
+				Message: fmt.Sprintf("%s is not marked fail_closed in config.yaml", matcher.Sanitize(w.Command)),
+				Fix:     fmt.Sprintf("run my-workspace addons enable %s; it adds the mark", a.Name)})
+		}
 	}
 	return out
 }

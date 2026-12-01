@@ -232,7 +232,7 @@ func TestFailClosedStubs(t *testing.T) {
 	})
 
 	t.Run("disabled", func(t *testing.T) {
-		f, extra, _ := failClosedFixture(t, kubeRbtEnabled)
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
 		withLoader(t, loaded(kubeLike()))
 		f.generate(extra)
 		f.writeConfig("schema: 1\naddons:\n  kube:\n    enabled: false\n")
@@ -240,6 +240,11 @@ func TestFailClosedStubs(t *testing.T) {
 		script, stderr := f.generate(extra)
 		if strings.Contains(script, "kubectl") || strings.Contains(stderr, "refuses") {
 			t.Errorf("a disabled add-on got a stub:\n%s\nstderr: %s", script, stderr)
+		}
+		// The record follows config.yaml: an add-on turned off loses its
+		// entry, so a later broken config never stubs it (C-CR-03).
+		if data := readFile(t, rec); strings.Contains(data, `"kube"`) {
+			t.Errorf("a disabled add-on kept its record entry:\n%s", data)
 		}
 	})
 
@@ -271,7 +276,7 @@ func TestFailClosedStubs(t *testing.T) {
 		if strings.Contains(script, "did not load") {
 			t.Errorf("a corrupt record produced a stub:\n%s", script)
 		}
-		if !strings.Contains(stderr, failClosedFile) || !strings.Contains(stderr, "no refusing stubs") {
+		if !strings.Contains(stderr, failClosedFile) || !strings.Contains(stderr, "stubs only from config.yaml") {
 			t.Errorf("no warning about the corrupt record:\n%s", stderr)
 		}
 	})
@@ -294,7 +299,7 @@ func TestFailClosedStubs(t *testing.T) {
 		if strings.Contains(script, "did not load") {
 			t.Errorf("a symlinked record produced a stub:\n%s", script)
 		}
-		if !strings.Contains(stderr, "no refusing stubs") {
+		if !strings.Contains(stderr, "stubs only from config.yaml") {
 			t.Errorf("no warning about the symlinked record:\n%s", stderr)
 		}
 	})

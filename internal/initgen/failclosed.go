@@ -102,16 +102,22 @@ func failClosedEntryOf(m protocol.Manifest) (e failClosedEntry, ok bool) {
 	return e, true
 }
 
-// updateFailClosed brings the record up to date with the add-ons that loaded:
-// each one's entry becomes its current fail-closed wraps, or is deleted when it
-// has none; entries of add-ons that did not load are kept, which is what lets
-// the next broken shell start still refuse. The file is written (atomically,
-// 0600) only when its bytes change, and never created to hold nothing. The
-// caller runs it only for a generation that may write (not o.ReadOnly).
-func updateFailClosed(stateDir string, rec failClosedRecord, raw []byte, loaded []loadedAddon) error {
+// updateFailClosed brings the record up to date with config.yaml and the
+// add-ons that loaded: each loaded one's entry becomes its current fail-closed
+// wraps, or is deleted when it has none; the entry of an add-on cfg does not
+// enable is deleted, so the record names only add-ons that are on and a
+// replay of a broken config never stubs one the user turned off; entries of
+// enabled add-ons that did not load are kept, which is what lets the next
+// broken shell start still refuse. The file is written (atomically, 0600)
+// only when its bytes change, and never created to hold nothing. The caller
+// runs it only for a generation that may write (not o.ReadOnly) and whose
+// config.yaml loaded.
+func updateFailClosed(stateDir string, cfg config.Config, rec failClosedRecord, raw []byte, loaded []loadedAddon) error {
 	next := failClosedRecord{Schema: failClosedSchema, Addons: map[string]failClosedEntry{}}
 	for name, e := range rec.Addons {
-		next.Addons[name] = e
+		if cfg.Addons[name].Enabled {
+			next.Addons[name] = e
+		}
 	}
 	for _, a := range loaded {
 		if a.Stub {
@@ -123,25 +129,17 @@ func updateFailClosed(stateDir string, rec failClosedRecord, raw []byte, loaded 
 			delete(next.Addons, a.Name)
 		}
 	}
-	if raw == nil && len(next.Addons) == 0 {
-		return nil
-	}
-	data, err := json.Marshal(next) // map keys come out sorted
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if bytes.Equal(data, raw) {
-		return nil
-	}
-	return fsutil.WriteFileAtomic(failClosedPath(stateDir), data, 0o600)
+	return writeFailClosed(stateDir, next, raw)
 }
 
 // failClosedStubs returns a stub add-on for each name in failed that is enabled
-// in cfg and has a record entry: the entry's commands, wraps and prompt as its
-// manifest, no executable and no init directives, flagged Stub so its wrappers
+// in cfg and has fail-closed wraps in its record entry or marked
+// fail_closed: true in cfg (C-CR-03): the entry's commands, wraps and prompt
+// as its manifest, plus a wrapper command for each marked wrap the entry
+// lacks, no executable and no init directives, flagged Stub so its wrappers
 // render as refusing functions (dialect.KindRefuse) and its prompt as the
-// unknown-cluster stub (writePrompts). The result is in name order.
+// unknown-cluster stub (writePrompts). The mark is what stubs an add-on that
+// has never loaded here. The result is in name order.
 func failClosedStubs(cfg config.Config, rec failClosedRecord, failed []string) []loadedAddon {
 	names := append([]string(nil), failed...)
 	sort.Strings(names)
@@ -150,14 +148,23 @@ func failClosedStubs(cfg config.Config, rec failClosedRecord, failed []string) [
 		if !cfg.Addons[name].Enabled {
 			continue
 		}
-		e, ok := rec.Addons[name]
-		if !ok || len(e.Wraps) == 0 {
-			continue
-		}
+		e := rec.Addons[name]
 		m := protocol.Manifest{
 			Name:     name,
 			Commands: append([]protocol.Command(nil), e.Commands...),
 			Wraps:    append([]protocol.Wrap(nil), e.Wraps...),
+		}
+		for _, cmd := range markedWraps(cfg, name) {
+			if _, ok := wrapOf(m.Wraps, cmd); ok {
+				continue
+			}
+			m.Wraps = append(m.Wraps, protocol.Wrap{Command: cmd, FailClosed: true})
+			if !hasCommand(m.Commands, cmd) {
+				m.Commands = append(m.Commands, protocol.Command{ID: cmd, DefaultName: cmd})
+			}
+		}
+		if len(m.Wraps) == 0 {
+			continue
 		}
 		if e.Prompt != nil {
 			p := *e.Prompt
@@ -165,6 +172,19 @@ func failClosedStubs(cfg config.Config, rec failClosedRecord, failed []string) [
 		}
 		out = append(out, loadedAddon{Name: name, Stub: true, Manifest: m})
 	}
+	return out
+}
+
+// markedWraps are the wrapped commands of addon that cfg marks
+// fail_closed: true, in name order.
+func markedWraps(cfg config.Config, addon string) []string {
+	var out []string
+	for cmd := range cfg.Addons[addon].Wraps {
+		if cfg.MarkedFailClosed(addon, cmd) {
+			out = append(out, cmd)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -186,8 +206,46 @@ func failedAddons(cfg config.Config, loaded []loadedAddon) []string {
 }
 
 // failClosedWarning is the warning about an unusable record, raised only when
-// an enabled add-on failed and the record was needed to stub it.
+// an enabled add-on failed and the record was needed to stub it. Only the
+// fail_closed marks in config.yaml then still give refusing stubs.
 func failClosedWarning(err error) diag.Warning {
 	return diag.Warning{Source: "state", Path: failClosedFile,
-		Msg: fmt.Sprintf("cannot be used (%v); no refusing stubs", err)}
+		Msg: fmt.Sprintf("cannot be used (%v); stubs only from config.yaml", err)}
+}
+
+// SaveFailClosedEntry sets the record entry of add-on name from manifest m:
+// its fail-closed wraps, or no entry when m is nil or declares none. The
+// enable and disable commands call it, so the record names an add-on before
+// its first shell start (C-CR-02). A record that cannot be used is left as it
+// is and its error returned; nothing is created to hold nothing.
+func SaveFailClosedEntry(stateDir, name string, m *protocol.Manifest) error {
+	rec, raw, err := readFailClosed(stateDir)
+	if err != nil {
+		return err
+	}
+	if m != nil {
+		if e, ok := failClosedEntryOf(*m); ok {
+			rec.Addons[name] = e
+			return writeFailClosed(stateDir, rec, raw)
+		}
+	}
+	delete(rec.Addons, name)
+	return writeFailClosed(stateDir, rec, raw)
+}
+
+// writeFailClosed writes rec (atomically, 0600) unless its bytes equal raw,
+// and never creates a file to hold nothing.
+func writeFailClosed(stateDir string, rec failClosedRecord, raw []byte) error {
+	if raw == nil && len(rec.Addons) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(rec) // map keys come out sorted
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if bytes.Equal(data, raw) {
+		return nil
+	}
+	return fsutil.WriteFileAtomic(failClosedPath(stateDir), data, 0o600)
 }

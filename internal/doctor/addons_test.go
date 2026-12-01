@@ -410,3 +410,35 @@ func TestStubbedAddon(t *testing.T) {
 		t.Errorf("a stub check without a record: %+v", c)
 	}
 }
+
+// guardManifest is a loaded add-on shaped like kube: a kubectl wrapper whose
+// wrap fails closed.
+const guardManifest = `{"protocol":1,"name":"guard","version":"0.1.0","commands":[{"id":"kubectl","default_name":"kubectl"}],"wraps":[{"command":"kubectl","fail_closed":true}]}`
+
+// TestFailClosedMark (C-CR-03): a loaded add-on whose wrap fails closed but
+// that config.yaml does not mark fail_closed is reported, with the command
+// that adds the mark: without it a new machine, or a wiped state dir, would
+// not refuse kubectl before the add-on first loads. With the mark there is no
+// such check.
+func TestFailClosedMark(t *testing.T) {
+	f := newFixture(t)
+	f.addon("guard", guardManifest)
+	f.config("schema: 1\naddons:\n  guard:\n    enabled: true\n")
+	c, ok := find(f.run(), "kubectl is not marked fail_closed in config.yaml")
+	if !ok {
+		t.Fatalf("no check for the missing mark")
+	}
+	if c.Status != Warn || c.Addon != "guard" || !strings.Contains(c.Fix, "my-workspace addons enable guard") {
+		t.Errorf("mark check = %+v", c)
+	}
+	if len("  ! "+c.Message) > 80 || len("    fix: "+c.Fix) > 80 {
+		t.Errorf("a line is over 80 columns: %q / %q", c.Message, c.Fix)
+	}
+
+	g := newFixture(t)
+	g.addon("guard", guardManifest)
+	g.config("schema: 1\naddons:\n  guard:\n    enabled: true\n    wraps:\n      kubectl:\n        fail_closed: true\n")
+	if c, ok := find(g.run(), "not marked fail_closed"); ok {
+		t.Errorf("a marked wrap was reported: %+v", c)
+	}
+}

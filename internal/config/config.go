@@ -94,6 +94,21 @@ type Wrap struct {
 	Mode *string `yaml:"mode" json:"mode,omitempty"`
 	// Original names the escape-hatch function in override mode.
 	Original *string `yaml:"original" json:"original,omitempty"`
+	// FailClosed true marks the wrap as failing closed (C-CR-03): its wrapper
+	// refuses, rather than runs the real command, when the add-on cannot run,
+	// and init defines the refusing stub for it even before the add-on has
+	// ever loaded. `addons enable` writes it for a wrap whose manifest
+	// declares fail_closed, so it travels with config.yaml. false or absent
+	// leaves it to the manifest: the mark can only add fail closed, never
+	// take away what an add-on declares.
+	FailClosed *bool `yaml:"fail_closed" json:"fail_closed,omitempty"`
+}
+
+// MarkedFailClosed reports whether config.yaml marks the wrap of command cmd
+// of add-on addon fail_closed: true.
+func (c Config) MarkedFailClosed(addon, cmd string) bool {
+	w, ok := c.Addons[addon].Wraps[cmd]
+	return ok && w.FailClosed != nil && *w.FailClosed
 }
 
 // Default is the built-in configuration used when config.yaml is missing or
@@ -169,7 +184,7 @@ var (
 	topKeys   = map[string]bool{"schema": true, "core": true, "addons": true, "ui": true}
 	coreKeys  = map[string]bool{"entry_name": true, "addon_timeout": true, "install_source": true}
 	addonKeys = map[string]bool{"enabled": true, "commands": true, "wraps": true, "settings": true}
-	wrapKeys  = map[string]bool{"mode": true, "original": true}
+	wrapKeys  = map[string]bool{"mode": true, "original": true, "fail_closed": true}
 )
 
 // Load reads config.yaml from dir. A missing, 0-byte or comment-only file yields

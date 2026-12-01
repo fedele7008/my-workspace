@@ -336,3 +336,24 @@ func TestMergeConfigBlankIsUnset(t *testing.T) {
 		})
 	}
 }
+
+// TestMergeConfigFailClosedTravels (C-CR-03): the fail_closed mark addons
+// enable writes into config.yaml reaches the new machine with the bundle,
+// also into a config.yaml that already enables the add-on, so its first
+// shell start refuses kubectl before kube has ever loaded there.
+func TestMergeConfigFailClosedTravels(t *testing.T) {
+	const bundle = "schema: 1\naddons:\n  kube:\n    enabled: true\n    wraps:\n      kubectl:\n        mode: override\n        original: kubectl-ordinary\n        fail_closed: true\n"
+	for _, existing := range []string{
+		"",
+		"schema: 1\naddons:\n  kube:\n    enabled: true\n",
+		"schema: 1\naddons:\n  kube:\n    enabled: true\n    wraps:\n      kubectl:\n        mode: override\n",
+	} {
+		out, _, err := MergeConfig([]byte(existing), []byte(bundle))
+		if err != nil {
+			t.Fatalf("merge onto %q: %v", existing, err)
+		}
+		if !strings.Contains(string(out), "fail_closed: true") {
+			t.Errorf("merge onto %q lost the mark:\n%s", existing, out)
+		}
+	}
+}

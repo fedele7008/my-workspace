@@ -505,7 +505,7 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	enabled := s.cfg.Addons[name].Enabled
 	if enabled && len(rawRenames) == 0 {
 		fmt.Fprintf(out, "add-on %s is already enabled\n", name)
-		return nil
+		return s.markFailClosed(out, name)
 	}
 	m, exe, err := s.manifestOf(name)
 	if err != nil {
@@ -591,10 +591,12 @@ func runAddonsEnable(cmd *cobra.Command, name string, yes bool, rawRenames, rawS
 	if !enabled {
 		edits = append(edits, wrapEdits(s.cfg, name, m)...)
 	}
+	edits = append(edits, failClosedEdits(s.cfg, name, m)...)
 	edits = append(edits, fillEdits(name, &m)...)
 	if err := s.write(edits); err != nil {
 		return err
 	}
+	s.recordFailClosed(name, &m)
 	fmt.Fprintf(out, "open a new shell or run 'exec $SHELL' to get: %s\n", matcher.Sanitize(strings.Join(names, ", ")))
 	return nil
 }
@@ -667,10 +669,12 @@ func (s *addonSession) finishEnable(out io.Writer, name string, m protocol.Manif
 		}
 	}
 	edits = append(edits, wrapEdits(s.cfg, name, m)...)
+	edits = append(edits, failClosedEdits(s.cfg, name, m)...)
 	edits = append(edits, fillEdits(name, &m)...)
 	if err := s.write(edits); err != nil {
 		return err
 	}
+	s.recordFailClosed(name, &m)
 	fmt.Fprintf(out, "open a new shell or run 'exec $SHELL' to get: %s\n", matcher.Sanitize(strings.Join(final, ", ")))
 	return nil
 }
@@ -744,6 +748,7 @@ func runAddonsDisable(cmd *cobra.Command, name string) error {
 	if err := s.write(append([]configEdit{enabledEdit(name, false)}, fillEdits(name, declared)...)); err != nil {
 		return err
 	}
+	s.recordFailClosed(name, nil)
 	fmt.Fprintf(out, "add-on %s disabled; its commands and settings are kept in config.yaml\n", name)
 	fmt.Fprintln(out, "functions stay defined in open shells until you open a new one")
 	return nil
@@ -854,6 +859,9 @@ func applyEdits(old config.Config, edits []configEdit) config.Config {
 				w.Mode = &v
 			case "original":
 				w.Original = &v
+			case "fail_closed":
+				b := v == "true"
+				w.FailClosed = &b
 			}
 			wm[e.path[3]] = w
 			a.Wraps = wm
@@ -1418,4 +1426,62 @@ func wrapEdits(cfg config.Config, name string, m protocol.Manifest) []configEdit
 			configEdit{path: append(base[:4:4], "original"), value: w.Original, tag: "!!str"})
 	}
 	return out
+}
+
+// failClosedEdits mark fail_closed: true on every wrap whose manifest declares
+// fail_closed and that config.yaml does not mark yet (C-CR-03), whether or not
+// its wraps block exists; nothing else in the block is touched. The mark lets
+// init refuse the wrapped command at a shell start where the add-on has never
+// loaded, and it travels with config.yaml to a new machine.
+func failClosedEdits(cfg config.Config, name string, m protocol.Manifest) []configEdit {
+	var out []configEdit
+	for _, w := range m.Wraps {
+		if !w.FailClosed || cfg.MarkedFailClosed(name, w.Command) || !hasManifestCommand(m, w.Command) {
+			continue
+		}
+		out = append(out, configEdit{path: []string{"addons", name, "wraps", w.Command, "fail_closed"}, value: "true", tag: "!!bool"})
+	}
+	return out
+}
+
+func hasManifestCommand(m protocol.Manifest, id string) bool {
+	for _, c := range m.Commands {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// markFailClosed adds the missing fail_closed marks of an add-on that is
+// already enabled, one line per mark, and records its fail-closed wraps; an
+// enable from before the mark existed is completed this way. An add-on whose
+// manifest cannot be read is left as it is.
+func (s *addonSession) markFailClosed(out io.Writer, name string) error {
+	m, _, err := s.loadManifest(name)
+	if err != nil {
+		return nil
+	}
+	edits := failClosedEdits(s.cfg, name, m)
+	if len(edits) > 0 {
+		if err := s.write(edits); err != nil {
+			return err
+		}
+		for _, e := range edits {
+			fmt.Fprintf(out, "%s marked fail_closed in config.yaml\n", matcher.Sanitize(e.path[3]))
+		}
+	}
+	s.recordFailClosed(name, &m)
+	return nil
+}
+
+// recordFailClosed brings the add-on's entry in the fail-closed record up to
+// date with m (nil drops it), so a config.yaml that breaks before the next
+// shell start still has its wrapped commands refused (C-CR-02). A failure only
+// costs a warning: the fail_closed marks in config.yaml already cover a
+// config that loads.
+func (s *addonSession) recordFailClosed(name string, m *protocol.Manifest) {
+	if err := initgen.SaveFailClosedEntry(s.dirs.State, name, m); err != nil {
+		fmt.Fprintf(s.cmd.ErrOrStderr(), "my-workspace: warning: fail-closed record not updated: %s\n", matcher.Sanitize(err.Error()))
+	}
 }

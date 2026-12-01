@@ -159,3 +159,67 @@ func removeSnapshots(t *testing.T, f *fixture) {
 		}
 	}
 }
+
+// kubeMarked is config.yaml with kube enabled and its kubectl wrap marked
+// fail_closed, as addons enable writes it (C-CR-03).
+const kubeMarked = "schema: 1\naddons:\n  kube:\n    enabled: true\n    wraps:\n      kubectl:\n        mode: override\n        original: kubectl-ordinary\n        fail_closed: true\n"
+
+// TestFailClosedFromConfig (C-CR-03): a wrap marked fail_closed in config.yaml
+// fails closed before the add-on has ever loaded. An enabled add-on that does
+// not load and has no record entry (first start after enable, a new machine,
+// a wiped state dir, an unusable record) gets the refusing stub from config,
+// with the config's names. The mark also makes a loaded wrapper fail closed
+// when its manifest does not say so (a stricter choice is the user's), and a
+// disabled add-on gets nothing.
+func TestFailClosedFromConfig(t *testing.T) {
+	t.Run("never loaded", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeMarked)
+		withLoader(t, failedLoad("kube"))
+		script, stderr := f.generate(extra)
+		wantStub(t, script, stderr)
+		if exists(rec) {
+			t.Errorf("a start where nothing loaded wrote the record: %s", readFile(t, rec))
+		}
+	})
+	t.Run("renamed hatch", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, strings.Replace(kubeMarked, "original: kubectl-ordinary", "original: kraw", 1))
+		withLoader(t, failedLoad("kube"))
+		script, _ := f.generate(extra)
+		if !strings.Contains(script, "function kraw {") || !strings.Contains(script, "reachable as ''kraw'") {
+			t.Errorf("the stub does not use the configured escape hatch:\n%s", script)
+		}
+	})
+	t.Run("unusable record", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeMarked)
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withLoader(t, failedLoad("kube"))
+		script, stderr := f.generate(extra)
+		if !strings.Contains(script, "function kubectl {") {
+			t.Errorf("an unusable record cost the stub config.yaml asks for:\n%s", script)
+		}
+		if !strings.Contains(stderr, failClosedFile) {
+			t.Errorf("no warning about the unusable record:\n%s", stderr)
+		}
+	})
+	t.Run("disabled", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, strings.Replace(kubeMarked, "enabled: true", "enabled: false", 1))
+		withLoader(t, loaded())
+		script, stderr := f.generate(extra)
+		if strings.Contains(script, "kubectl") || strings.Contains(stderr, "refuses") {
+			t.Errorf("a disabled add-on got a stub:\n%s\nstderr: %s", script, stderr)
+		}
+	})
+	t.Run("mark on a loaded wrap", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, "schema: 1\naddons:\n  rbt:\n    enabled: true\n    wraps:\n      rbt:\n        fail_closed: true\n")
+		withLoader(t, loaded(plainRbt()))
+		script, _ := f.generate(extra)
+		if !strings.Contains(script, "--fail-closed 'rbt'") {
+			t.Errorf("a wrap marked fail_closed in config.yaml does not fail closed:\n%s", script)
+		}
+	})
+}

@@ -110,9 +110,10 @@ func wrapMode(cfg config.Config, addon string, w protocol.Wrap) (mode string, ok
 
 // wrapFailsClosed reports whether the manifest wrap w of addon fails closed:
 // its wrapper refuses, rather than runs the real command, when the add-on
-// cannot run.
-func wrapFailsClosed(_ config.Config, _ string, w protocol.Wrap) bool {
-	return w.FailClosed
+// cannot run. The manifest declares it, or config.yaml marks it with
+// fail_closed: true (C-CR-03); the mark can only add it.
+func wrapFailsClosed(cfg config.Config, addon string, w protocol.Wrap) bool {
+	return w.FailClosed || cfg.MarkedFailClosed(addon, w.Command)
 }
 
 // originalClaimant builds the claim of the escape-hatch function of the wrap of

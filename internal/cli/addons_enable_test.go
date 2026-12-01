@@ -1906,3 +1906,88 @@ func TestEnableWrapFailClosedListing(t *testing.T) {
 		t.Errorf("%q: a wrap without fail_closed lists the fails-closed line:\n%s", args, out)
 	}
 }
+
+// TestEnableMarksFailClosed (C-CR-03): enabling an add-on whose wrap fails
+// closed marks that wrap fail_closed: true in config.yaml, which travels with
+// the file, and records it in the state dir's fail-closed record, so a shell
+// start where the add-on has never loaded still refuses. An existing wraps
+// block keeps its values and only gains the mark. `addons enable` on an
+// enabled add-on adds a missing mark; disable drops the record entry. A wrap
+// that does not fail closed (rbt) gets no mark.
+func TestEnableMarksFailClosed(t *testing.T) {
+	setup := func(t *testing.T, start string) (cfg, rec string) {
+		cfg, bin := wrapEnv(t, false)
+		writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-kube", failClosedAddon)
+		writeExe(t, bin, "kubectl", "#!/bin/sh\n")
+		writeConfig(t, cfg, start)
+		stubConfirm(t, func(string) (bool, bool) { t.Error("asked although --yes"); return true, true })
+		return cfg, filepath.Join(os.Getenv("MW_STATE_DIR"), "failclosed-wraps.json")
+	}
+	marked := func(t *testing.T) bool {
+		t.Helper()
+		cfg, _, err := config.Load(os.Getenv("MW_CONFIG_DIR"))
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		return cfg.MarkedFailClosed("kube", "kubectl")
+	}
+	enable := []string{"addons", "enable", "kube", "--yes", "--allow-shadow", "kubectl"}
+
+	t.Run("fresh enable", func(t *testing.T) {
+		_, rec := setup(t, "schema: 1\n")
+		if rc, _, errb := runCLI(enable...); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if !marked(t) {
+			t.Errorf("kubectl is not marked fail_closed")
+		}
+		data, err := os.ReadFile(rec)
+		if err != nil || !strings.Contains(string(data), `"kube"`) || !strings.Contains(string(data), `"fail_closed":true`) {
+			t.Errorf("the record does not name kube's kubectl: %q (%v)", data, err)
+		}
+		rc, _, errb := runCLI("addons", "disable", "kube")
+		if rc != 0 {
+			t.Fatalf("disable: rc = %d, stderr = %q", rc, errb)
+		}
+		if data, _ := os.ReadFile(rec); strings.Contains(string(data), `"kube"`) {
+			t.Errorf("disable kept kube's record entry: %s", data)
+		}
+	})
+	t.Run("existing block", func(t *testing.T) {
+		cfg, _ := setup(t, "schema: 1\naddons:\n  kube:\n    enabled: false\n    wraps:\n      kubectl:\n        mode: side-by-side\n")
+		if rc, _, errb := runCLI(enable...); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if !marked(t) {
+			t.Errorf("kubectl is not marked fail_closed:\n%s", readConfig(t, cfg))
+		}
+		if w := loadAddon(t, "kube").Wraps["kubectl"]; w.Mode == nil || *w.Mode != config.WrapSideBySide {
+			t.Errorf("the side-by-side mode was not kept: %+v", w)
+		}
+	})
+	t.Run("already enabled", func(t *testing.T) {
+		_, _ = setup(t, "schema: 1\naddons:\n  kube:\n    enabled: true\n")
+		rc, out, errb := runCLI(enable...)
+		if rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if !marked(t) || !strings.Contains(out, "kubectl marked fail_closed in config.yaml") {
+			t.Errorf("the missing mark was not added (out %q)", out)
+		}
+		rc, out, _ = runCLI(enable...)
+		if rc != 0 || strings.Contains(out, "marked") || !strings.Contains(out, "already enabled") {
+			t.Errorf("a second run: rc = %d, out = %q", rc, out)
+		}
+	})
+	t.Run("rbt has no mark", func(t *testing.T) {
+		cfg, _ := wrapEnv(t, true)
+		writeConfig(t, cfg, "schema: 1\n")
+		stubConfirm(t, func(string) (bool, bool) { return true, true })
+		if rc, _, errb := runCLI("addons", "enable", "rbt", "--yes", "--allow-shadow", "rbt"); rc != 0 {
+			t.Fatalf("rc = %d, stderr = %q", rc, errb)
+		}
+		if got := readConfig(t, cfg); strings.Contains(got, "fail_closed") {
+			t.Errorf("rbt's wrap was marked fail_closed:\n%s", got)
+		}
+	})
+}
