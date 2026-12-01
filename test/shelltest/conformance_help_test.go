@@ -30,10 +30,16 @@ type confAddon struct {
 	// judge and not a usage error (the rbt wrapper, RBT-05). Its -h, --help and
 	// help checks, and every sub-command's bad-flag check, still run.
 	PassThrough map[string]bool
+	// HelpToWrapped names the wrapped program of the command ids whose bare
+	// -h, --help and help go to that program unchanged (the kube guard hands
+	// them to kubectl, whose own help is what the user asked for). Those three
+	// checks then run with the fake programs first on PATH and require the
+	// call to reach the program as typed, exit 0 and say nothing of its own.
+	HelpToWrapped map[string]string
 }
 
-// confAddons is every add-on that ships in this repository. Phases 5 and 6 add
-// the kube and env add-ons here (rbt is the row below): a row is all an add-on
+// confAddons is every add-on that ships in this repository. Phase 6 adds the
+// env add-on here (rbt and kube are the rows below): a row is all an add-on
 // needs to be proven against the same rules.
 var confAddons = []confAddon{
 	{
@@ -59,6 +65,17 @@ var confAddons = []confAddon{
 		},
 		ConfigBody:  "schema: 1\nprofiles:\n  - name: work\n    server: https://rb.test\n",
 		PassThrough: map[string]bool{"rbt": true},
+	},
+	{
+		Name: "kube",
+		Commands: map[string][]string{
+			"kube":    {"", "add", "import", "ls", "rm", "prod", "status", "color"},
+			"switch":  {""},
+			"kubectl": {""},
+		},
+		ConfigBody:    "schema: 1\nclusters:\n  - name: dev-us\n    kubeconfig: ~/kc/dev.yaml\n    context: dev-us\n",
+		PassThrough:   map[string]bool{"kubectl": true},
+		HelpToWrapped: map[string]string{"kubectl": "kubectl"},
 	},
 }
 
@@ -104,9 +121,33 @@ func confNames(a confAddon) map[string]string {
 	return names
 }
 
+// confHelpToWrapped checks a command whose bare -h, --help and help belong to
+// the program it wraps: with the fake programs first on PATH each call exits
+// 0, prints nothing of its own and reaches the fake as `prog <ask>`.
+func confHelpToWrapped(t *testing.T, h *Home, a confAddon, env []string, id, prog string) {
+	t.Helper()
+	logPath := h.Path("tmp/fake-" + id + ".log")
+	callEnv := append(slices.Clone(env), fakePATH, "MW_FAKE_LOG="+logPath)
+	for _, ask := range []string{"-h", "--help", "help"} {
+		_ = os.Remove(logPath)
+		r := confExec(t, h, a, callEnv, "", protocol.VerbRun, id, "--", ask)
+		logged, _ := os.ReadFile(logPath)
+		switch want := prog + "\x00" + ask + "\x00\n"; {
+		case r.RC != 0:
+			t.Errorf("%s/ %s: rc = %d, want 0 (stderr %q)", id, ask, r.RC, r.Stderr)
+		case string(logged) != want:
+			t.Errorf("%s/ %s: the fake %s saw %q, want %q", id, ask, prog, logged, want)
+		case r.Stdout != "" || r.Stderr != "":
+			t.Errorf("%s/ %s: the add-on printed stdout %q, stderr %q; want nothing", id, ask, r.Stdout, r.Stderr)
+		}
+	}
+}
+
 // TestAddonConformanceHelp (D-10, T-03.2-58): every in-repo add-on declares help
 // and complete, every command and sub-command answers -h, --help and help with
-// exit 0 and its usage on stdout under the user's name, a bad flag gives the
+// exit 0 and its usage on stdout under the user's name (a guard whose bare
+// command hands them to the program it wraps is checked by confHelpToWrapped
+// instead), a bad flag gives the
 // three-line usage error and exit 2, __complete answers one JSON object that lists
 // the sub-commands, and a declared __validate accepts a valid file.
 func TestAddonConformanceHelp(t *testing.T) {
@@ -161,6 +202,10 @@ func TestAddonConformanceHelp(t *testing.T) {
 						display, subArgs = name+" "+sub, []string{sub}
 					}
 					label := id + "/" + sub
+					if prog := a.HelpToWrapped[id]; sub == "" && prog != "" {
+						confHelpToWrapped(t, h, a, env, id, prog)
+						continue
+					}
 					for _, ask := range []string{"-h", "--help", "help"} {
 						args := append([]string{protocol.VerbRun, id, "--"}, append(slices.Clone(subArgs), ask)...)
 						r := confExec(t, h, a, env, "", args...)
