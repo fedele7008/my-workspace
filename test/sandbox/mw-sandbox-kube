@@ -129,11 +129,15 @@ ck() {
 
 # ---- processes ---------------------------------------------------------------
 
+# alive PID: the process exists and is neither a zombie nor being reaped. A
+# status file that cannot be read means it just went away (a race that makes a
+# process look alive for one more check if this is not handled).
 alive() {
 	kill -0 "$1" 2>/dev/null || return 1
-	if [ -r "/proc/$1/status" ] && grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null; then
-		return 1
-	fi
+	_st=$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$1/status" 2>/dev/null) || return 1
+	case $_st in
+	"" | Z | X) return 1 ;;
+	esac
 	return 0
 }
 cmd0() { { tr '\0' '\n' <"/proc/$1/cmdline" | sed -n 1p; } 2>/dev/null; }
