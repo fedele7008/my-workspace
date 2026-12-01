@@ -38,6 +38,9 @@ grep '^    wraps:$' xdg/config/my-workspace/config.yaml
 grep '^      kubectl:$' xdg/config/my-workspace/config.yaml
 grep '^        mode: override$' xdg/config/my-workspace/config.yaml
 grep '^        original: kubectl-ordinary$' xdg/config/my-workspace/config.yaml
+# C-CR-03: the wrap is marked fail_closed, so a shell start where kube has
+# never loaded still refuses kubectl, and the mark travels with config.yaml.
+grep '^        fail_closed: true$' xdg/config/my-workspace/config.yaml
 grep '^# my-workspace configuration' xdg/config/my-workspace/config.yaml
 
 # A new shell's init defines the guard, the escape hatch, kube, kc and the
