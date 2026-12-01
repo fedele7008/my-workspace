@@ -153,3 +153,26 @@ func TestGlobalBannerRedacted(t *testing.T) {
 		t.Errorf("the global banner lost its wording or color:\n%q", b)
 	}
 }
+
+// TestBannerRedactsCredentialFlags (A-IN-02): the command line on the
+// terminal (scrollback, a shared screen) never shows the value of --token,
+// --password, --username or --client-key, in either form; the argv kubectl
+// runs with is not touched.
+func TestBannerRedactsCredentialFlags(t *testing.T) {
+	args := []string{"--token=fake-token-for-tests", "delete", "pod", "x", "--password", "fake-pass-for-tests",
+		"--username=fake-user", "--client_key", "/k/fake.key", "-n", "shop", "--token="}
+	keep := append([]string(nil), args...)
+	b := confirmBanner(bannerProduction, "prod-eu", "", args, false)
+	for _, secret := range []string{"fake-token-for-tests", "fake-pass-for-tests", "fake-user", "/k/fake.key"} {
+		if strings.Contains(b, secret) {
+			t.Errorf("the banner shows %q:\n%s", secret, b)
+		}
+	}
+	want := "  kubectl '--token=<redacted>' delete pod x --password '<redacted>' '--username=<redacted>' --client_key '<redacted>' -n shop '--token='\n"
+	if !strings.Contains(b, want) {
+		t.Errorf("the command line is not %q:\n%s", want, b)
+	}
+	if strings.Join(args, "\x00") != strings.Join(keep, "\x00") {
+		t.Errorf("the argv changed: %q", args)
+	}
+}

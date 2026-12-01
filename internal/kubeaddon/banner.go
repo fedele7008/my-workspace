@@ -40,8 +40,9 @@ const (
 // terminal controls (matcher.Sanitize), and the server loses any user:password@
 // part (Pitfall 9, T-05-28, T-05-55). Each argument is quoted for display with
 // shellarg.Quote, which shows an argument holding unprintable characters as a
-// placeholder rather than a misleading cleaned word; the argv kubectl runs with
-// is never changed.
+// placeholder rather than a misleading cleaned word, and a credential flag's
+// value is shown as <redacted> (shownArgv); the argv kubectl runs with is
+// never changed.
 func confirmBanner(kind, name, server string, argv []string, color bool, notes ...string) string {
 	red := func(s string) string {
 		if color {
@@ -73,14 +74,46 @@ func confirmBanner(kind, name, server string, argv []string, color bool, notes .
 		}
 	}
 	if argv != nil {
-		words := []string{"kubectl"}
-		for _, w := range argv {
-			words = append(words, shellarg.Quote(w))
-		}
-		b.WriteString("  " + strings.Join(words, " ") + "\n")
+		b.WriteString("  " + strings.Join(append([]string{"kubectl"}, shownArgv(argv)...), " ") + "\n")
 	}
 	b.WriteString("\n  " + ask + "\n  > ")
 	return b.String()
+}
+
+// credentialFlags are the flags whose value the banner never shows
+// (A-IN-02): a bearer token, basic-auth user and password, and the client
+// key's path.
+var credentialFlags = setOf("--token", "--password", "--username", "--client-key")
+
+// redacted stands for a credential value in the banner.
+const redacted = "<redacted>"
+
+// shownArgv is argv as the banner shows it: each word quoted for display
+// with shellarg.Quote, and the value of a credential flag (credentialFlags,
+// read with an underscore as a dash, as kubectl does), attached or the next
+// word, replaced by <redacted>. argv itself is never changed.
+func shownArgv(argv []string) []string {
+	words := make([]string, 0, len(argv))
+	hideNext := false
+	for _, w := range argv {
+		if hideNext {
+			words, hideNext = append(words, shellarg.Quote(redacted)), false
+			continue
+		}
+		name, val, has := strings.Cut(normFlag(w), "=")
+		switch {
+		case !credentialFlags[name]:
+			words = append(words, shellarg.Quote(w))
+		case has && val != "":
+			flag, _, _ := strings.Cut(w, "=")
+			words = append(words, shellarg.Quote(flag+"="+redacted))
+		case has:
+			words = append(words, shellarg.Quote(w))
+		default:
+			words, hideNext = append(words, shellarg.Quote(w)), true
+		}
+	}
+	return words
 }
 
 // shownServer is a server URL for the banner: cleaned of terminal controls and
