@@ -328,8 +328,9 @@ users:
 // kc --unset show the global [k8s:PROD dev-us*]. With the state dir's kube
 // folder read-only, a registry edit still succeeds, warns naming status, and
 // leaves no stale index, so the prompt shows the red [k8s:?]; kube status
-// heals it once the folder is writable again. bash and fish run in lane
-// latest, bash and zsh in lane min.
+// heals it once the folder is writable again. kube color staging yellow then
+// kc staging prints it in yellow, and NO_COLOR prints no escape. bash and
+// fish run in lane latest, bash and zsh in lane min.
 func TestKubePromptLive(t *testing.T) {
 	RequireContainer(t)
 	var shells []Shell
@@ -422,4 +423,15 @@ func kubePromptLiveIn(t *testing.T, sh Shell) {
 	}
 	run("kube status")
 	checkPrompt(t, sh, promptCase{name: "healed by kube status", text: "[k8s:dev-us*]"}, livePrompt(t, s, h, sh, false))
+
+	// kube color (D-16): a non-production cluster shows its own color, and
+	// NO_COLOR prints no escape at all.
+	run("kube add staging '" + h.Path("kc/staging.yaml") + "'")
+	run("kube prod off staging --yes")
+	run("kube color staging yellow")
+	run("kc staging")
+	checkPrompt(t, sh, promptCase{name: "kube color staging yellow", text: "[k8s:staging]", sgr: "33"}, livePrompt(t, s, h, sh, false))
+	if got := livePrompt(t, s, h, sh, true); strings.ContainsRune(got, '\x1b') || got != "[k8s:staging]" {
+		t.Errorf("with NO_COLOR the prompt printed %q, want [k8s:staging] without escapes", got)
+	}
 }
