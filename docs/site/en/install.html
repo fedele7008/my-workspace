@@ -87,10 +87,11 @@
 </ul>
 <p>You do not need Go. It is needed only to <a href="#build-from-source">build from source</a>.</p>
 <h2 id="install-with-one-command"><a class="anchor" href="#install-with-one-command">Install with one command</a></h2>
-<p>Copy this line into a terminal. It installs my-workspace with the repo and rbt add-ons:</p>
-<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<p>Copy this line into a terminal. It installs my-workspace with the repo, rbt and kube add-ons:</p>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt,kube</code></pre>
 <p>No <code>curl</code>? <code>wget</code> does the same job:</p>
-<pre><code>wget -qO- https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<pre><code>wget -qO- https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt,kube</code></pre>
+<p>You may name only the add-ons you want, such as <code>--addons repo</code>. The rbt add-on needs <code>rbt</code> (RBTools) on your <code>PATH</code> and the kube add-on needs <code>kubectl</code>. An add-on whose command is missing stays installed but off until you install that command and run <code>my-workspace addons enable</code>.</p>
 <p>Everything after <code>sh -s --</code> goes to <code>my-workspace install</code> unchanged, so every install flag on this page also works here. For example, <code>--addons all</code> installs every add-on the release carries:</p>
 <pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
 <p>This is what happens, in order:</p>
@@ -104,13 +105,13 @@
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
 <span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/fedele7008/my-workspace/releases/latest/download</span>
-<span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
-<span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
-<span class="e">my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
+<span class="e">core 0.2.0 (new) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.2.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
+<span class="e">my-workspace-repo 0.2.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
 <span class="e">  repo  manage repo profiles or jump to one  (command repo)</span>
 <span class="e">  rj  jump to a repo profile  (command jump)</span>
 enable add-on repo? [y/N] y</code></pre>
-<figcaption>The start of a first install with one add-on. With --addons repo,rbt the rbt add-on gets the same lines and the same question.</figcaption>
+<figcaption>The start of a first install with one add-on. With --addons repo,rbt,kube the rbt and kube add-ons get the same lines and the same question, plus one more question before each takes over the name <code>rbt</code> or <code>kubectl</code>.</figcaption>
 </figure>
 <p>Every message goes to <a href="glossary.html#stdout-and-stderr">stderr</a>. When the installer is done, it prints <code>open a new terminal (or run exec $SHELL) to get the new functions</code>. Your functions exist only in shells that start after the install.</p>
 <p>This table shows what was written where. Nothing outside your home directory changes.</p>
@@ -198,11 +199,11 @@ Add the my-workspace hook to these files? [y/N] y
 <p>Open a new terminal. Then run:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw version
-my-workspace 0.1.0 (protocol 1)
+my-workspace 0.2.0 (protocol 1)
 <span class="p">$ </span>mw addons list
 name  installed  enabled  version  source
-rbt   yes        yes      0.1.0    embedded
-repo  yes        yes      0.1.0    embedded</code></pre>
+rbt   yes        yes      0.2.0    embedded
+repo  yes        yes      0.2.0    embedded</code></pre>
 <figcaption>embedded means the add-on came from the copy inside the core file.</figcaption>
 </figure>
 <p><code>mw</code> is the entry function, your direct line to the core. It passes everything on, so <code>mw addons list</code> is the same as <code>my-workspace addons list</code>. To check the whole setup, run <code>mw doctor</code>. Its Install section reads the install record.</p>
@@ -225,7 +226,7 @@ chmod +x my-workspace_linux_amd64
 <ul>
 <li><code>install.sh</code>, the script of the one-command install</li>
 <li><code>my-workspace_linux_amd64</code> and <code>my-workspace_linux_arm64</code>, the core</li>
-<li>one file per add-on and CPU, named like <code>my-workspace-repo_0.1.0_linux_amd64</code></li>
+<li>one file per add-on and CPU, named like <code>my-workspace-repo_0.2.0_linux_amd64</code></li>
 <li><code>checksums.txt</code>, the sha256 of every file</li>
 <li><code>manifest.json</code>, the versions and the add-on details</li>
 </ul>
@@ -235,9 +236,9 @@ chmod +x my-workspace_linux_amd64
 <p>Without <code>{version}</code>, the files in the folder must be the release you ask for. A download of another version from that folder is refused, so files from two releases are never mixed.</p>
 <h3 id="point-my-workspace-at-the-mirror"><a class="anchor" href="#point-my-workspace-at-the-mirror">Point my-workspace at the mirror</a></h3>
 <p>An <a href="glossary.html#install-source">install source</a> is the place my-workspace downloads release files from. There are three ways to name one.</p>
-<p><code>MW_INSTALL_SOURCE</code> is an environment variable. Its value is an <code>https://</code> address (<code>http://</code> only for <code>localhost</code>), or the absolute path of a folder, such as <code>/mnt/share/my-workspace/0.1.0</code>. Both <code>install.sh</code> and the core read it. Get <code>install.sh</code> from the mirror and set the variable for the script:</p>
-<pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.1.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.1.0 sh -s -- --addons repo,rbt</code></pre>
-<p>A copy of <code>install.sh</code> taken from a mirror still points at the public release, so always set <code>MW_INSTALL_SOURCE</code> with it. When the address contains <code>{version}</code>, also set <code>MW_VERSION</code> to the release you want, such as <code>MW_VERSION=0.1.0</code>, or the script stops. The script passes its source on to the core, which writes it in the install record.</p>
+<p><code>MW_INSTALL_SOURCE</code> is an environment variable. Its value is an <code>https://</code> address (<code>http://</code> only for <code>localhost</code>), or the absolute path of a folder, such as <code>/mnt/share/my-workspace/0.2.0</code>. Both <code>install.sh</code> and the core read it. Get <code>install.sh</code> from the mirror and set the variable for the script:</p>
+<pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.2.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.2.0 sh -s -- --addons repo,rbt</code></pre>
+<p>A copy of <code>install.sh</code> taken from a mirror still points at the public release, so always set <code>MW_INSTALL_SOURCE</code> with it. When the address contains <code>{version}</code>, also set <code>MW_VERSION</code> to the release you want, such as <code>MW_VERSION=0.2.0</code>, or the script stops. The script passes its source on to the core, which writes it in the install record.</p>
 <p><code>core.install_source</code> is a setting in <code>config.yaml</code>. It is the permanent choice for later downloads on this machine, for example by <code>addons install repo@0.2.0</code>:</p>
 <pre><code class="language-yaml">schema: 1
 core:
@@ -251,7 +252,7 @@ my-workspace addons install repo@0.2.0 --from ~/Downloads/my-workspace-0.2.0.tar
 <h3 id="private-repositories"><a class="anchor" href="#private-repositories">Private repositories</a></h3>
 <p>Some mirrors and private repositories need a login. my-workspace never sends a login: it drops a name and password written in an address, and it has no setting for a token. Never put a password or token in <code>MW_INSTALL_SOURCE</code>, in <code>config.yaml</code> or in <code>--from</code>.</p>
 <p>Instead, download the release into a folder with a tool that handles the login, then install from that folder. For a private GitHub repository, the GitHub CLI <code>gh</code> does this after <code>gh auth login</code>:</p>
-<pre><code>gh release download v0.1.0 --repo fedele7008/my-workspace --dir ~/mw-release
+<pre><code>gh release download v0.2.0 --repo fedele7008/my-workspace --dir ~/mw-release
 chmod +x ~/mw-release/my-workspace_linux_amd64
 ~/mw-release/my-workspace_linux_amd64 install --from ~/mw-release</code></pre>
 <p>For a mirror behind a login, download its files with your browser or with the tool your company uses, into one folder. Then use <code>--from</code> with that folder, as above. Later add-on downloads work the same way: download the release folder first, then run <code>addons install</code> with <code>--from</code> and the folder.</p>
@@ -260,9 +261,9 @@ chmod +x ~/mw-release/my-workspace_linux_amd64
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons list
 name  installed  enabled  version  source
-kube  no         -        0.1.0    available (embedded)
-rbt   no         -        0.1.0    available (embedded)
-repo  yes        yes      0.1.0    embedded</code></pre>
+kube  no         -        0.2.0    available (embedded)
+rbt   no         -        0.2.0    available (embedded)
+repo  yes        yes      0.2.0    embedded</code></pre>
 <figcaption>kube and rbt are not installed yet, but the core carries a copy of each.</figcaption>
 </figure>
 <ul>
@@ -293,7 +294,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <li>Your <code>config.yaml</code> and your saved data stay as they are, and the shell hook is checked again.</li>
 <li>Older versions ask first, after a <code>downgrade:</code> line for each file: <code>Install the older versions above? [y/N]</code>. Without a terminal a downgrade needs <code>--yes</code>, or it exits with 2 and changes nothing.</li>
 </ul>
-<p>To install a particular release with the one-command install, set <code>MW_VERSION</code>, such as <code>MW_VERSION=0.1.0</code>, in front of <code>sh</code>. Open a new terminal after any upgrade, so your shell calls the new core.</p>
+<p>To install a particular release with the one-command install, set <code>MW_VERSION</code>, such as <code>MW_VERSION=0.2.0</code>, in front of <code>sh</code>. Open a new terminal after any upgrade, so your shell calls the new core.</p>
 <h2 id="install-for-all-users-with-sudo"><a class="anchor" href="#install-for-all-users-with-sudo">Install for all users with sudo</a></h2>
 <p>To share one copy with everyone on the machine, install it under <code>/usr/local</code> as root:</p>
 <pre><code>sudo ./my-workspace_linux_amd64 install --prefix /usr/local --addons all</code></pre>
@@ -412,7 +413,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p>Every Tab asks my-workspace for the choices, so a new profile completes at once, and an add-on you switch off stops offering choices at once. The functions themselves are made when a shell starts, so after you enable an add-on or choose a new function name, open a new shell. An add-on that does not answer within half a second, or that does not support completion, offers nothing, and your shell goes on as if there were no completion. The commands of the repo add-on are listed in <a href="addon-repo.html#tab-completion-for-repos">Tab completion for repos</a>.</p>
 <h2 id="rebuilding-or-moving-the-core"><a class="anchor" href="#rebuilding-or-moving-the-core">Rebuilding or moving the core</a></h2>
 <p>Your functions call the core by its full path, with symlinks resolved. A shell that started before you moved or replaced the core keeps calling the old path, so open a new shell afterwards.</p>
-<p>To replace the installed core, run <code>install</code> from the new file rather than copying it by hand. Then the install record, the add-ons and the shell hook stay in step. A release build reports its version, such as <code>0.1.0</code>. A plain build reports <code>dev</code>, which the installer treats as an unknown version: it replaces the file and never calls it a downgrade.</p>
+<p>To replace the installed core, run <code>install</code> from the new file rather than copying it by hand. Then the install record, the add-ons and the shell hook stay in step. A release build reports its version, such as <code>0.2.0</code>. A plain build reports <code>dev</code>, which the installer treats as an unknown version: it replaces the file and never calls it a downgrade.</p>
 <h2 id="move-to-a-new-machine"><a class="anchor" href="#move-to-a-new-machine">Move to a new machine</a></h2>
 <p>A new computer should not mean setting everything up again by hand. Two commands do the move. <code>my-workspace export</code> on the old machine writes one file, and <code>my-workspace import</code> on the new machine reads it.</p>
 <pre><code>my-workspace export alice.mwbundle
@@ -483,7 +484,7 @@ Bundle password:
 bundle:    alice.mwbundle
 created:   2026-11-22T09:30:12Z by alice@laptop (home /home/alice)
 tool:      my-workspace dev (protocol 1), format 1
-add-ons:   repo 0.1.0 (2 profiles)
+add-ons:   repo 0.2.0 (2 profiles)
 checksums: OK (2 files)
 secrets:   1 url-credential (repo: prod)
 shells:    bash

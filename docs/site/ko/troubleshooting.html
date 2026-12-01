@@ -85,7 +85,7 @@ Config
   ✓ config.yaml valid (schema 1)
 
 Add-ons
-  ✓ repo 0.1.0: protocol 1
+  ✓ repo 0.2.0: protocol 1
 
 Names
   ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
@@ -101,7 +101,7 @@ repo
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
 NAME  STATE    FUNCTIONS  PATH                                                        STATUS
-repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.2.0 (protocol 1)</code></pre>
 <figcaption>정상 상태예요. repo 애드온이 켜져 있고 질문에 제대로 답했어요.</figcaption>
 </figure>
 <p><code>mw</code>는 <a href="glossary.html#core">코어(core)</a> 프로그램을 짧게 부르는 <a href="glossary.html#entry-function">진입 함수(entry function)</a>라서 <code>my-workspace addons</code>도 같은 표를 보여 줘요. 이 표에는 코어가 찾은 <a href="glossary.html#add-on">애드온(add-on)</a>이 모두 나와요. <code>enabled</code>는 직접 켜 둔 애드온이고, <code>ok</code>는 문제없이 불러왔다는 표시예요. 그다음 아래에서 해당하는 경고나 증상을 찾아보세요.</p>
@@ -121,7 +121,7 @@ Config
   ✓ config.yaml valid (schema 1)
 
 Add-ons
-  ✓ repo 0.1.0: protocol 1
+  ✓ repo 0.2.0: protocol 1
 
 Names
   ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
@@ -192,7 +192,7 @@ repo
     "section": "Add-ons",
     "addon": "repo",
     "status": "ok",
-    "message": "repo 0.1.0: protocol 1"
+    "message": "repo 0.2.0: protocol 1"
   }
 ]</code></pre>
 <figcaption>출력을 줄였어요. 실제로는 점검마다 객체 하나가 나와요.</figcaption>
@@ -419,7 +419,7 @@ curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/i
 </figure>
 <p><strong>원인:</strong> 실행한 코어는 소스에서 평범한 <code>go build</code>로 만든 거예요. 이런 빌드는 버전을 <code>dev</code>로 알려 주고 애드온을 담고 있지 않아서, 설치할 복사본도 내려받을 버전도 없어요.</p>
 <p><strong>해결:</strong> 대신 릴리스 파일로 설치하세요. <a href="install.html#install-from-a-downloaded-file">내려받은 파일로 설치하기</a>를 보세요. my-workspace를 직접 빌드해서 쓴다면 버전과 출처를 정해 주세요.</p>
-<pre><code>my-workspace addons install repo@0.1.0 --from /mnt/share/my-workspace/0.1.0</code></pre>
+<pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0</code></pre>
 <p>소스 체크아웃에서 <code>make build-embedded</code>를 실행하면 애드온을 담은 코어가 <code>build/my-workspace_linux_amd64</code>로 만들어져요. 빌드에 관한 더 자세한 내용은 <a href="contributing.html">기여 가이드</a>에 있어요.</p>
 <h3 id="hidden-leftovers-in-the-add-on-folder"><a class="anchor" href="#hidden-leftovers-in-the-add-on-folder">애드온 폴더에 숨은 찌꺼기가 남았을 때</a></h3>
 <p><strong>증상:</strong> <code>ls -a ~/.local/lib/my-workspace/addons</code>에 이름이 <code>.mw-stage-</code>로 시작하는 숨은 폴더나, <code>.download-</code>와 숫자로 끝나는 숨은 파일이 보여요.</p>

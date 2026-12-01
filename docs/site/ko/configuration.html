@@ -516,7 +516,7 @@ open a new shell or run 'exec $SHELL' to get: repo, go2</code></pre>
 </tr>
 <tr>
 <td><code>MW_VERSION</code></td>
-<td><code>install.sh</code>만 읽어요. 최신 릴리스 대신 설치할 릴리스예요(예: <code>0.1.0</code>). <code>MW_INSTALL_SOURCE</code>에 <code>{version}</code>이 있으면 꼭 필요해요.</td>
+<td><code>install.sh</code>만 읽어요. 최신 릴리스 대신 설치할 릴리스예요(예: <code>0.2.0</code>). <code>MW_INSTALL_SOURCE</code>에 <code>{version}</code>이 있으면 꼭 필요해요.</td>
 </tr>
 <tr>
 <td><code>MW_DISABLE</code></td>
@@ -760,7 +760,7 @@ ui:
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
 NAME  STATE    FUNCTIONS  PATH                                                        STATUS
-repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.2.0 (protocol 1)</code></pre>
 <figcaption>PATH 열은 코어가 애드온을 찾은 위치를 보여 줘요.</figcaption>
 </figure>
 <p><strong>참고</strong></p>
@@ -810,7 +810,7 @@ repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-
 <p><strong>예시</strong></p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons enable repo --yes
-my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
+my-workspace-repo 0.2.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:
   repo  manage repo profiles or jump to one  (command repo)
   rj  jump to a repo profile  (command jump)
 <span class="e">open a new shell or run 'exec $SHELL' to get: repo, rj</span></code></pre>
@@ -939,9 +939,10 @@ functions stay defined in open shells until you open a new one</code></pre>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons list
 name  installed  enabled  version  source
-rbt   no         -        0.1.0    available (embedded)
-repo  yes        yes      0.1.0    embedded</code></pre>
-<figcaption>rbt는 아직 설치하지 않았지만, 코어 안에 복사본이 있어요.</figcaption>
+kube  no         -        0.2.0    available (embedded)
+rbt   no         -        0.2.0    available (embedded)
+repo  yes        yes      0.2.0    embedded</code></pre>
+<figcaption>kube와 rbt는 아직 설치하지 않았지만, 코어 안에 각각의 복사본이 있어요.</figcaption>
 </figure>
 <p><strong>참고</strong></p>
 <ul>
@@ -991,12 +992,12 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p><strong>예시</strong></p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons install rbt
-<span class="e">add-on rbt 0.1.0 installed from embedded</span></code></pre>
+<span class="e">add-on rbt 0.2.0 installed from embedded</span></code></pre>
 <figcaption>그다음 addons enable과 같은 목록과 질문으로 애드온을 켜요.</figcaption>
 </figure>
 <p><strong>참고</strong></p>
 <ul>
-<li>같은 버전이 이미 설치돼 있으면 <code>repo 0.1.0 is already installed</code>처럼 알려 주고 아무것도 바꾸지 않아요. 손상된 파일은 새로 바꿔 둬요.</li>
+<li>같은 버전이 이미 설치돼 있으면 <code>repo 0.2.0 is already installed</code>처럼 알려 주고 아무것도 바꾸지 않아요. 손상된 파일은 새로 바꿔 둬요.</li>
 <li>내려받은 버전은 릴리스의 <code>checksums.txt</code>와 비교하고, 내 코어와 함께 쓸 수 없으면 거절해요. <a href="install.html#what-is-checked-and-what-is-not">확인하는 것과 확인하지 않는 것</a>을 보세요.</li>
 <li>애드온을 켤 수 없으면 애드온은 설치된 채로 남고, 명령이 켜는 방법을 알려 준 뒤 1로 끝나요. 감싸는 명령이 <code>PATH</code>에 없거나, 터미널도 <code>--yes</code>도 없을 때가 그래요.</li>
 <li>이름을 빼면 터미널에서 <a href="glossary.html#picker">피커</a>가 열리고, 코어에 든 애드온 중 아직 설치하지 않은 것을 보여 줘요. Esc를 누르면 아무것도 바뀌지 않고 130으로 끝나요. 터미널이 없으면 목록을 stderr로 출력하고 75로 끝나요.</li>
@@ -1098,7 +1099,7 @@ Config
   ✓ config.yaml valid (schema 1)
 
 Add-ons
-  ✓ repo 0.1.0: protocol 1
+  ✓ repo 0.2.0: protocol 1
 
 Names
   ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
@@ -1301,7 +1302,7 @@ Bundle password:
 bundle:    alice.mwbundle
 created:   2026-11-22T09:30:12Z by alice@laptop (home /home/alice)
 tool:      my-workspace dev (protocol 1), format 1
-add-ons:   repo 0.1.0 (2 profiles)
+add-ons:   repo 0.2.0 (2 profiles)
 checksums: OK (2 files)
 secrets:   1 url-credential (repo: prod)
 shells:    bash

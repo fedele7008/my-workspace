@@ -56,6 +56,7 @@
 <p>The documentation exists in English and in Korean. Use the language switch at the top of any page to change language.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
 <p>Seven phases have shipped. Together they give you the shell setup, the repo add-on, a way to move and check your workspace, a command line that explains itself, a wrapper for rbt, an installer that also adds and removes add-ons, and cluster switching with a production guard for kubectl.</p>
+<p>v0.1.0 is the published release, with the repo and rbt add-ons. v0.2.0 adds the kube add-on and further rbt improvements. It is being prepared, and the maintainer publishes it by hand. Until it is published, the one-command install gets v0.1.0, which has no kube add-on.</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -94,12 +95,12 @@
 <tr>
 <td>4.2. Installer and add-on manager</td>
 <td>One command installs my-workspace with the add-ons you choose, also from an <a href="glossary.html#internal-mirror">internal mirror</a> or a copied file on a machine without internet. Running it again upgrades, repairs or downgrades, and <code>my-workspace uninstall</code> removes it. The <a href="glossary.html#add-on-manager">add-on manager</a> adds and removes add-ons at any time. The fourth list below names each part.</td>
-<td>Built and checked by the automated tests. The first public release and a final hands-on check by the maintainer are still open.</td>
+<td>Built and checked by the automated tests. It was released as v0.1.0. A final hands-on check by the maintainer is still open.</td>
 </tr>
 <tr>
 <td>5. kube cluster switching and production guard</td>
 <td>The kube <a href="glossary.html#add-on">add-on</a>: a list of your Kubernetes clusters, <code>kc</code> to switch one terminal or every terminal, the cluster in your prompt, and a <a href="glossary.html#production-guard">production guard</a> in front of <code>kubectl</code> that <a href="glossary.html#fail-closed">fails closed</a>. The fifth list below names each part.</td>
-<td>Shipped with every fix from its code review, and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
+<td>Shipped with every fix from its code review, and checked by the automated tests. A final hands-on check by the maintainer is still open. It ships in v0.2.0, which is being prepared.</td>
 </tr>
 </tbody>
 </table>

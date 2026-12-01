@@ -87,10 +87,11 @@
 </ul>
 <p>Go는 필요 없어요. <a href="#build-from-source">소스에서 빌드할 때</a>만 필요해요.</p>
 <h2 id="install-with-one-command"><a class="anchor" href="#install-with-one-command">명령 하나로 설치하기</a></h2>
-<p>이 줄을 터미널에 붙여 넣으세요. my-workspace를 repo 애드온, rbt 애드온과 함께 설치해요.</p>
-<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<p>이 줄을 터미널에 붙여 넣으세요. my-workspace를 repo, rbt, kube 애드온과 함께 설치해요.</p>
+<pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt,kube</code></pre>
 <p><code>curl</code>이 없나요? <code>wget</code>으로도 똑같이 할 수 있어요.</p>
-<pre><code>wget -qO- https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt</code></pre>
+<pre><code>wget -qO- https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo,rbt,kube</code></pre>
+<p>원하는 애드온만 골라 쓸 수도 있어요. 예를 들면 <code>--addons repo</code>예요. rbt 애드온은 <code>PATH</code>에 <code>rbt</code>(RBTools)가 있어야 하고, kube 애드온은 <code>kubectl</code>이 있어야 해요. 명령이 없는 애드온은 설치만 되고 꺼진 채로 있다가, 그 명령을 설치하고 <code>my-workspace addons enable</code>을 실행하면 켜져요.</p>
 <p><code>sh -s --</code> 뒤에 쓴 내용은 그대로 <code>my-workspace install</code>에 넘어가요. 그래서 이 페이지의 설치 플래그는 여기서도 모두 쓸 수 있어요. 예를 들어 <code>--addons all</code>은 릴리스에 든 애드온을 모두 설치해요.</p>
 <pre><code>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons all</code></pre>
 <p>설치는 이 순서로 진행돼요.</p>
@@ -104,13 +105,13 @@
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/install.sh | sh -s -- --addons repo
 <span class="e">install.sh: downloading my-workspace_linux_amd64 from https://github.com/fedele7008/my-workspace/releases/latest/download</span>
-<span class="e">core 0.1.0 (new) at ~/.local/bin/my-workspace</span>
-<span class="e">add-on repo 0.1.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
-<span class="e">my-workspace-repo 0.1.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
+<span class="e">core 0.2.0 (new) at ~/.local/bin/my-workspace</span>
+<span class="e">add-on repo 0.2.0 (new) at ~/.local/lib/my-workspace/addons/my-workspace-repo</span>
+<span class="e">my-workspace-repo 0.2.0 (/home/you/.local/lib/my-workspace/addons/my-workspace-repo) adds:</span>
 <span class="e">  repo  manage repo profiles or jump to one  (command repo)</span>
 <span class="e">  rj  jump to a repo profile  (command jump)</span>
 enable add-on repo? [y/N] y</code></pre>
-<figcaption>애드온 하나로 처음 설치할 때의 앞부분이에요. --addons repo,rbt로 설치하면 rbt 애드온도 같은 줄과 같은 질문이 나와요.</figcaption>
+<figcaption>애드온 하나로 처음 설치할 때의 앞부분이에요. --addons repo,rbt,kube로 설치하면 rbt와 kube 애드온도 같은 줄과 같은 질문이 나오고, 각각 <code>rbt</code>나 <code>kubectl</code>이라는 이름을 넘겨받기 전에 질문이 하나 더 나와요.</figcaption>
 </figure>
 <p>메시지는 모두 <a href="glossary.html#stdout-and-stderr">표준 에러(stderr)</a>로 나와요. 설치가 끝나면 <code>open a new terminal (or run exec $SHELL) to get the new functions</code>를 출력해요. 함수는 설치한 뒤에 시작한 셸에만 생겨요.</p>
 <p>어디에 무엇을 썼는지 이 표에 정리했어요. 홈 디렉터리 밖은 아무것도 바뀌지 않아요.</p>
@@ -198,11 +199,11 @@ Add the my-workspace hook to these files? [y/N] y
 <p>새 터미널을 열고 다음을 실행하세요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw version
-my-workspace 0.1.0 (protocol 1)
+my-workspace 0.2.0 (protocol 1)
 <span class="p">$ </span>mw addons list
 name  installed  enabled  version  source
-rbt   yes        yes      0.1.0    embedded
-repo  yes        yes      0.1.0    embedded</code></pre>
+rbt   yes        yes      0.2.0    embedded
+repo  yes        yes      0.2.0    embedded</code></pre>
 <figcaption>embedded는 코어 파일 안에 든 복사본에서 애드온을 꺼냈다는 뜻이에요.</figcaption>
 </figure>
 <p><code>mw</code>는 코어로 바로 통하는 진입 함수예요. 받은 내용을 그대로 넘기기 때문에 <code>mw addons list</code>는 <code>my-workspace addons list</code>와 같아요. 설정 전체를 점검하려면 <code>mw doctor</code>를 실행하세요. Install 구역에서 설치 기록을 읽어 보여 줘요.</p>
@@ -225,7 +226,7 @@ chmod +x my-workspace_linux_amd64
 <ul>
 <li><code>install.sh</code>: 명령 하나로 설치할 때 쓰는 스크립트</li>
 <li><code>my-workspace_linux_amd64</code>와 <code>my-workspace_linux_arm64</code>: 코어</li>
-<li>애드온과 CPU마다 파일 하나, 이름은 <code>my-workspace-repo_0.1.0_linux_amd64</code> 꼴</li>
+<li>애드온과 CPU마다 파일 하나, 이름은 <code>my-workspace-repo_0.2.0_linux_amd64</code> 꼴</li>
 <li><code>checksums.txt</code>: 모든 파일의 sha256</li>
 <li><code>manifest.json</code>: 버전과 애드온 정보</li>
 </ul>
@@ -235,9 +236,9 @@ chmod +x my-workspace_linux_amd64
 <p><code>{version}</code>이 없으면 폴더의 파일이 내가 달라고 한 릴리스여야 해요. 그 폴더에서 다른 버전을 내려받으려 하면 거절해서, 두 릴리스의 파일이 섞이지 않아요.</p>
 <h3 id="point-my-workspace-at-the-mirror"><a class="anchor" href="#point-my-workspace-at-the-mirror">my-workspace가 미러를 쓰게 하기</a></h3>
 <p><a href="glossary.html#install-source">설치 출처(install source)</a>는 my-workspace가 릴리스 파일을 내려받는 곳이에요. 출처를 정하는 방법은 세 가지예요.</p>
-<p><code>MW_INSTALL_SOURCE</code>는 환경 변수예요. 값은 <code>https://</code> 주소(<code>http://</code>는 <code>localhost</code>만 돼요)이거나, <code>/mnt/share/my-workspace/0.1.0</code> 같은 폴더의 절대 경로예요. <code>install.sh</code>와 코어가 모두 읽어요. 미러에서 <code>install.sh</code>를 받고, 스크립트에 이 변수를 정해 주세요.</p>
-<pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.1.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.1.0 sh -s -- --addons repo,rbt</code></pre>
-<p>미러에서 가져온 <code>install.sh</code>도 여전히 공개 릴리스를 가리키니, 항상 <code>MW_INSTALL_SOURCE</code>를 함께 정하세요. 주소에 <code>{version}</code>이 있으면 <code>MW_VERSION=0.1.0</code>처럼 <code>MW_VERSION</code>에 원하는 릴리스도 정해야 해요. 안 그러면 스크립트가 멈춰요. 스크립트는 자기가 쓴 출처를 코어에 넘기고, 코어는 그것을 설치 기록에 적어요.</p>
+<p><code>MW_INSTALL_SOURCE</code>는 환경 변수예요. 값은 <code>https://</code> 주소(<code>http://</code>는 <code>localhost</code>만 돼요)이거나, <code>/mnt/share/my-workspace/0.2.0</code> 같은 폴더의 절대 경로예요. <code>install.sh</code>와 코어가 모두 읽어요. 미러에서 <code>install.sh</code>를 받고, 스크립트에 이 변수를 정해 주세요.</p>
+<pre><code>curl -fsSL https://mirror.example.com/my-workspace/0.2.0/install.sh | MW_INSTALL_SOURCE=https://mirror.example.com/my-workspace/0.2.0 sh -s -- --addons repo,rbt</code></pre>
+<p>미러에서 가져온 <code>install.sh</code>도 여전히 공개 릴리스를 가리키니, 항상 <code>MW_INSTALL_SOURCE</code>를 함께 정하세요. 주소에 <code>{version}</code>이 있으면 <code>MW_VERSION=0.2.0</code>처럼 <code>MW_VERSION</code>에 원하는 릴리스도 정해야 해요. 안 그러면 스크립트가 멈춰요. 스크립트는 자기가 쓴 출처를 코어에 넘기고, 코어는 그것을 설치 기록에 적어요.</p>
 <p><code>core.install_source</code>는 <code>config.yaml</code>의 설정이에요. 이 컴퓨터에서 나중에 내려받을 때 계속 쓰는 출처예요. 예를 들어 <code>addons install repo@0.2.0</code>이 이 출처를 써요.</p>
 <pre><code class="language-yaml">schema: 1
 core:
@@ -251,7 +252,7 @@ my-workspace addons install repo@0.2.0 --from ~/Downloads/my-workspace-0.2.0.tar
 <h3 id="private-repositories"><a class="anchor" href="#private-repositories">비공개 저장소</a></h3>
 <p>어떤 미러나 비공개 저장소는 로그인이 필요해요. my-workspace는 로그인 정보를 보내지 않아요. 주소에 쓴 이름과 비밀번호는 버리고, 토큰을 넣는 설정도 없어요. <code>MW_INSTALL_SOURCE</code>, <code>config.yaml</code>, <code>--from</code>에 비밀번호나 토큰을 절대 넣지 마세요.</p>
 <p>대신 로그인을 처리하는 도구로 릴리스를 폴더에 내려받고, 그 폴더에서 설치하세요. 비공개 GitHub 저장소라면 <code>gh auth login</code>을 한 뒤 GitHub CLI인 <code>gh</code>로 이렇게 할 수 있어요.</p>
-<pre><code>gh release download v0.1.0 --repo fedele7008/my-workspace --dir ~/mw-release
+<pre><code>gh release download v0.2.0 --repo fedele7008/my-workspace --dir ~/mw-release
 chmod +x ~/mw-release/my-workspace_linux_amd64
 ~/mw-release/my-workspace_linux_amd64 install --from ~/mw-release</code></pre>
 <p>로그인이 필요한 미러라면 브라우저나 회사에서 쓰는 도구로 파일을 한 폴더에 내려받으세요. 그다음 위처럼 그 폴더를 <code>--from</code>에 주세요. 나중에 애드온을 내려받을 때도 같아요. 릴리스 폴더를 먼저 내려받고, <code>addons install</code>을 <code>--from</code>과 그 폴더로 실행하세요.</p>
@@ -260,9 +261,9 @@ chmod +x ~/mw-release/my-workspace_linux_amd64
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>my-workspace addons list
 name  installed  enabled  version  source
-kube  no         -        0.1.0    available (embedded)
-rbt   no         -        0.1.0    available (embedded)
-repo  yes        yes      0.1.0    embedded</code></pre>
+kube  no         -        0.2.0    available (embedded)
+rbt   no         -        0.2.0    available (embedded)
+repo  yes        yes      0.2.0    embedded</code></pre>
 <figcaption>kube와 rbt는 아직 설치하지 않았지만, 코어 안에 각각의 복사본이 있어요.</figcaption>
 </figure>
 <ul>
@@ -293,7 +294,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <li><code>config.yaml</code>과 저장된 데이터는 그대로 남고, 셸 훅은 다시 확인해요.</li>
 <li>더 오래된 버전은 파일마다 <code>downgrade:</code> 줄을 보여 준 뒤 먼저 물어봐요. <code>Install the older versions above? [y/N]</code>예요. 터미널이 없으면 다운그레이드에는 <code>--yes</code>가 필요하고, 없으면 아무것도 바꾸지 않고 2로 끝나요.</li>
 </ul>
-<p>명령 하나로 설치하기에서 특정 릴리스를 설치하려면 <code>sh</code> 앞에 <code>MW_VERSION=0.1.0</code>처럼 <code>MW_VERSION</code>을 정하세요. 업그레이드한 뒤에는 셸이 새 코어를 부르도록 새 터미널을 여세요.</p>
+<p>명령 하나로 설치하기에서 특정 릴리스를 설치하려면 <code>sh</code> 앞에 <code>MW_VERSION=0.2.0</code>처럼 <code>MW_VERSION</code>을 정하세요. 업그레이드한 뒤에는 셸이 새 코어를 부르도록 새 터미널을 여세요.</p>
 <h2 id="install-for-all-users-with-sudo"><a class="anchor" href="#install-for-all-users-with-sudo">sudo로 모든 사용자에게 설치하기</a></h2>
 <p>컴퓨터의 모든 사람이 복사본 하나를 같이 쓰게 하려면 root로 <code>/usr/local</code> 아래에 설치하세요.</p>
 <pre><code>sudo ./my-workspace_linux_amd64 install --prefix /usr/local --addons all</code></pre>
@@ -412,7 +413,7 @@ repo  yes        yes      0.1.0    embedded</code></pre>
 <p>Tab을 누를 때마다 my-workspace에 후보를 물어봐요. 그래서 새 프로필은 바로 완성되고, 꺼 둔 애드온은 바로 후보를 내지 않아요. 함수 자체는 셸이 시작될 때 만들어지니, 애드온을 켜거나 함수 이름을 새로 정한 뒤에는 새 셸을 여세요. 반 초 안에 답하지 못하는 애드온이나 완성을 지원하지 않는 애드온은 아무것도 보여 주지 않고, 셸은 완성이 없는 것처럼 그냥 이어져요. repo 애드온의 명령은 <a href="addon-repo.html#tab-completion-for-repos">repo 탭 완성</a>에 정리했어요.</p>
 <h2 id="rebuilding-or-moving-the-core"><a class="anchor" href="#rebuilding-or-moving-the-core">코어를 다시 빌드하거나 옮길 때</a></h2>
 <p>함수는 심볼릭 링크를 끝까지 따라간 코어의 전체 경로로 코어를 불러요. 코어를 옮기거나 바꾸기 전에 시작한 셸은 계속 예전 경로를 부르기 때문에, 그다음에는 새 셸을 여세요.</p>
-<p>설치된 코어를 바꾸려면 손으로 복사하지 말고 새 파일로 <code>install</code>을 실행하세요. 그래야 설치 기록, 애드온, 셸 훅이 함께 맞춰져요. 릴리스 빌드는 <code>0.1.0</code> 같은 버전을 알려 줘요. 그냥 빌드하면 <code>dev</code>로 나오는데, 설치 명령은 이것을 알 수 없는 버전으로 다뤄요. 그래서 파일을 바꾸기만 하고 다운그레이드라고 하지 않아요.</p>
+<p>설치된 코어를 바꾸려면 손으로 복사하지 말고 새 파일로 <code>install</code>을 실행하세요. 그래야 설치 기록, 애드온, 셸 훅이 함께 맞춰져요. 릴리스 빌드는 <code>0.2.0</code> 같은 버전을 알려 줘요. 그냥 빌드하면 <code>dev</code>로 나오는데, 설치 명령은 이것을 알 수 없는 버전으로 다뤄요. 그래서 파일을 바꾸기만 하고 다운그레이드라고 하지 않아요.</p>
 <h2 id="move-to-a-new-machine"><a class="anchor" href="#move-to-a-new-machine">새 컴퓨터로 옮기기</a></h2>
 <p>컴퓨터를 바꿀 때 모든 설정을 손으로 다시 할 필요는 없어요. 명령 두 개면 옮길 수 있어요. 예전 컴퓨터에서 <code>my-workspace export</code>로 파일 하나를 만들고, 새 컴퓨터에서 <code>my-workspace import</code>로 그 파일을 읽어요.</p>
 <pre><code>my-workspace export alice.mwbundle
@@ -483,7 +484,7 @@ Bundle password:
 bundle:    alice.mwbundle
 created:   2026-11-22T09:30:12Z by alice@laptop (home /home/alice)
 tool:      my-workspace dev (protocol 1), format 1
-add-ons:   repo 0.1.0 (2 profiles)
+add-ons:   repo 0.2.0 (2 profiles)
 checksums: OK (2 files)
 secrets:   1 url-credential (repo: prod)
 shells:    bash

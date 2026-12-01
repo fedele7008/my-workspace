@@ -85,7 +85,7 @@ Config
   ✓ config.yaml valid (schema 1)
 
 Add-ons
-  ✓ repo 0.1.0: protocol 1
+  ✓ repo 0.2.0: protocol 1
 
 Names
   ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
@@ -101,7 +101,7 @@ repo
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>mw addons
 NAME  STATE    FUNCTIONS  PATH                                                        STATUS
-repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.1.0 (protocol 1)</code></pre>
+repo  enabled  repo, rj   /home/you/.local/lib/my-workspace/addons/my-workspace-repo  ok 0.2.0 (protocol 1)</code></pre>
 <figcaption>A healthy setup: the repo add-on is turned on and answered correctly.</figcaption>
 </figure>
 <p><code>mw</code> is the <a href="glossary.html#entry-function">entry function</a>, a short name for the <a href="glossary.html#core">core</a> program, so <code>my-workspace addons</code> prints the same table. It lists every <a href="glossary.html#add-on">add-on</a> the core can see. <code>enabled</code> means you turned it on, and <code>ok</code> means it loaded. Then find the warning or symptom below.</p>
@@ -121,7 +121,7 @@ Config
   ✓ config.yaml valid (schema 1)
 
 Add-ons
-  ✓ repo 0.1.0: protocol 1
+  ✓ repo 0.2.0: protocol 1
 
 Names
   ✓ aliases checked in your rc files only; aliases from frameworks or other sourced files are not seen
@@ -192,7 +192,7 @@ repo
     "section": "Add-ons",
     "addon": "repo",
     "status": "ok",
-    "message": "repo 0.1.0: protocol 1"
+    "message": "repo 0.2.0: protocol 1"
   }
 ]</code></pre>
 <figcaption>The output is shortened. Every real run prints one object per check.</figcaption>
@@ -419,7 +419,7 @@ curl -fsSL https://github.com/fedele7008/my-workspace/releases/latest/download/i
 </figure>
 <p><strong>Why:</strong> the core you run was built from source with a plain <code>go build</code>. Such a build reports the version <code>dev</code> and carries no add-ons, so there is no copy to install and no version to download.</p>
 <p><strong>Fix:</strong> install from a release file instead, see <a href="install.html#install-from-a-downloaded-file">Install from a downloaded file</a>. If you build my-workspace yourself, name a version and a source:</p>
-<pre><code>my-workspace addons install repo@0.1.0 --from /mnt/share/my-workspace/0.1.0</code></pre>
+<pre><code>my-workspace addons install repo@0.2.0 --from /mnt/share/my-workspace/0.2.0</code></pre>
 <p>In a source checkout, <code>make build-embedded</code> builds a core that carries its add-ons, as <code>build/my-workspace_linux_amd64</code>. The <a href="contributing.html">contributor guide</a> has more on building.</p>
 <h3 id="hidden-leftovers-in-the-add-on-folder"><a class="anchor" href="#hidden-leftovers-in-the-add-on-folder">Hidden leftovers in the add-on folder</a></h3>
 <p><strong>You see:</strong> <code>ls -a ~/.local/lib/my-workspace/addons</code> lists hidden folders whose names start with <code>.mw-stage-</code>, or hidden files that end in <code>.download-</code> and a number.</p>
