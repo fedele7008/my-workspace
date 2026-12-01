@@ -214,11 +214,11 @@ func TestAddonsEnablePickTTY(t *testing.T) {
 	RequireContainer(t)
 
 	t.Run("enable picks", func(t *testing.T) {
-		h := NewHome(t) // nothing enabled: example, rbt and repo are offered
+		h := NewHome(t) // nothing enabled: example, kube, rbt and repo are offered
 		res := ptyRunFull(t, h, enableFormEnv, []string{"addons", "enable"}, []Key{
 			{WaitFor: "which add-on to enable?", Send: ""},
-			{WaitFor: "3/3", Send: "exa"},
-			{WaitFor: "1/3", Send: "\r"},
+			{WaitFor: "4/4", Send: "exa"},
+			{WaitFor: "1/4", Send: "\r"},
 			{WaitFor: "enable add-on example? [y/N]", Send: "y\r"},
 			// The form has one input, focused: x appends to the prefilled bm and
 			// Enter submits.
@@ -234,7 +234,7 @@ func TestAddonsEnablePickTTY(t *testing.T) {
 		if !strings.Contains(cfg, "go: bmx") {
 			t.Errorf("config.yaml lacks the name typed in the form:\n%s", cfg)
 		}
-		if regexp.MustCompile(`(?m)^  (rbt|repo):`).MatchString(cfg) {
+		if regexp.MustCompile(`(?m)^  (kube|rbt|repo):`).MatchString(cfg) {
 			t.Errorf("config.yaml carries an add-on that was not picked:\n%s", cfg)
 		}
 	})
