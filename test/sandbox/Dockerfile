@@ -4,7 +4,7 @@
 #   make sandbox-up            (or: make sandbox, which also opens a shell)
 # For manual use only: this is never a test lane (see test/docker/Dockerfile).
 # The image also carries the real kubectl and the binaries of three throwaway local clusters
-# (kubebin stage below); the cluster script mw-sandbox-kube starts them as dev, offline.
+# (kubebin stage below); the script mw-sandbox-kube starts them as dev, offline.
 # The build context is filtered by test/sandbox/Dockerfile.dockerignore.
 
 # The RBTools release installed in the sandbox (latest lane). Each release has its sha256
@@ -30,7 +30,8 @@ FROM python:2.7-slim@sha256:6c1ffdff499e29ea663e6e67c9b6b9a3b401d554d2c9f061f9a4
 # Every download is checked against a sha256 before it is kept. The kubectl pins equal the
 # ones in tools/kube-oracle (TestSandboxKubePins keeps them in step); the server binaries
 # are the same release, with the checksums published next to them. etcd and kwok come from
-# their GitHub releases (kwok publishes no checksum file; its pin is the release asset digest).
+# their GitHub releases (kwok publishes no checksum file; its pins, and the one of its
+# stage-fast.yaml that tells kwok how fake nodes and pods behave, are the release asset digests).
 # This stage copies no source, so a source change never downloads anything again.
 FROM golang:1.26 AS kubebin
 RUN case "$(uname -m)" in \
@@ -67,10 +68,13 @@ RUN case "$(uname -m)" in \
  && echo "${ETCDSHA}  /tmp/etcd.tgz" | sha256sum -c - \
  && curl -fsSL -o /tmp/kwok "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/kwok-linux-${KARCH}" \
  && echo "${KWOKSHA}  /tmp/kwok" | sha256sum -c - \
+ && curl -fsSL -o /tmp/stage-fast.yaml "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/stage-fast.yaml" \
+ && echo "2f28d95564ec43056c0873f7a25ac7d2a5bba4c8496c72f8b3ee73fd4f54ee24  /tmp/stage-fast.yaml" | sha256sum -c - \
  && tar -xzf /tmp/etcd.tgz -C /tmp "etcd-v3.6.17-linux-${KARCH}/etcd" \
  && install -D -m 0755 -t /out/lib /tmp/kube-apiserver /tmp/kube-controller-manager /tmp/kube-scheduler /tmp/kwok \
  && install -D -m 0755 "/tmp/etcd-v3.6.17-linux-${KARCH}/etcd" /out/lib/etcd \
- && rm -rf /tmp/kube-apiserver /tmp/kube-controller-manager /tmp/kube-scheduler /tmp/kwok /tmp/etcd.tgz "/tmp/etcd-v3.6.17-linux-${KARCH}"
+ && install -D -m 0644 /tmp/stage-fast.yaml /out/lib/stage-fast.yaml \
+ && rm -rf /tmp/kube-apiserver /tmp/kube-controller-manager /tmp/kube-scheduler /tmp/kwok /tmp/etcd.tgz /tmp/stage-fast.yaml "/tmp/etcd-v3.6.17-linux-${KARCH}"
 
 # ---- latest: bash 5.2, zsh 5.9, fish 4.9.3 (static release) ----------------------
 FROM debian:trixie AS latest
@@ -127,9 +131,11 @@ COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
 COPY --from=kubebin /out/bin/kubectl /usr/local/bin/kubectl
 COPY --from=kubebin /out/lib/ /usr/local/lib/mw-sandbox-kube/
+COPY --chmod=0755 test/sandbox/mw-sandbox-kube /usr/local/bin/mw-sandbox-kube
 RUN kubectl version --client \
  && for b in etcd kube-apiserver kube-controller-manager kube-scheduler; do /usr/local/lib/mw-sandbox-kube/$b --version >/dev/null || exit 1; done \
- && /usr/local/lib/mw-sandbox-kube/kwok --help >/dev/null
+ && /usr/local/lib/mw-sandbox-kube/kwok --help >/dev/null \
+ && mw-sandbox-kube -h >/dev/null
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
  && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
  && useradd -m -u 1000 -s /bin/bash dev \
@@ -193,9 +199,11 @@ COPY --from=gomod /usr/local/go /usr/local/go
 COPY --from=gomod /opt/gomodcache /opt/gomodcache
 COPY --from=kubebin /out/bin/kubectl /usr/local/bin/kubectl
 COPY --from=kubebin /out/lib/ /usr/local/lib/mw-sandbox-kube/
+COPY --chmod=0755 test/sandbox/mw-sandbox-kube /usr/local/bin/mw-sandbox-kube
 RUN kubectl version --client \
  && for b in etcd kube-apiserver kube-controller-manager kube-scheduler; do /usr/local/lib/mw-sandbox-kube/$b --version >/dev/null || exit 1; done \
- && /usr/local/lib/mw-sandbox-kube/kwok --help >/dev/null
+ && /usr/local/lib/mw-sandbox-kube/kwok --help >/dev/null \
+ && mw-sandbox-kube -h >/dev/null
 RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
  && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
  && useradd -m -u 1000 -s /bin/bash dev \

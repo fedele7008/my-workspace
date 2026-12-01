@@ -1,0 +1,597 @@
+#!/bin/sh
+# mw-sandbox-kube: three throwaway Kubernetes clusters (dev, staging, prod) for the
+# manual sandbox (test/sandbox/README.md). One etcd, and per cluster a real
+# kube-apiserver, kube-controller-manager and kube-scheduler plus kwok, which
+# fakes two nodes and runs the pods on them. Everything listens on 127.0.0.1,
+# runs as the dev user and needs no root, no capability and no network.
+# POSIX sh only: it runs under dash (latest lane) and bash as sh (min lane).
+set -eu
+umask 077
+
+LIB=/usr/local/lib/mw-sandbox-kube
+KUBECTL=/usr/local/bin/kubectl
+CLUSTERS="dev staging prod"
+
+usage() {
+	cat <<'EOF'
+Usage: mw-sandbox-kube COMMAND [CLUSTER...]
+
+Starts three throwaway Kubernetes clusters inside this sandbox, so the kube
+add-on can be tried by hand against real API servers. Nothing leaves the
+container: it runs as the dev user, needs no root and works offline.
+
+Commands:
+  up [CLUSTER...]  start etcd and the clusters (all three by default); safe
+                   to run again, and the way back after a container restart
+  status           show what runs and whether each API server is ready
+  down             stop everything; the clusters keep their objects
+  reset            stop everything and delete ~/kube-sandbox
+  help             show this text
+
+Clusters (the API server listens on 127.0.0.1):
+  dev      port 6441
+  staging  port 6442
+  prod     port 6443
+
+Files:
+  ~/kube-sandbox/dev.yaml, staging.yaml, prod.yaml   one kubeconfig each
+  ~/kube-sandbox/all.yaml                            all three contexts
+  ~/kube-sandbox/logs/                               the daemons' logs
+  ~/kube-sandbox/state/                              etcd data, keys, pids
+EOF
+}
+
+# ---- messages --------------------------------------------------------------
+
+say() { printf 'mw-sandbox-kube: %s\n' "$*"; }
+warn() { printf 'mw-sandbox-kube: %s\n' "$*" >&2; }
+die() {
+	_c=$1
+	shift
+	warn "$*"
+	exit "$_c"
+}
+# tp PATH: show a path under $HOME with ~.
+tp() {
+	case $1 in
+	"$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;;
+	*) printf '%s' "$1" ;;
+	esac
+}
+
+# ---- commands that need no guard -------------------------------------------
+
+if [ $# -eq 0 ]; then
+	usage >&2
+	exit 2
+fi
+case $1 in
+help | -h | --help)
+	usage
+	exit 0
+	;;
+up | status | down | reset) ;;
+*)
+	warn "unknown command: $1"
+	usage >&2
+	exit 2
+	;;
+esac
+CMD=$1
+shift
+
+# ---- guards ----------------------------------------------------------------
+
+[ "$(id -u)" -ne 0 ] || die 2 "refusing to run as root; run it as the dev user"
+case ${HOME:-} in
+/*) ;;
+*) die 2 "HOME must be an absolute path" ;;
+esac
+[ "$HOME" != "/" ] || die 2 "HOME must not be /"
+unset KUBECONFIG
+export KUBERC=off
+
+KS=$HOME/kube-sandbox
+STATE=$KS/state
+LOGS=$KS/logs
+RUND=$STATE/run
+PKI=$STATE/pki
+KCSHA=$STATE/kube-config.sha256
+
+need_binaries() {
+	for _b in etcd kube-apiserver kube-controller-manager kube-scheduler kwok stage-fast.yaml; do
+		[ -e "$LIB/$_b" ] || die 1 "missing $_b; make sandbox-reset rebuilds the image"
+	done
+	[ -x "$KUBECTL" ] || die 1 "missing kubectl; make sandbox-reset rebuilds the image"
+}
+
+# ---- clusters --------------------------------------------------------------
+
+cl_valid() {
+	case $1 in dev | staging | prod) return 0 ;; esac
+	return 1
+}
+cl_port() {
+	case $1 in dev) echo 6441 ;; staging) echo 6442 ;; prod) echo 6443 ;; esac
+}
+cl_idx() {
+	case $1 in dev) echo 1 ;; staging) echo 2 ;; prod) echo 3 ;; esac
+}
+cl_cidr() { echo "10.244.$(cl_idx "$1").0/24"; }
+cl_kc() { echo "$STATE/$1/component.yaml"; }
+
+# ck CLUSTER ARGS...: the real kubectl against one cluster, as the script's admin.
+ck() {
+	_n=$1
+	shift
+	"$KUBECTL" --kubeconfig "$(cl_kc "$_n")" --cache-dir "$STATE/cache" "$@"
+}
+
+# ---- processes ---------------------------------------------------------------
+
+alive() {
+	kill -0 "$1" 2>/dev/null || return 1
+	if [ -r "/proc/$1/status" ] && grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null; then
+		return 1
+	fi
+	return 0
+}
+cmd0() { { tr '\0' '\n' <"/proc/$1/cmdline" | sed -n 1p; } 2>/dev/null; }
+pid_of() {
+	if [ -f "$1" ]; then cat "$1" 2>/dev/null || true; fi
+}
+# running PIDFILE BIN: the pid file names a live process whose program is BIN.
+# Comparing the program guards against a reused pid after a container restart.
+running() {
+	_p=$(pid_of "$1")
+	[ -n "$_p" ] || return 1
+	alive "$_p" || return 1
+	[ "$(cmd0 "$_p")" = "$2" ]
+}
+
+# start_daemon LABEL PIDFILE LOG BIN ARGS...: start BIN in its own session and
+# process group, unless it already runs.
+start_daemon() {
+	_label=$1
+	_pf=$2
+	_lg=$3
+	shift 3
+	if running "$_pf" "$1"; then
+		say "$_label is already running"
+		return 0
+	fi
+	rm -f "$_pf"
+	if [ -f "$_lg" ]; then mv -f "$_lg" "$_lg.prev"; fi
+	setsid sh -c 'echo $$ >"$1"; shift; exec "$@"' sh "$_pf" "$@" </dev/null >>"$_lg" 2>&1 &
+	_i=0
+	while [ ! -s "$_pf" ] && [ "$_i" -lt 5 ]; do
+		sleep 1
+		_i=$((_i + 1))
+	done
+	[ -s "$_pf" ] || die 1 "$_label did not start; see $(tp "$_lg")"
+	say "started $_label"
+}
+
+# stop_pid LABEL PID: TERM the process group (the pid leads its own), wait up
+# to 15 seconds, then KILL. Returns 1 when the process is still alive.
+stop_pid() {
+	_p=$2
+	_g=$_p
+	if [ "$(ps -o pgid= -p "$_p" 2>/dev/null | tr -d ' ')" = "$_p" ]; then _g=-$_p; fi
+	kill -s TERM -- "$_g" 2>/dev/null || true
+	_i=0
+	while alive "$_p" && [ "$_i" -lt 15 ]; do
+		sleep 1
+		_i=$((_i + 1))
+	done
+	if alive "$_p"; then
+		kill -s KILL -- "$_g" 2>/dev/null || true
+		sleep 1
+	fi
+	if alive "$_p"; then return 1; fi
+	say "stopped $1"
+	return 0
+}
+
+LEFT=0
+NSTOPPED=0
+# stop_component LABEL PIDFILE: stop what the pid file names, if it is ours.
+stop_component() {
+	_p=$(pid_of "$2")
+	if [ -n "$_p" ] && alive "$_p"; then
+		case $(cmd0 "$_p") in
+		"$LIB"/*)
+			NSTOPPED=$((NSTOPPED + 1))
+			stop_pid "$1" "$_p" || {
+				warn "$1 (pid $_p) is still alive"
+				LEFT=$((LEFT + 1))
+			}
+			;;
+		esac
+	fi
+	rm -f "$2"
+}
+
+# ---- lock --------------------------------------------------------------------
+
+lock() {
+	if [ -f "$STATE/lock" ]; then
+		_lp=$(cat "$STATE/lock" 2>/dev/null || true)
+		if [ -n "$_lp" ] && [ "$_lp" != "$$" ] && alive "$_lp" &&
+			{ tr '\0' ' ' <"/proc/$_lp/cmdline" 2>/dev/null | grep -q mw-sandbox-kube; }; then
+			die 1 "another mw-sandbox-kube (pid $_lp) is running; wait for it"
+		fi
+	fi
+	echo $$ >"$STATE/lock"
+}
+unlock() { rm -f "$STATE/lock" 2>/dev/null || true; }
+trap unlock EXIT
+
+# ---- keys and kubeconfigs ------------------------------------------------------
+
+b64() { base64 <"$1" | tr -d '\n'; }
+
+write_cnf() {
+	cat >"$PKI/openssl.cnf" <<'EOF'
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = sandbox
+[ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+[server]
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = IP:127.0.0.1,IP:10.96.0.1,DNS:localhost,DNS:kubernetes,DNS:kubernetes.default,DNS:kubernetes.default.svc
+[client]
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = clientAuth
+EOF
+}
+
+# gen_pki CLUSTER: a CA, the API server's serving certificate, the admin client
+# certificate and the service-account key pair, once. Later runs reuse them, so
+# registered or copied kubeconfigs keep working until reset.
+gen_pki() {
+	_d=$PKI/$1
+	[ ! -f "$_d/ca.crt" ] || return 0
+	say "creating keys and certificates for $1"
+	rm -rf "$_d.tmp"
+	mkdir -p "$_d.tmp"
+	_t=$_d.tmp
+	_c=$PKI/openssl.cnf
+	openssl genrsa -out "$_t/ca.key" 2048 2>/dev/null
+	openssl req -x509 -new -key "$_t/ca.key" -sha256 -days 3650 -config "$_c" \
+		-subj "/CN=sandbox-$1-ca" -extensions ca -out "$_t/ca.crt"
+	openssl genrsa -out "$_t/server.key" 2048 2>/dev/null
+	openssl req -new -key "$_t/server.key" -config "$_c" -subj "/CN=kube-apiserver" -out "$_t/server.csr"
+	openssl x509 -req -in "$_t/server.csr" -CA "$_t/ca.crt" -CAkey "$_t/ca.key" -CAcreateserial \
+		-days 3650 -sha256 -extfile "$_c" -extensions server -out "$_t/server.crt" 2>/dev/null
+	openssl genrsa -out "$_t/admin.key" 2048 2>/dev/null
+	openssl req -new -key "$_t/admin.key" -config "$_c" -subj "/O=system:masters/CN=sandbox-admin" -out "$_t/admin.csr"
+	openssl x509 -req -in "$_t/admin.csr" -CA "$_t/ca.crt" -CAkey "$_t/ca.key" -CAcreateserial \
+		-days 3650 -sha256 -extfile "$_c" -extensions client -out "$_t/admin.crt" 2>/dev/null
+	openssl genrsa -out "$_t/sa.key" 2048 2>/dev/null
+	openssl rsa -in "$_t/sa.key" -pubout -out "$_t/sa.pub" 2>/dev/null
+	rm -f "$_t/server.csr" "$_t/admin.csr"
+	mv "$_t" "$_d"
+}
+
+kc_cluster() {
+	printf '%s\n' "- name: sandbox-$1" "  cluster:" "    server: https://127.0.0.1:$(cl_port "$1")" \
+		"    certificate-authority-data: $(b64 "$PKI/$1/ca.crt")"
+}
+kc_user() {
+	printf '%s\n' "- name: sandbox-$1-admin" "  user:" \
+		"    client-certificate-data: $(b64 "$PKI/$1/admin.crt")" \
+		"    client-key-data: $(b64 "$PKI/$1/admin.key")"
+}
+kc_context() {
+	printf '%s\n' "- name: $1" "  context:" "    cluster: sandbox-$1" "    user: sandbox-$1-admin"
+}
+
+# write_single FILE CLUSTER: a kubeconfig with one cluster, user and context.
+write_single() {
+	{
+		printf '%s\n' "apiVersion: v1" "kind: Config" "clusters:"
+		kc_cluster "$2"
+		printf '%s\n' "users:"
+		kc_user "$2"
+		printf '%s\n' "contexts:"
+		kc_context "$2"
+		printf '%s\n' "current-context: $2"
+	} >"$1.tmp"
+	mv -f "$1.tmp" "$1"
+}
+
+write_all() {
+	{
+		printf '%s\n' "# All three clusters. There is no current-context on purpose: pick a"
+		printf '%s\n' "# cluster with --context (kube add NAME FILE --context dev)."
+		printf '%s\n' "apiVersion: v1" "kind: Config" "clusters:"
+		for _n in $CLUSTERS; do kc_cluster "$_n"; done
+		printf '%s\n' "users:"
+		for _n in $CLUSTERS; do kc_user "$_n"; done
+		printf '%s\n' "contexts:"
+		for _n in $CLUSTERS; do kc_context "$_n"; done
+	} >"$KS/all.yaml.tmp"
+	mv -f "$KS/all.yaml.tmp" "$KS/all.yaml"
+}
+
+# ---- seeding -------------------------------------------------------------------
+
+seed() {
+	_n=$1
+	say "seeding $_n: two nodes, namespaces and deployments"
+	for _k in 1 2; do
+		printf '%s\n' "apiVersion: v1" "kind: Node" "metadata:" "  name: $_n-node-$_k" \
+			"  annotations:" "    kwok.x-k8s.io/node: fake" "  labels:" "    type: kwok" \
+			"    kubernetes.io/os: linux" "    kubernetes.io/hostname: $_n-node-$_k" \
+			"status:" "  capacity:" "    cpu: \"32\"" "    memory: 256Gi" "    pods: \"110\"" \
+			"  allocatable:" "    cpu: \"32\"" "    memory: 256Gi" "    pods: \"110\"" |
+			ck "$_n" create -f - >/dev/null
+	done
+	# The API server taints a new node not-ready, and only the node-lifecycle
+	# controller (left out on purpose) lifts that. Nothing puts it back.
+	ck "$_n" taint nodes --all node.kubernetes.io/not-ready:NoSchedule- >/dev/null
+	ck "$_n" create namespace shop >/dev/null
+	case $_n in
+	prod)
+		ck "$_n" create namespace payments >/dev/null
+		ck "$_n" create deployment web --image=nginx:1.27 --replicas=3 -n shop >/dev/null
+		ck "$_n" create deployment api --image=nginx:1.27 --replicas=2 -n shop >/dev/null
+		ck "$_n" create deployment billing --image=nginx:1.27 --replicas=2 -n payments >/dev/null
+		;;
+	*)
+		ck "$_n" create deployment web --image=nginx:1.27 --replicas=2 -n shop >/dev/null
+		ck "$_n" create deployment api --image=nginx:1.27 --replicas=1 -n shop >/dev/null
+		;;
+	esac
+}
+
+# settle CLUSTER: wait for Ready nodes and Available deployments.
+settle() {
+	_n=$1
+	ck "$_n" wait --for=condition=Ready node --all --timeout=60s >/dev/null 2>&1 || return 1
+	ck "$_n" wait --for=condition=Available deployment --all --all-namespaces --timeout=120s >/dev/null 2>&1 || return 1
+}
+
+log_tail() {
+	for _f in "$@"; do
+		if [ -f "$_f" ]; then
+			warn "last lines of $(tp "$_f"):"
+			tail -n 15 "$_f" >&2
+		fi
+	done
+}
+
+api_ready() { ck "$1" get --raw=/readyz --request-timeout=2s >/dev/null 2>&1; }
+
+# ---- up ------------------------------------------------------------------------
+
+cmd_up() {
+	for _a in "$@"; do
+		cl_valid "$_a" || {
+			warn "unknown cluster: $_a (known: $CLUSTERS)"
+			usage >&2
+			exit 2
+		}
+	done
+	SEL=$*
+	[ -n "$SEL" ] || SEL=$CLUSTERS
+	need_binaries
+	mkdir -p "$STATE" "$LOGS" "$RUND" "$PKI"
+	lock
+	write_cnf
+	for _n in $CLUSTERS; do
+		gen_pki "$_n"
+		mkdir -p "$STATE/$_n"
+		write_single "$(cl_kc "$_n")" "$_n"
+	done
+	_kept=
+	for _n in $CLUSTERS; do
+		if [ -e "$KS/$_n.yaml" ]; then
+			_kept="$_kept $_n.yaml"
+		else
+			write_single "$KS/$_n.yaml" "$_n"
+		fi
+	done
+	if [ -e "$KS/all.yaml" ]; then _kept="$_kept all.yaml"; else write_all; fi
+	if [ -n "$_kept" ]; then say "kept as they are:$_kept"; fi
+
+	start_daemon etcd "$RUND/etcd.pid" "$LOGS/etcd.log" "$LIB/etcd" \
+		--name sandbox --data-dir "$STATE/etcd" \
+		--listen-client-urls http://127.0.0.1:2379 --advertise-client-urls http://127.0.0.1:2379 \
+		--listen-peer-urls http://127.0.0.1:2380 --initial-advertise-peer-urls http://127.0.0.1:2380 \
+		--initial-cluster sandbox=http://127.0.0.1:2380 --log-level warn
+	_i=0
+	until curl -fsS http://127.0.0.1:2379/health 2>/dev/null | grep -q '"health":"true"'; do
+		_i=$((_i + 1))
+		if [ "$_i" -gt 30 ]; then
+			log_tail "$LOGS/etcd.log"
+			die 1 "etcd did not become healthy within 30 seconds"
+		fi
+		sleep 1
+	done
+
+	for _n in $SEL; do
+		start_daemon "$_n apiserver" "$RUND/$_n-apiserver.pid" "$LOGS/$_n-apiserver.log" "$LIB/kube-apiserver" \
+			--bind-address=127.0.0.1 --advertise-address=127.0.0.1 --secure-port="$(cl_port "$_n")" \
+			--etcd-servers=http://127.0.0.1:2379 --etcd-prefix="/sandbox/$_n" \
+			--client-ca-file="$PKI/$_n/ca.crt" --tls-cert-file="$PKI/$_n/server.crt" \
+			--tls-private-key-file="$PKI/$_n/server.key" \
+			--service-account-issuer=https://kubernetes.default.svc \
+			--service-account-key-file="$PKI/$_n/sa.pub" \
+			--service-account-signing-key-file="$PKI/$_n/sa.key" \
+			--service-cluster-ip-range=10.96.0.0/16 --authorization-mode=RBAC \
+			--endpoint-reconciler-type=none --cert-dir="$STATE/$_n/certs" --profiling=false
+	done
+	for _n in $SEL; do
+		_i=0
+		until api_ready "$_n"; do
+			_i=$((_i + 1))
+			if [ "$_i" -gt 90 ]; then
+				log_tail "$LOGS/$_n-apiserver.log"
+				die 1 "$_n apiserver was not ready within 90 seconds"
+			fi
+			sleep 1
+		done
+	done
+
+	for _n in $SEL; do
+		start_daemon "$_n controller-manager" "$RUND/$_n-controller-manager.pid" \
+			"$LOGS/$_n-controller-manager.log" "$LIB/kube-controller-manager" \
+			--kubeconfig="$(cl_kc "$_n")" --leader-elect=false --secure-port=0 --profiling=false \
+			--root-ca-file="$PKI/$_n/ca.crt" --service-account-private-key-file="$PKI/$_n/sa.key" \
+			--controllers=deployment-controller,replicaset-controller,namespace-controller,garbage-collector-controller,serviceaccount-controller,serviceaccount-token-controller
+		start_daemon "$_n scheduler" "$RUND/$_n-scheduler.pid" "$LOGS/$_n-scheduler.log" \
+			"$LIB/kube-scheduler" --kubeconfig="$(cl_kc "$_n")" --leader-elect=false \
+			--secure-port=0 --profiling=false
+		start_daemon "$_n kwok" "$RUND/$_n-kwok.pid" "$LOGS/$_n-kwok.log" "$LIB/kwok" \
+			--kubeconfig="$(cl_kc "$_n")" --config="$LIB/stage-fast.yaml" --manage-all-nodes=false \
+			--manage-nodes-with-annotation-selector=kwok.x-k8s.io/node=fake \
+			--cidr="$(cl_cidr "$_n")" --node-lease-duration-seconds=40
+	done
+
+	for _n in $SEL; do
+		if [ ! -f "$STATE/$_n/seeded" ]; then
+			seed "$_n"
+			settle "$_n" || {
+				log_tail "$LOGS/$_n-controller-manager.log" "$LOGS/$_n-kwok.log"
+				die 1 "$_n did not settle: nodes Ready and deployments Available"
+			}
+			: >"$STATE/$_n/seeded"
+		else
+			settle "$_n" || warn "$_n: nodes or deployments are not all ready yet (they may have been changed)"
+		fi
+	done
+
+	_home_copy
+	_summary
+}
+
+# ~/.kube/config: a copy of dev.yaml, only when nothing is there.
+_home_copy() {
+	_cfg=$HOME/.kube/config
+	if [ -e "$_cfg" ] || [ -L "$_cfg" ]; then return 0; fi
+	mkdir -p "$HOME/.kube"
+	chmod 0700 "$HOME/.kube"
+	cp "$KS/dev.yaml" "$_cfg"
+	chmod 0600 "$_cfg"
+	sha256sum "$_cfg" | cut -d' ' -f1 >"$KCSHA"
+	say "$(tp "$_cfg") was absent; it is now a copy of ~/kube-sandbox/dev.yaml"
+}
+
+_summary() {
+	printf '\n'
+	say "clusters up (etcd on 127.0.0.1:2379)"
+	for _n in $SEL; do
+		_nodes=$(ck "$_n" get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ')
+		_pods=$(ck "$_n" get pods -A --no-headers --field-selector=status.phase=Running 2>/dev/null | wc -l | tr -d ' ')
+		printf '  %-8s https://127.0.0.1:%s  %s nodes  %s pods running\n' "$_n" "$(cl_port "$_n")" "$_nodes" "$_pods"
+	done
+	printf '\nKubeconfigs: ~/kube-sandbox/{dev,staging,prod,all}.yaml\n'
+	printf 'Try it:      kubectl --kubeconfig ~/kube-sandbox/prod.yaml get pods -A\n'
+	printf 'Logs:        ~/kube-sandbox/logs\n'
+	printf 'Stop:        mw-sandbox-kube down\n'
+}
+
+# ---- status ----------------------------------------------------------------------
+
+cmd_status() {
+	_nrun=0
+	_bad=0
+	_line() { # LABEL PIDFILE BIN [CLUSTER]
+		if [ ! -e "$2" ]; then
+			printf '  %-26s not started\n' "$1"
+			return 0
+		fi
+		if running "$2" "$3"; then
+			_nrun=$((_nrun + 1))
+			_r=
+			if [ -n "${4:-}" ]; then
+				if api_ready "$4"; then _r="  ready"; else
+					_r="  NOT READY"
+					_bad=$((_bad + 1))
+				fi
+			fi
+			printf '  %-26s running%s\n' "$1" "$_r"
+		else
+			_bad=$((_bad + 1))
+			printf '  %-26s stopped\n' "$1"
+		fi
+	}
+	_line etcd "$RUND/etcd.pid" "$LIB/etcd"
+	for _n in $CLUSTERS; do
+		_line "$_n apiserver" "$RUND/$_n-apiserver.pid" "$LIB/kube-apiserver" "$_n"
+		_line "$_n controller-manager" "$RUND/$_n-controller-manager.pid" "$LIB/kube-controller-manager"
+		_line "$_n scheduler" "$RUND/$_n-scheduler.pid" "$LIB/kube-scheduler"
+		_line "$_n kwok" "$RUND/$_n-kwok.pid" "$LIB/kwok"
+	done
+	[ "$_nrun" -gt 0 ] || {
+		say "nothing is running; mw-sandbox-kube up starts the clusters"
+		exit 3
+	}
+	[ "$_bad" -eq 0 ] || exit 1
+	exit 0
+}
+
+# ---- down ------------------------------------------------------------------------
+
+cmd_down() {
+	if [ -d "$STATE" ]; then lock; fi
+	for _n in prod staging dev; do
+		stop_component "$_n kwok" "$RUND/$_n-kwok.pid"
+		stop_component "$_n scheduler" "$RUND/$_n-scheduler.pid"
+		stop_component "$_n controller-manager" "$RUND/$_n-controller-manager.pid"
+		stop_component "$_n apiserver" "$RUND/$_n-apiserver.pid"
+	done
+	stop_component etcd "$RUND/etcd.pid"
+	# Leftovers whose pid files are lost: only this user's programs under $LIB.
+	for _p in $(pgrep -u "$(id -u)" -f "^$LIB/" 2>/dev/null || true); do
+		if alive "$_p"; then
+			NSTOPPED=$((NSTOPPED + 1))
+			stop_pid "leftover process $_p" "$_p" || {
+				warn "pid $_p is still alive"
+				LEFT=$((LEFT + 1))
+			}
+		fi
+	done
+	if [ "$LEFT" -gt 0 ]; then exit 1; fi
+	if [ "$NSTOPPED" -eq 0 ]; then say "nothing was running"; fi
+	exit 0
+}
+
+# ---- reset -----------------------------------------------------------------------
+
+cmd_reset() {
+	( cmd_down ) || exit 1
+	[ "$KS" = "$HOME/kube-sandbox" ] || die 1 "refusing to delete $KS"
+	_cfg=$HOME/.kube/config
+	if [ -L "$_cfg" ]; then
+		say "$(tp "$_cfg") is a link into ~/kube-sandbox; kept (it works again after up)"
+	elif [ -f "$_cfg" ] && [ -f "$KCSHA" ]; then
+		if [ "$(sha256sum "$_cfg" | cut -d' ' -f1)" = "$(cat "$KCSHA")" ]; then
+			rm -f "$_cfg"
+			say "removed $(tp "$_cfg"), the copy of dev.yaml that up made"
+		else
+			say "$(tp "$_cfg") was changed since up made it; kept"
+		fi
+	fi
+	rm -rf "$KS"
+	say "deleted ~/kube-sandbox"
+	say "after the next up, clusters registered with --copy need"
+	say "kube add NAME FILE --copy again (they hold the old keys)"
+}
+
+case $CMD in
+up) cmd_up "$@" ;;
+status) cmd_status ;;
+down) cmd_down ;;
+reset) cmd_reset ;;
+esac
