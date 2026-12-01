@@ -63,16 +63,6 @@ func ParseKubeconfig(data []byte) (Kubeconfig, error) {
 	return k, nil
 }
 
-// Server is the server URL of context ctx ("" when the context or its cluster
-// is not defined).
-func (k Kubeconfig) Server(ctx string) string {
-	cl, ok := k.Contexts[ctx]
-	if !ok {
-		return ""
-	}
-	return k.Servers[cl]
-}
-
 // readKubeconfig reads one kubeconfig file, following symlinks as kubectl
 // does, but only a regular file of at most KubeconfigMax bytes. O_NONBLOCK keeps
 // the open of a FIFO from waiting for a writer; the regular-file check then

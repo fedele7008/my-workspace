@@ -56,14 +56,14 @@ users:
 	if got := k.Servers["eu"]; got != "https://api.prod-eu.example.test" {
 		t.Errorf("cluster eu -> server %q, want the first definition", got)
 	}
-	if got := k.Server("prod-eu"); got != "https://api.prod-eu.example.test" {
-		t.Errorf("Server(prod-eu) = %q", got)
+	if got, ok := k.ServerOf("prod-eu"); !ok || got != "https://api.prod-eu.example.test" {
+		t.Errorf("ServerOf(prod-eu) = %q, %v", got, ok)
 	}
-	if got := k.Server("dev"); got != "https://dev.example.test" {
-		t.Errorf("Server(dev) = %q", got)
+	if got, ok := k.ServerOf("dev"); !ok || got != "https://dev.example.test" {
+		t.Errorf("ServerOf(dev) = %q, %v", got, ok)
 	}
-	if got := k.Server("nope"); got != "" {
-		t.Errorf("Server(nope) = %q, want empty", got)
+	if got, ok := k.ServerOf("nope"); ok || got != "" {
+		t.Errorf("ServerOf(nope) = %q, %v; want empty and not defined", got, ok)
 	}
 }
 
