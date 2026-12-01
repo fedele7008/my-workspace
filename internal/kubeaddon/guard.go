@@ -10,6 +10,7 @@ import (
 
 	"my-workspace/internal/matcher"
 	"my-workspace/internal/ttyio"
+	"my-workspace/pkg/protocol"
 )
 
 // The seams the tests replace so they never touch the developer's PATH, never
@@ -317,9 +318,38 @@ func (a *App) banner(t target, args []string) string {
 	return confirmBanner(bannerUnknown, t.context, t.server, args, color, t.why)
 }
 
+// runContract are the variables core sets for one add-on call (the run
+// contract, pkg/protocol) and nothing else needs: kubectl hands its
+// environment to exec-credential plugins, $KUBE_EDITOR and kubectl plugins,
+// and with MW_DIRECTIVES any of them could append directives core applies to
+// the user's shell after kubectl returns (A-WR-06).
+var runContract = setOf(
+	protocol.EnvProtocol, protocol.EnvCore, protocol.EnvCoreVersion, protocol.EnvAddon,
+	protocol.EnvCommandID, protocol.EnvAddonConfig, protocol.EnvDirectives,
+	protocol.EnvDirectiveFile, protocol.EnvAddonSettings, protocol.EnvCommandNames,
+	protocol.EnvUI, protocol.EnvRequestFD, protocol.EnvResultFD, protocol.EnvBundlePassword,
+	protocol.EnvDoctorOnline,
+)
+
+// kubectlEnv is env without the run contract, so kubectl gets the user's
+// environment as the shell has it: the user's own variables, MW_KUBE_CLUSTER
+// and MW_KUBE_PROD (the switch exports them for prompts), and the directory
+// overrides (MW_CONFIG_DIR and the like, which a nested my-workspace reads)
+// stay; so do the loop guards MW_QUERY_DEPTH and MW_EVENT_DEPTH.
+func kubectlEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !runContract[name] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 // runKubectl replaces the process with real kubectl, the arguments unchanged
-// and the environment as it is, so kubectl owns the terminal, the process group,
-// stdin and the exit status. When kubectl is not on PATH it says so and returns
+// and the environment as the user has it (kubectlEnv), so kubectl owns the
+// terminal, the process group, stdin and the exit status. When kubectl is not on PATH it says so and returns
 // 127; when the exec fails it returns 126.
 func (a *App) runKubectl(args []string) int {
 	path, err := lookKubectl()
@@ -329,7 +359,7 @@ func (a *App) runKubectl(args []string) int {
 	}
 	fault("before")
 	a.launched = true
-	if err := execKubectl(path, append([]string{"kubectl"}, args...), os.Environ()); err != nil {
+	if err := execKubectl(path, append([]string{"kubectl"}, args...), kubectlEnv(os.Environ())); err != nil {
 		fmt.Fprintf(a.Stderr, "%s: cannot run kubectl: %v\n", a.name("kubectl"), err)
 		return 126
 	}

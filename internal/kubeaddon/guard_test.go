@@ -1422,3 +1422,39 @@ func TestGuardKubercFirstWins(t *testing.T) {
 	}
 	wantNoExec(t, rec)
 }
+
+// TestGuardExecEnv (A-WR-06): kubectl hands its environment to
+// exec-credential plugins, $KUBE_EDITOR and kubectl plugins, so the guard
+// never passes on core's run contract: no MW_DIRECTIVES (a child could append
+// directives core applies to the shell), no add-on settings or command ids.
+// The user's own variables, the user-facing MW_KUBE_CLUSTER and MW_KUBE_PROD
+// and the directory overrides stay.
+func TestGuardExecEnv(t *testing.T) {
+	for k, v := range map[string]string{
+		"MW_DIRECTIVES": "/tmp/mw.addon.1", "MW_ADDON_SETTINGS": "{}", "MW_COMMAND_ID": "kubectl",
+		"MW_ADDON": "kube", "MW_ADDON_CONFIG": "/c/kube.yaml", "MW_CORE": "/bin/my-workspace",
+		"MW_CORE_VERSION": "0.1.0", "MW_PROTOCOL": "1", "MW_COMMAND_NAMES": "{}", "MW_UI": "{}",
+		"MW_DIRECTIVE_FILE": "/tmp/d", "MW_REQUEST_FD": "3", "MW_RESULT_FD": "4",
+		"MW_KUBE_CLUSTER": "prod-eu", "MW_KUBE_PROD": "1", "MW_CONFIG_DIR": "/c", "MW_SHELL": "bash",
+		"MY_OWN": "kept",
+	} {
+		t.Setenv(k, v)
+	}
+	g := newGuardEnv(t, "")
+	rec := stubKubectl(t)
+	if rc := g.app().guard([]string{"get", "pods"}); rc != 0 {
+		t.Fatalf("rc = %d", rc)
+	}
+	env := strings.Join(rec.env, "\n") + "\n"
+	for _, gone := range []string{"MW_DIRECTIVES", "MW_ADDON_SETTINGS", "MW_COMMAND_ID", "MW_ADDON", "MW_ADDON_CONFIG",
+		"MW_CORE", "MW_CORE_VERSION", "MW_PROTOCOL", "MW_COMMAND_NAMES", "MW_UI", "MW_DIRECTIVE_FILE", "MW_REQUEST_FD", "MW_RESULT_FD"} {
+		if strings.Contains("\n"+env, "\n"+gone+"=") {
+			t.Errorf("kubectl got %s", gone)
+		}
+	}
+	for _, kept := range []string{"MW_KUBE_CLUSTER=prod-eu", "MW_KUBE_PROD=1", "MW_CONFIG_DIR=/c", "MW_SHELL=bash", "MY_OWN=kept"} {
+		if !strings.Contains("\n"+env, "\n"+kept+"\n") {
+			t.Errorf("kubectl lost %s", kept)
+		}
+	}
+}
