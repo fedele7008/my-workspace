@@ -1,0 +1,319 @@
+package initgen
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"my-workspace/internal/config"
+	"my-workspace/internal/diag"
+	"my-workspace/internal/dialect"
+	"my-workspace/internal/paths"
+	"my-workspace/pkg/protocol"
+)
+
+// kubeLike is a loaded add-on with one fail-closed wrap (kubectl) and one plain
+// command, the shape of the kube add-on.
+func kubeLike() loadedAddon {
+	return loadedAddon{Name: "kube", Exe: "/x/my-workspace-kube", Manifest: protocol.Manifest{
+		Protocol: 1, Name: "kube", Version: "0.1.0",
+		Commands: []protocol.Command{
+			{ID: "kc", DefaultName: "kc"},
+			{ID: "kubectl", DefaultName: "kubectl"},
+		},
+		Wraps: []protocol.Wrap{{Command: "kubectl", FailClosed: true}},
+	}}
+}
+
+// plainRbt is a loaded add-on whose wrap does not fail closed.
+func plainRbt() loadedAddon {
+	return loadedAddon{Name: "rbt", Exe: "/x/my-workspace-rbt", Manifest: protocol.Manifest{
+		Protocol: 1, Name: "rbt", Version: "0.1.0",
+		Commands: []protocol.Command{{ID: "rbt", DefaultName: "rbt"}},
+		Wraps:    []protocol.Wrap{{Command: "rbt"}},
+	}}
+}
+
+// failClosedFixture is a fixture whose state dir is its own, with kube and rbt
+// enabled (or as given) in config.yaml.
+func failClosedFixture(t *testing.T, cfg string) (*fixture, map[string]string, string) {
+	t.Helper()
+	f := newFixture(t)
+	state := filepath.Join(f.home, "state")
+	f.writeConfig(cfg)
+	return f, map[string]string{"MW_STATE_DIR": state}, filepath.Join(state, failClosedFile)
+}
+
+const kubeRbtEnabled = "schema: 1\naddons:\n  kube:\n    enabled: true\n  rbt:\n    enabled: true\n"
+
+func loaded(as ...loadedAddon) loaderFn {
+	return func(config.Config, paths.Dirs, Options) ([]loadedAddon, []diag.Warning) { return as, nil }
+}
+
+func failedLoad(names ...string) loaderFn {
+	return func(config.Config, paths.Dirs, Options) ([]loadedAddon, []diag.Warning) {
+		var ws []diag.Warning
+		for _, n := range names {
+			ws = append(ws, diag.Warning{Source: "addons." + n, Msg: "add-on " + n + " not found; add-on skipped"})
+		}
+		return nil, ws
+	}
+}
+
+// TestFailClosedRecord (D-25, T-05-12): a generation with a loaded add-on that
+// declares a fail-closed wrap writes <state>/failclosed-wraps.json 0600 naming
+// that wrap only; a wrap that does not fail closed (rbt) never appears; an
+// identical second generation does not rewrite the file; an add-on that stops
+// declaring it loses its entry; with no fail-closed wrap at all, no file is
+// created.
+func TestFailClosedRecord(t *testing.T) {
+	t.Run("written once", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike(), plainRbt()))
+		if _, stderr := f.generate(extra); stderr != "" {
+			t.Fatalf("good generation warned: %q", stderr)
+		}
+		fi, err := os.Stat(rec)
+		if err != nil {
+			t.Fatalf("no record: %v", err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o600 {
+			t.Errorf("record mode = %o, want 600", perm)
+		}
+		data := readFile(t, rec)
+		for _, want := range []string{`"schema":1`, `"kube"`, `"kubectl"`, `"fail_closed":true`} {
+			if !strings.Contains(data, want) {
+				t.Errorf("record lacks %s:\n%s", want, data)
+			}
+		}
+		for _, bad := range []string{`"rbt"`, `"kc"`} {
+			if strings.Contains(data, bad) {
+				t.Errorf("record holds %s, it keeps only fail-closed wraps and their wrappers:\n%s", bad, data)
+			}
+		}
+
+		old := time.Now().Add(-time.Hour).Truncate(time.Second)
+		if err := os.Chtimes(rec, old, old); err != nil {
+			t.Fatal(err)
+		}
+		f.generate(extra)
+		if fi, _ := os.Stat(rec); !fi.ModTime().Equal(old) {
+			t.Errorf("an identical generation rewrote the record (mtime %v, want %v)", fi.ModTime(), old)
+		}
+	})
+
+	t.Run("entry dropped when no longer declared", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike()))
+		f.generate(extra)
+		plain := kubeLike()
+		plain.Manifest.Wraps[0].FailClosed = false
+		withLoader(t, loaded(plain))
+		f.generate(extra)
+		if data := readFile(t, rec); strings.Contains(data, `"kube"`) {
+			t.Errorf("kube no longer fails closed but keeps its entry:\n%s", data)
+		}
+	})
+
+	t.Run("nothing to record, no file", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(plainRbt()))
+		f.generate(extra)
+		if exists(rec) {
+			t.Errorf("a record holding nothing was created: %s", readFile(t, rec))
+		}
+	})
+
+	t.Run("failed add-on keeps its entry", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike(), plainRbt()))
+		f.generate(extra)
+		before := readFile(t, rec)
+		withLoader(t, loaded(plainRbt()))
+		_, _ = f.generate(map[string]string{"MW_STATE_DIR": extra["MW_STATE_DIR"]})
+		if after := readFile(t, rec); after != before {
+			t.Errorf("a shell start with kube failing changed the record:\nbefore %s\nafter  %s", before, after)
+		}
+	})
+}
+
+// TestFailClosedCheckReadOnly: Check (doctor's read-only generation) never
+// writes the record, not even to heal a corrupt one, but still reads it, so the
+// report shows the refusing stub init would define.
+func TestFailClosedCheckReadOnly(t *testing.T) {
+	t.Run("never created", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike()))
+		f.check(extra)
+		if exists(rec) {
+			t.Errorf("Check created the record")
+		}
+	})
+	t.Run("corrupt kept", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte("not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withLoader(t, loaded(kubeLike()))
+		f.check(extra)
+		if got := readFile(t, rec); got != "not json" {
+			t.Errorf("Check healed the record: %q", got)
+		}
+		// Generate, which may write, heals it from the loaded manifest.
+		f.generate(extra)
+		if got := readFile(t, rec); !strings.Contains(got, `"kubectl"`) {
+			t.Errorf("a good generation did not heal the corrupt record: %q", got)
+		}
+	})
+	t.Run("stub reported", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike()))
+		f.generate(extra)
+		withLoader(t, failedLoad("kube"))
+		r, _ := f.check(extra)
+		var kinds []dialect.FuncKind
+		for _, s := range r.Specs {
+			if s.Addon == "kube" {
+				kinds = append(kinds, s.Kind)
+			}
+		}
+		if len(kinds) != 2 || kinds[0] != dialect.KindRefuse || kinds[1] != dialect.KindOriginal {
+			t.Errorf("Check specs of kube = %v, want [refuse original] (kubectl, kubectl-ordinary)", kinds)
+		}
+		for _, a := range r.Addons {
+			if a.Name == "kube" {
+				t.Errorf("Check lists the stub as a loaded add-on")
+			}
+		}
+	})
+}
+
+// TestFailClosedStubs (D-25, T-05-11, T-05-13): an enabled add-on that failed to
+// load and has a record entry gets a refusing stub under the wrapper's name, its
+// escape hatch, no completer and one warning; a disabled one gets nothing, an
+// add-on without an entry gets nothing, and an unusable record costs a warning
+// and no stub.
+func TestFailClosedStubs(t *testing.T) {
+	t.Run("enabled with entry", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike(), plainRbt()))
+		f.generate(extra)
+		withFailure := func(c config.Config, d paths.Dirs, o Options) ([]loadedAddon, []diag.Warning) {
+			as, _ := loaded(plainRbt())(c, d, o)
+			return as, []diag.Warning{{Source: "addons.kube", Msg: "add-on kube not found; add-on skipped"}}
+		}
+		withLoader(t, withFailure)
+		script, stderr := f.generate(extra)
+		for _, want := range []string{
+			"function kubectl {",
+			"add-on ''kube'' did not load at shell start;",
+			"see: my-workspace doctor",
+			"the original stays reachable as ''kubectl-ordinary'",
+			"function kubectl-ordinary {",
+			"function rbt {", // the add-on that loaded is untouched
+		} {
+			if !strings.Contains(script, want) {
+				t.Errorf("script lacks %q:\n%s", want, script)
+			}
+		}
+		for _, bad := range []string{"complete -F __mw_c_kubectl ", "--fail-closed 'kube'", "'kc'"} {
+			if strings.Contains(script, bad) {
+				t.Errorf("script holds %q: the stub has no completer, never calls the core, and only the wrap is stubbed:\n%s", bad, script)
+			}
+		}
+		if n := strings.Count(stderr, "kubectl refuses until it loads"); n != 1 {
+			t.Errorf("stub warning appears %d times, want 1:\n%s", n, stderr)
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike()))
+		f.generate(extra)
+		f.writeConfig("schema: 1\naddons:\n  kube:\n    enabled: false\n")
+		withLoader(t, loaded())
+		script, stderr := f.generate(extra)
+		if strings.Contains(script, "kubectl") || strings.Contains(stderr, "refuses") {
+			t.Errorf("a disabled add-on got a stub:\n%s\nstderr: %s", script, stderr)
+		}
+	})
+
+	t.Run("failed without entry", func(t *testing.T) {
+		f, extra, _ := failClosedFixture(t, "schema: 1\naddons:\n  kube:\n    enabled: true\n  other:\n    enabled: true\n")
+		withLoader(t, loaded(kubeLike()))
+		f.generate(extra)
+		// kube still loads; only other fails, and the record never named it.
+		withLoader(t, func(c config.Config, d paths.Dirs, o Options) ([]loadedAddon, []diag.Warning) {
+			_, ws := failedLoad("other")(c, d, o)
+			return []loadedAddon{kubeLike()}, ws
+		})
+		script, stderr := f.generate(extra)
+		if strings.Contains(script, "did not load") || strings.Contains(stderr, "refuses") {
+			t.Errorf("an add-on with no record entry got a stub:\n%s\nstderr: %s", script, stderr)
+		}
+	})
+
+	t.Run("corrupt record", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rec, []byte(`{"schema":1,"addons":`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withLoader(t, failedLoad("kube"))
+		script, stderr := f.generate(extra)
+		if strings.Contains(script, "did not load") {
+			t.Errorf("a corrupt record produced a stub:\n%s", script)
+		}
+		if !strings.Contains(stderr, failClosedFile) || !strings.Contains(stderr, "no refusing stubs") {
+			t.Errorf("no warning about the corrupt record:\n%s", stderr)
+		}
+	})
+
+	t.Run("symlinked record", func(t *testing.T) {
+		// A record that is not a regular file is unusable even when its target
+		// holds a valid entry: the read never follows a link (T-05-12).
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		withLoader(t, loaded(kubeLike()))
+		f.generate(extra)
+		target := rec + ".real"
+		if err := os.Rename(rec, target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, rec); err != nil {
+			t.Fatal(err)
+		}
+		withLoader(t, failedLoad("kube"))
+		script, stderr := f.generate(extra)
+		if strings.Contains(script, "did not load") {
+			t.Errorf("a symlinked record produced a stub:\n%s", script)
+		}
+		if !strings.Contains(stderr, "no refusing stubs") {
+			t.Errorf("no warning about the symlinked record:\n%s", stderr)
+		}
+	})
+
+	t.Run("hostile names refused", func(t *testing.T) {
+		// A tampered record cannot splice code: names pass the same tiers and the
+		// quoter as a manifest's (T-05-12).
+		f, extra, rec := failClosedFixture(t, kubeRbtEnabled)
+		if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"schema":1,"addons":{"kube":{"commands":[{"id":"x;rm -rf ~","default_name":"x;rm -rf ~"}],"wraps":[{"command":"x;rm -rf ~","fail_closed":true}]}}}`
+		if err := os.WriteFile(rec, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		withLoader(t, failedLoad("kube"))
+		script, _ := f.generate(extra)
+		if strings.Contains(script, "rm -rf") {
+			t.Errorf("a hostile record name reached the script:\n%s", script)
+		}
+	})
+}
