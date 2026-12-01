@@ -101,3 +101,72 @@ func TestRenderWrapFailClosed(t *testing.T) {
 		}
 	})
 }
+
+// TestRenderWrapFailClosedBranches (WRAP-04, T-05-08): in bash, zsh and fish the
+// fail-closed wrapper's core-missing branch ends in return 127 and its mktemp
+// branch in return 1, each after its refusal, and no line of the function runs
+// the wrapped program: the only place kubectl appears outside a message is the
+// core call's --wrap argument.
+func TestRenderWrapFailClosedBranches(t *testing.T) {
+	const core = "/opt/mw/bin/my-workspace"
+	spec := FunctionSpec{Name: "kubectl", Addon: "kube", CommandID: "kubectl", Wrap: "kubectl", Kind: KindWrap, FailClosed: true, Original: "kubectl-ordinary"}
+	// branch returns the lines from the first line containing open up to and
+	// including the first line that is exactly close (after trimming).
+	branch := func(t *testing.T, got, open, close string) string {
+		t.Helper()
+		var b []string
+		in := false
+		for _, line := range strings.Split(got, "\n") {
+			if !in && strings.Contains(line, open) {
+				in = true
+			}
+			if in {
+				b = append(b, line)
+				if strings.TrimSpace(line) == close {
+					return strings.Join(b, "\n")
+				}
+			}
+		}
+		t.Fatalf("no branch from %q to %q in:\n%s", open, close, got)
+		return ""
+	}
+	for _, sh := range []Shell{Bash, Zsh, Fish} {
+		t.Run(string(sh), func(t *testing.T) {
+			got, err := sh.RenderWrap(core, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			closer, coreOpen, tmpOpen := "fi", "if [ ! -x '"+core+"' ]", `if [ -z "$__mw_f" ]`
+			if sh == Fish {
+				closer, coreOpen, tmpOpen = "end", "if test ! -x '"+core+"'", `if test -z "$__mw_f"`
+			}
+			coreBranch := branch(t, got, coreOpen, closer)
+			for _, want := range []string{"core binary not found; refusing to run", "return 127"} {
+				if !strings.Contains(coreBranch, want) {
+					t.Errorf("the core-missing branch lacks %q:\n%s", want, coreBranch)
+				}
+			}
+			tmpBranch := branch(t, got, tmpOpen, closer)
+			for _, want := range []string{"mktemp failed; refusing to run", "return 1\n"} {
+				if !strings.Contains(tmpBranch, want) {
+					t.Errorf("the mktemp branch lacks %q:\n%s", want, tmpBranch)
+				}
+			}
+			if !strings.Contains(got, "--fail-closed") {
+				t.Errorf("the core call lacks --fail-closed:\n%s", got)
+			}
+			for _, line := range strings.Split(got, "\n") {
+				w := strings.TrimSpace(line)
+				w = strings.TrimPrefix(w, `\`)
+				for _, bad := range []string{"command 'kubectl'", "command kubectl", "'kubectl' ", "kubectl ", "exec "} {
+					if strings.HasPrefix(w, bad) {
+						t.Errorf("line %q runs the wrapped program", line)
+					}
+				}
+				if strings.Contains(w, "kubectl") && !strings.Contains(w, "my-workspace") && !strings.HasPrefix(w, "function kubectl") && !strings.HasPrefix(w, "builtin unalias -- kubectl") {
+					t.Errorf("line %q names kubectl outside a message, the function name or the core call", line)
+				}
+			}
+		})
+	}
+}
