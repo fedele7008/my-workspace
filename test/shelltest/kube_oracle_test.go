@@ -482,3 +482,70 @@ func TestKubeResolveOracle(t *testing.T) {
 		})
 	}
 }
+
+// TestKubeGuardBlockedSendsNothing (KUBE-04, KUBE-07, D-13, D-31): with the real
+// kubectl first on PATH and the registered production cluster's kubeconfig
+// pointing at the loopback hit server, a delete the user cancels at the typed
+// confirm sends no request at all (also with a namespace flag before the verb),
+// a read-only `get --raw /healthz` reaches the server through the guard, and a
+// confirmed delete does send its DELETE (so the empty log is not vacuous).
+func TestKubeGuardBlockedSendsNothing(t *testing.T) {
+	RequireContainer(t)
+	if lane := Lane(); lane != "latest" {
+		t.Skipf("runs in lane latest only (this is %q)", lane)
+	}
+	requireRealKubectl(t)
+	hs := newHitServer(t)
+	h, kc := kubeHome(t, true)
+	body, err := os.ReadFile(kc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fixtureServer = "https://api.prod-eu.example.test"
+	if !strings.Contains(string(body), fixtureServer) {
+		t.Fatalf("the kubeHome kubeconfig no longer names %s", fixtureServer)
+	}
+	if err := os.WriteFile(kc, []byte(strings.Replace(string(body), fixtureServer, hs.url("p"), 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := Start(t, h, Bash, Interactive, StartOpts{ExtraEnv: []string{
+		"PATH=/opt/mw/fixtures/real:/opt/mw/bin:/usr/local/bin:/usr/bin:/bin", "KUBECONFIG=" + kc,
+	}})
+	if got := s.TypeOf("kubectl"); got != "function" {
+		t.Fatalf("type of kubectl = %q, want function\ntranscript:\n%s", got, s.Transcript())
+	}
+
+	for _, cmdline := range []string{"kubectl delete pod x", "kubectl -n x delete pod y"} {
+		hs.reset()
+		mark := len(s.Transcript())
+		if r := s.RunTypeAhead(cmdline, "\n"); r.RC != 1 {
+			t.Errorf("cancelled %q rc = %d, want 1\ntranscript:\n%s", cmdline, r.RC, s.Transcript()[mark:])
+		}
+		if got := hs.seen(); len(got) != 0 {
+			t.Errorf("cancelled %q still sent %v to the server\ntranscript:\n%s", cmdline, got, s.Transcript()[mark:])
+		}
+		for _, want := range []string{"PRODUCTION", "cancelled"} {
+			if !strings.Contains(s.Transcript()[mark:], want) {
+				t.Errorf("cancelled %q: the terminal lacks %q\ntranscript:\n%s", cmdline, want, s.Transcript()[mark:])
+			}
+		}
+	}
+
+	hs.reset()
+	mark := len(s.Transcript())
+	if r := s.Run("kubectl get --raw /healthz"); r.RC != 0 {
+		t.Errorf("kubectl get --raw /healthz rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+	}
+	if got := hs.seen(); len(got) != 1 || got[0].Method != http.MethodGet || got[0].Path != "/p/healthz" {
+		t.Errorf("kubectl get --raw /healthz sent %v, want exactly GET /p/healthz\ntranscript:\n%s", got, s.Transcript()[mark:])
+	}
+
+	hs.reset()
+	mark = len(s.Transcript())
+	if r := s.RunTypeAhead("kubectl delete pod x --wait=false", "prod-eu\n"); r.RC != 0 {
+		t.Errorf("confirmed delete rc = %d, want 0\ntranscript:\n%s", r.RC, s.Transcript()[mark:])
+	}
+	if got := hs.seen(); !sent(got, http.MethodDelete, "/p/api/v1/namespaces/default/pods/x") {
+		t.Errorf("the confirmed delete sent %v, want DELETE /p/api/v1/namespaces/default/pods/x\ntranscript:\n%s", got, s.Transcript()[mark:])
+	}
+}
