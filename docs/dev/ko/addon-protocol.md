@@ -47,6 +47,8 @@
 - `files` 항목은 올바르고 겹치지 않는 id와 안전한 경로를 가져야 하고, 최대 16개예요([편집할 수 있는 파일과 검증](#editable-files-and-validation) 참고). `features`는 받은 그대로 보관해요.
 - `settings` 항목은 규칙이 아니라 힌트예요. 올바르고 겹치지 않는 `key`가 없거나, 모르는 `type`이거나, 64번째를 넘는 항목(`usableSettings`, `protocol.MaxSettings`)은 빠지고 매니페스트는 그대로 유효해요. 그래서 더 새로운 것을 선언하는 애드온도 계속 동작해요. 규칙이 깨지면 매니페스트 전체를 거부하는 `files`와 달라요. `config.yaml`을 지키는 엄격한 검사는 키를 쓰는 곳에 있어요.
 - `wraps` 항목은 `^[A-Za-z0-9._-]{1,64}$`에 맞는 `command`가 있어야 하고, 같은 명령을 두 번 적을 수 없어요([감싼 명령](#wrapped-commands) 참고).
+- `wraps` 항목에는 `fail_closed`를 `true`로 둘 수도 있어요. 그러면 그 래퍼는 대비책으로 넘어가지 않고 거부해요([닫힌 쪽으로 실패하기](#failing-closed) 참고).
+- 선택 필드 `prompt`는 종류가 `kubeconfig`이고 `index` 경로가 애드온 자신의 상태 디렉터리 아래에 있어야 해요([프롬프트 조각](#prompt-segments) 참고). 그 밖의 값은 매니페스트 전체를 거부해요. 이 경로가 따옴표에 싸여 셸 함수 안에 들어가기 때문이에요.
 - `events` 항목은 기능 이름처럼 `<sender>.<word>`로 써야 하고, 같은 이벤트를 두 번 적을 수 없어요([이벤트](#events) 참고).
 - 모르는 필드는 무시해요.
 
@@ -60,7 +62,7 @@
 
 같은 실행 파일에서 되풀이될 실패는 캐시해요. 잘못됐거나, 너무 크거나, 이름이 틀렸거나, 호환되지 않는 매니페스트가 여기에 해당해요. 시간 초과와 실행 실패는 캐시하지 않아요. 캐시 키는 경로, 크기, 수정 시각, inode, 프로토콜 버전, `cache`예요. 캐시에서 찾은 항목도 지금 실행 중인 코어의 규칙으로 다시 파싱해요.
 
-`cache` 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요. 이 숫자는 `internal/addon/manifest.go`의 `manifestCacheGen`이고 지금은 6이에요. 1은 `lifecycle`이 없던 모양, 2는 그것을 더한 모양, 3은 `features`와 `files`를 더한 모양, 4는 `settings`를 더한 모양, 5는 `events`를 더한 모양, 6은 설정의 `summary`를 더한 모양이에요. 필드가 생기기 전에 캐시된 매니페스트는 한 번 빗나가고, 이제 그 필드를 선언하는 애드온은 다시 읽어요. 그래서 새 summary는 사용자가 아무것도 하지 않아도 `config.yaml`에 반영돼요.
+`cache` 숫자는 매니페스트가 지금까지 거친 모양의 수예요. 코어가 매니페스트 필드를 추가하면 이 숫자를 올려요. 그러면 필드가 생기기 전에 쓴 항목은 캐시에서 빗나가고, 애드온에 다시 물어봐요. 그래서 애드온이 새 필드를 선언할 수 있어요. 이 숫자는 `internal/addon/manifest.go`의 `manifestCacheGen`이고 지금은 7이에요. 1은 `lifecycle`이 없던 모양, 2는 그것을 더한 모양, 3은 `features`와 `files`를 더한 모양, 4는 `settings`를 더한 모양, 5는 `events`를 더한 모양, 6은 설정의 `summary`를 더한 모양, 7은 `prompt`를 더한 모양이에요(wraps의 `fail_closed`도 함께 다뤄요). 필드가 생기기 전에 캐시된 매니페스트는 한 번 빗나가고, 이제 그 필드를 선언하는 애드온은 다시 읽어요. 그래서 새 summary는 사용자가 아무것도 하지 않아도 `config.yaml`에 반영돼요.
 
 ### 탭 완성과 도움말
 
@@ -80,6 +82,8 @@
 5. 커서 아래 단어로 시작하는 후보만 남겨요. 애드온이 더 보내도 코어가 한 번 더 걸러요.
 
 호출 자체는 `<exe> __complete <cmd-id> -- words...`예요. words는 함수 이름 뒤의 인자를 커서 아래 단어까지(새 단어면 빈 문자열) 담은 것이고, 이미 인용이 풀려 있어요. stdin은 `/dev/null`이에요. 애드온은 JSON 값 하나, `{"candidates":[{"value":"..","description":".."}],"no_space":false}`로 답해요. `no_space`는 후보가 하나뿐일 때 셸이 공백을 붙이지 말라는 뜻이고, 폴더가 이어질 때가 그런 경우예요. `addon.RunComplete`는 이 호출을 500 ms(`addon.CompleteTimeout`)와 `core.addon_timeout` 중 작은 값을 기한으로 삼아 보호된 실행기로 돌려요. 그래서 Tab은 후보를 들고 오거나 빈손으로 돌아와요.
+
+완성 호출은 핸드셰이크 환경에 더해, 터미널에 설정돼 있는 `KUBECONFIG`와 `KUBERC`도 받아요(`internal/cli/complete.go`의 `completeExtraEnv`). kube 애드온은 Tab을 kubectl 자체 완성으로 넘기는데, 그 완성은 `~/.kube/config`가 가리키는 클러스터가 아니라 이 터미널이 쓰는 클러스터에 물어봐야 하기 때문이에요. `__manifest` 핸드셰이크는 이 둘을 받지 않아요. 매니페스트 캐시는 터미널이 아니라 실행 파일을 키로 쓰기 때문이에요. 완성이 정말로 기대는 이름만 이 목록에 넣어요. 목록에 있는 이름은 `__complete`에 답하는 모든 애드온에 전달돼요.
 
 응답은 데이터이지 셸 텍스트가 아니고, 사용자의 명령 줄에 들어가요. 그래서 코어는 무엇이든 전달하기 전에 먼저 정리해요. 후보는 최대 1000개만 남겨요. 값이 비어 있거나, 200자보다 길거나, `matcher.Sanitize`가 바꾸는 값(제어 문자, 이스케이프, 잘못된 UTF-8)이거나, 탭이나 줄바꿈이 들어 있는 후보는 버려요. 설명은 탭과 줄바꿈을 공백으로 바꾸고, 정리를 거친 뒤 200자에서 잘라요. 셸 스텁은 값을 코드가 아니라 글자 그대로의 단어 하나로 넣어요. 실패는 늘 보던 모양(`timed out after`, `exit status N`, `answer larger than 256 KiB`, `answer is not JSON`)이고, 애드온이 출력한 글은 되풀이하지 않아요.
 
@@ -133,6 +137,36 @@ SDK에서 `Context.OriginalName(cmd)`는 탈출구 이름을 돌려주고, 키�
 
 다른 컴퓨터로 옮기는 사용자를 지키는 규칙이 하나 더 있어요. import는 새 컴퓨터에 없는 명령의 래퍼를 켜 버리면 안 돼요. 그러면 호출할 때마다 래퍼가 대비책으로 넘어가기 때문이에요. `internal/portable/step.go`의 `wrapGuard`는 애드온마다 자기 import 단계가 끝난 뒤에 실행돼요. import가 직접 `config.yaml`에 그 애드온의 `enabled` 키를 쓴 경우에만 적용돼요. 대상 컴퓨터에 이미 있던 값이 우선하고, 절대 건드리지 않아요. 애드온 매니페스트의 `wraps`를 읽기 때문에 어떤 애드온에든 동작하고, 감싸는 명령마다 대상 컴퓨터의 `PATH`에서 찾아봐요(`namecheck.PathCommand`, 명령당 최대 500 ms). 하나라도 없으면 import의 백업 세션을 거쳐 `addons.<name>.enabled`를 `false`로 바꾸고, 파일의 주석은 그대로 두고, 그 명령 이름을 알려 주는 한 줄을 출력해요. 애드온의 데이터는 평소처럼 가져와요. 파일을 고칠 수 없으면 import가 직접 고칠 내용을 알려 주고 실패 하나로 세요. 모의 실행(dry run)은 아무것도 쓰지 않고 무슨 일이 일어날지만 알려 줘요. 호출 자체는 [import 호출](#the-import-call)을 보세요.
 
+### 닫힌 쪽으로 실패하기
+
+위의 내용은 모두 대비책으로 넘어가는 wrap 이야기예요. 코어나 애드온이 실행되지 못해도 진짜 명령은 실행돼요. 애드온이 편의만 더하는 `rbt`에는 이게 맞아요. 하지만 무언가를 지키는 wrap에는 틀린 방식이에요. kube 애드온의 `kubectl` 가드는 가드 자신이 시작하지 못했다는 이유로 프로덕션 쓰기를 통과시키면 절대 안 돼요. `fail_closed`를 설정한 wrap은 대신 거부해요.
+
+```json
+{"wraps": [{"command": "kubectl", "summary": "guards production clusters", "fail_closed": true}]}
+```
+
+이 필드는 `pkg/protocol/protocol.go`의 `Wrap.FailClosed`예요. 모든 것이 잘 돌 때는 아무것도 바꾸지 않아요. 래퍼는 여전히 `run --wrap`을 부르고, 결정은 여전히 애드온이 해요. 바뀌는 것은 실패했을 때의 동작이에요. 세 층에서 바뀌고, 각 층이 스스로 거부해요.
+
+1. **생성된 함수.** fail-closed wrap이면 `internal/dialect`가 `wrap` 대신 사용자 셸의 `wrap-failclosed` 템플릿으로 그려요. 코어 바이너리를 실행할 수 없으면 거부 메시지를 출력하고 127을 돌려줘요. 디렉티브 파일을 만들 수 없으면 거부 메시지를 출력하고 1을 돌려줘요. 진짜 명령을 직접 실행하는 일은 없어요. 그 밖의 경우에는 `run --wrap <command> --fail-closed <addon> <command-id> -- args`를 불러요. 사용자에게 탈출구가 있으면 거부 메시지의 둘째 줄이 그 이름을 알려 줘요.
+2. **코어의 `run`.** 숨은 플래그 `--fail-closed`는 `--wrap`과 함께일 때만 쓸 수 있어요(아니면 사용법 오류, 종료 코드 2). 이 플래그는 애드온이 시작하기 전의 모든 대비책을 거부로 바꾸고(`internal/cli/run.go`의 `wrapRefuse`), 종료 코드는 실패 자체의 코드예요. 디렉터리나 `config.yaml`을 쓸 수 없으면 78, 애드온이 켜져 있지 않거나 찾을 수 없으면 127, 디렉티브 채널을 만들 수 없으면 70, 코어가 자기 바이너리를 찾지 못하거나 애드온을 시작하지 못하면 1이에요.
+3. **애드온.** 일단 시작하고 나면 애드온이 가드예요. 그래서 내부에서 무엇이 실패하든 막아야 해요. 패닉, 읽을 수 없는 파일, 알아낼 수 없는 대상이 모두 그래요. kube 애드온은 패닉을 `internal error; refusing to run kubectl`과 종료 코드 1로 바꾸고, `kube.yaml`이 깨져 있으면 막고, 알아볼 수 없는 대상은 프로덕션으로 다뤄요. 코어는 이 의무를 확인할 수 없으므로, fail-closed 애드온은 직접 테스트해야 해요.
+
+`run`이 거부할 때는 stderr에 두 줄을 써요. `my-workspace: <command>: <reason>; refusing to run <command>`와 `my-workspace: <command> fails closed; see: my-workspace doctor`예요. 첫 줄이 80칸을 넘으면 두 줄로 나눠요. 진짜 명령은 시작하지 않고, 디렉티브 파일도 남기지 않아요.
+
+이 층들이 생기기도 전에 오는 경우가 하나 더 있어요. 셸이 시작할 때 애드온이 불러와지지 않으면 init에는 매니페스트가 없어요. 그러면 래퍼를 하나도 정의하지 않게 되고, 진짜 `kubectl`이 가드 없이 실행돼요. 이를 막으려고 init은 기록 `<state>/failclosed-wraps.json`을 유지해요(`internal/initgen/failclosed.go`).
+
+```json
+{"schema":1,"addons":{"kube":{"commands":[{"id":"kubectl","default_name":"kubectl","summary":"kubectl with the production guard"}],"wraps":[{"command":"kubectl","summary":"guards production clusters","fail_closed":true}],"prompt":{"kind":"kubeconfig","index":"kube/prompt.tsv"}}}}
+```
+
+불러와진 애드온은 자기 항목을 갱신해요. fail-closed wrap, 그 래퍼인 명령, `prompt`가 들어가요. fail-closed wrap이 없는 애드온은 항목이 지워져요. 불러와지지 않은 애드온의 항목은 그대로 남는데, 이게 이 기록의 핵심이에요. 파일은 바이트가 바뀔 때만 모드 0600으로 원자적으로 쓰고, 담을 것이 없으면 만들지 않아요.
+
+켜진 애드온이 불러와지지 않았는데 항목이 있으면, init은 그 애드온의 fail-closed wrap마다 거부하는 대역 함수를 정의해요(`dialect.KindRefuse`, `wrap-refuse` 템플릿). 이 대역 함수에는 코어도 애드온도 필요 없어요. 애드온이 불러와지지 않았고 명령을 거부한다고 알리고, 탈출구가 있으면 그 이름을 알려 주고, 1을 돌려줘요. init은 대역 함수마다 경고 `<name> refuses until it loads (it fails closed); see: my-workspace doctor`도 하나씩 출력하고, `doctor`는 고치는 방법과 함께 `addons.stub` 경고를 보여 줘요. 선언된 프롬프트도 대역 함수를 받아요. 이 함수는 빨간 `[k8s:?]`를 출력하므로, 프롬프트에서 이 함수를 부르고 있어도 계속 동작해요([프롬프트 조각](#prompt-segments) 참고).
+
+쓸 수 없는 기록(사용자가 소유한 일반 파일이 아니거나, 64 KiB보다 크거나, JSON이 잘못됐거나, 스키마가 다른 경우)은 빈 기록으로 다뤄요. init은 대역 함수가 필요했을 때만 `cannot be used (...); no refusing stubs` 경고를 내요. 기록에는 비밀이 없고 애드온이 불러와지는 다음 셸 시작에서 다시 만들어지므로, 내보내기와 이전에는 들어가지 않아요. 거부하는 대역 함수에서 벗어나는 방법은 애드온을 고치거나, 탈출구를 쓰거나, 애드온을 끄는 것(`my-workspace addons disable kube`)이에요. 꺼진 애드온은 대역 함수를 받지 않아요.
+
+rbt 애드온은 `fail_closed`를 설정하지 않고 대비책을 그대로 써요. 하는 일 전체가 무언가를 막는 것인 wrap에만 이 필드를 설정하고, 대가도 따져 보세요. 애드온이 고장 난 동안 사용자 자신의 명령은 탈출구를 쓰기 전까지 거부돼요.
+
 ## 디렉티브 검증과 렌더링
 
 디렉티브 op나 환경 변수 이름 규칙을 추가할 때 이 코드를 고쳐요. [디렉티브(directive)](../../site/ko/glossary.html#directive)는 애드온이 셸에 요청하는 변경 하나예요. `cd`나 변수 설정 같은 것이죠.
@@ -152,6 +186,37 @@ SDK에서 `Context.OriginalName(cmd)`는 탈출구 이름을 돌려주고, 키�
 `initgen.Generate`만 init 스크립트를 만들어요. 결과는 설정, 애드온 매니페스트, 애드온의 `__init` 응답, 이 세 입력으로만 정해져야 해요. 설정 디렉터리에는 절대 쓰지 않고, 진단은 stderr에만 한 줄 경고로 남겨요. panic이 나면 복구해서, 모든 것을 코어에 넘기는 함수인 [진입 함수(entry function)](../../site/ko/glossary.html#entry-function)만 정의해야 해요.
 
 `resolveNames`는 정해진 단계로 함수 이름을 정해요. 먼저 모든 이름 요청을 모으고, 두 곳 이상에서 요청한 이름은 요청한 모두에게서 빼요. 남은 이름은 정해진 검사 목록을 차례로 거쳐요. 허용 문자, 코어 내부 이름, 셸의 내장 명령과 예약어, 생성된 코드가 그대로 부르는 단어 순서예요. 처음 걸린 검사에서 그 함수 하나만 경고와 함께 건너뛰어요. 결과는 맵 순서나 애드온 순서에 좌우되지 않아요.
+
+### 프롬프트 조각
+
+프롬프트 조각(prompt segment)은 사용자가 자기 프롬프트에서 불러 활성 클러스터 같은 애드온 상태를 보여 주는 셸 함수예요. 함수는 모두 코어가 그리기 때문에 애드온은 셸 코드를 넘길 수 없어요. 그래서 애드온은 조각을 선언만 하고, 코어가 자기 템플릿으로 그려요.
+
+```json
+{"prompt": {"kind": "kubeconfig", "index": "kube/prompt.tsv"}}
+```
+
+이 필드는 `pkg/protocol/protocol.go`의 `PromptSpec`인 `Manifest.Prompt`이고, `internal/addon/manifest.go`의 `checkPrompt`가 검증해요. `kind`는 코어에 템플릿이 있는 유일한 종류인 `kubeconfig`(`protocol.PromptKubeconfig`)여야 해요. `index`는 `MW_STATE_DIR` 기준의 상대 경로예요. 정리된 경로여야 하고, `<add-on name>/` 아래에 있어야 하고, `^[a-z0-9][a-z0-9._/-]{0,63}$`에 맞아야 하고, `..` 요소가 없어야 해요.
+
+init은 이 함수를 정해진 이름으로 정의해요. `mw_<add-on name>_prompt`에서 `-`를 모두 `_`로 바꾼 이름(`mw_kube_prompt`)이고, 사용자 셸의 `prompt-kubeconfig` 템플릿으로 그려요. 함수를 `PS1`, `PROMPT`, `fish_prompt`에 넣는 일은 사용자가 직접 해요. init은 절대 넣지 않아요. 진입 함수나 다른 생성된 함수가 이미 그 이름을 쓰고 있으면 이름은 그쪽에 남고, init은 경고 `<name> not defined: the name is taken`을 하나 출력해요.
+
+인덱스를 최신으로 유지하는 일은 애드온이 해요. kubeconfig 인덱스는 등록된 클러스터마다 한 줄이고, 다섯 필드를 탭으로 나누며 경로가 마지막이에요.
+
+```
+name<TAB>prod (0|1)<TAB>color|-<TAB>global (0|1)<TAB>absolute kubeconfig path
+```
+
+`-`는 빈 필드를 뜻해요. bash와 zsh의 `read`는 탭 사이의 빈 필드를 합쳐 버리기 때문이에요. `global`은 `~/.kube/config`가 가리키는 클러스터에서 `1`이에요. kube 애드온은 `kube.yaml`, `state.json`, `~/.kube/config`가 바뀔 때마다 자기 잠금 안에서 `<state>/kube/prompt.tsv`를 모드 0600으로 원자적으로 써요. 경로는 `kc`가 `KUBECONFIG`를 export하는 모양 그대로 쓰므로, 함수는 문자열을 비교하면 돼요.
+
+함수는 부를 때마다 터미널 자신의 상태로 판단해요.
+
+- `KUBECONFIG`가 설정돼 있으면 경로가 그 값과 문자열로 같은 줄을 찾아요. 목록(`:`가 든 값)은 알 수 없음이에요.
+- 설정돼 있지 않으면 `~/.kube/config`를 각 경로와 inode로 비교하고, 이름 뒤에 `*`를 붙여요. 이 터미널이 전역 클러스터를 따르고 있기 때문이에요. 둘이 맞으면 `global`이 `1`인 줄이 이겨요.
+- 여러 줄이 같은 경로를 가지면 `MW_KUBE_CLUSTER`에 있는 이름이 이겨요. 이기는 줄 없이 두 줄이 맞거나, 맞는 줄이 없거나, 인덱스가 없거나 읽을 수 없으면 모두 빨간 `[k8s:?]`를 보여 줘요. 알 수 없는 클러스터이고, 프로덕션으로 다뤄요.
+- 프로덕션 줄은 빨간 `[k8s:PROD name]`을 보여 주고, 다른 줄은 자기 색을 써요. `NO_COLOR`가 있으면 색을 끄고, `--ps1`은 bash나 zsh의 줄 편집기가 너비를 바르게 세도록 색 코드를 감싸요.
+
+이 함수는 프롬프트마다 실행되므로 절대 프로그램을 시작하면 안 돼요. 셸 내장 명령만 쓰고 부를 때마다 인덱스를 읽어요. 그래서 그사이 켜진 프로덕션 표시를 꺼진 것으로 보여 주는 일이 없어요. 예외는 하나예요. 3.5보다 오래된 fish에는 `path resolve`가 없어서, fish 함수는 `~/.kube/config` 링크를 따라가려고 `readlink`를 실행해요. 템플릿을 바꿀 때 이 규칙을 지켜요. 클러스터 이름 규칙 `^[a-z0-9][a-z0-9._-]{0,63}$`도 지켜요. 이 규칙 덕분에 이름이 `PROMPT_SUBST`를 켠 zsh 프롬프트 안에서도 안전해요.
+
+애드온이 불러와지지 않아도 [닫힌 쪽으로 실패하기](#failing-closed)의 기록에는 `prompt`가 남아 있어요. 그러면 init은 `prompt-refuse` 템플릿으로 대역 함수를 정의해요. 이 함수는 아무것도 읽지 않고, `KUBECONFIG`나 `~/.kube/config`가 있으면 빨간 `[k8s:?]`를 출력해요. 새 프롬프트 종류에는 세 셸 각각의 템플릿과 새 상수가 필요해요. 이것은 코어를 바꾸는 일이고, 애드온이 가져올 수 있는 것이 아니에요.
 
 ## run, query, pick
 
@@ -188,6 +253,18 @@ pick 요청은 행을 제목 아래 묶을 수 있고, 묶음마다 자기 열�
 피커 자체(`internal/picker/model.go`)에서는 모든 구역의 항목을 한 평평한 목록으로 놓고 걸러요. `sectionOf`가 맞은 항목을 자기 구역으로 되돌려 연결해요. 맞은 항목은 구역 안에서 순위를 지키고, 구역은 요청 순서를 지키고, 맞은 것이 없는 구역은 그리지 않아요. Tab과 오른쪽 화살표는 다음에 보이는 구역의 첫 행으로, Shift-Tab과 왼쪽 화살표는 이전 구역으로 건너뛰고, 둘 다 끝에서 처음으로 돌아가요(`jumpSection`). 왼쪽·오른쪽 화살표는 원래 검색어 줄 안에서 커서를 움직이지 않았기 때문에 이 일에 쓸 수 있었어요. 아래쪽 개수 표시에는 보이는 구역이 둘 이상일 때만 `tab/←→ section`이 붙어요. 구역이 하나면 이 키들은 아무 일도 하지 않아요.
 
 `Sections`가 생기기 전의 코어는 이 필드를 몰라요. 그런 코어는 이 요청을 머리글 없는 요청으로 읽고 머리글 오류와 함께 종료 코드 1로 끝나요. 이 경우를 위한 대비책은 만들지 않았어요. 이 저장소의 코어와 애드온은 한 릴리스로 함께 나가기 때문이에요. 예전 코어에서도 돌아야 하는 애드온은 평평한 요청을 보내요.
+
+### 피커 색조
+
+pick 항목에는 `tone`을 붙일 수 있어요. 값은 예전처럼 그리는 `""`이거나 `danger`(`protocol.ToneDanger`)예요. `danger`인 행은 빨갛게 그리지만, 커서가 있는 행은 선택된 모양을 그대로 유지해요. `kc`는 프로덕션 클러스터를 이렇게 표시해요.
+
+```json
+{"id": "prod-eu", "cells": ["prod-eu", "PROD", "api.prod-eu.example.test"], "search": ["prod-eu"], "tone": "danger"}
+```
+
+이 필드는 `pkg/protocol/pick.go`의 `PickItem.Tone`이에요. `picker.Validate`는 다른 값을 모두 거부해요(`item N has an unknown tone`). 그래서 나중에 생길 색조를 예전 색조로 잘못 읽는 일이 없어요. 색조는 글자로 그리지 않으므로 `cleanItems`가 그대로 복사해요.
+
+색은 힌트일 뿐이에요. `NO_COLOR`와 터미널 없는 목록은 글자만 그리므로, 뜻은 칸에도 넣어요. `kc`가 `PROD` 열로 그렇게 해요. `tone`이 생기기 전의 코어는 이 필드를 무시하고 행을 평범하게 그리므로, 그런 코어에서도 요청은 그대로 동작해요.
 
 ### repo.list 기능
 
@@ -395,6 +472,8 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 
 생명주기 호출은 사용자의 환경 전체를 받지 않아요. `addon.LifecycleEnv`가 명시적인 목록을 만들어요. 규약 변수, `addon.PassthroughEnv`에 있는 이름, 터미널과 ssh 관련 이름 몇 개, `GIT_ALLOW_PROTOCOL`이에요. 그래서 사용자 셸에 있는 다른 비밀은 애드온에 닿지 않아요.
 
+`KUBERC`도 이 목록에 있어서, kube 애드온의 `__doctor`가 kubectl이 읽는 kuberc를 점검할 수 있어요. `KUBECONFIG`는 없어요. 생명주기 호출은 한 터미널의 클러스터가 아니라 설정에 관한 일이기 때문이에요. 완성은 반대 경우라서 둘 다 받아요([탭 완성과 도움말](#completion-and-help) 참고).
+
 디스크립터 변수 두 개는 `addon.ContractEnv`에 없어요. import 호출만 이 변수를 받기 때문이에요. `PrepareImport`가 덧붙여요.
 
 `MW_DOCTOR_ONLINE`도 `addon.ContractEnv`에 없어요. `internal/doctor`가 `--online` 플래그가 있을 때만, `LifecycleEnv`가 명시적인 목록을 만든 뒤에 이 변수를 호출 환경에 덧붙여요. 값은 사용자의 셸에서 읽지 않아요. 터미널에서 `MW_DOCTOR_ONLINE`을 export해 두어도 허용 목록에 없어서 애드온에 닿지 않고, 이 이름이 `coreNames`에 있어서 애드온이 다른 호출을 위해 export할 수도 없어요. `--online`이면 호출은 `core.addon_timeout`과 60초 중 큰 시간도 받아요(`internal/doctor/addons.go`의 `onlineTimeout`). 네트워크 점검은 디스크 점검보다 시간이 더 걸리기 때문이에요. Go SDK에서는 이 변수가 `Context.DoctorOnline`이에요.
@@ -476,6 +555,7 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 - **완성, 검증, 파일, 이름, 기호**도 버전을 올리지 않고 들어왔어요. `__complete`와 `__validate`는 예전 코어가 절대 보내지 않는 동사예요. `features`와 `files`는 예전 코어가 무시하는 선택 매니페스트 필드예요. `MW_COMMAND_NAMES`와 `MW_UI`는 예전 애드온이 무시하는 변수이고, `PickRequest.Title`은 선택 필드예요. 작업 트리도 새 버전이 필요 없어요. `ExportRequest.Trees`는 요청하지 않으면 빠지고, 트리가 있는 번들은 형식 2에 `min_reader` 2라서 예전 리더는 깔끔하게 거부하며, 트리가 없는 번들은 형식 1 그대로예요. `settings`도 예전 코어가 무시하는 선택 매니페스트 필드 하나일 뿐이라서, 이것을 선언한 매니페스트도 그곳에서 그대로 불러와져요.
 - **이벤트, wraps, `repo.list`, 내보내기 추가 항목, 탈출구 이름**도 버전을 올리지 않고 들어왔어요. 매니페스트 필드 `events`와 `wraps`는 선택이고 예전 코어는 이를 무시해요. `__event`는 예전 코어가 절대 보내지 않는 동사예요. `repo.list`는 기능이 하나 늘어난 것이고, `ExportRequest.Extras`는 사용자가 요청하지 않으면 빠져요. `MW_COMMAND_NAMES`의 `<command>.original` 키와 `MW_EVENT_DEPTH`는 예전 애드온이 무시하는 환경 키와 변수예요. 양쪽 모두 모르는 것을 무시하므로, 예전 애드온은 새 코어에서도 계속 동작하고 반대도 마찬가지예요. 매니페스트 캐시 세대 5 덕분에 새 코어는 `events`를 위해 애드온에 다시 물어봐요.
 - **피커 구역, `__fill`, 설정 summary, `rbt-tokens`**도 버전을 올리지 않고 들어왔어요. `__fill`은 예전 코어가 절대 보내지 않는 동사이고, `fill`을 선언한 애드온에만 보내요. `summary`는 설정에 하나 늘어난 선택 필드라서 예전 코어는 무시하고, 매니페스트 캐시 세대 6 덕분에 새 코어는 애드온에 다시 물어봐요. `rbt-tokens`는 내보내기 추가 항목이 하나 늘어난 것이라서, 모르는 애드온은 무시해요. `PickRequest.Sections`는 "pick 요청의 새 선택 필드"의 유일한 예외예요. 그리는 내용을 바꾸므로, 예전 코어는 이것을 말없이 버리지 않고 거부해요(머리글 없는 요청으로 보여요). 이 저장소의 코어와 애드온이 함께 나가기 때문에만 받아들일 수 있는 방식이에요. 예전 코어에서도 돌아야 하는 애드온은 평평한 요청만 써요.
+- **닫힌 쪽으로 실패하기, 프롬프트 조각, pick 색조**도 버전을 올리지 않고 들어왔어요. `fail_closed`, `prompt`, `tone`은 예전 코어가 무시하는 선택 필드이고, 매니페스트 캐시 세대 7 덕분에 새 코어는 애드온에 다시 물어봐요. `fail_closed`를 무시하는 예전 코어는 평범한 래퍼를 그리고, 그 래퍼는 대비책으로 넘어가요. 그래서 닫힌 쪽으로 실패하기에 기대는 애드온은 자기 실패에서도 스스로 막아야 해요. 예전 코어는 프롬프트 함수를 정의하지 않고, `danger` 행을 평범하게 그려요. `run --fail-closed`는 같은 릴리스의 생성된 함수와 코어 사이의 숨은 플래그이고, `failclosed-wraps.json`은 어떤 애드온도 읽지 않는 코어 상태예요. `fail_closed` 필드, `kubeconfig` 프롬프트의 인덱스 줄, 색조 `danger`는 프로토콜 1 안에서 고정이에요. 새 프롬프트 종류나 색조는 코어를 바꾸는 일이에요. 지금의 코어는 모르는 종류가 든 매니페스트와 모르는 색조가 든 pick 요청을 거부하므로, 애드온은 그것을 아는 코어에서만 쓸 수 있어요.
 - **이 모양들은 프로토콜 1 안에서 고정이에요.** `events` 필드, `__event` 요청과 응답, `MW_EVENT_DEPTH`, `repo.list` 요청과 응답, `rbt-cookies`와 `rbt-tokens`가 있는 `ExportRequest.Extras`, `PickRequest.Sections`, `__fill` 요청과 응답, `<command>.original` 키, `wraps` 필드, `run --wrap`이 대비책으로 넘어가는 방식은 프로토콜 1 안에서 절대 바뀌지 않아요. 하나라도 바꾸려면 규약의 다른 모양과 마찬가지로 새 프로토콜 버전이 필요해요. 새 이벤트와 새 추가 항목은 더할 수 있어요. 받는 쪽이 모르는 것은 무시하기 때문이에요.
 - **도움말과 탭 완성은 이번 릴리스부터 필수예요.** 이 저장소에 들어 있는 애드온은 `help`를 선언하고 `__complete`에 답해야 하고, 적합성 테스트가 이를 강제해요. 다른 애드온도 같게 하기를 기대해요. 예전 애드온도 계속 동작해요. `__complete`를 받지 않고, 함수는 전과 같이 정의되고, `doctor`가 `help` 또는 `complete`를 선언하지 않았다는 경고(종료 코드 1)를 보여 줘요. SDK의 `CommandSpec`과 `CompleteArgs`를 쓰면 둘 다 쉽게 맞출 수 있어요. 예전 코어가 실행한 애드온은 `MW_COMMAND_NAMES`도 `MW_UI`도 받지 못하므로, SDK가 매니페스트의 기본 이름과 유니코드 기호로 되돌아가요.
 - **새 버전 필요:** 동사, 환경 변수, 디렉티브 op, 매니페스트 필드를 없애거나 이름을 바꾸는 경우. 기존 필드의 의미를 바꾸거나, 예전에 불러와지던 매니페스트를 무효로 만들거나, 소비자가 이미 파싱하는 응답의 모양을 바꾸는 경우도 마찬가지예요.
@@ -505,5 +585,6 @@ import할 때 `ImportRequest.Trees`는 코어가 번들에서 복원할 그 애�
 - 새 프로토콜 변수는 애드온 만들기 페이지의 환경 변수 표와 `addon.ContractEnv`에도 넣으세요. `addon.ContractEnv`는 모든 호출이 넘기는 변수의 단일 목록이에요. import 호출의 디스크립터 변수 두 개, `MW_DOCTOR_ONLINE`, `MW_COMMAND_NAMES`, `MW_UI`, `MW_EVENT_DEPTH`는 예외예요. 모든 호출이 받는 변수가 아니기 때문이에요.
 - 새 생명주기 한도는 위의 한도 표와 `TestLimitsCompose`에도 넣으세요.
 - 새 이벤트에는 `pkg/protocol/event.go`에 상수를 넣고 그 옆에 타입이 있는 데이터 구조체를 두세요. 듣는 쪽이 그 이벤트를 놓쳤을 때 무엇을 보고 바로잡을지 적어 두고([설계 규칙](#the-design-rule) 참고), `internal/cli/notify_test.go`에서 그 이벤트를 검사하세요.
-- `PickRequest`나 `PickSection`의 새 필드는 `picker.Sanitized`에서도 복사해야 해요. 그러지 않으면 `TestSanitizedKeepsEveryField`가 실패해요. 그리는 내용을 바꾸는 필드는 `Sections`처럼 예전 코어가 거부하므로, 필드의 문서 주석에 그렇게 적어 두세요.
+- `PickRequest`, `PickSection`, `PickItem`의 새 필드는 `picker.Sanitized`에서도 복사해야 해요(항목 필드는 `cleanItems`에서). 그러지 않으면 `TestSanitizedKeepsEveryField`가 실패해요. 그리는 내용을 바꾸는 필드는 `Sections`처럼 예전 코어가 거부하므로, 필드의 문서 주석에 그렇게 적어 두세요.
 - 새로 감싸는 명령은 프로토콜을 바꿀 필요가 없어요. `wraps`에 적고, id가 같은 명령을 추가하고, 원래 명령을 가리키는 메시지는 모두 `Context.OriginalName`으로 만드세요.
+- 무언가를 지키는 wrap은 `fail_closed`를 설정해요. 그러면 그 애드온은 내부에서 무엇이 실패하든 막아야 하고, `test/shelltest`의 `TestKubeFailClosed`, `TestKubeInitStub` 같은 닫힌 쪽 실패 테스트가 필요해요.

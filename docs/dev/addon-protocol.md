@@ -45,6 +45,8 @@ The [manifest](../site/en/glossary.html#manifest) is the JSON an add-on prints t
 - Each `files` entry needs a valid, unique id and a safe path, with at most 16 entries (see [Editable files and validation](#editable-files-and-validation)). `features` is kept as given.
 - Each `settings` entry is a hint, not a rule: one without a valid, unique `key`, with an unknown `type`, or past the 64th (`usableSettings`, `protocol.MaxSettings`) is dropped and the manifest stays valid, so an add-on that declares something newer keeps working. This differs from `files`, where a broken rule rejects the whole manifest. The strict check that protects `config.yaml` is where the keys are written.
 - Each `wraps` entry needs a `command` that matches `^[A-Za-z0-9._-]{1,64}$`, and no command may be listed twice (see [Wrapped commands](#wrapped-commands)).
+- A `wraps` entry may also set `fail_closed` to `true`, which makes its wrapper refuse instead of falling back (see [Failing closed](#failing-closed)).
+- The optional `prompt` must have the kind `kubeconfig` and an `index` path under the add-on's own state directory (see [Prompt segments](#prompt-segments)). Anything else rejects the whole manifest, because the path is spliced, quoted, into a shell function.
 - Each `events` entry must be spelled like a capability, `<sender>.<word>`, and no event may be listed twice (see [Events](#events)).
 - Unknown fields are ignored.
 
@@ -58,7 +60,7 @@ The optional `features` field lists what the add-on implements: `help`, `complet
 
 Failures that will repeat for the same executable are cached: invalid, oversize, misnamed or incompatible manifests. Timeouts and exec failures never are. The cache key is the path, size, modification time, inode, protocol version and `cache`. A cache hit is parsed again under the running core's rules.
 
-The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is `manifestCacheGen` in `internal/addon/manifest.go` and is 6 now: 1 was the shape without `lifecycle`, 2 added it, 3 added `features` and `files`, 4 added `settings`, 5 added `events` and 6 added the settings' `summary`. A manifest cached before a field existed misses once, and an add-on that now declares it is read again, so a new summary reaches `config.yaml` without the user doing anything.
+The `cache` number counts the shapes the manifest has had. A core that adds a manifest field raises it. An entry written before the field existed then misses, and the add-on is asked again, so it can declare the new field. The number is `manifestCacheGen` in `internal/addon/manifest.go` and is 7 now: 1 was the shape without `lifecycle`, 2 added it, 3 added `features` and `files`, 4 added `settings`, 5 added `events`, 6 added the settings' `summary` and 7 added `prompt` (and covers the wraps' `fail_closed`). A manifest cached before a field existed misses once, and an add-on that now declares it is read again, so a new summary reaches `config.yaml` without the user doing anything.
 
 ### Completion and help
 
@@ -78,6 +80,8 @@ Every function gets a small completer stub. `internal/dialect` renders it from t
 5. It keeps only the candidates that start with the word under the cursor. The add-on may send more, but the core filters again.
 
 The call itself is `<exe> __complete <cmd-id> -- words...`. The words are the arguments after the function name, up to and including the word under the cursor (an empty string for a new word), already dequoted. Stdin is `/dev/null`. The add-on answers one JSON value, `{"candidates":[{"value":"..","description":".."}],"no_space":false}`, where `no_space` asks the shell not to add a space after a sole match, as for a folder that continues. `addon.RunComplete` runs it under the hardened runner with the smaller of 500 ms (`addon.CompleteTimeout`) and `core.addon_timeout`, so a Tab comes back with candidates or with nothing.
+
+A completion call also gets the terminal's `KUBECONFIG` and `KUBERC` when they are set, on top of the handshake environment (`completeExtraEnv` in `internal/cli/complete.go`). The kube add-on relays Tab to kubectl's own completion, and that must ask the cluster this terminal uses, not the one `~/.kube/config` points at. The `__manifest` handshake never gets them, because the manifest cache is keyed by the executable and not by a terminal. Add a name to that list only when a completion really depends on it: every name on it reaches every add-on that answers `__complete`.
 
 An answer is data, never shell text, and it ends up in the user's command line, so the core cleans it before it relays anything. It keeps at most 1000 candidates. It drops a candidate whose value is empty, longer than 200 characters, changed by `matcher.Sanitize` (a control character, an escape, invalid UTF-8) or holding a tab or a newline. A description has its tabs and line breaks turned into spaces, is sanitized and is cut at 200 characters. The shell stub then inserts each value as one literal word, never as code. A failure has the usual shape (`timed out after`, `exit status N`, `answer larger than 256 KiB`, `answer is not JSON`) and never repeats text the add-on printed.
 
@@ -131,6 +135,36 @@ In the SDK, `Context.OriginalName(cmd)` returns the hatch name, or `command <cmd
 
 One more rule protects a user who moves to another machine. An import must not switch on a wrapper for a command the new machine does not have, because the wrapper would fall back on every call. `wrapGuard` in `internal/portable/step.go` runs after each add-on's own import step. It applies when the import itself wrote the add-on's `enabled` key into `config.yaml`; a value the target already had wins and is never touched. It reads `wraps` from the add-on's manifest, so it works for any add-on, and looks up each wrapped command on the target's `PATH` (`namecheck.PathCommand`, at most 500 ms per command). When one is missing, it sets `addons.<name>.enabled` to `false` through the import's backup session, keeps the file's comments, and prints one line that names the command. The add-on's data is imported as usual. When the file cannot be patched, the import says so, with the edit to make by hand, and counts a failure. A dry run writes nothing and says what would happen. See [The import call](#the-import-call) for the call itself.
 
+### Failing closed
+
+Everything above describes a wrap that falls back: when the core or the add-on cannot run, the real command runs anyway. That is right for `rbt`, where the add-on only adds convenience. It is wrong for a wrap that guards something: the kube add-on's `kubectl` guard must never let a production write through because the guard itself could not start. A wrap that sets `fail_closed` refuses instead:
+
+```json
+{"wraps": [{"command": "kubectl", "summary": "guards production clusters", "fail_closed": true}]}
+```
+
+The field is `Wrap.FailClosed` in `pkg/protocol/protocol.go`. It changes nothing while everything works: the wrapper still calls `run --wrap`, and the add-on still decides. It changes what a failure does, at three layers, and each layer refuses on its own:
+
+1. **The generated function.** For a fail-closed wrap `internal/dialect` renders the `wrap-failclosed` template of the user's shell instead of `wrap`. When the core binary is not executable, it prints a refusal and returns 127. When no directive file can be made, it prints a refusal and returns 1. It never runs the real command itself. Otherwise it calls `run --wrap <command> --fail-closed <addon> <command-id> -- args`. When the user has an escape hatch, the refusal names it on a second line.
+2. **The core's `run`.** The hidden `--fail-closed` flag is valid only together with `--wrap` (a usage error, exit 2, otherwise). It turns every fallback before the add-on starts into a refusal (`wrapRefuse` in `internal/cli/run.go`), with the failure's own exit code: 78 when the directories or `config.yaml` cannot be used, 127 when the add-on is not enabled or not found, 70 when the directive channel cannot be created, and 1 when the core cannot find its own binary or cannot start the add-on.
+3. **The add-on.** Once it has started, the add-on is the guard, and it must block on every internal failure: a panic, a file it cannot read, a target it cannot resolve. The kube add-on turns a panic into `internal error; refusing to run kubectl` and exit 1, blocks when `kube.yaml` is broken, and treats a target it cannot identify as production. The core cannot check this duty, so a fail-closed add-on must test it.
+
+The refusal from `run` is two lines on stderr: `my-workspace: <command>: <reason>; refusing to run <command>` and `my-workspace: <command> fails closed; see: my-workspace doctor`. The first line is split in two when it would pass 80 columns. The real command never starts, and no directive file is left behind.
+
+One more case comes before any of these layers exists. When the add-on does not load at shell start, init has no manifest, so it would define no wrapper at all, and the real `kubectl` would run unguarded. To prevent that, init keeps a record, `<state>/failclosed-wraps.json` (`internal/initgen/failclosed.go`):
+
+```json
+{"schema":1,"addons":{"kube":{"commands":[{"id":"kubectl","default_name":"kubectl","summary":"kubectl with the production guard"}],"wraps":[{"command":"kubectl","summary":"guards production clusters","fail_closed":true}],"prompt":{"kind":"kubeconfig","index":"kube/prompt.tsv"}}}}
+```
+
+Each add-on that loads updates its own entry: its fail-closed wraps, the commands that are their wrappers and its `prompt`. An add-on without a fail-closed wrap has its entry deleted. The entries of add-ons that did not load are kept, which is the point of the record. The file is written atomically with mode 0600, only when its bytes change, and never created to hold nothing.
+
+When an enabled add-on fails to load and has an entry, init defines a refusing stub for each of its fail-closed wraps (`dialect.KindRefuse`, the `wrap-refuse` template). The stub needs neither the core nor the add-on. It says that the add-on did not load and that the command is refused, names the escape hatch when there is one, and returns 1. Init also prints one warning per stub, `<name> refuses until it loads (it fails closed); see: my-workspace doctor`, and `doctor` reports an `addons.stub` warning with the fix. A declared prompt gets a stub too, which prints a red `[k8s:?]`, so a prompt that calls it keeps working (see [Prompt segments](#prompt-segments)).
+
+A record that cannot be used (not a regular file the user owns, larger than 64 KiB, bad JSON or another schema) counts as empty, and init warns `cannot be used (...); no refusing stubs` only when a stub was needed. The record holds nothing secret and the next shell start in which the add-on loads rebuilds it, so export and migration do not carry it. The way out of a refusing stub is to fix the add-on, to use the escape hatch, or to disable the add-on (`my-workspace addons disable kube`): a disabled add-on gets no stub.
+
+The rbt add-on does not set `fail_closed` and keeps its fallback. Set it only on a wrap whose whole job is to stop something, and weigh the cost: while the add-on is broken, the user's own command refuses until they use the escape hatch.
+
 ## Directive validation and rendering
 
 You change this code when you add a directive op or a rule about environment names. A [directive](../site/en/glossary.html#directive) is one change an add-on asks the shell to make, such as `cd` or setting a variable. Validation is all or nothing: if one directive is invalid, none is applied. It also depends on context. At init, `cd` and `path_remove` are rejected, because init text may be replayed later from the last good snapshot.
@@ -148,6 +182,37 @@ Every new shell runs the init script, so a mistake here shows up in every termin
 `initgen.Generate` is the only producer of the init script. It must stay a function of three inputs: the configuration, the add-ons' manifests and their `__init` answers. It must never write to the config directory, and it puts diagnostics on stderr only, as one-line warnings. After a panic it must recover and define only the [entry function](../site/en/glossary.html#entry-function), the function that hands everything to the core.
 
 `resolveNames` decides the function names in fixed steps. It collects every claim, and drops a name claimed twice for all claimants. Each remaining name then passes a fixed list of checks: allowed characters, the core's internal names, the shell's builtins and reserved words, and words the generated code calls bare. The first check a name fails skips that one function with a warning. The order never depends on map or add-on order.
+
+### Prompt segments
+
+A prompt segment is a shell function the user calls from their own prompt to show add-on state, such as the active cluster. An add-on cannot supply shell text, because the core renders every function. So the add-on declares the segment and the core renders it from a template of its own:
+
+```json
+{"prompt": {"kind": "kubeconfig", "index": "kube/prompt.tsv"}}
+```
+
+The field is `Manifest.Prompt`, a `PromptSpec` in `pkg/protocol/protocol.go`, and `checkPrompt` in `internal/addon/manifest.go` validates it. `kind` must be `kubeconfig` (`protocol.PromptKubeconfig`), the one kind the core has a template for. `index` is a path relative to `MW_STATE_DIR`: clean, under `<add-on name>/`, matching `^[a-z0-9][a-z0-9._/-]{0,63}$` and without a `..` element.
+
+Init defines the function under a fixed name, `mw_<add-on name>_prompt` with each `-` turned into `_` (`mw_kube_prompt`), from the `prompt-kubeconfig` template of the user's shell. The user puts it into `PS1`, `PROMPT` or `fish_prompt` themselves; init never does. A name the entry function or another generated function already holds stays theirs, and init prints one warning, `<name> not defined: the name is taken`.
+
+The add-on keeps the index current. The kubeconfig index has one line per registered cluster, with five fields separated by a tab and the path last:
+
+```
+name<TAB>prod (0|1)<TAB>color|-<TAB>global (0|1)<TAB>absolute kubeconfig path
+```
+
+A `-` stands for an empty field, because the `read` of bash and zsh collapses empty fields between tabs. `global` is `1` on the cluster `~/.kube/config` points at. The kube add-on writes `<state>/kube/prompt.tsv` atomically with mode 0600, under its own lock, after every change to `kube.yaml`, `state.json` or `~/.kube/config`. It writes the path exactly as `kc` exports `KUBECONFIG`, so the function can compare strings.
+
+The function decides on every call, from the terminal's own state:
+
+- With `KUBECONFIG` set, it looks for the line whose path equals it as a string. A list (a value with `:`) is unknown.
+- Without it, it matches `~/.kube/config` against each path by inode and adds `*` after the name, because the terminal follows the global cluster. A line whose `global` is `1` wins a tie.
+- When several lines share the path, the name in `MW_KUBE_CLUSTER` wins. Two matches and no winner, no match, or a missing or unreadable index all show a red `[k8s:?]`: an unknown cluster, treated as production.
+- A production line shows `[k8s:PROD name]` in red, and another line uses its colour. `NO_COLOR` turns colour off, and `--ps1` wraps the colour codes so the line editor of bash or zsh counts the width right.
+
+The function must never start a program, because it runs at every prompt. It uses shell builtins only and reads the index on every call, so it never shows a production flag that has since been switched on as off. There is one exception: fish before 3.5 has no `path resolve`, so the fish function runs `readlink` to follow the `~/.kube/config` link. Keep this rule when you change a template. Also keep the cluster name rule `^[a-z0-9][a-z0-9._-]{0,63}$`: it is what makes a name safe inside a zsh prompt with `PROMPT_SUBST`.
+
+When the add-on fails to load, the record of [Failing closed](#failing-closed) still holds its `prompt`. Init then defines a stub from the `prompt-refuse` template, which reads nothing and prints a red `[k8s:?]` whenever there is a `KUBECONFIG` or a `~/.kube/config`. A new prompt kind needs a template in each of the three shells and a new constant: it is a core change, never something an add-on can bring.
 
 ## run, query and pick
 
@@ -184,6 +249,18 @@ The field is `PickRequest.Sections`, a list of `PickSection` values in `pkg/prot
 In the picker itself (`internal/picker/model.go`) the filter runs over one flat list of every section's items, and `sectionOf` maps each hit back to its section. Hits keep their rank inside a section and sections keep the request order, and a section without a hit is not drawn. Tab and Right jump to the first row of the next visible section, Shift-Tab and Left to the previous one, both wrapping around (`jumpSection`). Left and Right never moved inside the query line, so they were free for this. The counter at the bottom adds `tab/←→ section` only while two or more sections are visible. With one, the keys do nothing.
 
 A core that predates `Sections` does not know the field. It reads such a request as one without a header and exits 1 with its header error. No fallback is built for that case, because the core and the add-ons in this repository ship in one release. An add-on that must also run under an older core sends a flat request.
+
+### Picker tones
+
+A pick item may carry a `tone`. It is `""`, drawn as before, or `danger` (`protocol.ToneDanger`), which draws the row in red unless it is the cursor row, which keeps the selected look. `kc` marks production clusters this way:
+
+```json
+{"id": "prod-eu", "cells": ["prod-eu", "PROD", "api.prod-eu.example.test"], "search": ["prod-eu"], "tone": "danger"}
+```
+
+The field is `PickItem.Tone` in `pkg/protocol/pick.go`. `picker.Validate` refuses any other value (`item N has an unknown tone`), so a later tone can never be read as an old one. `cleanItems` copies the tone unchanged, because it is never drawn as text.
+
+Colour is only a hint. `NO_COLOR` and the listing without a terminal draw text, so put the meaning in a cell too, as `kc` does with its `PROD` column. A core that predates `tone` ignores the field and draws the row plainly, so the request still works there.
 
 ### The repo.list capability
 
@@ -391,6 +468,8 @@ Four variables belong to the lifecycle contract. All four are in `coreNames` in 
 
 A lifecycle call does not get the user's whole environment. `addon.LifecycleEnv` builds an explicit list: the contract variables, the names in `addon.PassthroughEnv`, a few terminal and ssh names, and `GIT_ALLOW_PROTOCOL`. So no other secret in the user's shell reaches an add-on.
 
+`KUBERC` is on that list too, so the kube add-on's `__doctor` checks the kuberc kubectl reads. `KUBECONFIG` is not: a lifecycle call is about the configuration, not about one terminal's cluster. Completion is the opposite case and gets both (see [Completion and help](#completion-and-help)).
+
 The two descriptor variables are not in `addon.ContractEnv`, because only the import call carries them. `PrepareImport` adds them.
 
 `MW_DOCTOR_ONLINE` is not in `addon.ContractEnv` either. `internal/doctor` appends it to the call's environment only when the `--online` flag is set, after `LifecycleEnv` has built the explicit list. The value is never read from the user's shell: a `MW_DOCTOR_ONLINE` exported in the terminal is not on the allow-list, so it never reaches an add-on, and because the name is in `coreNames` no add-on can export it for another call. Under `--online` the call also gets the larger of `core.addon_timeout` and 60 seconds (`onlineTimeout` in `internal/doctor/addons.go`), because a network check needs more time than a disk check. In the Go SDK the variable is `Context.DoctorOnline`.
@@ -472,6 +551,7 @@ Add-ons are built separately from the core, so a change here can break add-ons t
 - **Completion, validation, files, names and symbols** came in without a version change either. `__complete` and `__validate` are verbs that an older core never sends. `features` and `files` are optional manifest fields it ignores. `MW_COMMAND_NAMES` and `MW_UI` are variables an older add-on ignores, and `PickRequest.Title` is an optional field. Working trees need no new version either: `ExportRequest.Trees` is left out unless asked, and a bundle with trees is format 2 with `min_reader` 2, which an older reader refuses cleanly, while a bundle without trees stays format 1. `settings` is one more optional manifest field that an older core ignores, so a manifest that declares it still loads there.
 - **Events, wraps, `repo.list`, export extras and escape-hatch names** came in without a version change too. The `events` and `wraps` manifest fields are optional and an older core ignores them, and `__event` is a verb that an older core never sends. `repo.list` is one more capability, and `ExportRequest.Extras` is left out unless the user asks. The `<command>.original` key of `MW_COMMAND_NAMES` and `MW_EVENT_DEPTH` are an environment key and variable that an older add-on ignores. Each side ignores what it does not know, so an older add-on keeps working under a newer core and the other way around. The manifest cache generation 5 makes a newer core ask an add-on again for `events`.
 - **Picker sections, `__fill`, setting summaries and `rbt-tokens`** came in without a version change. `__fill` is a verb an older core never sends, and only to an add-on that lists `fill`. `summary` is one more optional field of a setting, which an older core ignores, and the manifest cache generation 6 makes a newer core ask again. `rbt-tokens` is one more export extra, which an add-on that does not know it ignores. `PickRequest.Sections` is the one exception to "new optional fields in the pick request": it changes what is drawn, so an older core refuses it (it sees a request without a header) instead of dropping it silently. That is acceptable only because the core and the add-ons in this repository ship together. An add-on that must also run under an older core keeps to flat requests.
+- **Failing closed, prompt segments and pick tones** came in without a version change. `fail_closed`, `prompt` and `tone` are optional fields that an older core ignores, and the manifest cache generation 7 makes a newer core ask again. An older core that ignores `fail_closed` renders an ordinary wrapper, which falls back, so an add-on that relies on failing closed must also block on its own failures. An older core defines no prompt function and draws a `danger` row plainly. `run --fail-closed` is a hidden flag between the generated function and the core of the same release, and `failclosed-wraps.json` is core state that no add-on reads. The `fail_closed` field, the index line of the `kubeconfig` prompt and the tone `danger` are frozen within protocol 1. A new prompt kind or tone is a core change: today's core rejects a manifest with an unknown kind and a pick request with an unknown tone, so an add-on may use one only under a core that knows it.
 - **These shapes are frozen within protocol 1.** The `events` field, the `__event` request and answer, `MW_EVENT_DEPTH`, the `repo.list` request and answer, `ExportRequest.Extras` with `rbt-cookies` and `rbt-tokens`, `PickRequest.Sections`, the `__fill` request and answer, the `<command>.original` key, the `wraps` field and the way `run --wrap` falls back never change within protocol 1. Changing one needs a new protocol version, like any other shape in the contract. New events and new extras may still be added, because a consumer ignores one it does not know.
 - **Help and completion are mandatory since this release.** An add-on that ships in this repository must declare `help` and answer `__complete`, and the conformance suite enforces it. Every other add-on is expected to do the same. An older add-on keeps working: it is never sent `__complete`, its functions are defined as before, and `doctor` shows a warning (exit 1) that it does not declare `help` or `complete`. The SDK makes both cheap with `CommandSpec` and `CompleteArgs`. An add-on run by an older core gets neither `MW_COMMAND_NAMES` nor `MW_UI`, so the SDK falls back to the manifest's default names and the unicode symbols.
 - **Needs a new version:** removing or renaming a verb, an environment variable, a directive op or a manifest field. Also changing what an existing field means, making a manifest that used to load invalid, or changing the shape of an answer a consumer already parses.
@@ -501,5 +581,6 @@ The SDK in `pkg/addonsdk` is what add-on authors import, so keep it small and st
 - A new protocol variable also goes into the environment table of the authoring page and into `addon.ContractEnv`, the single list of the variables every call carries. The two descriptor variables of the import call, `MW_DOCTOR_ONLINE`, `MW_COMMAND_NAMES`, `MW_UI` and `MW_EVENT_DEPTH` are the exceptions, because not every call carries them.
 - A new lifecycle limit goes into the limits table above and into `TestLimitsCompose`.
 - A new event gets a constant in `pkg/protocol/event.go`, with a typed data struct next to it. Write down what a listener reconciles from when it misses the event (see [The design rule](#the-design-rule)), and cover the event in `internal/cli/notify_test.go`.
-- A new field in `PickRequest` or `PickSection` must also be copied in `picker.Sanitized`, or `TestSanitizedKeepsEveryField` fails. A field that changes what is drawn is refused by an older core, as `Sections` is, so say so in the field's doc comment.
+- A new field in `PickRequest`, `PickSection` or `PickItem` must also be copied in `picker.Sanitized` (an item field in `cleanItems`), or `TestSanitizedKeepsEveryField` fails. A field that changes what is drawn is refused by an older core, as `Sections` is, so say so in the field's doc comment.
 - A new wrapped command needs no protocol change: list it under `wraps`, add a command with the same id, and build every message that points to the original from `Context.OriginalName`.
+- A wrap that guards something sets `fail_closed`. Its add-on must then block on every internal failure, and it needs fail-closed tests like `TestKubeFailClosed` and `TestKubeInitStub` in `test/shelltest`.
