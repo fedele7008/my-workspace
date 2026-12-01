@@ -97,10 +97,16 @@
 <td>Starts the rbt add-on, which wraps <code>rbt</code> and adds the <code>review</code> command.</td>
 <td><code>main.go</code>, <code>boundary_test.go</code></td>
 </tr>
+<tr>
+<td><code>cmd/my-workspace-kube</code></td>
+<td>Starts the kube add-on, which guards <code>kubectl</code> and switches clusters.</td>
+<td><code>main.go</code>, <code>boundary_test.go</code></td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>The core sets its version in <code>main</code>, which you can override with <code>-ldflags -X main.version=</code>. The repo add-on declares its <a href="glossary.html#manifest">manifest</a>, the self-description the core reads: commands <code>repo</code> and <code>jump</code> and the capability <code>repo.resolve</code>. The example add-on imports only the public packages plus <code>internal/yamlio</code>, and <code>boundary_test.go</code> pins that limit. The rbt add-on declares the commands <code>rbt</code> and <code>review</code> and a wrap of <code>rbt</code>. It reaches the repo add-on only through the core's <code>repo.resolve</code> and <code>repo.list</code> queries, and <code>boundary_test.go</code> pins that it never imports <code>internal/repoaddon</code>.</p>
+<p>The kube add-on declares the commands <code>kubectl</code>, <code>kube</code> and <code>switch</code> (default name <code>kc</code>), a wrap of <code>kubectl</code> with <code>fail_closed</code> set and a <code>prompt</code>. Its <code>boundary_test.go</code> pins its in-module imports to <code>pkg/protocol</code>, <code>pkg/addonsdk</code>, <code>internal/yamlio</code>, <code>internal/fsutil</code>, <code>internal/formrun</code>, <code>internal/matcher</code>, <code>internal/shellarg</code>, <code>internal/table</code>, <code>internal/ttyio</code> and <code>internal/kubeaddon</code>. Add a package to that list only on purpose, in the same commit as the import.</p>
 <h2 id="core-packages"><a class="anchor" href="#core-packages">Core packages</a></h2>
 <p>These packages make up the core: commands, config, init and the calls to add-ons.</p>
 <div class="table-wrap">
@@ -217,9 +223,11 @@
 <li><strong><code>internal/config</code></strong> covers declared and unknown keys, duplicate keys, add-on settings and the starter file text. <code>ui.go</code> holds the <code>ui:</code> section (<code>UI</code>, <code>DefaultUI</code>, <code>WithDefaults</code>, <code>LoadUI</code>, <code>ResolveSymbols</code>). It is parsed key by key, so a bad display value only warns and never breaks the file. <code>wraps</code> under an add-on holds the <code>mode</code> of each wrapped command (<code>override</code> or <code>side-by-side</code>) and the <code>original</code> name of its escape hatch. A bad command name is dropped, and an unknown mode skips that wrap with a warning. <code>knownkeys.go</code> holds <code>KnownKeys</code>, the one table of every <code>config.yaml</code> key with its blank value and its one-line comment. <code>StarterYAML</code> and the key filling both read it. A key is filled only when its blank value loads exactly like a missing key, so filling never changes what the file means.</li>
 <li><strong><code>internal/paths</code></strong> reads the environment through an injected lookup and never uses <code>os/user</code> or <code>os.UserConfigDir</code>.</li>
 <li><strong><code>internal/initgen</code></strong> decides function names, renders the script and replays the last good snapshot when needed. <code>Check</code> does the same work as <code>Generate</code> but writes nothing, so <code>doctor</code> can look at a setup without changing it. <code>names.go</code> holds <code>ResolvedNames</code>, the names an add-on is told, and <code>CheckName</code>, the refusal text for one name in one shell. <code>generate.go</code> also writes the completer prelude once and a stub after each function. <code>names.go</code> also names a wrap: the wrapper takes the wrapped command's name in override mode and <code>COMMAND-enhanced</code> in side-by-side mode, and the escape hatch <code>COMMAND-ordinary</code> exists only in override mode (<code>wrapMode</code>, <code>commandClaimant</code>, <code>originalClaimant</code>). <code>generate.go</code> renders the two kinds (<code>KindWrap</code>, <code>KindOriginal</code>) and looks at no <code>PATH</code> while it does.</li>
+<li><strong><code>internal/initgen/failclosed.go</code></strong> keeps <code>&lt;state&gt;/failclosed-wraps.json</code> up to date with the add-ons that loaded (<code>updateFailClosed</code>) and builds a stub add-on for each enabled one that did not (<code>failClosedStubs</code>). Its wrappers render as refusing functions and its prompt as the <code>[k8s:?]</code> stub. <code>generate.go</code> also renders the prompt functions (<code>writePrompts</code>).</li>
 <li><strong><code>internal/addon</code></strong> runs every call with a process group, a size cap and a timeout. It caches manifests by the executable's file details. <code>lifecycle.go</code> holds the export and import calls and the environment they get, and <code>doctor.go</code> holds the <code>__doctor</code> call. <code>names.go</code> renders <code>MW_COMMAND_NAMES</code>, <code>complete.go</code> is the <code>__complete</code> call (<code>RunComplete</code>, bounded by <code>CompleteTimeout</code>), <code>validate.go</code> is the <code>__validate</code> call and <code>uienv.go</code> renders <code>MW_UI</code>. <code>event.go</code> is the <code>__event</code> call (<code>RunEvent</code>): one JSON answer, a size cap and cleaned text, delivered at most once. <code>fill.go</code> is the <code>__fill</code> call (<code>RunFill</code>), made only to an add-on that lists the <code>fill</code> feature.</li>
 <li><strong><code>internal/directive</code></strong> handles <a href="glossary.html#directive">directives</a>, the changes an add-on asks the shell to make. Validation is all or nothing, and it owns the denied names and the safe write into the shell's temporary file.</li>
 <li><strong><code>internal/dialect</code></strong> is the only place that quotes values or splices a function name into code. It also renders the completer stubs (<code>RenderCompletePrelude</code>, <code>RenderComplete</code>, <code>RenderEntryComplete</code>), and <code>HasCompletion</code> says which shells have them. <code>RenderWrap</code> renders a wrapper function that falls back to the real command, and <code>RenderWrapOriginal</code> renders the escape hatch that never involves the core. All three templates hold both.</li>
+<li><strong><code>internal/dialect/templates</code></strong> has, next to <code>wrap</code> and <code>wrap-original</code>, the <code>wrap-failclosed</code> template of a fail-closed wrapper, <code>wrap-refuse</code> for its refusing stub, <code>prompt-kubeconfig</code> for a prompt function and <code>prompt-refuse</code> for its stub, in each of the three shells. <code>RenderWrap</code>, <code>RenderWrapRefuse</code>, <code>RenderPrompt</code> and <code>RenderPromptRefuse</code> render them, and <code>dialect.KindRefuse</code> marks a stub in a <code>FunctionSpec</code>.</li>
 <li><strong><code>internal/dialect/shellnames</code></strong> holds 18 lists named <code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> or <code>-reserved</code>. Regenerate them with <code>make gen-shell-names</code>, never by hand.</li>
 <li><strong><code>internal/fsutil</code></strong> offers atomic writes, reads that trust only your own regular files, and the locked read-modify-write <code>UpdateFile</code>. <code>InstallFile</code> writes a file next to its target and renames it into place, so a symlink there is replaced, never followed. <code>WithLock</code> runs a function while it holds a lock file, and the installer takes its whole-operation lock with it.</li>
 <li><strong><code>internal/yamlio</code></strong> is the only non-test package that imports the YAML library, and it can edit YAML without losing comments. <code>patch.go</code> changes one scalar in the original bytes and leaves everything else as it was (<code>SetScalar</code>, which refuses with <code>ErrUnsupportedLayout</code> rather than guess), with a node-tree fallback that tags values correctly (<code>SetPathTagged</code>, <code>MapSetTagged</code>). <code>EnsureKey</code> and <code>EnsureKeyComment</code> add a missing key with a blank value, and optionally its comment on the same line. A key that is already there is left byte for byte, whatever its value. <code>EnsurePath</code> is the node-tree form of the same thing.</li>
@@ -307,7 +315,7 @@
 <tr>
 <td><code>internal/ttyio</code></td>
 <td>Questions and password prompts on <code>/dev/tty</code>.</td>
-<td><code>Confirm</code>, <code>ReadPassword</code></td>
+<td><code>Confirm</code>, <code>ReadPassword</code>, <code>TypedName</code></td>
 </tr>
 <tr>
 <td><code>internal/doctor</code></td>
@@ -325,6 +333,7 @@
 <li><strong><code>internal/secrets</code></strong> is the core's own scanner. It finds passwords in URLs, keys named like secrets and PEM private keys. A clean scan means nothing it knows, not nothing secret. <code>files.go</code> (<code>ScanTreeFile</code>) judges one file of a working tree by its name and content.</li>
 <li><strong><code>internal/rchook</code></strong> owns every byte the core writes into an rc file. <code>Compute</code> and <code>ComputeRemove</code> are pure functions on the file's text, and <code>Apply</code> writes the result atomically after saving the old file.</li>
 <li><strong><code>internal/ttyio</code></strong> never touches stdin or stdout, because a shell function may be capturing stdout and a pipeline may feed stdin. <code>ReadPassword</code> restores the terminal on Ctrl-C and ignores Ctrl-Z.</li>
+<li><strong><code>internal/ttyio/typedname.go</code></strong> is the typed confirm of the kube guard. <code>TypedName</code> writes a banner on <code>/dev/tty</code> and is true only when the line typed is exactly the wanted name. It reports no terminal when the process is not in the terminal's foreground process group (<code>typedname_linux.go</code>; on other systems it always reports none, so the guard blocks). Ctrl-C cancels the read without ending the process.</li>
 <li><strong><code>internal/doctor</code></strong> has one section per area, each added with <code>Register</code>. The core's checks are in <code>core.go</code>, <code>names.go</code>, <code>pathscan.go</code> and <code>pending.go</code>. <code>addons.go</code> runs the add-ons' own checks in parallel, and <code>fix.go</code> plans the repairs. <code>render.go</code> prints the text and JSON reports. <code>core.go</code> also warns when an enabled add-on declares neither <code>help</code> nor <code>complete</code>. <code>names.go</code> accepts the shadow that an rbt wrapper puts over the real <code>rbt</code> on purpose, and the rbt add-on's own checks come through the same <code>__doctor</code> call as every other add-on's. <code>install.go</code> is the Install section. It reads <code>installed.yaml</code> and reports whether the recorded files are still there with the recorded sha256, whether the running core is the recorded version and whether the core's folder is on <code>PATH</code>. It never runs anything.</li>
 </ul>
 <h2 id="installing"><a class="anchor" href="#installing">Installing</a></h2>
@@ -392,6 +401,91 @@
 <li><code>fill.go</code> is the <code>__fill</code> handler. Before <code>config edit repo</code> opens <code>repo.yaml</code>, it adds every missing profile key with its comment (<code>Store.Fill</code>) and never changes a value. A missing file is not created.</li>
 <li><code>form.go</code> holds the profile form's keys. The form runner, the editor launcher and the typed-ahead flush live in <code>internal/formrun</code>, and <code>editor.go</code> and the <code>runForm</code> wrappers only keep this add-on's old names for them.</li>
 </ul>
+<h2 id="the-kube-add-on"><a class="anchor" href="#the-kube-add-on">The kube add-on</a></h2>
+<p>The kube add-on guards <code>kubectl</code>, keeps the cluster registry in <code>kube.yaml</code> and switches clusters. <a href="dev-architecture.html#the-kube-guard">The kube guard</a> explains the design.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Directory</th>
+<th>What it is for</th>
+<th>Start with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/kubeaddon</code></td>
+<td>The whole kube add-on; <code>cmd/my-workspace-kube</code> only calls it.</td>
+<td><code>Manifest</code>, <code>Handlers</code>, <code>Run</code>, <code>Scan</code>, <code>Classify</code>, <code>Resolve</code>, <code>LoadRegistry</code>, <code>LoadState</code>, <code>ParseKubeconfig</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Each feature file registers its own <code>kube</code> verbs (<code>registerVerb</code>) and manifest parts (<code>registerHook</code>) from <code>init()</code>, so a new verb never edits the dispatch.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>handlers.go</code>, <code>app.go</code></td>
+<td>The manifest and the dispatch of the three commands.</td>
+</tr>
+<tr>
+<td><code>guard.go</code></td>
+<td>The guard: the decision order, the confirm and the exec of the real kubectl (<code>execKubectl</code>, a seam the tests replace).</td>
+</tr>
+<tr>
+<td><code>scan.go</code>, <code>policy.go</code>, <code>optable_gen.go</code></td>
+<td>Reading argv the way kubectl does (<code>Scan</code>), the verb classes and the built-in policy table (<code>Classify</code>, <code>effectiveAction</code>), and the tables generated from the real kubectl. Never edit <code>optable_gen.go</code> by hand.</td>
+</tr>
+<tr>
+<td><code>inject.go</code></td>
+<td>Adding <code>--context</code> for a pinned cluster, and the verbs it is never added to.</td>
+</tr>
+<tr>
+<td><code>resolve.go</code>, <code>kubeconfig.go</code>, <code>kuberc.go</code></td>
+<td>The target kubectl would use (<code>Resolve</code>, <code>Target</code>), the minimal kubeconfig parser and the kuberc settings that change the target.</td>
+</tr>
+<tr>
+<td><code>registry.go</code>, <code>validate.go</code></td>
+<td><code>kube.yaml</code>: loading, the checks (<code>checkRegistry</code>, also the <code>__validate</code> answer) and every write through <code>App.editRegistry</code>.</td>
+</tr>
+<tr>
+<td><code>manage.go</code>, <code>importcmd.go</code>, <code>rm.go</code>, <code>color.go</code>, <code>status.go</code></td>
+<td>The <code>kube</code> verbs: <code>add</code>, <code>ls</code> and <code>prod</code>, then <code>import</code>, <code>rm</code>, <code>color</code> and <code>status</code>.</td>
+</tr>
+<tr>
+<td><code>copy.go</code></td>
+<td>The copies under <code>&lt;config&gt;/kube/</code> that <code>kube add --copy</code> makes.</td>
+</tr>
+<tr>
+<td><code>switch.go</code>, <code>symlink.go</code>, <code>state.go</code></td>
+<td><code>kc</code>: the exports of one terminal, the global link swap with its backup and lock, and <code>state.json</code>.</td>
+</tr>
+<tr>
+<td><code>prompt.go</code>, <code>promptindex.go</code></td>
+<td>The prompt declaration and the writer of the index.</td>
+</tr>
+<tr>
+<td><code>banner.go</code></td>
+<td>The confirm banner on <code>/dev/tty</code>, with credentials stripped and control characters replaced.</td>
+</tr>
+<tr>
+<td><code>complete.go</code></td>
+<td>Tab: cluster names, verbs, flags, and kubectl's own completion relayed from the real kubectl within 350 ms.</td>
+</tr>
+<tr>
+<td><code>doctor.go</code>, <code>export.go</code>, <code>import.go</code></td>
+<td>The three lifecycle verbs. Doctor only looks, export sends <code>kube.yaml</code> with portable paths and the copies, and import merges without overwriting.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">Public surface for add-on authors</a></h2>
 <p>The public surface is the set of packages that add-on authors may import. Treat every exported name here as a promise to existing add-ons.</p>
 <div class="table-wrap">
@@ -472,6 +566,11 @@
 <td><code>main.go</code>, <code>introspect.py</code></td>
 </tr>
 <tr>
+<td><code>tools/kube-oracle</code></td>
+<td>Turns the real kubectl v1.37.3 into the kube add-on's generated tables and oracle file.</td>
+<td><code>main.go</code>, <code>introspect.sh</code>, <code>pins_test.go</code></td>
+</tr>
+<tr>
 <td><code>tools/release</code></td>
 <td>The local release tool: it stages the add-ons to embed, then builds and checks the release files.</td>
 <td><code>main.go</code>, <code>stage.go</code>, <code>install.sh</code></td>
@@ -491,6 +590,7 @@
 <li><code>test/fixtures/rbt06-real</code> holds what the real RBTools 0.6 and 0.6.3 printed, captured once, so tests can compare the fake and the add-on's parsers with the real text (<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">real-output fixtures</a>).</li>
 <li><code>tools/shellnames-gen</code> runs on the host through <code>make gen-shell-names</code>. It is written in Go, so nothing depends on the host's <code>sed</code> or <code>awk</code>.</li>
 <li><code>tools/rbt-oracle</code> runs on the host through <code>make gen-rbt-oracle</code>. It fetches the RBTools tarballs, checks their sha256 and writes the add-on's option table and test data, and the fake rbt's help text, from what a Python 2.7 container read out of the real releases. Nothing from it ships.</li>
+<li><code>tools/kube-oracle</code> runs on the host through <code>make gen-kube-oracle</code>. It downloads kubectl for linux/amd64 and linux/arm64, refuses unless both match the sha256 pinned in its <code>pins</code>, runs the binary only inside a locked-down <code>alpine:3</code> container and writes <code>internal/kubeaddon/optable_gen.go</code> and <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>, or nothing. <code>TestKubectlPins</code> keeps the pins of <code>test/docker/Dockerfile</code> in step with it (<a href="dev-testing.html">Testing</a>). Nothing from it ships.</li>
 <li><code>tools/release</code> has one file per subcommand, each registered from <code>init()</code>. <code>stage.go</code> builds the add-ons and writes the gzip payload and <code>index.json</code> for <code>internal/embedded</code>. <code>flatten.go</code> copies GoReleaser's output to flat asset names. <code>manifest.go</code> writes <code>manifest.json</code> after re-hashing every asset against <code>checksums.txt</code>. <code>installsh.go</code> stamps <code>install.sh</code>, the POSIX sh bootstrap that users pipe into <code>sh</code>. <code>collect.go</code> copies only the release files into the output folder and re-hashes each one. <code>assemble.go</code> builds the test release folders of the Docker build stage. You run it as <code>go run ./tools/release &lt;subcommand&gt;</code>, but <code>make release-snapshot</code> and <code>make build-embedded</code> call it for you.</li>
 </ul>
 </main>

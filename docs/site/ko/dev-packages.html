@@ -97,11 +97,17 @@
 <td><code>rbt</code>를 감싸고 <code>review</code> 명령을 더하는 rbt 애드온의 시작점</td>
 <td><code>main.go</code>, <code>boundary_test.go</code></td>
 </tr>
+<tr>
+<td><code>cmd/my-workspace-kube</code></td>
+<td><code>kubectl</code>을 지키고 클러스터를 바꾸는 kube 애드온의 시작점</td>
+<td><code>main.go</code>, <code>boundary_test.go</code></td>
+</tr>
 </tbody>
 </table>
 </div>
 <p>코어는 <code>main</code>에서 버전을 정하고, 이 값은 <code>-ldflags -X main.version=</code>으로 덮어쓸 수 있어요.</p>
 <p>repo 애드온은 코어가 읽는 자기소개인 <a href="glossary.html#manifest">매니페스트(manifest)</a>를 선언해요. 내용은 <code>repo</code>, <code>jump</code> 명령과 <code>repo.resolve</code> 기능이에요. 예제 애드온은 공개 패키지와 <code>internal/yamlio</code>만 import하고, <code>boundary_test.go</code>가 이 경계를 고정해요. rbt 애드온은 <code>rbt</code>, <code>review</code> 명령과 <code>rbt</code>에 대한 wrap 하나를 선언해요. repo 애드온에는 코어의 <code>repo.resolve</code>, <code>repo.list</code> 조회로만 닿고, <code>boundary_test.go</code>가 <code>internal/repoaddon</code>을 절대 import하지 않는다는 점을 고정해요.</p>
+<p>kube 애드온은 <code>kubectl</code>, <code>kube</code>, <code>switch</code>(기본 이름 <code>kc</code>) 명령과, <code>fail_closed</code>를 설정한 <code>kubectl</code> wrap, <code>prompt</code>를 선언해요. 이 애드온의 <code>boundary_test.go</code>는 모듈 안의 import를 <code>pkg/protocol</code>, <code>pkg/addonsdk</code>, <code>internal/yamlio</code>, <code>internal/fsutil</code>, <code>internal/formrun</code>, <code>internal/matcher</code>, <code>internal/shellarg</code>, <code>internal/table</code>, <code>internal/ttyio</code>, <code>internal/kubeaddon</code>으로 고정해요. 이 목록에는 일부러 그럴 때만, import와 같은 커밋에서 패키지를 더해요.</p>
 <h2 id="core-packages"><a class="anchor" href="#core-packages">코어 패키지</a></h2>
 <p>코어를 이루는 패키지예요. 명령, 설정, init, 애드온 호출을 맡아요.</p>
 <div class="table-wrap">
@@ -218,9 +224,11 @@
 <li><strong><code>internal/config</code></strong>는 선언된 키와 모르는 키, 중복 키, 애드온 설정, 시작용 파일 텍스트를 다뤄요. <code>ui.go</code>에는 <code>ui:</code> 절(<code>UI</code>, <code>DefaultUI</code>, <code>WithDefaults</code>, <code>LoadUI</code>, <code>ResolveSymbols</code>)이 있어요. 이 절은 키 하나씩 파싱해서, 잘못된 표시 값은 경고만 내고 파일을 깨뜨리지 않아요. 애드온 아래의 <code>wraps</code>에는 감싸는 명령마다 <code>mode</code>(<code>override</code> 또는 <code>side-by-side</code>)와 탈출구의 <code>original</code> 이름이 들어가요. 잘못된 명령 이름은 버리고, 알 수 없는 mode는 경고와 함께 그 wrap을 건너뛰어요. <code>knownkeys.go</code>에는 <code>KnownKeys</code>가 있어요. <code>config.yaml</code>의 모든 키를 빈 값, 한 줄 주석과 함께 담은 하나뿐인 표예요. <code>StarterYAML</code>과 키 채우기가 둘 다 이 표를 읽어요. 빈 값이 키가 없을 때와 똑같이 읽히는 키만 채우기 때문에, 채워도 파일의 뜻은 바뀌지 않아요.</li>
 <li><strong><code>internal/paths</code></strong>는 주입받은 조회 함수로 환경 변수를 읽고, <code>os/user</code>나 <code>os.UserConfigDir</code>은 절대 쓰지 않아요.</li>
 <li><strong><code>internal/initgen</code></strong>은 함수 이름을 정하고, 스크립트를 렌더링하고, 필요하면 마지막 정상 스냅숏을 다시 재생해요. <code>Check</code>는 <code>Generate</code>와 같은 일을 하지만 아무것도 쓰지 않아서, <code>doctor</code>가 설정을 바꾸지 않고 살펴볼 수 있어요. <code>names.go</code>에는 애드온에 알려 주는 이름인 <code>ResolvedNames</code>와, 이름 하나를 셸 하나에서 거부하는 문구인 <code>CheckName</code>이 있어요. <code>generate.go</code>는 완성기 prelude도 한 번 쓰고 함수마다 스텁을 뒤에 써요. <code>names.go</code>는 wrap의 이름도 정해요. 덮어쓰기 방식에서는 래퍼가 감싸는 명령의 이름을, 나란히 두기 방식에서는 <code>COMMAND-enhanced</code>를 가져가고, 탈출구 <code>COMMAND-ordinary</code>는 덮어쓰기 방식에만 있어요(<code>wrapMode</code>, <code>commandClaimant</code>, <code>originalClaimant</code>). <code>generate.go</code>는 두 종류(<code>KindWrap</code>, <code>KindOriginal</code>)를 렌더링하고, 그동안 <code>PATH</code>는 보지 않아요.</li>
+<li><strong><code>internal/initgen/failclosed.go</code></strong>는 불러와진 애드온에 맞춰 <code>&lt;state&gt;/failclosed-wraps.json</code>을 최신으로 유지하고(<code>updateFailClosed</code>), 켜져 있지만 불러와지지 않은 애드온마다 대역 애드온을 만들어요(<code>failClosedStubs</code>). 대역의 래퍼는 거부하는 함수로, 프롬프트는 <code>[k8s:?]</code> 대역으로 그려요. 프롬프트 함수는 <code>generate.go</code>가 그려요(<code>writePrompts</code>).</li>
 <li><strong><code>internal/addon</code></strong>은 모든 호출을 프로세스 그룹, 크기 한도, 시간 제한 아래에서 실행해요. 매니페스트는 실행 파일의 파일 정보를 키로 캐시해요. <code>lifecycle.go</code>에는 export, import 호출과 그 호출이 받는 환경이, <code>doctor.go</code>에는 <code>__doctor</code> 호출이 있어요. <code>names.go</code>는 <code>MW_COMMAND_NAMES</code>를 만들고, <code>complete.go</code>는 <code>__complete</code> 호출(<code>RunComplete</code>, <code>CompleteTimeout</code>이 한도예요)이고, <code>validate.go</code>는 <code>__validate</code> 호출이고, <code>uienv.go</code>는 <code>MW_UI</code>를 만들어요. <code>event.go</code>는 <code>__event</code> 호출(<code>RunEvent</code>)이에요. JSON 답 하나, 크기 한도, 정리된 텍스트이고 최대 한 번만 전달해요. <code>fill.go</code>는 <code>__fill</code> 호출(<code>RunFill</code>)이고, <code>fill</code> 기능을 선언한 애드온에만 걸어요.</li>
 <li><strong><code>internal/directive</code></strong>는 애드온이 셸에 요청하는 변경인 <a href="glossary.html#directive">디렉티브(directive)</a>를 다뤄요. 검증은 전부 아니면 전무이고, 거부할 이름 목록과 셸 임시 파일에 안전하게 쓰는 일도 이 패키지가 맡아요.</li>
 <li><strong><code>internal/dialect</code></strong>는 값을 인용하거나 함수 이름을 코드에 끼워 넣는 유일한 곳이에요. 완성기 스텁도 렌더링하고(<code>RenderCompletePrelude</code>, <code>RenderComplete</code>, <code>RenderEntryComplete</code>), <code>HasCompletion</code>은 어느 셸에 스텁이 있는지 알려 줘요. <code>RenderWrap</code>은 진짜 명령으로 되돌아가는 래퍼 함수를, <code>RenderWrapOriginal</code>은 코어를 거치지 않는 탈출구를 렌더링해요. 세 템플릿 모두 둘을 갖고 있어요.</li>
+<li><strong><code>internal/dialect/templates</code></strong>에는 세 셸마다 <code>wrap</code>, <code>wrap-original</code> 옆에 fail-closed 래퍼의 <code>wrap-failclosed</code> 템플릿, 그 거부하는 대역의 <code>wrap-refuse</code>, 프롬프트 함수의 <code>prompt-kubeconfig</code>, 그 대역의 <code>prompt-refuse</code>가 있어요. <code>RenderWrap</code>, <code>RenderWrapRefuse</code>, <code>RenderPrompt</code>, <code>RenderPromptRefuse</code>가 이를 그리고, <code>FunctionSpec</code>에서 대역은 <code>dialect.KindRefuse</code>로 표시해요.</li>
 <li><strong><code>internal/dialect/shellnames</code></strong>에는 <code>&lt;lane&gt;-&lt;shell&gt;-builtins</code> 또는 <code>-reserved</code>라는 이름의 목록 18개가 있어요. 손으로 고치지 말고 <code>make gen-shell-names</code>로 다시 만드세요.</li>
 <li><strong><code>internal/fsutil</code></strong>은 원자적 쓰기, 내 소유의 일반 파일만 믿는 읽기, 잠금을 건 읽기-수정-쓰기인 <code>UpdateFile</code>을 제공해요. <code>InstallFile</code>은 파일을 대상 옆에 쓴 뒤 이름을 바꿔 제자리에 놓아요. 그래서 그 자리의 심볼릭 링크는 따라가지 않고 바꿔 끼워요. <code>WithLock</code>은 잠금 파일을 잡은 채로 함수를 실행하고, 설치 프로그램은 이것으로 작업 전체를 잠가요.</li>
 <li><strong><code>internal/yamlio</code></strong>는 YAML 라이브러리를 import하는 유일한 비테스트 패키지이고, 주석을 잃지 않고 YAML을 고칠 수 있어요. <code>patch.go</code>는 원본 바이트의 스칼라 하나만 바꾸고 나머지는 그대로 둬요(<code>SetScalar</code>는 짐작하는 대신 <code>ErrUnsupportedLayout</code>으로 거부해요). 값에 알맞은 태그를 붙이는 노드 트리 대체 경로도 있어요(<code>SetPathTagged</code>, <code>MapSetTagged</code>). <code>EnsureKey</code>와 <code>EnsureKeyComment</code>는 빠진 키를 빈 값으로 더하고, 원하면 같은 줄에 주석도 달아요. 이미 있는 키는 값이 무엇이든 바이트 하나 바꾸지 않고 그대로 둬요. <code>EnsurePath</code>는 같은 일을 노드 트리로 하는 형태예요.</li>
@@ -308,7 +316,7 @@
 <tr>
 <td><code>internal/ttyio</code></td>
 <td><code>/dev/tty</code>에서 묻는 질문과 비밀번호 입력</td>
-<td><code>Confirm</code>, <code>ReadPassword</code></td>
+<td><code>Confirm</code>, <code>ReadPassword</code>, <code>TypedName</code></td>
 </tr>
 <tr>
 <td><code>internal/doctor</code></td>
@@ -326,6 +334,7 @@
 <li><strong><code>internal/secrets</code></strong>는 코어의 자체 스캐너예요. URL 속 비밀번호, 비밀처럼 보이는 이름의 키, PEM 개인 키를 찾아요. 깨끗하게 나왔다는 말은 스캐너가 아는 것이 없다는 뜻이지, 비밀이 없다는 뜻이 아니에요. <code>files.go</code>(<code>ScanTreeFile</code>)는 작업 트리의 파일 하나를 이름과 내용으로 판단해요.</li>
 <li><strong><code>internal/rchook</code></strong>은 코어가 rc 파일에 쓰는 모든 바이트를 책임져요. <code>Compute</code>와 <code>ComputeRemove</code>는 파일 텍스트에 대한 순수 함수이고, <code>Apply</code>는 옛 파일을 저장한 뒤 결과를 원자적으로 써요.</li>
 <li><strong><code>internal/ttyio</code></strong>는 stdin과 stdout을 절대 건드리지 않아요. 셸 함수가 stdout을 캡처하고 있을 수 있고, 파이프라인이 stdin을 채우고 있을 수 있기 때문이에요. <code>ReadPassword</code>는 Ctrl-C가 오면 터미널을 복원하고, Ctrl-Z는 무시해요.</li>
+<li><strong><code>internal/ttyio/typedname.go</code></strong>는 kube 가드의 이름 입력 확인이에요. <code>TypedName</code>은 <code>/dev/tty</code>에 배너를 쓰고, 입력한 줄이 원하는 이름과 정확히 같을 때만 참이에요. 프로세스가 터미널의 포그라운드 프로세스 그룹에 없으면 터미널이 없다고 알려요(<code>typedname_linux.go</code>. 다른 시스템에서는 언제나 없다고 알려서 가드가 막아요). Ctrl-C는 프로세스를 끝내지 않고 읽기만 취소해요.</li>
 <li><strong><code>internal/doctor</code></strong>는 영역마다 섹션 하나를 두고, 섹션은 <code>Register</code>로 추가해요. <code>core.go</code>, <code>names.go</code>, <code>pathscan.go</code>, <code>pending.go</code>에 코어의 점검이, <code>addons.go</code>에는 애드온 자체 점검을 병렬로 돌리는 코드가, <code>fix.go</code>에는 수리 계획이 있어요. <code>render.go</code>는 텍스트와 JSON 보고서를 출력해요. <code>core.go</code>는 켜진 애드온이 <code>help</code>도 <code>complete</code>도 선언하지 않을 때 경고도 해요. <code>names.go</code>는 rbt 래퍼가 일부러 진짜 <code>rbt</code> 위에 덮어쓴 가림을 받아들이고, rbt 애드온 자체의 검사는 다른 애드온과 똑같이 <code>__doctor</code> 호출로 들어와요. <code>install.go</code>는 Install 섹션이에요. <code>installed.yaml</code>을 읽고, 기록된 파일이 기록된 sha256 그대로 남아 있는지, 실행 중인 코어가 기록된 버전인지, 코어의 폴더가 <code>PATH</code>에 있는지 알려 줘요. 아무것도 실행하지 않아요.</li>
 </ul>
 <h2 id="installing"><a class="anchor" href="#installing">설치</a></h2>
@@ -393,6 +402,91 @@
 <li><code>fill.go</code>는 <code>__fill</code> 핸들러예요. <code>config edit repo</code>가 <code>repo.yaml</code>을 열기 전에 빠진 프로필 키를 주석과 함께 모두 더하고(<code>Store.Fill</code>), 값은 절대 바꾸지 않아요. 파일이 없으면 만들지 않아요.</li>
 <li><code>form.go</code>에는 프로필 폼의 키 처리가 있어요. 폼 실행기, 편집기 실행기, 미리 친 입력을 비우는 코드는 <code>internal/formrun</code>에 있고, <code>editor.go</code>와 <code>runForm</code> 래퍼는 이 애드온의 옛 이름만 남겨 둔 것이에요.</li>
 </ul>
+<h2 id="the-kube-add-on"><a class="anchor" href="#the-kube-add-on">kube 애드온</a></h2>
+<p>kube 애드온은 <code>kubectl</code>을 지키고, <code>kube.yaml</code>에 클러스터 목록을 두고, 클러스터를 바꿔요. 설계는 <a href="dev-architecture.html#the-kube-guard">kube 가드</a>에서 설명해요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>디렉터리</th>
+<th>용도</th>
+<th>읽기 시작할 곳</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>internal/kubeaddon</code></td>
+<td>kube 애드온 전체. <code>cmd/my-workspace-kube</code>는 이를 부르기만 해요.</td>
+<td><code>Manifest</code>, <code>Handlers</code>, <code>Run</code>, <code>Scan</code>, <code>Classify</code>, <code>Resolve</code>, <code>LoadRegistry</code>, <code>LoadState</code>, <code>ParseKubeconfig</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>기능 파일마다 <code>init()</code>에서 자기 <code>kube</code> 동사(<code>registerVerb</code>)와 매니페스트 조각(<code>registerHook</code>)을 등록해요. 그래서 새 동사를 더해도 디스패치는 고치지 않아요.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>파일</th>
+<th>하는 일</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>handlers.go</code>, <code>app.go</code></td>
+<td>매니페스트와 세 명령의 디스패치.</td>
+</tr>
+<tr>
+<td><code>guard.go</code></td>
+<td>가드. 판단 순서, 확인, 진짜 kubectl의 exec(<code>execKubectl</code>, 테스트가 바꿔 끼우는 이음새).</td>
+</tr>
+<tr>
+<td><code>scan.go</code>, <code>policy.go</code>, <code>optable_gen.go</code></td>
+<td>kubectl처럼 argv 읽기(<code>Scan</code>), 동사 분류와 내장 정책 표(<code>Classify</code>, <code>effectiveAction</code>), 진짜 kubectl에서 생성한 표. <code>optable_gen.go</code>는 절대 손으로 고치지 않아요.</td>
+</tr>
+<tr>
+<td><code>inject.go</code></td>
+<td>고정된 클러스터를 위한 <code>--context</code> 넣기와, 절대 넣지 않는 동사들.</td>
+</tr>
+<tr>
+<td><code>resolve.go</code>, <code>kubeconfig.go</code>, <code>kuberc.go</code></td>
+<td>kubectl이 쓸 대상(<code>Resolve</code>, <code>Target</code>), 최소한의 kubeconfig 파서, 대상을 바꾸는 kuberc 설정.</td>
+</tr>
+<tr>
+<td><code>registry.go</code>, <code>validate.go</code></td>
+<td><code>kube.yaml</code>. 불러오기, 검사(<code>checkRegistry</code>, <code>__validate</code> 답으로도 쓰여요), <code>App.editRegistry</code>를 거치는 모든 쓰기.</td>
+</tr>
+<tr>
+<td><code>manage.go</code>, <code>importcmd.go</code>, <code>rm.go</code>, <code>color.go</code>, <code>status.go</code></td>
+<td><code>kube</code> 동사. <code>add</code>, <code>ls</code>, <code>prod</code>, 그다음 <code>import</code>, <code>rm</code>, <code>color</code>, <code>status</code>.</td>
+</tr>
+<tr>
+<td><code>copy.go</code></td>
+<td><code>kube add --copy</code>가 만드는 <code>&lt;config&gt;/kube/</code> 아래의 사본.</td>
+</tr>
+<tr>
+<td><code>switch.go</code>, <code>symlink.go</code>, <code>state.go</code></td>
+<td><code>kc</code>. 터미널 하나의 export, 백업과 잠금이 있는 전역 링크 바꾸기, <code>state.json</code>.</td>
+</tr>
+<tr>
+<td><code>prompt.go</code>, <code>promptindex.go</code></td>
+<td>프롬프트 선언과 인덱스를 쓰는 쪽.</td>
+</tr>
+<tr>
+<td><code>banner.go</code></td>
+<td><code>/dev/tty</code>에 그리는 확인 배너. 자격 증명은 빼고, 제어 문자는 바꿔 보여 줘요.</td>
+</tr>
+<tr>
+<td><code>complete.go</code></td>
+<td>Tab. 클러스터 이름, 동사, 플래그, 그리고 진짜 kubectl에서 350 ms 안에 받아 넘기는 kubectl 자체 완성.</td>
+</tr>
+<tr>
+<td><code>doctor.go</code>, <code>export.go</code>, <code>import.go</code></td>
+<td>생명주기 동사 셋. doctor는 살펴보기만 하고, export는 이식 가능한 경로로 바꾼 <code>kube.yaml</code>과 사본을 보내고, import는 덮어쓰지 않고 합쳐요.</td>
+</tr>
+</tbody>
+</table>
+</div>
 <h2 id="public-surface-for-add-on-authors"><a class="anchor" href="#public-surface-for-add-on-authors">애드온 작성자를 위한 공개 표면</a></h2>
 <p>공개 표면(public surface)은 애드온 작성자가 import해도 되는 패키지 묶음이에요. 여기서 export한 이름은 모두 기존 애드온과의 약속으로 여기세요.</p>
 <div class="table-wrap">
@@ -473,6 +567,11 @@
 <td><code>main.go</code>, <code>introspect.py</code></td>
 </tr>
 <tr>
+<td><code>tools/kube-oracle</code></td>
+<td>진짜 kubectl v1.37.3을 kube 애드온의 생성된 표와 오라클 파일로 바꾸는 도구</td>
+<td><code>main.go</code>, <code>introspect.sh</code>, <code>pins_test.go</code></td>
+</tr>
+<tr>
 <td><code>tools/release</code></td>
 <td>내장할 애드온을 준비하고 릴리스 파일을 만들어 점검하는 로컬 릴리스 도구</td>
 <td><code>main.go</code>, <code>stage.go</code>, <code>install.sh</code></td>
@@ -492,6 +591,7 @@
 <li><code>test/fixtures/rbt06-real</code>에는 진짜 RBTools 0.6과 0.6.3이 출력한 내용을 한 번 받아 둔 파일이 있어요. 그래서 테스트가 가짜 rbt와 애드온의 파서를 진짜 텍스트와 비교할 수 있어요(<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">진짜 출력 픽스처</a>).</li>
 <li><code>tools/shellnames-gen</code>은 <code>make gen-shell-names</code>를 통해 호스트에서 돌아요. Go로 만들어서 호스트의 <code>sed</code>나 <code>awk</code>에 기대지 않아요.</li>
 <li><code>tools/rbt-oracle</code>은 <code>make gen-rbt-oracle</code>을 통해 호스트에서 돌아요. RBTools tarball을 받아 sha256을 확인하고, Python 2.7 컨테이너가 진짜 릴리스에서 읽어 낸 것으로 애드온의 옵션 표와 테스트 데이터, 가짜 rbt의 도움말 텍스트를 써요. 여기서 나오는 것은 배포되지 않아요.</li>
+<li><code>tools/kube-oracle</code>은 <code>make gen-kube-oracle</code>을 통해 호스트에서 돌아요. linux/amd64와 linux/arm64용 kubectl을 받고, 둘 다 <code>pins</code>에 고정된 sha256과 맞지 않으면 거부하고, 바이너리는 단단히 잠근 <code>alpine:3</code> 컨테이너 안에서만 실행하고, <code>internal/kubeaddon/optable_gen.go</code>와 <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>을 쓰거나 아무것도 쓰지 않아요. <code>TestKubectlPins</code>가 <code>test/docker/Dockerfile</code>의 고정값을 이와 맞춰 둬요(<a href="dev-testing.html">테스트</a>). 여기서 나온 것은 아무것도 배포되지 않아요.</li>
 <li><code>tools/release</code>는 하위 명령마다 파일 하나를 두고, 각각 <code>init()</code>에서 등록해요. <code>stage.go</code>는 애드온을 빌드하고 <code>internal/embedded</code>용 gzip 페이로드와 <code>index.json</code>을 써요. <code>flatten.go</code>는 GoReleaser의 출력을 평평한 자산 이름으로 복사해요. <code>manifest.go</code>는 모든 자산을 <code>checksums.txt</code>와 대조해 다시 해시한 뒤 <code>manifest.json</code>을 써요. <code>installsh.go</code>는 사용자가 <code>sh</code>로 파이프하는 POSIX sh 부트스트랩인 <code>install.sh</code>에 값을 찍어 넣어요. <code>collect.go</code>는 릴리스 파일만 출력 폴더로 복사하면서 하나하나 다시 해시해요. <code>assemble.go</code>는 Docker 빌드 단계의 테스트용 릴리스 폴더를 만들어요. <code>go run ./tools/release &lt;subcommand&gt;</code>로 실행하지만, 보통은 <code>make release-snapshot</code>과 <code>make build-embedded</code>가 대신 불러 줘요.</li>
 </ul>
 </main>

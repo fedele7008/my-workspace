@@ -22,7 +22,7 @@ The core also owns the workspace bundle and the `doctor` report. It also owns th
 
 An add-on is any executable named `my-workspace-NAME` that speaks [protocol](../site/en/glossary.html#protocol) 1, the contract between the core and its add-ons. The core looks in the add-on directory first and then on `PATH`, and runs an add-on only when `config.yaml` enables it.
 
-Three add-ons ship in this repository. `my-workspace-repo` manages repository [profiles](../site/en/glossary.html#profile). `my-workspace-rbt` wraps `rbt` and keeps review profiles and aliases (see [Wrapped commands](#wrapped-commands)). `my-workspace-example` is a small bookmark jumper, and the protocol conformance tests also run against it.
+Four add-ons ship in this repository. `my-workspace-repo` manages repository [profiles](../site/en/glossary.html#profile). `my-workspace-rbt` wraps `rbt` and keeps review profiles and aliases (see [Wrapped commands](#wrapped-commands)). `my-workspace-kube` guards `kubectl`, keeps a cluster registry and switches clusters per terminal or for every terminal (see [The kube guard](#the-kube-guard)). `my-workspace-example` is a small bookmark jumper, and the protocol conformance tests also run against it.
 
 Add-ons never write shell code. They append typed JSON directives (`cd`, `export`, `unset`, `path_prepend`, `path_remove`), and the core renders them. Shell quoting therefore lives in one audited place, and add-on authors never need to know which shell the user runs.
 
@@ -172,6 +172,52 @@ Then it goes in as one `--api-token=TOKEN` token right after the `--server` toke
 The capability probe (`caps.go`) never trusts a version number. It runs `rbt <verb> --help` for the verb being run on the real rbt (doctor asks for `post`), with the wrapper marker set, the null device as stdin and a 5-second bound, and looks for the word `--api-token` on its own (`--api-token-file` does not count). Every failure, a non-zero exit included, means no. The check fails closed, so any doubt keeps the token at home. `installedRbtAcceptsAPIToken` still returns the failure as an error, so doctor can say the check failed instead of claiming that rbt has no `--api-token`. The answer is cached in `rbt-caps.json` in the core's cache directory (`MW_CACHE_DIR`), written atomically with mode 0600, for 24 hours. The key is the program's resolved path, size and modification time, the verb, and the first line `rbt --version` prints (or its absence), so an upgrade in place is noticed even when a pip upgrade of rbtools leaves the entry script alone. `rbt --version` is asked on every call that would send a token, and up to 32 answers (program and verb) are remembered. Only a verb whose own help lists the option gets the token: a wrong yes would make argparse refuse the option and print it, token included. A failed probe is not cached. A user without a token never makes rbt be asked, and `doctor` asks the same cached question only when a profile has a token.
 
 The token is never printed. `maskToken` in `profile.go` turns any token into `****` and is the one helper every output site uses: the token column of `profile ls`, `--api-token=****` in `--dry-run` on both streams (a token the user typed, in any spelling down to `--ap`, included), and `Plan.mask`, which every line printed from a plan goes through, a failed exec message included. A new output site must go through one of them. The token's only other place is rbt's argv, and that has a limit the add-on cannot remove: while rbt runs, its command line, token included, is visible to other processes on the same machine, for example in `ps`. The same holds for a token typed as `--api-token=` on the profile commands, which say so once. The rbt guide therefore recommends the form's hidden field. An export leaves every token out unless the user asks with `--with-rbt-tokens` ([Export extras](addon-protocol.md#export-extras)).
+
+## The kube guard
+
+The kube add-on (`my-workspace-kube`, logic in `internal/kubeaddon`) wraps `kubectl` the way the rbt add-on wraps `rbt`, with the opposite failure rule. The rbt wrapper falls back to the real command, because a missing profile only costs convenience. The kubectl guard fails closed, because kubectl run without the guard can delete something on a production cluster. The [kube add-on guide](../site/en/addon-kube.html) is the user's side, and [Failing closed](addon-protocol.md#failing-closed) is the contract.
+
+### Three fail-closed layers
+
+A guarded call takes the path of [The wrapper and the escape hatch](#the-wrapper-and-the-escape-hatch). The difference is what each layer does when it fails: it refuses instead of running the real command.
+
+| Layer | What fails | What the user gets |
+| --- | --- | --- |
+| Shell function (`wrap-failclosed`) | The core binary is not executable, or no temporary file can be made | A refusal that names the escape hatch, exit status 127 or 1 |
+| `run --wrap kubectl --fail-closed` | The directories or `config.yaml` are unusable, the add-on is not enabled, not found or cannot start, the core cannot find itself, or the directive channel cannot be made | `refusing to run kubectl` and `kubectl fails closed; see: my-workspace doctor`, with the failure's own exit status (78, 127, 70 or 1) |
+| Add-on | A panic, a broken `kube.yaml` or a target it cannot identify | `internal error; refusing to run kubectl` for a panic, a blocked message otherwise, exit status 1 |
+| Shell start | The add-on did not load, so init has no manifest | A refusing stub built from `failclosed-wraps.json`, one warning at shell start and an `addons.stub` warning in `doctor` |
+
+The escape hatch, `kubectl-ordinary` by default, still runs the real kubectl in every case, and `my-workspace addons disable kube` removes the guard and its stub. Unlike rbt, the guard has no bypass for nested calls. It covers what the user types in a shell where init ran: scripts, `helm`, `k9s` and every other program that runs the kubectl binary itself are not guarded, and both `doctor` and the user guide say so.
+
+### The guard's decision order
+
+`(*App).guard` in `internal/kubeaddon/guard.go` decides from the arguments, the environment and the files at call time. It never trusts what the registry or an exported variable says is active: those only choose the context added for a pinned cluster, and the decision is then taken on the new arguments. It never reads stdin, because `kubectl apply -f -` needs it. In order:
+
+1. **Scan.** `Scan` reads argv the way the flag parser of kubectl v1.37.3 does, from the tables in `optable_gen.go`: global flags with their arity, verbs and group sub-verbs. Flags match exactly, never by prefix. Where the scan cannot know, for example a word that may be the value of a flag it does not know, it says so, and the guard treats the call as ambiguous.
+2. **Classify.** `Classify` turns the scan into a verb path and a class: read-only, write, local edit or unknown. Help, Tab completion and `--dry-run` run kubectl at once (`alwaysReadOnly`), before any file is read.
+3. **Inject.** When the terminal's cluster is pinned to a context and the user gave no target flag, `--context=<ctx>` goes in front of the arguments (`injectContext`), and the new argv is scanned and classified again. Every later step, the banner and the exec use that argv. Local edits, help, Tab, dry runs, `config`, `kuberc`, `plugin`, `completion`, `options` and `kustomize` never get it.
+4. **Read-only calls.** A read-only call runs, unless `kube.yaml` names its verb path in a policy map.
+5. **Resolve.** `Resolve` in `resolve.go` works out the file, context and server kubectl would use, from the flags, `KUBECONFIG`, `KUBERC` and the kubeconfig files, without running kubectl. `Registry.Match` finds the registered cluster. A registered cluster that is not production runs. A target the guard cannot identify is unknown and counts as production.
+6. **Policy.** On a production or unknown target, `effectiveAction` looks the verb path up layer by layer: the cluster's policy map, the global map of `kube.yaml`, then the built-in table. The answer is allow, warn, block or confirm.
+7. **Confirm.** A confirm draws a banner on `/dev/tty` and asks for the cluster name, typed exactly (`ttyio.TypedName`), or for the context name on an unknown target. The answer is read from `/dev/tty` only and only in the terminal's foreground process group, so a pipe or a background job can never answer. Ctrl-C cancels with `kubectl: cancelled` and exit status 1.
+8. **Exec.** The add-on replaces itself with the real kubectl through `syscall.Exec`, so kubectl gets the user's terminal and process group, and the shell sees kubectl's own status.
+
+Two facts keep this order safe. The decision depends only on what kubectl will see, so a stale `MW_KUBE_PROD` or a hand-edited registry cannot turn a production call into an unguarded one. And each step that runs kubectl early does so only for calls that cannot change a cluster, while anything the guard cannot read ends in a confirm or a block.
+
+### Switching clusters
+
+`kc NAME` switches one terminal. The add-on cannot change the shell, so it returns directives that export `KUBECONFIG` (the registered file), `MW_KUBE_CLUSTER` and `MW_KUBE_PROD`, and the core renders them as for any add-on. `kc --unset` removes all three together.
+
+`kc --global NAME` switches every terminal without a `KUBECONFIG` by pointing `~/.kube/config` at the cluster's file (`switchGlobal` in `symlink.go`). The swap is a temporary symlink renamed over the path, so a reader sees the old file or the new link, never nothing. A real file found there is first kept as `~/.kube/config.mw-backup-<UTC stamp>`, a name that is never overwritten. The whole switch runs under `<state>/kube/global.lock` and records the cluster's name in `<state>/kube/state.json`, which tells apart clusters that share one file.
+
+Locks are always taken in one order: `global.lock`, then `prompt.lock`, then the lock of `kube.yaml`, then the lock of `state.json`. A callback of `editRegistry` never takes `global.lock` or `prompt.lock`. Keep that order in new code, or two terminals can deadlock.
+
+### The prompt
+
+The prompt shows the active cluster at every prompt, so it must cost almost nothing and must never show a production cluster as safe. The work is split. The add-on writes an index, `<state>/kube/prompt.tsv`, whenever something the prompt depends on changes. The core renders `mw_kube_prompt`, which reads that index with shell builtins only. No program starts at a prompt, except `readlink` in fish before 3.5, and no cluster is ever contacted.
+
+The index is a picture of `kube.yaml`, `state.json` and `~/.kube/config`. `App.editRegistry` rewrites it under `prompt.lock` after every registry change, and the global switch rewrites it inside its locked function after the swap. An index that cannot be written is dropped, so the prompt shows an unknown cluster, the safe direction. A hand edit of `kube.yaml` does not rewrite it, so the user guide says to run `kube status` afterwards. Anything the function cannot match shows a red `[k8s:?]`, an unknown cluster treated as production. The line format and the matching rules are in [Prompt segments](addon-protocol.md#prompt-segments).
 
 ## Capability queries
 
@@ -625,8 +671,13 @@ When you debug a report or write a test, this table tells you which file holds w
 | `rbt.reviews.yaml` | config | The rbt add-on's bugs and review request aliases, next to `rbt.yaml` in the config directory. |
 | `rbt/state.json` | state | The repos where the user declined the rbt link offer. It is a convenience, so a missing or bad file is only a warning. |
 | `rbt-caps.json` | cache | Whether each rbt program accepts `--api-token` for each verb, keyed by its path, size, modification time, verb and `rbt --version` line, trusted for 24 hours. Only a profile with an `api_token` makes it written. |
+| `kube.yaml` | config | The kube add-on's cluster registry and policies (`MW_ADDON_CONFIG`). Every write goes through `App.editRegistry`: locked, checked before and after, mode 0600, comments kept. |
+| `kube/<name>.yaml` | config | The kubeconfig copies the kube add-on owns (`kube add --copy`), mode 0600. An export carries them encrypted. |
+| `kube/state.json` | state | The cluster that `kc --global` last pointed `~/.kube/config` at, with `kube/global.lock` taken around the switch. |
+| `kube/prompt.tsv` | state | The prompt index that `mw_kube_prompt` reads at every prompt, rewritten under `kube/prompt.lock`. |
+| `failclosed-wraps.json` | state | The fail-closed wraps, their commands and the prompt of each add-on, as it last loaded, so a shell start where it cannot load still defines refusing stubs. The next good start rebuilds it, so export does not carry it. |
 | `init-last-good-<shell>.json` | cache | The last good init script and effective config for one shell. |
-| `manifests/<name>.json` | cache | The cached manifest or deterministic failure of one add-on executable. The entry carries a generation number (`manifestCacheGen`, 6 now), so a manifest cached before a field existed is read again. |
+| `manifests/<name>.json` | cache | The cached manifest or deterministic failure of one add-on executable. The entry carries a generation number (`manifestCacheGen`, 7 now), so a manifest cached before a field existed is read again. |
 | `backups/<timestamp>/` | state | Old copies of every file that an import, `doctor --fix`, `config edit` or an `addons enable` fallback changed, and any working tree folder an import overwrote: `core/`, one folder per add-on and `rc/<shell>/`. It is created by the first copy and never deleted by the tool. |
 | `pending/` | state | Data of add-ons that could not take it at import time. It holds one encrypted copy of each bundle, `<hash>.mwbundle`, and an index, `pending.json`, with no values in it. `import --resume` applies it. |
 | `installed.yaml` | state | The install record: the version, path, sha256, source and protocol of every file the installer placed, described in [The install record and the release manifest](#the-install-record-and-the-release-manifest). Only the installer commands write it, and they take the whole-operation lock `.install.lock` in the same folder. `uninstall` removes the record. |
@@ -641,7 +692,8 @@ These principles hold everywhere in the code. A change that bends one needs extr
 - Add-ons are opt-in and are never executed unless enabled. Discovery only reads directory entries and file modes.
 - A program from a bundle is installed and run only after the user's yes (`--yes`, or `y` on the terminal). Without one it is not written at all, so nothing can run it later, and `import --resume` asks the same question.
 - The shell never breaks: configuration problems become warnings, a last good replay or the entry function alone.
-- The real command is always reachable. A wrapper falls back to the original command at every step before the add-on starts, passes nested calls straight through and never starts the original twice. In override mode an escape-hatch function that never involves the core keeps the original one word away, and side-by-side mode leaves the original untouched.
+- The real command is always reachable. A wrapper falls back to the original command at every step before the add-on starts, passes nested calls straight through and never starts the original twice. In override mode an escape-hatch function that never involves the core keeps the original one word away, and side-by-side mode leaves the original untouched. A wrap that fails closed refuses instead of falling back, and its escape hatch is then the way to the original.
+- The production guard fails safe. Whatever the guard cannot read or identify (a broken `kube.yaml`, an ambiguous argument, an unknown target, no terminal to confirm on) counts as production and ends in a typed confirm or a block, never in an unguarded kubectl. The confirm reads only from `/dev/tty` in the foreground, so no pipe can answer it.
 - stdout is the data channel and stderr is for people. Init prints only the script on stdout, and add-on progress goes to stderr.
 - Everything printed from files the user might have pasted from elsewhere is stripped of control characters, and credentials in remote URLs are shown redacted.
 - Protocol calls are bounded in time, size and input, and they all go through the one hardened runner in `internal/addon`: its own process group, a size cap and a deadline. Completion and validation use it too. The interactive `run` is the one deliberate exception, bounded by its directive file caps instead.
