@@ -26,7 +26,7 @@ func completeAddon(t *testing.T, features string) string {
 		"  printf '%s\\n' '{\"protocol\":1,\"name\":\"probe\",\"version\":\"1\"," + features + "\"commands\":[{\"id\":\"go\",\"default_name\":\"pg\"}]}'\n" +
 		"  exit 0\n" +
 		"fi\n" +
-		"{ printf 'ARGV:'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; echo \"ID=$MW_COMMAND_ID\"; echo \"NAMES=$MW_COMMAND_NAMES\"; } >> '" + log + "'\n" +
+		"{ printf 'ARGV:'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; echo \"ID=$MW_COMMAND_ID\"; echo \"NAMES=$MW_COMMAND_NAMES\"; echo \"KC=${KUBECONFIG-unset} KR=${KUBERC-unset}\"; } >> '" + log + "'\n" +
 		"[ -f '" + home + "/exit' ] && exit \"$(cat '" + home + "/exit')\"\n" +
 		"cat '" + home + "/answer.json'\n"
 	writeExe(t, os.Getenv("MW_ADDON_DIR"), "my-workspace-probe", body)
@@ -70,6 +70,38 @@ func TestCompleteFn(t *testing.T) {
 			if !strings.Contains(string(logged), want) {
 				t.Errorf("the add-on saw %q, want a line %q", logged, want)
 			}
+		}
+	})
+
+	t.Run("the terminal's KUBECONFIG and KUBERC reach the add-on", func(t *testing.T) {
+		// kubectl's own completion, relayed by the kube add-on, must ask the
+		// cluster this terminal uses, not the one ~/.kube/config points at.
+		isolateEnv(t)
+		t.Setenv("PATH", "/usr/bin:/bin")
+		t.Setenv("KUBECONFIG", "/tmp/kc/dev.yaml")
+		t.Setenv("KUBERC", "/tmp/kc/kuberc")
+		writeConfigYAML(t, enabledProbe)
+		log := completeAddon(t, `"features":["complete"],`)
+		completeAnswer(t, `{"candidates":[]}`)
+		runComplete(t, "probe", "go", "--", "")
+		logged, _ := os.ReadFile(log)
+		if want := "KC=/tmp/kc/dev.yaml KR=/tmp/kc/kuberc\n"; !strings.Contains(string(logged), want) {
+			t.Errorf("the add-on saw %q, want a line %q", logged, want)
+		}
+	})
+
+	t.Run("unset KUBECONFIG and KUBERC stay unset", func(t *testing.T) {
+		isolateEnv(t)
+		t.Setenv("PATH", "/usr/bin:/bin")
+		t.Setenv("KUBECONFIG", "")
+		t.Setenv("KUBERC", "")
+		writeConfigYAML(t, enabledProbe)
+		log := completeAddon(t, `"features":["complete"],`)
+		completeAnswer(t, `{"candidates":[]}`)
+		runComplete(t, "probe", "go", "--", "")
+		logged, _ := os.ReadFile(log)
+		if want := "KC=unset KR=unset\n"; !strings.Contains(string(logged), want) {
+			t.Errorf("the add-on saw %q, want a line %q", logged, want)
 		}
 	})
 
