@@ -161,6 +161,7 @@ make docker-clean
 - 커밋하지 않은 변경까지 포함한 작업 트리로 빌드. 소스만 들어 있고 `.git`, `.planning`, `.claude`, 최상위 dotfile은 없어요.
 - 잠긴 환경. 호스트 마운트가 없고, 모든 capability를 빼고 `no-new-privileges`를 걸며, sudo가 없는 일반 사용자 `dev`로 실행돼요. 네트워크는 켜져 있고, `SANDBOX_NET=0`이면 로컬 Review Board 전용 네트워크만 남아서 인터넷이 없어요. SSH 에이전트는 `SANDBOX_SSH=1`일 때만 공유해요.
 - 진짜 rbt. RBTools 0.6.3(Python 2.7)이 모든 사용자를 위해 `/usr/local/bin/rbt`에 설치돼 있고, 소유자는 root예요. 오프라인에서도 동작하고, `PATH`에 있는 `rbt`는 이것 하나뿐이에요. my-workspace는 여전히 직접 빌드하고 설치해요.
+- 진짜 kubectl과 로컬 클러스터 세 개. kubectl v1.37.3이 `/usr/local/bin/kubectl`에 있고, `mw-sandbox-kube`가 root나 인터넷 없이 127.0.0.1에서 가짜 kwok 노드를 가진 일회용 클러스터 세 개(`dev`, `staging`, `prod`)를 띄워요. 샌드박스 README가 이 클러스터로 kube 애드온을 따라 해 보도록 안내하고, `test/sandbox/kube-check.sh`가 새 샌드박스에서 이 모두를 처음부터 끝까지 확인해요.
 - 바로 빌드할 수 있는 상태. 소스는 `/home/dev/my-workspace`에 있고, Go 모듈을 미리 받아 둬서 오프라인에서도 빌드돼요. tmux와 vim도 설치돼 있어요. `ssh`, `rg`, `jq`, `locate` 같은 일상 도구도 있어요.
 
 ### 샌드박스 시작하기
@@ -669,7 +670,7 @@ make gen-kube-oracle
 go test ./internal/kubeaddon -run 'TestOracle'
 ```
 
-다른 kubectl 릴리스로 옮기려면 `tools/kube-oracle/main.go`의 버전과 sha256 두 값(`kubectlVersion`과 `pins`), 그리고 `test/docker/Dockerfile`의 같은 값을 바꿔요. 그다음 `make gen-kube-oracle`과 전체 `make test-docker`를 실행해요. Dockerfile과 도구가 맞을 때까지 `TestKubectlPins`가 실패하고, 오라클 셸 테스트는 새 kubectl이 인자를 다르게 읽는 곳을 모두 보여 줘요. 버전은 `kubectl-v1.37.3.json` 같은 이름에도 들어 있으니 검색해서 찾아요.
+다른 kubectl 릴리스로 옮기려면 `tools/kube-oracle/main.go`의 버전과 sha256 두 값(`kubectlVersion`과 `pins`), 그리고 `test/docker/Dockerfile`과 `test/sandbox/Dockerfile`의 같은 값을 바꿔요. 그다음 `make gen-kube-oracle`과 전체 `make test-docker`를 실행해요. Dockerfile과 도구가 맞을 때까지 `TestKubectlPins`가 실패하고, 샌드박스 Dockerfile도 맞을 때까지 `TestSandboxKubePins`가 실패하며, 오라클 셸 테스트는 새 kubectl이 인자를 다르게 읽는 곳을 모두 보여 줘요. 버전은 `kubectl-v1.37.3.json` 같은 이름에도 들어 있으니 검색해서 찾아요.
 
 kube 셸 테스트만 돌리려면 레인 하나와 `TestKube` 접두사를 골라요.
 

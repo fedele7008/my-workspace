@@ -140,6 +140,7 @@
 <li><a href="#exit-codes">Exit codes</a></li>
 </ul>
 </li>
+<li><a href="#practice-clusters">Practising on local clusters</a></li>
 <li><a href="#safety-notes">Safety notes</a></li>
 </ul>
 </nav>
@@ -762,6 +763,19 @@ note: shared-prod is pinned to context prod
 </tbody>
 </table>
 </div>
+<h2 id="practice-clusters"><a class="anchor" href="#practice-clusters">Practising on local clusters</a></h2>
+<p>You can try the add-on without a real cluster. If you have the my-workspace source checkout and Docker, a sandbox container can start three throwaway Kubernetes clusters, with fake nodes, no root and no internet, and you can register, switch and guard them with the real kubectl. Nothing on your real machine changes: no shell file, no kubeconfig, no cluster.</p>
+<p>The first move runs on your machine, in the source checkout. The other two run inside the sandbox, which the first move opens:</p>
+<pre><code>make sandbox
+cd ~/my-workspace &amp;&amp; make build-embedded EMBED_ARCH=$(go env GOARCH) &amp;&amp; build/my-workspace_linux_$(go env GOARCH) install --addons repo,kube
+mw-sandbox-kube up</code></pre>
+<p>The second move builds a core with the repo and kube add-ons inside it from the checkout, then runs its install. It asks the same questions as a normal install, so answer <code>y</code> to turn the add-ons on. The third starts the clusters. After it you have:</p>
+<ul>
+<li>Three clusters, <code>dev</code>, <code>staging</code> and <code>prod</code>, with real API servers on <code>127.0.0.1</code> ports 6441 to 6443 inside the sandbox. Register them and run <code>kube prod on prod</code>, and <code>prod</code> is the production cluster.</li>
+<li>Their kubeconfig files <code>~/kube-sandbox/dev.yaml</code>, <code>staging.yaml</code>, <code>prod.yaml</code> and <code>all.yaml</code> (all three as separate contexts).</li>
+</ul>
+<p>Everything stays inside the container, and the keys are made there. The <a href="../../../test/sandbox/README.md">sandbox README</a> takes it from here, step by step: registering, switching, the prompt, the production guard, the global switch and moving to another home. The contributor guide explains the sandbox itself, in <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">Trying my-workspace by hand in a sandbox</a>.</p>
+<p>When you are done, <code>make sandbox-clean</code> removes the sandbox and the clusters in it.</p>
 <p class="deep-note">The rest of this page is reference detail. You don't need it for everyday use.</p>
 <h2 id="safety-notes"><a class="anchor" href="#safety-notes">Safety notes</a></h2>
 <ul>

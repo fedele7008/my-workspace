@@ -547,8 +547,8 @@
 </tr>
 <tr>
 <td><code>test/sandbox</code></td>
-<td>A container for trying my-workspace by hand.</td>
-<td><code>README.md</code>, <code>Dockerfile</code></td>
+<td>A container for trying my-workspace by hand, with three local Kubernetes clusters.</td>
+<td><code>README.md</code>, <code>Dockerfile</code>, <code>mw-sandbox-kube</code>, <code>kube-check.sh</code></td>
 </tr>
 <tr>
 <td><code>test/fixtures</code></td>
@@ -568,7 +568,7 @@
 <tr>
 <td><code>tools/kube-oracle</code></td>
 <td>Turns the real kubectl v1.37.3 into the kube add-on's generated tables and oracle file.</td>
-<td><code>main.go</code>, <code>introspect.sh</code>, <code>pins_test.go</code></td>
+<td><code>main.go</code>, <code>introspect.sh</code>, <code>pins_test.go</code>, <code>sandbox_pins_test.go</code></td>
 </tr>
 <tr>
 <td><code>tools/release</code></td>
@@ -585,12 +585,12 @@
 <li><code>test/shelltest/gitfixture.go</code> builds the git remotes the tests clone from. <code>buildRemote</code> makes the shared one, and <code>buildVersionRemote</code> makes a second one with the branches <code>main</code>, <code>1.0.0</code> and <code>1.0.0-temp</code>. The testscript command <code>mkremote2</code> calls it. <a href="dev-testing.html#the-testscript-layer">Testing</a> explains why it is separate.</li>
 <li><code>test/docker</code> builds the binaries in one stage and the <code>latest</code>, <code>min</code> and <code>fish31</code> lane images. A lane is a Docker image with pinned shell versions. Its build stage also makes the release fixtures that the installer tests use, and a <code>busybox</code> stage builds the image for <code>make test-install-oneshots</code>.</li>
 <li><code>test/release</code> holds <code>Dockerfile.release</code>, the Docker build that <code>make release-snapshot</code> runs, <code>images.env</code>, which pins the GoReleaser image by digest, and <code>check-dist.sh</code>, which checks a release folder: exactly the nine files, every checksum, the ELF headers and CPU of each binary, <code>install.sh</code> and the manifest's version. <a href="dev-workflow.html#releasing">Workflow</a> explains how to run them.</li>
-<li><code>test/sandbox</code> builds the <code>latest</code> and <code>min</code> sandbox images (source only, no <code>.git</code>), and its README walks you through them. See <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">Testing</a>.</li>
+<li><code>test/sandbox</code> builds the <code>latest</code> and <code>min</code> sandbox images (source only, no <code>.git</code>), and its README walks you through them. <code>mw-sandbox-kube</code> starts three throwaway Kubernetes clusters inside it, and <code>kube-check.sh</code> checks them with the kube add-on. See <a href="dev-testing.html#trying-my-workspace-by-hand-in-a-sandbox">Testing</a>.</li>
 <li><code>bin/mw-fake-argv</code> stands in for external commands and records the arguments it was called with. Called as <code>rbt</code>, it also answers the way RBTools 0.6.3 does (<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">the fake rbt</a>).</li>
 <li><code>test/fixtures/rbt06-real</code> holds what the real RBTools 0.6 and 0.6.3 printed, captured once, so tests can compare the fake and the add-on's parsers with the real text (<a href="dev-testing.html#the-fake-rbt-and-the-rbtools-oracle">real-output fixtures</a>).</li>
 <li><code>tools/shellnames-gen</code> runs on the host through <code>make gen-shell-names</code>. It is written in Go, so nothing depends on the host's <code>sed</code> or <code>awk</code>.</li>
 <li><code>tools/rbt-oracle</code> runs on the host through <code>make gen-rbt-oracle</code>. It fetches the RBTools tarballs, checks their sha256 and writes the add-on's option table and test data, and the fake rbt's help text, from what a Python 2.7 container read out of the real releases. Nothing from it ships.</li>
-<li><code>tools/kube-oracle</code> runs on the host through <code>make gen-kube-oracle</code>. It downloads kubectl for linux/amd64 and linux/arm64, refuses unless both match the sha256 pinned in its <code>pins</code>, runs the binary only inside a locked-down <code>alpine:3</code> container and writes <code>internal/kubeaddon/optable_gen.go</code> and <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>, or nothing. <code>TestKubectlPins</code> keeps the pins of <code>test/docker/Dockerfile</code> in step with it (<a href="dev-testing.html#the-kube-guard">Testing</a>). Nothing from it ships.</li>
+<li><code>tools/kube-oracle</code> runs on the host through <code>make gen-kube-oracle</code>. It downloads kubectl for linux/amd64 and linux/arm64, refuses unless both match the sha256 pinned in its <code>pins</code>, runs the binary only inside a locked-down <code>alpine:3</code> container and writes <code>internal/kubeaddon/optable_gen.go</code> and <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>, or nothing. <code>TestKubectlPins</code> keeps the pins of <code>test/docker/Dockerfile</code> in step with it, and <code>TestSandboxKubePins</code> does the same for <code>test/sandbox/Dockerfile</code> (<a href="dev-testing.html#the-kube-guard">Testing</a>). Nothing from it ships.</li>
 <li><code>tools/release</code> has one file per subcommand, each registered from <code>init()</code>. <code>stage.go</code> builds the add-ons and writes the gzip payload and <code>index.json</code> for <code>internal/embedded</code>. <code>flatten.go</code> copies GoReleaser's output to flat asset names. <code>manifest.go</code> writes <code>manifest.json</code> after re-hashing every asset against <code>checksums.txt</code>. <code>installsh.go</code> stamps <code>install.sh</code>, the POSIX sh bootstrap that users pipe into <code>sh</code>. <code>collect.go</code> copies only the release files into the output folder and re-hashes each one. <code>assemble.go</code> builds the test release folders of the Docker build stage. You run it as <code>go run ./tools/release &lt;subcommand&gt;</code>, but <code>make release-snapshot</code> and <code>make build-embedded</code> call it for you.</li>
 </ul>
 </main>

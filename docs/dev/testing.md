@@ -159,6 +159,7 @@ The sandbox is a long-lived Linux container that holds only this repository's so
 - Built from your working tree, uncommitted changes included. It holds the source only: no `.git`, no `.planning`, no `.claude` and no top-level dotfiles.
 - Locked down: no host mounts, all capabilities dropped, `no-new-privileges`, and a non-root user `dev` without sudo. The network is on, and `SANDBOX_NET=0` leaves only the private network of the local Review Board, so there is no internet. Your SSH agent is shared only with `SANDBOX_SSH=1`.
 - The real rbt: RBTools 0.6.3 (Python 2.7) is installed for every user at `/usr/local/bin/rbt`, owned by root. It works offline and it is the only `rbt` on `PATH`. my-workspace itself is still built and installed by hand.
+- The real kubectl and three local clusters: kubectl v1.37.3 is at `/usr/local/bin/kubectl`, and `mw-sandbox-kube` starts three throwaway clusters (`dev`, `staging`, `prod`) on 127.0.0.1 with fake kwok nodes, without root or internet. The sandbox README walks the kube add-on through them, and `test/sandbox/kube-check.sh` checks it all end to end in a fresh sandbox.
 - Ready to build: the source is in `/home/dev/my-workspace`, Go modules are downloaded ahead so builds work offline, and tmux and vim are installed. Everyday tools such as `ssh`, `rg`, `jq` and `locate` are there too.
 
 ### Starting the sandbox
@@ -663,7 +664,7 @@ make gen-kube-oracle
 go test ./internal/kubeaddon -run 'TestOracle'
 ```
 
-To move to another kubectl release, change the version and both sha256 values in `tools/kube-oracle/main.go` (`kubectlVersion` and `pins`) and the same values in `test/docker/Dockerfile`. Then run `make gen-kube-oracle` and the full `make test-docker`. `TestKubectlPins` fails until the Dockerfile and the tool agree, and the oracle shell tests show every place where the new kubectl reads arguments differently. The version is also part of names such as `kubectl-v1.37.3.json`, so search for it.
+To move to another kubectl release, change the version and both sha256 values in `tools/kube-oracle/main.go` (`kubectlVersion` and `pins`) and the same values in `test/docker/Dockerfile` and `test/sandbox/Dockerfile`. Then run `make gen-kube-oracle` and the full `make test-docker`. `TestKubectlPins` fails until the Dockerfile and the tool agree, `TestSandboxKubePins` fails until the sandbox Dockerfile agrees too, and the oracle shell tests show every place where the new kubectl reads arguments differently. The version is also part of names such as `kubectl-v1.37.3.json`, so search for it.
 
 To run only the kube shell tests, select one lane and the `TestKube` prefix:
 

@@ -192,11 +192,11 @@ kube 애드온은 `kubectl`을 지키고, `kube.yaml`에 클러스터 목록을 
 | `test/shelltest/testdata` | 그 테스트가 쓰는 저장된 init 출력과 명령 스크립트 | `golden/bash.golden`, `script/` |
 | `test/docker` | 테스트 이미지용 Dockerfile | `Dockerfile` |
 | `test/release` | GoReleaser로 릴리스를 만드는 Docker 빌드와 그 결과 점검 | `Dockerfile.release`, `images.env`, `check-dist.sh` |
-| `test/sandbox` | my-workspace를 직접 써 보는 컨테이너 | `README.md`, `Dockerfile` |
+| `test/sandbox` | my-workspace를 직접 써 보는 컨테이너. 로컬 Kubernetes 클러스터 세 개가 들어 있어요 | `README.md`, `Dockerfile`, `mw-sandbox-kube`, `kube-check.sh` |
 | `test/fixtures` | 테스트용 작은 대역 프로그램과 진짜 프로그램에서 받아 둔 출력 | `bin/mw-fake-argv`, `rbt06-real/` |
 | `tools/shellnames-gen` | 셸 테스트 출력을 커밋할 이름 목록으로 바꾸는 도구 | `main.go` |
 | `tools/rbt-oracle` | 진짜 RBTools 0.6 릴리스를 rbt 애드온의 커밋된 오라클 파일로 바꾸는 도구 | `main.go`, `introspect.py` |
-| `tools/kube-oracle` | 진짜 kubectl v1.37.3을 kube 애드온의 생성된 표와 오라클 파일로 바꾸는 도구 | `main.go`, `introspect.sh`, `pins_test.go` |
+| `tools/kube-oracle` | 진짜 kubectl v1.37.3을 kube 애드온의 생성된 표와 오라클 파일로 바꾸는 도구 | `main.go`, `introspect.sh`, `pins_test.go`, `sandbox_pins_test.go` |
 | `tools/release` | 내장할 애드온을 준비하고 릴리스 파일을 만들어 점검하는 로컬 릴리스 도구 | `main.go`, `stage.go`, `install.sh` |
 
 조금 더 자세히:
@@ -206,10 +206,10 @@ kube 애드온은 `kubectl`을 지키고, `kube.yaml`에 클러스터 목록을 
 - `test/shelltest/gitfixture.go`는 테스트가 클론해 오는 git 원격을 만들어요. `buildRemote`는 공유 원격을, `buildVersionRemote`는 브랜치 `main`, `1.0.0`, `1.0.0-temp`가 있는 두 번째 원격을 만들어요. testscript 명령 `mkremote2`가 이 함수를 불러요. 따로 둔 이유는 [테스트](testing.md#the-testscript-layer)에서 설명해요.
 - `test/docker`는 한 단계에서 바이너리를 빌드하고, `latest`, `min`, `fish31` 레인 이미지를 만들어요. 레인(lane)은 셸 버전을 고정한 Docker 이미지예요. 빌드 단계는 설치 프로그램 테스트가 쓰는 릴리스 픽스처도 만들고, `busybox` 단계는 `make test-install-oneshots`용 이미지를 만들어요.
 - `test/release`에는 `make release-snapshot`이 돌리는 Docker 빌드인 `Dockerfile.release`, GoReleaser 이미지를 다이제스트로 고정하는 `images.env`, 릴리스 폴더를 점검하는 `check-dist.sh`가 있어요. `check-dist.sh`는 정확히 아홉 파일인지, 모든 체크섬, 바이너리마다 ELF 헤더와 CPU, `install.sh`, manifest의 버전을 확인해요. 실행 방법은 [작업 흐름](workflow.md#releasing)에서 설명해요.
-- `test/sandbox`는 `latest`와 `min` 샌드박스 이미지(소스만, `.git` 없음)를 만들고, README가 사용법을 단계별로 안내해요. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요.
+- `test/sandbox`는 `latest`와 `min` 샌드박스 이미지(소스만, `.git` 없음)를 만들고, README가 사용법을 단계별로 안내해요. `mw-sandbox-kube`가 그 안에 일회용 Kubernetes 클러스터 세 개를 띄우고, `kube-check.sh`가 kube 애드온과 함께 그 클러스터들을 확인해요. [테스트](testing.md#trying-my-workspace-by-hand-in-a-sandbox)를 보세요.
 - `bin/mw-fake-argv`는 외부 명령 대신 실행되면서 자기가 받은 인자를 기록해요. `rbt`라는 이름으로 불리면 RBTools 0.6.3처럼 답하기도 해요([가짜 rbt](testing.md#the-fake-rbt-and-the-rbtools-oracle)).
 - `test/fixtures/rbt06-real`에는 진짜 RBTools 0.6과 0.6.3이 출력한 내용을 한 번 받아 둔 파일이 있어요. 그래서 테스트가 가짜 rbt와 애드온의 파서를 진짜 텍스트와 비교할 수 있어요([진짜 출력 픽스처](testing.md#the-fake-rbt-and-the-rbtools-oracle)).
 - `tools/shellnames-gen`은 `make gen-shell-names`를 통해 호스트에서 돌아요. Go로 만들어서 호스트의 `sed`나 `awk`에 기대지 않아요.
 - `tools/rbt-oracle`은 `make gen-rbt-oracle`을 통해 호스트에서 돌아요. RBTools tarball을 받아 sha256을 확인하고, Python 2.7 컨테이너가 진짜 릴리스에서 읽어 낸 것으로 애드온의 옵션 표와 테스트 데이터, 가짜 rbt의 도움말 텍스트를 써요. 여기서 나오는 것은 배포되지 않아요.
-- `tools/kube-oracle`은 `make gen-kube-oracle`을 통해 호스트에서 돌아요. linux/amd64와 linux/arm64용 kubectl을 받고, 둘 다 `pins`에 고정된 sha256과 맞지 않으면 거부하고, 바이너리는 단단히 잠근 `alpine:3` 컨테이너 안에서만 실행하고, `internal/kubeaddon/optable_gen.go`와 `internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json`을 쓰거나 아무것도 쓰지 않아요. `TestKubectlPins`가 `test/docker/Dockerfile`의 고정값을 이와 맞춰 둬요([테스트](testing.md#the-kube-guard)). 여기서 나온 것은 아무것도 배포되지 않아요.
+- `tools/kube-oracle`은 `make gen-kube-oracle`을 통해 호스트에서 돌아요. linux/amd64와 linux/arm64용 kubectl을 받고, 둘 다 `pins`에 고정된 sha256과 맞지 않으면 거부하고, 바이너리는 단단히 잠근 `alpine:3` 컨테이너 안에서만 실행하고, `internal/kubeaddon/optable_gen.go`와 `internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json`을 쓰거나 아무것도 쓰지 않아요. `TestKubectlPins`가 `test/docker/Dockerfile`의 고정값을, `TestSandboxKubePins`가 `test/sandbox/Dockerfile`의 고정값을 이와 맞춰 둬요([테스트](testing.md#the-kube-guard)). 여기서 나온 것은 아무것도 배포되지 않아요.
 - `tools/release`는 하위 명령마다 파일 하나를 두고, 각각 `init()`에서 등록해요. `stage.go`는 애드온을 빌드하고 `internal/embedded`용 gzip 페이로드와 `index.json`을 써요. `flatten.go`는 GoReleaser의 출력을 평평한 자산 이름으로 복사해요. `manifest.go`는 모든 자산을 `checksums.txt`와 대조해 다시 해시한 뒤 `manifest.json`을 써요. `installsh.go`는 사용자가 `sh`로 파이프하는 POSIX sh 부트스트랩인 `install.sh`에 값을 찍어 넣어요. `collect.go`는 릴리스 파일만 출력 폴더로 복사하면서 하나하나 다시 해시해요. `assemble.go`는 Docker 빌드 단계의 테스트용 릴리스 폴더를 만들어요. `go run ./tools/release <subcommand>`로 실행하지만, 보통은 `make release-snapshot`과 `make build-embedded`가 대신 불러 줘요.
