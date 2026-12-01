@@ -50,9 +50,9 @@ const (
 var relayComplete = kubectlRelay
 
 // Complete answers the core's `__complete <cmd-id> -- words...` for the ids
-// kube, switch and kubectl. Candidates are sanitised, sorted and de-duplicated
-// (kubectl's keep their order); a failure, even a panic, is an empty answer and
-// never an error.
+// kube, switch and kubectl. Candidates are sanitised, sorted by value and
+// de-duplicated, kubectl's relayed ones too (tidy); a failure, even a panic,
+// is an empty answer and never an error.
 func Complete(ctx addonsdk.Context, cmdID string, words []string) (ans protocol.CompleteAnswer, err error) {
 	ans = protocol.CompleteAnswer{Candidates: []protocol.CompleteCandidate{}}
 	if len(words) == 0 {
