@@ -42,6 +42,11 @@ func TestRenderPrompt(t *testing.T) {
 			if sh == Zsh && !strings.Contains(got, `%%{`) {
 				t.Errorf("zsh prompt has no %%{ marker for --ps1:\n%s", got)
 			}
+			// C-IN-01: zsh doubles a % of the name in --ps1 output, which
+			// goes through prompt expansion.
+			if sh == Zsh && !strings.Contains(got, `__mw_t=${__mw_t//\%/%%}`) {
+				t.Errorf("zsh prompt does not double %% in --ps1 output:\n%s", got)
+			}
 			if sh == Fish && !strings.Contains(got, "set_color") {
 				t.Errorf("fish prompt does not print colors through set_color:\n%s", got)
 			}

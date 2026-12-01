@@ -273,6 +273,9 @@ function {{.Name}} {
     esac
   fi
   if [[ -n ${NO_COLOR-} ]]; then __mw_sgr=; fi
+  # --ps1 output goes through prompt expansion, where % starts an escape: a
+  # name holding % shows as written (C-IN-01).
+  if [[ $__mw_ps1 == 1 ]]; then __mw_t=${__mw_t//\%/%%}; fi
   if [[ -z $__mw_sgr ]]; then
     \builtin printf '%s' "$__mw_t"
   elif [[ $__mw_ps1 == 1 ]]; then
