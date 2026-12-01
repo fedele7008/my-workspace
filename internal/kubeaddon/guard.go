@@ -46,10 +46,14 @@ func fault(phase string) {
 // refusal, never in running kubectl. It never reads stdin (kubectl apply -f -
 // needs it) and has no nested-call bypass. In order:
 //
-//  1. the arguments are scanned and classified (Scan, Classify); a read-only
-//     call runs kubectl at once, before any file is read;
+//  1. the arguments are scanned and classified (Scan, Classify); help, Tab
+//     completion and --dry-run=client|server run kubectl at once, before any
+//     file is read; another read-only call does too unless kube.yaml names its
+//     verb path in a policy map (the user tightened it; readOnlyTightened);
 //  2. the target is resolved; a registered non-production target runs kubectl;
-//  3. on a production or unknown target the verb's action decides: allow runs,
+//  3. on a production or unknown target the verb's action (effectiveAction:
+//     the cluster's policy, kube.yaml's global policy, the built-in table)
+//     decides: allow runs,
 //     warn warns and runs, block refuses, confirm asks for the typed cluster name
 //     on /dev/tty; on an unknown target it asks for the context name kubectl
 //     would use, and blocks when no such name can be read (D-22).
@@ -69,27 +73,30 @@ func (a *App) guard(args []string) (code int) {
 	fault("start")
 	s := Scan(args)
 	path, class := Classify(s)
-	if class == ReadOnly {
+	if class == ReadOnly && (alwaysReadOnly(s) || !a.readOnlyTightened(path)) {
 		return a.runKubectl(args)
 	}
-	verb := strings.Join(path, " ")
+	verb := shownVerb(strings.Join(path, " "))
 	t := a.resolveTarget(s)
 	fault("resolved")
-	action := lookupAction(path, class, nil, nil)
-	if t.cluster != nil {
-		if !t.cluster.IsProduction() {
-			return a.runKubectl(args)
-		}
-		action = lookupAction(path, class, t.global, t.cluster.Policy)
+	if t.cluster != nil && !t.cluster.IsProduction() {
+		return a.runKubectl(args)
 	}
-	switch action {
+	switch effectiveAction(Registry{Policy: t.global}, t.cluster, path, class, s) {
 	case Allow:
 		return a.runKubectl(args)
 	case Warn:
-		fmt.Fprintf(a.Stderr, "%s: warning: %s on production %s\n", a.name("kubectl"), shownVerb(verb), t.label())
+		first := "warning: " + verb + " (policy warn)"
+		where := t.label()
+		if t.cluster != nil {
+			first = "warning: " + verb + " on production (policy warn)"
+			where = "production " + where
+		}
+		a.policyLine("warning: "+verb+" on "+where+" (policy warn)", first, "on "+t.label())
 		return a.runKubectl(args)
 	case Block:
-		fmt.Fprintf(a.Stderr, "%s: blocked: %s is not allowed on production %s\n", a.name("kubectl"), shownVerb(verb), t.label())
+		a.policyLine("blocked: "+verb+" is blocked on "+t.label()+" by policy",
+			"blocked: "+verb+" is blocked by policy", "on "+t.label())
 		return 1
 	}
 	want, why := "", t.why
@@ -142,7 +149,9 @@ var typableContext = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@:/-]{0,252}$`)
 // cluster whose kubeconfig file (by os.SameFile) and context match the resolved
 // pair, or nil with the reason it is unknown. For an unknown target, context
 // and server are what Resolve could read, for the banner; context is "" when
-// no name can be vouched for (then the command is blocked, D-22). blockOnly is
+// no name can be vouched for (then the command is blocked, D-22). global is
+// kube.yaml's global policy, for a registered and an unknown target alike
+// (D-12). blockOnly is
 // set when the registry itself is unusable: no policy can be read, so an
 // unknown confirm verb is blocked rather than confirmed.
 type target struct {
@@ -157,7 +166,7 @@ type target struct {
 // label is the target for a message: the cluster name, or "an unknown target".
 func (t target) label() string {
 	if t.cluster == nil {
-		return "(unknown target)"
+		return "an unknown target"
 	}
 	return matcher.Sanitize(t.cluster.Name)
 }
@@ -185,7 +194,28 @@ func (a *App) resolveTarget(s ScanResult) target {
 	if why == "" {
 		why = "the cluster is not in the kube registry"
 	}
-	return target{context: rt.Context, server: rt.Server, why: why}
+	return target{global: reg.Policy, context: rt.Context, server: rt.Server, why: why}
+}
+
+// readOnlyTightened reports whether kube.yaml names the read-only verb path in
+// its global policy or in a cluster's policy, so the call must be guarded like
+// a write. No kube.yaml, one that cannot be read or does not validate, and one
+// that does not name the path keep the fast path: a read-only call never fails
+// because of the registry, and the environment is not read.
+func (a *App) readOnlyTightened(path []string) bool {
+	reg, err := LoadRegistry(a.Ctx.AddonConfig)
+	return err == nil && reg.tightens(path)
+}
+
+// policyLine writes one policy message line on stderr, or, when it would pass
+// 80 columns (a long cluster name), the two shorter lines instead.
+func (a *App) policyLine(line, first, second string) {
+	k := a.name("kubectl")
+	if len([]rune(k+": "+line)) <= 80 {
+		fmt.Fprintf(a.Stderr, "%s: %s\n", k, line)
+		return
+	}
+	fmt.Fprintf(a.Stderr, "%s: %s\n%s: %s\n", k, first, k, second)
 }
 
 // banner is the confirm text written to the terminal (D-13, D-22, D-26). For a

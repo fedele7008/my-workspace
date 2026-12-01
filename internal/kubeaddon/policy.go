@@ -148,21 +148,18 @@ func setOf(paths ...string) map[string]bool {
 // Classify maps a scan to the verb path the policy is looked up by and the
 // call's class (D-09, D-10, D-11, D-24, D-30). Tab completion, help for a known
 // verb or for kubectl itself, and a known verb whose last --dry-run is client
-// or server are read-only. An unknown flag before the verb, a -- before it, a
-// word outside the verb tree (help and --dry-run mean nothing to a plugin) and
-// a non-write group word alone are Unknown. path is nil for an unknown verb.
+// or server are read-only (alwaysReadOnly). An unknown flag before the verb, a
+// -- before it, a word outside the verb tree (help and --dry-run mean nothing
+// to a plugin) and a non-write group word alone are Unknown. path is nil for an
+// unknown verb.
 func Classify(s ScanResult) (path []string, class Class) {
 	switch {
 	case s.Complete:
 		return []string{s.Word}, ReadOnly
-	case s.UnknownPre || s.NoVerb:
-		return nil, Unknown
-	case s.Help && (s.Verb != nil || s.Word == ""):
+	case alwaysReadOnly(s):
 		return s.Verb, ReadOnly
-	case s.Verb == nil:
+	case s.UnknownPre || s.NoVerb || s.Verb == nil:
 		return nil, Unknown
-	case s.DryRun == "client" || s.DryRun == "server":
-		return s.Verb, ReadOnly
 	}
 	key := strings.Join(s.Verb, " ")
 	switch {
@@ -214,23 +211,82 @@ func defaultAction(path []string, class Class) Action {
 	return act
 }
 
-// lookupAction is the action for a call on a production target: for each key
-// of the verb path (the whole path, then its group word) the cluster's own
-// policy, then kube.yaml's global policy, then the built-in table; anything not
-// found falls back to defaultAction (D-11, D-12; Plan 13 refines the layering).
-// The policy maps were validated when kube.yaml was read; a value that still
-// does not parse counts as Confirm.
-func lookupAction(path []string, class Class, global, cluster map[string]string) Action {
-	for _, k := range policyKeys(path) {
-		for _, layer := range []map[string]string{cluster, global} {
-			if s, ok := layer[k]; ok {
-				act, _ := parseAction(s)
+// alwaysReadOnly reports whether a call is read-only whatever any policy says
+// (D-10, D-11, D-30): Tab completion, help for a known verb or for kubectl
+// itself, and a known verb whose last --dry-run is client or server. Help and
+// --dry-run mean nothing to a plugin, a word after an unknown leading flag or
+// after --, so those stay guarded.
+func alwaysReadOnly(s ScanResult) bool {
+	switch {
+	case s.Complete:
+		return true
+	case s.UnknownPre || s.NoVerb:
+		return false
+	case s.Help && (s.Verb != nil || s.Word == ""):
+		return true
+	case s.Verb == nil:
+		return false
+	}
+	return s.DryRun == "client" || s.DryRun == "server"
+}
+
+// userKeys are the keys a user policy map is searched by for a call, longest
+// first. A group word covers the group's writes and the sub-verbs the guard
+// cannot vouch for; a read-only, allowed or local-edit sub-verb answers only to
+// its own two-word key, so rollout: block leaves rollout status alone.
+func userKeys(path []string, class Class) []string {
+	keys := policyKeys(path)
+	if class != Write && class != Unknown && len(keys) > 1 {
+		keys = keys[:1]
+	}
+	return keys
+}
+
+// effectiveAction is the action for a call on a production cluster c, or on an
+// unknown target when c is nil (KUBE-06, D-12). Help, Tab completion and
+// --dry-run=client|server are allowed whatever the policy says. Otherwise the
+// verb path is looked up by longest match in the cluster's own policy map,
+// then in kube.yaml's global map, then in the built-in table (defaultAction):
+// the first layer that names the path decides. An unknown target uses the
+// global map and the built-in table, never a cluster's overrides (T-05-37). A
+// user map may tighten or relax any verb path, read-only ones included; an
+// unknown verb (nil path) cannot be named, so it stays Confirm. The maps were
+// validated when kube.yaml was read; a value that still does not parse counts
+// as Confirm. A non-production cluster never gets here: it is not guarded.
+func effectiveAction(reg Registry, c *Cluster, path []string, class Class, s ScanResult) Action {
+	if alwaysReadOnly(s) {
+		return Allow
+	}
+	layers := []map[string]string{reg.Policy}
+	if c != nil {
+		layers = []map[string]string{c.Policy, reg.Policy}
+	}
+	for _, layer := range layers {
+		for _, k := range userKeys(path, class) {
+			if v, ok := layer[k]; ok {
+				act, _ := parseAction(v)
 				return act
 			}
 		}
-		if act, ok := defaultPolicy[k]; ok && (class == Write || class == Unknown) {
-			return act
-		}
 	}
 	return defaultAction(path, class)
+}
+
+// tightens reports whether reg's global policy or any cluster's policy names
+// the read-only verb path itself: only then does a read-only call leave the
+// fast path and resolve its target.
+func (reg Registry) tightens(path []string) bool {
+	keys := userKeys(path, ReadOnly)
+	if len(keys) == 0 {
+		return false
+	}
+	if _, ok := reg.Policy[keys[0]]; ok {
+		return true
+	}
+	for _, c := range reg.Clusters {
+		if _, ok := c.Policy[keys[0]]; ok {
+			return true
+		}
+	}
+	return false
 }

@@ -204,3 +204,123 @@ func TestClassTablesMatchTree(t *testing.T) {
 		}
 	}
 }
+
+// TestEffectiveAction (KUBE-06, D-12, T-05-37): on a production cluster the
+// action is the longest match in the cluster's own policy, else the longest
+// match in kube.yaml's global policy, else the built-in table; an unknown
+// target (nil cluster) skips straight to the global policy. Help, Tab
+// completion and --dry-run=client|server stay read-only whatever the policy
+// says, and a user policy may tighten a read-only verb path by its own key.
+func TestEffectiveAction(t *testing.T) {
+	prodEU := &Cluster{Name: "prod-eu", Policy: map[string]string{
+		"delete": "block", "rollout": "block", "rollout restart": "allow", "drain": "warn",
+	}}
+	prodUS := &Cluster{Name: "prod-us"}
+	reg := Registry{Schema: 1, Policy: map[string]string{
+		"scale": "warn", "delete": "allow", "drain": "block", "get": "confirm", "rollout undo": "allow",
+	}}
+	act := func(c *Cluster, argv string) Action {
+		s := Scan(words(argv))
+		path, class := Classify(s)
+		return effectiveAction(reg, c, path, class, s)
+	}
+	for _, c := range []struct {
+		name    string
+		cluster *Cluster
+		argv    string
+		want    Action
+	}{
+		// The cluster's own layer wins over the global one, both ways.
+		{"cluster block over global allow", prodEU, "delete pod x", Block},
+		{"cluster warn over global block", prodEU, "drain node-1", Warn},
+		// Longest match inside the cluster layer.
+		{"two-word key in the cluster layer", prodEU, "rollout restart deploy/x", Allow},
+		{"group word in the cluster layer", prodEU, "rollout undo deploy/x", Block},
+		{"group word alone in the cluster layer", prodEU, "rollout", Block},
+		// The cluster layer is consulted whole before the global one: its group
+		// word beats the global two-word key.
+		{"cluster group word over global two-word key", prodEU, "rollout undo deploy/x", Block},
+		// The global layer answers what the cluster does not list.
+		{"global warn", prodEU, "scale deploy/x --replicas=2", Warn},
+		{"global allow without cluster overrides", prodUS, "delete pod x", Allow},
+		{"global block without cluster overrides", prodUS, "drain node-1", Block},
+		{"global two-word key", prodUS, "rollout undo deploy/x", Allow},
+		// The built-in table answers the rest.
+		{"built-in confirm", prodUS, "rollout restart deploy/x", Confirm},
+		{"built-in confirm for an unlisted write", prodEU, "label pod x a=b", Confirm},
+		{"built-in confirm for an unknown verb", prodEU, "myplugin arg", Confirm},
+		{"built-in allow", prodEU, "port-forward svc/web 1:1", Allow},
+		// An unknown target uses the global policy and the built-in table, never
+		// a cluster's.
+		{"unknown target global allow", nil, "delete pod x", Allow},
+		{"unknown target global warn", nil, "scale deploy/x", Warn},
+		{"unknown target built-in", nil, "rollout restart deploy/x", Confirm},
+		// A user policy may tighten a read-only verb path by its own key.
+		{"tightened read-only verb", prodUS, "get pods", Confirm},
+		{"tightened read-only verb on an unknown target", nil, "get pods -o wide", Confirm},
+		{"untouched read-only verb", prodUS, "describe pod x", Allow},
+		// Help, completion and dry-run client/server are read-only whatever
+		// the policy says.
+		{"help", prodEU, "delete pod x -h", Allow},
+		{"help of a tightened verb", prodUS, "get -h", Allow},
+		{"completion", prodEU, "__complete delete pod ''", Allow},
+		{"completion of a tightened verb", prodUS, "__complete get ''", Allow},
+		{"dry-run server", prodEU, "delete pod x --dry-run=server", Allow},
+		{"dry-run client", prodUS, "drain node-1 --dry-run=client", Allow},
+		{"dry-run of a tightened read-only verb", prodUS, "get pods --dry-run=client", Allow},
+		// A bare --dry-run is a write, and help means nothing to a plugin.
+		{"bare dry-run", prodEU, "delete --dry-run pod x", Block},
+		{"plugin help", prodEU, "myplugin -h", Confirm},
+		{"plugin dry-run", prodEU, "myplugin --dry-run=server", Confirm},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := act(c.cluster, c.argv); got != c.want {
+				t.Errorf("effectiveAction(%q) = %v, want %v", c.argv, got, c.want)
+			}
+		})
+	}
+}
+
+// TestEffectiveActionGroupWord: a group word in a user policy covers the
+// group's writes and the sub-verbs the guard cannot vouch for, never its
+// read-only, allowed or local-edit sub-verbs, which answer only to their own
+// two-word key (rollout: block leaves rollout status alone).
+func TestEffectiveActionGroupWord(t *testing.T) {
+	c := &Cluster{Name: "prod-eu", Policy: map[string]string{
+		"rollout": "block", "config": "block", "auth": "block", "apply": "block", "top node": "block",
+	}}
+	for _, x := range []struct {
+		argv string
+		want Action
+	}{
+		{"rollout status deploy/x", Allow}, {"rollout history deploy/x", Allow},
+		{"rollout pause deploy/x", Block},
+		{"config view", Allow}, {"config use-context b", Allow}, {"config frobnicate", Block},
+		{"auth can-i get pods", Allow}, {"auth reconcile -f x", Block},
+		{"apply view-last-applied deploy/x", Allow}, {"apply -f x", Block},
+		{"top node", Block}, {"top pod", Allow},
+	} {
+		s := Scan(words(x.argv))
+		path, class := Classify(s)
+		if got := effectiveAction(Registry{}, c, path, class, s); got != x.want {
+			t.Errorf("effectiveAction(%q) = %v, want %v", x.argv, got, x.want)
+		}
+	}
+}
+
+// TestEffectiveActionNoPolicy: with no user policy at all the effective
+// action is the built-in one for every class.
+func TestEffectiveActionNoPolicy(t *testing.T) {
+	for _, argv := range []string{
+		"delete pod x", "rollout restart deploy/x", "get pods", "port-forward svc/x 1:1",
+		"config use-context b", "myplugin", "frobnicate", "set image deploy/x c=y",
+	} {
+		s := Scan(words(argv))
+		path, class := Classify(s)
+		for _, c := range []*Cluster{nil, {Name: "prod-eu"}} {
+			if got, want := effectiveAction(Registry{}, c, path, class, s), defaultAction(path, class); got != want {
+				t.Errorf("effectiveAction(%q, cluster %v) = %v, want built-in %v", argv, c != nil, got, want)
+			}
+		}
+	}
+}

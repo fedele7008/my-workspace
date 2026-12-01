@@ -129,9 +129,9 @@ func wantNoExec(t *testing.T, rec *kubectlRec) {
 }
 
 // TestGuardReadOnly (D-10, Pitfall 1): a read-only verb runs kubectl at once
-// without looking at the environment or any file: here the registry and the
-// kubeconfig are directories (unreadable as files, for root too) and asking for
-// KUBECONFIG fails the test.
+// without looking at the environment or any kubeconfig: here the registry is a
+// directory (unreadable as a file, for root too), so no policy can tighten the
+// verb, and asking for KUBECONFIG fails the test.
 func TestGuardReadOnly(t *testing.T) {
 	for _, args := range [][]string{
 		{"get", "pods"}, {"describe", "pod", "x"}, {"logs", "-f", "web"}, {},
@@ -262,7 +262,7 @@ func TestGuardConfirm(t *testing.T) {
 			t.Errorf("blocked delete: rc = %d, confirms = %d; want 1 and none", rc, conf.calls)
 		}
 		wantNoExec(t, rec)
-		if !strings.Contains(g.stderr.String(), "blocked: delete is not allowed on production prod-eu") {
+		if !strings.Contains(g.stderr.String(), "blocked: delete is blocked on prod-eu by policy") {
 			t.Errorf("stderr = %q", g.stderr.String())
 		}
 		if rc := g.app().guard([]string{"scale", "deploy/web", "--replicas=2"}); rc != 0 || conf.calls != 0 {
@@ -866,6 +866,227 @@ func TestShownServer(t *testing.T) {
 	} {
 		if got := shownServer(in); got != want {
 			t.Errorf("shownServer(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// policyEnv is a guard fixture for the user policy (KUBE-06, D-12): the
+// global policy warns on scale; prod-eu (production) blocks delete and allows
+// rollout restart; prod-us (production) has no overrides; dev (production:
+// false) blocks delete, which never matters. KUBECONFIG starts at prod-eu.
+func policyEnv(t *testing.T) *guardEnv {
+	t.Helper()
+	g := newGuardEnv(t, "")
+	for _, name := range []string{"prod-us", "dev"} {
+		body := "current-context: " + name + "\ncontexts:\n- name: " + name + "\n  context:\n    cluster: c\nclusters:\n- name: c\n  cluster:\n    server: https://api." + name + ".example.test\n"
+		if err := os.WriteFile(filepath.Join(g.home, "kc", name+".yaml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kc := func(name string) string { return filepath.Join(g.home, "kc", name+".yaml") }
+	g.writeRegistry(t, `schema: 1
+policy:
+  scale: warn
+clusters:
+- name: prod-eu
+  kubeconfig: `+kc("prod-eu")+`
+  context: prod-eu
+  production: true
+  policy:
+    delete: block
+    "rollout restart": allow
+- name: prod-us
+  kubeconfig: `+kc("prod-us")+`
+  context: prod-us
+- name: dev
+  kubeconfig: `+kc("dev")+`
+  context: dev
+  production: false
+  policy:
+    delete: block
+`)
+	return g
+}
+
+// TestGuardPolicy (KUBE-06, D-12, ROADMAP SC3): warn warns on stderr and runs
+// kubectl, block refuses with 1 and names the policy, allow runs silently and
+// confirm asks for the typed name; a non-production cluster is never guarded
+// and --dry-run=server stays read-only.
+func TestGuardPolicy(t *testing.T) {
+	type want struct {
+		rc       int
+		exec     bool
+		confirms int
+		stderr   string
+	}
+	for _, c := range []struct {
+		name    string
+		cluster string
+		args    []string
+		want    want
+	}{
+		{"block", "prod-eu", []string{"delete", "pod", "x"}, want{1, false, 0, "kubectl: blocked: delete is blocked on prod-eu by policy\n"}},
+		{"warn", "prod-eu", []string{"scale", "deploy/x", "--replicas=2"}, want{0, true, 0, "kubectl: warning: scale on production prod-eu (policy warn)\n"}},
+		{"allow", "prod-eu", []string{"rollout", "restart", "deploy/x"}, want{0, true, 0, ""}},
+		{"dry-run server", "prod-eu", []string{"delete", "pod", "x", "--dry-run=server"}, want{0, true, 0, ""}},
+		{"built-in confirm", "prod-eu", []string{"rollout", "undo", "deploy/x"}, want{1, false, 1, "kubectl: cancelled\n"}},
+		{"no overrides confirm", "prod-us", []string{"delete", "pod", "x"}, want{1, false, 1, "kubectl: cancelled\n"}},
+		{"global warn without overrides", "prod-us", []string{"scale", "deploy/x", "--replicas=2"}, want{0, true, 0, "kubectl: warning: scale on production prod-us (policy warn)\n"}},
+		{"not production", "dev", []string{"delete", "pod", "x"}, want{0, true, 0, ""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := policyEnv(t)
+			g.env["KUBECONFIG"] = filepath.Join(g.home, "kc", c.cluster+".yaml")
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(c.args); rc != c.want.rc {
+				t.Errorf("rc = %d, want %d\nstderr: %s", rc, c.want.rc, g.stderr.String())
+			}
+			if c.want.exec {
+				wantArgv(t, rec, c.args...)
+			} else {
+				wantNoExec(t, rec)
+			}
+			if conf.calls != c.want.confirms {
+				t.Errorf("confirms = %d, want %d", conf.calls, c.want.confirms)
+			}
+			if g.stderr.String() != c.want.stderr {
+				t.Errorf("stderr = %q, want %q", g.stderr.String(), c.want.stderr)
+			}
+		})
+	}
+}
+
+// TestGuardPolicyUnknownTarget (D-12, T-05-37): an unknown target is guarded
+// by the global policy and the built-in table, never by a cluster's overrides.
+func TestGuardPolicyUnknownTarget(t *testing.T) {
+	g := unknownEnv(t, "shop", "https://api.other.example.test")
+	g.writeRegistry(t, "schema: 1\npolicy:\n  scale: warn\n  drain: block\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  policy:\n    delete: allow\n")
+	rec := stubKubectl(t)
+	conf := stubTypedName(t, false, true)
+	if rc := g.app().guard([]string{"scale", "deploy/x"}); rc != 0 {
+		t.Errorf("scale rc = %d, want 0", rc)
+	}
+	if got, want := g.stderr.String(), "kubectl: warning: scale on an unknown target (policy warn)\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	g.stderr.Reset()
+	if rc := g.app().guard([]string{"drain", "node-1"}); rc != 1 {
+		t.Errorf("drain rc = %d, want 1", rc)
+	}
+	if got, want := g.stderr.String(), "kubectl: blocked: drain is blocked on an unknown target by policy\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	g.stderr.Reset()
+	// prod-eu's delete: allow is not the unknown target's: delete confirms.
+	if rc := g.app().guard([]string{"delete", "pod", "x"}); rc != 1 || conf.calls != 1 || conf.want != "shop" {
+		t.Errorf("delete rc = %d, confirms = %d for %q; want 1 and one for shop", rc, conf.calls, conf.want)
+	}
+	if rec.calls != 1 {
+		t.Errorf("kubectl exec'd %d time(s), want once (the warned scale)", rec.calls)
+	}
+}
+
+// TestGuardPolicyReadOnly (D-10, KUBE-06, Pitfall 1): a read-only verb reads
+// kube.yaml only to see whether the user tightened it; with no kube.yaml, an
+// unusable one or no override for the verb it runs at once without reading
+// the environment, and an override on a production cluster is applied.
+// Help, completion and dry-run never read a file.
+func TestGuardPolicyReadOnly(t *testing.T) {
+	noEnv := func(t *testing.T, a *App) {
+		a.Getenv = func(k string) string {
+			t.Errorf("the read-only fast path read $%s", k)
+			return ""
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, g *guardEnv)
+	}{
+		{"no kube.yaml", func(t *testing.T, g *guardEnv) { g.registry = filepath.Join(t.TempDir(), "kube.yaml") }},
+		{"unreadable kube.yaml", func(t *testing.T, g *guardEnv) { g.registry = t.TempDir() }},
+		{"invalid kube.yaml", func(t *testing.T, g *guardEnv) { g.writeRegistry(t, "schema: 1\npolicy:\n  get: deny\n") }},
+		{"no override for get", func(t *testing.T, g *guardEnv) {
+			g.writeRegistry(t, "schema: 1\npolicy:\n  describe: block\n  rollout: block\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  policy:\n    delete: block\n")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			c.setup(t, g)
+			a := g.app()
+			noEnv(t, a)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, false)
+			for _, args := range [][]string{{"get", "pods"}, {"rollout", "status", "deploy/x"}} {
+				rec.calls = 0
+				if rc := a.guard(args); rc != 0 {
+					t.Errorf("%q rc = %d, want 0\nstderr: %s", args, rc, g.stderr.String())
+				}
+				wantArgv(t, rec, args...)
+			}
+			if conf.calls != 0 || g.stderr.Len() != 0 {
+				t.Errorf("confirms = %d, stderr = %q; want none", conf.calls, g.stderr.String())
+			}
+		})
+	}
+
+	tightened := func(t *testing.T, prodLine string) *guardEnv {
+		g := newGuardEnv(t, "")
+		g.writeRegistry(t, "schema: 1\npolicy:\n  get: confirm\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n"+prodLine)
+		return g
+	}
+	t.Run("override on production confirms", func(t *testing.T) {
+		g := tightened(t, "")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"get", "pods"}); rc != 1 || conf.calls != 1 || conf.want != "prod-eu" {
+			t.Errorf("rc = %d, confirms = %d for %q; want 1 and one for prod-eu", rc, conf.calls, conf.want)
+		}
+		wantNoExec(t, rec)
+	})
+	t.Run("override on a non-production cluster does nothing", func(t *testing.T) {
+		g := tightened(t, "  production: false\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"get", "pods"}); rc != 0 || conf.calls != 0 {
+			t.Errorf("rc = %d, confirms = %d; want 0 and none", rc, conf.calls)
+		}
+		wantArgv(t, rec, "get", "pods")
+	})
+	for _, args := range [][]string{{"get", "-h"}, {"__complete", "get", ""}, {"get", "pods", "--dry-run=server"}} {
+		t.Run("always read-only/"+strings.Join(args, " "), func(t *testing.T) {
+			g := tightened(t, "")
+			g.registry = t.TempDir() // asserts no read: a directory would warn
+			a := g.app()
+			noEnv(t, a)
+			rec := stubKubectl(t)
+			stubTypedName(t, false, false)
+			if rc := a.guard(args); rc != 0 {
+				t.Errorf("rc = %d, want 0", rc)
+			}
+			wantArgv(t, rec, args...)
+		})
+	}
+}
+
+// TestGuardPolicyFits: the warn and block lines stay within 80 columns for
+// the longest cluster name.
+func TestGuardPolicyFits(t *testing.T) {
+	long := strings.Repeat("p", 64)
+	g := newGuardEnv(t, "")
+	g.writeRegistry(t, "schema: 1\npolicy:\n  apply edit-last-applied: block\n  certificate approve: warn\nclusters:\n- name: "+long+"\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n")
+	stubKubectl(t)
+	stubTypedName(t, false, true)
+	if rc := g.app().guard([]string{"apply", "edit-last-applied", "deploy/x"}); rc != 1 {
+		t.Errorf("rc = %d, want 1", rc)
+	}
+	if rc := g.app().guard([]string{"certificate", "approve", "csr"}); rc != 0 {
+		t.Errorf("rc = %d, want 0", rc)
+	}
+	wantFits(t, g.stderr.String())
+	for _, w := range []string{"blocked", "by policy", "warning", "policy warn", long} {
+		if !strings.Contains(g.stderr.String(), w) {
+			t.Errorf("stderr lacks %q:\n%s", w, g.stderr.String())
 		}
 	}
 }
