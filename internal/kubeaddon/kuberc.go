@@ -61,7 +61,14 @@ type kubercFacts struct {
 	// command or args; kubectl applies it only to a word that is not a
 	// built-in verb.
 	aliases bool
+	// dryRun: a defaults or overrides entry sets raw or edit, which make
+	// kubectl ignore --dry-run (A-CR-01).
+	dryRun bool
 }
+
+// dryRunOptions are the option names a kuberc default may set that make
+// kubectl ignore --dry-run (see dryRunBypass).
+var dryRunOptions = map[string]bool{"raw": true, "edit": true}
 
 // kubercOptionName is an option name as kubectl looks it up: without leading
 // dashes, an underscore read as a dash (kubectl's flag name normalization).
@@ -102,6 +109,9 @@ func (k rawKuberc) facts() kubercFacts {
 	var f kubercFacts
 	for _, e := range append(k.Defaults, k.Overrides...) {
 		f.defaults = f.defaults || targetOptions(e.Options, e.Flags)
+		for _, o := range append(e.Options, e.Flags...) {
+			f.dryRun = f.dryRun || dryRunOptions[kubercOptionName(o.Name)]
+		}
 	}
 	for _, al := range k.Aliases {
 		words := append(strings.Fields(al.Command), al.PrependArgs...)
@@ -162,6 +172,7 @@ func readKuberc(path string) (f kubercFacts, problem string) {
 		df := k.facts()
 		f.defaults = f.defaults || df.defaults
 		f.aliases = f.aliases || df.aliases
+		f.dryRun = f.dryRun || df.dryRun
 	}
 	return f, ""
 }
@@ -194,4 +205,22 @@ func kubercTarget(s ScanResult, getenv func(string) string, home string) (why, p
 func kubercRetargets(s ScanResult, getenv func(string) string, home string) (retarget bool, problem string) {
 	why, problem := kubercTarget(s, getenv, home)
 	return why != "" || problem != "", problem
+}
+
+// dryRunVerbs are the verbs with a flag a kuberc default can set to make
+// kubectl ignore --dry-run (--raw on all three, --edit on create).
+var dryRunVerbs = setOf("delete", "create", "replace")
+
+// kubercDefeatsDryRun reports whether the kuberc in play may make kubectl
+// ignore the --dry-run=client|server of the call s (A-CR-01): only for a verb
+// that has such a flag (dryRunVerbs), when a defaults or overrides entry sets
+// raw or edit, or when the kuberc cannot be read or parsed (it may hide one).
+// No other call reads the kuberc here, so help, Tab completion and every
+// other dry run stay free of file reads.
+func kubercDefeatsDryRun(s ScanResult, getenv func(string) string, home string) bool {
+	if s.DryRunBypass || len(s.Verb) == 0 || !dryRunVerbs[s.Verb[0]] || (s.DryRun != "client" && s.DryRun != "server") {
+		return false
+	}
+	f, problem := readKuberc(kubercPath(s, getenv, home))
+	return problem != "" || f.dryRun
 }

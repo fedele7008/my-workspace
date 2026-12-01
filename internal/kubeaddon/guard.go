@@ -49,7 +49,8 @@ func fault(phase string) {
 //
 //  1. the arguments are scanned and classified (Scan, Classify); help, Tab
 //     completion and --dry-run=client|server run kubectl at once, before any
-//     file is read;
+//     other file is read (a dry run of delete, create or replace first checks
+//     the kuberc for a raw or edit default, A-CR-01);
 //  2. when the terminal's cluster is pinned to a context and the user gave no
 //     target flag, --context=<ctx> is added in front (contextToInject,
 //     injectContext, D-23) and the new argv is scanned and classified again;
@@ -77,7 +78,7 @@ func (a *App) guard(args []string) (code int) {
 		code = 1
 	}()
 	fault("start")
-	s := Scan(args)
+	s := a.scan(args)
 	path, class := Classify(s)
 	if alwaysReadOnly(s) {
 		return a.runKubectl(args)
@@ -87,7 +88,7 @@ func (a *App) guard(args []string) (code int) {
 		// below decides on the argv that will run, rescanned, never on the
 		// env var or state that chose the context.
 		args = injectContext(args, ctx)
-		s = Scan(args)
+		s = a.scan(args)
 		path, class = Classify(s)
 	}
 	if class == ReadOnly && !a.readOnlyTightened(path) {
@@ -146,6 +147,17 @@ func (a *App) guard(args []string) (code int) {
 		return 1
 	}
 	return a.runKubectl(args)
+}
+
+// scan is Scan with the one file the guard reads before deciding on a dry
+// run: a --dry-run=client|server of delete, create or replace is no dry run
+// when the kuberc may set raw or edit for it (kubercDefeatsDryRun, A-CR-01).
+func (a *App) scan(args []string) ScanResult {
+	s := Scan(args)
+	if kubercDefeatsDryRun(s, a.Getenv, a.Home) {
+		s.DryRunBypass = true
+	}
+	return s
 }
 
 // shownVerb is the verb for a message; an unknown one reads "this command".

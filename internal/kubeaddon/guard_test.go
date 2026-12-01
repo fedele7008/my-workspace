@@ -1208,3 +1208,70 @@ func TestGuardPinnedContext(t *testing.T) {
 		}
 	})
 }
+
+// TestGuardDryRunBypass (A-CR-01): a --dry-run that kubectl ignores is no dry
+// run. --raw (delete, create, replace) and create --edit send the real request,
+// and so does a kuberc default that sets raw or edit for the verb; such calls
+// go through the whole guard. A kuberc that cannot be read may hide such a
+// default. A plain server dry run on a registered production cluster still
+// runs at once.
+func TestGuardDryRunBypass(t *testing.T) {
+	for _, args := range [][]string{
+		{"delete", "--raw", "/api/v1/namespaces/payments", "--dry-run=server"},
+		{"create", "--raw", "/api/v1/namespaces/x/pods", "-f", "p.json", "--dry-run=client"},
+		{"replace", "--raw=/api/v1/namespaces/x/pods/y", "-f", "p.json", "--dry-run=server"},
+		{"create", "--edit", "-f", "x.yaml", "--dry-run=client"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(args); rc != 1 || conf.calls != 1 || conf.want != "prod-eu" {
+				t.Errorf("%q rc = %d, confirms = %d for %q; want 1 and one for prod-eu", args, rc, conf.calls, conf.want)
+			}
+			wantNoExec(t, rec)
+		})
+	}
+	kuberc := func(t *testing.T, g *guardEnv, body string) {
+		t.Helper()
+		p := filepath.Join(g.home, "prefs", "kuberc")
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		g.env["KUBERC"] = p
+	}
+	for name, body := range map[string]string{
+		"kuberc default raw":        "defaults:\n- command: delete\n  options:\n  - name: raw\n    default: /api/v1/namespaces/payments\n",
+		"kuberc v1alpha1 flag edit": "overrides:\n- command: create\n  flags:\n  - name: edit\n    default: \"true\"\n",
+		"kuberc does not parse":     "defaults: [bad: yaml: here\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			kuberc(t, g, body)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			args := []string{"delete", "pod", "x", "--dry-run=server"}
+			if strings.Contains(body, "edit") {
+				args = []string{"create", "-f", "x.yaml", "--dry-run=client"}
+			}
+			if rc := g.app().guard(args); rc != 1 || conf.calls+strings.Count(g.stderr.String(), "blocked") == 0 {
+				t.Errorf("%q rc = %d, confirms = %d, stderr %q; want it guarded", args, rc, conf.calls, g.stderr.String())
+			}
+			wantNoExec(t, rec)
+		})
+	}
+	t.Run("server dry run still runs", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		kuberc(t, g, "defaults:\n- command: delete\n  options:\n  - name: wait\n    default: \"false\"\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		args := []string{"delete", "pod", "x", "--dry-run=server"}
+		if rc := g.app().guard(args); rc != 0 || conf.calls != 0 {
+			t.Errorf("rc = %d, confirms = %d; want 0 and none", rc, conf.calls)
+		}
+		wantArgv(t, rec, args...)
+	})
+}

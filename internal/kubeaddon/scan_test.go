@@ -65,7 +65,7 @@ func TestScan(t *testing.T) {
 		{[]string{"top", "pod"}, found("top", "pod")},
 		{[]string{"completion", "bash"}, found("completion", "bash")},
 		// Target flags over the whole argv up to --, last one wins, empty ignored.
-		{[]string{"get", "--kubeconfig", "/b.yaml", "--raw", "/healthz"}, with(found("get"), func(s *ScanResult) { s.Kubeconfig = "/b.yaml" })},
+		{[]string{"get", "--kubeconfig", "/b.yaml", "--raw", "/healthz"}, with(found("get"), func(s *ScanResult) { s.Kubeconfig, s.DryRunBypass = "/b.yaml", true })},
 		{[]string{"--kubeconfig=a", "--kubeconfig=b", "get"}, with(found("get"), func(s *ScanResult) { s.Kubeconfig = "b" })},
 		{[]string{"--context=a", "--context", "b", "get"}, with(found("get"), func(s *ScanResult) { s.Context = "b" })},
 		{[]string{"--kubeconfig=", "get"}, found("get")},
@@ -122,6 +122,21 @@ func TestScan(t *testing.T) {
 		{[]string{"delete", "pod", "x", "--dry-run=none"}, with(found("delete"), func(s *ScanResult) { s.DryRun = "none" })},
 		{[]string{"apply", "-f", "x", "--field-manager", "--dry-run=server"}, with(found("apply"), func(s *ScanResult) { s.DryRun = "ambiguous" })},
 		{[]string{"apply", "--field-manager", "--dry-run=client", "--dry-run=server"}, with(found("apply"), func(s *ScanResult) { s.DryRun = "server" })},
+		// A-CR-01: --raw and --edit make kubectl ignore --dry-run; any form of
+		// either, wherever it stands before the first --, is recorded.
+		{[]string{"delete", "--raw", "/api/v1/namespaces/prod", "--dry-run=server"}, with(found("delete"), func(s *ScanResult) { s.DryRun, s.DryRunBypass = "server", true })},
+		{[]string{"replace", "--raw=/api/v1/x", "-f", "p.json", "--dry-run=server"}, with(found("replace"), func(s *ScanResult) { s.DryRun, s.DryRunBypass = "server", true })},
+		{[]string{"create", "--edit", "-f", "x.yaml", "--dry-run=client"}, with(found("create"), func(s *ScanResult) { s.DryRun, s.DryRunBypass = "client", true })},
+		{[]string{"create", "-f", "x.yaml", "--edit=true", "--dry-run=client"}, with(found("create"), func(s *ScanResult) { s.DryRun, s.DryRunBypass = "client", true })},
+		{[]string{"create", "-f", "x.yaml", "--edit=false", "--dry-run=client"}, with(found("create"), func(s *ScanResult) { s.DryRun = "client" })},
+		{[]string{"delete", "pod", "x", "-l", "--raw", "--dry-run=server"}, with(found("delete"), func(s *ScanResult) { s.DryRun, s.DryRunBypass = "ambiguous", true })},
+		// kubectl reads an underscore in a flag name as a dash.
+		{[]string{"delete", "pod", "x", "--dry_run=server"}, with(found("delete"), func(s *ScanResult) { s.DryRun = "server" })},
+		{[]string{"delete", "pod", "x", "--dry-run=server", "--dry_run=none"}, with(found("delete"), func(s *ScanResult) { s.DryRun = "none" })},
+		{[]string{"--as_group", "g", "delete", "pod", "x"}, found("delete")},
+		// After a -- that may be a value, a --dry-run, --raw or --edit may be real.
+		{[]string{"delete", "--dry-run=server", "pod", "-l", "--", "--dry-run=none"}, with(found("delete"), func(s *ScanResult) { s.DryRun = "ambiguous" })},
+		{[]string{"delete", "--dry-run=server", "pod", "-l", "--", "--raw", "/x"}, with(found("delete"), func(s *ScanResult) { s.DryRun, s.DryRunBypass = "server", true })},
 	} {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			if got := Scan(c.args); !reflect.DeepEqual(got, c.want) {

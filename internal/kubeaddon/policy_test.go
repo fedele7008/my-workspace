@@ -67,6 +67,11 @@ func TestClassify(t *testing.T) {
 			"delete --dry-run pod x", "delete pod x --dry-run=none", "delete pod x --dry-run=true",
 			"delete pod x --dry-run=false", "delete pod x --dry-run=server --dry-run",
 			"apply -f x --field-manager --dry-run=server", "delete pod -l -h",
+			// A-CR-01: kubectl ignores --dry-run with --raw or --edit.
+			"delete --raw /api/v1/namespaces/prod --dry-run=server",
+			"create --raw /api/v1/namespaces/x/pods -f p.json --dry-run=server",
+			"replace --raw /api/v1/namespaces/x/pods/y -f p.json --dry-run=client",
+			"create --edit -f x.yaml --dry-run=client", "delete pod x --dry-run=server --dry_run=none",
 		}},
 		{Unknown, []string{
 			"myplugin arg", "-n x myplugin", "myplugin -h", "myplugin --dry-run=server",

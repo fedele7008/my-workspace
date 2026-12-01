@@ -45,8 +45,49 @@ type ScanResult struct {
 	Complete bool
 	// DryRun is the last --dry-run before the first --: "" when none, "bare"
 	// for the plain flag, "ambiguous" when it may be the value of a flag the
-	// scan does not know, else the value after the =.
+	// scan does not know (or stands after a -- that may be such a value), else
+	// the value after the =.
 	DryRun string
+	// DryRunBypass is set when a flag that makes kubectl ignore --dry-run is
+	// given (dryRunBypass: --raw, --edit), or, set by the guard, when a kuberc
+	// default may set one (A-CR-01): then no --dry-run makes the call
+	// read-only.
+	DryRunBypass bool
+}
+
+// normFlag is tok as kubectl's flag parser reads it: in a --name or
+// --name=value token an underscore in the name is a dash (kubectl's
+// WordSepNormalizeFunc), so --dry_run is --dry-run. Anything else is returned
+// as it is.
+func normFlag(tok string) string {
+	if !strings.HasPrefix(tok, "--") || !strings.Contains(tok, "_") {
+		return tok
+	}
+	name, val, has := strings.Cut(tok[2:], "=")
+	name = strings.ReplaceAll(name, "_", "-")
+	if has {
+		return "--" + name + "=" + val
+	}
+	return "--" + name
+}
+
+// isDryRun reports whether tok is a --dry-run flag, in either form.
+func isDryRun(tok string) bool { return tok == "--dry-run" || strings.HasPrefix(tok, "--dry-run=") }
+
+// dryRunBypass reports whether tok is a flag that makes kubectl v1.37.3
+// ignore --dry-run (A-CR-01): --raw in any form (delete, create and replace
+// then send the raw request as it is) and --edit unless its value reads as
+// false (create --edit creates for real after the editor). It is matched on
+// every verb: a verb without the flag refuses it, so nothing runs there.
+func dryRunBypass(tok string) bool {
+	switch {
+	case tok == "--raw", strings.HasPrefix(tok, "--raw="), tok == "--edit":
+		return true
+	case strings.HasPrefix(tok, "--edit="):
+		on, err := strconv.ParseBool(strings.TrimPrefix(tok, "--edit="))
+		return err != nil || on
+	}
+	return false
 }
 
 // longFlags and shortFlags index the generated global flags by spelling
@@ -127,8 +168,9 @@ const (
 // (KUBE-05, D-30, T-05-17). Before the verb only known global flags are
 // skipped, each with its arity from the generated table; a known value-taking
 // flag swallows the next token whatever it looks like, as kubectl's does. The
-// target flags, -h/--help and --dry-run are read over the whole argv up to the
-// first --. A token right after a flag the scan does not know (with no value
+// target flags, -h/--help, --dry-run and the flags that defeat it are read
+// over the whole argv up to the first --; a long flag's name is read with an
+// underscore as a dash, as kubectl reads it. A token right after a flag the scan does not know (with no value
 // attached) may be that flag's value, so a target flag, -h, --dry-run or -- in
 // that place is read the cautious way.
 func Scan(args []string) ScanResult {
@@ -142,12 +184,19 @@ func Scan(args []string) ScanResult {
 	loose := false     // the previous token may take this one as its value
 	afterDash := false // a -- that may have been a value: watch target flags only
 	for i := 0; i < len(args); i++ {
-		tok := args[i]
+		tok := normFlag(args[i])
 		maybeValue := loose
 		loose = false
 		if afterDash {
 			if spec, _, _, ok := parseGlobal(tok); ok && targetFlag(spec) {
 				s.Ambiguous = true
+			}
+			// The -- may have been a value, so these may be real flags.
+			if dryRunBypass(tok) {
+				s.DryRunBypass = true
+			}
+			if isDryRun(tok) {
+				s.DryRun = "ambiguous"
 			}
 			continue
 		}
@@ -216,7 +265,10 @@ func Scan(args []string) ScanResult {
 			continue
 		}
 		// A flag the scan does not know: a per-verb flag, or a mistake.
-		if tok == "--dry-run" || strings.HasPrefix(tok, "--dry-run=") {
+		if dryRunBypass(tok) {
+			s.DryRunBypass = true
+		}
+		if isDryRun(tok) {
 			if state != scanPre {
 				switch {
 				case maybeValue:

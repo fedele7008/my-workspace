@@ -92,3 +92,42 @@ func TestKubeKubercOracle(t *testing.T) {
 		})
 	}
 }
+
+// TestKubeDryRunBypassOracle (A-CR-01, D-11): the real kubectl ignores
+// --dry-run for --raw (delete, create, replace) and reads --dry_run as
+// --dry-run, so each row sends a write the server would persist (no dryRun
+// All); the guard must never class such a call read-only.
+func TestKubeDryRunBypassOracle(t *testing.T) {
+	o := newReviewfixOracle(t)
+	pod := o.h.Path("pod.json")
+	o.write(t, pod, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"x"}}`)
+	for _, row := range []struct {
+		name, method, path string
+		args               []string
+	}{
+		{"delete --raw", "DELETE", "/a/api/v1/namespaces/default/pods/x", []string{"delete", "--raw", "/api/v1/namespaces/default/pods/x", "--dry-run=server"}},
+		{"create --raw", "POST", "/a/api/v1/namespaces/default/pods", []string{"create", "--raw", "/api/v1/namespaces/default/pods", "-f", pod, "--dry-run=server"}},
+		{"replace --raw", "PUT", "/a/api/v1/namespaces/default/pods/x", []string{"replace", "--raw", "/api/v1/namespaces/default/pods/x", "-f", pod, "--dry-run=client"}},
+		{"--dry_run=none last", "DELETE", "/a/api/v1/namespaces/default/pods/x", []string{"delete", "pod", "x", "--dry-run=server", "--dry_run=none", "--wait=false"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			o.hs.reset()
+			r := runRealKubectl(t, o.home, o.env, row.args)
+			var found bool
+			for _, hh := range o.hs.seen() {
+				if hh.Method == row.method && hh.Path == row.path {
+					found = true
+					if hh.dryRun() {
+						t.Errorf("kubectl %q sent %s as a dry run; the premise is gone", row.args, hh)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("kubectl %q sent %v, want %s %s (rc=%d)\noutput:\n%s", row.args, o.hs.seen(), row.method, row.path, r.rc, r.out)
+			}
+			if _, class := kubeaddon.Classify(kubeaddon.Scan(row.args)); class == kubeaddon.ReadOnly {
+				t.Errorf("Classify(Scan(%q)) = read-only; kubectl writes", row.args)
+			}
+		})
+	}
+}

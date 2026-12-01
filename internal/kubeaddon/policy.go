@@ -213,9 +213,10 @@ func defaultAction(path []string, class Class) Action {
 
 // alwaysReadOnly reports whether a call is read-only whatever any policy says
 // (D-10, D-11, D-30): Tab completion, help for a known verb or for kubectl
-// itself, and a known verb whose last --dry-run is client or server. Help and
-// --dry-run mean nothing to a plugin, a word after an unknown leading flag or
-// after --, so those stay guarded.
+// itself, and a known verb whose last --dry-run is client or server unless a
+// flag that makes kubectl ignore it is in play (DryRunBypass, A-CR-01). Help
+// and --dry-run mean nothing to a plugin, a word after an unknown leading flag
+// or after --, so those stay guarded.
 func alwaysReadOnly(s ScanResult) bool {
 	switch {
 	case s.Complete:
@@ -227,7 +228,7 @@ func alwaysReadOnly(s ScanResult) bool {
 	case s.Verb == nil:
 		return false
 	}
-	return s.DryRun == "client" || s.DryRun == "server"
+	return !s.DryRunBypass && (s.DryRun == "client" || s.DryRun == "server")
 }
 
 // userKeys are the keys a user policy map is searched by for a call, longest
