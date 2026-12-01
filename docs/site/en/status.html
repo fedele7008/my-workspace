@@ -52,7 +52,7 @@
 <main id="main">
 <h1>Status</h1>
 <p>This page tells you what works today and what is still to come. Read it before you rely on a feature, or when you wonder whether a planned one has arrived.</p>
-<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>ae4f721</code>, the last commit that changed the code, checked on 2026-12-01.</p>
+<p>my-workspace is built in phases. Each phase adds one area you can use from your own shell, and the guide describes only the phases that have shipped. These pages match the code at commit <code>3114761</code>, the last commit that changed the code, checked on 2026-12-01.</p>
 <p>The documentation exists in English and in Korean. Use the language switch at the top of any page to change language.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">Shipped</a></h2>
 <p>Seven phases have shipped. Together they give you the shell setup, the repo add-on, a way to move and check your workspace, a command line that explains itself, a wrapper for rbt, an installer that also adds and removes add-ons, and cluster switching with a production guard for kubectl.</p>
@@ -95,10 +95,11 @@
 <td>4.2. Installer and add-on manager</td>
 <td>One command installs my-workspace with the add-ons you choose, also from an <a href="glossary.html#internal-mirror">internal mirror</a> or a copied file on a machine without internet. Running it again upgrades, repairs or downgrades, and <code>my-workspace uninstall</code> removes it. The <a href="glossary.html#add-on-manager">add-on manager</a> adds and removes add-ons at any time. The fourth list below names each part.</td>
 <td>Built and checked by the automated tests. The first public release and a final hands-on check by the maintainer are still open.</td>
+</tr>
 <tr>
 <td>5. kube cluster switching and production guard</td>
 <td>The kube <a href="glossary.html#add-on">add-on</a>: a list of your Kubernetes clusters, <code>kc</code> to switch one terminal or every terminal, the cluster in your prompt, and a <a href="glossary.html#production-guard">production guard</a> in front of <code>kubectl</code> that <a href="glossary.html#fail-closed">fails closed</a>. The fifth list below names each part.</td>
-<td>Built and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
+<td>Shipped with every fix from its code review, and checked by the automated tests. A final hands-on check by the maintainer is still open.</td>
 </tr>
 </tbody>
 </table>
@@ -153,6 +154,7 @@
 <li><strong>Fails closed:</strong> when the core or the add-on is broken, <code>kubectl</code> refuses instead of running unguarded, and <code>kubectl-ordinary</code> stays reachable. See <a href="addon-kube.html#fails-closed">When something is broken</a>.</li>
 <li><strong>An honest coverage list:</strong> the guide and <code>my-workspace doctor</code> name what the guard does not cover, such as scripts, helm and k9s. See <a href="addon-kube.html#not-covered">What the guard does not cover</a>.</li>
 <li><strong>Pinned contexts, Tab, doctor and moving:</strong> a cluster pinned to one context gets <code>--context</code> through the guard, Tab completes cluster names and kubectl's own words, doctor has a kube section, and export and import carry the list and copied kubeconfigs. See <a href="addon-kube.html#pinned-contexts">Pinned contexts</a>.</li>
+<li><strong>Fixed after review:</strong> a code review of the whole phase was worked through before it shipped. Among the fixes: the guard reads sub-verbs and short names the way kubectl does, a name typed before the question appears is thrown away, a mistake in <code>config.yaml</code> never leaves <code>kubectl</code> unguarded when a shell starts, and <code>kube add</code> refuses <code>~/.kube/config</code> itself. See <a href="addon-kube.html#fails-closed">When something is broken</a>.</li>
 </ul>
 <p>The guide pages cover exactly what has shipped: <a href="install.html">Install</a>, <a href="configuration.html">Configuration</a>, the <a href="addon-repo.html">repo add-on</a>, the <a href="addon-rbt.html">rbt add-on</a>, the <a href="addon-kube.html">kube add-on</a>, <a href="troubleshooting.html">Troubleshooting</a> and <a href="authoring.html">Add-on authoring</a>.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">Planned, not available</a></h2>

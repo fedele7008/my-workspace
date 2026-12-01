@@ -52,7 +52,7 @@
 <main id="main">
 <h1>진행 상황</h1>
 <p>지금 쓸 수 있는 것과 앞으로 나올 것을 정리한 페이지예요. 어떤 기능을 믿고 쓰기 전에, 또는 계획된 기능이 나왔는지 궁금할 때 확인하세요.</p>
-<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 코드가 마지막으로 바뀐 커밋 <code>ae4f721</code> 기준이며, 2026-12-01에 확인했어요.</p>
+<p>my-workspace는 여러 phase로 나눠서 만들어요. phase마다 셸에서 바로 쓸 수 있는 영역이 하나씩 늘어나고, 가이드는 이미 나온 phase만 설명해요. 이 문서는 코드가 마지막으로 바뀐 커밋 <code>3114761</code> 기준이며, 2026-12-01에 확인했어요.</p>
 <p>문서는 영어와 한국어로 볼 수 있어요. 어느 페이지에서든 맨 위의 언어 전환 링크로 언어를 바꿀 수 있어요.</p>
 <h2 id="shipped"><a class="anchor" href="#shipped">나온 것</a></h2>
 <p>지금까지 일곱 phase가 나왔어요. 일곱을 합치면 셸 설정, repo 애드온, 작업 환경을 옮기고 점검하는 방법, 스스로 설명해 주는 명령줄, rbt 래퍼, 애드온을 더하고 빼는 일까지 하는 설치 프로그램, 그리고 kubectl용 프로덕션 가드가 있는 클러스터 전환을 쓸 수 있어요.</p>
@@ -95,10 +95,11 @@
 <td>4.2. 설치 프로그램과 애드온 관리자</td>
 <td>명령 하나로 my-workspace와 고른 애드온을 설치해요. 인터넷이 안 되는 컴퓨터에서도 <a href="glossary.html#internal-mirror">내부 미러(internal mirror)</a>나 복사해 온 파일로 설치할 수 있어요. 다시 실행하면 업그레이드, 복구, 다운그레이드를 하고, <code>my-workspace uninstall</code>은 제거해요. <a href="glossary.html#add-on-manager">애드온 관리자(add-on manager)</a>로 언제든 애드온을 더하고 뺄 수 있어요. 각 부분은 표 아래 네 번째 목록에 나와 있어요.</td>
 <td>자동 테스트로 확인을 마쳤어요. 첫 공개 릴리스와 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
+</tr>
 <tr>
 <td>5. kube 클러스터 전환과 프로덕션 가드</td>
 <td>kube <a href="glossary.html#add-on">애드온(add-on)</a>이에요. Kubernetes 클러스터 목록, 터미널 하나나 모든 터미널을 바꾸는 <code>kc</code>, 프롬프트의 클러스터 표시, 그리고 <code>kubectl</code> 앞에서 <a href="glossary.html#fail-closed">닫힌 쪽으로 실패하는</a> <a href="glossary.html#production-guard">프로덕션 가드</a>가 들어 있어요. 각 부분은 표 아래 다섯 번째 목록에 나와 있어요.</td>
-<td>자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
+<td>코드 리뷰에서 나온 수정을 모두 반영해서 나왔고, 자동 테스트로 확인을 마쳤어요. 관리자가 직접 해 보는 마지막 확인은 아직 남아 있어요.</td>
 </tr>
 </tbody>
 </table>
@@ -153,6 +154,7 @@
 <li><strong>닫힌 쪽으로 실패:</strong> 코어나 애드온이 고장 나면 <code>kubectl</code>은 지켜지지 않은 채로 실행하지 않고 거절하며, <code>kubectl-ordinary</code>는 계속 쓸 수 있어요. <a href="addon-kube.html#fails-closed">무언가 고장 났을 때</a>를 보세요.</li>
 <li><strong>솔직한 보호 범위 목록:</strong> 가이드와 <code>my-workspace doctor</code>가 스크립트, helm, k9s처럼 가드가 막지 못하는 것을 알려 줘요. <a href="addon-kube.html#not-covered">가드가 막지 못하는 것</a>을 보세요.</li>
 <li><strong>고정된 컨텍스트, 탭, doctor, 옮기기:</strong> 컨텍스트 하나에 고정된 클러스터는 가드를 거칠 때 <code>--context</code>가 붙고, 탭은 클러스터 이름과 kubectl 자신의 단어를 완성하고, doctor에는 kube 구역이 있고, 내보내기와 가져오기는 목록과 복사한 kubeconfig를 옮겨요. <a href="addon-kube.html#pinned-contexts">고정된 컨텍스트</a>를 보세요.</li>
+<li><strong>리뷰 후 수정:</strong> 나오기 전에 phase 전체를 코드 리뷰하고 나온 문제를 고쳤어요. 예를 들어 가드는 하위 동사와 짧은 이름을 kubectl과 같은 방식으로 읽고, 질문이 뜨기 전에 미리 친 이름은 버리고, <code>config.yaml</code>에 실수가 있어도 셸이 시작될 때 <code>kubectl</code>이 가드 없이 남지 않고, <code>kube add</code>는 <code>~/.kube/config</code> 자체를 거절해요. <a href="addon-kube.html#fails-closed">무언가 고장 났을 때</a>를 보세요.</li>
 </ul>
 <p>가이드 페이지는 나온 기능만 다뤄요. <a href="install.html">설치</a>, <a href="configuration.html">설정</a>, <a href="addon-repo.html">repo 애드온</a>, <a href="addon-rbt.html">rbt 애드온</a>, <a href="addon-kube.html">kube 애드온</a>, <a href="troubleshooting.html">문제 해결</a>, <a href="authoring.html">애드온 만들기</a>가 그 페이지예요.</p>
 <h2 id="planned-not-available"><a class="anchor" href="#planned-not-available">계획 중, 아직 없음</a></h2>
