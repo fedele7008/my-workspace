@@ -323,6 +323,7 @@ func TestGuardUnknownTarget(t *testing.T) {
 			if !strings.Contains(g.stderr.String(), "the target cluster is unknown") {
 				t.Errorf("stderr = %q", g.stderr.String())
 			}
+			wantFits(t, g.stderr.String())
 		})
 	}
 	t.Run("after --", func(t *testing.T) {
@@ -373,5 +374,156 @@ func TestGuardRunRefusesSetup(t *testing.T) {
 	wantNoExec(t, rec)
 	if !strings.Contains(errb.String(), "refusing to run kubectl") {
 		t.Errorf("stderr = %q", errb.String())
+	}
+}
+
+// wantFits fails the test for any stderr line over 80 columns.
+func wantFits(t *testing.T, stderr string) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimRight(stderr, "\n"), "\n") {
+		if len([]rune(line)) > 80 {
+			t.Errorf("stderr line is %d columns, want at most 80: %q", len([]rune(line)), line)
+		}
+	}
+}
+
+// TestGuardRefusalSetup (WRAP-04): every way newApp can fail for the kubectl id
+// refuses with 1 and never runs kubectl.
+func TestGuardRefusalSetup(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		home string
+		ctx  addonsdk.Context
+	}{
+		{"HOME unset", "", addonsdk.Context{AddonConfig: "/x/kube.yaml"}},
+		{"HOME relative", "relative/home", addonsdk.Context{AddonConfig: "/x/kube.yaml"}},
+		{"MW_ADDON_CONFIG unset", "/home/nobody", addonsdk.Context{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := stubKubectl(t)
+			t.Setenv("HOME", c.home)
+			var out, errb bytes.Buffer
+			if rc := run(c.ctx, "kubectl", []string{"delete", "pod", "x"}, &out, &errb); rc != 1 {
+				t.Errorf("rc = %d, want 1", rc)
+			}
+			wantNoExec(t, rec)
+			if !strings.Contains(errb.String(), "refusing to run kubectl") {
+				t.Errorf("stderr = %q", errb.String())
+			}
+			wantFits(t, errb.String())
+		})
+	}
+}
+
+// TestGuardRegistryUnusable (T-05-02, fail safe): a kube.yaml that cannot be read
+// or does not validate turns every target unknown, whatever the registry says
+// about it. A confirm verb is then blocked with a warning that names kube.yaml,
+// without asking, and a read-only verb still runs.
+func TestGuardRegistryUnusable(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, g *guardEnv)
+	}{
+		{"unreadable", func(t *testing.T, g *guardEnv) { g.registry = t.TempDir() }},
+		{"bad schema", func(t *testing.T, g *guardEnv) { g.writeRegistry(t, "schema: 9\n") }},
+		{"not yaml", func(t *testing.T, g *guardEnv) { g.writeRegistry(t, "clusters: [this is: not: valid\n") }},
+		{"bad entry", func(t *testing.T, g *guardEnv) {
+			g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: relative.yaml\n  context: prod-eu\n  production: false\n")
+		}},
+	} {
+		for _, prodLine := range []string{"", "  production: false\n"} {
+			t.Run(c.name+"/"+strings.TrimSpace(prodLine), func(t *testing.T) {
+				g := newGuardEnv(t, prodLine)
+				c.setup(t, g)
+				rec := stubKubectl(t)
+				conf := stubTypedName(t, true, true)
+				if rc := g.app().guard([]string{"delete", "pod", "x"}); rc != 1 {
+					t.Errorf("delete rc = %d, want 1\nstderr: %s", rc, g.stderr.String())
+				}
+				wantNoExec(t, rec)
+				if conf.calls != 0 {
+					t.Error("a target behind an unusable kube.yaml asked for the cluster name; it is unknown")
+				}
+				for _, want := range []string{"kube.yaml", "blocked"} {
+					if !strings.Contains(g.stderr.String(), want) {
+						t.Errorf("stderr lacks %q:\n%s", want, g.stderr.String())
+					}
+				}
+				wantFits(t, g.stderr.String())
+
+				g.stderr.Reset()
+				if rc := g.app().guard([]string{"get", "pods"}); rc != 0 {
+					t.Errorf("get pods rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+				}
+				wantArgv(t, rec, "get", "pods")
+			})
+		}
+	}
+}
+
+// TestGuardExecFailures: kubectl missing from PATH returns 127 and says so; an
+// exec that fails returns 126 with the error. Both on a read-only verb and on
+// a confirmed production delete.
+func TestGuardExecFailures(t *testing.T) {
+	for _, args := range [][]string{{"get", "pods"}, {"delete", "pod", "x"}} {
+		t.Run(args[0]+"/not on PATH", func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			stubTypedName(t, true, true)
+			rec := stubKubectl(t)
+			lookKubectl = func() (string, error) { return "", errors.New("executable file not found in $PATH") }
+			if rc := g.app().guard(args); rc != 127 {
+				t.Errorf("rc = %d, want 127", rc)
+			}
+			wantNoExec(t, rec)
+			if !strings.Contains(g.stderr.String(), "kubectl not found on PATH") {
+				t.Errorf("stderr = %q", g.stderr.String())
+			}
+			wantFits(t, g.stderr.String())
+		})
+		t.Run(args[0]+"/exec fails", func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			stubTypedName(t, true, true)
+			rec := stubKubectl(t)
+			execKubectl = func(path string, argv, env []string) error {
+				rec.calls++
+				return errors.New("permission denied")
+			}
+			if rc := g.app().guard(args); rc != 126 {
+				t.Errorf("rc = %d, want 126", rc)
+			}
+			if rec.calls != 1 {
+				t.Errorf("exec attempted %d time(s), want exactly 1", rec.calls)
+			}
+			if !strings.Contains(g.stderr.String(), "cannot run kubectl: permission denied") {
+				t.Errorf("stderr = %q", g.stderr.String())
+			}
+			wantFits(t, g.stderr.String())
+		})
+	}
+}
+
+// TestGuardPanicBeforeExec (T-05-02): a panic right before the exec, after
+// every decision allowed it, still ends in 1 with nothing exec'd.
+func TestGuardPanicBeforeExec(t *testing.T) {
+	for _, args := range [][]string{{"get", "pods"}, {"delete", "pod", "x"}} {
+		t.Run(args[0], func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			rec := stubKubectl(t)
+			stubTypedName(t, true, true)
+			old := guardFault
+			guardFault = func(p string) {
+				if p == "before" {
+					panic("injected fault before the exec")
+				}
+			}
+			t.Cleanup(func() { guardFault = old })
+			if rc := g.app().guard(args); rc != 1 {
+				t.Errorf("rc = %d, want 1", rc)
+			}
+			wantNoExec(t, rec)
+			if !strings.Contains(g.stderr.String(), "internal error; refusing to run kubectl") {
+				t.Errorf("stderr = %q", g.stderr.String())
+			}
+		})
 	}
 }

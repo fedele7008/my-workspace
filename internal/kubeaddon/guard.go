@@ -28,9 +28,9 @@ var (
 )
 
 // guardFault is a test-only hook: when set, guard calls it with "start" before
-// it scans the arguments, "resolved" once the target is known and "confirmed"
-// after a typed-name confirm, so a test can inject a fault at each point. Nil in
-// production.
+// it scans the arguments, "resolved" once the target is known, "confirmed"
+// after a typed-name confirm and "before" right before the exec, so a test can
+// inject a fault at each point. Nil in production.
 var guardFault func(phase string)
 
 func fault(phase string) {
@@ -90,7 +90,9 @@ func (a *App) guard(args []string) (code int) {
 		return 1
 	}
 	if t.cluster == nil {
-		fmt.Fprintf(a.Stderr, "%s: blocked: the target cluster is unknown (%s)\n", a.name("kubectl"), t.why)
+		// Three lines, so each stays within 80 columns whatever the reason.
+		fmt.Fprintf(a.Stderr, "%s: blocked: the target cluster is unknown\n", a.name("kubectl"))
+		fmt.Fprintf(a.Stderr, "%s: %s\n", a.name("kubectl"), t.why)
 		fmt.Fprintf(a.Stderr, "%s: an unknown target counts as production\n", a.name("kubectl"))
 		return 1
 	}
@@ -165,9 +167,16 @@ var targetFlags = []string{"--kubeconfig", "--context", "--cluster", "--server"}
 
 // resolveTarget resolves the target from the arguments, $KUBECONFIG, the
 // kubeconfig file and the registry. Anything it cannot pin to exactly one
-// registered (file, context) pair is unknown.
+// registered (file, context) pair is unknown. A registry that cannot be read or
+// does not validate is never trusted, not even for its non-production entries:
+// it gets a warning line and every target is unknown (fail safe).
 func (a *App) resolveTarget(args []string) target {
 	unknown := func(why string) target { return target{why: why} }
+	reg, err := LoadRegistry(a.Ctx.AddonConfig)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "%s: warning: kube.yaml cannot be read or is invalid (see: %s ls)\n", a.name("kubectl"), a.name("kube"))
+		return unknown("kube.yaml is unusable, so no cluster is known")
+	}
 	for _, w := range args {
 		if w == "--" {
 			break
@@ -198,22 +207,18 @@ func (a *App) resolveTarget(args []string) target {
 	}
 	data, err := readKubeconfig(file)
 	if err != nil {
-		return unknown("its kubeconfig cannot be read")
+		return unknown("the kubeconfig cannot be read")
 	}
 	kc, err := ParseKubeconfig(data)
 	if err != nil {
-		return unknown("its kubeconfig does not parse")
+		return unknown("the kubeconfig does not parse")
 	}
 	if kc.CurrentContext == "" {
-		return unknown("its kubeconfig has no current context")
-	}
-	reg, err := LoadRegistry(a.Ctx.AddonConfig)
-	if err != nil {
-		return unknown("the kube registry cannot be read")
+		return unknown("the kubeconfig has no current context")
 	}
 	fi, err := os.Stat(file)
 	if err != nil {
-		return unknown("its kubeconfig cannot be read")
+		return unknown("the kubeconfig cannot be read")
 	}
 	for i := range reg.Clusters {
 		c := &reg.Clusters[i]
@@ -230,7 +235,7 @@ func (a *App) resolveTarget(args []string) target {
 		}
 		return target{cluster: c, global: reg.Policy, context: kc.CurrentContext, server: server}
 	}
-	return unknown("it is not in the kube registry")
+	return unknown("the cluster is not in the kube registry")
 }
 
 // banner is the confirm text written to the terminal (D-13, D-26): PRODUCTION
@@ -264,6 +269,7 @@ func (a *App) runKubectl(args []string) int {
 		fmt.Fprintf(a.Stderr, "%s: kubectl not found on PATH\n", a.name("kubectl"))
 		return 127
 	}
+	fault("before")
 	a.launched = true
 	if err := execKubectl(path, append([]string{"kubectl"}, args...), os.Environ()); err != nil {
 		fmt.Fprintf(a.Stderr, "%s: cannot run kubectl: %v\n", a.name("kubectl"), err)
