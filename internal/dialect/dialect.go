@@ -329,6 +329,37 @@ func (s Shell) RenderWrapRefuse(f FunctionSpec) (string, error) {
 	})
 }
 
+// RenderPrompt renders the kubeconfig prompt function name (define
+// "prompt-kubeconfig", KUBE-09, D-27): on every call it reads the index file
+// indexPath (see protocol.PromptSpec for the layout) and prints the active
+// cluster as [k8s:dev-us], [k8s:PROD prod-eu] in red, [k8s:dev-us*] for the
+// cluster ~/.kube/config points at when KUBECONFIG is empty, a red [k8s:?] for
+// anything it cannot match, and nothing when there is no KUBECONFIG and no
+// ~/.kube/config. A non-production cluster prints in its color; NO_COLOR
+// removes every escape; --ps1 wraps the escapes for prompt width (bash \001
+// \002, zsh %{ %}; fish needs none). The body uses shell builtins only and
+// makes no cluster call; the one exception is fish without the path builtin
+// (older than 3.5), which runs one readlink in the global case. The name is
+// checked against the anchored charset before it is spliced bare; indexPath
+// must be absolute and always goes through the shell's quoter.
+func (s Shell) RenderPrompt(name, indexPath string) (string, error) {
+	if err := validName(name); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(indexPath, "/") {
+		return "", fmt.Errorf("prompt index %q is not an absolute path", indexPath)
+	}
+	idx, err := s.Quote(indexPath)
+	if err != nil {
+		return "", fmt.Errorf("prompt index: %w", err)
+	}
+	desc, err := s.Quote("my-workspace: kubeconfig prompt")
+	if err != nil {
+		return "", fmt.Errorf("description: %w", err)
+	}
+	return s.render("prompt-kubeconfig", struct{ Name, Index, Description string }{name, idx, desc})
+}
+
 // HasCompletion reports whether the shell has completer templates. bash does
 // (Plan 03.2-09), zsh and fish do (Plan 03.2-14), so every shell completes.
 func (s Shell) HasCompletion() bool { return s == Bash || s == Zsh || s == Fish }

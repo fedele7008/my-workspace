@@ -454,6 +454,7 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 		}
 		script.WriteString(comp)
 	}
+	o.writePrompts(&script, ws, dirs, addons, specs, entryName)
 	for _, a := range addons {
 		text, derr := directive.RenderAllFor(o.Shell, a.Name, a.InitDirectives, directive.ContextInit, o.Getenv)
 		if derr != nil {
@@ -468,6 +469,50 @@ func (o Options) build(ws *warnSet) (b built, dirs paths.Dirs) {
 
 	b.script, b.cfg, b.loadedOK, b.specs, b.entry, b.addons = script.String(), cfg, loadedOK, specs, entryName, addons
 	return b, dirs
+}
+
+// promptName is the fixed name of an add-on's prompt function (D-27):
+// mw_<add-on name with - as _>_prompt. The user writes it into PS1, PROMPT or
+// fish_prompt, so it never depends on config.
+func promptName(addon string) string {
+	return "mw_" + strings.ReplaceAll(addon, "-", "_") + "_prompt"
+}
+
+// writePrompts renders the prompt function of every loaded add-on that declares
+// one (KUBE-09), reading <state>/<index>. A refusing stub is not a loaded add-on
+// and gets none. A name the entry function or another generated function
+// already holds is left to it, and like a render error costs one warning naming
+// the add-on; the rest of init is unaffected. Init only defines the function:
+// putting it into the prompt is the user's choice (D-14).
+func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.Dirs, addons []loadedAddon, specs []dialect.FunctionSpec, entryName string) {
+	taken := map[string]bool{entryName: entryName != ""}
+	for _, s := range specs {
+		taken[s.Name] = true
+	}
+	for _, a := range addons {
+		p := a.Manifest.Prompt
+		if a.Stub || p == nil {
+			continue
+		}
+		name := promptName(a.Name)
+		if taken[name] {
+			ws.tail = append(ws.tail, diag.Warning{
+				Source: "addons." + a.Name,
+				Msg:    name + " not defined: another function has the name",
+			})
+			continue
+		}
+		fn, err := o.Shell.RenderPrompt(name, filepath.Join(dirs.State, filepath.FromSlash(p.Index)))
+		if err != nil {
+			ws.tail = append(ws.tail, diag.Warning{
+				Source: "addons." + a.Name,
+				Msg:    fmt.Sprintf("%s not defined: %v", name, err),
+			})
+			continue
+		}
+		taken[name] = true
+		script.WriteString(fn)
+	}
 }
 
 // replay is the D-13 path for a config.yaml that does not parse: the last good

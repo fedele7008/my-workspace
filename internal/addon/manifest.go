@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -48,6 +49,10 @@ var (
 	// and its escape hatch, see initgen), so a malformed name is rejected before
 	// it can reach a function name or a shell word.
 	wrapCommandRule = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	// promptIndexRule is what a prompt index path may look like. The path is
+	// joined onto MW_STATE_DIR and spliced, quoted, into the generated prompt
+	// function, so it is kept to a plain charset (T-05-23).
+	promptIndexRule = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,63}$`)
 )
 
 func supportedList() string {
@@ -155,6 +160,9 @@ func ParseManifest(b []byte, wantName string) (protocol.Manifest, error) {
 	if err := checkFiles(m.Files); err != nil {
 		return protocol.Manifest{}, err
 	}
+	if err := checkPrompt(m.Prompt, m.Name); err != nil {
+		return protocol.Manifest{}, err
+	}
 	m.Settings = usableSettings(m.Settings)
 	return m, nil
 }
@@ -228,6 +236,33 @@ func checkFiles(files []protocol.ConfigFile) error {
 	return nil
 }
 
+// checkPrompt validates the manifest's prompt declaration (T-05-23): the kind
+// must be one the core has a template for, and the index a clean relative path
+// under the add-on's own state directory, "<name>/...", in promptIndexRule's
+// charset and with no ".." element. An absent declaration is valid.
+func checkPrompt(p *protocol.PromptSpec, name string) error {
+	if p == nil {
+		return nil
+	}
+	if p.Kind != protocol.PromptKubeconfig {
+		return fmt.Errorf("prompt.kind %q is invalid (must be %q)", p.Kind, protocol.PromptKubeconfig)
+	}
+	idx := p.Index
+	switch {
+	case idx == "":
+		return errors.New("prompt.index is empty")
+	case !promptIndexRule.MatchString(idx):
+		return fmt.Errorf("prompt.index %q is invalid (must match %s)", idx, promptIndexRule)
+	case slices.Contains(strings.Split(idx, "/"), ".."):
+		return fmt.Errorf("prompt.index %q must not contain ..", idx)
+	case path.Clean(idx) != idx:
+		return fmt.Errorf("prompt.index %q must be clean (no ./, // or trailing /)", idx)
+	case !strings.HasPrefix(idx, name+"/"):
+		return fmt.Errorf("prompt.index %q must be under %q (the add-on's own state directory)", idx, name+"/")
+	}
+	return nil
+}
+
 // checkFilePath reports why p is not a usable path relative to the config dir,
 // as the tail of a sentence, or nil.
 func checkFilePath(p string) error {
@@ -295,8 +330,10 @@ type cacheKey struct {
 // again. 5 adds events, so an entry cached before Phase 4 is a miss and a
 // listener that now declares events is read again. 6 adds the settings'
 // summary, so an entry cached before Phase 04.4 is read again and the summary
-// reaches the comments the core writes into config.yaml.
-const manifestCacheGen = 6
+// reaches the comments the core writes into config.yaml. 7 adds the prompt
+// declaration (and covers the wraps' fail_closed), so an entry cached before
+// Phase 5 is read again and an add-on's prompt function reaches init.
+const manifestCacheGen = 7
 
 // cacheEntry is $MW_CACHE_DIR/manifests/<name>.json. Manifest holds the validated
 // manifest as compact JSON; a hit parses it again, so an entry written under

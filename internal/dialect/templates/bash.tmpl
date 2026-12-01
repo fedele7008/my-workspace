@@ -145,3 +145,72 @@ __mw_c_{{.Name}}() { __mw_complete {{.CorePath}} __complete-fn {{.Addon}} {{.Com
 __mw_e_{{.Name}}() { __mw_complete {{.CorePath}} __complete; }
 \builtin complete -F __mw_e_{{.Name}} -- {{.Name}} 2>/dev/null || :
 {{end -}}
+{{- define "prompt-kubeconfig" -}}
+\builtin unalias -- {{.Name}} 2>/dev/null || :
+function {{.Name}} {
+  \builtin local __mw_i={{.Index}} __mw_kc="${KUBECONFIG-}" __mw_cfg="${HOME-}/.kube/config"
+  \builtin local __mw_want="${MW_KUBE_CLUSTER-}" __mw_ps1=0 __mw_glob=0 __mw_ok=1 __mw_hits=0 __mw_pick=0
+  \builtin local __mw_n= __mw_p= __mw_c= __mw_g= __mw_f= __mw_m=0 __mw_pref=0
+  \builtin local __mw_name= __mw_prod=1 __mw_col=- __mw_t= __mw_sgr=
+  if [ "${1-}" = --ps1 ]; then __mw_ps1=1; fi
+  # The terminal's KUBECONFIG is matched as a string (a list is unknown), else
+  # ~/.kube/config by inode; with neither there is nothing to show.
+  if [ -n "$__mw_kc" ]; then
+    case $__mw_kc in *:*) __mw_ok=0;; esac
+  elif [[ -L $__mw_cfg || -e $__mw_cfg ]]; then
+    __mw_glob=1
+    if [[ ! -e $__mw_cfg ]]; then __mw_ok=0; fi
+  else
+    return 0
+  fi
+  if [ "$__mw_ok" = 1 ] && [[ -f $__mw_i && -r $__mw_i ]]; then
+    while IFS=$'\t' \builtin read -r __mw_n __mw_p __mw_c __mw_g __mw_f || [ -n "$__mw_n" ]; do
+      __mw_m=0 __mw_pref=0
+      if [ "$__mw_glob" = 1 ]; then
+        if [[ -n $__mw_f && $__mw_cfg -ef $__mw_f ]]; then __mw_m=1; fi
+        if [ "$__mw_g" = 1 ]; then __mw_pref=1; fi
+      else
+        if [ "$__mw_f" = "$__mw_kc" ]; then __mw_m=1; fi
+        if [ -n "$__mw_want" ] && [ "$__mw_n" = "$__mw_want" ]; then __mw_pref=1; fi
+      fi
+      if [ "$__mw_m" = 1 ]; then
+        __mw_hits=$((__mw_hits + 1))
+        if [ "$__mw_pref" = 1 ] && [ "$__mw_pick" != 2 ]; then
+          __mw_pick=2 __mw_name=$__mw_n __mw_prod=$__mw_p __mw_col=$__mw_c
+        elif [ "$__mw_pick" = 0 ]; then
+          __mw_pick=1 __mw_name=$__mw_n __mw_prod=$__mw_p __mw_col=$__mw_c
+        fi
+      fi
+      __mw_n=
+    done 2>/dev/null <"$__mw_i"
+  fi
+  # Two matches and none preferred, no match, or no index: unknown, production.
+  if [ "$__mw_pick" = 1 ] && [ "$__mw_hits" != 1 ]; then __mw_pick=0; fi
+  if [ "$__mw_pick" = 0 ] || [ -z "$__mw_name" ]; then
+    __mw_t='[k8s:?]' __mw_prod=1
+  else
+    __mw_t='[k8s:'
+    if [ "$__mw_prod" != 0 ]; then __mw_t+='PROD '; fi
+    __mw_t+=$__mw_name
+    if [ "$__mw_glob" = 1 ]; then __mw_t+='*'; fi
+    __mw_t+=']'
+  fi
+  if [ "$__mw_prod" != 0 ]; then
+    __mw_sgr=31
+  else
+    case $__mw_col in
+      red) __mw_sgr=31;; green) __mw_sgr=32;; yellow) __mw_sgr=33;;
+      blue) __mw_sgr=34;; magenta) __mw_sgr=35;; cyan) __mw_sgr=36;;
+    esac
+  fi
+  if [ -n "${NO_COLOR-}" ]; then __mw_sgr=; fi
+  if [ -z "$__mw_sgr" ]; then
+    \builtin printf '%s' "$__mw_t"
+  elif [ "$__mw_ps1" = 1 ]; then
+    \builtin printf '\001\033[%sm\002%s\001\033[0m\002' "$__mw_sgr" "$__mw_t"
+  else
+    \builtin printf '\033[%sm%s\033[0m' "$__mw_sgr" "$__mw_t"
+  fi
+  return 0
+}
+{{end -}}

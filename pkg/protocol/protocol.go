@@ -162,6 +162,40 @@ type Manifest struct {
 	// a hint: an entry with an invalid key or an unknown type is skipped, never
 	// an error. An older core ignores the field.
 	Settings []Setting `json:"settings,omitempty"`
+	// Prompt declares a prompt segment the core defines as a shell function at
+	// init (see PromptSpec). It is optional and additive: an absent prompt means
+	// no function, and an older core ignores the field.
+	Prompt *PromptSpec `json:"prompt,omitempty"`
+}
+
+// PromptKubeconfig is the one prompt kind the core has a template for: the
+// active kubeconfig cluster, read from an index of registered clusters.
+const PromptKubeconfig = "kubeconfig"
+
+// PromptSpec declares a prompt segment (KUBE-09). An add-on cannot supply shell
+// text, so the core renders the function from its own audited template for
+// Kind, under the fixed name mw_<add-on name, - as _>_prompt; the add-on only
+// names the index file it keeps current. The user puts the function into their
+// prompt themselves; init never does.
+//
+// Kind must be PromptKubeconfig. Index is the index file relative to
+// MW_STATE_DIR: a clean relative path under "<add-on name>/" matching
+// ^[a-z0-9][a-z0-9._/-]{0,63}$ with no ".." element. ParseManifest refuses
+// anything else, because the path is spliced (quoted) into the function.
+//
+// The kubeconfig index has one line per registered cluster, five fields
+// separated by a tab, "-" standing for an empty field (bash and zsh read
+// collapses empty tab-separated fields) and the path last:
+//
+//	name<TAB>prod (0|1)<TAB>color|-<TAB>global (0|1)<TAB>absolute kubeconfig path
+//
+// global is 1 on the cluster ~/.kube/config points at. The function reads the
+// index on every call with shell builtins only, so it never shows a production
+// flag that has since been switched on as off, and anything it cannot match is
+// shown as an unknown (production) cluster.
+type PromptSpec struct {
+	Kind  string `json:"kind"`
+	Index string `json:"index"`
 }
 
 // Setting declares one key of an add-on's settings block: its name, which must
