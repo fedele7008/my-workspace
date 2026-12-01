@@ -693,7 +693,7 @@ func (o Options) failClosed(ws *warnSet, cfg config.Config, dirs paths.Dirs, loa
 	}
 	failed := failedAddons(cfg, loaded)
 	if !o.ReadOnly && mayRewrite(rerr, len(failed) == 0) {
-		if uerr := updateFailClosed(dirs.State, cfg, rec, raw, loaded); uerr != nil {
+		if uerr := updateFailClosed(dirs.State, cfg, rec, raw, loaded, len(failed) == 0); uerr != nil {
 			ws.tail = append(ws.tail, diag.Warning{Source: "state", Path: failClosedFile,
 				Msg: fmt.Sprintf("cannot save the fail-closed record: %v", uerr)})
 		}

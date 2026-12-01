@@ -181,9 +181,12 @@ func updateFile(path string, perm os.FileMode, keepMode bool, max int64, fn func
 // acquire takes an exclusive flock on lockPath (created 0600 when missing),
 // waiting at most LockTimeout. A timeout is an error wrapping ErrLockTimeout
 // that names the lock file. The caller unlocks.
-func acquire(lockPath string) (*flock.Flock, error) {
+func acquire(lockPath string) (*flock.Flock, error) { return acquireWait(lockPath, LockTimeout) }
+
+// acquireWait is acquire with its own bound on the wait.
+func acquireWait(lockPath string, wait time.Duration) (*flock.Flock, error) {
 	lock := flock.New(lockPath, flock.SetPermissions(0o600))
-	ctx, cancel := context.WithTimeout(context.Background(), LockTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	got, err := lock.TryLockContext(ctx, 25*time.Millisecond)
 	if err != nil {
@@ -210,10 +213,17 @@ func acquire(lockPath string) (*flock.Flock, error) {
 // through UpdateFile (`.<base>.lock` beside that file): a second flock on the
 // same lock file from this process would wait for the first and time out.
 func WithLock(lockPath string, fn func() error) error {
+	return WithLockWait(lockPath, LockTimeout, fn)
+}
+
+// WithLockWait is WithLock with its own bound on the wait instead of
+// LockTimeout: a caller that must never stall, such as a shell start, waits
+// briefly and treats ErrLockTimeout as "skip this time".
+func WithLockWait(lockPath string, wait time.Duration, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
 		return err
 	}
-	lock, err := acquire(lockPath)
+	lock, err := acquireWait(lockPath, wait)
 	if err != nil {
 		return err
 	}

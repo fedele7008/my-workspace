@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
@@ -45,6 +46,20 @@ type failClosedRecord struct {
 }
 
 func failClosedPath(stateDir string) string { return filepath.Join(stateDir, failClosedFile) }
+
+// failClosedLockPath is the lock every read-modify-write of the record holds.
+func failClosedLockPath(stateDir string) string {
+	return filepath.Join(stateDir, "failclosed-wraps.lock")
+}
+
+// failClosedLockWait bounds how long a shell start waits for the record's
+// lock before it skips the update (C-WR-02).
+var failClosedLockWait = 300 * time.Millisecond
+
+// failClosedRaceHook, when set, runs between a shell start's first read of
+// the record and its update: tests use it to play another shell writing the
+// record meanwhile.
+var failClosedRaceHook func()
 
 // errNewerRecord marks a record written by a newer core (a higher schema):
 // this core never rewrites it (C-WR-01), so a downgrade cannot wipe it.
@@ -122,16 +137,41 @@ func failClosedEntryOf(m protocol.Manifest) (e failClosedEntry, ok bool) {
 }
 
 // updateFailClosed brings the record up to date with config.yaml and the
-// add-ons that loaded: each loaded one's entry becomes its current fail-closed
-// wraps, or is deleted when it has none; the entry of an add-on cfg does not
-// enable is deleted, so the record names only add-ons that are on and a
-// replay of a broken config never stubs one the user turned off; entries of
-// enabled add-ons that did not load are kept, which is what lets the next
-// broken shell start still refuse. The file is written (atomically, 0600)
-// only when its bytes change, and never created to hold nothing. The caller
-// runs it only for a generation that may write (not o.ReadOnly) and whose
-// config.yaml loaded.
-func updateFailClosed(stateDir string, cfg config.Config, rec failClosedRecord, raw []byte, loaded []loadedAddon) error {
+// add-ons that loaded (nextFailClosed). When that changes the file, it reads
+// the record again under <state>/failclosed-wraps.lock and writes the update
+// of what it read there, so two shells starting together never lose each
+// other's entries (C-WR-02); the record it read again must still be one this
+// start may rewrite (mayRewrite with allLoaded). The lock is waited for only
+// briefly: a shell start never stalls on it, and when it is held the update
+// is skipped until the next start. The caller runs it only for a generation
+// that may write (not o.ReadOnly) and whose config.yaml loaded.
+func updateFailClosed(stateDir string, cfg config.Config, rec failClosedRecord, raw []byte, loaded []loadedAddon, allLoaded bool) error {
+	if !needsWrite(nextFailClosed(cfg, rec, loaded), raw) {
+		return nil
+	}
+	if failClosedRaceHook != nil {
+		failClosedRaceHook()
+	}
+	err := fsutil.WithLockWait(failClosedLockPath(stateDir), failClosedLockWait, func() error {
+		fresh, freshRaw, rerr := readFailClosed(stateDir)
+		if !mayRewrite(rerr, allLoaded) {
+			return nil
+		}
+		return writeFailClosed(stateDir, nextFailClosed(cfg, fresh, loaded), freshRaw)
+	})
+	if errors.Is(err, fsutil.ErrLockTimeout) {
+		return nil
+	}
+	return err
+}
+
+// nextFailClosed is rec brought up to date: each loaded add-on's entry becomes
+// its current fail-closed wraps, or is deleted when it has none; the entry of
+// an add-on cfg does not enable is deleted, so the record names only add-ons
+// that are on and a replay of a broken config never stubs one the user turned
+// off; entries of enabled add-ons that did not load are kept, which is what
+// lets the next broken shell start still refuse.
+func nextFailClosed(cfg config.Config, rec failClosedRecord, loaded []loadedAddon) failClosedRecord {
 	next := failClosedRecord{Schema: failClosedSchema, Addons: map[string]failClosedEntry{}}
 	for name, e := range rec.Addons {
 		if cfg.Addons[name].Enabled {
@@ -148,7 +188,7 @@ func updateFailClosed(stateDir string, cfg config.Config, rec failClosedRecord, 
 			delete(next.Addons, a.Name)
 		}
 	}
-	return writeFailClosed(stateDir, next, raw)
+	return next
 }
 
 // failClosedStubs returns a stub add-on for each name in failed that is enabled
@@ -235,36 +275,53 @@ func failClosedWarning(err error) diag.Warning {
 // SaveFailClosedEntry sets the record entry of add-on name from manifest m:
 // its fail-closed wraps, or no entry when m is nil or declares none. The
 // enable and disable commands call it, so the record names an add-on before
-// its first shell start (C-CR-02). A record that cannot be used is left as it
-// is and its error returned; nothing is created to hold nothing.
+// its first shell start (C-CR-02). It reads and writes under the record's
+// lock (C-WR-02). A record that cannot be used is left as it is and its
+// error returned; nothing is created to hold nothing.
 func SaveFailClosedEntry(stateDir, name string, m *protocol.Manifest) error {
-	rec, raw, err := readFailClosed(stateDir)
-	if err != nil {
-		return err
-	}
-	if m != nil {
-		if e, ok := failClosedEntryOf(*m); ok {
-			rec.Addons[name] = e
-			return writeFailClosed(stateDir, rec, raw)
+	return fsutil.WithLock(failClosedLockPath(stateDir), func() error {
+		rec, raw, err := readFailClosed(stateDir)
+		if err != nil {
+			return err
 		}
-	}
-	delete(rec.Addons, name)
-	return writeFailClosed(stateDir, rec, raw)
+		delete(rec.Addons, name)
+		if m != nil {
+			if e, ok := failClosedEntryOf(*m); ok {
+				rec.Addons[name] = e
+			}
+		}
+		return writeFailClosed(stateDir, rec, raw)
+	})
 }
 
-// writeFailClosed writes rec (atomically, 0600) unless its bytes equal raw,
-// and never creates a file to hold nothing.
-func writeFailClosed(stateDir string, rec failClosedRecord, raw []byte) error {
-	if raw == nil && len(rec.Addons) == 0 {
-		return nil
-	}
+// encodeFailClosed is the bytes of rec as written: JSON with sorted keys and
+// a final newline.
+func encodeFailClosed(rec failClosedRecord) ([]byte, error) {
 	data, err := json.Marshal(rec) // map keys come out sorted
 	if err != nil {
-		return err
+		return nil, err
 	}
-	data = append(data, '\n')
-	if bytes.Equal(data, raw) {
+	return append(data, '\n'), nil
+}
+
+// needsWrite reports whether writing rec over raw changes anything: never to
+// create a file that holds nothing, nor to rewrite identical bytes.
+func needsWrite(rec failClosedRecord, raw []byte) bool {
+	if raw == nil && len(rec.Addons) == 0 {
+		return false
+	}
+	data, err := encodeFailClosed(rec)
+	return err != nil || !bytes.Equal(data, raw)
+}
+
+// writeFailClosed writes rec (atomically, 0600) when needsWrite says so.
+func writeFailClosed(stateDir string, rec failClosedRecord, raw []byte) error {
+	if !needsWrite(rec, raw) {
 		return nil
+	}
+	data, err := encodeFailClosed(rec)
+	if err != nil {
+		return err
 	}
 	return fsutil.WriteFileAtomic(failClosedPath(stateDir), data, 0o600)
 }

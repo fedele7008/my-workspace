@@ -10,6 +10,7 @@ import (
 	"my-workspace/internal/config"
 	"my-workspace/internal/diag"
 	"my-workspace/internal/dialect"
+	"my-workspace/internal/fsutil"
 	"my-workspace/internal/paths"
 	"my-workspace/pkg/protocol"
 )
@@ -426,6 +427,65 @@ func TestFailClosedUnusableRecordKept(t *testing.T) {
 		f.generate(extra)
 		if got := readFile(t, rec); got != newer {
 			t.Errorf("a record of a newer schema was rewritten: %q", got)
+		}
+	})
+}
+
+// TestFailClosedRecordLocked (C-WR-02): the record's read-modify-write runs
+// under <state>/failclosed-wraps.lock. A shell start that changes the record
+// reads it again under the lock, so an entry another shell wrote meanwhile is
+// kept (no lost update). A lock another process holds is waited for only
+// briefly: the start then skips the update and never blocks.
+func TestFailClosedRecordLocked(t *testing.T) {
+	const cfg = "schema: 1\naddons:\n  kube:\n    enabled: true\n  other:\n    enabled: true\n"
+	t.Run("no lost update", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, cfg)
+		other := `{"schema":1,"addons":{"other":{"commands":[{"id":"oc","default_name":"oc"}],"wraps":[{"command":"oc","fail_closed":true}]}}}` + "\n"
+		old := failClosedRaceHook
+		failClosedRaceHook = func() {
+			// Another shell writes its entry between this start's first read
+			// and its write.
+			if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(rec, []byte(other), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { failClosedRaceHook = old })
+		withLoader(t, func(c config.Config, d paths.Dirs, o Options) ([]loadedAddon, []diag.Warning) {
+			_, ws := failedLoad("other")(c, d, o)
+			return []loadedAddon{kubeLike()}, ws
+		})
+		f.generate(extra)
+		data := readFile(t, rec)
+		for _, want := range []string{`"kube"`, `"other"`} {
+			if !strings.Contains(data, want) {
+				t.Errorf("the record lost %s:\n%s", want, data)
+			}
+		}
+	})
+	t.Run("held lock", func(t *testing.T) {
+		f, extra, rec := failClosedFixture(t, cfg)
+		withLoader(t, loaded(kubeLike()))
+		lock := filepath.Join(filepath.Dir(rec), "failclosed-wraps.lock")
+		start := time.Now()
+		err := fsutil.WithLock(lock, func() error {
+			f.generate(extra)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("the shell start waited %v for the lock", d)
+		}
+		if exists(rec) {
+			t.Errorf("the record was written without the lock: %s", readFile(t, rec))
+		}
+		f.generate(extra)
+		if !exists(rec) {
+			t.Errorf("the next start did not write the record")
 		}
 	})
 }
