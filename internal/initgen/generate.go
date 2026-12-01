@@ -498,7 +498,7 @@ func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.D
 		if taken[name] {
 			ws.tail = append(ws.tail, diag.Warning{
 				Source: "addons." + a.Name,
-				Msg:    name + " not defined: another function has the name",
+				Msg:    name + " not defined: the name is taken",
 			})
 			continue
 		}
