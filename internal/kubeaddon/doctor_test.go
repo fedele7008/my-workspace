@@ -318,7 +318,7 @@ func TestDoctorKuberc(t *testing.T) {
 		ta := doctorApp(t, "")
 		write(t, ta, filepath.Join(ta.home, ".kube", "kuberc"), retarget)
 		c := wantCheck(t, docChecks(t, ta), "warn", "the kuberc ~/.kube/kuberc sets a default context")
-		if !strings.Contains(c.Message, "every guarded kubectl call counts as an unknown target") {
+		if !strings.Contains(c.Message, "blocks every call it would confirm") {
 			t.Errorf("message = %q", c.Message)
 		}
 	})

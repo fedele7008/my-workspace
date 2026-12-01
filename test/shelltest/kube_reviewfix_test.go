@@ -63,7 +63,8 @@ func (o *reviewfixOracle) contacted(t *testing.T, extra []string, args []string)
 // now reads, proved against the pinned real kubectl. For each kuberc the real
 // kubectl contacts the server the kuberc picks (tag x), not the context's
 // (tag a), and kubeaddon.Resolve on the same argv and environment flags the
-// call as retargeted, so the guard never vouches for the context's cluster.
+// call as retargeted with no context to confirm (A-WR-07), so the guard never
+// vouches for, or asks about, the context's cluster.
 func TestKubeKubercOracle(t *testing.T) {
 	o := newReviewfixOracle(t)
 	x := o.hs.url("x")
@@ -87,8 +88,8 @@ func TestKubeKubercOracle(t *testing.T) {
 			}
 			env := append(append([]string{}, o.env...), extra...)
 			tg := kubeaddon.Resolve(kubeaddon.Scan(row.args), func(k string) string { return envValue(env, k) }, o.home)
-			if !tg.Retarget || tg.Server != "" || !strings.Contains(tg.Why(), "kuberc") {
-				t.Errorf("Resolve(%q): retarget=%v server %q why %q; want a kuberc retarget with no server", row.args, tg.Retarget, tg.Server, tg.Why())
+			if !tg.Retarget || tg.Server != "" || tg.Context != "" || !strings.Contains(tg.Why(), "kuberc") {
+				t.Errorf("Resolve(%q): retarget=%v context %q server %q why %q; want a kuberc retarget with no context or server", row.args, tg.Retarget, tg.Context, tg.Server, tg.Why())
 			}
 		})
 	}

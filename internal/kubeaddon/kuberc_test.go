@@ -137,7 +137,9 @@ func TestResolveKuberc(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := Resolve(s, getenv, home)
-		if !got.Retarget || got.Context != "ctx-a" || got.Why() == "" || (got.Problem != "") != wantProblem {
+		// A-WR-07: kubectl may use another context than the file names, so
+		// none is offered for a confirm.
+		if !got.Retarget || got.Context != "" || got.Why() == "" || (got.Problem != "") != wantProblem {
 			t.Errorf("kuberc %q: Retarget %v, Context %q, Why %q, Problem %q", body, got.Retarget, got.Context, got.Why(), got.Problem)
 		}
 		if !strings.Contains(got.Why(), "kuberc") {

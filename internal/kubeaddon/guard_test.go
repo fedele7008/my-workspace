@@ -682,8 +682,10 @@ func unknownEnv(t *testing.T, ctx, srv string) *guardEnv {
 // TestGuardUnknownConfirm (D-22, D-29, T-05-27, T-05-28): the typed-context
 // confirm for an unknown target. The banner names the context and the server
 // (cleaned, without URL credentials); a context that cannot be typed safely
-// blocks without asking; a retargeting kuberc turns a registered non-production
-// target into an unknown one; and the guard never switches the user's kuberc
+// blocks without asking; a retargeting or unreadable kuberc turns a
+// registered non-production target into an unknown one with nothing to
+// confirm, since kubectl may use another context than the file names
+// (A-WR-07): it is blocked; and the guard never switches the user's kuberc
 // off for the kubectl it runs.
 func TestGuardUnknownConfirm(t *testing.T) {
 	args := []string{"delete", "pod", "x"}
@@ -791,29 +793,32 @@ func TestGuardUnknownConfirm(t *testing.T) {
 		g := newGuardEnv(t, "  production: false\n")
 		writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), kubercRetargeting)
 		rec := stubKubectl(t)
-		conf := stubTypedName(t, false, true)
+		conf := stubTypedName(t, true, true)
 		if rc := g.app().guard(args); rc != 1 {
-			t.Errorf("rc = %d, want 1 (cancelled)\nstderr: %s", rc, g.stderr.String())
+			t.Errorf("rc = %d, want 1 (blocked)\nstderr: %s", rc, g.stderr.String())
 		}
 		wantNoExec(t, rec)
-		if conf.calls != 1 || conf.want != "prod-eu" {
-			t.Fatalf("confirm asked %d time(s) for %q, want once for the context prod-eu", conf.calls, conf.want)
+		if conf.calls != 0 {
+			t.Fatalf("confirm asked for %q; a kuberc retarget has no context to confirm", conf.want)
 		}
-		for _, want := range []string{"UNKNOWN TARGET (treated as production)", "kuberc"} {
-			if !strings.Contains(conf.banner, want) {
-				t.Errorf("banner lacks %q:\n%s", want, conf.banner)
+		for _, want := range []string{"blocked: the target cannot be identified", "a kuberc default may change the target"} {
+			if !strings.Contains(g.stderr.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, g.stderr.String())
 			}
 		}
+		wantFits(t, g.stderr.String())
 	})
 	t.Run("unreadable kuberc on a registered cluster", func(t *testing.T) {
 		g := newGuardEnv(t, "  production: false\n")
 		writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), "defaults: [bad: yaml: here\n")
 		rec := stubKubectl(t)
-		conf := stubTypedName(t, false, true)
-		g.app().guard(args)
+		conf := stubTypedName(t, true, true)
+		if rc := g.app().guard(args); rc != 1 {
+			t.Errorf("rc = %d, want 1 (blocked)", rc)
+		}
 		wantNoExec(t, rec)
-		if conf.calls != 1 || !strings.Contains(conf.banner, "kuberc") {
-			t.Errorf("confirms %d, banner:\n%s", conf.calls, conf.banner)
+		if conf.calls != 0 || !strings.Contains(g.stderr.String(), "kuberc") {
+			t.Errorf("confirms %d, stderr:\n%s", conf.calls, g.stderr.String())
 		}
 	})
 	for name, setup := range map[string]func(t *testing.T, g *guardEnv) []string{

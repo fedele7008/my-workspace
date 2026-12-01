@@ -194,8 +194,9 @@ func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
 
 // kubercChecks reports the kuberc kubectl would read (D-29) with the guard's
 // own kuberc reading (readKuberc): a default that may change the target, or a
-// file that cannot be read, makes every guarded call an unknown target; an
-// alias that may change it does so for every call whose verb is not built in.
+// file that cannot be read, makes every guarded call an unknown target with
+// no context to confirm (blocked, A-WR-07); an alias that may change it does
+// so for every call whose verb is not built in.
 // No kuberc (absent, or KUBERC=off) adds nothing.
 func (a *App) kubercChecks(l *checkList) {
 	path := kubercPath(ScanResult{}, a.Getenv, a.Home)
@@ -210,12 +211,12 @@ func (a *App) kubercChecks(l *checkList) {
 	f, problem := readKuberc(path)
 	switch {
 	case problem != "":
-		l.add("warn", fmt.Sprintf("%s (%s); every guarded kubectl call counts as an unknown target (production)", problem, shown), fix)
+		l.add("warn", fmt.Sprintf("%s (%s); the guard cannot tell the cluster, so it blocks every call it would confirm", problem, shown), fix)
 	case f.defaults:
-		l.add("warn", fmt.Sprintf("the kuberc %s sets a default context, cluster, user, server or kubeconfig; every guarded kubectl call counts as an unknown target (production)", shown),
+		l.add("warn", fmt.Sprintf("the kuberc %s sets a default context, cluster, user, server or kubeconfig; the guard cannot tell the cluster, so it blocks every call it would confirm", shown),
 			"remove that default from the kuberc so the guard can tell the cluster")
 	case f.aliases:
-		l.add("warn", fmt.Sprintf("the kuberc %s has an alias that sets a context, cluster, user, server or kubeconfig; a call through an alias or plugin counts as an unknown target (production)", shown),
+		l.add("warn", fmt.Sprintf("the kuberc %s has an alias that sets a context, cluster, user, server or kubeconfig; a call through an alias or plugin is blocked when it would be confirmed", shown),
 			"remove the target flag from the alias so the guard can tell the cluster")
 	default:
 		l.add("ok", fmt.Sprintf("kuberc %s is in play; no default changes the target", shown), "")

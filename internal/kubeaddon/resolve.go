@@ -17,7 +17,8 @@ type Target struct {
 	Files []string
 	// File is the one file when the list has exactly one entry ("" otherwise).
 	File string
-	// Context is the context kubectl would use ("" when none can be named);
+	// Context is the context kubectl would use ("" when none can be named,
+	// also when a kuberc may pick another one);
 	// Server is that context's server from the merged files ("" when unknown or
 	// when a flag replaces it).
 	Context, Server string
@@ -167,6 +168,12 @@ func Resolve(s ScanResult, getenv func(string) string, home string) Target {
 		t.why = t.Problem
 	case t.Multi:
 		t.why = "KUBECONFIG lists several files"
+	}
+	if kubercMoves {
+		// A-WR-07: kubectl may use the context (or server, or file) the
+		// kuberc picks, which is never read, so no context name can be
+		// vouched for: there is nothing to confirm, and the guard blocks.
+		t.Context = ""
 	}
 	return t
 }
