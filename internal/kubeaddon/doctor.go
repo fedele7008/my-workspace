@@ -141,6 +141,7 @@ func (a *App) coverageChecks(l *checkList) {
 	l.add("ok", "not guarded: helm, k9s, kubectx, stern and other tools reading a kubeconfig", "")
 	l.add("ok", "not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets", "")
 	l.add("ok", "a pinned context is applied only through the wrapper, never in helm or k9s", "")
+	l.add("ok", "tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file", "")
 }
 
 // The doctor's own view of the files it checks, past the coverage list.
@@ -169,7 +170,7 @@ func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
 	if cs := entriesFor(reg, cfg); len(cs) > 0 {
 		cs = pickEntries(cs, st.Global, cfg)
 		if isLink {
-			l.add("ok", "~/.kube/config points at cluster "+clusterLabels(cs), "")
+			a.globalLinkCheck(l, cs, cfg)
 		} else {
 			l.add("ok", "~/.kube/config is the kubeconfig of cluster "+clusterLabels(cs), "")
 		}
@@ -190,6 +191,25 @@ func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
 	}
 	l.add("warn", fmt.Sprintf("~/.kube/config points at %s, which is not registered (treated as production)", shown),
 		fmt.Sprintf("register it: %s add NAME %s, or %s", a.name("kube"), shellarg.Quote(target), fmt.Sprintf("%s NAME --global", kc)))
+}
+
+// globalLinkCheck reports ~/.kube/config as the link to the file of the
+// entries cs (B-WR-04). Tools that merge into ~/.kube/config (kubectl config,
+// kind, minikube, the cloud get-credentials commands) write through the link
+// into that file. The link is made fresh by every global switch, so a file
+// changed after the link was made is a warning: such a tool may have added
+// contexts and credentials to it, or moved its current-context.
+func (a *App) globalLinkCheck(l *checkList, cs []Cluster, cfg string) {
+	label := clusterLabels(cs)
+	li, lerr := os.Lstat(cfg)
+	fi, ferr := os.Stat(cfg)
+	if lerr != nil || ferr != nil || !fi.ModTime().After(li.ModTime()) {
+		l.add("ok", "~/.kube/config points at cluster "+label+"; tools that write ~/.kube/config write into its file", "")
+		return
+	}
+	name := shellarg.Quote(cs[0].Name)
+	l.add("warn", fmt.Sprintf("~/.kube/config points at cluster %s, and its file %s changed after the switch", label, a.shownPath(cs[0].Kubeconfig, 60)),
+		fmt.Sprintf("kubectl config, kind, minikube and aws/gcloud/az get-credentials write through the link; check the file, re-add it if it changed: %s add %s FILE", a.name("kube"), name))
 }
 
 // kubercChecks reports the kuberc kubectl would read (D-29) with the guard's

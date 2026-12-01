@@ -100,6 +100,7 @@ func TestDoctorCoverage(t *testing.T) {
 		"kuberc",
 		"pinned context is applied only through the wrapper",
 		"kubectl-orig",
+		"tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file",
 	} {
 		wantCheck(t, cs, "ok", sub)
 	}
@@ -246,10 +247,27 @@ func TestDoctorGlobalLink(t *testing.T) {
 	})
 	t.Run("registered link", func(t *testing.T) {
 		ta := setup(t)
-		if err := os.Symlink(filepath.Join(ta.home, "kc", "prod-eu.yaml"), cfg(ta)); err != nil {
+		file := filepath.Join(ta.home, "kc", "prod-eu.yaml")
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(file, old, old); err != nil {
 			t.Fatal(err)
 		}
-		wantCheck(t, docChecks(t, ta), "ok", "~/.kube/config points at cluster prod-eu (PROD)")
+		if err := os.Symlink(file, cfg(ta)); err != nil {
+			t.Fatal(err)
+		}
+		wantCheck(t, docChecks(t, ta), "ok", "~/.kube/config points at cluster prod-eu (PROD); tools that write ~/.kube/config write into its file")
+		// B-WR-04: the file changed after the link was made, so a tool
+		// that merges into ~/.kube/config may have written into it.
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(file, later, later); err != nil {
+			t.Fatal(err)
+		}
+		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config points at cluster prod-eu (PROD), and its file ~/kc/prod-eu.yaml changed after the switch")
+		for _, want := range []string{"kubectl config", "kind", "minikube", "get-credentials", "kube add prod-eu"} {
+			if !strings.Contains(c.Fix, want) {
+				t.Errorf("fix %q lacks %q", c.Fix, want)
+			}
+		}
 	})
 	t.Run("dangling link", func(t *testing.T) {
 		ta := setup(t)

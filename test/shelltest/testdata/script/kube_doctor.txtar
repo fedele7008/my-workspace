@@ -32,6 +32,7 @@ grep 'my-workspace run kube kubectl -- ' out.txt
 grep 'helm, k9s, kubectx, stern' out.txt
 grep 'kuberc' out.txt
 grep 'pinned context is applied only through the wrapper' out.txt
+grep 'tools that write ~/.kube/config .* write into the global cluster.s file' out.txt
 
 # the missing kubeconfig is an error with the fix that re-adds it (D-06)
 grep '✗ cluster prod-eu: its kubeconfig ~/kc/prod-eu.yaml is missing' out.txt
