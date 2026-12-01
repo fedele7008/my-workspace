@@ -405,3 +405,38 @@ func TestIntrospectCapturesEverySection(t *testing.T) {
 		}
 	}
 }
+
+// TestFetchClientTimeouts (C-WR-03): the fetch client bounds how long a server
+// may take to answer, not how long a 57 MiB body takes to arrive. A body that
+// streams for longer than the header timeout still downloads; a server that
+// sends no headers in time fails.
+func TestFetchClientTimeouts(t *testing.T) {
+	const header = 150 * time.Millisecond
+	slowBody := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		for i := 0; i < 5; i++ {
+			_, _ = w.Write([]byte("chunk"))
+			w.(http.Flusher).Flush()
+			time.Sleep(80 * time.Millisecond)
+		}
+	}))
+	defer slowBody.Close()
+	hc := newFetchClient(header, 10*time.Second)
+	data, err := get(hc, slowBody.URL, 1<<10)
+	if err != nil || string(data) != strings.Repeat("chunk", 5) {
+		t.Errorf("a body slower than the header timeout: %q, %v", data, err)
+	}
+
+	slowHeaders := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(600 * time.Millisecond)
+	}))
+	defer slowHeaders.Close()
+	if _, err := get(hc, slowHeaders.URL, 1<<10); err == nil {
+		t.Errorf("a server that sends no headers in time did not fail")
+	}
+
+	def := newFetchClient(fetchTimeout, transferTimeout)
+	if def.Timeout < 5*time.Minute {
+		t.Errorf("the whole-transfer bound is %v; a slow VPN needs minutes", def.Timeout)
+	}
+}

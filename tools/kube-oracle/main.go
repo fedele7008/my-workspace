@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,8 +61,11 @@ const (
 	maxSumFile = 1 << 10
 	// maxStream bounds the container output; the real stream is well under 64 KiB.
 	maxStream = 8 << 20
-	// fetchTimeout bounds each request.
+	// fetchTimeout bounds connecting and the wait for a response's headers.
 	fetchTimeout = 16 * time.Second
+	// transferTimeout bounds one whole download, body included: about 57 MiB
+	// must arrive over links far slower than 30 Mbit/s (C-WR-03).
+	transferTimeout = 10 * time.Minute
 	// wantRootVerbs is what `kubectl __complete ""` lists on v1.37.3 (05-RESEARCH).
 	wantRootVerbs = 45
 )
@@ -688,7 +692,7 @@ func main() {
 	var err error
 	switch {
 	case *fetchDir != "":
-		err = fetch(*fetchDir, baseURL, pins, &http.Client{Timeout: fetchTimeout})
+		err = fetch(*fetchDir, baseURL, pins, newFetchClient(fetchTimeout, transferTimeout))
 	case *packDir != "":
 		err = pack(*packDir, *arch, os.Stdout, pins)
 	default:
@@ -698,4 +702,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "kube-oracle:", err)
 		os.Exit(1)
 	}
+}
+
+// newFetchClient is the download client (C-WR-03). header bounds connecting,
+// the TLS handshake and the wait for the response headers, so a server that
+// does not answer fails fast; total bounds the whole exchange including the
+// body, generous enough for a 57 MiB binary over a slow VPN or proxy. The
+// maxBinary cap and the sha256 pins bound what is accepted. Proxies come from
+// the environment, as with the default client.
+func newFetchClient(header, total time.Duration) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: header, KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = header
+	tr.ResponseHeaderTimeout = header
+	return &http.Client{Transport: tr, Timeout: total}
 }
