@@ -639,11 +639,12 @@ note: shared-prod is pinned to context prod
   ✓ not guarded: helm, k9s, kubectx, stern and other tools reading a kubeconfig
   ✓ not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets
   ✓ a pinned context is applied only through the wrapper, never in helm or k9s
-  ✓ tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file
+  ✓ tools that write ~/.kube/config write into the global cluster's file
+  ✓ such tools: kubectl config, kind, minikube, aws/gcloud/az get-credentials
   ✓ kube.yaml: 3 clusters (1 production)
-  ✓ ~/.kube/config points at cluster dev-us; tools that write ~/.kube/config write into its file
+  ✓ ~/.kube/config points at cluster dev-us; writes go to its file
   ✓ the prompt index is up to date
-  ✓ kubectl v1.30.2 at /usr/bin/kubectl; the guard's verb and flag tables come from v1.37.3</code></pre>
+  ✓ kubectl v1.30.2 at /usr/bin/kubectl; guard tables from v1.37.3</code></pre>
 <figcaption>앞쪽 줄들은 가드가 막지 못하는 것의 목록이고, 나머지는 점검 결과예요.</figcaption>
 </figure>
 <p>다음 내용도 각각 고치는 방법과 함께 알려 줘요.</p>
