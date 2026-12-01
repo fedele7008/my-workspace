@@ -619,7 +619,7 @@ func TestGuardPanicBeforeExec(t *testing.T) {
 // TestGuardScanned (KUBE-05, D-30): the guard reads the verb the way kubectl
 // does. A delete behind a global flag reaches the typed-name confirm on a
 // production cluster, and a read-only verb followed by its own flags runs at
-// once without opening the registry or reading the environment.
+// once without reading the environment (no kube.yaml: nothing tightens it).
 func TestGuardScanned(t *testing.T) {
 	t.Run("delete behind -n", func(t *testing.T) {
 		g := newGuardEnv(t, "  production: true\n")
@@ -636,7 +636,7 @@ func TestGuardScanned(t *testing.T) {
 	t.Run("get with its own flags", func(t *testing.T) {
 		args := []string{"get", "pods", "-o", "wide", "--chunk-size", "5"}
 		g := newGuardEnv(t, "")
-		g.registry = t.TempDir()
+		g.registry = filepath.Join(t.TempDir(), "kube.yaml")
 		a := g.app()
 		a.Getenv = func(k string) string {
 			t.Errorf("a read-only verb read $%s", k)
@@ -1032,8 +1032,14 @@ func TestGuardPolicyReadOnly(t *testing.T) {
 				}
 				wantArgv(t, rec, args...)
 			}
-			if conf.calls != 0 || g.stderr.Len() != 0 {
-				t.Errorf("confirms = %d, stderr = %q; want none", conf.calls, g.stderr.String())
+			// A-IN-05: a kube.yaml that cannot be used still keeps the fast
+			// path, but says once per call that no tightened read applies.
+			wantErr := ""
+			if strings.HasPrefix(c.name, "unreadable") || strings.HasPrefix(c.name, "invalid") {
+				wantErr = strings.Repeat("kubectl: warning: kube.yaml cannot be read or is invalid (see: kube ls)\n", 2)
+			}
+			if conf.calls != 0 || g.stderr.String() != wantErr {
+				t.Errorf("confirms = %d, stderr = %q; want none and %q", conf.calls, g.stderr.String(), wantErr)
 			}
 		})
 	}

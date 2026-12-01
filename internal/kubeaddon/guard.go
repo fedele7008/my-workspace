@@ -233,7 +233,7 @@ func (t target) label() string {
 func (a *App) resolveTarget(s ScanResult) target {
 	reg, err := LoadRegistry(a.Ctx.AddonConfig)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "%s: warning: kube.yaml cannot be read or is invalid (see: %s ls)\n", a.name("kubectl"), a.name("kube"))
+		a.registryWarning()
 		return target{why: "kube.yaml is unusable, so no cluster is known", blockOnly: true}
 	}
 	rt := Resolve(s, a.Getenv, a.Home)
@@ -285,10 +285,22 @@ func (a *App) pinnedContext(s ScanResult, class Class) (string, bool) {
 // its global policy or in a cluster's policy, so the call must be guarded like
 // a write. No kube.yaml, one that cannot be read or does not validate, and one
 // that does not name the path keep the fast path: a read-only call never fails
-// because of the registry, and the environment is not read.
+// because of the registry, and the environment is not read. A kube.yaml that
+// cannot be used costs the same warning line a guarded call prints (A-IN-05),
+// so the user knows a tightened read (get: confirm) is not enforced.
 func (a *App) readOnlyTightened(path []string) bool {
 	reg, err := LoadRegistry(a.Ctx.AddonConfig)
-	return err == nil && reg.tightens(path)
+	if err != nil {
+		a.registryWarning()
+		return false
+	}
+	return reg.tightens(path)
+}
+
+// registryWarning is the one line for a kube.yaml that cannot be read or does
+// not validate.
+func (a *App) registryWarning() {
+	fmt.Fprintf(a.Stderr, "%s: warning: kube.yaml cannot be read or is invalid (see: %s ls)\n", a.name("kubectl"), a.name("kube"))
 }
 
 // policyLine writes one policy message line on stderr, or, when it would pass
