@@ -168,6 +168,12 @@ func (a *App) addCluster(args []string) int {
 	}
 	abs = filepath.Clean(abs)
 	shown := matcher.Sanitize(abs)
+	if !copyFlag && leadsTo(abs, globalConfig(a.Home)) {
+		// kc --global turns ~/.kube/config into a link to another cluster's
+		// file: an entry for the path would then name that file (B-CR-01).
+		a.refuseGlobalConfig(name, abs)
+		return 1
+	}
 	data, err := readKubeconfig(abs)
 	if err != nil {
 		a.errf("add: cannot read %s: %s\n", shown, matcher.Sanitize(bareErr(err)))
@@ -258,6 +264,21 @@ func (a *App) addCluster(args []string) int {
 		a.errf("add: the file is kept; delete it by hand if you do not need it\n")
 	}
 	return 0
+}
+
+// refuseGlobalConfig explains why add does not point an entry at path, which
+// is ~/.kube/config or leads to it, and how to register its bytes instead.
+func (a *App) refuseGlobalConfig(name, path string) {
+	cfg := globalConfig(a.Home)
+	kc := a.name("switch")
+	shown := a.shownPath(path, 40)
+	if filepath.Clean(path) == cfg {
+		a.errf("add: refusing ~/.kube/config itself\n")
+	} else {
+		a.errf("add: refusing %s: it leads to ~/.kube/config\n", shown)
+	}
+	a.errf("add: %s --global replaces that file with a link to another one\n", kc)
+	a.errf("add: register a copy instead: %s add %s %s --copy\n", a.name("kube"), name, shown)
 }
 
 // contextHint names the contexts the file defines and how to pick one.

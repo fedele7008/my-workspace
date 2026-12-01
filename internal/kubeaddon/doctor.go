@@ -177,7 +177,7 @@ func (a *App) globalChecks(l *checkList, reg Registry, st State, stErr error) {
 	}
 	if !isLink {
 		l.add("warn", "~/.kube/config is a real file that is not managed (treated as production)",
-			fmt.Sprintf("register it: %s add NAME ~/.kube/config, or switch: %s NAME --global (it is kept as ~/.kube/%s<time>)", a.name("kube"), kc, backupPrefix))
+			fmt.Sprintf("register a copy: %s add NAME ~/.kube/config --copy, or switch: %s NAME --global (it is kept as ~/.kube/%s<time>)", a.name("kube"), kc, backupPrefix))
 		return
 	}
 	if !filepath.IsAbs(target) {
@@ -400,6 +400,15 @@ func (a *App) clusterChecks(l *checkList, c Cluster) {
 	readd := fmt.Sprintf("%s add %s <new-path>", kube, qname)
 	if !c.IsProduction() {
 		readd += " (re-adding makes it production again)"
+	}
+	if !c.Copied && leadsTo(c.Kubeconfig, globalConfig(a.Home)) {
+		// kube add refuses this now (B-CR-01); an older entry names whatever
+		// file kc --global links there next.
+		fix := fmt.Sprintf("re-add it as a copy: %s add %s ~/.kube/config --copy", kube, qname)
+		if _, isLink, _ := globalFile(a.Home); isLink {
+			fix = fmt.Sprintf("re-add it from its own file: %s add %s FILE --copy (%s kept the old file as ~/.kube/%s<time>)", kube, qname, a.name("switch"), backupPrefix)
+		}
+		l.add("warn", fmt.Sprintf("cluster %s uses ~/.kube/config itself, which %s --global replaces", name, a.name("switch")), fix)
 	}
 	data, err := readKubeconfig(c.Kubeconfig)
 	switch {

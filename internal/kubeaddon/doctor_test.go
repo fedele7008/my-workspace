@@ -276,7 +276,32 @@ func TestDoctorGlobalLink(t *testing.T) {
 		ta := setup(t)
 		writeRealConfig(t, ta.home, kubeconfigBody("r", "r"), 0o600)
 		c := wantCheck(t, docChecks(t, ta), "warn", "~/.kube/config is a real file that is not managed (treated as production)")
-		if !strings.Contains(c.Fix, "kc NAME --global") || !strings.Contains(c.Fix, backupPrefix) {
+		if !strings.Contains(c.Fix, "kc NAME --global") || !strings.Contains(c.Fix, backupPrefix) ||
+			!strings.Contains(c.Fix, "kube add NAME ~/.kube/config --copy") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
+	// B-CR-01: an entry made before kube add refused ~/.kube/config names
+	// whatever file kc --global links there next.
+	t.Run("entry for ~/.kube/config", func(t *testing.T) {
+		ta := setup(t)
+		writeRealConfig(t, ta.home, kubeconfigBody("mine", "mine"), 0o600)
+		reg := ta.readReg(t) + "- name: mine\n  kubeconfig: " + cfg(ta) + "\n  context: mine\n  server: https://api.mine.example.test\n"
+		if err := os.WriteFile(ta.registry, []byte(reg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := wantCheck(t, docChecks(t, ta), "warn", "cluster mine uses ~/.kube/config itself, which kc --global replaces")
+		if c.Fix != "re-add it as a copy: kube add mine ~/.kube/config --copy" {
+			t.Errorf("fix = %q", c.Fix)
+		}
+		if err := os.Remove(cfg(ta)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(ta.home, "kc", "prod-eu.yaml"), cfg(ta)); err != nil {
+			t.Fatal(err)
+		}
+		c = wantCheck(t, docChecks(t, ta), "warn", "cluster mine uses ~/.kube/config itself, which kc --global replaces")
+		if !strings.Contains(c.Fix, "kube add mine FILE --copy") || !strings.Contains(c.Fix, backupPrefix) {
 			t.Errorf("fix = %q", c.Fix)
 		}
 	})

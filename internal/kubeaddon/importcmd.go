@@ -147,7 +147,7 @@ func (a *App) importOne(path, base string, taken map[string]string, copy bool, c
 		return Cluster{}, "the path holds a control character"
 	}
 	if leadsTo(path, globalConfig(a.Home)) {
-		return Cluster{}, "it is ~/.kube/config, which kc --global replaces"
+		return Cluster{}, "it is ~/.kube/config, which " + a.name("switch") + " --global replaces"
 	}
 	data, err := readKubeconfig(path)
 	if err != nil {

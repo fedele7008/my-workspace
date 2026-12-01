@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"my-workspace/internal/yamlio"
 )
 
 // readReg returns kube.yaml's text ("" when it does not exist).
@@ -688,6 +690,76 @@ func TestImportSkipsGlobalConfig(t *testing.T) {
 	checkWidth(t, ta)
 }
 
+// TestAddRefusesGlobalConfig (B-CR-01): ~/.kube/config itself, or a path that
+// leads to it through symlinks, is refused without --copy, since kc --global
+// turns it into a link to another cluster's file; with --copy its bytes are
+// registered as a private copy.
+func TestAddRefusesGlobalConfig(t *testing.T) {
+	setup := func(t *testing.T) (*testApp, string) {
+		ta := doctorApp(t, "") // the core's command names: kube, kc
+		writeRealConfig(t, ta.home, kubeconfigBody("mine", "mine"), 0o600)
+		return ta, filepath.Join(ta.home, ".kube", "config")
+	}
+	t.Run("the path itself", func(t *testing.T) {
+		ta, cfg := setup(t)
+		if code := ta.kube([]string{"add", "mine", cfg}); code != 1 {
+			t.Fatalf("add ~/.kube/config = %d, want 1\n%s", code, ta.err.String())
+		}
+		for _, want := range []string{
+			"kube: add: refusing ~/.kube/config itself\n",
+			"kube: add: kc --global replaces that file with a link to another one\n",
+			"kube: add: register a copy instead: kube add mine ~/.kube/config --copy\n",
+		} {
+			if !strings.Contains(ta.err.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+			}
+		}
+		if got := ta.readReg(t); got != "" {
+			t.Errorf("kube.yaml written:\n%s", got)
+		}
+		checkWidth(t, ta)
+	})
+	t.Run("a symlink to it", func(t *testing.T) {
+		ta, cfg := setup(t)
+		link := filepath.Join(ta.home, "kc", "link.yaml")
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(cfg, link); err != nil {
+			t.Fatal(err)
+		}
+		if code := ta.kube([]string{"add", "mine", link}); code != 1 {
+			t.Fatalf("add link = %d, want 1\n%s", code, ta.err.String())
+		}
+		if want := "kube: add: refusing ~/kc/link.yaml: it leads to ~/.kube/config\n"; !strings.Contains(ta.err.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, ta.err.String())
+		}
+		if got := ta.readReg(t); got != "" {
+			t.Errorf("kube.yaml written:\n%s", got)
+		}
+	})
+	t.Run("--copy", func(t *testing.T) {
+		ta, cfg := setup(t)
+		if code := ta.kube([]string{"add", "mine", cfg, "--copy"}); code != 0 {
+			t.Fatalf("add --copy = %d\n%s", code, ta.err.String())
+		}
+		c, ok := findCluster(mustReg(t, ta), "mine")
+		if !ok || !c.Copied || c.Kubeconfig != copyPath(ta.Ctx.ConfigDir, "mine") {
+			t.Errorf("entry %+v", c)
+		}
+	})
+}
+
+// mustReg loads ta's kube.yaml or fails the test.
+func mustReg(t *testing.T, ta *testApp) Registry {
+	t.Helper()
+	r, err := LoadRegistry(ta.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 // TestAddCopy: add --copy registers the copy with copied: true; re-adding
 // replaces the owned copy; an unowned file there refuses with the registry
 // and the file unchanged; re-adding without --copy keeps the old copy and
@@ -926,15 +998,19 @@ func TestRmGlobal(t *testing.T) {
 		t.Errorf("rm of the other shared entry = %d, want 0\n%s", code, ta.err.String())
 	}
 
-	// a real file at ~/.kube/config, registered as a cluster
+	// a real file at ~/.kube/config, registered as a cluster before kube add
+	// refused that path (B-CR-01)
 	if err := os.Remove(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cfg, []byte(kubeconfigBody("dev", "dev")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := ta.kube([]string{"add", "mine", cfg}); code != 0 {
-		t.Fatal(ta.err.String())
+	if err := editRegistryFile(ta.registry, func(_ *Registry, root *yamlio.Node) error {
+		appendCluster(root, Cluster{Name: "mine", Kubeconfig: cfg, Context: "dev", Server: "https://api.dev.example.test"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if code := ta.kube([]string{"rm", "mine"}); code != 0 {
 		t.Errorf("rm of a real ~/.kube/config entry = %d\n%s", code, ta.err.String())

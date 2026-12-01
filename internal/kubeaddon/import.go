@@ -344,6 +344,14 @@ func mergeInto(a *App, cur Registry, root *yamlio.Node, b kubeBundle) merge {
 				local = false // the entry is the bundle's: its file is checked below
 			}
 		} else {
+			if !bc.Copied && leadsTo(bc.Kubeconfig, globalConfig(a.Home)) {
+				// kc --global turns ~/.kube/config into a link to another
+				// cluster's file: the entry would then name that file
+				// (B-CR-01).
+				m.add("skip", "cluster", bc.Name, fmt.Sprintf("it is ~/.kube/config, which %s --global replaces", a.name("switch")))
+				m.warnings = append(m.warnings, fmt.Sprintf("%s: register a copy: %s add %s ~/.kube/config --copy", bc.Name, kube, bc.Name))
+				continue
+			}
 			if bc.Copied && !copyFits(copyPath(cfgDir, bc.Name), b.copies[bc.Name]) {
 				// A file of the user's own already has the copy's name: an
 				// entry over it would label a file the bundle never saw.

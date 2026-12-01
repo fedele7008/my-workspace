@@ -41,6 +41,16 @@ func newLCWorld(t *testing.T) *lcWorld {
 
 func (w *lcWorld) reg() string { return w.ctx.AddonConfig }
 
+// withNames gives w's context the command names the core passes (kube, kc,
+// kubectl), so messages name the user's commands.
+func (w *lcWorld) withNames(t *testing.T) {
+	t.Helper()
+	t.Setenv(protocol.EnvCommandNames, `{"kube":"kube","switch":"kc","kubectl":"kubectl"}`)
+	ctx := addonsdk.FromEnv()
+	ctx.Addon, ctx.AddonConfig, ctx.ConfigDir, ctx.StateDir = w.ctx.Addon, w.ctx.AddonConfig, w.ctx.ConfigDir, w.ctx.StateDir
+	w.ctx = ctx
+}
+
 func (w *lcWorld) put(t *testing.T, path string, data []byte) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -653,5 +663,41 @@ func TestImportPolicyMerge(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(slurpFile(t, b.reg())), []byte("name: dev-us")) {
 		t.Error("clusters not imported")
+	}
+}
+
+// TestImportRefusesGlobalConfig (B-CR-01): a new pointed entry whose path is
+// ~/.kube/config on this machine is skipped with a warning, since kc --global
+// turns that path into a link to another cluster's file; the rest of the
+// bundle is imported.
+func TestImportRefusesGlobalConfig(t *testing.T) {
+	b := newLCWorld(t)
+	b.withNames(t)
+	writeRealConfig(t, b.home, kubeconfigBody("mine", "mine"), 0o600)
+	payload := "schema: 1\nclusters:\n" +
+		"  - name: mine\n    kubeconfig: ~/.kube/config\n    context: mine\n    server: https://api.mine.example.test\n    production: false\n" +
+		"  - name: other\n    kubeconfig: ~/kc/other.yaml\n    context: other\n"
+	res, err := b.imp(t, []protocol.PayloadFile{{Path: "kube.yaml", Mode: 0o600, Data: []byte(payload)}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := changeOf(res, "cluster", "mine"); c.Action != "skip" || c.Note != "it is ~/.kube/config, which kc --global replaces" {
+		t.Errorf("mine change = %+v", c)
+	}
+	if c, _ := changeOf(res, "cluster", "other"); c.Action != "add" {
+		t.Errorf("other change = %+v", c)
+	}
+	r := mustLoad(t, b)
+	if _, ok := findCluster(r, "mine"); ok {
+		t.Error("~/.kube/config was registered")
+	}
+	want := "mine: register a copy: kube add mine ~/.kube/config --copy"
+	if !slices.Contains(res.Warnings, want) {
+		t.Errorf("warnings = %q, want %q", res.Warnings, want)
+	}
+	for _, w := range res.Warnings {
+		if len("import: kube: "+w) > 80 {
+			t.Errorf("warning over 80 columns: %q", w)
+		}
 	}
 }
