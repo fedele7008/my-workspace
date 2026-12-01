@@ -66,11 +66,12 @@ func (a *App) guard(args []string) (code int) {
 		code = 1
 	}()
 	fault("start")
-	verb, readOnly := scanVerb(args)
+	s := Scan(args)
+	verb, readOnly := strings.Join(s.Verb, " "), scanReadOnly(s)
 	if readOnly {
 		return a.runKubectl(args)
 	}
-	t := a.resolveTarget(args)
+	t := a.resolveTarget(s)
 	fault("resolved")
 	action := lookupAction(verb, nil, nil)
 	if t.cluster != nil {
@@ -109,28 +110,23 @@ func (a *App) guard(args []string) (code int) {
 	return a.runKubectl(args)
 }
 
-// scanVerb is the tracer's scan of kubectl's arguments. No arguments is
-// read-only (kubectl prints its help), and so is -h or --help as the first
-// word. Any other first word that starts with a dash leaves the verb unknown
-// (""), the conservative reading of KUBE-05 until Plan 06 skips known global
-// flags. Otherwise the verb path is the first word, plus the next one for a
-// group word when that one is not a flag.
-func scanVerb(args []string) (verb string, readOnly bool) {
-	if len(args) == 0 {
-		return "", true
+// scanReadOnly reports whether the scanned call runs nothing that changes a
+// cluster: Tab completion, help for a known verb (or kubectl itself), a
+// known verb whose last --dry-run is client or server, or a read-only verb.
+func scanReadOnly(s ScanResult) bool {
+	switch {
+	case s.Complete:
+		return true
+	case s.UnknownPre || s.NoVerb:
+		return false
+	case s.Help && (s.Verb != nil || s.Word == ""):
+		return true
+	case s.Verb == nil:
+		return false
+	case s.DryRun == "client" || s.DryRun == "server":
+		return true
 	}
-	first := args[0]
-	if first == "-h" || first == "--help" {
-		return "", true
-	}
-	if strings.HasPrefix(first, "-") {
-		return "", false
-	}
-	verb = first
-	if groupWords[first] && len(args) > 1 && !strings.HasPrefix(args[1], "-") {
-		verb = first + " " + args[1]
-	}
-	return verb, readOnlyVerbs[verb]
+	return readOnlyVerbs[strings.Join(s.Verb, " ")]
 }
 
 // shownVerb is the verb for a message; an unknown one reads "this command".
@@ -160,35 +156,30 @@ func (t target) label() string {
 	return matcher.Sanitize(t.cluster.Name)
 }
 
-// targetFlags are the flags that change what kubectl talks to. The registry
-// cannot vouch for a target they pick, so the tracer counts any of them as an
-// unknown target (Plan 09 resolves --kubeconfig and --context).
-var targetFlags = []string{"--kubeconfig", "--context", "--cluster", "--server"}
-
-// resolveTarget resolves the target from the arguments, $KUBECONFIG, the
-// kubeconfig file and the registry. Anything it cannot pin to exactly one
-// registered (file, context) pair is unknown. A registry that cannot be read or
-// does not validate is never trusted, not even for its non-production entries:
-// it gets a warning line and every target is unknown (fail safe).
-func (a *App) resolveTarget(args []string) target {
+// resolveTarget resolves the target from the scan, $KUBECONFIG, the kubeconfig
+// file and the registry. Anything it cannot pin to exactly one registered
+// (file, context) pair is unknown. A registry that cannot be read or does not
+// validate is never trusted, not even for its non-production entries: it gets
+// a warning line and every target is unknown (fail safe). A target flag is
+// unknown in the tracer (Plan 09 resolves --kubeconfig, --context and kuberc).
+func (a *App) resolveTarget(s ScanResult) target {
 	unknown := func(why string) target { return target{why: why} }
 	reg, err := LoadRegistry(a.Ctx.AddonConfig)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "%s: warning: kube.yaml cannot be read or is invalid (see: %s ls)\n", a.name("kubectl"), a.name("kube"))
 		return unknown("kube.yaml is unusable, so no cluster is known")
 	}
-	for _, w := range args {
-		if w == "--" {
-			break
-		}
-		for _, f := range targetFlags {
-			if w == f || strings.HasPrefix(w, f+"=") {
-				return unknown(f + " is given")
-			}
-		}
-		if strings.HasPrefix(w, "-s") {
-			return unknown("-s is given")
-		}
+	switch {
+	case s.Ambiguous:
+		return unknown("a target flag may be the value of another flag")
+	case s.Retarget:
+		return unknown("--server or --cluster is given")
+	case s.Kubeconfig != "":
+		return unknown("--kubeconfig is given")
+	case s.Context != "":
+		return unknown("--context is given")
+	case s.Kuberc != "":
+		return unknown("--kuberc is given")
 	}
 	file := ""
 	var files []string

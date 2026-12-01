@@ -527,3 +527,51 @@ func TestGuardPanicBeforeExec(t *testing.T) {
 		})
 	}
 }
+
+// TestGuardScanned (KUBE-05, D-30): the guard reads the verb the way kubectl
+// does. A delete behind a global flag reaches the typed-name confirm on a
+// production cluster, and a read-only verb followed by its own flags runs at
+// once without opening the registry or reading the environment.
+func TestGuardScanned(t *testing.T) {
+	t.Run("delete behind -n", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: true\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"-n", "x", "delete", "pod", "y"}); rc != 1 {
+			t.Errorf("rc = %d, want 1 (cancelled)\nstderr: %s", rc, g.stderr.String())
+		}
+		wantNoExec(t, rec)
+		if conf.calls != 1 || conf.want != "prod-eu" {
+			t.Errorf("confirm asked %d time(s) for %q, want once for prod-eu", conf.calls, conf.want)
+		}
+	})
+	t.Run("get with its own flags", func(t *testing.T) {
+		args := []string{"get", "pods", "-o", "wide", "--chunk-size", "5"}
+		g := newGuardEnv(t, "")
+		g.registry = t.TempDir()
+		a := g.app()
+		a.Getenv = func(k string) string {
+			t.Errorf("a read-only verb read $%s", k)
+			return ""
+		}
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, false)
+		if rc := a.guard(args); rc != 0 {
+			t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, args...)
+		if conf.calls != 0 || g.stderr.Len() != 0 {
+			t.Errorf("confirms = %d, stderr = %q; want none", conf.calls, g.stderr.String())
+		}
+	})
+	t.Run("ambiguous target flag", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, true, true)
+		if rc := g.app().guard([]string{"delete", "pod", "-l", "--context=prod-eu"}); rc != 1 || conf.calls != 0 {
+			t.Errorf("rc = %d, confirms = %d; want 1 and none (unknown target)", rc, conf.calls)
+		}
+		wantNoExec(t, rec)
+		wantFits(t, g.stderr.String())
+	})
+}
