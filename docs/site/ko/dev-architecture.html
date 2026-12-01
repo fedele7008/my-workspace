@@ -100,14 +100,14 @@
 <p><code>my-workspace init &lt;shell&gt;</code>은 새 셸이 열릴 때마다 실행돼요. 그래서 빨라야 하고, 어떤 경우에도 셸을 망가뜨리면 안 돼요. 일곱 단계로 동작해요.</p>
 <ol>
 <li>설정, 상태, 캐시, 애드온 디렉터리를 정해요(<code>internal/paths</code>). <code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code>, <code>MW_ADDON_DIR</code>가 XDG 기본값보다 우선하고, 빈 값은 설정하지 않은 것으로 봐요.</li>
-<li><code>config.yaml</code>을 가드를 거쳐 읽어요. 가드는 심볼릭 링크를 따라가지만, 현재 사용자 소유의 일반 파일이고 1 MiB 이하여야 통과시켜요. 파일이 없거나 비었거나 주석뿐이면 내장 기본값을 써요.</li>
-<li>쓸 수 없는 파일도 있어요. 파싱이 안 되거나, 키가 중복되거나, 타입이나 기간 값이 틀렸거나, 스키마가 더 새로운 경우예요. 이때 init은 캐시에 저장해 둔 <a href="glossary.html#last-good-init">마지막 정상 init</a> 스크립트를 다시 내보내고, 저장된 것이 없으면 진입 함수만 등록해요.</li>
+<li><code>config.yaml</code>을 가드를 거쳐 읽어요. 가드는 심볼릭 링크를 따라가지만, 현재 사용자 소유의 일반 파일이고 1 MiB 이하여야 통과시켜요. 파일이 없거나 비었거나 주석뿐이면 내장 기본값을 써요. 읽을 수 없는 파일도 기본값을 쓰고, fail-closed 기록에 있는 모든 애드온의 거부하는 대역 함수를 더해요(<a href="dev-addon-protocol.html#failing-closed">닫힌 쪽으로 실패하기</a> 참고).</li>
+<li>쓸 수 없는 파일도 있어요. 파싱이 안 되거나, 키가 중복되거나, 타입이나 기간 값이 틀렸거나, 스키마가 더 새로운 경우예요. 이때 init은 캐시에 저장해 둔 <a href="glossary.html#last-good-init">마지막 정상 init</a> 스크립트를 다시 내보내고, 그 스크립트가 지키지 않는 기록된 fail-closed 애드온의 거부하는 대역 함수를 붙여요. 저장된 것이 없으면 진입 함수와 기록된 모든 애드온의 대역 함수를 등록해요.</li>
 <li>켜 둔 애드온마다 이름순으로 실행 파일을 찾고, 경로, 크기, 수정 시각, inode, 프로토콜을 키로 하는 캐시에서 매니페스트를 읽어요. 캐시에 없으면 애드온의 <code>__manifest</code> 동사를 별도 프로세스 그룹에서 실행해요. 이 호출에는 <code>core.addon_timeout</code> 기한(기본 2초)이 걸려요. stdin은 닫고, stderr는 버리고, stdout은 64 KiB로 제한해요. 매니페스트가 요청하면(<code>init.emit</code>) 같은 제한 아래 <code>__init --shell &lt;shell&gt;</code>도 호출해요.</li>
-<li>함수 이름을 정해요. 진입 이름과 애드온 명령마다의 이름 요청을 모두 모으고, 두 번 요청된 이름은 요청한 쪽 모두에서 빼요. 남은 이름은 문자 집합 규칙을 통과해야 해요. 예약된 내부 이름, 그 셸의 내장 명령과 예약어, 생성된 코드가 스스로 쓰는 단어와 겹쳐서도 안 돼요.</li>
+<li>함수 이름을 정해요. 진입 이름과 애드온 명령마다의 이름 요청을 모두 모으고, 두 번 요청된 이름은 요청한 쪽 모두에서 빼요. 다만 요청한 쪽 하나가 fail-closed 래퍼면 그 래퍼가 이름을 지켜요. 남은 이름은 문자 집합 규칙을 통과해야 해요. 예약된 내부 이름, 그 셸의 내장 명령과 예약어, 생성된 코드가 스스로 쓰는 단어와 겹쳐서도 안 돼요.</li>
 <li>진입 함수, 공용 완성기, 애드온 명령마다 함수 하나와 그 뒤의 완성기 스텁, 그리고 init 디렉티브를 렌더링해요. init 디렉티브는 init 컨텍스트에서 검증하는데, 이 컨텍스트는 <code>cd</code>와 <code>path_remove</code>를 거부해요.</li>
 <li><code>config.yaml</code>이 파싱되고 켜 둔 애드온을 모두 불러왔다면, 그 스크립트를 해당 셸의 마지막 정상 스냅숏으로 저장해요.</li>
 </ol>
-<p>문제는 하나마다 <a href="glossary.html#stdout-and-stderr">stderr</a>에 경고 한 줄로 나오고, 제어 문자는 지워져요. stdout에는 스크립트만 나가요. <code>MW_DISABLE</code>을 빈 값도 <code>0</code>도 아닌 값으로 설정하면 init은 아무것도 출력하지 않아요. 생성 중에 패닉이 나도 복구돼요. 이때 init은 진입 함수만 내보내고, 내부 오류를 알리는 한 줄을 덧붙여요.</p>
+<p>문제는 하나마다 <a href="glossary.html#stdout-and-stderr">stderr</a>에 경고 한 줄로 나오고, 제어 문자는 지워져요. stdout에는 스크립트만 나가요. <code>MW_DISABLE</code>을 빈 값도 <code>0</code>도 아닌 값으로 설정하면 init은 아무것도 출력하지 않아요. 생성 중에 패닉이 나도 복구돼요. 이때 init은 진입 함수와 fail-closed 기록의 거부하는 대역 함수를 내보내고, 내부 오류를 알리는 한 줄을 덧붙여요.</p>
 <h2 id="running-a-command"><a class="anchor" href="#running-a-command">명령 실행</a></h2>
 <p>모든 애드온 명령이 지나는 길이에요. 예를 들어 사용자가 <code>rj</code>를 입력할 때마다 이 길을 지나요. 생성된 함수는 이렇게 동작해요.</p>
 <ol>
@@ -299,8 +299,8 @@
 </tr>
 <tr>
 <td>셸 시작</td>
-<td>애드온이 불러와지지 않아서 init에 매니페스트가 없음</td>
-<td><code>failclosed-wraps.json</code>으로 만든 거부하는 대역 함수, 셸 시작 때 경고 하나, <code>doctor</code>의 <code>addons.stub</code> 경고</td>
+<td>애드온이 불러와지지 않았거나, <code>config.yaml</code>을 쓸 수 없거나, 설정 실수로 래퍼가 빠질 상황</td>
+<td><code>failclosed-wraps.json</code>과 <code>config.yaml</code>의 <code>fail_closed</code> 표시로 만든 거부하는 대역 함수, 또는 제 이름을 지킨 래퍼. 셸 시작 때 두 줄, <code>doctor</code>의 <code>addons.stub</code> 경고</td>
 </tr>
 </tbody>
 </table>
@@ -429,7 +429,7 @@
 <li>그다음 옛 바이트와 새 바이트를 모두 <code>config.Load</code>에 통과시키고, 전체 <code>Config</code>가 옛 설정에 의도한 편집만 더한 것과 같아야 해요. 아니면 아무것도 쓰지 않아요. 위치 기반 패치가 포기했다면 대신 옛 파일을 백업 폴더에 저장한 뒤 노드 트리를 고쳐요(불리언과 문자열에 알맞은 태그를 붙이는 <code>yamlio.SetPathTagged</code>와 <code>MapSetTagged</code>). 주석과 키 순서는 지키지만 빈 줄은 정리돼요. 명령이 그렇다고 알리고 백업 위치도 알려 줘요.</li>
 <li><code>open a new shell or run 'exec $SHELL'</code>로 끝나요. 함수는 init이 실행될 때 정의되기 때문이에요.</li>
 </ol>
-<p><code>addons disable NAME</code>은 같은 방식으로 <code>enabled</code>만 바꾸고 애드온의 명령과 설정은 그대로 둬요. <code>addons rename NAME id=new</code>는 같은 경로와 같은 충돌 검사로, 매니페스트의 id에 맞춰 명령 이름 하나를 써요.</p>
+<p>닫힌 쪽으로 실패하는 wrap이면 enable은 그 wraps 블록에 <code>fail_closed: true</code>도 쓰고(<code>failClosedEdits</code>, 이미 켜진 애드온에도 써요), <code>failclosed-wraps.json</code>에 애드온을 기록해요(<code>initgen.SaveFailClosedEntry</code>). <code>addons disable NAME</code>은 같은 방식으로 <code>enabled</code>만 바꾸고, 애드온의 명령과 설정은 그대로 두며, 그 기록 항목을 지워요. <code>addons rename NAME id=new</code>는 같은 경로와 같은 충돌 검사로, 매니페스트의 id에 맞춰 명령 이름 하나를 써요.</p>
 <h2 id="editing-config-files"><a class="anchor" href="#editing-config-files">설정 파일 편집</a></h2>
 <p><code>my-workspace config edit [ADD-ON] [--file ID]</code>(<code>internal/cli/config_edit.go</code>)는 사용자의 파일 하나를 편집기로 열고, 돌아온 결과를 검사해요. 사용자 입장의 설명은 <a href="configuration.html">설정 페이지</a>에 있어요.</p>
 <ol>

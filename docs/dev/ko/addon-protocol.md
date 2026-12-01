@@ -159,11 +159,19 @@ SDK에서 `Context.OriginalName(cmd)`는 탈출구 이름을 돌려주고, 키�
 {"schema":1,"addons":{"kube":{"commands":[{"id":"kubectl","default_name":"kubectl","summary":"kubectl with the production guard"}],"wraps":[{"command":"kubectl","summary":"guards production clusters","fail_closed":true}],"prompt":{"kind":"kubeconfig","index":"kube/prompt.tsv"}}}}
 ```
 
-불러와진 애드온은 자기 항목을 갱신해요. fail-closed wrap, 그 래퍼인 명령, `prompt`가 들어가요. fail-closed wrap이 없는 애드온은 항목이 지워져요. 불러와지지 않은 애드온의 항목은 그대로 남는데, 이게 이 기록의 핵심이에요. 파일은 바이트가 바뀔 때만 모드 0600으로 원자적으로 쓰고, 담을 것이 없으면 만들지 않아요.
+불러와진 애드온은 자기 항목을 갱신해요. fail-closed wrap, 그 래퍼인 명령, `prompt`가 들어가요. fail-closed wrap이 없는 애드온과 `config.yaml`에서 켜지지 않은 애드온은 항목이 지워져서, 기록에는 켜진 애드온만 남아요. 켜져 있지만 불러와지지 않은 애드온의 항목은 그대로 남는데, 이게 이 기록의 핵심이에요. `addons enable`도 항목을 써서(`initgen.SaveFailClosedEntry`) 첫 셸 시작 전에도 기록에 애드온이 있고, `addons disable`은 항목을 지워요. 파일은 바이트가 바뀔 때만 모드 0600으로 원자적으로 쓰고, 담을 것이 없으면 만들지 않아요.
 
-켜진 애드온이 불러와지지 않았는데 항목이 있으면, init은 그 애드온의 fail-closed wrap마다 거부하는 대역 함수를 정의해요(`dialect.KindRefuse`, `wrap-refuse` 템플릿). 이 대역 함수에는 코어도 애드온도 필요 없어요. 애드온이 불러와지지 않았고 명령을 거부한다고 알리고, 탈출구가 있으면 그 이름을 알려 주고, 1을 돌려줘요. init은 대역 함수마다 경고 `<name> refuses until it loads (it fails closed); see: my-workspace doctor`도 하나씩 출력하고, `doctor`는 고치는 방법과 함께 `addons.stub` 경고를 보여 줘요. 선언된 프롬프트도 대역 함수를 받아요. 이 함수는 빨간 `[k8s:?]`를 출력하므로, 프롬프트에서 이 함수를 부르고 있어도 계속 동작해요([프롬프트 조각](#prompt-segments) 참고).
+셸은 한꺼번에 시작될 때가 많아요(tmux나 터미널 세션 복원). 기록을 바꾸려는 셸 시작은 `<state>/failclosed-wraps.lock`을 잡은 채로 기록을 다시 읽고, 거기서 읽은 내용을 갱신해서 써요. 그래서 어떤 셸 시작도 다른 셸의 항목을 잃어버리지 않아요. 잠금은 최대 300 ms까지만 기다리고(`fsutil.WithLockWait`), 못 잡으면 다음 시작까지 갱신을 건너뛰어요. 바꿀 것이 없는 시작은 잠금을 잡지 않아요.
 
-쓸 수 없는 기록(사용자가 소유한 일반 파일이 아니거나, 64 KiB보다 크거나, JSON이 잘못됐거나, 스키마가 다른 경우)은 빈 기록으로 다뤄요. init은 대역 함수가 필요했을 때만 `cannot be used (...); no refusing stubs` 경고를 내요. 기록에는 비밀이 없고 애드온이 불러와지는 다음 셸 시작에서 다시 만들어지므로, 내보내기와 이전에는 들어가지 않아요. 거부하는 대역 함수에서 벗어나는 방법은 애드온을 고치거나, 탈출구를 쓰거나, 애드온을 끄는 것(`my-workspace addons disable kube`)이에요. 꺼진 애드온은 대역 함수를 받지 않아요.
+기록은 상태 디렉터리에 있고 옮겨 가지 않아요. 옮겨 가는 것은 `config.yaml`의 표시예요. `addons enable`은 닫힌 쪽으로 실패하는 매니페스트 wrap마다 `addons.<name>.wraps.<cmd>`에 `fail_closed: true`를 써요. 이미 있는 wraps 블록에도, 이미 켜진 애드온에도 써요. init은 표시된 wrap을 닫힌 쪽으로 실패하는 wrap으로 다루므로(`config.Config.MarkedFailClosed`, `initgen.WrapFailsClosed`), 이전한 컴퓨터나 상태 디렉터리를 지운 뒤에도 대역 함수를 받아요. 표시는 fail closed를 더할 수만 있어요. `false`나 값이 없으면 매니페스트에 맡겨요. 불러와진 애드온의 fail-closed wrap에 표시가 없으면 doctor가 `kubectl is not marked fail_closed in config.yaml`(`addons.failclosed-mark`)이라고 경고해요.
+
+켜진 애드온이 불러와지지 않았는데 항목이나 표시된 wrap이 있으면, init은 그 애드온의 fail-closed wrap마다 거부하는 대역 함수를 정의해요(`dialect.KindRefuse`, `wrap-refuse` 템플릿). 이 대역 함수에는 코어도 애드온도 필요 없어요. 애드온이 불러와지지 않았고 명령을 거부한다고 알리고, 탈출구가 있으면 그 이름을 알려 주고, 1을 돌려줘요. init은 대역 함수마다 80칸 안에 드는 두 줄 `<name> refuses until it loads (fails closed)`와 `see: my-workspace doctor`를 출력하고, `doctor`는 고치는 방법과 함께 `addons.stub` 경고를 보여 줘요. 선언된 프롬프트도 대역 함수를 받아요. 이 함수는 빨간 `[k8s:?]`를 출력하므로, 프롬프트에서 이 함수를 부르고 있어도 계속 동작해요([프롬프트 조각](#prompt-segments) 참고).
+
+init은 `config.yaml`에서 쓸 만한 것을 알 수 없는 셸 시작도 다뤄요. 알 수 없는 설정은 지켜지는 쪽이어야 하기 때문이에요. 읽을 수 없는 파일, 또는 마지막 정상 스냅숏 없이 해석할 수 없는 파일이면 진입 함수와 기록에 있는 모든 애드온의 대역 함수를 기본 이름으로 정의해요. 스냅숏을 다시 쓸 때는 스냅숏의 설정이 켜지 않았거나 스냅숏 스크립트에 `--fail-closed` 래퍼가 없는, 기록된 애드온마다 대역 함수를 붙여요. 패닉 경로도 기록의 대역 함수를 붙여요. 이런 시작은 어느 것도 기록을 갱신하지 않아요.
+
+이름 정하기는 설정 실수 때문에 fail-closed 래퍼를 빼지 않아요. 닫힌 쪽으로 실패하는 wrap이면 모르는 `mode`를 `override`로 읽어요(`wrapMode`). 이름이 겹치면 fail-closed 래퍼나 그 대역 함수가 이름을 지키고, 다른 경쟁자는 모두 `"<name>" stays with add-on <addon> (it fails closed)`와 함께 빠져요(`failClosedKeeper`). fail-closed 경쟁자가 둘이면 설정 경로가 앞선 쪽이 이름을 가져요.
+
+쓸 수 없는 기록(사용자가 소유한 일반 파일이 아니거나, 64 KiB보다 크거나, JSON이 잘못됐거나, 스키마가 다른 경우)은 빈 기록으로 다뤄요. init은 대역 함수가 필요했을 때 `cannot be used (...); stubs only from config.yaml` 경고를 내요. 이런 기록은 켜진 애드온이 모두 불러와진 셸 시작에서만 다시 만들어서 빠지는 항목이 없게 하고, 더 새 스키마의 기록은 절대 다시 쓰지 않아요. 기록에는 비밀이 없고, 내보내기와 이전에는 들어가지 않아요. 옮겨 가는 것은 `config.yaml`의 표시예요. 거부하는 대역 함수에서 벗어나는 방법은 애드온을 고치거나, 탈출구를 쓰거나, 애드온을 끄는 것(`my-workspace addons disable kube`)이에요. 꺼진 애드온은 대역 함수를 받지 않아요.
 
 rbt 애드온은 `fail_closed`를 설정하지 않고 대비책을 그대로 써요. 하는 일 전체가 무언가를 막는 것인 wrap에만 이 필드를 설정하고, 대가도 따져 보세요. 애드온이 고장 난 동안 사용자 자신의 명령은 탈출구를 쓰기 전까지 거부돼요.
 

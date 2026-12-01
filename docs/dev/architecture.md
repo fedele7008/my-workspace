@@ -37,14 +37,14 @@ The entry function only forwards to the core, so `mw addons` and `mw version` wo
 `my-workspace init <shell>` runs every time a new shell starts, so it must be fast and must never break the shell. It works in seven steps:
 
 1. It resolves the config, state, cache and add-on directories (`internal/paths`). `MW_CONFIG_DIR`, `MW_STATE_DIR`, `MW_CACHE_DIR` and `MW_ADDON_DIR` override the XDG defaults, and an empty value counts as unset.
-2. It reads `config.yaml` through a guard that follows symlinks but requires a regular file owned by the current user and at most 1 MiB. A missing, empty or comment-only file means the built-in defaults.
-3. Some files cannot be used: they do not parse, or they have a duplicate key, a wrong type, a bad duration or a newer schema. Then init replays the [last good init](../site/en/glossary.html#last-good-init) script saved in the cache, or registers the entry function alone when there is none.
+2. It reads `config.yaml` through a guard that follows symlinks but requires a regular file owned by the current user and at most 1 MiB. A missing, empty or comment-only file means the built-in defaults. A file it cannot read also gives the defaults, plus the refusing stubs of every add-on in the fail-closed record (see [Failing closed](addon-protocol.md#failing-closed)).
+3. Some files cannot be used: they do not parse, or they have a duplicate key, a wrong type, a bad duration or a newer schema. Then init replays the [last good init](../site/en/glossary.html#last-good-init) script saved in the cache, with the refusing stubs of any recorded fail-closed add-on it does not guard. When there is none, it registers the entry function and the stubs of every recorded add-on.
 4. For each enabled add-on, in name order, it finds the executable and reads the manifest from a cache keyed by path, size, modification time, inode and protocol. On a cache miss it runs the add-on's `__manifest` verb in its own process group. That call has the `core.addon_timeout` deadline (default 2 seconds). stdin is closed, stderr is discarded and stdout is capped at 64 KiB. If the manifest asks for it (`init.emit`), init also calls `__init --shell <shell>` under the same limits.
-5. It decides the function names. It collects every claim: the entry name and each add-on command. A name claimed twice is dropped for every claimant. Each remaining name must pass the charset rule. It also must not be a reserved internal name, a builtin or reserved word of the shell, or a word the generated code itself uses.
+5. It decides the function names. It collects every claim: the entry name and each add-on command. A name claimed twice is dropped for every claimant, unless one claimant is a fail-closed wrapper: that one keeps the name. Each remaining name must pass the charset rule. It also must not be a reserved internal name, a builtin or reserved word of the shell, or a word the generated code itself uses.
 6. It renders the entry function, the shared completer, one function per add-on command, each followed by its completer stub, and any init directives. Init directives are validated in the init context, which rejects `cd` and `path_remove`.
 7. When `config.yaml` parsed and every enabled add-on loaded, it saves the script as the last good snapshot for that shell.
 
-Every problem becomes one warning line on [stderr](../site/en/glossary.html#stdout-and-stderr), with control characters removed, and stdout carries only the script. `MW_DISABLE` set to anything other than empty or `0` makes init print nothing at all. A panic while generating is recovered: init then prints the entry function alone, plus one line naming the internal error.
+Every problem becomes one warning line on [stderr](../site/en/glossary.html#stdout-and-stderr), with control characters removed, and stdout carries only the script. `MW_DISABLE` set to anything other than empty or `0` makes init print nothing at all. A panic while generating is recovered: init then prints the entry function and the fail-closed record's refusing stubs, plus one line naming the internal error.
 
 ## Running a command
 
@@ -186,7 +186,7 @@ A guarded call takes the path of [The wrapper and the escape hatch](#the-wrapper
 | Shell function (`wrap-failclosed`) | The core binary is not executable, or no temporary file can be made | A refusal that names the escape hatch, exit status 127 or 1 |
 | `run --wrap kubectl --fail-closed` | The directories or `config.yaml` are unusable, the add-on is not enabled, not found or cannot start, the core cannot find itself, or the directive channel cannot be made | `refusing to run kubectl` and `kubectl fails closed; see: my-workspace doctor`, with the failure's own exit status (78, 127, 70 or 1) |
 | Add-on | A panic, a broken `kube.yaml` or a target it cannot identify | `internal error; refusing to run kubectl` for a panic, a blocked message otherwise, exit status 1 |
-| Shell start | The add-on did not load, so init has no manifest | A refusing stub built from `failclosed-wraps.json`, one warning at shell start and an `addons.stub` warning in `doctor` |
+| Shell start | The add-on did not load, `config.yaml` cannot be used, or a config mistake would drop the wrapper | A refusing stub built from `failclosed-wraps.json` and the `fail_closed` marks in `config.yaml`, or the wrapper kept under its name; two lines at shell start and an `addons.stub` warning in `doctor` |
 
 The escape hatch, `kubectl-ordinary` by default, still runs the real kubectl in every case, and `my-workspace addons disable kube` removes the guard and its stub. Unlike rbt, the guard has no bypass for nested calls. It covers what the user types in a shell where init ran: scripts, `helm`, `k9s` and every other program that runs the kubectl binary itself are not guarded, and both `doctor` and the user guide say so.
 
@@ -376,7 +376,7 @@ A picker request can carry a `Title`, and the core draws it as the first line. T
 6. Both the old and the new bytes then go through `config.Load`, and the whole `Config` must equal the old one plus exactly the intended edits. If it does not, nothing is written. When the positional patch gave up, the fallback edits the node tree (`yamlio.SetPathTagged` and `MapSetTagged`, which tag booleans and strings correctly) after saving the old file into a backup folder. It keeps comments and key order but normalises blank lines, and the command says so and names the backup.
 7. It ends with `open a new shell or run 'exec $SHELL'`, because functions are defined when init runs.
 
-`addons disable NAME` flips `enabled` the same way and keeps the add-on's commands and settings. `addons rename NAME id=new` writes one command name through the same path, with the same clash check, against the ids of the manifest.
+For a wrap that fails closed, enable also writes `fail_closed: true` into its wraps block (`failClosedEdits`, also for an add-on that is already enabled) and records the add-on in `failclosed-wraps.json` (`initgen.SaveFailClosedEntry`). `addons disable NAME` flips `enabled` the same way, keeps the add-on's commands and settings, and drops that record entry. `addons rename NAME id=new` writes one command name through the same path, with the same clash check, against the ids of the manifest.
 
 ## Editing config files
 

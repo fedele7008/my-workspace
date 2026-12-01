@@ -97,14 +97,14 @@
 <p><code>my-workspace init &lt;shell&gt;</code> runs every time a new shell starts, so it must be fast and must never break the shell. It works in seven steps:</p>
 <ol>
 <li>It resolves the config, state, cache and add-on directories (<code>internal/paths</code>). <code>MW_CONFIG_DIR</code>, <code>MW_STATE_DIR</code>, <code>MW_CACHE_DIR</code> and <code>MW_ADDON_DIR</code> override the XDG defaults, and an empty value counts as unset.</li>
-<li>It reads <code>config.yaml</code> through a guard that follows symlinks but requires a regular file owned by the current user and at most 1 MiB. A missing, empty or comment-only file means the built-in defaults.</li>
-<li>Some files cannot be used: they do not parse, or they have a duplicate key, a wrong type, a bad duration or a newer schema. Then init replays the <a href="glossary.html#last-good-init">last good init</a> script saved in the cache, or registers the entry function alone when there is none.</li>
+<li>It reads <code>config.yaml</code> through a guard that follows symlinks but requires a regular file owned by the current user and at most 1 MiB. A missing, empty or comment-only file means the built-in defaults. A file it cannot read also gives the defaults, plus the refusing stubs of every add-on in the fail-closed record (see <a href="dev-addon-protocol.html#failing-closed">Failing closed</a>).</li>
+<li>Some files cannot be used: they do not parse, or they have a duplicate key, a wrong type, a bad duration or a newer schema. Then init replays the <a href="glossary.html#last-good-init">last good init</a> script saved in the cache, with the refusing stubs of any recorded fail-closed add-on it does not guard. When there is none, it registers the entry function and the stubs of every recorded add-on.</li>
 <li>For each enabled add-on, in name order, it finds the executable and reads the manifest from a cache keyed by path, size, modification time, inode and protocol. On a cache miss it runs the add-on's <code>__manifest</code> verb in its own process group. That call has the <code>core.addon_timeout</code> deadline (default 2 seconds). stdin is closed, stderr is discarded and stdout is capped at 64 KiB. If the manifest asks for it (<code>init.emit</code>), init also calls <code>__init --shell &lt;shell&gt;</code> under the same limits.</li>
-<li>It decides the function names. It collects every claim: the entry name and each add-on command. A name claimed twice is dropped for every claimant. Each remaining name must pass the charset rule. It also must not be a reserved internal name, a builtin or reserved word of the shell, or a word the generated code itself uses.</li>
+<li>It decides the function names. It collects every claim: the entry name and each add-on command. A name claimed twice is dropped for every claimant, unless one claimant is a fail-closed wrapper: that one keeps the name. Each remaining name must pass the charset rule. It also must not be a reserved internal name, a builtin or reserved word of the shell, or a word the generated code itself uses.</li>
 <li>It renders the entry function, the shared completer, one function per add-on command, each followed by its completer stub, and any init directives. Init directives are validated in the init context, which rejects <code>cd</code> and <code>path_remove</code>.</li>
 <li>When <code>config.yaml</code> parsed and every enabled add-on loaded, it saves the script as the last good snapshot for that shell.</li>
 </ol>
-<p>Every problem becomes one warning line on <a href="glossary.html#stdout-and-stderr">stderr</a>, with control characters removed, and stdout carries only the script. <code>MW_DISABLE</code> set to anything other than empty or <code>0</code> makes init print nothing at all. A panic while generating is recovered: init then prints the entry function alone, plus one line naming the internal error.</p>
+<p>Every problem becomes one warning line on <a href="glossary.html#stdout-and-stderr">stderr</a>, with control characters removed, and stdout carries only the script. <code>MW_DISABLE</code> set to anything other than empty or <code>0</code> makes init print nothing at all. A panic while generating is recovered: init then prints the entry function and the fail-closed record's refusing stubs, plus one line naming the internal error.</p>
 <h2 id="running-a-command"><a class="anchor" href="#running-a-command">Running a command</a></h2>
 <p>This is the path every add-on command takes, for example each time the user types <code>rj</code>. The generated function does this:</p>
 <ol>
@@ -296,8 +296,8 @@
 </tr>
 <tr>
 <td>Shell start</td>
-<td>The add-on did not load, so init has no manifest</td>
-<td>A refusing stub built from <code>failclosed-wraps.json</code>, one warning at shell start and an <code>addons.stub</code> warning in <code>doctor</code></td>
+<td>The add-on did not load, <code>config.yaml</code> cannot be used, or a config mistake would drop the wrapper</td>
+<td>A refusing stub built from <code>failclosed-wraps.json</code> and the <code>fail_closed</code> marks in <code>config.yaml</code>, or the wrapper kept under its name; two lines at shell start and an <code>addons.stub</code> warning in <code>doctor</code></td>
 </tr>
 </tbody>
 </table>
@@ -426,7 +426,7 @@
 <li>Both the old and the new bytes then go through <code>config.Load</code>, and the whole <code>Config</code> must equal the old one plus exactly the intended edits. If it does not, nothing is written. When the positional patch gave up, the fallback edits the node tree (<code>yamlio.SetPathTagged</code> and <code>MapSetTagged</code>, which tag booleans and strings correctly) after saving the old file into a backup folder. It keeps comments and key order but normalises blank lines, and the command says so and names the backup.</li>
 <li>It ends with <code>open a new shell or run 'exec $SHELL'</code>, because functions are defined when init runs.</li>
 </ol>
-<p><code>addons disable NAME</code> flips <code>enabled</code> the same way and keeps the add-on's commands and settings. <code>addons rename NAME id=new</code> writes one command name through the same path, with the same clash check, against the ids of the manifest.</p>
+<p>For a wrap that fails closed, enable also writes <code>fail_closed: true</code> into its wraps block (<code>failClosedEdits</code>, also for an add-on that is already enabled) and records the add-on in <code>failclosed-wraps.json</code> (<code>initgen.SaveFailClosedEntry</code>). <code>addons disable NAME</code> flips <code>enabled</code> the same way, keeps the add-on's commands and settings, and drops that record entry. <code>addons rename NAME id=new</code> writes one command name through the same path, with the same clash check, against the ids of the manifest.</p>
 <h2 id="editing-config-files"><a class="anchor" href="#editing-config-files">Editing config files</a></h2>
 <p><code>my-workspace config edit [ADD-ON] [--file ID]</code> (<code>internal/cli/config_edit.go</code>) opens one of the user's files in their editor and checks what came back. The user's side is on the <a href="configuration.html">configuration page</a>.</p>
 <ol>

@@ -1113,6 +1113,14 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <td>셸 시작 쪽 절반. 첫 시작이 <code>failclosed-wraps.json</code>을 모드 0600으로 써요. 애드온 바이너리가 없어지면 다음 시작은 거부하는 <code>kubectl</code>을 정의하고, 경고를 한 번 내고, <code>kubectl-ordinary</code>는 그대로 동작하게 두고, <code>mw_kube_prompt</code>를 <code>[k8s:?]</code> 대역으로 정의해요. 애드온을 끄면 평범한 kubectl이 돌아와요.</td>
 </tr>
 <tr>
+<td><code>TestKubeInitGuard</code>, <code>TestKubeInitGuardConfig</code>, <code>TestKubeInitGuardNeverLoaded</code></td>
+<td>kube가 켜져 있는 동안 bash, zsh, fish의 어떤 셸 시작도 평범한 <code>kubectl</code>을 진짜 바이너리에 넘기지 않아요. 모르는 wrap 방식, <code>core.entry_name: kubectl</code>, <code>kubectl</code>로 이름 붙인 탈출구에서도 가드가 남아요. 1 MiB가 넘는 <code>config.yaml</code>과, 스냅숏 없이 망가진 설정은 기록으로 만든 거부하는 대역 함수를 받아요. <code>addons enable kube</code>가 <code>fail_closed: true</code>를 쓰고, 바이너리와 기록을 지운 다음 시작도 거부해요. 언제나 <code>kubectl-ordinary</code>는 가짜에 닿아요. 다시 쓸 검사는 <code>wantGuardWrapper</code>, <code>wantRefusingStub</code>, <code>wantHatch</code>예요.</td>
+</tr>
+<tr>
+<td><code>TestKubePromptPercent</code></td>
+<td>zsh에서 프롬프트 색인 이름의 <code>%</code>가 <code>mw_kube_prompt --ps1</code>을 <code>print -P</code>로 펼쳐도 적힌 그대로 보여요. 그래서 이름이 프롬프트 모양을 바꿀 수 없어요.</td>
+</tr>
+<tr>
 <td><code>TestKubeWrapOriginal</code>, <code>TestKubeScriptRun</code></td>
 <td>두 wrap 방식 모두에서 원래 kubectl에 닿을 수 있고, 터미널 없이 코어를 통해 가드를 부르는 스크립트는 막혀요.</td>
 </tr>
@@ -1146,7 +1154,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <p>그 서버가 <code>kube_oracle_test.go</code>의 hit-server 오라클이에요. <code>hitServer</code>는 127.0.0.1에서 기다리고, 테스트 kubeconfig마다 이를 <code>http://127.0.0.1:PORT/&lt;tag&gt;</code>로 적어요. 그래서 요청 경로의 첫 부분이 kubectl이 실제로 어느 클러스터에 연결했는지 알려 줘요. <code>fakeAPI</code>는 진짜 <code>delete pod</code>가 DELETE를 보낼 수 있을 만큼만, 즉 예전 방식의 discovery와 pod만 Kubernetes API처럼 답해요. <code>TestKubeResolveOracle</code>은 대상 경우들의 모음(<code>KUBECONFIG</code> 목록, 빈 항목, 없거나 깨진 파일, <code>--kubeconfig</code>, <code>--context</code>, <code>--server</code>, 동사 뒤의 대상 플래그)으로 진짜 kubectl을 실행하고, <code>kubeaddon.Resolve</code>가 kubectl이 연결한 서버를 가리키거나 대상을 알 수 없음이라고 하는지 확인해요. <code>TestKubeGuardBlockedSendsNothing</code>은 확인에서 취소한 delete가 요청을 하나도 보내지 않는다는 것을 증명해요. 확인한 delete는 DELETE를 보내므로, 빈 기록이 아무것도 증명하지 않는 기록이 아니라는 것도 함께 보여요. 새 오라클 경우에는 <code>hitServer</code>, <code>runRealKubectl</code>, <code>fakeAPI</code>를 다시 써요.</p>
 <p>가드의 스캐너는 같은 kubectl에서 생성한 표로 argv를 읽고, 이 표는 절대 손으로 쓰지 않아요. <code>internal/kubeaddon/optable_gen.go</code>와 <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>이에요. <code>make gen-kube-oracle</code>이 세 단계로 만들어요.</p>
 <ol>
-<li><code>tools/kube-oracle -fetch</code>가 dl.k8s.io에서 linux/amd64와 linux/arm64용 kubectl을 받아요. 공개된 <code>.sha256</code> 파일과 바이너리가 둘 다 <code>pins</code>에 고정된 sha256과 맞지 않으면 거부하고, 맞지 않으면 Docker는 시작하지도 않아요.</li>
+<li><code>tools/kube-oracle -fetch</code>가 dl.k8s.io에서 linux/amd64와 linux/arm64용 kubectl을 받아요. 공개된 <code>.sha256</code> 파일과 바이너리가 둘 다 <code>pins</code>에 고정된 sha256과 맞지 않으면 거부하고, 맞지 않으면 Docker는 시작하지도 않아요. 서버는 연결하고 헤더를 보내는 데 16초를 받고(<code>fetchTimeout</code>), 내려받기 전체는 10분까지 걸려도 돼요(<code>transferTimeout</code>). 그래서 느린 VPN이나 프록시에서도 실패하지 않아요.</li>
 <li><code>tools/kube-oracle -pack</code>이 Docker 엔진의 아키텍처에 맞는 바이너리와 <code>introspect.sh</code>를 tar 하나로 묶어 <code>alpine:3</code> 컨테이너에 흘려보내요. 이 컨테이너에는 네트워크도, 권한도 없고, 루트는 읽기 전용이고, 사용자는 1000이고, 호스트 마운트가 없어요. 스크립트는 kubectl만 실행하고(<code>options</code>, <code>__complete</code>, <code>apply --help</code>) 본 것을 출력해요.</li>
 <li><code>tools/kube-oracle -out .</code>이 그 출력을 Go로 파싱하고 검사한 뒤, 두 파일을 모두 쓰거나 아무것도 쓰지 않아요.</li>
 </ol>

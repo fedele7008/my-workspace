@@ -1110,6 +1110,14 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <td>The shell-start half: the first start writes <code>failclosed-wraps.json</code> with mode 0600. With the add-on binary gone, the next start defines a refusing <code>kubectl</code>, warns once, keeps <code>kubectl-ordinary</code> working and defines <code>mw_kube_prompt</code> as the <code>[k8s:?]</code> stub. Disabling the add-on gives plain kubectl back.</td>
 </tr>
 <tr>
+<td><code>TestKubeInitGuard</code>, <code>TestKubeInitGuardConfig</code>, <code>TestKubeInitGuardNeverLoaded</code></td>
+<td>While kube is enabled, no shell start leaves plain <code>kubectl</code> to the real binary, in bash, zsh and fish: an unknown wrap mode, <code>core.entry_name: kubectl</code> and an escape hatch named <code>kubectl</code> keep the guard; a <code>config.yaml</code> over 1 MiB, and a broken one with no snapshot, give the refusing stub from the record; <code>addons enable kube</code> writes <code>fail_closed: true</code>, and with the binary and the record removed the next start still refuses. <code>kubectl-ordinary</code> reaches the fake every time. <code>wantGuardWrapper</code>, <code>wantRefusingStub</code> and <code>wantHatch</code> are the checks to reuse.</td>
+</tr>
+<tr>
+<td><code>TestKubePromptPercent</code></td>
+<td>In zsh, a <code>%</code> in a prompt index name shows as written through <code>print -P</code> of <code>mw_kube_prompt --ps1</code>, so a name cannot restyle the prompt.</td>
+</tr>
+<tr>
 <td><code>TestKubeWrapOriginal</code>, <code>TestKubeScriptRun</code></td>
 <td>The original kubectl stays reachable in both wrap modes, and a script that calls the guard through the core with no terminal is blocked.</td>
 </tr>
@@ -1143,7 +1151,7 @@ HOME=$OLD/newhome MW_ADDON_DIR=$OLD/.local/lib/my-workspace/addons my-workspace 
 <p>That server is the hit-server oracle in <code>kube_oracle_test.go</code>. <code>hitServer</code> listens on 127.0.0.1, and each test kubeconfig names it as <code>http://127.0.0.1:PORT/&lt;tag&gt;</code>, so the first path segment of a request tells which cluster kubectl really contacted. <code>fakeAPI</code> answers just enough of the Kubernetes API, legacy discovery and pods, for a real <code>delete pod</code> to send its DELETE. <code>TestKubeResolveOracle</code> runs the real kubectl over a corpus of target cases (<code>KUBECONFIG</code> lists, empty entries, missing and broken files, <code>--kubeconfig</code>, <code>--context</code>, <code>--server</code>, target flags after the verb) and checks that <code>kubeaddon.Resolve</code> names the server kubectl contacted, or calls the target unknown. <code>TestKubeGuardBlockedSendsNothing</code> proves that a delete cancelled at the confirm sends no request at all, while a confirmed delete does send its DELETE, so the empty log is not vacuous. Reuse <code>hitServer</code>, <code>runRealKubectl</code> and <code>fakeAPI</code> for a new oracle case.</p>
 <p>The guard's scanner reads argv from tables generated from the same kubectl, never written by hand: <code>internal/kubeaddon/optable_gen.go</code> and <code>internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json</code>. <code>make gen-kube-oracle</code> makes them in three steps:</p>
 <ol>
-<li><code>tools/kube-oracle -fetch</code> downloads kubectl for linux/amd64 and linux/arm64 from dl.k8s.io. It refuses unless the published <code>.sha256</code> file and the binary both match the sha256 pinned in its <code>pins</code>, and on a mismatch Docker never starts.</li>
+<li><code>tools/kube-oracle -fetch</code> downloads kubectl for linux/amd64 and linux/arm64 from dl.k8s.io. It refuses unless the published <code>.sha256</code> file and the binary both match the sha256 pinned in its <code>pins</code>, and on a mismatch Docker never starts. A server gets 16 seconds to connect and send its headers (<code>fetchTimeout</code>); the whole download may take 10 minutes (<code>transferTimeout</code>), so a slow VPN or proxy does not fail it.</li>
 <li><code>tools/kube-oracle -pack</code> streams the binary for the Docker engine's architecture and <code>introspect.sh</code> as one tar into an <code>alpine:3</code> container with no network, no capabilities, a read-only root, user 1000 and no host mount. The script only runs kubectl (<code>options</code>, <code>__complete</code>, <code>apply --help</code>) and prints what it saw.</li>
 <li><code>tools/kube-oracle -out .</code> parses and checks that stream in Go and writes both files, or none.</li>
 </ol>

@@ -636,6 +636,8 @@ kube 애드온은 가드예요. 그래서 테스트는 무엇을 실행하는지
 | `TestKubeTracer` | 살아 있는 bash에서 가드 전체. 읽기 전용 호출은 조용히 kubectl에 닿고, 프로덕션의 delete는 배너를 보여 주고 이름을 입력한 뒤에만 실행되며, Enter는 종료 코드 1로 취소하고, 코어를 지우면 래퍼가 거부하면서 탈출구 이름을 알려 줘요. |
 | `TestKubeFailClosed` | 셸이 시작된 뒤 코어나 애드온이 망가지는 모든 경우가 bash, zsh, fish에서 0이 아닌 종료 코드의 거부로 끝나고, kubectl은 절대 불리지 않아요. 코어를 지우거나 실행할 수 없게 함, `mktemp` 없음, 애드온을 끄거나 지우거나 프로그램이 아닌 것으로 바꿈, 마지막 정상 스냅숏 없이 `config.yaml`을 읽을 수 없게 함이 그 경우예요. |
 | `TestKubeInitStub` | 셸 시작 쪽 절반. 첫 시작이 `failclosed-wraps.json`을 모드 0600으로 써요. 애드온 바이너리가 없어지면 다음 시작은 거부하는 `kubectl`을 정의하고, 경고를 한 번 내고, `kubectl-ordinary`는 그대로 동작하게 두고, `mw_kube_prompt`를 `[k8s:?]` 대역으로 정의해요. 애드온을 끄면 평범한 kubectl이 돌아와요. |
+| `TestKubeInitGuard`, `TestKubeInitGuardConfig`, `TestKubeInitGuardNeverLoaded` | kube가 켜져 있는 동안 bash, zsh, fish의 어떤 셸 시작도 평범한 `kubectl`을 진짜 바이너리에 넘기지 않아요. 모르는 wrap 방식, `core.entry_name: kubectl`, `kubectl`로 이름 붙인 탈출구에서도 가드가 남아요. 1 MiB가 넘는 `config.yaml`과, 스냅숏 없이 망가진 설정은 기록으로 만든 거부하는 대역 함수를 받아요. `addons enable kube`가 `fail_closed: true`를 쓰고, 바이너리와 기록을 지운 다음 시작도 거부해요. 언제나 `kubectl-ordinary`는 가짜에 닿아요. 다시 쓸 검사는 `wantGuardWrapper`, `wantRefusingStub`, `wantHatch`예요. |
+| `TestKubePromptPercent` | zsh에서 프롬프트 색인 이름의 `%`가 `mw_kube_prompt --ps1`을 `print -P`로 펼쳐도 적힌 그대로 보여요. 그래서 이름이 프롬프트 모양을 바꿀 수 없어요. |
 | `TestKubeWrapOriginal`, `TestKubeScriptRun` | 두 wrap 방식 모두에서 원래 kubectl에 닿을 수 있고, 터미널 없이 코어를 통해 가드를 부르는 스크립트는 막혀요. |
 | `TestKubeConfirmTTY` | 이름 입력 확인에는 터미널 앞의 사람만 답할 수 있어요. 정확한 이름은 실행되고, 뒤에 붙은 공백과 Ctrl-C는 종료 코드 1로 취소하고, stdin의 파이프는 답할 수 없고, `2>/dev/null`로 배너를 숨길 수 없고, `kubectl apply -f -`는 여전히 stdin을 바이트 그대로 받고, 백그라운드 작업이나 제어 터미널이 없는 프로세스는 곧바로 막혀요. |
 | `TestKubePolicy`, `TestKubeContext` | 살아 있는 래퍼를 통한 정책(block, warn, allow, 드라이 런, 프로덕션이 아닌 클러스터)과, 인자 맨 앞에 넣는 고정된 컨텍스트. |
@@ -655,7 +657,7 @@ kube 애드온은 가드예요. 그래서 테스트는 무엇을 실행하는지
 
 가드의 스캐너는 같은 kubectl에서 생성한 표로 argv를 읽고, 이 표는 절대 손으로 쓰지 않아요. `internal/kubeaddon/optable_gen.go`와 `internal/kubeaddon/testdata/oracle/kubectl-v1.37.3.json`이에요. `make gen-kube-oracle`이 세 단계로 만들어요.
 
-1. `tools/kube-oracle -fetch`가 dl.k8s.io에서 linux/amd64와 linux/arm64용 kubectl을 받아요. 공개된 `.sha256` 파일과 바이너리가 둘 다 `pins`에 고정된 sha256과 맞지 않으면 거부하고, 맞지 않으면 Docker는 시작하지도 않아요.
+1. `tools/kube-oracle -fetch`가 dl.k8s.io에서 linux/amd64와 linux/arm64용 kubectl을 받아요. 공개된 `.sha256` 파일과 바이너리가 둘 다 `pins`에 고정된 sha256과 맞지 않으면 거부하고, 맞지 않으면 Docker는 시작하지도 않아요. 서버는 연결하고 헤더를 보내는 데 16초를 받고(`fetchTimeout`), 내려받기 전체는 10분까지 걸려도 돼요(`transferTimeout`). 그래서 느린 VPN이나 프록시에서도 실패하지 않아요.
 2. `tools/kube-oracle -pack`이 Docker 엔진의 아키텍처에 맞는 바이너리와 `introspect.sh`를 tar 하나로 묶어 `alpine:3` 컨테이너에 흘려보내요. 이 컨테이너에는 네트워크도, 권한도 없고, 루트는 읽기 전용이고, 사용자는 1000이고, 호스트 마운트가 없어요. 스크립트는 kubectl만 실행하고(`options`, `__complete`, `apply --help`) 본 것을 출력해요.
 3. `tools/kube-oracle -out .`이 그 출력을 Go로 파싱하고 검사한 뒤, 두 파일을 모두 쓰거나 아무것도 쓰지 않아요.
 

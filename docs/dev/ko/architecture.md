@@ -43,14 +43,14 @@ bash에서는 `eval "$(my-workspace init bash)"`로 함수를 정의하고, zsh�
 `my-workspace init <shell>`은 새 셸이 열릴 때마다 실행돼요. 그래서 빨라야 하고, 어떤 경우에도 셸을 망가뜨리면 안 돼요. 일곱 단계로 동작해요.
 
 1. 설정, 상태, 캐시, 애드온 디렉터리를 정해요(`internal/paths`). `MW_CONFIG_DIR`, `MW_STATE_DIR`, `MW_CACHE_DIR`, `MW_ADDON_DIR`가 XDG 기본값보다 우선하고, 빈 값은 설정하지 않은 것으로 봐요.
-2. `config.yaml`을 가드를 거쳐 읽어요. 가드는 심볼릭 링크를 따라가지만, 현재 사용자 소유의 일반 파일이고 1 MiB 이하여야 통과시켜요. 파일이 없거나 비었거나 주석뿐이면 내장 기본값을 써요.
-3. 쓸 수 없는 파일도 있어요. 파싱이 안 되거나, 키가 중복되거나, 타입이나 기간 값이 틀렸거나, 스키마가 더 새로운 경우예요. 이때 init은 캐시에 저장해 둔 [마지막 정상 init](../../site/ko/glossary.html#last-good-init) 스크립트를 다시 내보내고, 저장된 것이 없으면 진입 함수만 등록해요.
+2. `config.yaml`을 가드를 거쳐 읽어요. 가드는 심볼릭 링크를 따라가지만, 현재 사용자 소유의 일반 파일이고 1 MiB 이하여야 통과시켜요. 파일이 없거나 비었거나 주석뿐이면 내장 기본값을 써요. 읽을 수 없는 파일도 기본값을 쓰고, fail-closed 기록에 있는 모든 애드온의 거부하는 대역 함수를 더해요([닫힌 쪽으로 실패하기](addon-protocol.md#failing-closed) 참고).
+3. 쓸 수 없는 파일도 있어요. 파싱이 안 되거나, 키가 중복되거나, 타입이나 기간 값이 틀렸거나, 스키마가 더 새로운 경우예요. 이때 init은 캐시에 저장해 둔 [마지막 정상 init](../../site/ko/glossary.html#last-good-init) 스크립트를 다시 내보내고, 그 스크립트가 지키지 않는 기록된 fail-closed 애드온의 거부하는 대역 함수를 붙여요. 저장된 것이 없으면 진입 함수와 기록된 모든 애드온의 대역 함수를 등록해요.
 4. 켜 둔 애드온마다 이름순으로 실행 파일을 찾고, 경로, 크기, 수정 시각, inode, 프로토콜을 키로 하는 캐시에서 매니페스트를 읽어요. 캐시에 없으면 애드온의 `__manifest` 동사를 별도 프로세스 그룹에서 실행해요. 이 호출에는 `core.addon_timeout` 기한(기본 2초)이 걸려요. stdin은 닫고, stderr는 버리고, stdout은 64 KiB로 제한해요. 매니페스트가 요청하면(`init.emit`) 같은 제한 아래 `__init --shell <shell>`도 호출해요.
-5. 함수 이름을 정해요. 진입 이름과 애드온 명령마다의 이름 요청을 모두 모으고, 두 번 요청된 이름은 요청한 쪽 모두에서 빼요. 남은 이름은 문자 집합 규칙을 통과해야 해요. 예약된 내부 이름, 그 셸의 내장 명령과 예약어, 생성된 코드가 스스로 쓰는 단어와 겹쳐서도 안 돼요.
+5. 함수 이름을 정해요. 진입 이름과 애드온 명령마다의 이름 요청을 모두 모으고, 두 번 요청된 이름은 요청한 쪽 모두에서 빼요. 다만 요청한 쪽 하나가 fail-closed 래퍼면 그 래퍼가 이름을 지켜요. 남은 이름은 문자 집합 규칙을 통과해야 해요. 예약된 내부 이름, 그 셸의 내장 명령과 예약어, 생성된 코드가 스스로 쓰는 단어와 겹쳐서도 안 돼요.
 6. 진입 함수, 공용 완성기, 애드온 명령마다 함수 하나와 그 뒤의 완성기 스텁, 그리고 init 디렉티브를 렌더링해요. init 디렉티브는 init 컨텍스트에서 검증하는데, 이 컨텍스트는 `cd`와 `path_remove`를 거부해요.
 7. `config.yaml`이 파싱되고 켜 둔 애드온을 모두 불러왔다면, 그 스크립트를 해당 셸의 마지막 정상 스냅숏으로 저장해요.
 
-문제는 하나마다 [stderr](../../site/ko/glossary.html#stdout-and-stderr)에 경고 한 줄로 나오고, 제어 문자는 지워져요. stdout에는 스크립트만 나가요. `MW_DISABLE`을 빈 값도 `0`도 아닌 값으로 설정하면 init은 아무것도 출력하지 않아요. 생성 중에 패닉이 나도 복구돼요. 이때 init은 진입 함수만 내보내고, 내부 오류를 알리는 한 줄을 덧붙여요.
+문제는 하나마다 [stderr](../../site/ko/glossary.html#stdout-and-stderr)에 경고 한 줄로 나오고, 제어 문자는 지워져요. stdout에는 스크립트만 나가요. `MW_DISABLE`을 빈 값도 `0`도 아닌 값으로 설정하면 init은 아무것도 출력하지 않아요. 생성 중에 패닉이 나도 복구돼요. 이때 init은 진입 함수와 fail-closed 기록의 거부하는 대역 함수를 내보내고, 내부 오류를 알리는 한 줄을 덧붙여요.
 
 ## 명령 실행
 
@@ -192,7 +192,7 @@ kube 애드온(`my-workspace-kube`, 로직은 `internal/kubeaddon`)은 rbt 애�
 | 셸 함수(`wrap-failclosed`) | 코어 바이너리를 실행할 수 없거나 임시 파일을 만들 수 없음 | 탈출구 이름을 알려 주는 거부 메시지, 종료 코드 127 또는 1 |
 | `run --wrap kubectl --fail-closed` | 디렉터리나 `config.yaml`을 쓸 수 없음, 애드온이 켜져 있지 않거나 없거나 시작하지 못함, 코어가 자기 자신을 찾지 못함, 디렉티브 채널을 만들 수 없음 | `refusing to run kubectl`과 `kubectl fails closed; see: my-workspace doctor`, 실패 자체의 종료 코드(78, 127, 70 또는 1) |
 | 애드온 | 패닉, 깨진 `kube.yaml`, 알아볼 수 없는 대상 | 패닉이면 `internal error; refusing to run kubectl`, 나머지는 막혔다는 메시지, 종료 코드 1 |
-| 셸 시작 | 애드온이 불러와지지 않아서 init에 매니페스트가 없음 | `failclosed-wraps.json`으로 만든 거부하는 대역 함수, 셸 시작 때 경고 하나, `doctor`의 `addons.stub` 경고 |
+| 셸 시작 | 애드온이 불러와지지 않았거나, `config.yaml`을 쓸 수 없거나, 설정 실수로 래퍼가 빠질 상황 | `failclosed-wraps.json`과 `config.yaml`의 `fail_closed` 표시로 만든 거부하는 대역 함수, 또는 제 이름을 지킨 래퍼. 셸 시작 때 두 줄, `doctor`의 `addons.stub` 경고 |
 
 탈출구(기본 이름 `kubectl-ordinary`)는 어느 경우에도 진짜 kubectl을 실행하고, `my-workspace addons disable kube`는 가드와 대역 함수를 함께 없애요. rbt와 달리 이 가드에는 중첩 호출을 위한 우회로가 없어요. 가드가 지키는 것은 init이 돈 셸에서 사용자가 입력하는 명령이에요. 스크립트, `helm`, `k9s`처럼 kubectl 바이너리를 직접 실행하는 프로그램은 지키지 않고, `doctor`와 사용자 안내 모두 이 점을 알려 줘요.
 
@@ -382,7 +382,7 @@ bash, zsh, fish에서 함수 이름을 입력하고 Tab을 누르면 완성이 �
 6. 그다음 옛 바이트와 새 바이트를 모두 `config.Load`에 통과시키고, 전체 `Config`가 옛 설정에 의도한 편집만 더한 것과 같아야 해요. 아니면 아무것도 쓰지 않아요. 위치 기반 패치가 포기했다면 대신 옛 파일을 백업 폴더에 저장한 뒤 노드 트리를 고쳐요(불리언과 문자열에 알맞은 태그를 붙이는 `yamlio.SetPathTagged`와 `MapSetTagged`). 주석과 키 순서는 지키지만 빈 줄은 정리돼요. 명령이 그렇다고 알리고 백업 위치도 알려 줘요.
 7. `open a new shell or run 'exec $SHELL'`로 끝나요. 함수는 init이 실행될 때 정의되기 때문이에요.
 
-`addons disable NAME`은 같은 방식으로 `enabled`만 바꾸고 애드온의 명령과 설정은 그대로 둬요. `addons rename NAME id=new`는 같은 경로와 같은 충돌 검사로, 매니페스트의 id에 맞춰 명령 이름 하나를 써요.
+닫힌 쪽으로 실패하는 wrap이면 enable은 그 wraps 블록에 `fail_closed: true`도 쓰고(`failClosedEdits`, 이미 켜진 애드온에도 써요), `failclosed-wraps.json`에 애드온을 기록해요(`initgen.SaveFailClosedEntry`). `addons disable NAME`은 같은 방식으로 `enabled`만 바꾸고, 애드온의 명령과 설정은 그대로 두며, 그 기록 항목을 지워요. `addons rename NAME id=new`는 같은 경로와 같은 충돌 검사로, 매니페스트의 id에 맞춰 명령 이름 하나를 써요.
 
 ## 설정 파일 편집
 
