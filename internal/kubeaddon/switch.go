@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/pflag"
 
@@ -29,14 +30,15 @@ func init() {
 }
 
 // switchSpec is the one definition of the switch command: its help, usage
-// errors and flags. unset receives --unset.
-func switchSpec(name string, unset *bool) addonsdk.CommandSpec {
+// errors and flags. unset receives --unset, global --global.
+func switchSpec(name string, unset, global *bool) addonsdk.CommandSpec {
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.BoolVar(unset, "unset", false, "drop this terminal's cluster; it follows ~/.kube/config again")
+	fs.BoolVar(global, "global", false, "also point ~/.kube/config at it, for every terminal")
 	return addonsdk.CommandSpec{
 		Summary:  "switch this terminal to a cluster; no name opens the picker",
-		Usage:    "[<name>] [--unset]",
-		Examples: []string{"dev-us", "prod", "--unset"},
+		Usage:    "[<name>] [--global] [--unset]",
+		Examples: []string{"dev-us", "prod", "dev-us --global", "--unset"},
 		Flags:    fs,
 		MinArgs:  0,
 		MaxArgs:  1,
@@ -54,19 +56,27 @@ var pickFn = func(a *App, req protocol.PickRequest) (string, error) { return a.C
 // protocol.PickExitNoTTY. A cluster whose kubeconfig is missing is refused with
 // the re-add hint and no directive (D-06). The switch itself is three export
 // directives for this terminal only (KUBE-02, D-14); --unset removes them
-// (D-28). Namespaces are not touched (D-18).
+// (D-28). Namespaces are not touched (D-18). --global also points
+// ~/.kube/config at the cluster's file for every terminal (KUBE-03, D-05).
 func (a *App) switchCluster(args []string) int {
-	var unset bool
-	spec := switchSpec(a.name("switch"), &unset)
+	var unset, global bool
+	spec := switchSpec(a.name("switch"), &unset, &global)
 	args, code, done := spec.Parse(a.Ctx, "switch", args, a.Stdout, a.Stderr)
 	if done {
 		return code
 	}
 	if unset {
+		if global {
+			return spec.UsageError(a.Stderr, a.Ctx, "switch", errors.New("--unset and --global do not go together"))
+		}
 		if len(args) > 0 {
 			return spec.UsageError(a.Stderr, a.Ctx, "switch", errors.New("--unset takes no cluster name"))
 		}
 		return a.unsetCluster()
+	}
+	to := a.switchTo
+	if global {
+		to = a.switchGlobalTo
 	}
 	r, err := LoadRegistry(a.Ctx.AddonConfig)
 	if err != nil {
@@ -91,14 +101,14 @@ func (a *App) switchCluster(args []string) int {
 		return 1
 	case 1:
 		if query != "" {
-			return a.switchTo(cands[0])
+			return to(cands[0])
 		}
 	}
 	c, code := a.pickCluster(cands, query)
 	if code != 0 {
 		return code
 	}
-	return a.switchTo(c)
+	return to(c)
 }
 
 // resolveClusters is the clusters query selects: the one whose name is exactly
@@ -173,6 +183,15 @@ func prodCell(c Cluster) string {
 // switchTo exports the three variables for c after checking that its
 // kubeconfig is still a file (D-06), and says where the terminal went.
 func (a *App) switchTo(c Cluster) int {
+	if !a.fileOK(c) {
+		return 1
+	}
+	return a.exportCluster(c)
+}
+
+// fileOK checks that c's kubeconfig is still a regular file (D-06); when not,
+// it refuses on two lines with the re-add hint.
+func (a *App) fileOK(c Cluster) bool {
 	name := matcher.Sanitize(c.Name)
 	if fi, err := os.Stat(c.Kubeconfig); err != nil || !fi.Mode().IsRegular() {
 		why := "is missing"
@@ -181,8 +200,101 @@ func (a *App) switchTo(c Cluster) int {
 		}
 		a.errf("%s: %s %s\n", name, matcher.Sanitize(c.Kubeconfig), why)
 		a.errf("fix it with: %s add %s NEWPATH\n", a.name("kube"), name)
+		return false
+	}
+	return true
+}
+
+// switchGlobalTo is kc NAME --global (KUBE-03, D-05): after the D-06 check, a
+// production cluster asks for its typed name on the terminal (no terminal
+// refuses, D-13); then ~/.kube/config is swapped to the cluster's file under
+// the global lock and the name recorded, the user is told where a real file's
+// backup is (or what an unregistered link pointed at), and this terminal
+// switches too, with the same exports as kc NAME.
+func (a *App) switchGlobalTo(c Cluster) int {
+	if !a.fileOK(c) {
 		return 1
 	}
+	if c.IsProduction() {
+		ok, haveTTY := typedName(a.globalBanner(c), c.Name)
+		switch {
+		case !haveTTY:
+			a.errf("blocked: no terminal to confirm on\n")
+			return 1
+		case !ok:
+			a.errf("cancelled\n")
+			return 1
+		}
+	}
+	backup, previous, err := globalSwitch(a.StateDir, a.Home, c)
+	if backup != "" {
+		// Said even when the swap then failed: the backup exists either way.
+		a.errf("your previous ~/.kube/config is saved as\n")
+		a.errf("  %s\n", matcher.Sanitize(collapseHome(backup, a.Home)))
+	}
+	var serr *stateError
+	switch {
+	case errors.As(err, &serr):
+		a.errf("warning: %v\n", serr)
+	case err != nil:
+		a.errf("%v\n", err)
+		return 1
+	}
+	if previous != "" && !a.registeredFile(previous) {
+		a.errf("~/.kube/config no longer points at\n")
+		a.errf("  %s (that file is untouched)\n", matcher.Sanitize(collapseHome(previous, a.Home)))
+	}
+	if code := a.exportCluster(c); code != 0 {
+		return code
+	}
+	a.errf("~/.kube/config now points at it (every terminal without its own)\n")
+	return 0
+}
+
+// globalBanner is the confirm text of a production global switch (D-13,
+// D-26), written to the terminal by typedName.
+func (a *App) globalBanner(c Cluster) string {
+	prod := "PRODUCTION"
+	if a.Getenv("NO_COLOR") == "" {
+		prod = "\x1b[1;31mPRODUCTION\x1b[0m"
+	}
+	head := "  " + prod + "  " + matcher.Sanitize(c.Name)
+	if c.Server != "" {
+		head += "  (" + matcher.Sanitize(c.Server) + ")"
+	}
+	return "\n" + head + "\n  every terminal will use it (~/.kube/config)" +
+		"\n\n  Type the cluster name to run it, or press Enter to cancel:\n  > "
+}
+
+// registeredFile reports whether path (a symlink's text, relative to ~/.kube
+// when not absolute) is the kubeconfig file of a registered cluster. An
+// unreadable registry knows no file.
+func (a *App) registeredFile(path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(a.Home, ".kube", path)
+	}
+	r, err := LoadRegistry(a.Ctx.AddonConfig)
+	if err != nil {
+		return false
+	}
+	pfi, perr := os.Stat(path)
+	for _, c := range r.Clusters {
+		if c.Kubeconfig == path {
+			return true
+		}
+		if perr == nil {
+			if cfi, err := os.Stat(c.Kubeconfig); err == nil && os.SameFile(pfi, cfi) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// exportCluster emits the three exports for c and says where the terminal
+// went.
+func (a *App) exportCluster(c Cluster) int {
+	name := matcher.Sanitize(c.Name)
 	prod, tag := "0", ""
 	if c.IsProduction() {
 		prod, tag = "1", " (PROD)"
