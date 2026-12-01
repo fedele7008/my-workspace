@@ -925,16 +925,20 @@ remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N]
 <span class="e">kubectl: KUBECONFIG lists several files</span>
 <span class="e">kubectl: an unknown target counts as production</span></code></pre>
 </figure>
-<p>가운데 줄이 이유예요. <code>no kubeconfig file exists</code>, <code>no current context is set</code>, <code>the context is not defined in the kubeconfig</code>, <code>a target flag may be the value of another flag</code>, <code>the context name cannot be typed safely</code> 같은 것이 있어요. 가드가 컨텍스트를 읽을 수 있으면 대신 <code>UNKNOWN TARGET (treated as production)</code> 질문이 나오고, 컨텍스트 이름을 입력하면 돼요.</p>
+<p>가운데 줄이 이유예요. <code>no kubeconfig file exists</code>, <code>no current context is set</code>, <code>the context is not defined in the kubeconfig</code>, <code>a target flag may be the value of another flag</code>, <code>a kuberc default may change the target</code>, <code>the context name cannot be typed safely</code> 같은 것이 있어요. 가드가 컨텍스트를 읽을 수 있으면 대신 <code>UNKNOWN TARGET (treated as production)</code> 질문이 나오고, 컨텍스트 이름을 입력하면 돼요.</p>
 <p><strong>원인:</strong> 가드가 kubeconfig와 컨텍스트를 내 클러스터 중 하나와 맞추지 못했고, 물어볼 컨텍스트의 이름조차 알 수 없었어요. 알아낼 수 없는 대상은 프로덕션으로 쳐요.</p>
 <p><strong>해결:</strong> <code>kc NAME</code>으로 터미널을 등록된 클러스터에 맞추거나, <code>kube add NAME FILE</code>로 파일을 등록하세요. <code>KUBECONFIG</code>에는 목록이 아니라 파일 하나만 두세요. 읽기만 하는 명령은 그래도 실행돼요. <a href="addon-kube.html#guard-unknown-targets">알 수 없는 대상</a>을 보세요.</p>
+<h3 id="target-changed"><a class="anchor" href="#target-changed">blocked: the target changed while confirming</a></h3>
+<p><strong>증상:</strong> 이름을 입력했는데 <code>kubectl: blocked: the target changed while confirming</code>이 나오고 종료 코드는 1이며 kubectl은 실행되지 않아요.</p>
+<p><strong>원인:</strong> 질문이 열려 있는 동안 kubectl이 쓸 클러스터가 바뀌었어요. 다른 터미널에서 <code>kc OTHER --global</code>을 실행했거나, 무언가가 kubeconfig의 컨텍스트를 바꿨어요. 입력한 이름이 더는 대상을 가리키지 않아요.</p>
+<p><strong>해결:</strong> 명령을 다시 실행하고 새 배너를 읽으세요. <a href="addon-kube.html#guard-typed-name">클러스터 이름 입력하기</a>를 보세요.</p>
 <h3 id="blocked-by-policy"><a class="anchor" href="#blocked-by-policy">정책으로 막혔거나 정책 경고가 나올 때</a></h3>
 <p><strong>증상:</strong> <code>kubectl: blocked: delete is blocked on prod-eu by policy</code>와 종료 코드 1이 나오거나, kubectl이 실행되기 전에 <code>kubectl: warning: scale on production prod-eu (policy warn)</code>이 나와요.</p>
 <p><strong>원인:</strong> <code>kube.yaml</code>의 <code>policy</code> 맵이 이 클러스터나 모든 프로덕션 클러스터에 대해 그 동사를 <code>block</code>이나 <code>warn</code>으로 정해 뒀어요.</p>
 <p><strong>해결:</strong> 원하는 동작이 아니면 <code>my-workspace config edit kube</code>로 맵을 바꾸세요. 한 번만 필요하다면 <code>kubectl-ordinary</code>가 가드를 건너뛰어요. <a href="addon-kube.html#policies">정책</a>을 보세요.</p>
 <h3 id="kube-yaml-is-invalid"><a class="anchor" href="#kube-yaml-is-invalid">kube.yaml을 읽을 수 없거나 잘못되었을 때</a></h3>
 <p><strong>증상:</strong> <code>kubectl: warning: kube.yaml cannot be read or is invalid (see: kube ls)</code>가 나오고, 프로덕션이 아니라고 표시한 클러스터까지 모든 클러스터에서 위험한 명령이 막혀요. <code>kube ls</code>가 <code>kube: kube.yaml line 10: production must be true or false</code>처럼 문제를 알려 줘요.</p>
-<p><strong>원인:</strong> 실수가 있는 파일은 절대 믿지 않기 때문에 모든 대상을 프로덕션으로 쳐요. 이 파일은 엄격해요. 같은 키를 두 번 쓰거나, <code>true</code> 대신 <code>yes</code>를 쓰거나, 모르는 색이나 동작을 쓰거나, 상대 경로를 쓰면 실수예요.</p>
+<p><strong>원인:</strong> 실수가 있는 파일은 절대 믿지 않기 때문에 모든 대상을 프로덕션으로 쳐요. 이 파일은 엄격해요. 같은 키를 두 번 쓰거나, 모르는 키를 쓰거나, <code>true</code> 대신 <code>yes</code>를 쓰거나, 모르는 색이나 동작을 쓰거나, 상대 경로를 쓰면 실수예요.</p>
 <p><strong>해결:</strong> <code>my-workspace config edit kube</code>로 여세요. 오류마다 줄 번호를 보여 주고, 저장하기 전에 파일을 검사해요. 그다음 프롬프트도 따라오도록 <code>kube status</code>를 실행하세요. <code>my-workspace doctor</code>도 오류를 모두 보여 줘요. <a href="configuration.html#kube-yaml">kube.yaml</a>을 보세요.</p>
 <h3 id="the-prompt-shows-a-question-mark"><a class="anchor" href="#the-prompt-shows-a-question-mark">프롬프트에 빨간 [k8s:?]가 보일 때</a></h3>
 <p><strong>증상:</strong> 프롬프트에서 클러스터가 보이던 자리에 빨간 <code>[k8s:?]</code>가 보여요.</p>
@@ -961,7 +965,7 @@ remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N]
 <li>탈출구인 <code>kubectl-ordinary</code></li>
 <li>함수가 없는 스크립트와 비대화형 셸</li>
 <li>helm, k9s, kubectx, stern 등 kubeconfig를 읽는 다른 모든 도구</li>
-<li>대상을 바꿀 수 있는 기본값을 뺀 kuberc 별칭과 기본값</li>
+<li>대상을 바꿀 수 있는 것(그리고 드라이 런 예외를 끝내는 <code>raw</code>, <code>edit</code> 기본값)을 뺀 kuberc 별칭과 기본값</li>
 <li><code>kube prod off</code>로 프로덕션이 아니라고 표시한 클러스터, 그리고 정책에서 <code>allow</code>로 정한 동사</li>
 <li>평범한 <code>kubectl</code>이 가드가 아닌 나란히 두기 방식</li>
 </ul>

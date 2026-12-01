@@ -925,16 +925,20 @@ remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N]
 <span class="e">kubectl: KUBECONFIG lists several files</span>
 <span class="e">kubectl: an unknown target counts as production</span></code></pre>
 </figure>
-<p>The middle line is the reason, such as <code>no kubeconfig file exists</code>, <code>no current context is set</code>, <code>the context is not defined in the kubeconfig</code>, <code>a target flag may be the value of another flag</code> or <code>the context name cannot be typed safely</code>. When the guard can read a context, you get the <code>UNKNOWN TARGET (treated as production)</code> question instead, and type the context name.</p>
+<p>The middle line is the reason, such as <code>no kubeconfig file exists</code>, <code>no current context is set</code>, <code>the context is not defined in the kubeconfig</code>, <code>a target flag may be the value of another flag</code>, <code>a kuberc default may change the target</code> or <code>the context name cannot be typed safely</code>. When the guard can read a context, you get the <code>UNKNOWN TARGET (treated as production)</code> question instead, and type the context name.</p>
 <p><strong>Why:</strong> the guard could not match the kubeconfig and context to one of your clusters, and could not even name the context to ask about. A target it cannot identify counts as production.</p>
 <p><strong>Fix:</strong> point the terminal at a registered cluster with <code>kc NAME</code>, or register the file with <code>kube add NAME FILE</code>. Use one file in <code>KUBECONFIG</code>, not a list. Commands that only read still run. See <a href="addon-kube.html#guard-unknown-targets">Unknown targets</a>.</p>
+<h3 id="target-changed"><a class="anchor" href="#target-changed">blocked: the target changed while confirming</a></h3>
+<p><strong>You see:</strong> you typed the name, then <code>kubectl: blocked: the target changed while confirming</code>, exit 1, and kubectl does not run.</p>
+<p><strong>Why:</strong> while the question was open, the cluster kubectl would use changed: another terminal ran <code>kc OTHER --global</code>, or something switched the kubeconfig's context. The name you typed no longer describes the target.</p>
+<p><strong>Fix:</strong> run the command again and read the new banner. See <a href="addon-kube.html#guard-typed-name">Typing the cluster name</a>.</p>
 <h3 id="blocked-by-policy"><a class="anchor" href="#blocked-by-policy">blocked by policy, or a policy warning</a></h3>
 <p><strong>You see:</strong> <code>kubectl: blocked: delete is blocked on prod-eu by policy</code> with exit 1, or <code>kubectl: warning: scale on production prod-eu (policy warn)</code> before kubectl runs.</p>
 <p><strong>Why:</strong> a <code>policy</code> map in <code>kube.yaml</code> sets <code>block</code> or <code>warn</code> for that verb, for this cluster or for all production clusters.</p>
 <p><strong>Fix:</strong> if that is not what you want, change the map with <code>my-workspace config edit kube</code>. For a one-off, <code>kubectl-ordinary</code> skips the guard. See <a href="addon-kube.html#policies">Policies</a>.</p>
 <h3 id="kube-yaml-is-invalid"><a class="anchor" href="#kube-yaml-is-invalid">kube.yaml cannot be read or is invalid</a></h3>
 <p><strong>You see:</strong> <code>kubectl: warning: kube.yaml cannot be read or is invalid (see: kube ls)</code>, and risky commands are blocked on every cluster, even those marked not production. <code>kube ls</code> names the problem, such as <code>kube: kube.yaml line 10: production must be true or false</code>.</p>
-<p><strong>Why:</strong> a file with a mistake is never trusted, so every target counts as production. The file is strict: a key written twice, <code>yes</code> instead of <code>true</code>, an unknown color or action, or a relative path is a mistake.</p>
+<p><strong>Why:</strong> a file with a mistake is never trusted, so every target counts as production. The file is strict: a key written twice, a key it does not know, <code>yes</code> instead of <code>true</code>, an unknown color or action, or a relative path is a mistake.</p>
 <p><strong>Fix:</strong> open it with <code>my-workspace config edit kube</code>, which shows each error with its line and checks the file before it saves. Then run <code>kube status</code> so the prompt catches up. <code>my-workspace doctor</code> lists every error too. See <a href="configuration.html#kube-yaml">kube.yaml</a>.</p>
 <h3 id="the-prompt-shows-a-question-mark"><a class="anchor" href="#the-prompt-shows-a-question-mark">The prompt shows a red [k8s:?]</a></h3>
 <p><strong>You see:</strong> <code>[k8s:?]</code> in red where your prompt shows the cluster.</p>
@@ -961,7 +965,7 @@ remove prod-7.3 (~/work/prod-7.3)? the folder is not touched [y/N]
 <li><code>kubectl-ordinary</code>, the escape hatch;</li>
 <li>scripts and non-interactive shells, which do not have the function;</li>
 <li>helm, k9s, kubectx, stern and every other tool that reads a kubeconfig;</li>
-<li>kuberc aliases and defaults, apart from defaults that may change the target;</li>
+<li>kuberc aliases and defaults, apart from those that may change the target (and <code>raw</code> or <code>edit</code> defaults, which end the dry-run exception);</li>
 <li>a cluster marked not production with <code>kube prod off</code>, and verbs a policy sets to <code>allow</code>;</li>
 <li>side-by-side mode, where plain <code>kubectl</code> is not the guard.</li>
 </ul>

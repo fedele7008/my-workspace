@@ -311,6 +311,8 @@ imported 1 cluster(s), skipped 2
 <li><code>kube prod off NAME</code> asks <code>Turn off the production guard for NAME? [y/N]</code> and then stops guarding the cluster. Without a terminal it refuses unless you add <code>--yes</code>.</li>
 <li><code>kube prod on NAME</code> turns the guard back on at once, with no question (<code>prod-eu is production: kubectl asks before risky commands</code>).</li>
 <li>Adding a registered name again, for example to fix a moved file, makes it production again. Turn the flag off again if you need to.</li>
+<li>A cluster that is not production is trusted only while its context still reaches the server <code>kube add</code> recorded. If the context now leads to another server, for example after <code>kubectl config set-cluster</code>, the guard treats the target as unknown and says <code>the context's server is not the one kube add recorded</code>. Check that it is the cluster you meant, then run <code>kube add NAME FILE</code> again. A production cluster keeps asking for its name, and its banner notes the changed server.</li>
+<li>When two names point at the same file and context, the production one wins, whatever their order.</li>
 </ul>
 <p>The guard never asks anything on a cluster that is not production.</p>
 <h2 id="switch-this-terminal"><a class="anchor" href="#switch-this-terminal">Switching this terminal</a></h2>
@@ -420,7 +422,7 @@ prod-eu is production: the prompt shows it in red</code></pre>
 <p>The guard never reads your stdin, so <code>kubectl apply -f -</code> still gets its input unchanged. kubectl's own output and exit status reach you as they are.</p>
 <h3 id="guard-read-only"><a class="anchor" href="#guard-read-only">Commands that only read</a></h3>
 <p>These run without a question, even on production: <code>get</code>, <code>describe</code>, <code>logs</code>, <code>top</code>, <code>explain</code>, <code>api-resources</code>, <code>api-versions</code>, <code>version</code>, <code>cluster-info</code>, <code>diff</code>, <code>events</code>, <code>wait</code>, <code>config view</code>, <code>auth can-i</code>, <code>rollout status</code>, <code>rollout history</code>, help (<code>-h</code>, <code>--help</code>) and Tab completion, and a few more of the same kind. <code>port-forward</code> and <code>proxy</code> are allowed too. Commands that only change your local kubeconfig, such as <code>config use-context</code>, never ask.</p>
-<p>The guard reads kubectl's words the way kubectl does, so flags in front of the verb do not hide it: <code>kubectl -n shop delete pod web-0</code> is still a delete.</p>
+<p>The guard reads kubectl's words the way kubectl does, so flags in front of the verb do not hide it: <code>kubectl -n shop delete pod web-0</code> is still a delete. The same goes for flags between a verb and its sub-verb: <code>kubectl rollout --to-revision=2 undo</code> is a <code>rollout undo</code>, and kubectl's short names such as <code>create deploy</code> count as the full sub-verb. Short flags written together, such as <code>-its</code>, are read one letter at a time, so a <code>-s</code> (<code>--server</code>) at the end still counts.</p>
 <h3 id="guard-confirm-verbs"><a class="anchor" href="#guard-confirm-verbs">Commands that ask first</a></h3>
 <p>On a production cluster these ask you to type the cluster's name: <code>delete</code>, <code>drain</code>, <code>scale</code>, <code>rollout restart</code>, <code>rollout undo</code>, <code>rollout pause</code>, <code>rollout resume</code>, <code>cordon</code>, <code>uncordon</code>, <code>taint</code>, <code>replace</code>, <code>patch</code>, <code>edit</code>, <code>apply</code>, <code>create</code>, <code>set</code>, <code>label</code>, <code>annotate</code>, <code>exec</code>, <code>cp</code>, <code>attach</code>, <code>debug</code>, <code>run</code>, <code>expose</code>, <code>autoscale</code>, <code>certificate approve</code>, <code>certificate deny</code>, <code>auth reconcile</code>, <code>apply edit-last-applied</code> and <code>apply set-last-applied</code>.</p>
 <p>A verb the guard does not know, and every kubectl plugin, asks too. Nothing is blocked or merely warned about by default; a <a href="#policies">policy</a> can change that per verb.</p>
@@ -439,11 +441,13 @@ deployment.apps/web scaled</code></pre>
 <ul>
 <li>Only the exact name runs the command. Anything else, an empty line or Ctrl-C prints <code>kubectl: cancelled</code> and exits 1. Your terminal stays usable after Ctrl-C.</li>
 <li>The banner and the answer go through your terminal (<code>/dev/tty</code>), not stdin and stderr. So <code>2&gt;/dev/null</code> cannot hide the question, and piped input can never answer it.</li>
+<li>Keys typed before the question appears, such as a pasted block or keys typed while kubectl starts, are thrown away. Only what you type after you see the banner can answer it.</li>
+<li>If the target changes while the question is open, for example because another terminal ran <code>kc OTHER --global</code>, the command is blocked with <code>kubectl: blocked: the target changed while confirming</code>.</li>
 <li>Only the command in the foreground can ask. A guard in a background job, a script, cron or CI has no terminal to ask on, so the command is blocked with <code>kubectl: blocked: no terminal to confirm on</code> and exit 1.</li>
-<li>Names, servers and words from your files are cleaned before they are shown, and a <code>user:password@</code> part of a server address is left out. A word with characters that cannot be shown appears as a placeholder.</li>
+<li>Names, servers and words from your files are cleaned before they are shown, and a <code>user:password@</code> part of a server address is left out. A word with characters that cannot be shown appears as a placeholder. The values of <code>--token</code>, <code>--password</code>, <code>--username</code> and <code>--client-key</code> appear as <code>&lt;redacted&gt;</code>; the command still runs with them.</li>
 </ul>
 <h3 id="guard-unknown-targets"><a class="anchor" href="#guard-unknown-targets">Unknown targets</a></h3>
-<p>When the guard cannot match the kubeconfig and context to one of your clusters, it treats the target as production. This happens with a kubeconfig you never registered, a <code>KUBECONFIG</code> that lists several files, <code>--kubeconfig</code>, <code>--server</code> or <code>--cluster</code> on the command line, a context that is not in the file, and a <a href="#not-covered">kuberc</a> default that may change the target. A risky command then asks for the <em>context</em> name kubectl would use:</p>
+<p>When the guard cannot match the kubeconfig and context to one of your clusters, it treats the target as production. This happens with a kubeconfig you never registered, a <code>KUBECONFIG</code> that lists several files, <code>--kubeconfig</code>, <code>--server</code> or <code>--cluster</code> on the command line, a context that is not in the file, and a cluster that is not production whose server changed. A <code>KUBECONFIG</code> that names the same file twice counts as one file, as it does for kubectl. A risky command then asks for the <em>context</em> name kubectl would use:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kubectl delete pod web-0
 
@@ -455,7 +459,7 @@ deployment.apps/web scaled</code></pre>
 
   Type the context name to run it, or press Enter to cancel:
   &gt; </code></pre>
-<figcaption>The second line says why the target is unknown. With the reason "a kuberc default may change the target", the context shown is the one from your kubeconfig, which the kuberc default may override.</figcaption>
+<figcaption>The second line says why the target is unknown.</figcaption>
 </figure>
 <p>When even the context cannot be read, or its name cannot be typed safely, the command is blocked without a question:</p>
 <figure class="term" data-ui>
@@ -464,9 +468,11 @@ deployment.apps/web scaled</code></pre>
 <span class="e">kubectl: no kubeconfig file exists</span>
 <span class="e">kubectl: an unknown target counts as production</span></code></pre>
 </figure>
-<p>A <code>kube.yaml</code> that cannot be read or has a mistake is never trusted, not even for clusters marked not production. Every target is then unknown, risky commands are blocked, and you see <code>kubectl: warning: kube.yaml cannot be read or is invalid (see: kube ls)</code>. Commands that only read still run.</p>
+<p>A <a href="#not-covered">kuberc</a> default or alias that may change the target is blocked the same way. kubectl may then use a context the guard never sees, so there is no name to ask for. The reason reads <code>a kuberc default may change the target</code> or <code>a kuberc alias may change the target</code>. Remove that setting, or run the command with <code>KUBERC=off</code> in front.</p>
+<p>A <code>kube.yaml</code> that cannot be read or has a mistake is never trusted, not even for clusters marked not production. Every target is then unknown, risky commands are blocked, and you see <code>kubectl: warning: kube.yaml cannot be read or is invalid (see: kube ls)</code>. Commands that only read still run, with the same warning, because a policy that tightens a read (such as <code>get: confirm</code>) cannot apply then.</p>
 <h3 id="guard-dry-run"><a class="anchor" href="#guard-dry-run">Dry runs</a></h3>
 <p><code>--dry-run=client</code> and <code>--dry-run=server</code> change nothing, so any known verb with one of them runs without a question. A bare <code>--dry-run</code> with no value counts as a real change and asks as usual.</p>
+<p>kubectl ignores the dry run in a few cases, and so does the guard: <code>delete</code>, <code>create</code> and <code>replace</code> with <code>--raw</code>, and <code>create --edit</code>, send the real request, so they ask as usual. So does a dry run of <code>delete</code>, <code>create</code> or <code>replace</code> when your kuberc sets <code>raw</code> or <code>edit</code> for it.</p>
 <h2 id="policies"><a class="anchor" href="#policies">Policies: allow, warn, confirm, block</a></h2>
 <p>A policy changes what the guard does for a verb on production. Write it in <code>kube.yaml</code> with <code>my-workspace config edit kube</code>, which checks the file before it saves. There are four actions:</p>
 <ul>
@@ -496,14 +502,15 @@ deployment.apps/web scaled</code></pre>
 <p>How the guard finds the action:</p>
 <ul>
 <li>A key is a verb, or a verb and its sub-verb, such as <code>delete</code> or <code>rollout restart</code>. The longer key wins: with <code>rollout: block</code> and <code>rollout restart: allow</code>, a restart runs and an undo is blocked.</li>
+<li>The sub-verb is found the way kubectl finds it, even behind flags: <code>rollout --to-revision=2 undo</code> answers to <code>rollout undo</code>, and <code>create deploy</code> to <code>create deployment</code>. When the guard cannot tell the sub-verb for sure, because a flag of <code>apply</code> or <code>create</code> it does not know comes first, the strictest of the group's keys applies.</li>
 <li>It looks in the cluster's map first, then in the top map, then in the built-in defaults. The first one that names the verb decides.</li>
 <li>A key for a whole group, such as <code>rollout</code>, covers the sub-verbs that change things, never those that only read: <code>rollout: block</code> leaves <code>rollout status</code> alone.</li>
 <li>A command that only reads can be tightened by naming it exactly, such as <code>get: confirm</code>.</li>
 <li>An unknown target uses the top map and the defaults, never a cluster's own map.</li>
-<li>Help, Tab completion and <code>--dry-run=client|server</code> always run, whatever a policy says. An unknown verb or a plugin cannot be named, so it always asks.</li>
+<li>Help, Tab completion and <code>--dry-run=client|server</code> always run, whatever a policy says (a dry run kubectl ignores does not count, see <a href="#guard-dry-run">Dry runs</a>). An unknown verb or a plugin cannot be named, so it always asks.</li>
 <li>Clusters that are not production are never guarded, so a policy never applies to them.</li>
 </ul>
-<p>The file is strict on purpose. A key written twice, an action other than the four above, a <code>production</code>, <code>pinned</code> or <code>copied</code> value other than <code>true</code> or <code>false</code> (so <code>yes</code> is refused), or an unknown color is a mistake, reported with its line, such as <code>kube.yaml line 10: production must be true or false</code>. All keys are listed in <a href="configuration.html#kube-yaml">kube.yaml</a>.</p>
+<p>The file is strict on purpose. A key written twice, an action other than the four above, a <code>production</code>, <code>pinned</code> or <code>copied</code> value other than <code>true</code> or <code>false</code> (so <code>yes</code> is refused), an unknown color, or a key the file does not know (a misspelled <code>polcy:</code>) is a mistake, reported with its line, such as <code>kube.yaml line 10: production must be true or false</code>. All keys are listed in <a href="configuration.html#kube-yaml">kube.yaml</a>.</p>
 <h2 id="wrap-modes"><a class="anchor" href="#wrap-modes">The escape hatch and wrap modes</a></h2>
 <p><code>kubectl-ordinary</code> always runs the real kubectl with no guard. Use it when you know what you are doing and do not want to be asked, or when the add-on is broken. It is the guard's escape hatch, and you can rename it in <code>config.yaml</code>.</p>
 <p>By default the add-on works in <a href="glossary.html#override-mode">override mode</a>: the guard takes the name <code>kubectl</code>. In <a href="glossary.html#side-by-side-mode">side-by-side mode</a> your <code>kubectl</code> stays the plain, unguarded program, and the guard is a second function, <code>kubectl-enhanced</code>:</p>
@@ -543,7 +550,8 @@ deployment.apps/web scaled</code></pre>
 <li><strong><code>kubectl-ordinary</code></strong>, the escape hatch, is unguarded on purpose.</li>
 <li><strong>Scripts and non-interactive shells</strong> do not have the function. A script that wants the guard can call it directly: <code>my-workspace run kube kubectl -- delete pod web-0</code>. Without a terminal it blocks every command that would ask.</li>
 <li><strong>Other tools</strong>, such as helm, k9s, kubectx and stern, read kubeconfig files themselves and are never guarded. They also ignore pinned contexts, see <a href="#pinned-contexts">Pinned contexts</a>.</li>
-<li><strong>kuberc</strong> (kubectl 1.34 and newer) can define aliases and default flags. An alias the guard does not know asks, as any unknown verb does, and a kuberc default that may change the context, cluster, user, server or kubeconfig makes every target unknown. Other kuberc defaults are not checked.</li>
+<li><strong>kuberc</strong> (kubectl 1.34 and newer) can define aliases and default flags. The guard reads every document in the file, in both kuberc formats. An alias asks, as any unknown verb does. A default that may change the context, cluster, user, server or kubeconfig, or an alias that does so, leaves the guard unable to tell the cluster, so it blocks the commands it would ask about (for an alias, only calls through an alias or plugin). A <code>raw</code> or <code>edit</code> default turns off the dry-run exception. Other kuberc defaults are not checked.</li>
+<li><strong>A <code>kubectl</code> script of your own</strong> on <code>PATH</code> that calls <code>my-workspace run kube kubectl -- ...</code> makes the guard start itself again and again. Give such a wrapper another name.</li>
 <li><strong>Clusters that are not production</strong> are not guarded at all.</li>
 </ul>
 <p><code>my-workspace doctor</code> prints this list in its kube section, so you can check it on any machine.</p>
@@ -626,7 +634,7 @@ note: shared-prod is pinned to context prod
 <li>mistakes in <code>kube.yaml</code>, with their line, plus <code>until kube.yaml is fixed every target counts as production</code>;</li>
 <li>a cluster whose kubeconfig is missing, unreadable or broken, whose context is gone, or whose file now selects another context;</li>
 <li>a <code>~/.kube/config</code> that points at a missing file, at a file you did not register, or that is a real file the add-on does not manage;</li>
-<li>a kuberc whose defaults may change the target (doctor reads the same <code>KUBERC</code> kubectl does);</li>
+<li>a kuberc whose defaults or aliases may change the target (doctor reads the same <code>KUBERC</code> kubectl does);</li>
 <li>a prompt file that is missing or out of date, with the fix <code>run: kube status</code>;</li>
 <li>kubectl missing or not answering;</li>
 <li>side-by-side mode, where plain <code>kubectl</code> is not guarded;</li>
@@ -740,6 +748,7 @@ note: shared-prod is pinned to context prod
 <li><strong>Fails closed.</strong> A broken core, add-on or config makes <code>kubectl</code> refuse, never run unguarded. <code>kubectl-ordinary</code> stays reachable.</li>
 <li><strong>A person must answer.</strong> Questions are read from <code>/dev/tty</code> in the foreground only. Piped input, background jobs and scripts never answer them.</li>
 <li><strong>Your files stay yours.</strong> The add-on never edits a kubeconfig. It only reads it, and copies it when you ask with <code>--copy</code>. Copies and <code>kube.yaml</code> are readable only by you, and <code>kube rm</code> deletes only copies inside its own folder.</li>
+<li><strong>kubectl gets your environment.</strong> The variables the core sets for the add-on, such as <code>MW_DIRECTIVES</code>, are removed before kubectl starts, so nothing kubectl runs (a credential plugin, your editor) can change your shell through them.</li>
 <li><strong>No cluster calls.</strong> The guard, the prompt and doctor never contact a cluster. Only Tab completion lets the real kubectl read from the API server, for at most 350 ms.</li>
 <li><strong>Several terminals.</strong> Every write to <code>kube.yaml</code>, the prompt file and <code>~/.kube/config</code> happens under a file lock, and <code>~/.kube/config</code> is swapped in one step.</li>
 </ul>

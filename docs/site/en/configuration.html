@@ -292,7 +292,7 @@ clusters:
 </tr>
 <tr>
 <td><code>clusters[].server</code></td>
-<td>Written by <code>kube add</code> from the file, and shown by <code>kube ls</code>. The guard reads the server from the file itself, and doctor warns when the two differ.</td>
+<td>Written by <code>kube add</code> from the file, and shown by <code>kube ls</code>. A cluster that is not production is trusted only while its context still reaches this server; otherwise the target counts as unknown. Doctor warns when the two differ.</td>
 </tr>
 <tr>
 <td><code>clusters[].production</code></td>
