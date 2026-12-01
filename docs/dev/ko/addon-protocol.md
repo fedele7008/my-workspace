@@ -83,7 +83,7 @@
 
 호출 자체는 `<exe> __complete <cmd-id> -- words...`예요. words는 함수 이름 뒤의 인자를 커서 아래 단어까지(새 단어면 빈 문자열) 담은 것이고, 이미 인용이 풀려 있어요. stdin은 `/dev/null`이에요. 애드온은 JSON 값 하나, `{"candidates":[{"value":"..","description":".."}],"no_space":false}`로 답해요. `no_space`는 후보가 하나뿐일 때 셸이 공백을 붙이지 말라는 뜻이고, 폴더가 이어질 때가 그런 경우예요. `addon.RunComplete`는 이 호출을 500 ms(`addon.CompleteTimeout`)와 `core.addon_timeout` 중 작은 값을 기한으로 삼아 보호된 실행기로 돌려요. 그래서 Tab은 후보를 들고 오거나 빈손으로 돌아와요.
 
-완성 호출은 핸드셰이크 환경에 더해, 터미널에 설정돼 있는 `KUBECONFIG`와 `KUBERC`도 받아요(`internal/cli/complete.go`의 `completeExtraEnv`). kube 애드온은 Tab을 kubectl 자체 완성으로 넘기는데, 그 완성은 `~/.kube/config`가 가리키는 클러스터가 아니라 이 터미널이 쓰는 클러스터에 물어봐야 하기 때문이에요. `__manifest` 핸드셰이크는 이 둘을 받지 않아요. 매니페스트 캐시는 터미널이 아니라 실행 파일을 키로 쓰기 때문이에요. 완성이 정말로 기대는 이름만 이 목록에 넣어요. 목록에 있는 이름은 `__complete`에 답하는 모든 애드온에 전달돼요.
+완성 호출은 핸드셰이크 환경에 더해, 터미널에 설정돼 있는 `KUBECONFIG`, `KUBERC`, `MW_KUBE_CLUSTER`도 받아요(`internal/cli/complete.go`의 `completeExtraEnv`). kube 애드온은 Tab을 kubectl 자체 완성으로 넘기는데, 그 완성은 `~/.kube/config`가 가리키는 클러스터가 아니라 이 터미널이 쓰는 클러스터에 물어봐야 하기 때문이에요. `MW_KUBE_CLUSTER`는 터미널의 클러스터 이름이라서, 넘겨줄 때 가드처럼 그 클러스터에 고정된 컨텍스트를 붙일 수 있어요. `__manifest` 핸드셰이크는 이 둘을 받지 않아요. 매니페스트 캐시는 터미널이 아니라 실행 파일을 키로 쓰기 때문이에요. 완성이 정말로 기대는 이름만 이 목록에 넣어요. 목록에 있는 이름은 `__complete`에 답하는 모든 애드온에 전달돼요.
 
 응답은 데이터이지 셸 텍스트가 아니고, 사용자의 명령 줄에 들어가요. 그래서 코어는 무엇이든 전달하기 전에 먼저 정리해요. 후보는 최대 1000개만 남겨요. 값이 비어 있거나, 200자보다 길거나, `matcher.Sanitize`가 바꾸는 값(제어 문자, 이스케이프, 잘못된 UTF-8)이거나, 탭이나 줄바꿈이 들어 있는 후보는 버려요. 설명은 탭과 줄바꿈을 공백으로 바꾸고, 정리를 거친 뒤 200자에서 잘라요. 셸 스텁은 값을 코드가 아니라 글자 그대로의 단어 하나로 넣어요. 실패는 늘 보던 모양(`timed out after`, `exit status N`, `answer larger than 256 KiB`, `answer is not JSON`)이고, 애드온이 출력한 글은 되풀이하지 않아요.
 

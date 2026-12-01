@@ -261,6 +261,7 @@ kubectl: cancelled</code></pre>
 <span class="e">kube: add: cannot read /home/you/kc/absent.yaml: no such file or directory</span></code></pre>
 </figure>
 <p>애드온은 내 파일을 가리켜서 그 자리에서 쓰기 때문에, 토큰을 갱신하는 것처럼 파일을 바꾸면 바로 반영돼요. 이미 등록된 이름을 다시 추가하면 파일과 컨텍스트는 바뀌고, 색과 정책은 그대로이고, 다시 프로덕션이 돼요(<code>updated dev-us; dev-us is production again</code>).</p>
+<p><code>kube add</code>는 <code>~/.kube/config</code> 자체와, 링크를 따라가면 그 파일에 닿는 경로를 받지 않아요. <code>kc NAME --global</code>이 그 경로를 다른 클러스터 파일로 가는 링크로 바꾸기 때문이에요. 그러면 등록한 이름이 엉뚱한 클러스터를 가리키게 돼요. 대신 파일의 사본을 등록하세요: <code>kube add mine ~/.kube/config --copy</code>.</p>
 <h3 id="one-file-several-contexts"><a class="anchor" href="#one-file-several-contexts">컨텍스트가 여러 개인 파일</a></h3>
 <p>어떤 kubeconfig 파일에는 클러스터 여러 개가 컨텍스트 여러 개로 들어 있어요. <code>--context</code>로 컨텍스트마다 다른 이름을 붙여 등록하세요.</p>
 <figure class="term" data-ui>
@@ -299,7 +300,7 @@ imported 1 cluster(s), skipped 2
    staging  -     staging  https://api.staging.example.test  ~/.config/my-workspace/kube/staging.yaml</code></pre>
 <figcaption>파일이 사라진 클러스터에는 표시가 붙고, 표준 에러에 고치는 방법이 한 줄 나와요.</figcaption>
 </figure>
-<p><code>kube rm NAME</code>은 목록에서 클러스터를 지워요. 가리키기만 한 파일은 절대 건드리지 않아요(<code>removed dev-us; its kubeconfig was not touched</code>). 복사한 클러스터는 먼저 <code>Remove NAME and delete its copy PATH? [y/N]</code>을 묻고, 터미널이 없으면 <code>--yes</code>가 필요해요. 전역 클러스터는 지우지 않아서, <code>~/.kube/config</code>가 없는 파일을 가리키는 일이 생기지 않아요.</p>
+<p><code>kube rm NAME</code>은 목록에서 클러스터를 지워요. 가리키기만 한 파일은 절대 건드리지 않아요(<code>removed dev-us; its kubeconfig was not touched</code>). 복사한 클러스터는 먼저 <code>Remove NAME and delete its copy PATH? [y/N]</code>을 묻고, 터미널이 없으면 <code>--yes</code>가 필요해요. 다른 클러스터가 아직 그 사본을 쓰고 있으면(예를 들어 사본에 두 번째 컨텍스트를 등록했다면) 묻지 않고 항목만 지우고 파일은 남겨요(<code>its copy is kept: ops-b still uses it</code>). 전역 클러스터는 지우지 않아서, <code>~/.kube/config</code>가 없는 파일을 가리키는 일이 생기지 않아요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kube rm stage --yes
 <span class="e">kube: rm: stage is the global cluster (~/.kube/config points to it)</span>
@@ -326,7 +327,7 @@ imported 1 cluster(s), skipped 2
 <p>클러스터의 파일이 없으면 아무것도 바뀌지 않고 고치는 방법이 나와요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kc dev-us
-<span class="e">kc: dev-us: /home/you/kc/dev-us.yaml is missing</span>
+<span class="e">kc: dev-us: ~/kc/dev-us.yaml is missing</span>
 <span class="e">kc: fix it with: kube add dev-us NEWPATH</span></code></pre>
 </figure>
 <h2 id="switch-every-terminal"><a class="anchor" href="#switch-every-terminal">모든 터미널 바꾸기</a></h2>
@@ -334,6 +335,7 @@ imported 1 cluster(s), skipped 2
 <ul>
 <li>프로덕션 클러스터면 먼저 <code>every terminal will use it (~/.kube/config)</code> 줄이 든 빨간 배너를 보여 주고, 클러스터 이름을 입력해야 계속해요. 터미널이 없으면 <code>kc: blocked: no terminal to confirm on</code>으로 멈춰요.</li>
 <li><code>~/.kube/config</code>는 클러스터 파일을 가리키는 링크가 돼요. 링크는 한 번에 바뀌어서, 어떤 프로그램도 파일이 없는 순간을 보지 않아요.</li>
+<li><code>~/.kube/config</code>에 쓰는 도구(<code>kubectl config use-context</code>, kind, minikube, <code>aws eks update-kubeconfig</code> 등)는 그다음부터 링크를 따라 클러스터 자신의 파일에 써요. 가리킨 내 파일일 수도, 애드온의 사본일 수도 있어요. 전환한 뒤에 그 파일이 바뀌면 <code>my-workspace doctor</code>가 경고해요. 등록한 파일을 그대로 두려면 그런 도구에게 다른 파일을 주세요. 예를 들어 명령 앞에 <code>KUBECONFIG=~/kc/new.yaml</code>을 붙이면 돼요.</li>
 <li>원래 있던 진짜 파일은 절대 잃어버리지 않아요. 이름에 시각이 든 백업으로 남기고, 어디 있는지 알려 줘요.</li>
 </ul>
 <figure class="term" data-ui>
@@ -398,7 +400,7 @@ function fish_prompt
 end</code></pre>
 <p><code>--ps1</code>은 색 코드를 bash와 zsh에 필요한 표시로 감싸서, 긴 명령줄도 제자리에서 줄이 바뀌게 해요. 다른 곳에서는 빼세요. 새 터미널을 열면 결과가 보여요.</p>
 <h3 id="prompt-other-tools"><a class="anchor" href="#prompt-other-tools">starship, powerlevel10k와 다른 프롬프트</a></h3>
-<p>starship이나 powerlevel10k 같은 프롬프트 도구는 셸 함수를 부르기가 쉽지 않아요. 그래서 <code>kc</code>는 변수 두 개를 내보내요. <code>MW_KUBE_CLUSTER</code>에는 이름이 들고, <code>MW_KUBE_PROD</code>는 프로덕션이면 <code>1</code>, 아니면 <code>0</code>이에요. 도구의 환경 변수 조각으로 보여 주면 돼요. 두 변수는 <code>kc</code>를 실행한 터미널에만 있고, 전역 클러스터를 따라가는 터미널에는 없어요. 그래서 <code>mw_kube_prompt</code>가 더 빠짐없는 선택이에요.</p>
+<p>starship이나 powerlevel10k 같은 프롬프트 도구는 셸 함수를 부르기가 쉽지 않아요. 그래서 <code>kc</code>는 변수 두 개를 내보내요. <code>MW_KUBE_CLUSTER</code>에는 이름이 들고, <code>MW_KUBE_PROD</code>는 프로덕션이면 <code>1</code>, 아니면 <code>0</code>이에요. 도구의 환경 변수 조각으로 보여 주면 돼요. 두 변수는 <code>kc</code>를 실행한 터미널에만 있고, 전역 클러스터를 따라가는 터미널에는 없어요. 그래서 <code>mw_kube_prompt</code>가 더 빠짐없는 선택이에요. <code>MW_KUBE_PROD</code>는 <code>kc</code>를 실행할 때 정해지고 나중에 바뀌지 않아요. <code>kube prod on NAME</code> 뒤에도 그 전에 전환한 터미널에는 <code>kc NAME</code>을 다시 실행할 때까지 <code>0</code>이 남아요. <code>mw_kube_prompt</code>는 늘 지금의 플래그를 읽어요.</p>
 <h3 id="prompt-colors"><a class="anchor" href="#prompt-colors">색</a></h3>
 <p><code>kube color NAME COLOR</code>는 클러스터마다 프롬프트 색을 정해요. <code>red</code>, <code>green</code>, <code>yellow</code>, <code>blue</code>, <code>magenta</code>, <code>cyan</code> 중에서 골라요. <code>kube color NAME none</code>은 색을 지워요. 프로덕션 클러스터와 알 수 없는 대상은 무엇을 정하든 항상 빨간색이고, 명령도 그렇다고 알려 줘요.</p>
 <figure class="term" data-ui>
@@ -412,6 +414,7 @@ prod-eu is production: the prompt shows it in red</code></pre>
 <h3 id="prompt-speed"><a class="anchor" href="#prompt-speed">빠르고 로컬에서만 동작</a></h3>
 <p>이 함수는 프롬프트를 그릴 때마다 실행되기 때문에 클러스터에 연결하지도, 프로그램을 띄우지도 않아요. 상태 디렉터리의 작은 파일 <code>kube/prompt.tsv</code> 하나를 셸 내장 명령으로만 읽어요. 애드온은 클러스터 목록이 바뀔 때마다, 그리고 <code>kc</code>를 실행할 때마다 이 파일을 다시 써요. 예외가 하나 있어요. 3.5보다 오래된 fish에서 전역 클러스터를 따라가는 터미널은 <code>~/.kube/config</code>가 어디를 가리키는지 보려고 프롬프트마다 <code>readlink</code>를 한 번 실행해요.</p>
 <p><code>kube.yaml</code>을 직접 고치거나 <code>my-workspace config edit kube</code>로 고치면 프롬프트 파일은 다시 쓰이지 않아요. 그다음에 <code>kube status</code>를 실행하세요. 파일을 다시 써 줘요. 가드는 늘 <code>kube.yaml</code>을 직접 읽기 때문에 낡은 정보를 쓰는 일이 없어요. 파일을 쓸 수 없으면 <code>kube: warning: prompt index not updated; run 'kube status' to retry</code>가 나오고, 고칠 때까지 프롬프트는 <code>[k8s:?]</code>를 보여 줘요.</p>
+<p>프롬프트는 등록 목록에 적힌 대로 보여 주고, 가드는 kubectl을 실행할 때마다 따로 판단해요. 둘이 어긋나는 경우가 하나 있어요. 고정하지 않은 클러스터의 파일이 나중에 다른 컨텍스트를 고르게 되는 경우예요(예: <code>kubectl config use-context</code> 뒤). 프롬프트는 클러스터 이름과 색을 그대로 보여 주지만, 가드는 대상을 모르는 대상(프로덕션)으로 보고 물어봐요. <code>kube add NAME FILE --context CTX</code>로 컨텍스트를 고정하면 이런 일이 없어요. doctor도 이 변화를 알려 줘요. 프롬프트가 이상해 보이면 <code>kube status</code>가 프롬프트 파일을 다시 써요.</p>
 <h2 id="the-guard"><a class="anchor" href="#the-guard">kubectl 앞의 가드</a></h2>
 <p><code>kubectl</code> 함수는 <a href="glossary.html#production-guard">프로덕션 가드</a>예요. 부를 때마다 kubectl이 실제로 어느 클러스터와 이야기할지, 명령이 무엇을 할지 알아내요. 변수가 주장하는 값이 아니라, 그 순간의 내 명령어, <code>KUBECONFIG</code>, 파일, 목록을 읽어요. 그런 다음 이렇게 해요.</p>
 <ol>
@@ -552,6 +555,7 @@ deployment.apps/web scaled</code></pre>
 <li><strong>helm, k9s, kubectx, stern 같은 다른 도구</strong>는 kubeconfig 파일을 직접 읽어서 절대 지켜지지 않아요. 고정된 컨텍스트도 무시해요. <a href="#pinned-contexts">고정된 컨텍스트</a>를 보세요.</li>
 <li><strong>kuberc</strong>(kubectl 1.34 이상)는 별칭과 기본 플래그를 정의할 수 있어요. 가드는 파일의 모든 문서를 두 가지 kuberc 형식 모두로 읽어요. 별칭은 모르는 동사처럼 물어봐요. 컨텍스트, 클러스터, 사용자, 서버, kubeconfig를 바꿀 수 있는 기본값이나 그런 별칭이 있으면 가드는 클러스터를 알 수 없어서, 원래 물어볼 명령을 막아요(별칭이라면 별칭이나 플러그인을 거친 호출만). <code>raw</code>나 <code>edit</code> 기본값은 드라이 런 예외를 꺼요. 그 밖의 kuberc 기본값은 검사하지 않아요.</li>
 <li><strong>직접 만든 <code>kubectl</code> 스크립트</strong>가 <code>PATH</code>에 있고 그 안에서 <code>my-workspace run kube kubectl -- ...</code>를 부르면, 가드가 자기 자신을 끝없이 다시 실행해요. 그런 래퍼에는 다른 이름을 붙이세요.</li>
+<li><strong><code>~/.kube/config</code>에 쓰는 도구</strong>(<code>kubectl config</code>, kind, minikube, 클라우드의 <code>get-credentials</code> 명령 등)는 링크를 따라 전역 클러스터의 파일에 써요. <a href="#switch-every-terminal">모든 터미널 바꾸기</a>를 보세요.</li>
 <li><strong>프로덕션이 아닌 클러스터</strong>는 전혀 지키지 않아요.</li>
 </ul>
 <p><code>my-workspace doctor</code>가 kube 구역에 이 목록을 출력하니, 어느 컴퓨터에서든 확인할 수 있어요.</p>
@@ -572,10 +576,10 @@ deployment.apps/web scaled</code></pre>
 <p>맨 앞에 붙이는 이유는 명령 뒤쪽의 <code>--</code>가 플래그를 삼키지 못하게 하려는 거예요. 다음 경우에는 붙이지 않아요.</p>
 <ul>
 <li><code>--context</code>, <code>--kubeconfig</code>, <code>--server</code>, <code>--cluster</code>를 내가 직접 줬을 때</li>
-<li>명령이 도움말, 탭 자동 완성, <code>config ...</code>, <code>kuberc ...</code>, 플러그인, kuberc 별칭, <code>completion</code>, <code>options</code>, <code>kustomize</code>일 때</li>
+<li>명령이 도움말, <code>config ...</code>, <code>kuberc ...</code>, 플러그인, kuberc 별칭, <code>completion</code>, <code>options</code>, <code>kustomize</code>일 때</li>
 <li>명령에 <code>--dry-run=client</code>나 <code>--dry-run=server</code>가 있을 때. 그래서 고정된 클러스터의 서버 드라이 런은 파일 자신의 <code>current-context</code>로 가요.</li>
 </ul>
-<p>플래그를 붙이는 건 가드뿐이에요. helm, k9s, 스크립트, <code>kubectl-ordinary</code>, 탭 자동 완성은 파일 자신의 <code>current-context</code>를 봐요. 둘이 다르면 <code>kube status</code>와 doctor가 알려 줘요.</p>
+<p>플래그를 붙이는 건 가드와 탭 자동 완성뿐이에요. helm, k9s, 스크립트, <code>kubectl-ordinary</code>는 파일 자신의 <code>current-context</code>를 봐요. 둘이 다르면 <code>kube status</code>와 doctor가 알려 줘요.</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kube status
 this terminal: shared-prod (PROD)
@@ -591,7 +595,7 @@ note: shared-prod is pinned to context prod
 <li><code>kube</code>는 동사와 그 플래그, <code>rm</code>, <code>prod on|off</code>, <code>color</code> 뒤의 클러스터 이름, 색과 <code>none</code>, <code>add</code>의 파일, <code>import</code>의 폴더를 완성해요.</li>
 <li><code>kubectl</code>은 kubectl 자신의 자동 완성을 그대로 써요. 애드온이 가드를 거치지 않고 진짜 kubectl에게 물어보기 때문에, 탭을 눌러도 질문이 나오지 않아요.</li>
 </ul>
-<p>파드 같은 이름을 완성하려고 kubectl이 지금 클러스터의 API 서버에 연결할 수 있어요. 그 요청은 읽기만 하고 350 ms가 지나면 끊겨서, 느린 클러스터에서는 셸이 멈추는 대신 탭이 비어 있어요. 애드온은 터미널의 <code>KUBECONFIG</code>와 <code>KUBERC</code>는 넘기지만 고정된 컨텍스트는 넘기지 않아서, 이름은 파일 자신의 <code>current-context</code>에서 와요. 가드와 프롬프트는 클러스터에 절대 연결하지 않아요.</p>
+<p>파드 같은 이름을 완성하려고 kubectl이 지금 클러스터의 API 서버에 연결할 수 있어요. 그 요청은 읽기만 하고 350 ms가 지나면 끊겨서, 느린 클러스터에서는 셸이 멈추는 대신 탭이 비어 있어요. 애드온은 터미널의 <code>KUBECONFIG</code>와 <code>KUBERC</code>를 넘기고, 고정된 컨텍스트도 가드와 같은 규칙으로 앞에 붙여요. 그래서 이름은 명령이 실행될 클러스터에서 와요. 시간이 다 되면 kubectl과, 자격 증명 플러그인처럼 kubectl이 띄운 것까지 함께 멈춰요. 가드와 프롬프트는 클러스터에 절대 연결하지 않아요.</p>
 <h2 id="moving-to-another-machine"><a class="anchor" href="#moving-to-another-machine">다른 컴퓨터로 옮기기</a></h2>
 <p><code>my-workspace export</code>는 kube 애드온의 데이터를 암호화된 <a href="glossary.html#bundle">번들</a>에 담고, <code>my-workspace import</code>가 되살려요. 순서는 <a href="install.html#move-to-a-new-machine">새 컴퓨터로 옮기기</a>를 보세요.</p>
 <ul>
@@ -603,12 +607,16 @@ note: shared-prod is pinned to context prod
 <pre><code><span class="p">$ </span>my-workspace import work.mwbundle
 <span class="e">import: kube: 7 added, 0 unchanged, 0 kept</span>
 <span class="e">import: kube: dev-us: ~/kc/dev-us.yaml is missing</span>
-<span class="e">import: kube: dev-us: fix with: kube add dev-us NEWPATH</span></code></pre>
-<figcaption>파일을 제자리에 두거나, kube add로 새 경로를 등록하세요.</figcaption>
+<span class="e">import: kube: dev-us: fix with: kube add dev-us NEWPATH</span>
+<span class="e">import: kube: dev-us: imported as production until its file is checked here</span>
+<span class="e">import: kube: dev-us: once it is right: kube prod off dev-us</span></code></pre>
+<figcaption>파일을 제자리에 두거나, kube add로 새 경로를 등록하세요. 그다음 프로덕션이 아닌 클러스터라면 프로덕션 플래그를 다시 끄세요.</figcaption>
 </figure>
 <ul>
 <li><strong>가져오기는 절대 덮어쓰지 않아요.</strong> 이미 있는 클러스터는 그대로 두고(<code>kept local entry; differs in ...</code>), kubeconfig 파일도 그대로 둬요(<code>your file differs; not overwritten</code>). 사본 이름이 이미 쓰이고 있는 새 복사 클러스터는 건너뛰고, 메시지가 <code>move that file away and import again</code>이라고 알려 줘요.</li>
-<li><strong>정책은 키 하나하나 합쳐지고, 내 것이 이겨요.</strong> 새 컴퓨터에 아직 없는 키는 번들에서 추가돼요. <code>delete: allow</code>처럼 가드를 느슨하게 하는 키라도 그래요. 가져온 뒤에는 <code>my-workspace config edit kube</code>로 <code>policy</code> 맵을 확인하세요.</li>
+<li><strong>프로덕션이 아닌 클러스터는 확인을 거쳐요.</strong> 새 컴퓨터의 파일이 번들에 기록된 그 컨텍스트의 서버에 닿을 때만 프로덕션이 아닌 채로 들어와요. 파일이 없거나 다른 클러스터의 파일이면 프로덕션으로 들어오니, 파일이 맞는지 확인한 뒤 <code>kube prod off NAME</code>을 실행하세요.</li>
+<li><code>~/.kube/config</code> 자체를 가리키는 클러스터는 건너뛰어요. <code>kc NAME --global</code>이 그 경로를 바꾸기 때문이에요. <code>kube add NAME ~/.kube/config --copy</code>로 사본을 등록하세요.</li>
+<li><strong>정책은 키 하나하나 합쳐지고, 내 것이 이겨요.</strong> 새 컴퓨터에 아직 없는 키는 그 컴퓨터에서 지금 가드가 하는 것만큼 엄격하거나 더 엄격할 때만 추가돼요. <code>delete: allow</code>처럼 가드를 느슨하게 하는 키는 <code>weaker than confirm here; add it by hand if meant</code>라는 메모와 함께 건너뛰고, 새 클러스터 자신의 정책에 든 그런 키도 마찬가지예요. 정말 원하면 <code>my-workspace config edit kube</code>로 직접 추가하세요.</li>
 <li>새 컴퓨터의 <code>PATH</code>에 kubectl이 없으면 가져오기는 애드온을 꺼 둔 채로 남겨요. kubectl을 설치한 다음 <code>my-workspace addons enable kube</code>를 실행하세요.</li>
 </ul>
 <h2 id="checking-with-doctor"><a class="anchor" href="#checking-with-doctor">doctor로 점검하기</a></h2>
@@ -623,8 +631,9 @@ note: shared-prod is pinned to context prod
   ✓ not guarded: helm, k9s, kubectx, stern and other tools reading a kubeconfig
   ✓ not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets
   ✓ a pinned context is applied only through the wrapper, never in helm or k9s
+  ✓ tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file
   ✓ kube.yaml: 3 clusters (1 production)
-  ✓ ~/.kube/config points at cluster dev-us
+  ✓ ~/.kube/config points at cluster dev-us; tools that write ~/.kube/config write into its file
   ✓ the prompt index is up to date
   ✓ kubectl v1.30.2 at /usr/bin/kubectl; the guard's verb and flag tables come from v1.37.3</code></pre>
 <figcaption>앞쪽 줄들은 가드가 막지 못하는 것의 목록이고, 나머지는 점검 결과예요.</figcaption>
@@ -634,6 +643,8 @@ note: shared-prod is pinned to context prod
 <li><code>kube.yaml</code>의 실수와 그 줄 번호, 그리고 <code>until kube.yaml is fixed every target counts as production</code></li>
 <li>kubeconfig가 없거나, 읽을 수 없거나, 망가졌거나, 컨텍스트가 사라졌거나, 파일이 이제 다른 컨텍스트를 고르는 클러스터</li>
 <li>없는 파일이나 등록하지 않은 파일을 가리키는 <code>~/.kube/config</code>, 또는 애드온이 관리하지 않는 진짜 파일인 <code>~/.kube/config</code></li>
+<li><code>kc NAME --global</code> 뒤에 파일이 바뀐 전역 클러스터. <code>~/.kube/config</code>에 쓰는 도구가 그 파일에 썼을 수 있어요</li>
+<li><code>~/.kube/config</code> 자체로 등록한 클러스터. 다음 전역 전환 때 다른 클러스터를 가리키게 돼요</li>
 <li>기본값이나 별칭이 대상을 바꿀 수 있는 kuberc(doctor는 kubectl과 같은 <code>KUBERC</code>를 읽어요)</li>
 <li>없거나 낡은 프롬프트 파일과 고치는 방법 <code>run: kube status</code></li>
 <li>없거나 응답하지 않는 kubectl</li>
@@ -747,7 +758,7 @@ note: shared-prod is pinned to context prod
 <li><strong>모르면 프로덕션이에요.</strong> 표시가 없는 클러스터, 등록하지 않은 kubeconfig, 가드가 알아낼 수 없는 대상, 망가진 <code>kube.yaml</code>은 모두 프로덕션으로 다뤄요.</li>
 <li><strong>닫힌 쪽으로 실패해요.</strong> 코어, 애드온, 설정이 고장 나면 <code>kubectl</code>은 거절하고, 지켜지지 않은 채로 실행되는 일은 없어요. <code>kubectl-ordinary</code>는 계속 쓸 수 있어요.</li>
 <li><strong>사람이 답해야 해요.</strong> 질문은 포그라운드에서만 <code>/dev/tty</code>로 읽어요. 파이프 입력, 백그라운드 작업, 스크립트는 절대 답할 수 없어요.</li>
-<li><strong>내 파일은 내 것이에요.</strong> 애드온은 kubeconfig를 절대 고치지 않아요. 읽기만 하고, <code>--copy</code>로 부탁할 때만 복사해요. 사본과 <code>kube.yaml</code>은 나만 읽을 수 있고, <code>kube rm</code>은 자기 폴더 안의 사본만 지워요.</li>
+<li><strong>내 파일은 내 것이에요.</strong> 애드온은 kubeconfig를 절대 고치지 않아요. 읽기만 하고, <code>--copy</code>로 부탁할 때만 복사해요. 사본과 <code>kube.yaml</code>은 나만 읽을 수 있고, <code>kube rm</code>은 자기 폴더 안의 사본 중 다른 클러스터가 쓰지 않는 것만 지워요.</li>
 <li><strong>kubectl은 내 환경을 받아요.</strong> 코어가 애드온에게 넘기는 변수(<code>MW_DIRECTIVES</code> 등)는 kubectl이 시작하기 전에 지워요. 그래서 kubectl이 실행하는 것(자격 증명 플러그인, 편집기)이 그 변수로 내 셸을 바꿀 수 없어요.</li>
 <li><strong>클러스터 호출 없음.</strong> 가드, 프롬프트, doctor는 클러스터에 절대 연결하지 않아요. 탭 자동 완성만 진짜 kubectl이 API 서버에서 최대 350 ms 동안 읽게 해요.</li>
 <li><strong>터미널 여러 개.</strong> <code>kube.yaml</code>, 프롬프트 파일, <code>~/.kube/config</code>에 쓰는 일은 모두 파일 잠금 아래에서 일어나고, <code>~/.kube/config</code>는 한 번에 바뀌어요.</li>

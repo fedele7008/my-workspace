@@ -261,6 +261,7 @@ kubectl: cancelled</code></pre>
 <span class="e">kube: add: cannot read /home/you/kc/absent.yaml: no such file or directory</span></code></pre>
 </figure>
 <p>The add-on points at your file and uses it in place, so later changes to the file, such as a renewed token, take effect at once. Adding a name that is already registered replaces its file and context, keeps its color and policy, and makes it production again (<code>updated dev-us; dev-us is production again</code>).</p>
+<p><code>kube add</code> refuses <code>~/.kube/config</code> itself, and any path that leads to it through links, because <code>kc NAME --global</code> turns that path into a link to another cluster's file. The entry would then name the wrong cluster. Register a copy of the file instead: <code>kube add mine ~/.kube/config --copy</code>.</p>
 <h3 id="one-file-several-contexts"><a class="anchor" href="#one-file-several-contexts">One file with several contexts</a></h3>
 <p>Some kubeconfig files hold several clusters as several contexts. Register each context under its own name with <code>--context</code>:</p>
 <figure class="term" data-ui>
@@ -299,7 +300,7 @@ imported 1 cluster(s), skipped 2
    staging  -     staging  https://api.staging.example.test  ~/.config/my-workspace/kube/staging.yaml</code></pre>
 <figcaption>A cluster whose file has gone missing gets a mark and a fix-it line on stderr.</figcaption>
 </figure>
-<p><code>kube rm NAME</code> removes a cluster from the list. A file you pointed at is never touched (<code>removed dev-us; its kubeconfig was not touched</code>). For a copied cluster it asks <code>Remove NAME and delete its copy PATH? [y/N]</code> first, and without a terminal it needs <code>--yes</code>. It refuses to remove the global cluster, so <code>~/.kube/config</code> never points at nothing:</p>
+<p><code>kube rm NAME</code> removes a cluster from the list. A file you pointed at is never touched (<code>removed dev-us; its kubeconfig was not touched</code>). For a copied cluster it asks <code>Remove NAME and delete its copy PATH? [y/N]</code> first, and without a terminal it needs <code>--yes</code>. When another cluster still uses the copy, for example a second context you registered on the copy, only the entry goes and the file stays, with no question (<code>its copy is kept: ops-b still uses it</code>). It refuses to remove the global cluster, so <code>~/.kube/config</code> never points at nothing:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kube rm stage --yes
 <span class="e">kube: rm: stage is the global cluster (~/.kube/config points to it)</span>
@@ -326,7 +327,7 @@ imported 1 cluster(s), skipped 2
 <p>When the cluster's file is missing, nothing changes and you get the fix:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kc dev-us
-<span class="e">kc: dev-us: /home/you/kc/dev-us.yaml is missing</span>
+<span class="e">kc: dev-us: ~/kc/dev-us.yaml is missing</span>
 <span class="e">kc: fix it with: kube add dev-us NEWPATH</span></code></pre>
 </figure>
 <h2 id="switch-every-terminal"><a class="anchor" href="#switch-every-terminal">Switching every terminal</a></h2>
@@ -334,6 +335,7 @@ imported 1 cluster(s), skipped 2
 <ul>
 <li>For a production cluster it shows a red banner first, with the line <code>every terminal will use it (~/.kube/config)</code>, and you type the cluster's name to go on. Without a terminal it stops with <code>kc: blocked: no terminal to confirm on</code>.</li>
 <li><code>~/.kube/config</code> becomes a link to the cluster's file. The link is swapped in one step, so no program ever sees the file missing.</li>
+<li>Tools that write <code>~/.kube/config</code>, such as <code>kubectl config use-context</code>, kind, minikube and <code>aws eks update-kubeconfig</code>, then write through the link into the cluster's own file: your pointed file, or the add-on's copy. <code>my-workspace doctor</code> warns when that file changed after the switch. To keep the registered file as it is, give such a tool another file, for example with <code>KUBECONFIG=~/kc/new.yaml</code> in front of the command.</li>
 <li>A real file that was there is never lost. It is kept as a backup with the time in its name, and you are told where:</li>
 </ul>
 <figure class="term" data-ui>
@@ -398,7 +400,7 @@ function fish_prompt
 end</code></pre>
 <p><code>--ps1</code> wraps the color codes in the markers bash and zsh need, so long command lines still wrap at the right place. Leave it out anywhere else. Open a new terminal to see the result.</p>
 <h3 id="prompt-other-tools"><a class="anchor" href="#prompt-other-tools">starship, powerlevel10k and other prompts</a></h3>
-<p>Prompt tools such as starship and powerlevel10k cannot call a shell function easily. For them, <code>kc</code> exports two variables: <code>MW_KUBE_CLUSTER</code> holds the name and <code>MW_KUBE_PROD</code> is <code>1</code> for production and <code>0</code> otherwise. Show them with the tool's environment-variable segment. They are only set in a terminal where you ran <code>kc</code>; a terminal that follows the global cluster has neither, so <code>mw_kube_prompt</code> is the more complete choice.</p>
+<p>Prompt tools such as starship and powerlevel10k cannot call a shell function easily. For them, <code>kc</code> exports two variables: <code>MW_KUBE_CLUSTER</code> holds the name and <code>MW_KUBE_PROD</code> is <code>1</code> for production and <code>0</code> otherwise. Show them with the tool's environment-variable segment. They are only set in a terminal where you ran <code>kc</code>; a terminal that follows the global cluster has neither, so <code>mw_kube_prompt</code> is the more complete choice. <code>MW_KUBE_PROD</code> is set when you run <code>kc</code> and is not updated later: after <code>kube prod on NAME</code> a terminal switched earlier still has <code>0</code> until you run <code>kc NAME</code> again. <code>mw_kube_prompt</code> always reads the current flag.</p>
 <h3 id="prompt-colors"><a class="anchor" href="#prompt-colors">Colors</a></h3>
 <p><code>kube color NAME COLOR</code> gives a cluster its own prompt color: <code>red</code>, <code>green</code>, <code>yellow</code>, <code>blue</code>, <code>magenta</code> or <code>cyan</code>. <code>kube color NAME none</code> removes it. Production clusters and unknown targets are always red, whatever you set, and the command says so:</p>
 <figure class="term" data-ui>
@@ -412,6 +414,7 @@ prod-eu is production: the prompt shows it in red</code></pre>
 <h3 id="prompt-speed"><a class="anchor" href="#prompt-speed">Fast and local</a></h3>
 <p>The function runs every time your prompt is drawn, so it never contacts a cluster and never starts a program. It reads one small file in your state directory, <code>kube/prompt.tsv</code>, with shell builtins only. The add-on rewrites that file whenever your clusters change and whenever you run <code>kc</code>. One exception: fish older than 3.5, on a terminal that follows the global cluster, runs <code>readlink</code> once per prompt to see where <code>~/.kube/config</code> points.</p>
 <p>If you edit <code>kube.yaml</code> by hand, or with <code>my-workspace config edit kube</code>, the prompt file is not rewritten. Run <code>kube status</code> afterwards; it rewrites the file. The guard itself always reads <code>kube.yaml</code> directly, so it is never out of date. When the file cannot be written you see <code>kube: warning: prompt index not updated; run 'kube status' to retry</code>, and the prompt shows <code>[k8s:?]</code> until it is fixed.</p>
+<p>The prompt shows what your registry says; the guard decides each time you run kubectl. They can disagree in one case: a cluster that is not pinned, whose file later selects another context, for example after <code>kubectl config use-context</code>. The prompt keeps the cluster's name and color, while the guard treats the target as unknown (production) and asks. Pin the context with <code>kube add NAME FILE --context CTX</code> to avoid this; doctor reports the change. If the prompt ever looks wrong, <code>kube status</code> rewrites its file.</p>
 <h2 id="the-guard"><a class="anchor" href="#the-guard">The guard in front of kubectl</a></h2>
 <p>The <code>kubectl</code> function is a <a href="glossary.html#production-guard">production guard</a>. Every time you call it, it works out which cluster kubectl would really talk to and what the command would do. It reads your words, <code>KUBECONFIG</code>, the files and your list at that moment, never what a variable claims. Then:</p>
 <ol>
@@ -552,6 +555,7 @@ deployment.apps/web scaled</code></pre>
 <li><strong>Other tools</strong>, such as helm, k9s, kubectx and stern, read kubeconfig files themselves and are never guarded. They also ignore pinned contexts, see <a href="#pinned-contexts">Pinned contexts</a>.</li>
 <li><strong>kuberc</strong> (kubectl 1.34 and newer) can define aliases and default flags. The guard reads every document in the file, in both kuberc formats. An alias asks, as any unknown verb does. A default that may change the context, cluster, user, server or kubeconfig, or an alias that does so, leaves the guard unable to tell the cluster, so it blocks the commands it would ask about (for an alias, only calls through an alias or plugin). A <code>raw</code> or <code>edit</code> default turns off the dry-run exception. Other kuberc defaults are not checked.</li>
 <li><strong>A <code>kubectl</code> script of your own</strong> on <code>PATH</code> that calls <code>my-workspace run kube kubectl -- ...</code> makes the guard start itself again and again. Give such a wrapper another name.</li>
+<li><strong>Tools that write <code>~/.kube/config</code></strong>, such as <code>kubectl config</code>, kind, minikube and the cloud <code>get-credentials</code> commands, write into the global cluster's file through the link, see <a href="#switch-every-terminal">Switching every terminal</a>.</li>
 <li><strong>Clusters that are not production</strong> are not guarded at all.</li>
 </ul>
 <p><code>my-workspace doctor</code> prints this list in its kube section, so you can check it on any machine.</p>
@@ -572,10 +576,10 @@ deployment.apps/web scaled</code></pre>
 <p>It goes in front so a <code>--</code> later in the command cannot swallow it. It is not added when:</p>
 <ul>
 <li>you give <code>--context</code>, <code>--kubeconfig</code>, <code>--server</code> or <code>--cluster</code> yourself;</li>
-<li>the command is help, Tab completion, <code>config ...</code>, <code>kuberc ...</code>, a plugin, a kuberc alias, <code>completion</code>, <code>options</code> or <code>kustomize</code>;</li>
+<li>the command is help, <code>config ...</code>, <code>kuberc ...</code>, a plugin, a kuberc alias, <code>completion</code>, <code>options</code> or <code>kustomize</code>;</li>
 <li>the command has <code>--dry-run=client</code> or <code>--dry-run=server</code>. A server dry run on a pinned cluster therefore goes to the file's own <code>current-context</code>.</li>
 </ul>
-<p>Only the guard adds the flag. helm, k9s, scripts, <code>kubectl-ordinary</code> and Tab completion see the file's own <code>current-context</code>. <code>kube status</code> and doctor point this out when the two differ:</p>
+<p>Only the guard and Tab completion add the flag. helm, k9s, scripts and <code>kubectl-ordinary</code> see the file's own <code>current-context</code>. <code>kube status</code> and doctor point this out when the two differ:</p>
 <figure class="term" data-ui>
 <pre><code><span class="p">$ </span>kube status
 this terminal: shared-prod (PROD)
@@ -591,7 +595,7 @@ note: shared-prod is pinned to context prod
 <li><code>kube</code> completes its verbs and their flags, cluster names after <code>rm</code>, <code>prod on|off</code> and <code>color</code>, the colors and <code>none</code>, files for <code>add</code> and folders for <code>import</code>.</li>
 <li><code>kubectl</code> keeps kubectl's own completion. The add-on asks the real kubectl for it, never through the guard, so Tab never asks a question.</li>
 </ul>
-<p>To complete names such as pods, kubectl may contact the active cluster's API server. That request only reads and is cut off after 350 ms, so a slow cluster gives an empty Tab rather than a hanging shell. The add-on passes your terminal's <code>KUBECONFIG</code> and <code>KUBERC</code> to it, but not a pinned context, so the names come from the file's own <code>current-context</code>. The guard and the prompt never contact a cluster.</p>
+<p>To complete names such as pods, kubectl may contact the active cluster's API server. That request only reads and is cut off after 350 ms, so a slow cluster gives an empty Tab rather than a hanging shell. The add-on passes your terminal's <code>KUBECONFIG</code> and <code>KUBERC</code> to it, and adds a pinned context in front by the guard's rule, so the names come from the cluster the command will run on. When the time runs out, kubectl and anything it started, such as a credential plugin, are stopped. The guard and the prompt never contact a cluster.</p>
 <h2 id="moving-to-another-machine"><a class="anchor" href="#moving-to-another-machine">Moving to another machine</a></h2>
 <p><code>my-workspace export</code> carries the kube add-on's data in the encrypted <a href="glossary.html#bundle">bundle</a>, and <code>my-workspace import</code> restores it. See <a href="install.html#move-to-a-new-machine">Move to a new machine</a> for the steps.</p>
 <ul>
@@ -603,12 +607,16 @@ note: shared-prod is pinned to context prod
 <pre><code><span class="p">$ </span>my-workspace import work.mwbundle
 <span class="e">import: kube: 7 added, 0 unchanged, 0 kept</span>
 <span class="e">import: kube: dev-us: ~/kc/dev-us.yaml is missing</span>
-<span class="e">import: kube: dev-us: fix with: kube add dev-us NEWPATH</span></code></pre>
-<figcaption>Put the file in place, or register the new path with kube add.</figcaption>
+<span class="e">import: kube: dev-us: fix with: kube add dev-us NEWPATH</span>
+<span class="e">import: kube: dev-us: imported as production until its file is checked here</span>
+<span class="e">import: kube: dev-us: once it is right: kube prod off dev-us</span></code></pre>
+<figcaption>Put the file in place, or register the new path with kube add. Then turn the production flag off again if the cluster is not production.</figcaption>
 </figure>
 <ul>
 <li><strong>Import never overwrites.</strong> A cluster you already have stays as it is (<code>kept local entry; differs in ...</code>), and so does a kubeconfig file (<code>your file differs; not overwritten</code>). A new copied cluster whose copy name is taken is skipped, and the message says to <code>move that file away and import again</code>.</li>
-<li><strong>Policies merge key by key, and yours win.</strong> A key the new machine does not have yet is added from the bundle, even one that relaxes the guard, such as <code>delete: allow</code>. Check the <code>policy</code> maps after an import with <code>my-workspace config edit kube</code>.</li>
+<li><strong>Clusters that are not production are checked.</strong> Such a cluster stays not production only when its file on the new machine reaches the server recorded in the bundle for its context. When the file is missing, or holds another cluster, it comes in as production; once the file is right, run <code>kube prod off NAME</code>.</li>
+<li>A cluster that points at <code>~/.kube/config</code> itself is skipped, because <code>kc NAME --global</code> replaces that path; register a copy with <code>kube add NAME ~/.kube/config --copy</code>.</li>
+<li><strong>Policies merge key by key, and yours win.</strong> A key the new machine does not have yet is added only when it is at least as strict as what the guard does there now. A key that would relax the guard, such as <code>delete: allow</code>, is skipped with the note <code>weaker than confirm here; add it by hand if meant</code>, and so is such a key in a new cluster's own policy. Add it with <code>my-workspace config edit kube</code> if you mean it.</li>
 <li>When kubectl is not on <code>PATH</code> on the new machine, import leaves the add-on turned off. Install kubectl, then run <code>my-workspace addons enable kube</code>.</li>
 </ul>
 <h2 id="checking-with-doctor"><a class="anchor" href="#checking-with-doctor">Checking with doctor</a></h2>
@@ -623,8 +631,9 @@ note: shared-prod is pinned to context prod
   ✓ not guarded: helm, k9s, kubectx, stern and other tools reading a kubeconfig
   ✓ not guarded: kuberc aliases and defaults (kubectl 1.34+), bar retargets
   ✓ a pinned context is applied only through the wrapper, never in helm or k9s
+  ✓ tools that write ~/.kube/config (kubectl config, kind, minikube, aws/gcloud/az get-credentials) write into the global cluster's file
   ✓ kube.yaml: 3 clusters (1 production)
-  ✓ ~/.kube/config points at cluster dev-us
+  ✓ ~/.kube/config points at cluster dev-us; tools that write ~/.kube/config write into its file
   ✓ the prompt index is up to date
   ✓ kubectl v1.30.2 at /usr/bin/kubectl; the guard's verb and flag tables come from v1.37.3</code></pre>
 <figcaption>The first lines are the list of what the guard does not cover. The rest are checks.</figcaption>
@@ -634,6 +643,8 @@ note: shared-prod is pinned to context prod
 <li>mistakes in <code>kube.yaml</code>, with their line, plus <code>until kube.yaml is fixed every target counts as production</code>;</li>
 <li>a cluster whose kubeconfig is missing, unreadable or broken, whose context is gone, or whose file now selects another context;</li>
 <li>a <code>~/.kube/config</code> that points at a missing file, at a file you did not register, or that is a real file the add-on does not manage;</li>
+<li>a global cluster whose file changed after <code>kc NAME --global</code>: a tool that writes <code>~/.kube/config</code> may have written into it;</li>
+<li>a cluster registered for <code>~/.kube/config</code> itself, which the next global switch would turn into another cluster;</li>
 <li>a kuberc whose defaults or aliases may change the target (doctor reads the same <code>KUBERC</code> kubectl does);</li>
 <li>a prompt file that is missing or out of date, with the fix <code>run: kube status</code>;</li>
 <li>kubectl missing or not answering;</li>
@@ -747,7 +758,7 @@ note: shared-prod is pinned to context prod
 <li><strong>Unknown means production.</strong> A cluster without a flag, an unregistered kubeconfig, a target the guard cannot pin down and a broken <code>kube.yaml</code> are all treated as production.</li>
 <li><strong>Fails closed.</strong> A broken core, add-on or config makes <code>kubectl</code> refuse, never run unguarded. <code>kubectl-ordinary</code> stays reachable.</li>
 <li><strong>A person must answer.</strong> Questions are read from <code>/dev/tty</code> in the foreground only. Piped input, background jobs and scripts never answer them.</li>
-<li><strong>Your files stay yours.</strong> The add-on never edits a kubeconfig. It only reads it, and copies it when you ask with <code>--copy</code>. Copies and <code>kube.yaml</code> are readable only by you, and <code>kube rm</code> deletes only copies inside its own folder.</li>
+<li><strong>Your files stay yours.</strong> The add-on never edits a kubeconfig. It only reads it, and copies it when you ask with <code>--copy</code>. Copies and <code>kube.yaml</code> are readable only by you, and <code>kube rm</code> deletes only copies inside its own folder that no other cluster still uses.</li>
 <li><strong>kubectl gets your environment.</strong> The variables the core sets for the add-on, such as <code>MW_DIRECTIVES</code>, are removed before kubectl starts, so nothing kubectl runs (a credential plugin, your editor) can change your shell through them.</li>
 <li><strong>No cluster calls.</strong> The guard, the prompt and doctor never contact a cluster. Only Tab completion lets the real kubectl read from the API server, for at most 350 ms.</li>
 <li><strong>Several terminals.</strong> Every write to <code>kube.yaml</code>, the prompt file and <code>~/.kube/config</code> happens under a file lock, and <code>~/.kube/config</code> is swapped in one step.</li>
