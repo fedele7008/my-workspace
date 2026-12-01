@@ -1,0 +1,377 @@
+package kubeaddon
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"my-workspace/pkg/addonsdk"
+)
+
+// kubectlRec records what the guard would have exec'd.
+type kubectlRec struct {
+	calls int
+	path  string
+	argv  []string
+}
+
+// stubKubectl replaces the PATH lookup and the exec, so no test touches the
+// developer's PATH or replaces the test process.
+func stubKubectl(t *testing.T) *kubectlRec {
+	t.Helper()
+	rec := &kubectlRec{}
+	oldLook, oldExec := lookKubectl, execKubectl
+	lookKubectl = func() (string, error) { return "/fake/bin/kubectl", nil }
+	execKubectl = func(path string, argv, env []string) error {
+		rec.calls++
+		rec.path, rec.argv = path, argv
+		return nil
+	}
+	t.Cleanup(func() { lookKubectl, execKubectl = oldLook, oldExec })
+	return rec
+}
+
+// confirmRec records the typed-name confirm the guard asked for.
+type confirmRec struct {
+	calls        int
+	banner, want string
+}
+
+// stubTypedName answers every confirm with ok and haveTTY.
+func stubTypedName(t *testing.T, ok, haveTTY bool) *confirmRec {
+	t.Helper()
+	rec := &confirmRec{}
+	old := typedName
+	typedName = func(banner, want string) (bool, bool) {
+		rec.calls++
+		rec.banner, rec.want = banner, want
+		return ok, haveTTY
+	}
+	t.Cleanup(func() { typedName = old })
+	return rec
+}
+
+// guardEnv is one guard fixture: a temp HOME, the prod-eu kubeconfig and a
+// kube.yaml registering it (production key absent unless prodLine sets one).
+type guardEnv struct {
+	home, kubeconfig, registry string
+	env                        map[string]string
+	stderr                     bytes.Buffer
+}
+
+func newGuardEnv(t *testing.T, prodLine string) *guardEnv {
+	t.Helper()
+	home := t.TempDir()
+	g := &guardEnv{home: home, env: map[string]string{}}
+	g.kubeconfig = filepath.Join(home, "kc", "prod-eu.yaml")
+	if err := os.MkdirAll(filepath.Dir(g.kubeconfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(g.kubeconfig, []byte(`current-context: prod-eu
+contexts:
+- name: prod-eu
+  context:
+    cluster: prod-eu
+- name: other
+  context:
+    cluster: prod-eu
+clusters:
+- name: prod-eu
+  cluster:
+    server: https://api.prod-eu.example.test
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.registry = filepath.Join(home, "kube.yaml")
+	g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n"+prodLine)
+	g.env["KUBECONFIG"] = g.kubeconfig
+	return g
+}
+
+func (g *guardEnv) writeRegistry(t *testing.T, body string) {
+	t.Helper()
+	if err := os.WriteFile(g.registry, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (g *guardEnv) app() *App {
+	return &App{
+		Ctx:    addonsdk.Context{AddonConfig: g.registry, CommandID: "kubectl"},
+		Stdout: &bytes.Buffer{}, Stderr: &g.stderr,
+		Home: g.home, Getenv: func(k string) string { return g.env[k] },
+	}
+}
+
+func wantArgv(t *testing.T, rec *kubectlRec, args ...string) {
+	t.Helper()
+	if rec.calls != 1 {
+		t.Fatalf("kubectl exec'd %d time(s), want 1", rec.calls)
+	}
+	want := append([]string{"kubectl"}, args...)
+	if strings.Join(rec.argv, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("exec'd argv %q, want %q", rec.argv, want)
+	}
+	if rec.path != "/fake/bin/kubectl" {
+		t.Errorf("exec'd %q, want the PATH kubectl", rec.path)
+	}
+}
+
+func wantNoExec(t *testing.T, rec *kubectlRec) {
+	t.Helper()
+	if rec.calls != 0 {
+		t.Errorf("kubectl exec'd as %q, want never", rec.argv)
+	}
+}
+
+// TestGuardReadOnly (D-10, Pitfall 1): a read-only verb runs kubectl at once
+// without looking at the environment or any file: here the registry and the
+// kubeconfig are directories (unreadable as files, for root too) and asking for
+// KUBECONFIG fails the test.
+func TestGuardReadOnly(t *testing.T) {
+	for _, args := range [][]string{
+		{"get", "pods"}, {"describe", "pod", "x"}, {"logs", "-f", "web"}, {},
+		{"rollout", "status", "deployment/web"}, {"auth", "can-i", "delete", "pods"},
+		{"config", "view"}, {"__complete", "get", ""}, {"--help"}, {"version"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			g.registry = t.TempDir()
+			a := g.app()
+			a.Getenv = func(k string) string {
+				t.Errorf("a read-only verb read $%s", k)
+				return ""
+			}
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, false)
+			if rc := a.guard(args); rc != 0 {
+				t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+			}
+			wantArgv(t, rec, args...)
+			if conf.calls != 0 {
+				t.Errorf("a read-only verb asked for confirmation")
+			}
+		})
+	}
+}
+
+// TestGuardConfirm (KUBE-01, D-09, D-13): a confirm verb on a registered cluster
+// with no production key asks for the typed cluster name with the banner, and
+// runs kubectl with the arguments unchanged only when the answer is ok.
+func TestGuardConfirm(t *testing.T) {
+	args := []string{"delete", "deployment", "web", "-n", "shop"}
+	t.Run("cancelled", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard(args); rc != 1 {
+			t.Errorf("rc = %d, want 1", rc)
+		}
+		wantNoExec(t, rec)
+		if conf.calls != 1 || conf.want != "prod-eu" {
+			t.Errorf("confirm asked %d time(s) for %q, want once for prod-eu", conf.calls, conf.want)
+		}
+		for _, want := range []string{"\x1b[1;31mPRODUCTION\x1b[0m", "prod-eu", "(https://api.prod-eu.example.test)",
+			"kubectl delete deployment web -n shop", "Type the cluster name to run it, or press Enter to cancel:"} {
+			if !strings.Contains(conf.banner, want) {
+				t.Errorf("banner lacks %q:\n%s", want, conf.banner)
+			}
+		}
+		if !strings.Contains(g.stderr.String(), "kubectl: cancelled") {
+			t.Errorf("stderr = %q, want the cancel line", g.stderr.String())
+		}
+	})
+	t.Run("confirmed", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: true\n")
+		rec := stubKubectl(t)
+		stubTypedName(t, true, true)
+		if rc := g.app().guard(args); rc != 0 {
+			t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, args...)
+	})
+	t.Run("no terminal", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		rec := stubKubectl(t)
+		stubTypedName(t, false, false)
+		if rc := g.app().guard(args); rc != 1 {
+			t.Errorf("rc = %d, want 1", rc)
+		}
+		wantNoExec(t, rec)
+		if !strings.Contains(g.stderr.String(), "blocked: no terminal to confirm on") {
+			t.Errorf("stderr = %q", g.stderr.String())
+		}
+	})
+	t.Run("NO_COLOR and hostile words", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		g.env["NO_COLOR"] = "1"
+		stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		g.app().guard([]string{"delete", "pod", "a\x1b[2Jb", "two words"})
+		if strings.Contains(conf.banner, "\x1b") {
+			t.Errorf("banner has an escape with NO_COLOR set or from an argument:\n%q", conf.banner)
+		}
+		// The escape byte is dropped; what is left is plain text, quoted as one word.
+		if !strings.Contains(conf.banner, "kubectl delete pod 'a[2Jb' 'two words'") {
+			t.Errorf("banner does not show the cleaned command:\n%q", conf.banner)
+		}
+	})
+	t.Run("not production", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, false)
+		if rc := g.app().guard(args); rc != 0 {
+			t.Errorf("rc = %d, want 0", rc)
+		}
+		wantArgv(t, rec, args...)
+		if conf.calls != 0 {
+			t.Error("a non-production cluster asked for confirmation")
+		}
+	})
+	t.Run("unknown verb", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		for _, a := range [][]string{{"frobnicate"}, {"-n", "shop", "delete", "pod", "x"}, {"rollout", "restart", "x"}} {
+			conf.calls = 0
+			if rc := g.app().guard(a); rc != 1 || conf.calls != 1 {
+				t.Errorf("%q: rc = %d, confirms = %d; want 1 and one confirm", a, rc, conf.calls)
+			}
+		}
+		wantNoExec(t, rec)
+	})
+	t.Run("allowed verb", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"port-forward", "svc/web", "8080:80"}); rc != 0 || conf.calls != 0 {
+			t.Errorf("port-forward: rc = %d, confirms = %d; want 0 and none", rc, conf.calls)
+		}
+		wantArgv(t, rec, "port-forward", "svc/web", "8080:80")
+	})
+	t.Run("policy overrides", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		g.writeRegistry(t, "schema: 1\npolicy:\n  scale: allow\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  policy:\n    delete: block\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, true, true)
+		if rc := g.app().guard(args); rc != 1 || conf.calls != 0 {
+			t.Errorf("blocked delete: rc = %d, confirms = %d; want 1 and none", rc, conf.calls)
+		}
+		wantNoExec(t, rec)
+		if !strings.Contains(g.stderr.String(), "blocked: delete is not allowed on production prod-eu") {
+			t.Errorf("stderr = %q", g.stderr.String())
+		}
+		if rc := g.app().guard([]string{"scale", "deploy/web", "--replicas=2"}); rc != 0 || conf.calls != 0 {
+			t.Errorf("allowed scale: rc = %d, confirms = %d; want 0 and none", rc, conf.calls)
+		}
+	})
+	t.Run("kubectl not on PATH", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		rec := stubKubectl(t)
+		lookKubectl = func() (string, error) { return "", errors.New("not found") }
+		if rc := g.app().guard(args); rc != 127 {
+			t.Errorf("rc = %d, want 127", rc)
+		}
+		wantNoExec(t, rec)
+	})
+}
+
+// TestGuardUnknownTarget (D-22 tracer half, T-05-02): whatever makes the target
+// unknown, a confirm verb is blocked without asking and kubectl never runs.
+func TestGuardUnknownTarget(t *testing.T) {
+	args := []string{"delete", "pod", "x"}
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, g *guardEnv) []string
+	}{
+		{"registry unreadable", func(t *testing.T, g *guardEnv) []string { g.registry = t.TempDir(); return args }},
+		{"registry bad schema", func(t *testing.T, g *guardEnv) []string { g.writeRegistry(t, "schema: 9\n"); return args }},
+		{"not registered", func(t *testing.T, g *guardEnv) []string { g.writeRegistry(t, "schema: 1\nclusters: []\n"); return args }},
+		{"other context", func(t *testing.T, g *guardEnv) []string {
+			g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: other\n")
+			return args
+		}},
+		{"kubeconfig missing", func(t *testing.T, g *guardEnv) []string {
+			g.env["KUBECONFIG"] = filepath.Join(g.home, "nope.yaml")
+			return args
+		}},
+		{"several files", func(t *testing.T, g *guardEnv) []string {
+			g.env["KUBECONFIG"] = g.kubeconfig + string(os.PathListSeparator) + g.kubeconfig
+			return args
+		}},
+		{"default kubeconfig absent", func(t *testing.T, g *guardEnv) []string { delete(g.env, "KUBECONFIG"); return args }},
+		{"--context", func(t *testing.T, g *guardEnv) []string { return append(args, "--context", "prod-eu") }},
+		{"--kubeconfig=", func(t *testing.T, g *guardEnv) []string { return append(args, "--kubeconfig="+g.kubeconfig) }},
+		{"-s", func(t *testing.T, g *guardEnv) []string { return append(args, "-shttps://x.example.test") }},
+		{"--cluster", func(t *testing.T, g *guardEnv) []string { return append(args, "--cluster=prod-eu") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newGuardEnv(t, "  production: false\n")
+			a := c.setup(t, g)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, true, true)
+			if rc := g.app().guard(a); rc != 1 {
+				t.Errorf("rc = %d, want 1\nstderr: %s", rc, g.stderr.String())
+			}
+			wantNoExec(t, rec)
+			if conf.calls != 0 {
+				t.Error("an unknown target asked for confirmation; the tracer blocks it")
+			}
+			if !strings.Contains(g.stderr.String(), "the target cluster is unknown") {
+				t.Errorf("stderr = %q", g.stderr.String())
+			}
+		})
+	}
+	t.Run("after --", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		rec := stubKubectl(t)
+		if rc := g.app().guard([]string{"exec", "web", "--", "sh", "--context", "x"}); rc != 0 {
+			t.Errorf("rc = %d, want 0: flags after -- belong to the remote command\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, "exec", "web", "--", "sh", "--context", "x")
+	})
+}
+
+// TestGuardPanic (T-05-02): a panic anywhere before the exec ends in status 1
+// and kubectl never runs.
+func TestGuardPanic(t *testing.T) {
+	for _, phase := range []string{"start", "resolved", "confirmed"} {
+		t.Run(phase, func(t *testing.T) {
+			g := newGuardEnv(t, "")
+			rec := stubKubectl(t)
+			stubTypedName(t, true, true)
+			old := guardFault
+			guardFault = func(p string) {
+				if p == phase {
+					panic("injected fault at " + p)
+				}
+			}
+			t.Cleanup(func() { guardFault = old })
+			if rc := g.app().guard([]string{"delete", "pod", "x"}); rc != 1 {
+				t.Errorf("rc = %d, want 1", rc)
+			}
+			wantNoExec(t, rec)
+			if !strings.Contains(g.stderr.String(), "internal error; refusing to run kubectl") {
+				t.Errorf("stderr = %q", g.stderr.String())
+			}
+		})
+	}
+}
+
+// TestGuardRunRefusesSetup (WRAP-04): when the add-on's own setup fails, the
+// kubectl command refuses instead of running kubectl unguarded.
+func TestGuardRunRefusesSetup(t *testing.T) {
+	rec := stubKubectl(t)
+	t.Setenv("HOME", "relative/home")
+	var out, errb bytes.Buffer
+	if rc := run(addonsdk.Context{AddonConfig: "/x/kube.yaml"}, "kubectl", []string{"get", "pods"}, &out, &errb); rc != 1 {
+		t.Errorf("rc = %d, want 1", rc)
+	}
+	wantNoExec(t, rec)
+	if !strings.Contains(errb.String(), "refusing to run kubectl") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+}
