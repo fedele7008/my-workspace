@@ -118,6 +118,10 @@ func TestValidate(t *testing.T) {
 		{"policy key with three words", head + "  policy:\n    rollout restart now: block\n", 7, "verb path"},
 		{"policy key with two spaces", "schema: 1\npolicy:\n  \"rollout  restart\": block\n", 3, "verb path"},
 		{"policy not a map", "schema: 1\npolicy: block\n", 2, "policy"},
+		// A-IN-03: a misspelled key never silently drops a rule.
+		{"misspelled cluster policy", head + "  polcy:\n    delete: block\n", 6, `unknown key "polcy"`},
+		{"cluster key in the wrong case", head + "  Policy:\n    delete: block\n", 6, `unknown key "Policy"`},
+		{"misspelled top-level key", "schema: 1\npolicies:\n  delete: block\nclusters: []\n", 2, `unknown key "policies"`},
 		{"policy value not a word", "schema: 1\npolicy:\n  delete: [block]\n", 3, "must be allow, warn, confirm or block"},
 		{"clusters not a list", "schema: 1\nclusters: prod-eu\n", 2, "clusters"},
 		{"cluster not a map", "schema: 1\nclusters:\n- prod-eu\n", 3, "cluster"},

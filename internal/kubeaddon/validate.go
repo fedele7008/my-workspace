@@ -78,7 +78,8 @@ func yamlProblem(err error) registryProblem {
 }
 
 // checkRegistry is every rule kube.yaml must keep, in file order: it parses,
-// its top level is a mapping, no mapping repeats a key, schema is 1, the
+// its top level is a mapping, no mapping repeats a key, no key is unknown
+// (registryKeys, clusterKeys), schema is 1, the
 // policy maps have verb-path keys and allow/warn/confirm/block values, and each
 // cluster has a valid unique name, an absolute kubeconfig path and a context
 // (neither with a control character), true or false flags and a known color.
@@ -108,6 +109,7 @@ func decodeRegistry(data []byte) (Registry, []registryProblem) {
 		ps = append(ps, registryProblem{line: n.Line, msg: fmt.Sprintf(format, args...)})
 	}
 	duplicateKeys(root, add)
+	unknownKeys(root, registryKeys, add)
 
 	if _, v, i := yamlio.MapLookup(root, "schema"); i < 0 {
 		add(root, "schema is missing (want %d)", registrySchema)
@@ -147,6 +149,7 @@ func checkClusterNode(item *yamlio.Node, seen map[string]bool, add func(*yamlio.
 		add(item, "each cluster must be a mapping")
 		return
 	}
+	unknownKeys(item, clusterKeys, add)
 	get := func(key string) (*yamlio.Node, string, bool) {
 		_, v, i := yamlio.MapLookup(item, key)
 		if i < 0 || isNull(v) {
@@ -229,6 +232,24 @@ func duplicateKeys(n *yamlio.Node, add func(*yamlio.Node, string, ...any)) {
 	}
 	for _, c := range n.Content {
 		duplicateKeys(c, add)
+	}
+}
+
+// registryKeys and clusterKeys are the keys kube.yaml's top level and a
+// cluster entry may have (the yaml tags of Registry and Cluster).
+var (
+	registryKeys = setOf("schema", "policy", "clusters")
+	clusterKeys  = setOf("name", "kubeconfig", "context", "server", "pinned", "copied", "production", "color", "policy")
+)
+
+// unknownKeys reports every key of mapping m that is not in known (A-IN-03):
+// a misspelled `polcy:` or `Policy:` would otherwise be dropped by the YAML
+// decoder and the user's rule would silently never apply.
+func unknownKeys(m *yamlio.Node, known map[string]bool, add func(*yamlio.Node, string, ...any)) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if k := m.Content[i]; k.Kind != yamlio.ScalarNode || !known[k.Value] {
+			add(k, "unknown key %q", k.Value)
+		}
 	}
 }
 
