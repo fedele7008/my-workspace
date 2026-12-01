@@ -16,6 +16,7 @@ type kubectlRec struct {
 	calls int
 	path  string
 	argv  []string
+	env   []string
 }
 
 // stubKubectl replaces the PATH lookup and the exec, so no test touches the
@@ -27,7 +28,7 @@ func stubKubectl(t *testing.T) *kubectlRec {
 	lookKubectl = func() (string, error) { return "/fake/bin/kubectl", nil }
 	execKubectl = func(path string, argv, env []string) error {
 		rec.calls++
-		rec.path, rec.argv = path, argv
+		rec.path, rec.argv, rec.env = path, argv, env
 		return nil
 	}
 	t.Cleanup(func() { lookKubectl, execKubectl = oldLook, oldExec })
@@ -315,7 +316,7 @@ func TestGuardUnknownTarget(t *testing.T) {
 			if conf.calls != 0 {
 				t.Error("a target with no context name to type asked for confirmation")
 			}
-			if !strings.Contains(g.stderr.String(), "blocked") {
+			if !strings.Contains(g.stderr.String(), "blocked: the target cannot be identified") {
 				t.Errorf("stderr = %q", g.stderr.String())
 			}
 			wantFits(t, g.stderr.String())
@@ -336,6 +337,7 @@ func TestGuardUnknownTarget(t *testing.T) {
 		}},
 		{"--context unregistered", "other", func(t *testing.T, g *guardEnv) []string { return append(args, "--context", "other") }},
 		{"-s", "prod-eu", func(t *testing.T, g *guardEnv) []string { return append(args, "-shttps://x.example.test") }},
+		{"--context not defined", "nope", func(t *testing.T, g *guardEnv) []string { return append(args, "--context=nope") }},
 		{"--cluster", "prod-eu", func(t *testing.T, g *guardEnv) []string { return append(args, "--cluster=prod-eu") }},
 	} {
 		t.Run("confirm/"+c.name, func(t *testing.T) {
@@ -658,4 +660,212 @@ func TestGuardScanned(t *testing.T) {
 		wantNoExec(t, rec)
 		wantFits(t, g.stderr.String())
 	})
+}
+
+// unknownEnv is a guard fixture whose KUBECONFIG is an unregistered file with
+// current-context ctx and server srv (a non-production entry for prod-eu stays
+// registered).
+func unknownEnv(t *testing.T, ctx, srv string) *guardEnv {
+	t.Helper()
+	g := newGuardEnv(t, "  production: false\n")
+	f := filepath.Join(g.home, "kc", "other.yaml")
+	body := "current-context: " + ctx + "\ncontexts:\n- name: " + ctx + "\n  context:\n    cluster: c\nclusters:\n- name: c\n  cluster:\n    server: " + srv + "\n"
+	if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.env["KUBECONFIG"] = f
+	return g
+}
+
+// TestGuardUnknownConfirm (D-22, D-29, T-05-27, T-05-28): the typed-context
+// confirm for an unknown target. The banner names the context and the server
+// (cleaned, without URL credentials); a context that cannot be typed safely
+// blocks without asking; a retargeting kuberc turns a registered non-production
+// target into an unknown one; and the guard never switches the user's kuberc
+// off for the kubectl it runs.
+func TestGuardUnknownConfirm(t *testing.T) {
+	args := []string{"delete", "pod", "x"}
+	t.Run("banner", func(t *testing.T) {
+		g := unknownEnv(t, "arn:aws:eks:eu-west-1:000000000000:cluster/shop", "https://admin:fake-pass-for-tests@api.other.example.test:6443/k")
+		g.env["NO_COLOR"] = "1"
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard(args); rc != 1 {
+			t.Errorf("rc = %d, want 1\nstderr: %s", rc, g.stderr.String())
+		}
+		wantNoExec(t, rec)
+		if conf.calls != 1 || conf.want != "arn:aws:eks:eu-west-1:000000000000:cluster/shop" {
+			t.Fatalf("confirm asked %d time(s) for %q", conf.calls, conf.want)
+		}
+		for _, want := range []string{"UNKNOWN TARGET (treated as production)", "the cluster is not in the kube registry",
+			"context arn:aws:eks:eu-west-1:000000000000:cluster/shop", "server  https://api.other.example.test:6443/k",
+			"kubectl delete pod x", "Type the context name to run it, or press Enter to cancel:"} {
+			if !strings.Contains(conf.banner, want) {
+				t.Errorf("banner lacks %q:\n%s", want, conf.banner)
+			}
+		}
+		if strings.Contains(conf.banner, "fake-pass") || strings.Contains(conf.banner, "admin@") {
+			t.Errorf("banner shows the URL credentials:\n%s", conf.banner)
+		}
+		if strings.Contains(conf.banner, "\x1b") {
+			t.Errorf("banner has an escape with NO_COLOR set:\n%q", conf.banner)
+		}
+	})
+	t.Run("red unless NO_COLOR", func(t *testing.T) {
+		g := unknownEnv(t, "ctx-o", "https://o.example.test")
+		stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		g.app().guard(args)
+		if !strings.Contains(conf.banner, "\x1b[1;31mUNKNOWN TARGET (treated as production)\x1b[0m") {
+			t.Errorf("banner:\n%q", conf.banner)
+		}
+	})
+	t.Run("hostile server is cleaned", func(t *testing.T) {
+		g := unknownEnv(t, "ctx-o", "\"https://o.example.test/\\e[2J\"")
+		stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		g.app().guard(args)
+		if conf.calls != 1 || strings.Count(conf.banner, "\x1b") != 2 {
+			t.Errorf("confirms %d; banner:\n%q", conf.calls, conf.banner)
+		}
+	})
+	for name, ctx := range map[string]string{
+		"space":             "\"has space\"",
+		"control character": "\"ctx\\a\"",
+		"escape":            "\"ctx\\e[2J\"",
+		"leading dash":      "\"-ctx\"",
+		"non-ASCII":         "\"ctx\u00e9\"",
+	} {
+		t.Run("not typable/"+name, func(t *testing.T) {
+			g := unknownEnv(t, ctx, "https://o.example.test")
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, true, true)
+			if rc := g.app().guard(args); rc != 1 {
+				t.Errorf("rc = %d, want 1\nstderr: %s", rc, g.stderr.String())
+			}
+			wantNoExec(t, rec)
+			if conf.calls != 0 {
+				t.Errorf("asked to type %q", conf.want)
+			}
+			if !strings.Contains(g.stderr.String(), "blocked: the target cannot be identified") {
+				t.Errorf("stderr = %q", g.stderr.String())
+			}
+			if strings.Contains(g.stderr.String(), "\x1b") || strings.Contains(g.stderr.String(), "\a") {
+				t.Errorf("stderr carries a control character: %q", g.stderr.String())
+			}
+			wantFits(t, g.stderr.String())
+		})
+	}
+	t.Run("unresolvable without a context", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		g.env["KUBECONFIG"] = filepath.Join(g.home, "missing.yaml")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, true, true)
+		if rc := g.app().guard(args); rc != 1 {
+			t.Errorf("rc = %d, want 1", rc)
+		}
+		wantNoExec(t, rec)
+		if conf.calls != 0 {
+			t.Error("typedName was asked with no context to type")
+		}
+		for _, want := range []string{"kubectl: blocked: the target cannot be identified", "kubectl: no kubeconfig file exists",
+			"kubectl: an unknown target counts as production"} {
+			if !strings.Contains(g.stderr.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, g.stderr.String())
+			}
+		}
+		wantFits(t, g.stderr.String())
+	})
+	writeKuberc := func(t *testing.T, g *guardEnv, path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("retargeting kuberc on a registered cluster", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), kubercRetargeting)
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard(args); rc != 1 {
+			t.Errorf("rc = %d, want 1 (cancelled)\nstderr: %s", rc, g.stderr.String())
+		}
+		wantNoExec(t, rec)
+		if conf.calls != 1 || conf.want != "prod-eu" {
+			t.Fatalf("confirm asked %d time(s) for %q, want once for the context prod-eu", conf.calls, conf.want)
+		}
+		for _, want := range []string{"UNKNOWN TARGET (treated as production)", "kuberc"} {
+			if !strings.Contains(conf.banner, want) {
+				t.Errorf("banner lacks %q:\n%s", want, conf.banner)
+			}
+		}
+	})
+	t.Run("unreadable kuberc on a registered cluster", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), "defaults: [bad: yaml: here\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		g.app().guard(args)
+		wantNoExec(t, rec)
+		if conf.calls != 1 || !strings.Contains(conf.banner, "kuberc") {
+			t.Errorf("confirms %d, banner:\n%s", conf.calls, conf.banner)
+		}
+	})
+	for name, setup := range map[string]func(t *testing.T, g *guardEnv) []string{
+		"clean kuberc": func(t *testing.T, g *guardEnv) []string {
+			writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), kubercClean)
+			return args
+		},
+		"--kuberc to a clean file": func(t *testing.T, g *guardEnv) []string {
+			p := filepath.Join(g.home, "k", "clean")
+			writeKuberc(t, g, p, kubercClean)
+			writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), kubercRetargeting)
+			return append(args, "--kuberc", p)
+		},
+		"KUBERC=off": func(t *testing.T, g *guardEnv) []string {
+			writeKuberc(t, g, filepath.Join(g.home, ".kube", "kuberc"), kubercRetargeting)
+			g.env["KUBERC"] = "off"
+			return args
+		},
+	} {
+		t.Run("registered/"+name, func(t *testing.T) {
+			g := newGuardEnv(t, "  production: false\n")
+			a := setup(t, g)
+			rec := stubKubectl(t)
+			conf := stubTypedName(t, false, true)
+			if rc := g.app().guard(a); rc != 0 {
+				t.Errorf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+			}
+			wantArgv(t, rec, a...)
+			if conf.calls != 0 {
+				t.Error("a registered non-production target asked for confirmation")
+			}
+			for _, kv := range rec.env {
+				if strings.HasPrefix(kv, "KUBERC=") && os.Getenv("KUBERC") != strings.TrimPrefix(kv, "KUBERC=") {
+					t.Errorf("the guard changed KUBERC for kubectl: %q", kv)
+				}
+			}
+		})
+	}
+}
+
+// TestShownServer (T-05-28): URL credentials never reach the banner.
+func TestShownServer(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://api.example.test":                     "https://api.example.test",
+		"https://api.example.test:6443/k":              "https://api.example.test:6443/k",
+		"https://u:fake-pass@api.example.test:6443/k/": "https://api.example.test:6443/k/",
+		"https://u@api.example.test":                   "https://api.example.test",
+		"u:fake-pass@api.example.test:6443":            "api.example.test:6443",
+		"https://api.example.test/a@b":                 "https://api.example.test/a@b",
+		"https://a@b@api.example.test/x":               "https://api.example.test/x",
+		"https://api.example.test/\x1b[2Jx":            "https://api.example.test/[2Jx",
+	} {
+		if got := shownServer(in); got != want {
+			t.Errorf("shownServer(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

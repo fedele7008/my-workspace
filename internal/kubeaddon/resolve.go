@@ -24,8 +24,9 @@ type Target struct {
 	// Multi: the list has more than one entry, so the merge picks values from
 	// several files and the registry cannot vouch for the result.
 	Multi bool
-	// Retarget: --server/-s/--cluster (or, see kubercRetargets, a kuberc
-	// default) may send kubectl elsewhere than the context says.
+	// Retarget: --server/-s/--cluster, or a kuberc that may set one of the
+	// target options (kubercRetargets), may send kubectl elsewhere than the
+	// context says.
 	Retarget bool
 	// Unresolvable: kubectl would not reach the context's server: no file
 	// exists, no context is set or the context is not defined, HOME is unset,
@@ -52,7 +53,9 @@ func (t Target) Why() string { return t.why }
 //     cannot be read or parsed sets Problem; names merge first-wins and the
 //     first file that sets current-context gives it;
 //  3. the context: a non-empty --context, else the merged current-context;
-//     the server is that context's cluster's server.
+//     the server is that context's cluster's server;
+//  4. --server/-s/--cluster, or a kuberc that may set a target option or
+//     cannot be read (kubercRetargets), retargets.
 //
 // It reads files only and never runs kubectl (no recursion, no exec-credential
 // plugins). The registry match is Registry.Match's job.
@@ -136,9 +139,16 @@ func Resolve(s ScanResult, getenv func(string) string, home string) Target {
 			t.Server = server
 		}
 	}
-	if s.Retarget {
+	// A kuberc default may pick another context, cluster, user or server for
+	// the command (D-29); one that cannot be read may hide such a default.
+	kubercMoves, kubercProblem := kubercRetargets(s, getenv, home)
+	if s.Retarget || kubercMoves {
+		// The server kubectl contacts is no longer the context's.
 		t.Retarget = true
 		t.Server = ""
+	}
+	if kubercProblem != "" && t.Problem == "" {
+		t.Problem = kubercProblem
 	}
 
 	switch {
@@ -146,8 +156,12 @@ func Resolve(s ScanResult, getenv func(string) string, home string) Target {
 		t.why = t.Problem
 	case t.Unresolvable:
 		t.why = unresolved
-	case t.Retarget:
+	case s.Retarget:
 		t.why = "--server or --cluster is given"
+	case kubercProblem != "":
+		t.why = kubercProblem
+	case kubercMoves:
+		t.why = "a kuberc default may change the target"
 	case t.Problem != "":
 		t.why = t.Problem
 	case t.Multi:

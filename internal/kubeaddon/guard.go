@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -91,16 +92,22 @@ func (a *App) guard(args []string) (code int) {
 		fmt.Fprintf(a.Stderr, "%s: blocked: %s is not allowed on production %s\n", a.name("kubectl"), shownVerb(verb), t.label())
 		return 1
 	}
-	want := ""
-	if t.cluster != nil {
+	want, why := "", t.why
+	switch {
+	case t.cluster != nil:
 		want = t.cluster.Name
-	} else if !t.blockOnly {
+	case t.blockOnly:
+	case t.context != "" && !typableContext.MatchString(t.context):
+		// A name with a space, a control character or a letter that is hard
+		// to type cannot be confirmed reliably (D-22, Pitfall 9).
+		why = "the context name cannot be typed safely"
+	default:
 		want = t.context
 	}
 	if want == "" {
 		// Three lines, so each stays within 80 columns whatever the reason.
-		fmt.Fprintf(a.Stderr, "%s: blocked: the target cluster is unknown\n", a.name("kubectl"))
-		fmt.Fprintf(a.Stderr, "%s: %s\n", a.name("kubectl"), t.why)
+		fmt.Fprintf(a.Stderr, "%s: blocked: the target cannot be identified\n", a.name("kubectl"))
+		fmt.Fprintf(a.Stderr, "%s: %s\n", a.name("kubectl"), why)
 		fmt.Fprintf(a.Stderr, "%s: an unknown target counts as production\n", a.name("kubectl"))
 		return 1
 	}
@@ -124,6 +131,12 @@ func shownVerb(verb string) string {
 	}
 	return verb
 }
+
+// typableContext is the charset of a context name the user can be asked to
+// type for an unknown target (D-22): printable ASCII that survives a terminal
+// line read, which covers the usual names, including EKS ARNs and GKE names.
+// Anything else blocks.
+var typableContext = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@:/-]{0,252}$`)
 
 // target is the guard's view of what kubectl would talk to: the registered
 // cluster whose kubeconfig file (by os.SameFile) and context match the resolved
@@ -161,11 +174,7 @@ func (a *App) resolveTarget(s ScanResult) target {
 		return target{why: "kube.yaml is unusable, so no cluster is known", blockOnly: true}
 	}
 	rt := Resolve(s, a.Getenv, a.Home)
-	if s.Kuberc != "" && rt.why == "" {
-		// Plan 09 task 2 reads the kuberc; until then it is unknown.
-		return target{context: rt.Context, server: rt.Server, why: "--kuberc is given"}
-	}
-	if c, ok := reg.Match(rt); ok && s.Kuberc == "" {
+	if c, ok := reg.Match(rt); ok {
 		server := rt.Server
 		if server == "" {
 			server = c.Server
@@ -197,14 +206,14 @@ func (a *App) banner(t target, args []string) string {
 	if t.cluster != nil {
 		head = "  " + red("PRODUCTION") + "  " + matcher.Sanitize(t.cluster.Name)
 		if t.server != "" {
-			head += "  (" + matcher.Sanitize(t.server) + ")"
+			head += "  (" + shownServer(t.server) + ")"
 		}
 		ask = "Type the cluster name to run it, or press Enter to cancel:"
 	} else {
 		head = "  " + red("UNKNOWN TARGET (treated as production)") + "\n  " + matcher.Sanitize(t.why) +
 			"\n  context " + matcher.Sanitize(t.context)
 		if t.server != "" {
-			head += "\n  server  " + matcher.Sanitize(t.server)
+			head += "\n  server  " + shownServer(t.server)
 		}
 		ask = "Type the context name to run it, or press Enter to cancel:"
 	}
@@ -214,6 +223,26 @@ func (a *App) banner(t target, args []string) string {
 	}
 	return "\n" + head + "\n  " + strings.Join(words, " ") +
 		"\n\n  " + ask + "\n  > "
+}
+
+// shownServer is a server URL for the banner: cleaned of terminal controls and
+// without the user:password@ part, which a kubeconfig may carry (T-05-28).
+func shownServer(server string) string {
+	s := matcher.Sanitize(server)
+	prefix, rest := "", s
+	if scheme, r, ok := strings.Cut(s, "://"); ok {
+		prefix, rest = scheme+"://", r
+	}
+	host, path, hasPath := strings.Cut(rest, "/")
+	i := strings.LastIndex(host, "@")
+	if i < 0 {
+		return s
+	}
+	s = prefix + host[i+1:]
+	if hasPath {
+		s += "/" + path
+	}
+	return s
 }
 
 // runKubectl replaces the process with real kubectl, the arguments unchanged
