@@ -11,7 +11,7 @@ import (
 )
 
 // kubePromptShells are the shells TestKubePrompt covers.
-var kubePromptShells = []Shell{Bash}
+var kubePromptShells = []Shell{Bash, Zsh, Fish}
 
 // promptIndexBody is the prompt index for the clusters of kubePromptHome:
 // dev-us (no color, the global one), prod-eu (production, green that must
@@ -227,9 +227,11 @@ func promptLine(sh Shell, h *Home, c promptCase) string {
 		for _, k := range sortedKeys(c.env) {
 			b.WriteString("; set -gx " + k + " '" + c.env[k] + "'")
 		}
-		b.WriteString(`; mw_kube_prompt` + args + ` > "$MW_OUT/p"`)
+		// The harness TERM is dumb, which has no colors for set_color; a fish
+		// user's terminal does, so each call runs with TERM=xterm-256color.
+		b.WriteString(`; begin; set -lx TERM xterm-256color; mw_kube_prompt` + args + ` > "$MW_OUT/p"; end`)
 		b.WriteString(`; set -g __mw_sp $PATH; set -gx PATH '` + h.Path("empty") + `'`)
-		b.WriteString(`; mw_kube_prompt` + args + ` > "$MW_OUT/q"; set -gx PATH $__mw_sp`)
+		b.WriteString(`; begin; set -lx TERM xterm-256color; mw_kube_prompt` + args + ` > "$MW_OUT/q"; end; set -gx PATH $__mw_sp`)
 		return b.String()
 	}
 	b.WriteString("unset KUBECONFIG NO_COLOR MW_KUBE_CLUSTER")

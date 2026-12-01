@@ -148,3 +148,131 @@ end
 builtin complete -c {{.Name}} -e
 builtin complete -c {{.Name}} -f -a '(__mw_e_{{.Name}})'
 {{end -}}
+{{- define "prompt-kubeconfig" -}}
+function {{.Name}} --description {{.Description}}
+    # --ps1 is accepted and needs nothing: fish measures its prompt itself.
+    set -l __mw_i {{.Index}}
+    set -l __mw_kc "$KUBECONFIG"
+    set -l __mw_cfg "$HOME/.kube/config"
+    set -l __mw_want "$MW_KUBE_CLUSTER"
+    set -l __mw_glob 0
+    set -l __mw_ok 1
+    set -l __mw_res 0
+    set -l __mw_real
+    set -l __mw_hits
+    set -l __mw_pick 0
+    set -l __mw_name
+    set -l __mw_prod 1
+    set -l __mw_col -
+    set -l __mw_n
+    set -l __mw_p
+    set -l __mw_c
+    set -l __mw_g
+    set -l __mw_f
+    # The terminal's KUBECONFIG is matched as a string (a list is unknown), else
+    # ~/.kube/config resolved: by the path builtin, or on a fish without it
+    # (older than 3.5) by the single external call below, the documented
+    # exception; with neither there is nothing to show.
+    if test (count $KUBECONFIG) -gt 1
+        set __mw_ok 0
+    end
+    if test -n "$__mw_kc"
+        switch "$__mw_kc"
+            case '*:*'
+                set __mw_ok 0
+        end
+    else if test -L "$__mw_cfg"; or test -e "$__mw_cfg"
+        set __mw_glob 1
+        if not test -e "$__mw_cfg"
+            set __mw_ok 0
+        else if contains -- path (builtin -n)
+            set __mw_res 1
+            set __mw_real (path resolve "$__mw_cfg")
+        else if test -L "$__mw_cfg"
+            set __mw_real (command readlink -- "$__mw_cfg" 2>/dev/null)
+        else
+            set __mw_real "$__mw_cfg"
+        end
+    else
+        return 0
+    end
+    if test $__mw_ok = 1; and test -f "$__mw_i"; and test -r "$__mw_i"
+        while read --delimiter \t __mw_n __mw_p __mw_c __mw_g __mw_f
+            set -l __mw_m 0
+            set -l __mw_pref 0
+            if test $__mw_glob = 1
+                set -l __mw_r "$__mw_f"
+                if test $__mw_res = 1; and test -n "$__mw_f"
+                    set __mw_r (path resolve "$__mw_f")
+                end
+                if test -n "$__mw_f"; and test "$__mw_r" = "$__mw_real"
+                    set __mw_m 1
+                end
+                if test "$__mw_g" = 1
+                    set __mw_pref 1
+                end
+            else
+                if test "$__mw_f" = "$__mw_kc"
+                    set __mw_m 1
+                end
+                if test -n "$__mw_want"; and test "$__mw_n" = "$__mw_want"
+                    set __mw_pref 1
+                end
+            end
+            if test $__mw_m = 1
+                set -a __mw_hits x
+                if test $__mw_pref = 1; and test $__mw_pick != 2
+                    set __mw_pick 2
+                    set __mw_name $__mw_n
+                    set __mw_prod $__mw_p
+                    set __mw_col $__mw_c
+                else if test $__mw_pick = 0
+                    set __mw_pick 1
+                    set __mw_name $__mw_n
+                    set __mw_prod $__mw_p
+                    set __mw_col $__mw_c
+                end
+            end
+            set __mw_n
+        end <$__mw_i
+    end
+    # Two matches and none preferred, no match, or no index: unknown, production.
+    if test $__mw_pick = 1; and test (count $__mw_hits) -ne 1
+        set __mw_pick 0
+    end
+    set -l __mw_t '[k8s:?]'
+    if test $__mw_pick = 0; or test -z "$__mw_name"
+        set __mw_prod 1
+    else
+        set __mw_t '[k8s:'
+        if test "$__mw_prod" != 0
+            set __mw_t "$__mw_t"'PROD '
+        end
+        set __mw_t "$__mw_t$__mw_name"
+        if test $__mw_glob = 1
+            set __mw_t "$__mw_t"'*'
+        end
+        set __mw_t "$__mw_t"']'
+    end
+    set -l __mw_sc
+    if test "$__mw_prod" != 0
+        set __mw_sc red
+    else
+        switch "$__mw_col"
+            case red green yellow blue magenta cyan
+                set __mw_sc $__mw_col
+        end
+    end
+    if test -n "$NO_COLOR"
+        set __mw_sc
+    end
+    if test -n "$__mw_sc"
+        set_color $__mw_sc
+        builtin printf '%s' "$__mw_t"
+        set_color normal
+    else
+        builtin printf '%s' "$__mw_t"
+    end
+    return 0
+end
+{{end -}}

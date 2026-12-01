@@ -7,7 +7,7 @@ import (
 )
 
 // promptShells are the shells with a prompt-kubeconfig template.
-var promptShells = []Shell{Bash}
+var promptShells = []Shell{Bash, Zsh, Fish}
 
 // TestRenderPrompt (KUBE-09, D-27, T-05-23, T-05-24): the prompt function is
 // defined under the given name, reads the quoted index path with the shell's
