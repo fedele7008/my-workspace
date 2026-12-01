@@ -593,7 +593,8 @@ func (o Options) writePrompts(script *strings.Builder, ws *warnSet, dirs paths.D
 // replay is the D-13 path for a config.yaml that does not parse: the last good
 // script when a usable snapshot exists, with ok true. A fail-closed add-on in
 // the record that the snapshot's config does not enable (it was enabled after
-// the snapshot was taken, and has not loaded since) gets its refusing stub
+// the snapshot was taken, and has not loaded since), or whose fail-closed
+// wrapper the snapshot's script does not define, gets its refusing stub
 // after the replay, so the replay never leaves its command unguarded
 // (C-CR-02). Without a usable snapshot ok is false: build then defines the
 // entry function and the refusing stubs of every recorded add-on.
@@ -616,7 +617,7 @@ func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet
 	if rec, _, rerr := readFailClosed(dirs.State); rerr == nil {
 		var names []string
 		for name := range rec.Addons {
-			if !lg.Config.Addons[name].Enabled {
+			if !lg.Config.Addons[name].Enabled || !o.guardsIn(lg.Script, name) {
 				names = append(names, name)
 			}
 		}
@@ -625,6 +626,15 @@ func (o Options) replay(dirs paths.Dirs, broken *config.BrokenError, ws *warnSet
 		}
 	}
 	return script, true
+}
+
+// guardsIn reports whether script defines a fail-closed wrapper of addon:
+// one that calls `run --wrap <cmd> --fail-closed <addon>`. A snapshot whose
+// config enables a recorded add-on but whose script lacks its wrapper (an
+// older core dropped it) gets the stub as well.
+func (o Options) guardsIn(script, addon string) bool {
+	q, err := o.Shell.Quote(addon)
+	return err == nil && strings.Contains(script, " --fail-closed "+q+" ")
 }
 
 // assumedConfig is the config a shell start uses for the record's add-ons

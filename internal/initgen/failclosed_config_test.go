@@ -1,6 +1,7 @@
 package initgen
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,4 +246,30 @@ func TestFailClosedWarningWidth(t *testing.T) {
 			t.Errorf("the stub lines lack %q:\n%s", want, joined)
 		}
 	}
+}
+
+// TestFailClosedReplayWithoutGuard (C-CR-02): a replayed snapshot whose
+// config enables a recorded add-on but whose script does not define that
+// add-on's fail-closed wrapper (written by an older core that dropped it, for
+// example) still gets the refusing stub, so the replay never leaves the
+// command unguarded.
+func TestFailClosedReplayWithoutGuard(t *testing.T) {
+	f, extra, _ := failClosedFixture(t, kubeRbtEnabled)
+	seedRecord(t, f, extra)
+	lg := LastGood{Script: "function mw { :; }\n"}
+	lg.Config = config.Default()
+	lg.Config.Addons = map[string]config.Addon{"kube": {Enabled: true}}
+	data, err := json.Marshal(lg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.cache, "init-last-good-bash.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.writeConfig("schema: [\n")
+	script, stderr := f.generate(extra)
+	if !strings.Contains(stderr, "using last good init") {
+		t.Fatalf("no replay:\n%s", stderr)
+	}
+	wantStub(t, script, stderr)
 }
