@@ -207,3 +207,51 @@ func TestMatch(t *testing.T) {
 		}
 	}
 }
+
+// TestMatchServer (A-CR-05, A-WR-02, B-CR-01): a non-production entry
+// vouches for its pair only while the context still reaches the server kube
+// add recorded; a changed server, or none recorded, is an unknown target with
+// a reason. A production entry stays production whatever the server (it is
+// guarded either way and keeps its own policy). When several entries name the
+// same file and context, production wins, in any order.
+func TestMatchServer(t *testing.T) {
+	dir := resolveFiles(t)
+	a := filepath.Join(dir, "a.yaml")
+	off := false
+	base := Target{Files: []string{a}, File: a, Context: "ctx-a", Server: "https://a.example.test"}
+	dev := Cluster{Name: "dev-a", Kubeconfig: a, Context: "ctx-a", Server: "https://a.example.test", Production: &off}
+	for _, c := range []struct {
+		name     string
+		clusters []Cluster
+		want     string // the matched name, "" for none
+		why      bool   // a reason is given for no match
+	}{
+		{"same server", []Cluster{dev}, "dev-a", false},
+		{"server changed", []Cluster{func() Cluster { c := dev; c.Server = "https://prod.example.test"; return c }()}, "", true},
+		{"no server recorded", []Cluster{func() Cluster { c := dev; c.Server = ""; return c }()}, "", true},
+		{"production, server changed", []Cluster{{Name: "prod-a", Kubeconfig: a, Context: "ctx-a", Server: "https://old.example.test"}}, "prod-a", false},
+		{"production first", []Cluster{{Name: "prod-a", Kubeconfig: a, Context: "ctx-a"}, dev}, "prod-a", false},
+		{"production second", []Cluster{dev, {Name: "prod-a", Kubeconfig: a, Context: "ctx-a"}}, "prod-a", false},
+		{"two non-production, one drifted", []Cluster{dev, func() Cluster { c := dev; c.Name = "dev-b"; c.Server = "https://x.example.test"; return c }()}, "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reg := Registry{Schema: 1, Clusters: c.clusters}
+			got, ok, why := reg.MatchReason(base)
+			if c.want == "" {
+				if ok || (why != "") != c.why {
+					t.Errorf("MatchReason = %q, %v, %q; want no match, reason given: %v", got.Name, ok, why, c.why)
+				}
+				if len(why) > 60 {
+					t.Errorf("reason %q is %d bytes, over 60", why, len(why))
+				}
+				return
+			}
+			if !ok || got.Name != c.want {
+				t.Errorf("MatchReason = %q, %v, %q; want %s", got.Name, ok, why, c.want)
+			}
+			if m, mok := reg.Match(base); mok != ok || m.Name != got.Name {
+				t.Errorf("Match = %q, %v; want it to agree with MatchReason", m.Name, mok)
+			}
+		})
+	}
+}

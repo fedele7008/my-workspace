@@ -41,7 +41,7 @@ users:
 `)
 		reg += "- name: " + n + "\n  kubeconfig: " + files[n] + "\n  context: " + n + "\n"
 		if n != "prod-eu" {
-			reg += "  production: false\n"
+			reg += "  server: https://api." + n + ".example.test\n  production: false\n"
 		}
 	}
 	h.WriteFile(".config/my-workspace/kube.yaml", reg)

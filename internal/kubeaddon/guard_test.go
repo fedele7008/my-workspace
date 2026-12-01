@@ -87,7 +87,7 @@ clusters:
 		t.Fatal(err)
 	}
 	g.registry = filepath.Join(home, "kube.yaml")
-	g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n"+prodLine)
+	g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  server: https://api.prod-eu.example.test\n"+prodLine)
 	g.env["KUBECONFIG"] = g.kubeconfig
 	return g
 }
@@ -903,6 +903,7 @@ clusters:
 - name: dev
   kubeconfig: `+kc("dev")+`
   context: dev
+  server: https://api.dev.example.test
   production: false
   policy:
     delete: block
@@ -1034,7 +1035,7 @@ func TestGuardPolicyReadOnly(t *testing.T) {
 
 	tightened := func(t *testing.T, prodLine string) *guardEnv {
 		g := newGuardEnv(t, "")
-		g.writeRegistry(t, "schema: 1\npolicy:\n  get: confirm\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n"+prodLine)
+		g.writeRegistry(t, "schema: 1\npolicy:\n  get: confirm\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  server: https://api.prod-eu.example.test\n"+prodLine)
 		return g
 	}
 	t.Run("override on production confirms", func(t *testing.T) {
@@ -1125,7 +1126,7 @@ clusters:
 	}
 	g.registry = filepath.Join(home, "kube.yaml")
 	g.writeRegistry(t, "schema: 1\nclusters:\n"+
-		"- name: shared-dev\n  kubeconfig: "+g.kubeconfig+"\n  context: dev\n  pinned: true\n  production: false\n"+
+		"- name: shared-dev\n  kubeconfig: "+g.kubeconfig+"\n  context: dev\n  server: https://api.dev.example.test\n  pinned: true\n  production: false\n"+
 		"- name: shared-prod\n  kubeconfig: "+g.kubeconfig+"\n  context: prod\n  pinned: true\n")
 	g.env["KUBECONFIG"] = g.kubeconfig
 	g.env["MW_KUBE_CLUSTER"] = "shared-dev"
@@ -1299,4 +1300,57 @@ func TestGuardShortGroups(t *testing.T) {
 			wantNoExec(t, rec)
 		})
 	}
+}
+
+// TestGuardServerDrift (A-CR-05): a registered non-production context that
+// now reaches another server (one unguarded `kubectl config set-cluster` or
+// set-context away) is no longer vouched for: a delete is guarded as an
+// unknown target and the reason names the drift. A production entry whose
+// server changed still asks for its name, and the banner says the server is
+// not the recorded one.
+func TestGuardServerDrift(t *testing.T) {
+	t.Run("non-production drifted", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  server: https://api.dev.example.test\n  production: false\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"delete", "deploy", "api"}); rc != 1 || conf.calls != 1 {
+			t.Fatalf("rc = %d, confirms = %d; want 1 and one confirm", rc, conf.calls)
+		}
+		if !strings.Contains(conf.banner, "UNKNOWN TARGET") || !strings.Contains(conf.banner, "kube add recorded") {
+			t.Errorf("banner %q, want the unknown-target banner naming the drift", conf.banner)
+		}
+		wantNoExec(t, rec)
+	})
+	t.Run("non-production unchanged runs", func(t *testing.T) {
+		g := newGuardEnv(t, "  production: false\n")
+		rec := stubKubectl(t)
+		stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"delete", "deploy", "api"}); rc != 0 {
+			t.Fatalf("rc = %d, want 0\nstderr: %s", rc, g.stderr.String())
+		}
+		wantArgv(t, rec, "delete", "deploy", "api")
+	})
+	t.Run("production drifted", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		g.writeRegistry(t, "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  server: https://api.old.example.test\n")
+		stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"delete", "deploy", "api"}); rc != 1 || conf.want != "prod-eu" {
+			t.Fatalf("rc = %d, want %q; want 1 and the cluster name", rc, conf.want)
+		}
+		if !strings.Contains(conf.banner, "PRODUCTION") || !strings.Contains(conf.banner, "not the one kube add recorded") {
+			t.Errorf("banner %q, want PRODUCTION with a drift note", conf.banner)
+		}
+	})
+	t.Run("duplicate pair, production wins", func(t *testing.T) {
+		g := newGuardEnv(t, "")
+		g.writeRegistry(t, "schema: 1\nclusters:\n- name: eu\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n  server: https://api.prod-eu.example.test\n  production: false\n- name: eu-prod\n  kubeconfig: "+g.kubeconfig+"\n  context: prod-eu\n")
+		rec := stubKubectl(t)
+		conf := stubTypedName(t, false, true)
+		if rc := g.app().guard([]string{"delete", "deploy", "api"}); rc != 1 || conf.want != "eu-prod" {
+			t.Fatalf("rc = %d, want %q; want 1 and eu-prod", rc, conf.want)
+		}
+		wantNoExec(t, rec)
+	})
 }

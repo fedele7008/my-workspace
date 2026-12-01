@@ -32,7 +32,7 @@ users:
 `)
 	h.WriteFile(".config/my-workspace/kube.yaml", "schema: 1\nclusters:\n"+
 		"- name: prod-eu\n  kubeconfig: "+kc+"\n  context: prod-eu\n"+
-		"- name: dev-us\n  kubeconfig: "+dev+"\n  context: dev-us\n  production: false\n")
+		"- name: dev-us\n  kubeconfig: "+dev+"\n  context: dev-us\n  server: https://api.dev-us.example.test\n  production: false\n")
 	return h, kc
 }
 

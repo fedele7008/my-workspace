@@ -39,6 +39,7 @@ clusters:
 - name: dev
   kubeconfig: `+kc["dev"]+`
   context: dev
+  server: https://api.dev.example.test
   production: false
   policy:
     delete: block

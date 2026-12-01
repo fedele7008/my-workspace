@@ -36,7 +36,9 @@ users:
 `)
 	entry := "schema: 1\nclusters:\n- name: prod-eu\n  kubeconfig: " + kc + "\n  context: prod-eu\n"
 	if !prod {
-		entry += "  production: false\n"
+		// A non-production entry vouches only for the server kube add
+		// recorded (A-CR-05), so it carries one, as kube add writes it.
+		entry += "  server: https://api.prod-eu.example.test\n  production: false\n"
 	}
 	h.WriteFile(".config/my-workspace/kube.yaml", entry)
 	return h, kc

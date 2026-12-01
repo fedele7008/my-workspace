@@ -176,7 +176,7 @@ var typableContext = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@:/-]{0,252}$`)
 
 // target is the guard's view of what kubectl would talk to: the registered
 // cluster whose kubeconfig file (by os.SameFile) and context match the resolved
-// pair, or nil with the reason it is unknown. For an unknown target, context
+// pair (Registry.MatchReason), or nil with the reason it is unknown. For an unknown target, context
 // and server are what Resolve could read, for the banner; context is "" when
 // no name can be vouched for (then the command is blocked, D-22). global is
 // kube.yaml's global policy, for a registered and an unknown target alike
@@ -190,6 +190,9 @@ type target struct {
 	server    string
 	why       string
 	blockOnly bool
+	// note is a line for the PRODUCTION banner ("" for none): the context of
+	// a production entry now reaches another server than kube add recorded.
+	note string
 }
 
 // label is the target for a message: the cluster name, or "an unknown target".
@@ -212,14 +215,21 @@ func (a *App) resolveTarget(s ScanResult) target {
 		return target{why: "kube.yaml is unusable, so no cluster is known", blockOnly: true}
 	}
 	rt := Resolve(s, a.Getenv, a.Home)
-	if c, ok := reg.Match(rt); ok {
-		server := rt.Server
-		if server == "" {
+	c, ok, matchWhy := reg.MatchReason(rt)
+	if ok {
+		server, note := rt.Server, ""
+		switch {
+		case server == "":
 			server = c.Server
+		case c.Server != "" && server != c.Server:
+			note = "note: the server is not the one kube add recorded"
 		}
-		return target{cluster: &c, global: reg.Policy, context: rt.Context, server: server}
+		return target{cluster: &c, global: reg.Policy, context: rt.Context, server: server, note: note}
 	}
 	why := rt.Why()
+	if why == "" {
+		why = matchWhy
+	}
 	if why == "" {
 		why = "the cluster is not in the kube registry"
 	}
@@ -278,6 +288,9 @@ func (a *App) policyLine(line, first, second string) {
 func (a *App) banner(t target, args []string) string {
 	color := a.Getenv("NO_COLOR") == ""
 	if t.cluster != nil {
+		if t.note != "" {
+			return confirmBanner(bannerProduction, t.cluster.Name, t.server, args, color, t.note)
+		}
 		return confirmBanner(bannerProduction, t.cluster.Name, t.server, args, color)
 	}
 	return confirmBanner(bannerUnknown, t.context, t.server, args, color, t.why)

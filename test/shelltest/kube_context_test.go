@@ -21,7 +21,7 @@ func kubeSharedHome(t *testing.T, devServer, prodServer string) (*Home, string) 
 	kc := h.Path("kc/shared.yaml")
 	h.WriteFile("kc/shared.yaml", sharedKubeconfig(devServer, prodServer))
 	h.WriteFile(".config/my-workspace/kube.yaml", "schema: 1\nclusters:\n"+
-		"- name: shared-dev\n  kubeconfig: "+kc+"\n  context: dev\n  pinned: true\n  production: false\n"+
+		"- name: shared-dev\n  kubeconfig: "+kc+"\n  context: dev\n  server: "+devServer+"\n  pinned: true\n  production: false\n"+
 		"- name: shared-prod\n  kubeconfig: "+kc+"\n  context: prod\n  pinned: true\n")
 	return h, kc
 }

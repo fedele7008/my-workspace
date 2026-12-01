@@ -190,27 +190,60 @@ func mergeKubeconfig(m *Kubeconfig, k Kubeconfig) {
 	}
 }
 
-// Match is the registered cluster the target is, if any: the target is a
-// single file that os.SameFile's the entry's kubeconfig (so a symlink to it
-// counts) and its context equals the entry's context. A multi-file,
-// retargeted, unresolvable or problem target never matches: it is unknown,
-// which is production (KUBE-04, D-22).
+// driftWhy is the reason a non-production entry no longer vouches for its
+// pair: the context reaches another server than kube add recorded (or none
+// was recorded).
+const driftWhy = "the context's server is not the one kube add recorded"
+
+// Match is MatchReason without the reason.
 func (r Registry) Match(t Target) (Cluster, bool) {
+	c, ok, _ := r.MatchReason(t)
+	return c, ok
+}
+
+// MatchReason is the registered cluster the target is, if any (KUBE-04,
+// D-17, D-22, A-CR-05, A-WR-02): an entry whose kubeconfig the single
+// resolved file os.SameFile's (so a symlink to it counts) and whose context
+// equals the resolved one. A multi-file, retargeted, unresolvable or problem
+// target never matches: it is unknown, which is production.
+//
+// When several entries name that pair, a production one wins, in any list
+// order: one quiet label never relaxes the guard for another. A production
+// entry matches whatever server the context now reaches (it is guarded
+// either way and keeps its own policy). An entry that is not production
+// relaxes the guard, so it vouches only while the context still reaches the
+// server kube add recorded: a changed server (one unguarded `kubectl config
+// set-cluster` away) or no recorded server makes the target unknown, and why
+// says so (when no pair matches at all, why is "").
+func (r Registry) MatchReason(t Target) (c Cluster, ok bool, why string) {
 	if t.Multi || t.Retarget || t.Unresolvable || t.Problem != "" || t.File == "" || t.Context == "" {
-		return Cluster{}, false
+		return Cluster{}, false, ""
 	}
 	fi, err := os.Stat(t.File)
 	if err != nil {
-		return Cluster{}, false
+		return Cluster{}, false, ""
 	}
+	var pair []Cluster
 	for _, c := range r.Clusters {
 		if c.Context != t.Context {
 			continue
 		}
-		st, err := os.Stat(c.Kubeconfig)
-		if err == nil && os.SameFile(fi, st) {
-			return c, true
+		if st, err := os.Stat(c.Kubeconfig); err == nil && os.SameFile(fi, st) {
+			pair = append(pair, c)
 		}
 	}
-	return Cluster{}, false
+	for _, c := range pair {
+		if c.IsProduction() {
+			return c, true, ""
+		}
+	}
+	for _, c := range pair {
+		if c.Server == "" || c.Server != t.Server {
+			return Cluster{}, false, driftWhy
+		}
+	}
+	if len(pair) == 0 {
+		return Cluster{}, false, ""
+	}
+	return pair[0], true, ""
 }
